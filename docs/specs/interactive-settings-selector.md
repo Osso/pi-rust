@@ -10,6 +10,7 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 - [x] Preserve unknown warning properties, lone UTF-16 units, warning submenu state across reopen and callback failure ordering.
 - [x] Retain themed Text/SelectList/SettingsList instances for each submenu lifetime; preview, rollback, automatic/single selection and invalidation match these sequences.
 - [x] Expose the same live settings list used by inherited Container rendering.
+- [x] A row change is saved to the global settings file. When a trusted project `.pi/settings.json` sets the same key (`ROW_SETTINGS_KEYS`), the row keeps the effective project value, side effects use the effective value, and a status says `Saved globally, but <key> in the project's .pi/settings.json still applies` (Supervisor-approved 2026-12-09, QA round 100).
 
 ## How it works
 
@@ -25,6 +26,7 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 
 - `crates/pi-coding-agent/tests/settings_selector.rs`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::disabling_terminal_progress_clears_the_active_indicator`
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::settings_row_overridden_by_the_project_keeps_the_effective_value` — global write, effective row and side effect, and the notice.
 - `crates/pi-coding-agent/tests/settings_selector.rs::gap_interactive_settings_numeric_displays_and_callbacks` — fractional and nonfinite display text and parsed choice values.
 - `crates/pi-coding-agent/tests/settings_selector.rs::gap_interactive_warnings_reopen_after_callback_failure` — warning state changes before callback failure and retains unknown raw fields on reopen.
 - `crates/pi-coding-agent/tests/settings_selector.rs::gap_interactive_theme_preview_invalidate_and_rollback` — actual preview theme changes preserve mounted description colors; invalidate, rollback and apply.

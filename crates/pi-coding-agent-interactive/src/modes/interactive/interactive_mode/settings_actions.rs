@@ -1,4 +1,5 @@
 use super::*;
+use pi_coding_agent_core::core::settings_manager::SettingsManager;
 
 impl InteractiveMode {
     pub(super) fn show_settings_selector(&self) {
@@ -146,6 +147,9 @@ impl InteractiveMode {
                     mode.settings_mut(|settings| settings.set_warnings(&warnings));
                 }
             ),
+            is_project_override: Rc::new(move |row: &JsString| {
+                with_mode(mode_id, |mode| mode.report_project_override(row)).unwrap_or(false)
+            }),
             on_cancel: {
                 Rc::new(move || {
                     with_mode(mode_id, |mode| {
@@ -155,6 +159,31 @@ impl InteractiveMode {
                 })
             },
         }
+    }
+
+    /// When a trusted project setting overrides `row`, says so and returns true. The global value
+    /// was still saved; the project value keeps applying.
+    fn report_project_override(&self, row: &JsString) -> bool {
+        use crate::modes::interactive::components::settings_selector::ROW_SETTINGS_KEYS;
+        let Some((_, path)) = ROW_SETTINGS_KEYS.iter().find(|(id, _)| row == *id) else {
+            return false;
+        };
+        let project = self.settings(SettingsManager::get_project_settings);
+        let mut value = None;
+        for key in *path {
+            value = match value {
+                None => project.get(*key),
+                Some(parent) => parent.as_object().and_then(|object| object.get(*key)),
+            };
+            if value.is_none() {
+                return false;
+            }
+        }
+        self.show_status(js_format!(
+            "Saved globally, but {} in the project's .pi/settings.json still applies",
+            path.join(".")
+        ));
+        true
     }
 
     pub(super) fn update_tool_components(&self, update: impl Fn(&mut ToolExecutionComponent)) {
@@ -178,11 +207,13 @@ impl InteractiveMode {
 
     pub(super) fn apply_show_images_setting(&self, enabled: bool) {
         self.settings_mut(|settings| settings.set_show_images(enabled));
+        let enabled = self.settings(SettingsManager::get_show_images);
         self.update_tool_components(|component| component.set_show_images(enabled));
     }
 
     pub(super) fn apply_image_width_setting(&self, width: f64) {
         self.settings_mut(|settings| settings.set_image_width_cells(width));
+        let width = self.settings(SettingsManager::get_image_width_cells);
         self.update_tool_components(|component| component.set_image_width_cells(width));
     }
 
@@ -193,6 +224,7 @@ impl InteractiveMode {
 
     pub(super) fn apply_transport_setting(&self, transport: pi_ai::types::Transport) {
         self.settings_mut(|settings| settings.set_transport(transport));
+        let transport = self.settings(SettingsManager::get_transport);
         self.session().agent().set_transport(transport);
     }
 
@@ -201,6 +233,13 @@ impl InteractiveMode {
             self.show_error(error.message());
             return;
         }
+        let timeout_ms = match self.settings(SettingsManager::get_http_idle_timeout_ms) {
+            Ok(timeout_ms) => timeout_ms as f64,
+            Err(error) => {
+                self.show_error(error.message());
+                return;
+            }
+        };
         let _ = crate::core::http_dispatcher::configure_http_dispatcher(timeout_ms);
         self.show_status(&js_format!(
             "HTTP idle timeout: {}",
@@ -230,6 +269,7 @@ impl InteractiveMode {
 
     pub(super) fn apply_hide_tool_output_setting(&self, hidden: bool) {
         self.settings_mut(|settings| settings.set_hide_tool_output(hidden));
+        let hidden = self.settings(SettingsManager::get_hide_tool_output);
         self.update_tool_components(|component| component.set_hide_output(hidden));
     }
 
@@ -241,11 +281,13 @@ impl InteractiveMode {
 
     pub(super) fn apply_hardware_cursor_setting(&self, enabled: bool) {
         self.settings_mut(|settings| settings.set_show_hardware_cursor(enabled));
+        let enabled = self.settings(SettingsManager::get_show_hardware_cursor);
         self.ui.set_show_hardware_cursor(enabled);
     }
 
     pub(super) fn apply_editor_padding_setting(&self, padding: f64) {
         self.settings_mut(|settings| settings.set_editor_padding_x(padding));
+        let padding = self.settings(SettingsManager::get_editor_padding_x);
         self.default_editor
             .borrow_mut()
             .set_padding_x(padding.max(0.0) as usize);
@@ -258,6 +300,7 @@ impl InteractiveMode {
 
     pub(super) fn apply_autocomplete_limit_setting(&self, max_visible: f64) {
         self.settings_mut(|settings| settings.set_autocomplete_max_visible(max_visible));
+        let max_visible = self.settings(SettingsManager::get_autocomplete_max_visible);
         self.default_editor
             .borrow_mut()
             .set_autocomplete_max_visible(max_visible.max(0.0) as usize);
@@ -272,11 +315,13 @@ impl InteractiveMode {
 
     pub(super) fn apply_clear_on_shrink_setting(&self, enabled: bool) {
         self.settings_mut(|settings| settings.set_clear_on_shrink(enabled));
+        let enabled = self.settings(SettingsManager::get_clear_on_shrink);
         self.ui.set_clear_on_shrink(enabled);
     }
 
     pub(super) fn apply_terminal_progress_setting(&self, enabled: bool) {
         self.settings_mut(|settings| settings.set_show_terminal_progress(enabled));
+        let enabled = self.settings(SettingsManager::get_show_terminal_progress);
         if !enabled {
             self.ui.terminal().borrow_mut().set_progress(false);
         }

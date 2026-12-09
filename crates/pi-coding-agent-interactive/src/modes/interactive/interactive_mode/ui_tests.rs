@@ -1949,6 +1949,60 @@ async fn auto_compact_toggle_footer_shows_the_effective_project_value() {
         .await;
 }
 
+/// A /settings change that a trusted project value overrides is saved globally, but the row, the
+/// side effect and a notice follow the project value (QA round 100; Supervisor-approved 2026-12-09).
+#[tokio::test]
+async fn settings_row_overridden_by_the_project_keeps_the_effective_value() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent_dir = tempfile::tempdir().expect("agent dir");
+            let cwd = tempfile::tempdir().expect("cwd");
+            let both = r#"{"terminal":{"showTerminalProgress":true}}"#;
+            std::fs::write(agent_dir.path().join("settings.json"), both).unwrap();
+            std::fs::create_dir_all(cwd.path().join(".pi")).unwrap();
+            std::fs::write(cwd.path().join(".pi/settings.json"), both).unwrap();
+            let settings = SettingsManager::create(
+                &js_path(cwd.path()),
+                Some(&js_path(agent_dir.path())),
+                SettingsManagerCreateOptions::default(),
+            )
+            .expect("settings manager");
+            let (mode, terminal, _faux, _temp) = build_mode_with_settings(
+                StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                None,
+                settings,
+            )
+            .await;
+
+            mode.show_settings_selector();
+            let selector = mode.editor_container.borrow().children()[0].clone();
+            selector.borrow_mut().handle_input(&JsString::from("Terminal progress"));
+            selector.borrow_mut().handle_input(&JsString::from("\r"));
+
+            let row = selector
+                .borrow_mut()
+                .render(120)
+                .iter()
+                .map(pi_tui::utils::strip_terminal_sequences)
+                .find(|line| line.starts_with("→"))
+                .expect("selected row");
+            assert!(row.contains("true"), "{row:?}");
+            let global = settings_file(&mode, agent_dir.path());
+            assert_eq!(global["terminal"]["showTerminalProgress"], serde_json::json!(false));
+            assert!(mode.settings(SettingsManager::get_show_terminal_progress));
+            assert!(!terminal.borrow().progress.contains(&false), "progress was not cleared");
+            let chat = chat_text(&mode).to_utf8_lossy();
+            assert!(
+                chat.contains(
+                    "Saved globally, but terminal.showTerminalProgress in the project's .pi/settings.json still applies"
+                ),
+                "{chat}"
+            );
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 /// /reload shows settings file errors, like startup (settings-manager.md: the removed
 /// `thresholdPercent` names `thresholdTokens` on reload; QA round 23).
 #[tokio::test]

@@ -113,6 +113,16 @@ impl SettingsList {
         }
     }
 
+    /// An item's `current_value`.
+    pub fn value(&self, id: &JsString) -> Option<JsString> {
+        let state = self.state.borrow();
+        state
+            .items
+            .iter()
+            .find(|item| item.id == *id)
+            .map(|item| item.current_value.clone())
+    }
+
     pub fn selected_index(&self) -> usize {
         self.state.borrow().selected_index
     }

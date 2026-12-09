@@ -42,8 +42,10 @@ impl InteractiveMode {
     }
 
     pub(super) fn update_output_padding(&self, padding: u8) {
-        let output_pad = padding as usize;
         self.settings_mut(|settings| settings.set_output_pad(padding));
+        // A trusted project value still overrides the saved global one.
+        let output_pad =
+            self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_output_pad) as usize;
         self.interaction.output_pad.set(output_pad);
         if let Some(streaming) = self.interaction.streaming_component.borrow().as_ref()
             && let Some(component) = streaming

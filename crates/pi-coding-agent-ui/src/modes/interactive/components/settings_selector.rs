@@ -177,6 +177,9 @@ pub struct SettingsCallbacks {
     pub on_clear_on_shrink_change: Rc<dyn Fn(bool)>,
     pub on_show_terminal_progress_change: Rc<dyn Fn(bool)>,
     pub on_warnings_change: Rc<dyn Fn(Settings)>,
+    /// Called after a row change. Returns true when a trusted project setting overrides the row,
+    /// so the row keeps showing the value that applies.
+    pub is_project_override: Rc<dyn Fn(&JsString) -> bool>,
     pub on_cancel: Rc<dyn Fn()>,
 }
 
@@ -260,6 +263,8 @@ fn parse_tree_filter(value: &JsString) -> Option<TreeFilterMode> {
 pub struct SettingsSelectorComponent {
     container: Container,
     settings_list: Rc<RefCell<SettingsList>>,
+    /// Rows changed by the current input whose value a project setting overrides.
+    overridden_rows: Rc<RefCell<Vec<JsString>>>,
 }
 
 impl SettingsSelectorComponent {
@@ -273,11 +278,12 @@ impl SettingsSelectorComponent {
         insert_image_settings(&mut items, &config, supports_images);
         insert_editor_and_terminal_settings(&mut items, &config);
 
+        let overridden_rows = Rc::new(RefCell::new(Vec::new()));
         let settings_list = SettingsList::new(
             items,
             10,
             get_settings_list_theme(),
-            build_change_handler(callbacks.clone()),
+            build_change_handler(callbacks.clone(), overridden_rows.clone()),
             callbacks.on_cancel.clone(),
             SettingsListOptions { enable_search: true },
         );
@@ -289,6 +295,7 @@ impl SettingsSelectorComponent {
                 component(dynamic_border()),
             ]),
             settings_list,
+            overridden_rows,
         }
     }
 
@@ -303,7 +310,14 @@ impl Component for SettingsSelectorComponent {
     }
 
     fn handle_input(&mut self, data: &JsString) {
-        self.settings_list.borrow_mut().handle_input(data);
+        let mut settings_list = self.settings_list.borrow_mut();
+        let values_before = overridable_row_values(&settings_list);
+        settings_list.handle_input(data);
+        for id in self.overridden_rows.take() {
+            if let Some((_, value)) = values_before.iter().find(|(row, _)| *row == id) {
+                settings_list.update_value(id, value.clone());
+            }
+        }
     }
 
     fn invalidate(&mut self) {
@@ -333,80 +347,129 @@ inherit_container!(
     SettingsSelectorComponent
 );
 
-fn build_change_handler(callbacks: Rc<SettingsCallbacks>) -> SettingsChangeHandler {
-    Rc::new(move |id: &JsString, new_value: &JsString| {
-        let boolean = new_value == "true";
-        let Ok(id) = id.to_utf8() else {
-            return;
-        };
-        match id.as_str() {
-            "autocompact" => (callbacks.on_auto_compact_change)(boolean),
-            "show-images" => (callbacks.on_show_images_change)(boolean),
-            "image-width-cells" => (callbacks.on_image_width_cells_change)(parse_int(new_value.units(), 10)),
-            "auto-resize-images" => (callbacks.on_auto_resize_images_change)(boolean),
-            "block-images" => (callbacks.on_block_images_change)(boolean),
-            "skill-commands" => (callbacks.on_enable_skill_commands_change)(boolean),
-            "steering-mode" => {
-                if let Some(mode) = SteeringMode::parse(new_value) {
-                    (callbacks.on_steering_mode_change)(mode);
-                }
-            }
-            "follow-up-mode" => {
-                if let Some(mode) = SteeringMode::parse(new_value) {
-                    (callbacks.on_follow_up_mode_change)(mode);
-                }
-            }
-            "transport" => {
-                if let Some(transport) = parse_transport(new_value) {
-                    (callbacks.on_transport_change)(transport);
-                }
-            }
-            "http-idle-timeout" => {
-                if let Some((_, timeout_ms)) = HTTP_IDLE_TIMEOUT_CHOICES.iter().find(|(label, _)| new_value == *label) {
-                    (callbacks.on_http_idle_timeout_ms_change)(*timeout_ms as f64);
-                }
-            }
-            "hide-thinking" => (callbacks.on_hide_thinking_block_change)(boolean),
-            "mermaid-rendering" => {
-                let mode = if new_value == "off" {
-                    MermaidRenderingMode::Off
-                } else if new_value == "final" {
-                    MermaidRenderingMode::Final
-                } else {
-                    MermaidRenderingMode::Streaming
-                };
-                (callbacks.on_mermaid_rendering_mode_change)(mode);
-            }
-            "hide-tool-output" => (callbacks.on_hide_tool_output_change)(boolean),
-            "hide-coordination-messages" => (callbacks.on_hide_coordination_messages_change)(boolean),
-            "collapse-changelog" => (callbacks.on_collapse_changelog_change)(boolean),
-            "quiet-startup" => (callbacks.on_quiet_startup_change)(boolean),
-            "install-telemetry" => (callbacks.on_enable_install_telemetry_change)(boolean),
-            "default-project-trust" => {
-                if let Some(trust) = default_project_trust_from_label(new_value) {
-                    (callbacks.on_default_project_trust_change)(trust);
-                }
-            }
-            "double-escape-action" => {
-                if let Some(action) = parse_double_escape(new_value) {
-                    (callbacks.on_double_escape_action_change)(action);
-                }
-            }
-            "tree-filter-mode" => {
-                if let Some(mode) = parse_tree_filter(new_value) {
-                    (callbacks.on_tree_filter_mode_change)(mode);
-                }
-            }
-            "show-hardware-cursor" => (callbacks.on_show_hardware_cursor_change)(boolean),
-            "editor-padding" => (callbacks.on_editor_padding_x_change)(parse_int(new_value.units(), 10)),
-            "output-padding" => (callbacks.on_output_pad_change)(if new_value == "0" { 0 } else { 1 }),
-            "autocomplete-max-visible" => {
-                (callbacks.on_autocomplete_max_visible_change)(parse_int(new_value.units(), 10));
-            }
-            "clear-on-shrink" => (callbacks.on_clear_on_shrink_change)(boolean),
-            "terminal-progress" => (callbacks.on_show_terminal_progress_change)(boolean),
-            "theme" => (callbacks.on_theme_change)(new_value),
-            _ => {}
+/// Values of the project-overridable rows, before an input changes one of them.
+fn overridable_row_values(settings_list: &SettingsList) -> Vec<(JsString, JsString)> {
+    ROW_SETTINGS_KEYS
+        .iter()
+        .filter_map(|(id, _)| {
+            let id = JsString::from(*id);
+            settings_list.value(&id).map(|value| (id, value))
+        })
+        .collect()
+}
+
+/// The settings-file key path behind each row that a trusted project file can override.
+pub const ROW_SETTINGS_KEYS: &[(&str, &[&str])] = &[
+    ("autocompact", &["compaction", "enabled"]),
+    ("show-images", &["terminal", "showImages"]),
+    ("image-width-cells", &["terminal", "imageWidthCells"]),
+    ("auto-resize-images", &["images", "autoResize"]),
+    ("block-images", &["images", "blockImages"]),
+    ("skill-commands", &["enableSkillCommands"]),
+    ("transport", &["transport"]),
+    ("http-idle-timeout", &["httpIdleTimeoutMs"]),
+    ("mermaid-rendering", &["markdown", "mermaid"]),
+    ("hide-tool-output", &["hideToolOutput"]),
+    ("hide-coordination-messages", &["hideCoordinationMessages"]),
+    ("collapse-changelog", &["collapseChangelog"]),
+    ("quiet-startup", &["quietStartup"]),
+    ("install-telemetry", &["enableInstallTelemetry"]),
+    ("default-project-trust", &["defaultProjectTrust"]),
+    ("double-escape-action", &["doubleEscapeAction"]),
+    ("tree-filter-mode", &["treeFilterMode"]),
+    ("show-hardware-cursor", &["showHardwareCursor"]),
+    ("editor-padding", &["editorPaddingX"]),
+    ("output-padding", &["outputPad"]),
+    ("autocomplete-max-visible", &["autocompleteMaxVisible"]),
+    ("clear-on-shrink", &["terminal", "clearOnShrink"]),
+    ("terminal-progress", &["terminal", "showTerminalProgress"]),
+    ("theme", &["theme"]),
+];
+
+fn build_change_handler(
+    callbacks: Rc<SettingsCallbacks>,
+    overridden_rows: Rc<RefCell<Vec<JsString>>>,
+) -> SettingsChangeHandler {
+    Rc::new(move |row: &JsString, new_value: &JsString| {
+        apply_row_change(&callbacks, row, new_value);
+        if (callbacks.is_project_override)(row) {
+            overridden_rows.borrow_mut().push(row.clone());
         }
     })
+}
+
+fn apply_row_change(callbacks: &SettingsCallbacks, id: &JsString, new_value: &JsString) {
+    let boolean = new_value == "true";
+    let Ok(id) = id.to_utf8() else {
+        return;
+    };
+    match id.as_str() {
+        "autocompact" => (callbacks.on_auto_compact_change)(boolean),
+        "show-images" => (callbacks.on_show_images_change)(boolean),
+        "image-width-cells" => (callbacks.on_image_width_cells_change)(parse_int(new_value.units(), 10)),
+        "auto-resize-images" => (callbacks.on_auto_resize_images_change)(boolean),
+        "block-images" => (callbacks.on_block_images_change)(boolean),
+        "skill-commands" => (callbacks.on_enable_skill_commands_change)(boolean),
+        "steering-mode" => {
+            if let Some(mode) = SteeringMode::parse(new_value) {
+                (callbacks.on_steering_mode_change)(mode);
+            }
+        }
+        "follow-up-mode" => {
+            if let Some(mode) = SteeringMode::parse(new_value) {
+                (callbacks.on_follow_up_mode_change)(mode);
+            }
+        }
+        "transport" => {
+            if let Some(transport) = parse_transport(new_value) {
+                (callbacks.on_transport_change)(transport);
+            }
+        }
+        "http-idle-timeout" => {
+            if let Some((_, timeout_ms)) = HTTP_IDLE_TIMEOUT_CHOICES.iter().find(|(label, _)| new_value == *label) {
+                (callbacks.on_http_idle_timeout_ms_change)(*timeout_ms as f64);
+            }
+        }
+        "hide-thinking" => (callbacks.on_hide_thinking_block_change)(boolean),
+        "mermaid-rendering" => {
+            let mode = if new_value == "off" {
+                MermaidRenderingMode::Off
+            } else if new_value == "final" {
+                MermaidRenderingMode::Final
+            } else {
+                MermaidRenderingMode::Streaming
+            };
+            (callbacks.on_mermaid_rendering_mode_change)(mode);
+        }
+        "hide-tool-output" => (callbacks.on_hide_tool_output_change)(boolean),
+        "hide-coordination-messages" => (callbacks.on_hide_coordination_messages_change)(boolean),
+        "collapse-changelog" => (callbacks.on_collapse_changelog_change)(boolean),
+        "quiet-startup" => (callbacks.on_quiet_startup_change)(boolean),
+        "install-telemetry" => (callbacks.on_enable_install_telemetry_change)(boolean),
+        "default-project-trust" => {
+            if let Some(trust) = default_project_trust_from_label(new_value) {
+                (callbacks.on_default_project_trust_change)(trust);
+            }
+        }
+        "double-escape-action" => {
+            if let Some(action) = parse_double_escape(new_value) {
+                (callbacks.on_double_escape_action_change)(action);
+            }
+        }
+        "tree-filter-mode" => {
+            if let Some(mode) = parse_tree_filter(new_value) {
+                (callbacks.on_tree_filter_mode_change)(mode);
+            }
+        }
+        "show-hardware-cursor" => (callbacks.on_show_hardware_cursor_change)(boolean),
+        "editor-padding" => (callbacks.on_editor_padding_x_change)(parse_int(new_value.units(), 10)),
+        "output-padding" => (callbacks.on_output_pad_change)(if new_value == "0" { 0 } else { 1 }),
+        "autocomplete-max-visible" => {
+            (callbacks.on_autocomplete_max_visible_change)(parse_int(new_value.units(), 10));
+        }
+        "clear-on-shrink" => (callbacks.on_clear_on_shrink_change)(boolean),
+        "terminal-progress" => (callbacks.on_show_terminal_progress_change)(boolean),
+        "theme" => (callbacks.on_theme_change)(new_value),
+        _ => {}
+    }
 }
