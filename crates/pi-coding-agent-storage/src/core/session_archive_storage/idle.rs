@@ -33,6 +33,9 @@ use crate::utils::paths::{node_join, node_resolve};
 mod tests;
 
 const IDLE_AGE_MS: f64 = 30.0 * 24.0 * 60.0 * 60.0 * 1000.0;
+/// An `.archive-temp-` file this old belongs to an archive or restore that died before cleanup.
+const ABANDONED_TEMP_AGE_MS: f64 = 60.0 * 60.0 * 1000.0;
+const ARCHIVE_TEMP_MARKER: &str = ".jsonl.archive-temp-";
 const COMPARE_BUFFER_SIZE: usize = 64 * 1024;
 const ACTIVE_AGENT_TRANSCRIPTS_SQL: &str = "
  SELECT session_path AS path FROM multi_agent_agents
@@ -201,7 +204,9 @@ fn archive_pass(
     if let Some(current) = options.current_session_path.as_ref().filter(|path| !path.is_empty()) {
         protected.insert(node_resolve("", current).map_err(CallbackError::from)?);
     }
-    let cutoff = options.now.unwrap_or_else(pi_js_compat::date::js_now_millis) - IDLE_AGE_MS;
+    let now = options.now.unwrap_or_else(pi_js_compat::date::js_now_millis);
+    remove_abandoned_archive_temps(root, &references, now, &mut result)?;
+    let cutoff = now - IDLE_AGE_MS;
     for path in list_project_transcripts(root)? {
         assert_claim()?;
         let outcome = (|| {
@@ -234,7 +239,37 @@ fn realpath(path: &JsString) -> Result<JsString, CallbackError> {
         .map_err(|error| node_io(&error, "realpath", path))
 }
 
+/// Removes temp files left by a killed archive or restore: old enough and open in no process.
+fn remove_abandoned_archive_temps(
+    root: &JsString,
+    references: &HashSet<JsString>,
+    now: f64,
+    result: &mut IdleSessionArchiveResult,
+) -> Result<(), CallbackError> {
+    for path in list_project_files(root, |name| name.contains(ARCHIVE_TEMP_MARKER))? {
+        let outcome = (|| {
+            let metadata =
+                fs::symlink_metadata(encode_node_utf8(&path)).map_err(|error| node_io(&error, "lstat", &path))?;
+            if mtime_ms(&metadata) > now - ABANDONED_TEMP_AGE_MS || references.contains(&realpath(&path)?) {
+                return Ok(());
+            }
+            remove_force(&path)
+        })();
+        if let Err(error) = outcome {
+            result
+                .errors
+                .push(pi_js_compat::js_format!("{}: {}", path, error.message));
+        }
+    }
+    Ok(())
+}
+
 fn list_project_transcripts(root: &JsString) -> Result<Vec<JsString>, CallbackError> {
+    list_project_files(root, |name| name.ends_with(".jsonl"))
+}
+
+/// Regular files one directory below `root` whose names match `select`.
+fn list_project_files(root: &JsString, select: impl Fn(&JsString) -> bool) -> Result<Vec<JsString>, CallbackError> {
     let directories = read_directory_entries(root)?;
     let mut paths = Vec::new();
     for directory in directories {
@@ -255,7 +290,7 @@ fn list_project_transcripts(root: &JsString) -> Result<Vec<JsString>, CallbackEr
                 .file_type()
                 .map_err(|error| node_io(&error, "scandir", &dir))?
                 .is_file()
-                && name.ends_with(".jsonl")
+                && select(&name)
             {
                 paths.push(node_join(&dir, name));
             }

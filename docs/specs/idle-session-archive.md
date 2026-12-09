@@ -11,6 +11,7 @@ Port frozen `idle-session-archive.ts` in the existing [archive storage](../porti
 - [x] Public pass returns archived paths/errors. The background wrapper logs per-file messages and logs top-level errors with their enumerable fields, omitting V8 stack frames. Runtime creation starts it after detached cleanup, before awaiting the factory, unless standalone or without a control DB.
 - [x] Acquire the shared proper-lockfile claim on `<agentDir>/sessions` for the whole pass. A competing pass returns empty without touching files; a vanished root returns empty. Release after success or failure.
 - [x] Check claim ownership before each transcript and after compression, comparison and indexing. A compromised claim reports `ECOMPROMISED`, aborts publication and never releases a successor's claim.
+- [x] Remove `*.jsonl.archive-temp-*` files left by a killed archive or restore: under the claim, a pass deletes such a file when its mtime is over one hour old and no process holds it open; removal failures are per-file errors (round 95 EAZ-1, 2026-12-08). `idle::tests::archive_pass_removes_temp_files_abandoned_by_a_killed_archive_or_restore`.
 - [x] Runtime disposal awaits the retained startup task after teardown, including when teardown fails. `dispose_waits_for_startup_archive_after_teardown_fails` asserts that disposal remains pending until the archive task finishes, then returns the teardown error.
 
 ## Proof status

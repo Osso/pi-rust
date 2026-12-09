@@ -175,3 +175,53 @@ fn unlink_failure_unarchives_metadata_and_removes_published_target() {
     );
     assert!(read_session_metadata(&db, &target).unwrap().is_none());
 }
+
+#[test]
+fn archive_pass_removes_temp_files_abandoned_by_a_killed_archive_or_restore() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = root.path().join("agent");
+    let directory = agent.join("sessions/project");
+    fs::create_dir_all(&directory).unwrap();
+    let now = SystemTime::now();
+    let set_mtime = |path: &Path, time: SystemTime| {
+        File::open(path)
+            .unwrap()
+            .set_times(FileTimes::new().set_accessed(time).set_modified(time))
+            .unwrap();
+    };
+    let abandoned = directory.join("killed.jsonl.archive-temp-0b1c");
+    fs::write(&abandoned, b"").unwrap();
+    set_mtime(&abandoned, now - Duration::from_secs(2 * 60 * 60));
+    let in_progress = directory.join("restoring.jsonl.archive-temp-9f2e");
+    fs::write(&in_progress, b"partial").unwrap();
+    set_mtime(&in_progress, now - Duration::from_secs(60));
+    let old_but_open = directory.join("held.jsonl.archive-temp-77aa");
+    fs::write(&old_but_open, b"held").unwrap();
+    set_mtime(&old_but_open, now - Duration::from_secs(2 * 60 * 60));
+    let holder = File::open(&old_but_open).unwrap();
+    let unrelated = directory.join("notes.archive-temp-1");
+    fs::write(&unrelated, b"keep").unwrap();
+    set_mtime(&unrelated, now - Duration::from_secs(2 * 60 * 60));
+    let db = JsString::from(root.path().join("control.db").to_str().unwrap());
+    let seed = directory.join("seed.jsonl");
+    fs::write(&seed, SESSION).unwrap();
+    assert!(index_transcript(&db, &JsString::from(seed.to_str().unwrap()), &|| Ok(())).unwrap());
+    let sessions = JsString::from(agent.join("sessions").to_str().unwrap());
+    let options = IdleSessionArchiveOptions {
+        agent_dir: Some(JsString::from(agent.to_str().unwrap())),
+        now: None,
+        current_session_path: None,
+    };
+
+    let result = archive_pass(&db, &sessions, &options, &|| Ok(())).unwrap();
+
+    assert_eq!(result.errors, Vec::<JsString>::new());
+    assert!(!abandoned.exists(), "an old temp file nobody holds is removed");
+    assert!(
+        in_progress.exists(),
+        "a recent temp file may belong to a running restore"
+    );
+    assert!(old_but_open.exists(), "a temp file a process holds open stays");
+    assert!(unrelated.exists(), "only transcript temp files are removed");
+    drop(holder);
+}
