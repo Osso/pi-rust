@@ -6,7 +6,8 @@ impl InteractiveMode {
             self.show_status("No agents to select");
             return;
         };
-        let agents = store.list_agents();
+        let source_store = Arc::clone(store);
+        let agents_source: Rc<dyn Fn() -> Vec<AgentSnapshot>> = Rc::new(move || source_store.list_agents());
         let selected = store.get_selected_agent_id();
         let mode = self.ui_id.get();
         let on_select: Rc<dyn Fn(JsString)> = Rc::new(move |agent_id| {
@@ -36,7 +37,7 @@ impl InteractiveMode {
                 ));
             });
         });
-        let switcher = AgentSwitcherComponent::new(agents, selected, on_select, on_cancel, on_inactive);
+        let switcher = AgentSwitcherComponent::new(agents_source, selected, on_select, on_cancel, on_inactive);
         self.show_selector(component(switcher));
     }
 

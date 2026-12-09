@@ -260,7 +260,7 @@ fn agent_switcher_main_thread_selection_is_native() {
     let selected = Rc::new(std::cell::RefCell::new(None));
     let callback = selected.clone();
     let mut switcher = AgentSwitcherComponent::new(
-        vec![],
+        Rc::new(Vec::new),
         None,
         Rc::new(move |id| *callback.borrow_mut() = Some(id)),
         Rc::new(|| {}),

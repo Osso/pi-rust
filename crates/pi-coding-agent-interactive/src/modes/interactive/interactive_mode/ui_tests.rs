@@ -7134,6 +7134,42 @@ async fn agent_switcher_opens_without_agents_and_reports_the_selection() {
         .await;
 }
 
+/// QA r87: the open `/agents` switcher follows lifecycle changes, like the status widget,
+/// instead of showing the list from when it opened.
+#[tokio::test(flavor = "current_thread")]
+async fn open_agent_switcher_shows_a_child_finishing() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let store = test_store();
+            let child = spawn_agent(&store, "Builder", Some(1), None, None);
+            let (mode, terminal, _faux, _temp) = build_mode_with_store(Arc::clone(&store)).await;
+            let mut events = start(&mode).await;
+            pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
+            mode.show_agent_switcher();
+            let switcher = || {
+                pi_tui::utils::strip_terminal_sequences(JsString::join(
+                    mode.editor_container.borrow_mut().render(160),
+                    "\n",
+                ))
+                .to_utf8_lossy()
+            };
+            let before = switcher();
+            assert!(before.contains("Builder") && before.contains("running"), "{before}");
+
+            let mut snapshot = store.get_agent(&child).expect("agent");
+            snapshot.lifecycle = AgentLifecycle::Completed;
+            snapshot.revision += 1;
+            store.publish_lifecycle_coordinator_snapshot(&snapshot).unwrap();
+            mode.poll_multi_agent_updates();
+
+            let after = switcher();
+            assert!(!after.contains("running"), "{after}");
+            assert!(after.contains("1 closed agent hidden"), "{after}");
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn agent_slot_keybindings_select_active_agents_and_main() {
     let local = tokio::task::LocalSet::new();

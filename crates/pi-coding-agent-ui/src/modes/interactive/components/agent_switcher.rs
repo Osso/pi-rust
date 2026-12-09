@@ -106,8 +106,12 @@ fn build_agent_rows(agents: &[AgentSnapshot]) -> Vec<AgentSwitcherRow> {
     rows
 }
 
+/// Returns the current agents; the switcher reads it on every render so it stays live.
+pub type AgentListSource = Rc<dyn Fn() -> Vec<AgentSnapshot>>;
+
 struct AgentSwitcherList {
     all_agents: Vec<AgentSnapshot>,
+    agents_source: AgentListSource,
     on_cancel: Rc<dyn Fn()>,
     on_inactive_select: Rc<dyn Fn(AgentSnapshot)>,
     on_select: Rc<dyn Fn(JsString)>,
@@ -118,12 +122,13 @@ struct AgentSwitcherList {
 
 impl AgentSwitcherList {
     fn new(
-        agents: Vec<AgentSnapshot>,
+        agents_source: AgentListSource,
         selected_agent_id: Option<JsString>,
         on_select: Rc<dyn Fn(JsString)>,
         on_cancel: Rc<dyn Fn()>,
         on_inactive_select: Rc<dyn Fn(AgentSnapshot)>,
     ) -> Self {
+        let agents = agents_source();
         let active_agents: Vec<AgentSnapshot> = agents
             .iter()
             .filter(|agent| is_active_lifecycle(agent.lifecycle))
@@ -135,6 +140,7 @@ impl AgentSwitcherList {
             .map_or(0, |index| index + 1);
         Self {
             all_agents: agents,
+            agents_source,
             on_cancel,
             on_inactive_select,
             on_select,
@@ -240,13 +246,26 @@ impl AgentSwitcherList {
     }
 
     fn toggle_closed_agents(&mut self) {
+        self.keep_highlight_across(|list| list.show_closed_agents = !list.show_closed_agents);
+    }
+
+    /// Reloads the agents so lifecycle changes show while the switcher is open (QA r87: a
+    /// finished child stayed `running` here while the status widget showed it done).
+    fn refresh_agents(&mut self) {
+        let agents = (self.agents_source)();
+        self.keep_highlight_across(|list| list.all_agents = agents);
+    }
+
+    /// Applies `change` to the visible rows and keeps the highlighted agent highlighted when it is
+    /// still listed; otherwise clamps the highlight to the new row count.
+    fn keep_highlight_across(&mut self, change: impl FnOnce(&mut Self)) {
         let current_rows = self.agent_rows();
         let highlighted_id = self
             .selected_index
             .checked_sub(1)
             .and_then(|index| current_rows.get(index))
             .map(|row| row.agent.id.clone());
-        self.show_closed_agents = !self.show_closed_agents;
+        change(self);
 
         let updated_rows = self.agent_rows();
         let highlighted_row = highlighted_id
@@ -275,6 +294,7 @@ impl AgentSwitcherList {
 
 impl Component for AgentSwitcherList {
     fn render(&mut self, width: usize) -> Vec<JsString> {
+        self.refresh_agents();
         let mut lines = self.render_visible_rows(width);
         let row_count = self.agent_rows().len() + 1;
         if row_count > MAX_VISIBLE_AGENTS {
@@ -370,13 +390,19 @@ pub struct AgentSwitcherComponent {
 
 impl AgentSwitcherComponent {
     pub fn new(
-        agents: Vec<AgentSnapshot>,
+        agents_source: AgentListSource,
         selected_agent_id: Option<JsString>,
         on_select: Rc<dyn Fn(JsString)>,
         on_cancel: Rc<dyn Fn()>,
         on_inactive_select: Rc<dyn Fn(AgentSnapshot)>,
     ) -> Self {
-        let list = AgentSwitcherList::new(agents, selected_agent_id, on_select, on_cancel, on_inactive_select);
+        let list = AgentSwitcherList::new(
+            agents_source,
+            selected_agent_id,
+            on_select,
+            on_cancel,
+            on_inactive_select,
+        );
         let list = component(list);
 
         let mut container = Container::new();
