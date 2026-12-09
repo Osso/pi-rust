@@ -54,8 +54,13 @@ pub(super) fn build_completion_value(path: &JsString, is_at_prefix: bool, is_quo
     JsString::from(prefix) + "\"" + &quoted + "\""
 }
 
+/// Windows separators shown as `/`. Elsewhere `\` is an ordinary filename character and is kept.
 pub(super) fn to_display_path(value: &JsString) -> JsString {
-    value.replace("\\", "/")
+    if cfg!(windows) {
+        value.replace("\\", "/")
+    } else {
+        value.clone()
+    }
 }
 
 fn escape_regex(value: &JsString) -> JsString {

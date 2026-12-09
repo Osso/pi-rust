@@ -425,7 +425,11 @@ async fn completion_escapes_a_double_quote_inside_the_quoted_path() {
     setup_folder(
         base.path(),
         &[],
-        &[("nested/double\"quote.txt", "x"), ("nested/mix\" quote.txt", "x")],
+        &[
+            ("nested/double\"quote.txt", "x"),
+            ("nested/mix\" quote.txt", "x"),
+            ("nested/probe\\slash\"quote.txt", "x"),
+        ],
     );
     let provider = provider(Vec::new(), base.path().to_str().unwrap(), Some(fd));
 
@@ -443,6 +447,19 @@ async fn completion_escapes_a_double_quote_inside_the_quoted_path() {
         values.contains(&JsString::from("@\"nested/mix\\\" quote.txt\"")),
         "{values:?}"
     );
+
+    // On Linux a backslash is part of the name: it is kept, and escaped inside the quotes.
+    let expected = "\"nested/probe\\\\slash\\\"quote.txt\"";
+    let result = suggestions(&provider, &["nested/pro"], 0, 10, true)
+        .await
+        .expect("plain backslash completion");
+    let values: Vec<JsString> = result.items.iter().map(|item| item.value.clone()).collect();
+    assert_eq!(values, vec![JsString::from(expected)]);
+    let result = suggestions(&provider, &["@nested/pro"], 0, 11, false)
+        .await
+        .expect("@ backslash completion");
+    let values: Vec<JsString> = result.items.iter().map(|item| item.value.clone()).collect();
+    assert!(values.contains(&(JsString::from("@") + expected)), "{values:?}");
 }
 
 #[tokio::test]
