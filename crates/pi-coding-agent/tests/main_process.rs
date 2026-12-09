@@ -1253,6 +1253,46 @@ fn cli_fork_keeps_the_unfinished_goal_of_the_source_session() {
     assert_eq!(forked_goal["pauseReason"], "Paused by user.");
 }
 
+#[test]
+fn subagent_of_a_local_session_id_links_the_child_to_its_transcript() {
+    use pi_coding_agent::core::session_control_db::{get_control_db_path, list_session_metadata};
+    use pi_js_compat::js_json::JsString;
+
+    let fixture = fixture();
+    let port = spawn_sse_server(SSE_BODY.to_owned());
+    let models = serde_json::json!({"providers": {"demo": {
+        "baseUrl": format!("http://127.0.0.1:{port}/v1"),
+        "api": "openai-completions",
+        "models": [{"id": "demo-model", "name": "Demo", "input": ["text"],
+            "contextWindow": 64000, "maxTokens": 4096}],
+    }}});
+    std::fs::write(fixture.agent_dir.join("models.json"), models.to_string()).expect("models.json");
+    let print_args = ["--print", "--model", "demo/demo-model", "--api-key", "test"];
+    let parent = run_rust(&fixture, &[&print_args[..], &["parent turn"]].concat());
+    assert_eq!(parent.code, 0, "{}", parent.stderr);
+    let control_db = get_control_db_path(JsString::from(fixture.state_dir.to_str().expect("state dir")));
+    let sessions = list_session_metadata(control_db.clone()).expect("session metadata");
+    let [parent_session] = sessions.as_slice() else {
+        panic!("expected one parent session: {sessions:?}");
+    };
+
+    let parent_id = parent_session.id.to_utf8_lossy();
+    let child = run_rust(
+        &fixture,
+        &[&print_args[..], &["--subagent-of", &parent_id, "child turn"]].concat(),
+    );
+    assert_eq!(child.code, 0, "{}", child.stderr);
+    let sessions = list_session_metadata(control_db).expect("session metadata");
+    let child_session = sessions
+        .iter()
+        .find(|session| session.id != parent_session.id)
+        .unwrap_or_else(|| panic!("expected the child session: {sessions:?}"));
+    assert_eq!(
+        child_session.parent_session_path.as_ref(),
+        Some(&parent_session.session_path)
+    );
+}
+
 #[tokio::test]
 async fn package_progress_precedes_the_package_manager_output() {
     use std::process::Stdio;

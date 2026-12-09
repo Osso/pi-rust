@@ -235,11 +235,30 @@ pub async fn create_session_manager(
         ..Default::default()
     };
     if let Some(parent) = parsed.subagent_of.as_deref().filter(|parent| !parent.is_empty()) {
-        options.parent_session = Some(JsString::from(parent));
+        let parent = JsString::from(parent);
+        options.parent_session = Some(local_parent_transcript_path(parent, cwd, session_dir, control_db_path)?);
         options.is_subagent = true;
         options.subagent_name = parsed.name.as_deref().map(JsString::from);
     }
     SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| report_session_error(&error))
+}
+
+/// `--subagent-of`: a local session ID is stored as that session's transcript path, the link
+/// `/delete` and child listings follow. Paths and remote `host/session/agent` refs stay as given.
+fn local_parent_transcript_path(
+    parent: JsString,
+    cwd: &JsString,
+    session_dir: Option<&JsString>,
+    control_db_path: Option<&JsString>,
+) -> MainResult<JsString> {
+    let found = find_local_session_by_exact_id(&parent, cwd, session_dir, control_db_path).map_err(|error| {
+        console_error(Chalk::stdout().red(js_format!("Error: {}", error)));
+        MainExit(1)
+    })?;
+    Ok(match found {
+        Some(ResolvedSession::Local(path)) => path,
+        _ => parent,
+    })
 }
 
 /// Resolves a `--session`/`--fork` argument to `(path, found_by_id)`; `found_by_id` is false
