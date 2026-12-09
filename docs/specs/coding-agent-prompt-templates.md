@@ -10,7 +10,7 @@ This feature parses command arguments, substitutes them into prompt templates, a
 - [x] `${N:-default}` tests only argument `N`. `$@`, `$ARGUMENTS`, and slices join without a default. `$*` and `${*:-default}` remain literal text.
 - [x] Return loaded templates with warning diagnostics for file read or YAML parse failures; continue loading valid sibling templates.
 - [x] For directory and explicit-file discovery, skip a `.md` file whose basename contains ASCII space (U+0020). Before reading the file, emit one `warning` with its resolved path and the message `Prompt template filenames must not contain spaces.` Keep warnings in discovery order.
-- [x] Accept spaces in parent directories, tabs and nonbreaking spaces in filenames, and the filename `.md` (template name `.md`). Do not apply the filename check to programmatic templates.
+- [x] Accept spaces in parent directories, tabs and nonbreaking spaces in filenames, and the filename `.md` (template name `.md`) in `--prompt-template` files and directories. Automatic discovery of the global and project `prompts/` directories skips dotfiles like every resource scan, so a file named `.md` there is not loaded (QA r111). Do not apply the filename check to programmatic templates.
 - [x] In resource-loader output, prompt-load warnings precede name-collision diagnostics.
 - [x] Use string-valued `description` and `argument-hint` frontmatter fields; use the first non-empty body line when `description` is not a string, and omit a non-string hint.
 
