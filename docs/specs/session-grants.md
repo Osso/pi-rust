@@ -1,0 +1,39 @@
+# Session grants
+
+Session grants let one approval of a Secrets Broker scope (for example `mysql-gc:prod`) or of a network destination cover a whole pi session tree until the session is archived or revoked. User decisions 2026-12-09: pi server attests sessions; a grant lasts until archive or revoke; it covers the root session and all descendants (local and hub-dispatched sub-agents, `host=aso` tool calls); network grants use a picker (default `host:port`, widen to all ports, local network or all networks).
+
+## Current state (VERIFIED 2026-12-09, aso)
+
+- The broker keys grants by process. It climbs from the requester to the outermost `pi` (comm) ancestor, which is `pi server`, so one approval covers every session under that server until it exits. Grants are memory-only.
+- appfw keys allow rules by executable (+ port; any host for 80/443) and stores them permanently in `~/.config/appfw/rules.d/user.toml`.
+- `PI_SESSION_ID`/`PI_TOOL` are environment labels. A process can forge them; config-guard and appfw show them only.
+- session-dialog has no clickable controls: Enter = allow, Esc = deny, with a countdown.
+- Local sub-agents run inside their parent's worker process. A hub-dispatched child gets only its direct parent (`--subagent-of pi-host://<host>/<session>/<agent>`), not the root.
+
+## Requirements
+
+### Identity (pi-rust)
+- [ ] Each session records its root session reference `<host>/<session id>`: itself for a main session; the dispatcher's root for a hub-dispatched child (carried in the dispatch request as an optional field; an older sender without it falls back to the direct parent). Stored in the control DB with a migration.
+- [ ] `pi server` answers attestation requests on a dedicated socket: given `pid` + process start time, return `{session id, root session ref, session label, state}` when the pid is a live worker of this server, a detached runner recorded for one of its sessions, or a descendant of either; otherwise `unknown`. State is `active`, `archived` or `deleted`. The reply never depends on the requester's environment.
+- [ ] Attestation clients verify the server through `SO_PEERCRED`: uid of the session user, `/proc/<pid>/exe` equal to the installed pi binary, argv `server`.
+- [ ] Wire: abstract Unix stream socket `@pi-attest-<uid>` (the broker user cannot reach `$XDG_RUNTIME_DIR/pi`). One JSON request line `{"pid":<u32>,"startTime":<u64 clock ticks, /proc/<pid>/stat field 22>}`, one reply line `{"status":"known","sessionId":"…","rootRef":"<host>/<session id>","label":"…","state":"active|archived|deleted"}` or `{"status":"unknown"}`; a second request form `{"rootRef":"…"}` returns `{"state":…}` for grant re-checks. Bounded: 4 KiB request, 2 s timeout.
+
+### Secrets Broker (secrets-broker, authd, session-dialog)
+- [ ] When the requester descends from a pi process, the broker asks pi server for attestation. A known session makes the principal `PiSession{root ref}`; `unknown` keeps today's process principal.
+- [ ] The approval dialog offers: allow once (today's process grant), allow for this pi session (labelled with the session name and root ref), deny.
+- [ ] Session grants are persisted by the broker (state file, mode 0600, owner secrets-broker) keyed by root ref and scope, and survive broker, pi server and worker restarts.
+- [ ] A session grant is removed when pi reports the root `archived` or `deleted`, or on revoke. The broker re-checks the root state before using a grant.
+- [ ] New broker operations for pi server (verified as above): list session grants for a root, revoke one or all.
+
+### Network (appfw, session-dialog)
+- [ ] appfw asks pi server for attestation of the connecting process (same rule as the broker).
+- [ ] The network dialog is a picker. Defaults: destination `host:port` and lifetime "this pi session" when the process is attested, else "always". Keys widen the destination: port → all ports; address → local network (the subnet of the outgoing interface) → all networks. Lifetimes: once, this pi session, always.
+- [ ] Session rules are stored by appfw outside `user.toml`, keyed by root ref, and are removed on archive, delete or revoke. "Always" keeps today's permanent per-executable rule.
+- [ ] appfw gets a control socket for pi server: list and revoke session rules.
+
+### pi-rust user surface
+- [ ] `/grants` lists the session tree's broker and network grants and revokes the selected one.
+- [ ] Archive and delete revoke the session's grants (broker and appfw) before the records are removed.
+
+## Open points
+- A same-user process could bind the attestation socket name first; clients reject it by the peer check, so attestation fails closed (falls back to per-process grants).
