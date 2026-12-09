@@ -606,47 +606,10 @@ fn finish_responses_output_item(
     let content_index = get_slot(output_slots, output_index, slot_kind);
 
     match item.get("type").and_then(ingress_metadata_text).as_deref() {
-        Some("image_generation_call")
-            if item.get("status").and_then(ingress_metadata_text).as_deref() == Some("completed")
-                && item.get("result").is_some_and(is_truthy) =>
-        {
-            output.image_generation_result = Some(ImageContent::new(
-                item.get("result")
-                    .and_then(ingress_metadata_text)
-                    .as_deref()
-                    .unwrap_or(""),
-                "image/png",
-            ));
-        }
-        Some("image_generation_call")
-            if item.get("status").and_then(ingress_metadata_text).as_deref() == Some("failed") =>
-        {
-            output.image_generation_result = None;
-        }
+        Some("image_generation_call") => finish_responses_image_item(&item, output),
         Some("reasoning") if slot_kind == "thinking" => {
             let content_index = content_index.expect("thinking slot has an index");
-            let summary_text = join_content_text(item.get("summary"));
-            let content_text = join_content_text(item.get("content"));
-            if let AssistantContent::Thinking(block) = &mut output.content[content_index] {
-                let existing = block.thinking.clone();
-                block.thinking = if !summary_text.is_empty() {
-                    summary_text
-                } else if !content_text.is_empty() {
-                    content_text
-                } else {
-                    existing
-                };
-                block.thinking_signature = Some(pi_js_compat::js_json::stringify_lossless(&item));
-            }
-            let content = match &output.content[content_index] {
-                AssistantContent::Thinking(block) => block.thinking.clone(),
-                _ => String::new().into(),
-            };
-            sender.push(AssistantMessageEvent::ThinkingEnd {
-                content_index,
-                content,
-                partial: output.clone(),
-            });
+            finish_responses_reasoning_item(&item, content_index, output, sender);
             output_slots.remove(&output_index);
         }
         Some("message") if slot_kind == "text" => {
@@ -659,29 +622,86 @@ fn finish_responses_output_item(
                 && item.get("status").and_then(ingress_metadata_text).as_deref() != Some("incomplete") =>
         {
             let content_index = content_index.expect("tool slot has an index");
-            let AssistantContent::ToolCall(block) = &mut output.content[content_index] else {
-                return;
-            };
-            let arguments = item
-                .get("arguments")
-                .and_then(JsValue::as_string)
-                .filter(|arguments| !arguments.is_empty())
-                .cloned()
-                .or_else(|| block.partial_json.clone());
-            let (arguments, error) = parse_tool_call_argument_parts(arguments.as_ref());
-            block.arguments = arguments;
-            block.arguments_error = error.map(Box::new);
-            block.partial_json = None;
-            let tool_call = block.clone();
-            sender.push(AssistantMessageEvent::ToolCallEnd {
-                content_index,
-                tool_call: Box::new(tool_call),
-                partial: output.clone(),
-            });
-            output_slots.remove(&output_index);
+            finish_responses_tool_item(&item, output_slots, output_index, content_index, output, sender);
         }
         _ => {}
     }
+}
+
+fn finish_responses_image_item(item: &JsValue, output: &mut AssistantMessage) {
+    if item.get("status").and_then(ingress_metadata_text).as_deref() == Some("completed")
+        && item.get("result").is_some_and(is_truthy)
+    {
+        output.image_generation_result = Some(ImageContent::new(
+            item.get("result")
+                .and_then(ingress_metadata_text)
+                .as_deref()
+                .unwrap_or(""),
+            "image/png",
+        ));
+    } else if item.get("status").and_then(ingress_metadata_text).as_deref() == Some("failed") {
+        output.image_generation_result = None;
+    }
+}
+
+fn finish_responses_reasoning_item(
+    item: &JsValue,
+    content_index: usize,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+) {
+    let summary_text = join_content_text(item.get("summary"));
+    let content_text = join_content_text(item.get("content"));
+    if let AssistantContent::Thinking(block) = &mut output.content[content_index] {
+        let existing = block.thinking.clone();
+        block.thinking = if !summary_text.is_empty() {
+            summary_text
+        } else if !content_text.is_empty() {
+            content_text
+        } else {
+            existing
+        };
+        block.thinking_signature = Some(pi_js_compat::js_json::stringify_lossless(item));
+    }
+    let content = match &output.content[content_index] {
+        AssistantContent::Thinking(block) => block.thinking.clone(),
+        _ => String::new().into(),
+    };
+    sender.push(AssistantMessageEvent::ThinkingEnd {
+        content_index,
+        content,
+        partial: output.clone(),
+    });
+}
+
+fn finish_responses_tool_item(
+    item: &JsValue,
+    output_slots: &mut BTreeMap<Option<u64>, Slot>,
+    output_index: Option<u64>,
+    content_index: usize,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+) {
+    let AssistantContent::ToolCall(block) = &mut output.content[content_index] else {
+        return;
+    };
+    let arguments = item
+        .get("arguments")
+        .and_then(JsValue::as_string)
+        .filter(|arguments| !arguments.is_empty())
+        .cloned()
+        .or_else(|| block.partial_json.clone());
+    let (arguments, error) = parse_tool_call_argument_parts(arguments.as_ref());
+    block.arguments = arguments;
+    block.arguments_error = error.map(Box::new);
+    block.partial_json = None;
+    let tool_call = block.clone();
+    sender.push(AssistantMessageEvent::ToolCallEnd {
+        content_index,
+        tool_call: Box::new(tool_call),
+        partial: output.clone(),
+    });
+    output_slots.remove(&output_index);
 }
 
 fn finish_responses_text_item(
@@ -715,13 +735,28 @@ fn finish_responses_text_item(
     });
 }
 
-fn finish_incomplete_response(
-    response: &JsValue,
+fn finish_completed_response(
+    event: &JsValue,
     output: &mut AssistantMessage,
     model: &Model,
     options: Option<&OpenAIResponsesStreamOptions>,
+    saw_terminal_response_event: &mut bool,
 ) -> Result<(), JsString> {
-    finalize_response(response, output, model, options).map_err(JsString::from)?;
+    *saw_terminal_response_event = true;
+    let response = event.get("response").cloned().unwrap_or(JsValue::Null);
+    finalize_response(&response, output, model, options).map_err(JsString::from)
+}
+
+fn finish_incomplete_response(
+    event: &JsValue,
+    output: &mut AssistantMessage,
+    model: &Model,
+    options: Option<&OpenAIResponsesStreamOptions>,
+    saw_terminal_response_event: &mut bool,
+) -> Result<(), JsString> {
+    let response = event.get("response").cloned().unwrap_or(JsValue::Null);
+    *saw_terminal_response_event = true;
+    finalize_response(&response, output, model, options).map_err(JsString::from)?;
     output.stop_reason = StopReason::Length;
     let reason = response
         .get("incomplete_details")
@@ -778,79 +813,16 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
             Ok(None) => break,
             Err(error) => return Err(ResponsesStreamFailure::Source(error)),
         };
-        validate_responses_metadata(&event).map_err(|error| ResponsesStreamFailure::Message(error.into()))?;
-        let event_type = event.get("type").and_then(ingress_metadata_text).unwrap_or_default();
-        let output_index = event.get("output_index").and_then(JsValue::as_u64);
-
-        match event_type.as_str() {
-            "response.created" => {
-                if let Some(id) = event
-                    .get("response")
-                    .and_then(|response| response.get("id"))
-                    .and_then(ingress_metadata_text)
-                    .as_deref()
-                {
-                    output.response_id = Some(id.to_owned());
-                }
-            }
-            "response.output_item.added" => {
-                let item = event.get("item").cloned().unwrap_or(JsValue::Null);
-                create_slot(&mut output_slots, output_index, &item, output, sender);
-            }
-            "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
-                append_responses_reasoning_delta(&event, &output_slots, output_index, output, sender);
-            }
-            "response.reasoning_summary_part.done" => {
-                append_responses_summary_separator(&output_slots, output_index, output, sender);
-            }
-            "response.output_text.delta" | "response.refusal.delta" => {
-                append_responses_text_delta(&event, &mut output_slots, output_index, output, sender);
-            }
-            "response.function_call_arguments.delta" => {
-                append_responses_tool_arguments_delta(&event, &output_slots, output_index, output, sender);
-            }
-            "response.function_call_arguments.done" => {
-                complete_responses_tool_arguments_delta(&event, &output_slots, output_index, output, sender);
-            }
-            "response.image_generation_call.partial_image" => {
-                output.image_generation_result = Some(ImageContent::new(
-                    event
-                        .get("partial_image_b64")
-                        .and_then(ingress_metadata_text)
-                        .as_deref()
-                        .unwrap_or(""),
-                    "image/png",
-                ));
-            }
-            "response.output_item.done" => {
-                finish_responses_output_item(&event, &mut output_slots, output_index, output, sender);
-            }
-            "response.completed" => {
-                saw_terminal_response_event = true;
-                let response = event.get("response").cloned().unwrap_or(JsValue::Null);
-                finalize_response(&response, output, model, options)
-                    .map_err(|error| ResponsesStreamFailure::Message(error.into()))?;
-            }
-            "response.incomplete" => {
-                let response = event.get("response").cloned().unwrap_or(JsValue::Null);
-                saw_terminal_response_event = true;
-                finish_incomplete_response(&response, output, model, options)
-                    .map_err(ResponsesStreamFailure::Message)?;
-            }
-            "error" => {
-                return Err(ResponsesStreamFailure::Message(JsString::join(
-                    [
-                        format!("Error Code {}: ", js_string(event.get("code"))).into(),
-                        human_error_text(event.get("message")),
-                    ],
-                    "",
-                )));
-            }
-            "response.failed" => {
-                return Err(ResponsesStreamFailure::Message(responses_failed_error(&event)));
-            }
-            _ => {}
-        }
+        dispatch_responses_event(
+            &event,
+            &mut output_slots,
+            output,
+            sender,
+            model,
+            options,
+            &mut saw_terminal_response_event,
+        )
+        .map_err(ResponsesStreamFailure::Message)?;
     }
 
     if !saw_terminal_response_event {
@@ -862,6 +834,93 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
     }
     settle_unfinished_tool_calls(output).map_err(ResponsesStreamFailure::Message)?;
     Ok(())
+}
+
+fn dispatch_responses_event(
+    event: &JsValue,
+    output_slots: &mut BTreeMap<Option<u64>, Slot>,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    model: &Model,
+    options: Option<&OpenAIResponsesStreamOptions>,
+    saw_terminal_response_event: &mut bool,
+) -> Result<(), JsString> {
+    validate_responses_metadata(event).map_err(JsString::from)?;
+    let event_type = event.get("type").and_then(ingress_metadata_text).unwrap_or_default();
+    let output_index = event.get("output_index").and_then(JsValue::as_u64);
+
+    match event_type.as_str() {
+        "response.created" => record_responses_id(event, output),
+        "response.output_item.added" => add_responses_output_item(event, output_slots, output_index, output, sender),
+        "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
+            append_responses_reasoning_delta(event, output_slots, output_index, output, sender);
+        }
+        "response.reasoning_summary_part.done" => {
+            append_responses_summary_separator(output_slots, output_index, output, sender);
+        }
+        "response.output_text.delta" | "response.refusal.delta" => {
+            append_responses_text_delta(event, output_slots, output_index, output, sender);
+        }
+        "response.function_call_arguments.delta" => {
+            append_responses_tool_arguments_delta(event, output_slots, output_index, output, sender);
+        }
+        "response.function_call_arguments.done" => {
+            complete_responses_tool_arguments_delta(event, output_slots, output_index, output, sender);
+        }
+        "response.image_generation_call.partial_image" => record_responses_image_preview(event, output),
+        "response.output_item.done" => finish_responses_output_item(event, output_slots, output_index, output, sender),
+        "response.completed" => finish_completed_response(event, output, model, options, saw_terminal_response_event)?,
+        "response.incomplete" => {
+            finish_incomplete_response(event, output, model, options, saw_terminal_response_event)?
+        }
+        "error" => return Err(responses_event_error(event)),
+        "response.failed" => return Err(responses_failed_error(event)),
+        _ => {}
+    }
+    Ok(())
+}
+
+fn record_responses_id(event: &JsValue, output: &mut AssistantMessage) {
+    if let Some(id) = event
+        .get("response")
+        .and_then(|response| response.get("id"))
+        .and_then(ingress_metadata_text)
+        .as_deref()
+    {
+        output.response_id = Some(id.to_owned());
+    }
+}
+
+fn add_responses_output_item(
+    event: &JsValue,
+    output_slots: &mut BTreeMap<Option<u64>, Slot>,
+    output_index: Option<u64>,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+) {
+    let item = event.get("item").cloned().unwrap_or(JsValue::Null);
+    create_slot(output_slots, output_index, &item, output, sender);
+}
+
+fn record_responses_image_preview(event: &JsValue, output: &mut AssistantMessage) {
+    output.image_generation_result = Some(ImageContent::new(
+        event
+            .get("partial_image_b64")
+            .and_then(ingress_metadata_text)
+            .as_deref()
+            .unwrap_or(""),
+        "image/png",
+    ));
+}
+
+fn responses_event_error(event: &JsValue) -> JsString {
+    JsString::join(
+        [
+            format!("Error Code {}: ", js_string(event.get("code"))).into(),
+            human_error_text(event.get("message")),
+        ],
+        "",
+    )
 }
 
 fn join_content_text(content: Option<&JsValue>) -> pi_js_compat::js_json::JsString {
