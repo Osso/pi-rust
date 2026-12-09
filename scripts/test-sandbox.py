@@ -277,20 +277,29 @@ def launch(command):
 
 
 def run_in_same_process_group(arguments, environment):
-    """Wait for the sandboxed test without changing how it is signalled.
+    """Wait for the sandboxed test and report its status as if this process were it.
 
-    The test stays in this process group, so group signals from the test runner
-    (timeouts, Ctrl+C) reach it directly; this parent ignores them and reports the
-    child's status. bwrap --die-with-parent stops the test if this parent is killed.
+    The test stays in this process group, so group signals from the test runner reach it
+    directly. A termination signal sent to this parent alone is forwarded to bwrap, which
+    stops the test; bwrap --die-with-parent stops it if this parent is killed.
     """
     forwarded = [signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT]
-    previous = {number: signal.signal(number, signal.SIG_IGN) for number in forwarded}
+    children = []
+
+    def forward(number, _frame):
+        for child in children:
+            child.send_signal(number)
+
+    previous = {number: signal.getsignal(number) for number in forwarded}
     # exec keeps ignored signals ignored and resets handled ones: give the child exactly
-    # what an exec from this process would have given it.
+    # what an exec from this process would have given it, and keep ignoring what was ignored.
     inherited = {
         number: signal.SIG_IGN if handler == signal.SIG_IGN else signal.SIG_DFL
         for number, handler in previous.items()
     }
+    for number, disposition in inherited.items():
+        if disposition != signal.SIG_IGN:
+            signal.signal(number, forward)
 
     def restore_inherited_dispositions():
         for number, disposition in inherited.items():
@@ -303,6 +312,7 @@ def run_in_same_process_group(arguments, environment):
             close_fds=False,
             preexec_fn=restore_inherited_dispositions,
         )
+        children.append(child)
         return child.wait()
     finally:
         for number, handler in previous.items():
