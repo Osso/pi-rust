@@ -2110,6 +2110,99 @@ async fn goal_provider_retry_doubles_to_cap_across_continuation_turns() {
     assert_retry_count(&harness, 1);
 }
 
+#[tokio::test]
+async fn session_goal_reports_permanent_provider_error_when_retry_disabled() {
+    use pi_ai::providers::faux::{
+        FauxAssistantMessageOptions, RegisterFauxProviderOptions, faux_assistant_message, faux_provider,
+    };
+    use pi_coding_agent::bundled_extensions::goal::goal_extension_factory;
+    use pi_coding_agent::bundled_extensions::goal::goal_state::{create_goal, save_goal};
+    use pi_coding_agent::core::agent_session::PromptOptions;
+    use pi_coding_agent::core::resource_loader::InlineExtension;
+    use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+    use pi_coding_agent::core::session_manager::KnownSessionEntry;
+    use pi_coding_agent::core::settings_manager::SettingsManager;
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let cwd: JsString = directory.path().to_str().unwrap().into();
+    let faux = faux_provider(RegisterFauxProviderOptions::default());
+    let registry = ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory([(
+        "faux",
+        serde_json::json!({"type":"api_key","key":"test-key"}),
+    )]))
+    .unwrap();
+    crate::shared_scripted_registry::register_scripted_provider(&registry, Arc::clone(&faux.provider));
+    let settings = SettingsManager::in_memory(
+        serde_json::from_value(serde_json::json!({"retry":{"enabled":false}})).unwrap(),
+        Default::default(),
+    );
+    let session = create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd.clone()),
+        model_registry: Some(registry),
+        model: faux.get_model(None),
+        settings_manager: Some(Arc::new(Mutex::new(settings))),
+        session_manager: Some(SessionManager::in_memory(Some(&cwd), None).unwrap()),
+        extension_factories: vec![InlineExtension::Factory {
+            extension_path: Some("<inline:goal-error-status>".into()),
+            factory: goal_extension_factory(GoalExtensionOptions::default()),
+        }],
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+    session.bind_extensions(Default::default()).await.unwrap();
+    let context = session.extension_runner().create_context();
+    save_goal(
+        &context.session_manager().unwrap(),
+        &create_goal("Ship it".into(), &cwd),
+    )
+    .unwrap();
+    let error = "400: invalid request";
+    faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some(error.into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+    session
+        .prompt("Work on the goal", PromptOptions::default())
+        .await
+        .unwrap();
+    let messages = session.messages();
+    let Some(pi_agent_core::agent::AgentMessage::Assistant(reply)) = messages.last() else {
+        panic!("expected the provider error assistant message");
+    };
+    assert_eq!(reply.stop_reason, pi_ai::types::StopReason::Error);
+    assert_eq!(reply.error_message.as_ref(), Some(&error.into()));
+    let expected = json!("Goal continuation skipped: the model turn ended with an error.");
+    let has_skip_status = || {
+        session.session_manager().get_entries().iter().any(|entry| {
+            let known = entry.known();
+            let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
+                return false;
+            };
+            custom.custom_type == "supervisor-status"
+                && custom.data.as_ref().is_some_and(|data| data["message"] == expected)
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !has_skip_status() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("goal skip status appears after permanent provider error with retry disabled");
+    session.dispose();
+}
+
 #[tokio::test(start_paused = true)]
 async fn goal_provider_retry_non_capacity_error_still_skips() {
     let harness = retry_harness("provider-retry-permanent").await;

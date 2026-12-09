@@ -78,12 +78,12 @@ impl ErrorStatusScheduler {
         let settings = ctx.settings_manager()?;
         let retry_delay_ms = match settings {
             Some(settings) => {
-                settings
+                let retry = settings
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .get_retry_settings()
-                    .map_err(|failure| HandlerError::new(failure.to_string()))?
-                    .base_delay_ms as u64
+                    .map_err(|failure| HandlerError::new(failure.to_string()))?;
+                if retry.enabled { retry.base_delay_ms as u64 } else { 0 }
             }
             None => 0,
         };
