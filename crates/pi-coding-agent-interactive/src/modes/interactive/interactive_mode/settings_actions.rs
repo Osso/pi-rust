@@ -147,8 +147,12 @@ impl InteractiveMode {
                     mode.settings_mut(|settings| settings.set_warnings(&warnings));
                 }
             ),
-            is_project_override: Rc::new(move |row: &JsString| {
-                with_mode(mode_id, |mode| mode.report_project_override(row)).unwrap_or(false)
+            after_row_change: Rc::new(move |row: &JsString| {
+                with_mode(mode_id, |mode| {
+                    mode.report_settings_save_errors();
+                    mode.report_project_override(row)
+                })
+                .unwrap_or(false)
             }),
             on_cancel: {
                 Rc::new(move || {
@@ -158,6 +162,15 @@ impl InteractiveMode {
                     });
                 })
             },
+        }
+    }
+
+    /// Writes the queued settings now and warns about each failed write, so a row change that
+    /// could not be saved does not look saved.
+    fn report_settings_save_errors(&self) {
+        self.settings_mut(SettingsManager::flush);
+        for diagnostic in self.runtime.take_settings_diagnostics("save") {
+            self.show_warning(diagnostic.message);
         }
     }
 

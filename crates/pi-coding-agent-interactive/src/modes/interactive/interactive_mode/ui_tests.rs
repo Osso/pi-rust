@@ -2003,6 +2003,48 @@ async fn settings_row_overridden_by_the_project_keeps_the_effective_value() {
         .await;
 }
 
+/// A /settings row change whose save fails warns at once instead of looking saved until
+/// the next /reload (QA round 125).
+#[tokio::test]
+async fn settings_row_change_warns_when_the_save_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent_dir = tempfile::tempdir().expect("agent dir");
+            let cwd = tempfile::tempdir().expect("cwd");
+            let original = r#"{"quietStartup":false}"#;
+            std::fs::write(agent_dir.path().join("settings.json"), original).unwrap();
+            let settings = SettingsManager::create(
+                &js_path(cwd.path()),
+                Some(&js_path(agent_dir.path())),
+                SettingsManagerCreateOptions::default(),
+            )
+            .expect("settings manager");
+            let (mode, _terminal, _faux, _temp) = build_mode_with_settings(
+                StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                None,
+                settings,
+            )
+            .await;
+            let read_only = std::fs::Permissions::from_mode(0o500);
+            std::fs::set_permissions(agent_dir.path(), read_only).unwrap();
+
+            mode.show_settings_selector();
+            let selector = mode.editor_container.borrow().children()[0].clone();
+            selector.borrow_mut().handle_input(&JsString::from("Quiet startup"));
+            selector.borrow_mut().handle_input(&JsString::from("\r"));
+
+            std::fs::set_permissions(agent_dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            let on_disk = std::fs::read_to_string(agent_dir.path().join("settings.json")).unwrap();
+            assert_eq!(on_disk, original);
+            let chat = chat_text(&mode).to_utf8_lossy();
+            assert!(chat.contains("(save, global settings)"), "{chat}");
+            assert!(chat.contains("EACCES"), "{chat}");
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 /// Hide thinking follows the same rule: a project `hideThinkingBlock` keeps applying after a
 /// /settings change, which is still saved globally (verifier follow-up to QA round 100).
 #[tokio::test]

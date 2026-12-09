@@ -177,9 +177,9 @@ pub struct SettingsCallbacks {
     pub on_clear_on_shrink_change: Rc<dyn Fn(bool)>,
     pub on_show_terminal_progress_change: Rc<dyn Fn(bool)>,
     pub on_warnings_change: Rc<dyn Fn(Settings)>,
-    /// Called after a row change. Returns true when a trusted project setting overrides the row,
-    /// so the row keeps showing the value that applies.
-    pub is_project_override: Rc<dyn Fn(&JsString) -> bool>,
+    /// Called after a row change to report its save. Returns true when a trusted project setting
+    /// overrides the row, so the row keeps showing the value that applies.
+    pub after_row_change: Rc<dyn Fn(&JsString) -> bool>,
     pub on_cancel: Rc<dyn Fn()>,
 }
 
@@ -393,7 +393,7 @@ fn build_change_handler(
 ) -> SettingsChangeHandler {
     Rc::new(move |row: &JsString, new_value: &JsString| {
         apply_row_change(&callbacks, row, new_value);
-        if (callbacks.is_project_override)(row) {
+        if (callbacks.after_row_change)(row) {
             overridden_rows.borrow_mut().push(row.clone());
         }
     })

@@ -95,7 +95,7 @@ fn callbacks(recorder: Rc<Recorder>) -> Rc<SettingsCallbacks> {
         on_clear_on_shrink_change: Rc::new(|_| {}),
         on_show_terminal_progress_change: Rc::new(|_| {}),
         on_warnings_change: Rc::new(move |warnings| warnings_recorder.warnings.borrow_mut().push(warnings)),
-        is_project_override: Rc::new(|_| false),
+        after_row_change: Rc::new(|_| false),
         on_cancel: noop(()),
     })
 }
