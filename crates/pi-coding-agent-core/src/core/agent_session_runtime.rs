@@ -9,7 +9,7 @@ use pi_ai::types::Model;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_fs::exists_sync;
 
-use crate::core::agent_session::{AgentSession, WorkingDirectoryRecoveryHandlers};
+use crate::core::agent_session::{AgentSession, ReplacementUserMessage, WorkingDirectoryRecoveryHandlers};
 pub use crate::core::agent_session_services::{
     AgentSessionRuntimeDiagnostic, AgentSessionServices, CreateAgentSessionFromServicesOptions,
     CreateAgentSessionServicesOptions, create_agent_session_from_services, create_agent_session_services,
@@ -165,6 +165,7 @@ struct RuntimeState {
     diagnostics: Vec<AgentSessionRuntimeDiagnostic>,
     model_fallback_message: Option<JsString>,
     rebind_session: Option<RebindSessionHandler>,
+    replacement_user_messages: Option<tokio::sync::mpsc::UnboundedSender<ReplacementUserMessage>>,
     before_session_invalidate: Option<BeforeSessionInvalidateHandler>,
     before_process_restart: Option<BeforeProcessRestartHandler>,
     process_restarter: ProcessRestarter,
@@ -236,6 +237,7 @@ impl AgentSessionRuntime {
                     diagnostics,
                     model_fallback_message,
                     rebind_session: None,
+                    replacement_user_messages: None,
                     before_session_invalidate: None,
                     before_process_restart: None,
                     process_restarter: default_process_restarter(),
@@ -303,6 +305,17 @@ impl AgentSessionRuntime {
 
     pub fn set_rebind_session(&self, handler: Option<RebindSessionHandler>) {
         lock(&self.inner.state).rebind_session = handler;
+    }
+
+    /// Hand replacement user messages to a one-shot driver instead of spawning them.
+    pub fn defer_replacement_user_messages(&self, sender: tokio::sync::mpsc::UnboundedSender<ReplacementUserMessage>) {
+        lock(&self.inner.state).replacement_user_messages = Some(sender);
+    }
+
+    /// Get the current session after any in-progress lifecycle transition releases its permit.
+    pub async fn session_after_transition(&self) -> AgentSession {
+        let _permit = self.inner.lifecycle.lock().await;
+        self.session()
     }
 
     pub fn set_before_session_invalidate(&self, handler: Option<BeforeSessionInvalidateHandler>) {
@@ -554,7 +567,8 @@ impl AgentSessionRuntime {
             rebind(self.session().clone()).await?;
         }
         if let Some(with_session) = with_session {
-            with_session(self.session().create_replaced_session_context()).await?;
+            let sender = lock(&self.inner.state).replacement_user_messages.clone();
+            with_session(self.session().create_replaced_session_context(sender)).await?;
         }
         Ok(())
     }

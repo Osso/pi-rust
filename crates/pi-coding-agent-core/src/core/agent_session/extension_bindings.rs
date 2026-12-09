@@ -536,6 +536,18 @@ pub(super) fn send_user_message_from_extension(
     content: UserMessageContent,
     options: Option<&crate::core::extensions::types::SendUserMessageOptions>,
 ) -> Result<(), crate::core::extensions::types::HandlerError> {
+    start_extension_send(
+        session.extension_runner(),
+        "send_user_message",
+        extension_user_message_future(session, content, options),
+    )
+}
+
+pub(super) fn extension_user_message_future(
+    session: &AgentSession,
+    content: UserMessageContent,
+    options: Option<&crate::core::extensions::types::SendUserMessageOptions>,
+) -> ReplacementUserMessage {
     let content = match content {
         UserMessageContent::Text(text) => UserContent::Text(text),
         UserMessageContent::Blocks(blocks) => UserContent::Blocks(blocks),
@@ -549,9 +561,6 @@ pub(super) fn send_user_message_from_extension(
     let expand = options
         .and_then(|options| options.expand_prompt_templates)
         .unwrap_or(false);
-    let runner = session.extension_runner();
     let session = session.clone();
-    start_extension_send(runner, "send_user_message", async move {
-        session.send_user_message(content, deliver_as, expand).await
-    })
+    Box::pin(async move { session.send_user_message(content, deliver_as, expand).await })
 }

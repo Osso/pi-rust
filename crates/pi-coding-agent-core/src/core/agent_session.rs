@@ -2245,6 +2245,9 @@ pub struct ExtensionBindings {
     pub on_error: Option<ExtensionErrorListener>,
 }
 
+/// An extension user-message send awaiting execution on a replacement session.
+pub type ReplacementUserMessage = BoxFuture<'static, Result<(), AgentSessionError>>;
+
 impl AgentSession {
     fn create_command_context(&self) -> ExtensionCommandContext {
         self.extension_runner().create_command_context()
@@ -2266,8 +2269,10 @@ impl AgentSession {
         }
     }
 
-    /// `createReplacedSessionContext`.
-    pub fn create_replaced_session_context(&self) -> crate::core::extensions::types::ReplacedSessionContext {
+    pub(super) fn create_replaced_session_context(
+        &self,
+        deferred: Option<tokio::sync::mpsc::UnboundedSender<ReplacementUserMessage>>,
+    ) -> crate::core::extensions::types::ReplacedSessionContext {
         let command = self.extension_runner().create_command_context();
         let send_session = self.clone();
         let send_message: crate::core::extensions::types::ReplacedSendMessageCallback =
@@ -2279,7 +2284,17 @@ impl AgentSession {
         let send_user_message: crate::core::extensions::types::ReplacedSendUserMessageCallback =
             Arc::new(move |content, options| {
                 let session = send_user_session.clone();
-                Box::pin(async move { send_user_message_from_extension(&session, content, options.as_ref()) })
+                let deferred = deferred.clone();
+                Box::pin(async move {
+                    if let Some(deferred) = deferred {
+                        let send = extension_user_message_future(&session, content, options.as_ref());
+                        deferred
+                            .send(send)
+                            .map_err(|_| HandlerError::new("Replacement prompt receiver closed"))
+                    } else {
+                        send_user_message_from_extension(&session, content, options.as_ref())
+                    }
+                })
             });
         crate::core::extensions::types::ReplacedSessionContext {
             command,
@@ -2353,7 +2368,8 @@ pub use session_events::{
 
 use error::error;
 use extension_bindings::{
-    send_custom_message_from_extension, send_user_message_from_extension, tool_call_result_to_before,
+    extension_user_message_future, send_custom_message_from_extension, send_user_message_from_extension,
+    tool_call_result_to_before,
 };
 
 #[cfg(test)]

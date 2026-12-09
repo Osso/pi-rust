@@ -15,7 +15,9 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use tokio::task::JoinHandle;
 
-use crate::core::agent_session::{AgentSession, AgentSessionEvent, ExtensionBindings, PromptOptions};
+use crate::core::agent_session::{
+    AgentSession, AgentSessionEvent, ExtensionBindings, PromptOptions, ReplacementUserMessage,
+};
 use crate::core::agent_session_runtime::AgentSessionRuntime;
 use crate::core::assistant_narration::get_assistant_content_text;
 use crate::core::extensions::types::{ExtensionError, ExtensionMode};
@@ -60,6 +62,7 @@ struct PrintState {
     session: Mutex<AgentSession>,
     runtime: AgentSessionRuntime,
     subscription: Mutex<Option<PrintSubscriptions>>,
+    replacement_user_messages: Mutex<tokio::sync::mpsc::UnboundedReceiver<ReplacementUserMessage>>,
     shutdown_started: AtomicBool,
     shutdown_signal_seen: AtomicBool,
     shutdown_complete: tokio::sync::watch::Sender<bool>,
@@ -111,12 +114,15 @@ impl PrintState {
 /// Runs print mode and returns the process exit code.
 pub async fn run_print_mode(runtime: AgentSessionRuntime, options: PrintModeOptions) -> Result<i32, CallbackError> {
     let session = runtime.clone().session();
+    let (replacement_sender, replacement_receiver) = tokio::sync::mpsc::unbounded_channel();
+    runtime.defer_replacement_user_messages(replacement_sender);
     let (shutdown_complete, _) = tokio::sync::watch::channel(false);
     let state = Arc::new(PrintState {
         mode: options.mode,
         session: Mutex::new(session),
         runtime,
         subscription: Mutex::new(None),
+        replacement_user_messages: Mutex::new(replacement_receiver),
         shutdown_started: AtomicBool::new(false),
         shutdown_signal_seen: AtomicBool::new(false),
         shutdown_complete,
@@ -188,13 +194,20 @@ async fn prompt_and_track_last_message(
     message: &JsString,
     options: PromptOptions,
 ) -> Result<bool, CallbackError> {
-    let previous_message = last_message_identity(&state.current_session());
-    state
-        .current_session()
-        .prompt(message, options)
-        .await
-        .map_err(CallbackError::from)?;
-    Ok(last_message_identity(&state.current_session()) != previous_message)
+    let session = state.current_session();
+    let mut previous_message = last_message_identity(&session);
+    session.prompt(message, options).await.map_err(CallbackError::from)?;
+    loop {
+        // Teardown can abort the outgoing turn before the switch queues the starter.
+        // Release the lifecycle permit before running any prompt that can switch again.
+        let session = state.runtime.session_after_transition().await;
+        let next = lock(&state.replacement_user_messages).try_recv();
+        let Ok(send) = next else {
+            return Ok(last_message_identity(&session) != previous_message);
+        };
+        previous_message = last_message_identity(&session);
+        send.await.map_err(CallbackError::from)?;
+    }
 }
 
 fn last_message_identity(session: &AgentSession) -> Option<AgentMessageIdentity> {

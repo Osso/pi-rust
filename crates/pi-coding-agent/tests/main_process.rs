@@ -681,6 +681,113 @@ fn write_models(fixture: &Fixture, port: u16) {
     std::fs::write(fixture.agent_dir.join("models.json"), models.to_string()).expect("models.json");
 }
 
+fn completion_sse(delta: Value, finish_reason: &str) -> String {
+    let chunk = serde_json::json!({
+        "id": "resume-completion", "object": "chat.completion.chunk", "created": 0, "model": "demo-model",
+        "choices": [{"index": 0, "delta": delta, "finish_reason": finish_reason}]
+    });
+    format!("data: {chunk}\n\ndata: [DONE]\n\n")
+}
+
+fn spawn_resume_sse_server(target: &Path) -> (u16, Receiver<Vec<u8>>) {
+    use serde_json::json;
+
+    let arguments = json!({"path": target, "starter_prompt": "  Run the replacement starter  "});
+    let resume = completion_sse(
+        json!({"tool_calls": [{
+            "index": 0, "id": "call-resume", "type": "function",
+            "function": {"name": "resume_session", "arguments": arguments.to_string()}
+        }]}),
+        "tool_calls",
+    );
+    let reply = completion_sse(
+        json!({
+            "role": "assistant",
+            "content": "Replacement reply",
+            "tool_calls": [{
+                "index": 0, "id": "call-replacement-end", "type": "function",
+                "function": {"name": "end_turn", "arguments": r#"{"reason":"done"}"#}
+            }]
+        }),
+        "tool_calls",
+    );
+    let listener = TcpListener::bind("127.0.0.1:0").expect("mock provider listener");
+    let port = listener.local_addr().expect("mock provider address").port();
+    let (sender, requests) = channel();
+    std::thread::spawn(move || {
+        for response in [resume, reply] {
+            let (stream, _) = listener.accept().expect("mock provider request");
+            serve_sse(stream, Some(sender.clone()), &response);
+        }
+    });
+    (port, requests)
+}
+
+#[tokio::test]
+async fn print_resume_session_runs_starter_prompt_and_prints_reply() {
+    let fixture = fixture();
+    let session_dir = fixture.agent_dir.join("sessions");
+    let common = [
+        "-p",
+        "--model",
+        "demo/demo-model",
+        "--api-key",
+        "test",
+        "--session-dir",
+        session_dir.to_str().expect("session directory path"),
+    ];
+    write_models(&fixture, spawn_sse_server(SSE_BODY.to_owned()));
+    let seed = run_rust(&fixture, &[&common[..], &["Seed the target"]].concat());
+    assert_eq!(seed.code, 0, "{}", seed.stderr);
+    assert_eq!(seed.stdout, "hello\n");
+    let mut transcripts = std::fs::read_dir(&session_dir).expect("session directory");
+    let target = transcripts
+        .next()
+        .expect("target transcript")
+        .expect("session entry")
+        .path();
+    assert_eq!(target.extension().and_then(|ext| ext.to_str()), Some("jsonl"));
+    assert!(transcripts.next().is_none(), "expected only the target session");
+
+    let (port, requests) = spawn_resume_sse_server(&target);
+    write_models(&fixture, port);
+    let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args(common)
+        .arg("Switch to the target")
+        .current_dir(&fixture.work)
+        .envs(environment(&fixture, &fixture.package_dir))
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    let result = tokio::time::timeout(Duration::from_secs(20), command.output())
+        .await
+        .expect("print process timed out")
+        .expect("print process must run");
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    assert_eq!(String::from_utf8_lossy(&result.stdout), "Replacement reply\n");
+    requests.recv_timeout(Duration::from_secs(5)).expect("outgoing request");
+    let request = requests.recv_timeout(Duration::from_secs(5)).expect("starter request");
+    let request: Value = serde_json::from_slice(&request).expect("starter request JSON");
+    let messages = request["messages"].as_array().expect("request messages");
+    assert!(
+        messages.iter().any(is_replacement_starter),
+        "starter user message missing from provider request: {request}"
+    );
+
+    let transcript = std::fs::read_to_string(target).expect("target transcript");
+    assert!(
+        transcript.lines().any(|line| {
+            let entry: Value = serde_json::from_str(line).expect("transcript JSONL");
+            is_replacement_starter(&entry["message"])
+        }),
+        "starter user message missing from target: {transcript}"
+    );
+}
+
+fn is_replacement_starter(message: &Value) -> bool {
+    message["role"] == "user" && message["content"][0]["text"] == "Run the replacement starter"
+}
+
 #[tokio::test]
 async fn rpc_replies_to_final_state_query_at_stdin_eof() {
     use tokio::io::AsyncWriteExt;
