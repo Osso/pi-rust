@@ -490,6 +490,23 @@ impl Markdown {
         }
     }
 
+    /// A terminal hyperlink when supported; otherwise the styled text followed by ` (url)` unless
+    /// the text already is the URL (ignoring a `mailto:` prefix).
+    fn render_link(&self, link_text: &JsString, raw_text: &JsString, href: &JsString) -> JsString {
+        let styled_link = self.theme.link(&self.theme.underline(link_text));
+        if get_capabilities().hyperlinks {
+            return hyperlink(&styled_link, href);
+        }
+        let href_for_comparison = href.strip_prefix("mailto:").unwrap_or_else(|| href.clone());
+        if raw_text == href || *raw_text == href_for_comparison {
+            return styled_link;
+        }
+        styled_link
+            + self
+                .theme
+                .link_url(&(JsString::from(" (") + JsString::from(href) + JsString::from(")")))
+    }
+
     fn render_inline_tokens(&self, tokens: &[Token], style_context: Option<&InlineStyleContext>) -> JsString {
         let default_apply = |text: &JsString| self.apply_default_style(text);
         let default_context;
@@ -542,23 +559,8 @@ impl Markdown {
                 }
                 Token::Link { href, text, tokens, .. } => {
                     let link_text = self.render_inline_tokens(tokens, Some(context));
-                    let styled_link = self.theme.link(&self.theme.underline(&link_text));
-                    if get_capabilities().hyperlinks {
-                        result.push_str(hyperlink(&styled_link, href));
-                        result.push_str(&context.style_prefix);
-                    } else {
-                        let href_for_comparison = href.strip_prefix("mailto:").unwrap_or_else(|| href.clone());
-                        if text == href || *text == href_for_comparison {
-                            result.push_str(&styled_link);
-                        } else {
-                            result.push_str(&styled_link);
-                            result.push_str(
-                                self.theme
-                                    .link_url(&(JsString::from(" (") + JsString::from(href) + JsString::from(")"))),
-                            );
-                        }
-                        result.push_str(&context.style_prefix);
-                    }
+                    result.push_str(self.render_link(&link_text, text, href));
+                    result.push_str(&context.style_prefix);
                 }
                 Token::Br { .. } => result.push_str("\n"),
                 Token::Del { tokens, .. } => {
