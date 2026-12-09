@@ -125,9 +125,12 @@ fn create_local_bash_tool(ctx: &ExtensionContext, cwd: &JsString) -> Result<Tool
     } else {
         None
     };
+    let shell = read_shell_settings(ctx);
     Ok(create_bash_tool_definition(
         cwd,
         crate::core::tools::bash::BashToolOptions {
+            command_prefix: shell.command_prefix,
+            shell_path: shell.shell_path,
             background_jobs,
             detach_registry: ctx.tool_detach_registry()?,
             ..Default::default()

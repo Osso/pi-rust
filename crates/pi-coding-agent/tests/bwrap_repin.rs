@@ -121,6 +121,84 @@ async fn full_access_preserves_configured_shell() {
     );
 }
 
+/// Without a sandbox profile the bash tool and user `!` commands use the configured shell and the
+/// tool keeps the command prefix, as they do without the bwrap extension.
+#[tokio::test]
+async fn full_access_bash_tool_and_user_bash_use_the_configured_shell_settings() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap().to_owned();
+    let shell = directory.path().join("shell.sh");
+    executable_script::write_executable_script(&shell, "#!/bin/sh\nprintf 'custom-shell:%s' \"$*\"\n");
+    let runtime = create_extension_runtime();
+    let extension = support::extension(&runtime, &cwd, "<bwrap-test>", |api| {
+        install_bwrap_extension(
+            api,
+            BwrapExtensionOptions {
+                bwrap_command: Some("never-run-bwrap".into()),
+            },
+        )
+        .unwrap()
+    })
+    .await;
+    let mut options = bundled::HarnessOptions::new(&cwd);
+    options.settings = Some(
+        serde_json::from_value::<Settings>(serde_json::json!({
+            "sandboxProfile": "full-access",
+            "shellPath": shell.to_str().unwrap(),
+            "shellCommandPrefix": "PREFIX-MARK",
+        }))
+        .unwrap(),
+    );
+    let tool = extension.read().tools["bash"].definition.clone();
+    let harness = bundled::Harness::new(vec![extension], runtime, options).await;
+
+    let result = (tool.execute)(
+        "call".into(),
+        serde_json::json!({"command": "echo hi"}).into(),
+        None,
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .unwrap();
+    let content = serde_json::to_string(&result.content).unwrap();
+    assert!(content.contains("custom-shell:-c PREFIX-MARK\\necho hi"), "{content}");
+
+    let user_bash = harness
+        .runner
+        .emit_user_bash(&pi_coding_agent::core::extensions::types::UserBashEvent {
+            command: "echo hi".into(),
+            exclude_from_context: false,
+            cwd: cwd.clone().into(),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let recorded = output.clone();
+    user_bash
+        .operations
+        .unwrap()
+        .exec(
+            &JsString::from("echo hi"),
+            &cwd.as_str().into(),
+            BashExecOptions {
+                on_data: Arc::new(move |bytes| {
+                    recorded.lock().unwrap().extend_from_slice(bytes);
+                    Ok(())
+                }),
+                signal: None,
+                timeout: None,
+                env: None,
+                detach: None,
+            },
+        )
+        .await
+        .unwrap();
+    let output = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert!(output.starts_with("custom-shell:"), "{output}");
+}
+
 /// Every registered file and shell tool routes through the sandbox when the session has a sandbox
 /// profile: with bubblewrap missing, each call fails with the availability error and nothing runs
 /// locally. Without a profile the same tools run locally.

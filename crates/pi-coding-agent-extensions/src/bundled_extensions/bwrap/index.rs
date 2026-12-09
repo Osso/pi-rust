@@ -89,6 +89,25 @@ fn read_sandbox_profile(ctx: &ExtensionContext) -> Option<BwrapSandboxProfile> {
     resolve_bwrap_sandbox_profile(read_sandbox_profile_name(ctx))
 }
 
+/// The effective `shellCommandPrefix` and `shellPath` settings, which unsandboxed (full-access)
+/// shells use exactly as they do without this extension.
+#[derive(Default)]
+struct ShellSettings {
+    command_prefix: Option<JsString>,
+    shell_path: Option<JsString>,
+}
+
+fn read_shell_settings(ctx: &ExtensionContext) -> ShellSettings {
+    let Some(settings) = ctx.settings_manager().ok().flatten() else {
+        return ShellSettings::default();
+    };
+    let settings = settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    ShellSettings {
+        command_prefix: settings.get_shell_command_prefix().cloned(),
+        shell_path: settings.get_shell_path(),
+    }
+}
+
 #[derive(Clone)]
 struct SandboxParams {
     bwrap_command: JsString,
@@ -255,8 +274,13 @@ fn register_user_bash_handler(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Resu
         let bwrap_command = bwrap_command.clone();
         Box::pin(async move {
             let profile = read_sandbox_profile(&ctx);
+            // A sandboxed shell runs inside the sandbox; only the unsandboxed one uses the host shell.
+            let shell_path = profile
+                .is_none()
+                .then(|| read_shell_settings(&ctx).shell_path)
+                .flatten();
             Ok(Some(UserBashEventResult {
-                operations: Some(create_sandboxed_bash_operations(bwrap_command, profile, None)),
+                operations: Some(create_sandboxed_bash_operations(bwrap_command, profile, shell_path)),
                 result: None,
             }))
         }) as BoxFuture<'static, Result<Option<UserBashEventResult>, HandlerError>>
