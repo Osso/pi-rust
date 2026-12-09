@@ -77,6 +77,7 @@ fn finish_block(
             content: thinking.thinking.clone(),
             partial: output.clone(),
         }),
+        AssistantContent::HostedTool(_) => unreachable!("OpenAI Completions does not stream Anthropic hosted blocks"),
         AssistantContent::ToolCall(tool_call) => sender.push(AssistantMessageEvent::ToolCallEnd {
             content_index: block_index,
             tool_call: Box::new(tool_call.clone()),

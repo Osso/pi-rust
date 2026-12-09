@@ -78,6 +78,7 @@ fn assistant_content_to_text(content: &[AssistantContent]) -> JsString {
         content.iter().map(|block| match block {
             AssistantContent::Text(block) => block.text.clone(),
             AssistantContent::Thinking(block) => block.thinking.clone(),
+            AssistantContent::HostedTool(block) => block.summary(),
             AssistantContent::ToolCall(block) => format!(
                 "{}:{}",
                 block.name,

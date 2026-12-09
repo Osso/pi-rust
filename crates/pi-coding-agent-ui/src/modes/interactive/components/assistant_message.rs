@@ -19,6 +19,7 @@ use pi_ai::is_server_narration_signature;
 enum ContentType {
     Text,
     Thinking,
+    HostedTool,
     ToolCall,
 }
 
@@ -157,6 +158,7 @@ impl AssistantMessageComponent {
             AssistantContent::Thinking(content) => {
                 self.reconcile_markdown_slot(existing, content.thinking.trim(), ContentType::Thinking)
             }
+            AssistantContent::HostedTool(block) => self.reconcile_hosted_tool_slot(existing, block),
             AssistantContent::ToolCall(_) => ContentSlot {
                 content_type: ContentType::ToolCall,
                 component: None,
@@ -165,6 +167,36 @@ impl AssistantMessageComponent {
                 visible: false,
                 hidden_thinking: false,
             },
+        }
+    }
+
+    fn reconcile_hosted_tool_slot(
+        &self,
+        mut existing: Option<ContentSlot>,
+        block: &pi_ai::types::HostedToolContent,
+    ) -> ContentSlot {
+        let summary = sanitize_tool_display_text(&block.summary());
+        let label = with_theme(|theme| theme.fg(ThemeColor::ThinkingText, &summary));
+        let component = existing
+            .as_mut()
+            .filter(|slot| slot.content_type == ContentType::HostedTool)
+            .and_then(|slot| match slot.component.take() {
+                Some(SlotComponent::Text(component)) => Some(component),
+                _ => None,
+            })
+            .unwrap_or_else(|| Rc::new(RefCell::new(Text::new(&label, self.output_pad, 0))));
+        {
+            let mut text = component.borrow_mut();
+            text.set_padding(self.output_pad, 0);
+            text.set_text(&label);
+        }
+        ContentSlot {
+            content_type: ContentType::HostedTool,
+            component: Some(SlotComponent::Text(component)),
+            trailing_spacer: None,
+            component_text: label,
+            visible: true,
+            hidden_thinking: false,
         }
     }
 

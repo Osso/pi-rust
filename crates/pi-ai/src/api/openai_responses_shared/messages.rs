@@ -201,6 +201,7 @@ fn convert_responses_assistant_message(
             AssistantContent::Text(text) => {
                 output.push(responses_text_item(text, msg_index, &mut text_block_index));
             }
+            AssistantContent::HostedTool(_) => unreachable!("hosted blocks must be transformed for Responses"),
             AssistantContent::ToolCall(tool_call) => {
                 let (call_id, item_id_raw) = split_tool_call_id(&tool_call.id);
                 emitted_tool_call_ids.insert(call_id.into());

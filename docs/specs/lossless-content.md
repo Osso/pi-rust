@@ -19,6 +19,7 @@ Approved 2026-10-21: shared JS message text and arbitrary JSON properties retain
 - [x] Core `AgentTool` and coding extension/context definitions retain native UTF-16 label/description through provider context and definition conversion.
 - [x] Human `Tool.description` preserves unmatched UTF-16 units in the six retained chat API request bodies, whole-Tool serialization and token estimators; it is not opaque scalar metadata.
 - [x] Anthropic SSE retains text/thinking and native UTF-16 JSON fragments through ordered block/delta/stop handling.
+- [x] Anthropic hosted assistant blocks and citations use lossless JSON values as their sole raw authority; human summaries are derived, not separately persisted. See [Anthropic Messages](anthropic-messages.md).
 - [x] User classification (2026-10-21): “Approve scalar metadata gap” for opaque provider IDs/names, type/stop tags and signatures. Unpaired units must cause explicit errors, never replacement; arbitrary argument keys named `id`/`name`/`type` and human text/errors are not covered.
 - [x] Preserve raw input values and UTF-16 cursor positions, including edits inside surrogate pairs and their rendered lines.
 - [x] Core execution/hook parameters use those same authorities; coding-agent tool wrappers remain pending.

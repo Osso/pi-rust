@@ -221,6 +221,7 @@ fn convert_assistant_block(model: &Model, same_provider_and_model: bool, block: 
         AssistantContent::Text(text) => convert_text_block(same_provider_and_model, text),
         AssistantContent::Thinking(thinking) => convert_thinking_block(same_provider_and_model, thinking),
         AssistantContent::ToolCall(call) => Some(convert_tool_call_block(model, same_provider_and_model, call)),
+        AssistantContent::HostedTool(_) => unreachable!("hosted blocks must be transformed for Google"),
     }
 }
 

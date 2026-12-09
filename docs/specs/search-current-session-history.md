@@ -8,6 +8,7 @@
 - [x] Search only the active branch of the current session or the direct parent's persisted session. Parent search reads the file-owned leaf ancestry directly, without loading the parent into the child runtime.
 - [x] Require a persisted current session. Require child identity and a persisted parent session for parent search.
 - [x] Match user/assistant text, non-search tool names and arguments, non-search tool results, bash command/output, custom-message content, and summary text. Exclude thinking, signatures, images, and calls/results from either history-search tool.
+- [x] Match hosted search queries, result titles and URLs in persisted assistant content. Do not index opaque provider result tokens.
 - [x] Return full matched entries and optional neighboring searchable entries. Apply time bounds before selecting neighbors.
 - [x] Return current-session `compacted` flags. Omit `compacted` for parent entries because the child runtime does not know the parent's context set.
 
@@ -38,6 +39,8 @@
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs` — child-tool registration and browser read tests.
 
 ## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/search_current_session_history_tool.rs::hosted_search_results_are_searchable_after_reopening_transcript` — mixed old and new records, reopened context, matching titles/queries/URLs and opaque token exclusion.
 
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs` — `applies_inclusive_date_bounds_and_keeps_unbounded_results_chronological`, `caps_limits_and_scopes_newest_first_cursors_to_query_and_bounds`, `bounded_cursor_stays_on_the_next_older_matches_after_an_append`, `neighboring_context_stays_inside_date_bounds`, and `rejects_invalid_date_bounds_and_reversed_ranges` cover the date-bounds contract.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs`

@@ -105,11 +105,24 @@ where
                 append_transformed_thinking(&mut content, thinking, is_same_model, completed_turn);
             }
             AssistantContent::Text(text) => {
-                content.push(AssistantContent::Text(if is_same_model {
+                let mut transformed = if is_same_model {
                     text.clone()
                 } else {
                     TextContent::new(&text.text)
-                }));
+                };
+                if model.api == "anthropic-messages" {
+                    transformed.citations.clone_from(&text.citations);
+                } else {
+                    transformed.citations = None;
+                }
+                content.push(AssistantContent::Text(transformed));
+            }
+            AssistantContent::HostedTool(block) => {
+                if model.api == "anthropic-messages" {
+                    content.push(AssistantContent::HostedTool(block.clone()));
+                } else {
+                    content.push(AssistantContent::Text(TextContent::new(block.summary())));
+                }
             }
             AssistantContent::ToolCall(tool_call) => {
                 content.push(AssistantContent::ToolCall(transform_tool_call(

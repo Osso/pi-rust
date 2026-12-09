@@ -53,6 +53,7 @@ pub(super) fn apply_content_block_start(
         Some("text") => {
             let text = content_block["text"].as_string().cloned().unwrap_or_default();
             let mut block = TextContent::new(text);
+            block.citations = content_block.get("citations").cloned();
             block.index = Some(index);
             output.content.push(AssistantContent::Text(block));
             let content_index = output.content.len() - 1;
@@ -113,6 +114,11 @@ pub(super) fn apply_content_block_start(
                 partial: output.clone(),
             });
         }
+        Some(kind) if kind == "server_tool_use" || kind.ends_with("_tool_result") => {
+            let mut block = crate::types::HostedToolContent::new(content_block.clone());
+            block.index = Some(index);
+            output.content.push(AssistantContent::HostedTool(Box::new(block)));
+        }
         _ => {}
     }
     Ok(())
@@ -163,6 +169,21 @@ pub(super) fn apply_content_block_delta(
                     delta: partial_json,
                     partial: output.clone(),
                 });
+            } else if let Some(AssistantContent::HostedTool(block)) = output.content.get_mut(position) {
+                block.partial_json.get_or_insert_default().push_str(partial_json);
+            }
+        }
+        Some("citations_delta") => {
+            if let Some(AssistantContent::Text(block)) = output.content.get_mut(position) {
+                let citation = delta.get("citation").ok_or("Missing Anthropic citation")?;
+                let citations = block.citations.get_or_insert_with(|| JsValue::Array(Vec::new()));
+                if citations.is_null() {
+                    *citations = JsValue::Array(Vec::new());
+                }
+                citations
+                    .as_array_mut()
+                    .ok_or("Invalid Anthropic citations array")?
+                    .push(citation.clone());
             }
         }
         Some("signature_delta") => {
@@ -181,12 +202,12 @@ pub(super) fn apply_content_block_stop(
     sender: &AssistantMessageEventSender,
     output: &mut AssistantMessage,
     event: &JsValue,
-) {
+) -> Result<(), JsString> {
     let Some(index) = event_index(event) else {
-        return;
+        return Ok(());
     };
     let Some(position) = find_block(output, index) else {
-        return;
+        return Ok(());
     };
     match output.content.get_mut(position) {
         Some(AssistantContent::Text(block)) => {
@@ -219,8 +240,23 @@ pub(super) fn apply_content_block_stop(
                 partial: output.clone(),
             });
         }
+        Some(AssistantContent::HostedTool(block)) => {
+            block.index = None;
+            if let Some(input) = block.partial_json.take().filter(|input| !input.is_empty()) {
+                let (arguments, error) = parse_tool_call_argument_parts(Some(&input));
+                if let Some(error) = error {
+                    return Err(error);
+                }
+                block
+                    .raw
+                    .as_object_mut()
+                    .ok_or("Invalid Anthropic hosted tool block")?
+                    .insert("input".into(), JsValue::Object(arguments));
+            }
+        }
         None => {}
     }
+    Ok(())
 }
 
 pub(super) fn apply_message_delta(

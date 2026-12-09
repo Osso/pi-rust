@@ -1492,6 +1492,103 @@ async fn unparseable_sse_event_reports_decoder_context() {
 }
 
 #[tokio::test]
+async fn hosted_search_blocks_survive_stream_storage_and_replay() {
+    let search = json!({"type":"server_tool_use","id":"srvtoolu_search","name":"web_search",
+        "input":{"query":"public garden hours"}});
+    let result_block = json!({"type":"web_search_tool_result","tool_use_id":"srvtoolu_search","content":[
+        {"type":"web_search_result","url":"https://example.org/garden","title":"City Garden Hours",
+            "page_age":"2026-01-01","encrypted_content":"opaque-payload"}]});
+    let citation = json!({"type":"web_search_result_location","url":"https://example.org/garden",
+        "title":"City Garden Hours","encrypted_index":"opaque-index","cited_text":"Open daily"});
+    let mut events = minimal_events(None);
+    events.truncate(4);
+    let mut start_search = search.clone();
+    start_search["input"] = json!({});
+    for (index, block, deltas) in [
+        (
+            1,
+            start_search,
+            vec![
+                json!({"type":"input_json_delta","partial_json":"{\"query\":\"public "}),
+                json!({"type":"input_json_delta","partial_json":"garden hours\"}"}),
+            ],
+        ),
+        (2, result_block.clone(), vec![]),
+        (
+            3,
+            json!({"type":"text","text":"","citations":[]}),
+            vec![
+                json!({"type":"text_delta","text":"The garden is open daily."}),
+                json!({"type":"citations_delta","citation":citation}),
+                json!({"type":"text_delta","text":" Admission is free."}),
+            ],
+        ),
+        (
+            4,
+            json!({"type":"tool_use","id":"toolu_end","name":"end_turn","input":{}}),
+            vec![],
+        ),
+    ] {
+        events.push(event(
+            "content_block_start",
+            json!({"type":"content_block_start","index":index,"content_block":block}),
+        ));
+        for delta in deltas {
+            events.push(event(
+                "content_block_delta",
+                json!({"type":"content_block_delta","index":index,"delta":delta}),
+            ));
+        }
+        events.push(event(
+            "content_block_stop",
+            json!({"type":"content_block_stop","index":index}),
+        ));
+    }
+    events.extend([
+        event(
+            "message_delta",
+            json!({"type":"message_delta","delta":{"stop_reason":"tool_use"}}),
+        ),
+        event("message_stop", json!({"type":"message_stop"})),
+    ]);
+    let target = model("anthropic", "claude-haiku-4-5", None);
+    let (_, result, _) = run_stream(
+        target.clone(),
+        context(json!([user(json!("hi"))]), None, None),
+        api_key(),
+        vec![sse_response(sse(&events))],
+        None,
+    )
+    .await;
+    let content = result["content"].as_array().expect("assistant blocks");
+    assert_eq!(content.len(), 5, "{result}");
+    assert_eq!(content[0]["text"], "Hello");
+    assert_eq!(content[1]["raw"], search);
+    assert_eq!(content[2]["raw"], result_block);
+    assert_eq!(content[3]["text"], "The garden is open daily. Admission is free.");
+    assert_eq!(content[3]["citations"], json!([citation]));
+    assert_eq!(content[4]["name"], "end_turn");
+    let stored: pi_ai::types::AssistantMessage = serde_json::from_value(result.clone()).expect("stored message");
+    assert_eq!(serde_json::to_value(stored).unwrap(), result);
+    let (_, _, requests) = run_stream(
+        target,
+        context(json!([user(json!("hi")), result]), None, None),
+        api_key(),
+        vec![sse_response(sse(&minimal_events(None)))],
+        None,
+    )
+    .await;
+    let body: Value = serde_json::from_str(requests[0]["body"].as_str().unwrap()).unwrap();
+    let blocks = &body["messages"][1]["content"];
+    assert_eq!(blocks[1], search);
+    assert_eq!(blocks[2], result_block);
+    assert_eq!(
+        blocks[3],
+        json!({"type":"text","text":"The garden is open daily. Admission is free.","citations":[citation]})
+    );
+}
+
+#[tokio::test]
 async fn assistant_content_round_trips_as_expected_types() {
     let (_events, result, _requests) = run_stream(
         model("anthropic", "claude-haiku-4-5", None),

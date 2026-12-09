@@ -300,6 +300,7 @@ impl StreamDecoder {
             AssistantContent::Text(v) => v.index == Some(index),
             AssistantContent::Thinking(v) => v.index == Some(index),
             AssistantContent::ToolCall(v) => v.index == Some(index),
+            AssistantContent::HostedTool(v) => v.index == Some(index),
         })
     }
 
@@ -367,6 +368,11 @@ impl StreamDecoder {
         match &mut self.output.content[content_index] {
             AssistantContent::Text(v) => v.index = None,
             AssistantContent::Thinking(v) => v.index = None,
+            AssistantContent::HostedTool(v) => {
+                v.index = None;
+                v.partial_json = None;
+                return;
+            }
             AssistantContent::ToolCall(v) => {
                 v.index = None;
                 v.arguments = map_tool_args(&v.name, &v.arguments);
@@ -385,6 +391,7 @@ impl StreamDecoder {
                 content: v.thinking.clone(),
                 partial,
             },
+            AssistantContent::HostedTool(_) => return,
             AssistantContent::ToolCall(v) => AssistantMessageEvent::ToolCallEnd {
                 content_index,
                 tool_call: Box::new(v.clone()),

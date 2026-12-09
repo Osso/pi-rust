@@ -218,6 +218,7 @@ macro_rules! literal_tag {
 }
 
 literal_tag!(TextTag, "text");
+literal_tag!(HostedToolTag, "anthropicHostedTool");
 literal_tag!(ThinkingTag, "thinking");
 literal_tag!(ImageTag, "image");
 literal_tag!(ToolCallTag, "toolCall");
@@ -270,6 +271,13 @@ pub struct TextContent {
     pub text: JsString,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub text_signature: Option<String>,
+    /// Anthropic citation records, retained without interpreting opaque references.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "js_json::deserialize_present"
+    )]
+    pub citations: Option<JsValue>,
     /// Provider block index while streaming; absent after finalization.
     #[serde(
         skip_serializing_if = "Option::is_none",
@@ -284,6 +292,7 @@ impl TextContent {
             r#type: TextTag::Tag,
             text: text.into(),
             text_signature: None,
+            citations: None,
             index: None,
         }
     }
@@ -468,7 +477,7 @@ macro_rules! deserialize_content_union {
     };
 }
 deserialize_content_union!(TextOrImageContent, "type", "text" => Text, "image" => Image);
-deserialize_content_union!(AssistantContent, "type", "text" => Text, "thinking" => Thinking, "toolCall" => ToolCall);
+deserialize_content_union!(AssistantContent, "type", "text" => Text, "thinking" => Thinking, "toolCall" => ToolCall, "anthropicHostedTool" => HostedTool);
 deserialize_content_union!(Message, "role", "user" => User, "assistant" => Assistant, "toolResult" => ToolResult);
 
 impl<'de> Deserialize<'de> for UserContent {
@@ -489,13 +498,86 @@ pub type ToolResultContent = TextOrImageContent;
 pub type ImagesInputContent = TextOrImageContent;
 pub type ImagesOutputContent = TextOrImageContent;
 
-/// `TextContent | ThinkingContent | ToolCall`.
+/// Provider-owned Anthropic tool call or result. Never executed by Pi.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostedToolContent {
+    pub r#type: HostedToolTag,
+    pub raw: JsValue,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "js_number::serialize_option"
+    )]
+    pub index: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub partial_json: Option<JsString>,
+}
+
+impl HostedToolContent {
+    pub fn new(raw: JsValue) -> Self {
+        Self {
+            r#type: HostedToolTag::Tag,
+            raw,
+            index: None,
+            partial_json: None,
+        }
+    }
+
+    /// Human-readable projection; opaque provider tokens are not included.
+    pub fn summary(&self) -> JsString {
+        let kind = self.raw["type"].as_string().cloned().unwrap_or_default();
+        if kind == "server_tool_use" {
+            return self.summarize_call();
+        }
+        let mut summary = JsString::from("[");
+        summary.push_str(if kind == "web_search_tool_result" {
+            "web_search".into()
+        } else {
+            kind
+        });
+        if let Some(results) = self.raw["content"].as_array() {
+            let label = if results.len() == 1 { "result" } else { "results" };
+            summary.push_str(format!(": {} {label}", results.len()));
+            for result in results {
+                let fields = ["title", "url"]
+                    .into_iter()
+                    .filter_map(|key| result[key].as_string().cloned());
+                let entry = JsString::join(fields, " ");
+                if !entry.is_empty() {
+                    summary.push_str("\n");
+                    summary.push_str(entry);
+                }
+            }
+        } else if let Some(error) = self.raw["content"]["error_code"].as_string() {
+            summary.push_str(": ");
+            summary.push_str(error);
+        }
+        summary.push_str("]");
+        summary
+    }
+
+    fn summarize_call(&self) -> JsString {
+        let name = self.raw["name"].as_string().cloned().unwrap_or_default();
+        let mut summary = JsString::from("[");
+        summary.push_str(name);
+        if let Some(query) = self.raw["input"]["query"].as_string() {
+            summary.push_str(" \"");
+            summary.push_str(query);
+            summary.push_str("\"");
+        }
+        summary.push_str("]");
+        summary
+    }
+}
+
+/// Text, reasoning, local tool calls, and provider-owned hosted tool blocks.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum AssistantContent {
     Text(TextContent),
     Thinking(ThinkingContent),
     ToolCall(ToolCall),
+    HostedTool(Box<HostedToolContent>),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -363,6 +363,30 @@ fn assistant_skips_osc_markers_with_tool_calls() {
 }
 
 #[test]
+fn assistant_renders_hosted_search_card_without_opaque_payload() {
+    theme();
+    let blocks = [
+        serde_json::json!({"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"garden hours"}}),
+        serde_json::json!({"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[
+            {"type":"web_search_result","title":"City Garden Hours","url":"https://example.org/garden","encrypted_content":"opaque-token"}]}),
+    ];
+    let mut content: Vec<_> = blocks
+        .into_iter()
+        .map(|raw| AssistantContent::HostedTool(Box::new(pi_ai::types::HostedToolContent::new(raw.into()))))
+        .collect();
+    content.push(text("The garden is open daily."));
+    let message = assistant_message(content, StopReason::Stop);
+    let mut component = AssistantMessageComponent::new(Some(message), true, Some(markdown_theme()), None, 1);
+    let rendered = plain(&component.render(80));
+    let query = rendered.find("garden hours").expect("search query");
+    let results = rendered.find("1 result").expect("result count");
+    let title = rendered.find("City Garden Hours").expect("result title");
+    let answer = rendered.find("The garden is open daily.").expect("answer text");
+    assert!(query < results && results < title && title < answer, "{rendered:?}");
+    assert!(!rendered.contains("opaque-token"));
+}
+
+#[test]
 fn assistant_renders_length_stop_with_hidden_thinking_label() {
     theme();
     let message = assistant_message(vec![thinking("private reasoning")], StopReason::Length);

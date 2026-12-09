@@ -194,6 +194,40 @@ async fn matches_user_and_assistant_messages() {
 }
 
 #[tokio::test]
+async fn hosted_search_results_are_searchable_after_reopening_transcript() {
+    let (_temp_dir, mut manager) = manager_fixture();
+    manager.append_message(user_message("Find a garden", 1)).unwrap();
+    let legacy = assistant_message("Previous answer", 2);
+    manager.append_message(legacy.clone()).unwrap();
+    let mut hosted = AssistantMessage::empty("anthropic-messages", "proxy", "claude-opus-5-5", 3.0);
+    for raw in [
+        json!({"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"garden hours"}}),
+        json!({"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[
+            {"type":"web_search_result","title":"City Garden Hours","url":"https://example.org/garden","encrypted_content":"not-searchable-token"}]}),
+    ] {
+        hosted.content.push(AssistantContent::HostedTool(Box::new(
+            pi_ai::types::HostedToolContent::new(raw),
+        )));
+    }
+    let hosted = AgentMessage::Assistant(Box::new(hosted));
+    manager.append_message(hosted.clone()).unwrap();
+    let path = manager.get_session_file().cloned().unwrap();
+    drop(manager);
+    let manager = SessionManager::open(&path, None, None).unwrap();
+    let context = manager.build_session_context();
+    assert_eq!(context.messages[1], legacy);
+    assert_eq!(context.messages[2], hosted);
+    let manager = Arc::new(Mutex::new(manager));
+    for query in ["garden hours", "CITY GARDEN HOURS", "https://example.org/garden"] {
+        let result = search(&manager, json!({"query":query})).await;
+        assert_eq!(details(&result)["totalMatches"], json!(1), "{query}");
+        assert_eq!(details(&result)["entries"][0]["role"], json!("assistant"));
+    }
+    let result = search(&manager, json!({"query":"not-searchable-token"})).await;
+    assert_eq!(details(&result)["totalMatches"], json!(0));
+}
+
+#[tokio::test]
 async fn searches_full_active_branch_entries_hidden_by_compaction_and_includes_neighbors() {
     let (_temp_dir, mut manager) = manager_fixture();
     let first_id = manager

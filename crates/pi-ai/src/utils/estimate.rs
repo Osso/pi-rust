@@ -75,6 +75,7 @@ pub fn estimate_assistant_message_chars(message: &AssistantMessage) -> usize {
         .map(|block| match block {
             AssistantContent::Text(text) => text.text.len(),
             AssistantContent::Thinking(thinking) => thinking.thinking.len(),
+            AssistantContent::HostedTool(block) => block.summary().len(),
             AssistantContent::ToolCall(call) => {
                 js_len(&call.name) + js_len(&stringify_object_lossless(&call.arguments))
             }

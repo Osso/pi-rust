@@ -104,6 +104,61 @@ fn assistant_content(message: &Message) -> &[AssistantContent] {
 }
 
 #[test]
+fn hosted_search_projects_to_text_in_responses_payload() {
+    let source = assistant(
+        [
+            json!({"type":"server_tool_use","id":"srvtoolu_1","name":"web_search","input":{"query":"garden hours"}}),
+            json!({"type":"web_search_tool_result","tool_use_id":"srvtoolu_1","content":[
+                {"type":"web_search_result","title":"City Garden Hours","url":"https://example.org/garden","encrypted_content":"opaque"}]}),
+            json!({"type":"web_search_tool_result","tool_use_id":"srvtoolu_2","content":{
+                "type":"web_search_tool_result_error","error_code":"max_uses_exceeded"}}),
+        ].into_iter().map(|raw| AssistantContent::HostedTool(Box::new(pi_ai::types::HostedToolContent::new(raw.into())))).collect(),
+        "proxy", "anthropic-messages", "claude-opus-5-5",
+    );
+    let target = model("openai", "openai-responses", "gpt-5.5", true);
+    let messages = vec![user(1.0, "Find a garden"), source.clone()];
+    let transformed = transform_messages(&messages, &target, NOW);
+    assert_eq!(
+        transformed.len(),
+        2,
+        "hosted calls must not create synthetic local tool results"
+    );
+    let content = assistant_content(&transformed[1]);
+    for (block, expected) in content
+        .iter()
+        .zip(["garden hours", "City Garden Hours", "max_uses_exceeded"])
+    {
+        let AssistantContent::Text(text) = block else {
+            panic!("hosted block not transformed: {block:?}")
+        };
+        assert!(text.text.to_utf8().unwrap().contains(expected));
+    }
+    assert_eq!(content.len(), 3);
+    let context = pi_ai::types::Context {
+        messages,
+        system_prompt: None,
+        tools: None,
+    };
+    let wire =
+        pi_ai::api::openai_responses_shared::convert_responses_messages(&target, &context, &Default::default(), None)
+            .unwrap();
+    let wire = serde_json::to_string(&wire).unwrap();
+    for expected in [
+        "garden hours",
+        "City Garden Hours",
+        "https://example.org/garden",
+        "max_uses_exceeded",
+    ] {
+        assert!(wire.contains(expected), "{wire}");
+    }
+    assert!(!wire.contains("opaque"));
+    assert!(!wire.contains("srvtoolu_1"));
+    let anthropic = anthropic_model();
+    let same_api = transform_messages(&context.messages, &anthropic, NOW);
+    assert_eq!(same_api[1], source);
+}
+
+#[test]
 fn drops_thinking_blocks_when_source_model_differs() {
     let messages = vec![
         user(1.0, "hello"),

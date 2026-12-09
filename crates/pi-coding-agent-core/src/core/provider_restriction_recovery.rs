@@ -307,7 +307,7 @@ fn read_restriction_validation_text(message: &AssistantMessage) -> Option<JsStri
         match block {
             AssistantContent::Text(block) => text.push_str(&block.text),
             AssistantContent::Thinking(_) => {}
-            AssistantContent::ToolCall(_) => return None,
+            AssistantContent::ToolCall(_) | AssistantContent::HostedTool(_) => return None,
         }
     }
     Some(text)

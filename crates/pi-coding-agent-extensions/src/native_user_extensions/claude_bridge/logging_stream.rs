@@ -160,6 +160,7 @@ impl Logs {
             pi_ai::types::AssistantContent::Text(_) => "text",
             pi_ai::types::AssistantContent::Thinking(_) => "thinking",
             pi_ai::types::AssistantContent::ToolCall(_) => "toolCall",
+            pi_ai::types::AssistantContent::HostedTool(_) => "anthropicHostedTool",
         });
         self.debug(pi_js_compat::js_format!(
             "dropAbandonedStreamBlocks: {}; dropped {} blocks from {} types={}",

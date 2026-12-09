@@ -379,6 +379,7 @@ fn find_block(output: &AssistantMessage, index: f64) -> Option<usize> {
             AssistantContent::Text(block) => block.index,
             AssistantContent::Thinking(block) => block.index,
             AssistantContent::ToolCall(block) => block.index,
+            AssistantContent::HostedTool(block) => block.index,
         };
         block_index == Some(index)
     })
@@ -585,7 +586,7 @@ async fn drive_stream(
             Some("message_start") => apply_message_start(model, output, &event)?,
             Some("content_block_start") => apply_content_block_start(sender, context, output, &event, is_oauth)?,
             Some("content_block_delta") => apply_content_block_delta(sender, output, &event)?,
-            Some("content_block_stop") => apply_content_block_stop(sender, output, &event),
+            Some("content_block_stop") => apply_content_block_stop(sender, output, &event)?,
             Some("message_delta") => apply_message_delta(model, output, &event)?,
             _ => {}
         }
@@ -672,6 +673,10 @@ async fn run_stream(
                 AssistantContent::Text(block) => block.index = None,
                 AssistantContent::Thinking(block) => block.index = None,
                 AssistantContent::ToolCall(block) => {
+                    block.index = None;
+                    block.partial_json = None;
+                }
+                AssistantContent::HostedTool(block) => {
                     block.index = None;
                     block.partial_json = None;
                 }

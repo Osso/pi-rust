@@ -128,6 +128,7 @@ pub(super) async fn stream_with_deltas(
                     partial: partial.clone(),
                 });
             }
+            AssistantContent::HostedTool(block) => partial.content.push(AssistantContent::HostedTool(block.clone())),
             AssistantContent::ToolCall(block) => {
                 if !stream_tool_call_deltas(
                     sender,

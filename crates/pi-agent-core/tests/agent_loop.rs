@@ -2525,6 +2525,7 @@ async fn interrupt_hook_is_checked_only_at_block_boundaries() {
         r#type: Default::default(),
         text: "Hello".into(),
         text_signature: None,
+        citations: None,
         index: None,
     })];
     let events = vec![

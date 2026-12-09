@@ -81,6 +81,7 @@ fn text_block(text: &str, signature: Option<&str>) -> AssistantContent {
         r#type: Default::default(),
         text: text.into(),
         text_signature: signature.map(str::to_owned),
+        citations: None,
         index: None,
     })
 }

@@ -106,6 +106,10 @@ impl ResponsesFailure {
             match block {
                 AssistantContent::Text(block) => block.index = None,
                 AssistantContent::Thinking(block) => block.index = None,
+                AssistantContent::HostedTool(block) => {
+                    block.index = None;
+                    block.partial_json = None;
+                }
                 AssistantContent::ToolCall(block) => {
                     block.index = None;
                     block.partial_json = None;

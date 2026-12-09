@@ -30,6 +30,9 @@ fn collect_search_texts(content: &Value) -> Vec<JsString> {
         let kind = block["type"].as_string();
         if kind == Some(&JsString::from("text")) {
             texts.push(block["text"].as_string().cloned().unwrap_or_default());
+        } else if kind == Some(&JsString::from("anthropicHostedTool")) {
+            let hosted = pi_ai::types::HostedToolContent::new(block["raw"].clone());
+            texts.push(hosted.summary());
         } else if kind == Some(&JsString::from("toolCall")) && !is_history_search_tool(block["name"].as_string()) {
             texts.push(block["name"].as_string().cloned().unwrap_or_default());
             collect_argument_texts(&block["arguments"], &mut texts);
