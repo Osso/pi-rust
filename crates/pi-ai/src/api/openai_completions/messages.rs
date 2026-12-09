@@ -301,83 +301,101 @@ fn append_chat_tool_results(
         let Message::ToolResult(tool_result) = &transformed_messages[next] else {
             break;
         };
-        let text_result = tool_result
-            .content
-            .iter()
-            .filter_map(|block| match block {
-                crate::types::TextOrImageContent::Text(text) => Some(sanitize_surrogates(&text.text)),
-                crate::types::TextOrImageContent::Image(_) => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let has_images = tool_result
-            .content
-            .iter()
-            .any(|block| matches!(block, crate::types::TextOrImageContent::Image(_)));
-        let has_text = !pi_js_compat::string::js_trim(&text_result).is_empty();
-        let tool_result_text = if has_text {
-            text_result
-        } else if has_images {
-            "(see attached image)".into()
-        } else {
-            "(no output)".into()
-        };
-        let mut tool_message = JsObject::new();
-        tool_message.insert("role".into(), JsValue::String("tool".into()));
-        tool_message.insert(
-            "content".into(),
-            JsValue::String(sanitize_surrogates(&tool_result_text).into()),
-        );
-        tool_message.insert(
-            "tool_call_id".into(),
-            JsValue::String(tool_result.tool_call_id.clone().into()),
-        );
-        if compat.requires_tool_result_name && !tool_result.tool_name.is_empty() {
-            tool_message.insert("name".into(), JsValue::String(tool_result.tool_name.clone().into()));
-        }
-        params.push(JsValue::Object(tool_message));
-
+        let (message, has_images) = convert_chat_tool_result(tool_result, compat);
+        params.push(message);
         if has_images && model.input.contains(&crate::types::Modality::Image) {
-            for block in &tool_result.content {
-                if let crate::types::TextOrImageContent::Image(ImageContent { data, mime_type, .. }) = block {
-                    image_blocks.push(lossless_object(vec![
-                        ("type", JsValue::String("image_url".into())),
-                        (
-                            "image_url",
-                            lossless_object(vec![(
-                                "url",
-                                JsValue::String(format!("data:{mime_type};base64,{data}").into()),
-                            )]),
-                        ),
-                    ]));
-                }
-            }
+            append_chat_tool_images(tool_result, &mut image_blocks);
         }
         next += 1;
     }
     let index = next.saturating_sub(1);
 
-    let last_role = if !image_blocks.is_empty() {
-        if compat.requires_assistant_after_tool_result {
-            params.push(lossless_object(vec![
-                ("role", JsValue::String("assistant".into())),
-                ("content", JsValue::String("I have processed the tool results.".into())),
+    let last_role = append_chat_tool_image_turn(compat, image_blocks, params);
+    (index, last_role)
+}
+
+fn convert_chat_tool_result(
+    tool_result: &crate::types::ToolResultMessage,
+    compat: &ResolvedOpenAICompletionsCompat,
+) -> (JsValue, bool) {
+    let text_result = tool_result
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            crate::types::TextOrImageContent::Text(text) => Some(sanitize_surrogates(&text.text)),
+            crate::types::TextOrImageContent::Image(_) => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let has_images = tool_result
+        .content
+        .iter()
+        .any(|block| matches!(block, crate::types::TextOrImageContent::Image(_)));
+    let has_text = !pi_js_compat::string::js_trim(&text_result).is_empty();
+    let tool_result_text = if has_text {
+        text_result
+    } else if has_images {
+        "(see attached image)".into()
+    } else {
+        "(no output)".into()
+    };
+    let mut tool_message = JsObject::new();
+    tool_message.insert("role".into(), JsValue::String("tool".into()));
+    tool_message.insert(
+        "content".into(),
+        JsValue::String(sanitize_surrogates(&tool_result_text).into()),
+    );
+    tool_message.insert(
+        "tool_call_id".into(),
+        JsValue::String(tool_result.tool_call_id.clone().into()),
+    );
+    if compat.requires_tool_result_name && !tool_result.tool_name.is_empty() {
+        tool_message.insert("name".into(), JsValue::String(tool_result.tool_name.clone().into()));
+    }
+    (JsValue::Object(tool_message), has_images)
+}
+
+fn append_chat_tool_images(tool_result: &crate::types::ToolResultMessage, image_blocks: &mut Vec<JsValue>) {
+    for block in &tool_result.content {
+        if let crate::types::TextOrImageContent::Image(ImageContent { data, mime_type, .. }) = block {
+            image_blocks.push(lossless_object(vec![
+                ("type", JsValue::String("image_url".into())),
+                (
+                    "image_url",
+                    lossless_object(vec![(
+                        "url",
+                        JsValue::String(format!("data:{mime_type};base64,{data}").into()),
+                    )]),
+                ),
             ]));
         }
-        let mut content = vec![lossless_object(vec![
-            ("type", JsValue::String("text".into())),
-            ("text", JsValue::String("Attached image(s) from tool result:".into())),
-        ])];
-        content.extend(image_blocks);
+    }
+}
+
+fn append_chat_tool_image_turn(
+    compat: &ResolvedOpenAICompletionsCompat,
+    image_blocks: Vec<JsValue>,
+    params: &mut Vec<JsValue>,
+) -> &'static str {
+    if image_blocks.is_empty() {
+        return "toolResult";
+    }
+    if compat.requires_assistant_after_tool_result {
         params.push(lossless_object(vec![
-            ("role", JsValue::String("user".into())),
-            ("content", JsValue::Array(content)),
+            ("role", JsValue::String("assistant".into())),
+            ("content", JsValue::String("I have processed the tool results.".into())),
         ]));
-        "user"
-    } else {
-        "toolResult"
-    };
-    (index, last_role)
+    }
+    let mut content = vec![lossless_object(vec![
+        ("type", JsValue::String("text".into())),
+        ("text", JsValue::String("Attached image(s) from tool result:".into())),
+    ])];
+    content.extend(image_blocks);
+    params.push(lossless_object(vec![
+        ("role", JsValue::String("user".into())),
+        ("content", JsValue::Array(content)),
+    ]));
+    "user"
 }
 
 pub(super) fn convert_tools(tools: &[Tool], compat: &ResolvedOpenAICompletionsCompat) -> JsValue {

@@ -1,13 +1,14 @@
 //! Port of `packages/ai/src/auth/oauth/anthropic.ts` (Claude Pro/Max).
 
 use pi_js_compat::js_json::JsString;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use tokio::sync::oneshot;
 
 use crate::auth::oauth::oauth_page::{oauth_error_html, oauth_success_html};
-use crate::auth::oauth::pkce::generate_pkce_with;
+use crate::auth::oauth::pkce::{Pkce, generate_pkce_with};
 use crate::auth::oauth::support::{
     AuthorizationInput, CallbackReply, CallbackRequest, CallbackServer, OAuthRuntime, json_request,
     parse_authorization_input, send, start_callback_server,
@@ -290,26 +291,7 @@ async fn login_anthropic(
         .map_err(AuthError::from)?;
 
     let manual_abort = AbortController::new();
-    let authorize_url = crate::auth::oauth::support::url_with_query(
-        AUTHORIZE_URL,
-        &[
-            ("code", "true"),
-            ("client_id", CLIENT_ID),
-            ("response_type", "code"),
-            ("redirect_uri", REDIRECT_URI),
-            ("scope", SCOPES),
-            ("code_challenge", &pkce.challenge),
-            ("code_challenge_method", "S256"),
-            ("state", &pkce.verifier),
-        ],
-    );
-    if let Err(error) = interaction.notify(AuthEvent::AuthUrl {
-        url: (authorize_url).into(),
-        instructions: Some(
-            ("Complete login in your browser. If the browser is on another machine, paste the final redirect URL here."
-                .to_owned()).into(),
-        ),
-    }) {
+    if let Err(error) = notify_anthropic_auth_url(interaction.as_ref(), &pkce) {
         return Err(abandon_login(server, &manual_abort, AuthError::from(error)));
     }
 
@@ -329,33 +311,20 @@ async fn login_anthropic(
             None => std::future::pending().await,
         }
     });
-    let mut manual: Option<Result<JsString, CallbackError>> = None;
+    let mut manual = None;
     let CallbackWait {
         receiver,
         settle: wait_settle,
     } = wait;
     let mut receiver = Box::pin(receiver);
-    let result = loop {
-        tokio::select! {
-            biased;
-            response = &mut receiver => {
-                break response.ok().flatten();
-            }
-            response = &mut prompt, if manual.is_none() => {
-                manual = Some(response.map_err(crate::auth::oauth::support::normalize_manual_rejection));
-                settle_wait(&wait_settle, None);
-            }
-
-        }
-    };
-
-    if result.is_none() && manual.is_none() && has_manual_input {
-        manual = Some(
-            prompt
-                .await
-                .map_err(crate::auth::oauth::support::normalize_manual_rejection),
-        );
-    }
+    let result = wait_for_anthropic_code(
+        receiver.as_mut(),
+        prompt.as_mut(),
+        &wait_settle,
+        has_manual_input,
+        &mut manual,
+    )
+    .await;
     if let Some(Err(error)) = &manual {
         return Err(abandon_login(server, &manual_abort, AuthError::from(error.clone())));
     }
@@ -380,6 +349,59 @@ async fn login_anthropic(
     let credential = exchange_authorization_code(runtime, &code, &state, &pkce.verifier, REDIRECT_URI).await;
     manual_abort.abort(None);
     credential.map_err(AuthError::from)
+}
+
+fn notify_anthropic_auth_url(interaction: &dyn AuthInteraction, pkce: &Pkce) -> Result<(), CallbackError> {
+    let authorize_url = crate::auth::oauth::support::url_with_query(
+        AUTHORIZE_URL,
+        &[
+            ("code", "true"),
+            ("client_id", CLIENT_ID),
+            ("response_type", "code"),
+            ("redirect_uri", REDIRECT_URI),
+            ("scope", SCOPES),
+            ("code_challenge", &pkce.challenge),
+            ("code_challenge_method", "S256"),
+            ("state", &pkce.verifier),
+        ],
+    );
+    interaction.notify(AuthEvent::AuthUrl {
+        url: (authorize_url).into(),
+        instructions: Some(
+            ("Complete login in your browser. If the browser is on another machine, paste the final redirect URL here."
+                .to_owned()).into(),
+        ),
+    })
+}
+
+async fn wait_for_anthropic_code(
+    mut receiver: Pin<&mut oneshot::Receiver<Option<CallbackCode>>>,
+    mut prompt: Pin<&mut impl Future<Output = Result<JsString, CallbackError>>>,
+    wait_settle: &Arc<Mutex<Option<oneshot::Sender<Option<CallbackCode>>>>>,
+    has_manual_input: bool,
+    manual: &mut Option<Result<JsString, CallbackError>>,
+) -> Option<CallbackCode> {
+    let result = loop {
+        tokio::select! {
+            biased;
+            response = receiver.as_mut() => {
+                break response.ok().flatten();
+            }
+            response = prompt.as_mut(), if manual.is_none() => {
+                *manual = Some(response.map_err(crate::auth::oauth::support::normalize_manual_rejection));
+                settle_wait(wait_settle, None);
+            }
+        }
+    };
+
+    if result.is_none() && manual.is_none() && has_manual_input {
+        *manual = Some(
+            prompt
+                .await
+                .map_err(crate::auth::oauth::support::normalize_manual_rejection),
+        );
+    }
+    result
 }
 
 /// Closes the callback server and cancels the manual prompt before failing login.

@@ -689,24 +689,31 @@ fn build_request_body(
             convert_responses_tools(tools, Some(&ConvertResponsesToolsOptions { strict: Some(None) })),
         );
     }
+    append_reasoning_options(&mut body, model, options);
+
+    Ok(JsValue::Object(body))
+}
+
+fn append_reasoning_options(body: &mut JsObject, model: &Model, options: &OpenAICodexResponsesOptions) {
     if let Some(reasoning_effort) = options.reasoning_effort {
-        if let Some(effort) = reasoning_effort_value(model, reasoning_effort) {
-            body.insert(
-                "reasoning".into(),
-                JsValue::object(vec![
-                    ("effort", JsValue::String(effort)),
-                    (
-                        "summary",
-                        JsValue::String(
-                            options
-                                .reasoning_summary
-                                .map_or("auto", ReasoningSummary::as_str)
-                                .into(),
-                        ),
+        let Some(effort) = reasoning_effort_value(model, reasoning_effort) else {
+            return;
+        };
+        body.insert(
+            "reasoning".into(),
+            JsValue::object(vec![
+                ("effort", JsValue::String(effort)),
+                (
+                    "summary",
+                    JsValue::String(
+                        options
+                            .reasoning_summary
+                            .map_or("auto", ReasoningSummary::as_str)
+                            .into(),
                     ),
-                ]),
-            );
-        }
+                ),
+            ]),
+        );
     } else if model.reasoning
         && let Some(effort) = off_reasoning_effort_value(model)
     {
@@ -715,8 +722,6 @@ fn build_request_body(
             JsValue::object(vec![("effort", JsValue::String(effort))]),
         );
     }
-
-    Ok(JsValue::Object(body))
 }
 
 fn off_reasoning_effort_value(model: &Model) -> Option<JsString> {

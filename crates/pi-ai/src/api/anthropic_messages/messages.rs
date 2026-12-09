@@ -182,87 +182,78 @@ fn convert_assistant_content(
     is_oauth: bool,
     allow_empty_signature: bool,
 ) -> Option<JsValue> {
-    let mut blocks = Vec::new();
-    for block in &message.content {
-        match block {
+    let blocks: Vec<_> = message
+        .content
+        .iter()
+        .filter_map(|block| match block {
             AssistantContent::Text(text) => {
                 if js_trimmed_is_empty(&text.text) {
-                    continue;
+                    return None;
                 }
-                let mut object = JsObject::new();
-                object.insert("type".into(), JsValue::String("text".into()));
-                object.insert("text".into(), JsValue::String(sanitize_surrogates(&text.text).into()));
-                blocks.push(JsValue::Object(object));
+                Some(assistant_text_block(&text.text))
             }
-            AssistantContent::Thinking(thinking) => {
-                if thinking.redacted == Some(true) {
-                    if let Some(signature) = thinking
-                        .thinking_signature
-                        .as_ref()
-                        .filter(|signature| !signature.is_empty())
-                    {
-                        let mut object = JsObject::new();
-                        object.insert("type".into(), JsValue::String("redacted_thinking".into()));
-                        object.insert("data".into(), JsValue::String(signature.clone().into()));
-                        blocks.push(JsValue::Object(object));
-                    }
-                    continue;
-                }
-                let signature = thinking.thinking_signature.as_deref();
-                if js_trimmed_is_empty(&thinking.thinking) && signature.is_none_or(js_trimmed_is_empty) {
-                    continue;
-                }
-                if signature.is_none_or(js_trimmed_is_empty) {
-                    if allow_empty_signature {
-                        let mut object = JsObject::new();
-                        object.insert("type".into(), JsValue::String("thinking".into()));
-                        object.insert(
-                            "thinking".into(),
-                            JsValue::String(sanitize_surrogates(&thinking.thinking).into()),
-                        );
-                        object.insert("signature".into(), JsValue::String(String::new().into()));
-                        blocks.push(JsValue::Object(object));
-                    } else {
-                        let mut object = JsObject::new();
-                        object.insert("type".into(), JsValue::String("text".into()));
-                        object.insert(
-                            "text".into(),
-                            JsValue::String(sanitize_surrogates(&thinking.thinking).into()),
-                        );
-                        blocks.push(JsValue::Object(object));
-                    }
-                } else {
-                    let mut object = JsObject::new();
-                    object.insert("type".into(), JsValue::String("thinking".into()));
-                    object.insert(
-                        "thinking".into(),
-                        JsValue::String(sanitize_surrogates(&thinking.thinking).into()),
-                    );
-                    object.insert(
-                        "signature".into(),
-                        JsValue::String(signature.unwrap_or_default().into()),
-                    );
-                    blocks.push(JsValue::Object(object));
-                }
-            }
-            AssistantContent::ToolCall(call) => {
-                let mut object = JsObject::new();
-                object.insert("type".into(), JsValue::String("tool_use".into()));
-                object.insert("id".into(), JsValue::String(call.id.clone().into()));
-                object.insert(
-                    "name".into(),
-                    JsValue::String(if is_oauth {
-                        to_claude_code_name(&call.name).into()
-                    } else {
-                        call.name.clone().into()
-                    }),
-                );
-                object.insert("input".into(), JsValue::Object(call.arguments.clone()));
-                blocks.push(JsValue::Object(object));
-            }
-        }
-    }
+            AssistantContent::Thinking(thinking) => convert_assistant_thinking(thinking, allow_empty_signature),
+            AssistantContent::ToolCall(call) => Some(convert_assistant_tool_call(call, is_oauth)),
+        })
+        .collect();
     (!blocks.is_empty()).then(|| JsValue::Array(blocks))
+}
+
+fn assistant_text_block(text: &JsString) -> JsValue {
+    let mut object = JsObject::new();
+    object.insert("type".into(), JsValue::String("text".into()));
+    object.insert("text".into(), JsValue::String(sanitize_surrogates(text).into()));
+    JsValue::Object(object)
+}
+
+fn convert_assistant_thinking(thinking: &ThinkingContent, allow_empty_signature: bool) -> Option<JsValue> {
+    if thinking.redacted == Some(true) {
+        let signature = thinking
+            .thinking_signature
+            .as_ref()
+            .filter(|signature| !signature.is_empty())?;
+        let mut object = JsObject::new();
+        object.insert("type".into(), JsValue::String("redacted_thinking".into()));
+        object.insert("data".into(), JsValue::String(signature.clone().into()));
+        return Some(JsValue::Object(object));
+    }
+    let signature = thinking.thinking_signature.as_deref();
+    if js_trimmed_is_empty(&thinking.thinking) && signature.is_none_or(js_trimmed_is_empty) {
+        return None;
+    }
+    let missing_signature = signature.is_none_or(js_trimmed_is_empty);
+    if missing_signature && !allow_empty_signature {
+        return Some(assistant_text_block(&thinking.thinking));
+    }
+    let mut object = JsObject::new();
+    object.insert("type".into(), JsValue::String("thinking".into()));
+    object.insert(
+        "thinking".into(),
+        JsValue::String(sanitize_surrogates(&thinking.thinking).into()),
+    );
+    let signature = if missing_signature {
+        String::new().into()
+    } else {
+        signature.unwrap_or_default().into()
+    };
+    object.insert("signature".into(), JsValue::String(signature));
+    Some(JsValue::Object(object))
+}
+
+fn convert_assistant_tool_call(call: &ToolCall, is_oauth: bool) -> JsValue {
+    let mut object = JsObject::new();
+    object.insert("type".into(), JsValue::String("tool_use".into()));
+    object.insert("id".into(), JsValue::String(call.id.clone().into()));
+    object.insert(
+        "name".into(),
+        JsValue::String(if is_oauth {
+            to_claude_code_name(&call.name).into()
+        } else {
+            call.name.clone().into()
+        }),
+    );
+    object.insert("input".into(), JsValue::Object(call.arguments.clone()));
+    JsValue::Object(object)
 }
 
 pub(super) fn convert_tools(
