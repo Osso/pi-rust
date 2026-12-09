@@ -207,6 +207,14 @@ fn probe_tmux_hyperlinks() -> bool {
     stdout.split(',').map(str::trim).any(|feature| feature == "hyperlinks")
 }
 
+fn true_color_terminal(images: Option<ImageProtocol>, hyperlinks: bool) -> TerminalCapabilities {
+    TerminalCapabilities {
+        images,
+        true_color: true,
+        hyperlinks,
+    }
+}
+
 /// Detect capabilities from an explicit environment snapshot.
 pub fn detect_capabilities_in(
     environment: &TerminalEnvironment,
@@ -232,76 +240,34 @@ pub fn detect_capabilities_in(
             hyperlinks: false,
         };
     }
-    if environment.kitty_window_id || term_program == "kitty" {
-        return TerminalCapabilities {
-            images: Some(ImageProtocol::Kitty),
-            true_color: true,
-            hyperlinks: true,
-        };
-    }
-    if term_program == "ghostty" || term.contains("ghostty") || environment.ghostty_resources_dir {
-        return TerminalCapabilities {
-            images: Some(ImageProtocol::Kitty),
-            true_color: true,
-            hyperlinks: true,
-        };
-    }
-    if environment.wezterm_pane || term_program == "wezterm" {
-        return TerminalCapabilities {
-            images: Some(ImageProtocol::Kitty),
-            true_color: true,
-            hyperlinks: true,
-        };
-    }
-    // Rio supports the Kitty graphics protocol and OSC 8 hyperlinks.
-    if term_program == "rio" {
-        return TerminalCapabilities {
-            images: Some(ImageProtocol::Kitty),
-            true_color: true,
-            hyperlinks: true,
-        };
-    }
-    if term_program == "warpterminal" || environment.warp_session_id || environment.warp_terminal_session_uuid {
-        return TerminalCapabilities {
-            images: Some(ImageProtocol::Kitty),
-            true_color: true,
-            hyperlinks: true,
-        };
+    let kitty_graphics = environment.kitty_window_id
+        || term_program == "kitty"
+        || term_program == "ghostty"
+        || term.contains("ghostty")
+        || environment.ghostty_resources_dir
+        || environment.wezterm_pane
+        || term_program == "wezterm"
+        // Rio supports the Kitty graphics protocol and OSC 8 hyperlinks.
+        || term_program == "rio"
+        || term_program == "warpterminal"
+        || environment.warp_session_id
+        || environment.warp_terminal_session_uuid;
+    if kitty_graphics {
+        return true_color_terminal(Some(ImageProtocol::Kitty), true);
     }
     if environment.iterm_session_id || term_program == "iterm.app" {
-        return TerminalCapabilities {
-            images: Some(ImageProtocol::Iterm2),
-            true_color: true,
-            hyperlinks: true,
-        };
+        return true_color_terminal(Some(ImageProtocol::Iterm2), true);
     }
-    if environment.wt_session {
-        return TerminalCapabilities {
-            images: None,
-            true_color: true,
-            hyperlinks: true,
-        };
-    }
-    if term_program == "vscode" {
-        return TerminalCapabilities {
-            images: None,
-            true_color: true,
-            hyperlinks: true,
-        };
-    }
-    if term_program == "alacritty" || term.starts_with("alacritty") || environment.alacritty_window_id {
-        return TerminalCapabilities {
-            images: None,
-            true_color: true,
-            hyperlinks: true,
-        };
+    let hyperlinks_without_images = environment.wt_session
+        || term_program == "vscode"
+        || term_program == "alacritty"
+        || term.starts_with("alacritty")
+        || environment.alacritty_window_id;
+    if hyperlinks_without_images {
+        return true_color_terminal(None, true);
     }
     if terminal_emulator == "jetbrains-jediterm" {
-        return TerminalCapabilities {
-            images: None,
-            true_color: true,
-            hyperlinks: false,
-        };
+        return true_color_terminal(None, false);
     }
     TerminalCapabilities {
         images: None,
