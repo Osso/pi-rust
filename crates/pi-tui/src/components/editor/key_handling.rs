@@ -92,11 +92,7 @@ impl Editor {
         }
 
         if keybindings.matches(data, "tui.input.newLine")
-            || (data.starts_with('\n') && data.len() > 1)
-            || data == "\x1b\r"
-            || data == "\x1b[13;2~"
-            || (data.len() > 1 && data.contains('\x1b') && data.contains('\r'))
-            || data == "\n"
+            || is_legacy_newline_encoding(data, &keybindings.get_keys("tui.input.newLine"))
         {
             if self.should_submit_on_backslash_enter(data, keybindings) {
                 self.handle_backspace();
@@ -172,4 +168,16 @@ impl Editor {
         }
         false
     }
+}
+
+/// Terminal encodings of the default newline keys that the key parser does not name: Shift+Enter
+/// as ESC CR, xterm `CSI 13;2~` or another ESC…CR chunk, and Ctrl+J as a bare or leading LF.
+/// Each counts only while the effective `tui.input.newLine` binding still holds that key, so an
+/// override (or `[]`) replaces them like any other default.
+fn is_legacy_newline_encoding(data: &JsString, newline_keys: &[crate::keybindings::KeyId]) -> bool {
+    let bound = |names: &[&str]| newline_keys.iter().any(|key| names.iter().any(|name| key == name));
+    let shift_enter =
+        data == "\x1b\r" || data == "\x1b[13;2~" || (data.len() > 1 && data.contains('\x1b') && data.contains('\r'));
+    let ctrl_j = data == "\n" || (data.starts_with('\n') && data.len() > 1);
+    (shift_enter && bound(&["shift+enter", "shift+return"])) || (ctrl_j && bound(&["ctrl+j"]))
 }

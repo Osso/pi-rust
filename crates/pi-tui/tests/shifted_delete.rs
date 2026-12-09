@@ -68,3 +68,32 @@ fn configured_character_deletion_replaces_all_default_aliases_in_both_components
         assert_edit(key, TEXT);
     }
 }
+
+const LEGACY_NEWLINES: &[&str] = &["\x1b\r", "\x1b[13;2~", "\n"];
+
+fn text_after(key: &str) -> String {
+    let (mut editor, _) = editor_host::editor();
+    editor.set_text("ab");
+    editor_host::send(&mut editor, key);
+    editor.get_text().to_utf8_lossy()
+}
+
+#[test]
+fn legacy_newline_encodings_follow_the_newline_binding() {
+    let _guard = REGISTRY.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    set_keybindings(KeybindingsManager::new(tui_keybindings(), Vec::new()));
+    for &key in LEGACY_NEWLINES {
+        assert_eq!(text_after(key), "ab\n", "default binding, {key:?}");
+    }
+
+    for user in [Vec::new(), vec!["f4".into()]] {
+        set_keybindings(KeybindingsManager::new(
+            tui_keybindings(),
+            vec![("tui.input.newLine".into(), user.clone())],
+        ));
+        for &key in LEGACY_NEWLINES {
+            assert!(!text_after(key).contains('\n'), "newLine = {user:?}, {key:?}");
+        }
+    }
+    assert_eq!(text_after("\x1bOS"), "ab\n", "the configured F4 inserts the newline");
+}
