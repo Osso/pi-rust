@@ -38,16 +38,52 @@ pub(super) fn parse_path_prefix(prefix: &JsString) -> PathPrefix {
     }
 }
 
-pub(super) fn build_completion_value(path: &JsString, is_at_prefix: bool, is_quoted_prefix: bool) -> JsString {
-    let needs_quotes = is_quoted_prefix || path.contains("\"") || scalar_values(path).any(is_autocomplete_separator);
+/// Where a completed path is inserted: prompt text, or a `!`/`!!` shell command line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CompletionTarget {
+    Prompt,
+    ShellCommand,
+}
+
+impl CompletionTarget {
+    pub(super) fn for_lines(lines: &[JsString]) -> Self {
+        if lines.first().is_some_and(|line| line.trim_start().starts_with("!")) {
+            Self::ShellCommand
+        } else {
+            Self::Prompt
+        }
+    }
+}
+
+pub(super) fn build_completion_value(
+    path: &JsString,
+    is_at_prefix: bool,
+    is_quoted_prefix: bool,
+    target: CompletionTarget,
+) -> JsString {
+    let shell = target == CompletionTarget::ShellCommand;
+    let needs_quotes = is_quoted_prefix
+        || path.contains("\"")
+        || scalar_values(path)
+            .any(|character| is_autocomplete_separator(character) || (shell && is_shell_special(character)));
     let prefix = if is_at_prefix { "@" } else { "" };
     if !needs_quotes {
         return JsString::from(prefix) + path;
     }
     // Inside the quotes `\` and `"` are escaped, so the quotes stay balanced even when the name
-    // ends in `\`.
-    let quoted = path.replace("\\", "\\\\").replace("\"", "\\\"");
+    // ends in `\`. A shell also expands `$` and backquotes inside double quotes; escaping them
+    // passes the exact path as one argument.
+    let mut quoted = path.replace("\\", "\\\\").replace("\"", "\\\"");
+    if shell {
+        quoted = quoted.replace("$", "\\$").replace("`", "\\`");
+    }
     JsString::from(prefix) + "\"" + &quoted + "\""
+}
+
+/// Characters a POSIX shell treats specially in an unquoted word. `~` is left out: quoting it
+/// would stop home expansion of a `~/` path.
+fn is_shell_special(character: char) -> bool {
+    "$`\\\"';&|<>()*?[]#{}!".contains(character)
 }
 
 /// Windows separators shown as `/`. Elsewhere `\` is an ordinary filename character and is kept.

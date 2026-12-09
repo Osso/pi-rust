@@ -786,3 +786,52 @@ async fn path_completion_keeps_surrounding_wrappers() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[tokio::test]
+async fn shell_command_completion_passes_the_exact_path_to_the_shell() {
+    let fd = required_fd::require_fd(find_fd());
+    let base = TempDir::new().expect("temp dir");
+    setup_folder(
+        base.path(),
+        &[],
+        &[
+            ("nested/cash $HOME.txt", "cash"),
+            ("nested/tick`id`.txt", "tick"),
+            ("nested/semi;colon.txt", "semi"),
+            ("nested/plain.txt", "plain"),
+        ],
+    );
+    let provider = provider(Vec::new(), base.path().to_str().unwrap(), Some(fd));
+    let complete = async |line: &str| {
+        let result = suggestions(&provider, &[line], 0, line.len(), true)
+            .await
+            .expect("shell path completion");
+        assert_eq!(result.items.len(), 1, "{:?}", result.items);
+        result.items[0].value.to_utf8_lossy()
+    };
+    let run_cat = |argument: &str| {
+        let output = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("cat {argument}"))
+            .current_dir(base.path())
+            .output()
+            .expect("run sh");
+        assert!(output.status.success(), "{argument}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+
+    let cash = complete("!cat nested/ca").await;
+    assert_eq!(cash, "\"nested/cash \\$HOME.txt\"");
+    assert_eq!(run_cat(&cash), "cash");
+    let tick = complete("!!cat nested/ti").await;
+    assert_eq!(tick, "\"nested/tick\\`id\\`.txt\"");
+    assert_eq!(run_cat(&tick), "tick");
+    let semi = complete("  !cat nested/se").await;
+    assert_eq!(semi, "\"nested/semi;colon.txt\"");
+    assert_eq!(run_cat(&semi), "semi");
+    assert_eq!(complete("!cat nested/pl").await, "nested/plain.txt");
+
+    // Prompt text keeps the editor rule: quoted for the space, `$` kept as typed, `;` unquoted.
+    assert_eq!(complete("see nested/ca").await, "\"nested/cash $HOME.txt\"");
+    assert_eq!(complete("see nested/se").await, "nested/semi;colon.txt");
+}

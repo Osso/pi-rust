@@ -3,7 +3,7 @@
 use super::*;
 
 impl CombinedAutocompleteProvider {
-    pub(super) fn get_file_suggestions(&self, prefix: &JsString) -> Vec<AutocompleteItem> {
+    pub(super) fn get_file_suggestions(&self, prefix: &JsString, target: CompletionTarget) -> Vec<AutocompleteItem> {
         let parsed = parse_path_prefix(prefix);
         let mut expanded_prefix = parsed.raw_prefix.clone();
         if expanded_prefix.starts_with("~") {
@@ -61,7 +61,7 @@ impl CombinedAutocompleteProvider {
             } else {
                 relative_path
             };
-            let value = build_completion_value(&path_value, parsed.is_at_prefix, parsed.is_quoted_prefix);
+            let value = build_completion_value(&path_value, parsed.is_at_prefix, parsed.is_quoted_prefix, target);
             suggestions.push(AutocompleteItem {
                 value,
                 label: if is_directory { name + "/" } else { name },
@@ -154,7 +154,7 @@ impl CombinedAutocompleteProvider {
                 } else {
                     display_path.clone()
                 };
-                let value = build_completion_value(&completion_path, true, is_quoted_prefix);
+                let value = build_completion_value(&completion_path, true, is_quoted_prefix, CompletionTarget::Prompt);
                 AutocompleteItem {
                     value,
                     label: if entry.is_directory {
