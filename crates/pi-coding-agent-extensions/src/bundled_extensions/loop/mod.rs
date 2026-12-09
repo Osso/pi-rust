@@ -421,17 +421,8 @@ fn execute_loop_tool(
         .cloned()
         .unwrap_or_default();
     if action == "status" {
-        let active = controller.status();
-        let text = describe_loop(active.as_ref());
-        return Ok(text_result(
-            text,
-            &LoopToolDetails {
-                action: LoopAction::Status,
-                active: active.is_some(),
-                interval_ms: active.as_ref().map(|active| active.interval_ms),
-                prompt: active.map(|active| active.prompt),
-            },
-        ));
+        let text = describe_loop(controller.status().as_ref());
+        return Ok(text_result(text, &current_loop_details(controller, LoopAction::Status)));
     }
 
     if action == "stop" {
@@ -457,26 +448,17 @@ fn execute_loop_tool(
         .and_then(Value::as_f64)
         .and_then(|seconds| parse_interval_ms(&format!("{}s", js_number_to_string(seconds))));
 
+    // A rejected start leaves any current loop running, so its details describe that loop.
     let Some(interval_ms) = interval_ms else {
         return Ok(text_result(
-            "intervalSeconds must be between 1 and 2147483 (about 24.8 days).".to_owned(),
-            &LoopToolDetails {
-                action: LoopAction::Start,
-                active: false,
-                interval_ms: None,
-                prompt: None,
-            },
+            "intervalSeconds must be from 1 to 2147483.647 (about 24.8 days).".to_owned(),
+            &current_loop_details(controller, LoopAction::Start),
         ));
     };
     let Some(prompt) = prompt else {
         return Ok(text_result(
             "Prompt is required for action=start.".to_owned(),
-            &LoopToolDetails {
-                action: LoopAction::Start,
-                active: false,
-                interval_ms: None,
-                prompt: None,
-            },
+            &current_loop_details(controller, LoopAction::Start),
         ));
     };
 
@@ -491,6 +473,16 @@ fn execute_loop_tool(
             prompt: Some(prompt),
         },
     ))
+}
+
+fn current_loop_details(controller: &LoopController, action: LoopAction) -> LoopToolDetails {
+    let active = controller.status();
+    LoopToolDetails {
+        action,
+        active: active.is_some(),
+        interval_ms: active.as_ref().map(|active| active.interval_ms),
+        prompt: active.map(|active| active.prompt),
+    }
 }
 
 /// Bundled `loop` extension.

@@ -275,6 +275,45 @@ async fn loop_tool_starts_and_stops_loop() {
     assert_eq!(harness.actions.messages.lock().unwrap().len(), 1);
 }
 
+/// A rejected start keeps the current loop, and its details say so (QA round 104).
+#[tokio::test(start_paused = true)]
+async fn rejected_loop_start_reports_the_loop_that_stays_active() {
+    let runtime = create_extension_runtime();
+    let extension = load_loop(&runtime, "/repo").await;
+    let harness = build_harness(extension.clone(), runtime.clone(), HarnessOptions::new("/repo")).await;
+    let loop_tool = tool(&extension, "loop");
+    let ctx = harness.context();
+    (loop_tool.execute)(
+        "loop-call".to_owned(),
+        json!({"action": "start", "intervalSeconds": 3, "prompt": "keep"}),
+        None,
+        None,
+        Some(ctx.clone()),
+    )
+    .await
+    .expect("start");
+
+    for params in [
+        json!({"action": "start", "intervalSeconds": 0, "prompt": "replace"}),
+        json!({"action": "start", "intervalSeconds": 5}),
+    ] {
+        let rejected = (loop_tool.execute)("loop-call".to_owned(), params, None, None, Some(ctx.clone()))
+            .await
+            .expect("rejected start");
+        assert_eq!(
+            rejected.details,
+            Some(json!({"action": "start", "active": true, "intervalMs": 3000, "prompt": "keep"}))
+        );
+    }
+
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_millis(3_000)).await;
+    tokio::task::yield_now().await;
+    let messages = harness.actions.messages.lock().unwrap();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, CustomMessageContent::Text("keep".into()));
+}
+
 #[tokio::test(start_paused = true)]
 async fn loop_shutdown_clears_timer() {
     let runtime = create_extension_runtime();
@@ -393,7 +432,7 @@ async fn loop_rejects_intervals_above_node_timer_limit() {
     .expect("invalid interval tool result");
     assert_eq!(
         text(&result),
-        "intervalSeconds must be between 1 and 2147483 (about 24.8 days)."
+        "intervalSeconds must be from 1 to 2147483.647 (about 24.8 days)."
     );
     tokio::time::advance(std::time::Duration::from_secs(60)).await;
     assert!(harness.actions.messages.lock().unwrap().is_empty());

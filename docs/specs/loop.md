@@ -4,7 +4,7 @@ The bundled loop extension follows the [common source pin](../porting/source-loc
 
 ## What it must do
 
-- [x] Preserve command/tool metadata, interval parsing/formatting, validation and output.
+- [x] Preserve command/tool metadata, interval parsing/formatting, validation and output. The tool's range error states the real limit (1 to 2147483.647 seconds; fractions are floored to milliseconds). A rejected start leaves the current loop running, and its details describe that loop (`active`, `intervalMs`, `prompt`), not `active: false` (`bundled_commands::rejected_loop_start_reports_the_loop_that_stays_active`, QA round 104).
 - [x] Stop replaced/shutdown timers, preserve status/stop behavior, and reject starts after shutdown.
 - [x] Send visible custom loop messages with generation/session details, followUp delivery and triggerTurn; allow only one in-flight prompt.
 - [x] Defer busy/pending ticks and release deferred work at agent-end only when the pending/in-flight checks permit it. Ignore session continuations and stale generation/session messages.
