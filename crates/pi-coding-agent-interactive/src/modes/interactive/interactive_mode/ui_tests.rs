@@ -12494,3 +12494,86 @@ async fn registered_header_expands_with_resources_and_chat_and_restores_builtin(
         })
         .await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn escape_during_a_tool_batch_keeps_the_result_of_a_finished_sibling() {
+    use pi_ai::providers::faux::{FauxContent, faux_tool_call};
+    use pi_js_compat::js_json::JsObject;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let settings = SettingsManager::in_memory(
+                serde_json::from_value(serde_json::json!({
+                    "approvalPreset": "auto-approve",
+                    "approvalPolicy": "auto-approve"
+                }))
+                .unwrap(),
+                SettingsManagerCreateOptions::default(),
+            );
+            let (mode, terminal, faux, temp) =
+                build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
+            std::fs::write(temp.path().join("b.txt"), "beta\n").unwrap();
+            let mut events = start(&mode).await;
+            let call = |name: &str, key: &str, value: &str, id: &str| {
+                faux_tool_call(
+                    name,
+                    JsObject::from_iter([(key.into(), JsValue::String(value.into()))]),
+                    Some(id.to_owned()),
+                )
+            };
+            let mut batch = faux_assistant_message(
+                FauxContent::Blocks(vec![
+                    call("bash", "command", "sleep 30", "slow-bash"),
+                    call("read", "path", "b.txt", "fast-read"),
+                ]),
+                Default::default(),
+            );
+            batch.stop_reason = pi_ai::types::StopReason::ToolUse;
+            faux.set_responses(vec![batch.into(), completed_fixture_response("unreached")]);
+            let session = mode.session();
+            let prompt =
+                tokio::task::spawn_local(async move { session.prompt("run both", PromptOptions::default()).await });
+
+            let read_finished = async {
+                loop {
+                    while let Ok(event) = events.try_recv() {
+                        mode.handle_session_event(event);
+                    }
+                    let bash_running_read_done = {
+                        let pending = mode.pending_tools.borrow();
+                        pending.contains_key(&JsString::from("slow-bash"))
+                            && !pending.contains_key(&JsString::from("fast-read"))
+                    };
+                    if bash_running_read_done {
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(10), read_finished)
+                .await
+                .expect("read finishes while bash runs");
+
+            terminal.borrow_mut().send_input("\x1b");
+            mode.ui.process_events();
+            tokio::time::timeout(Duration::from_secs(10), prompt)
+                .await
+                .expect("aborted batch finishes")
+                .unwrap()
+                .unwrap();
+            while let Ok(event) = events.try_recv() {
+                mode.handle_session_event(event);
+            }
+            terminal.borrow_mut().send_input("\x0f");
+            mode.ui.process_events();
+
+            // The finished read keeps its output; only the aborted bash and the
+            // aborted follow-up assistant message report the abort.
+            let chat = encode_node_utf8(&chat_text(&mode));
+            assert!(chat.contains("beta"), "{chat}");
+            assert!(chat.contains("Agent run aborted"), "{chat}");
+            assert_eq!(chat.matches("Operation aborted").count(), 1, "{chat}");
+            mode.stop().unwrap();
+        })
+        .await;
+}

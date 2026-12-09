@@ -13,6 +13,7 @@ Support `coding-agent/src/modes/interactive/components/tool-execution.ts`. [Trac
 - [x] Remove the old per-component interval/poll/deadline behavior; explicit updates drive the component.
 - [x] Preserve fractional/nonfinite image width options through Image rendering; [numeric Image proof](image-numeric-options.md).
 - [x] Convert Kitty images asynchronously, followed by the later display update and requestRender. Pending conversions retain removed rows; preserve the index-keyed replacement race and duplicate work.
+- [x] Escape during a tool batch keeps the result of a tool that already finished; only unfinished tools show the abort, and the aborted follow-up assistant message shows `Operation aborted` once (`ui_tests::escape_during_a_tool_batch_keeps_the_result_of_a_finished_sibling`).
 - [x] The working loader's `Waiting for tool: <name>...` shows control characters in the model-supplied tool name as spaces (`ui_tests::tool_waiting_message_blanks_control_characters_in_the_tool_name`).
 
 ## How it works
