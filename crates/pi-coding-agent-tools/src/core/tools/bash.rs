@@ -48,7 +48,7 @@ use crate::core::extensions::types::{
 };
 use crate::core::multi_agent_store::{AgentLifecycle, is_active_lifecycle};
 use crate::core::remote_host::run_remote_tool;
-use crate::core::tool_detach_registry::{ToolDetachHandle, ToolDetachRegistry};
+use crate::core::tool_detach_registry::{DetachSubscription, ToolDetachHandle, ToolDetachRegistry};
 use crate::modes::interactive::components::keybinding_hints::key_hint;
 use crate::modes::interactive::components::visual_truncate::truncate_to_visual_lines;
 use crate::modes::interactive::theme::{Theme, ThemeColor, current_theme};
@@ -420,20 +420,26 @@ struct BashExecutionOptions {
 }
 
 fn resolve_spawn_context(
-    command: JsString,
     cwd: &JsString,
-    spawn_hook: Option<&BashSpawnHook>,
-) -> Result<BashSpawnContext, ToolError> {
+    options: &BashExecutionOptions,
+    params: &JsValue,
+) -> Result<(BashSpawnContext, Option<f64>), ToolError> {
+    let (command, timeout) = parse_local_bash_params(params, options.command_prefix.as_ref())?;
     let env = load_bash_environment()?;
     let base = BashSpawnContext {
         command,
         cwd: cwd.to_owned(),
         env,
     };
-    match spawn_hook {
-        Some(spawn_hook) => spawn_hook(base).map_err(|error| ToolError::new(error.message)),
-        None => Ok(base),
-    }
+    let mut spawn_context = match &options.spawn_hook {
+        Some(spawn_hook) => spawn_hook(base).map_err(|error| ToolError::new(error.message))?,
+        None => base,
+    };
+    spawn_context.env.extend(
+        crate::utils::shell::tool_context_env(options.session_id.clone(), "bash")
+            .map(|(name, value)| (name, Some(value))),
+    );
+    Ok((spawn_context, timeout))
 }
 
 /// Reads `command` and `timeout`, rejecting remote calls, and prepends any configured command prefix.
@@ -465,84 +471,41 @@ async fn execute_bash(
     signal: Option<AbortSignal>,
     on_update: AgentToolUpdateCallback,
 ) -> Result<AgentToolResult, ToolError> {
-    let (resolved_command, timeout) = parse_local_bash_params(&params, options.command_prefix.as_ref())?;
-    let mut spawn_context = resolve_spawn_context(resolved_command, cwd, options.spawn_hook.as_ref())?;
-    spawn_context.env.extend(
-        crate::utils::shell::tool_context_env(options.session_id.clone(), "bash")
-            .map(|(name, value)| (name, Some(value))),
-    );
+    let (spawn_context, timeout) = resolve_spawn_context(cwd, &options, &params)?;
     let lifecycle = resolve_bash_background_lifecycle(options.background_jobs.as_deref())?;
     let (detach_controller, detach) = resolve_bash_detach(&options, lifecycle.is_some());
-    let operations = Arc::clone(&options.operations);
-    let custom_operations = options.custom_operations;
-    let shell_path = options.shell_path.clone();
-    let env = spawn_context.env.clone();
-    let command = spawn_context.command.clone();
-    let output = Arc::new(Mutex::new(OutputAccumulator::new(OutputAccumulatorOptions {
-        temp_file_prefix: "pi-bash".into(),
-        ..OutputAccumulatorOptions::default()
-    })));
-    let throttle = Arc::new(UpdateThrottle::new(on_update));
-    throttle.emit_initial()?;
+    let (output, throttle) = start_bash_output(on_update)?;
     let accepting_output = Arc::new(AtomicBool::new(true));
-
     let on_data = create_bash_output_callback(&output, &throttle, &accepting_output);
 
-    // Custom operations always run in-process; otherwise a lifecycle plus detach options selects the runner.
-    let runner_target = if custom_operations {
+    // Custom operations run in-process even when detachment is configured.
+    let runner_target = if options.custom_operations {
         None
     } else {
         detach.clone().zip(lifecycle)
     };
-    let use_detached_runner = runner_target.is_some();
     let runner_activated = Arc::new(AtomicBool::new(false));
-    let detach_subscription = detach_controller.as_ref().and_then(|signal| {
-        options.detach_registry.as_ref().map(|registry| {
-            registry.register(Arc::new(BashDetachHandle {
-                tool_call_id: JsString::from(&tool_call_id),
-                signal: signal.clone(),
-                use_detached_runner,
-                runner_activated: runner_activated.clone(),
-            }))
-        })
-    });
-    let result = if let Some((detach, lifecycle)) = runner_target {
-        execute_runner_owned_bash(
-            &command,
-            &spawn_context.cwd,
-            RunnerOwnedOptions {
-                detach,
-                env: env.clone(),
-                lifecycle,
-                on_activated: Arc::new(move || runner_activated.store(true, Ordering::SeqCst)),
-                on_data: Arc::clone(&on_data),
-                shell_path: shell_path.clone(),
-                signal: signal.clone(),
-                timeout,
-                tool_call_id: tool_call_id.clone(),
-            },
-        )
-        .await
-        .map_err(BashOperationError::from)
-    } else {
-        operations
-            .exec(
-                &command,
-                &spawn_context.cwd,
-                BashExecOptions {
-                    on_data: Arc::clone(&on_data),
-                    signal: signal.clone(),
-                    timeout,
-                    env: Some(env.clone()),
-                    detach,
-                },
-            )
-            .await
-            .map(|result| BashRunnerResult {
-                exit_code: result.exit_code.map_or(Value::Null, Value::Number),
-                detached: result.detached,
-            })
-    };
+    let detach_subscription = register_bash_detach(
+        options.detach_registry.as_ref(),
+        detach_controller.as_ref(),
+        &tool_call_id,
+        runner_target.is_some(),
+        &runner_activated,
+    );
+    let result = run_bash_command(
+        &spawn_context,
+        &options,
+        BashCommandOptions {
+            tool_call_id: &tool_call_id,
+            on_data: &on_data,
+            signal: &signal,
+            timeout,
+        },
+        runner_target,
+        detach,
+        runner_activated,
+    )
+    .await;
     if let Some(subscription) = detach_subscription {
         subscription.unregister();
     }
@@ -550,6 +513,91 @@ async fn execute_bash(
     accepting_output.store(false, Ordering::SeqCst);
     let snapshot = finish_output(&output, &throttle)?;
     format_bash_execution_result(result, &output, snapshot)
+}
+
+fn start_bash_output(
+    on_update: AgentToolUpdateCallback,
+) -> Result<(Arc<Mutex<OutputAccumulator>>, Arc<UpdateThrottle>), ToolError> {
+    let output = Arc::new(Mutex::new(OutputAccumulator::new(OutputAccumulatorOptions {
+        temp_file_prefix: "pi-bash".into(),
+        ..OutputAccumulatorOptions::default()
+    })));
+    let throttle = Arc::new(UpdateThrottle::new(on_update));
+    throttle.emit_initial()?;
+    Ok((output, throttle))
+}
+
+fn register_bash_detach(
+    registry: Option<&Arc<ToolDetachRegistry>>,
+    controller: Option<&pi_js_compat::abort::AbortController>,
+    tool_call_id: &str,
+    use_detached_runner: bool,
+    runner_activated: &Arc<AtomicBool>,
+) -> Option<DetachSubscription> {
+    let signal = controller?;
+    Some(registry?.register(Arc::new(BashDetachHandle {
+        tool_call_id: JsString::from(tool_call_id),
+        signal: signal.clone(),
+        use_detached_runner,
+        runner_activated: Arc::clone(runner_activated),
+    })))
+}
+
+struct BashCommandOptions<'a> {
+    tool_call_id: &'a str,
+    on_data: &'a BashDataCallback,
+    signal: &'a Option<AbortSignal>,
+    timeout: Option<f64>,
+}
+
+type BashRunnerTarget = (BashDetachOptions, Arc<DetachedJobLifecycleController>);
+
+async fn run_bash_command(
+    spawn: &BashSpawnContext,
+    options: &BashExecutionOptions,
+    command: BashCommandOptions<'_>,
+    runner_target: Option<BashRunnerTarget>,
+    detach: Option<BashDetachOptions>,
+    runner_activated: Arc<AtomicBool>,
+) -> Result<BashRunnerResult, BashOperationError> {
+    if let Some((detach, lifecycle)) = runner_target {
+        return execute_runner_owned_bash(
+            &spawn.command,
+            &spawn.cwd,
+            RunnerOwnedOptions {
+                detach,
+                env: spawn.env.clone(),
+                lifecycle,
+                on_activated: Arc::new(move || runner_activated.store(true, Ordering::SeqCst)),
+                on_data: Arc::clone(command.on_data),
+                shell_path: options.shell_path.clone(),
+                signal: command.signal.clone(),
+                timeout: command.timeout,
+                tool_call_id: command.tool_call_id.to_owned(),
+            },
+        )
+        .await
+        .map_err(BashOperationError::from);
+    }
+
+    options
+        .operations
+        .exec(
+            &spawn.command,
+            &spawn.cwd,
+            BashExecOptions {
+                on_data: Arc::clone(command.on_data),
+                signal: command.signal.clone(),
+                timeout: command.timeout,
+                env: Some(spawn.env.clone()),
+                detach,
+            },
+        )
+        .await
+        .map(|result| BashRunnerResult {
+            exit_code: result.exit_code.map_or(Value::Null, Value::Number),
+            detached: result.detached,
+        })
 }
 
 /// The detach options for this call: configured ones, or a fresh controller the detach registry
