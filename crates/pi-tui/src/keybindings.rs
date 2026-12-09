@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use crate::key_id::canonical_key_id;
-use crate::keys::matches_key;
+use crate::keys::{is_known_key_id, matches_key};
 use pi_js_compat::js_json::JsString;
 
 /// Key identifier accepted by [`matches_key`].
@@ -136,6 +136,14 @@ pub fn tui_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
     entries.into_iter().map(|(id, value)| (id.into(), value)).collect()
 }
 
+/// User keys without duplicates or names that no input can match.
+fn usable_user_keys(keys: &Vec<KeyId>) -> Vec<KeyId> {
+    normalize_keys(Some(keys))
+        .into_iter()
+        .filter(|key| is_known_key_id(key))
+        .collect()
+}
+
 fn normalize_keys(keys: Option<&Vec<KeyId>>) -> Vec<KeyId> {
     let mut result = Vec::new();
     for key in keys.into_iter().flatten() {
@@ -190,7 +198,7 @@ impl KeybindingsManager {
             if !self.definitions.iter().any(|(id, _)| id == keybinding) {
                 continue;
             }
-            for key in normalize_keys(Some(keys)).into_iter().map(canonical_key_id) {
+            for key in usable_user_keys(keys).into_iter().map(canonical_key_id) {
                 match user_claims.iter_mut().find(|(claimed, _)| *claimed == key) {
                     Some((_, claimants)) => {
                         if !claimants.contains(keybinding) {
@@ -215,7 +223,7 @@ impl KeybindingsManager {
                 .find(|(binding, _)| binding == id)
                 .map(|(_, keys)| keys)
             {
-                Some(user_keys) => normalize_keys(Some(user_keys)),
+                Some(user_keys) => usable_user_keys(user_keys),
                 None => normalize_keys(Some(&definition.default_keys)),
             };
             state.keys_by_id.push((id.clone(), keys));

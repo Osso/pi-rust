@@ -487,6 +487,49 @@ fn parse_key_id(key_id: &str) -> Option<ParsedKeyId> {
     })
 }
 
+/// Key names handled by [`matches_ascii_key`] besides single characters.
+const NAMED_KEYS: &[&str] = &[
+    "escape",
+    "esc",
+    "space",
+    "tab",
+    "enter",
+    "return",
+    "backspace",
+    "insert",
+    "delete",
+    "clear",
+    "home",
+    "end",
+    "pageup",
+    "pagedown",
+    "up",
+    "down",
+    "left",
+    "right",
+    "f1",
+    "f2",
+    "f3",
+    "f4",
+    "f5",
+    "f6",
+    "f7",
+    "f8",
+    "f9",
+    "f10",
+    "f11",
+    "f12",
+];
+
+/// Whether `key_id` names a key that [`matches_key`] can match. Unknown modifier parts are
+/// ignored, as in matching.
+pub fn is_known_key_id(key_id: impl Into<JsString>) -> bool {
+    let key_id = key_id.into().to_lowercase();
+    ascii_protocol(&key_id)
+        .and_then(|key_id| parse_key_id(&key_id))
+        .is_some_and(|parsed| NAMED_KEYS.contains(&parsed.key.as_str()) || is_single_character_key(&parsed.key))
+}
+
 /// Match input data against a key identifier string.
 pub fn matches_key(data: impl Into<JsString>, key_id: impl Into<JsString>) -> bool {
     let data = data.into();
@@ -741,9 +784,13 @@ fn matches_arrow_key(data: &str, key: &str, modifier: i64) -> bool {
     }
 }
 
+fn is_single_character_key(key: &str) -> bool {
+    utf16_len(key) == 1 && (is_letter_key(key) || is_digit_key(key) || SYMBOL_KEYS.contains(key))
+}
+
 fn match_single_key(data: &str, parsed: &ParsedKeyId, modifier: i64) -> bool {
     let key = parsed.key.as_str();
-    if utf16_len(key) != 1 || !(is_letter_key(key) || is_digit_key(key) || SYMBOL_KEYS.contains(key)) {
+    if !is_single_character_key(key) {
         return false;
     }
 

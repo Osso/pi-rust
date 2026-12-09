@@ -257,7 +257,10 @@ fn gap_interactive_keybinding_migration_order_and_conflicts() {
             ("unknown-z".into(), vec!["z".into()]),
         ]
     );
-    assert_eq!(manager.get_keys("app.clear"), vec![raw]);
+    assert!(
+        manager.get_keys("app.clear").is_empty(),
+        "a lone surrogate names no key"
+    );
     assert!(manager.matches("\u{11}", "app.interrupt"));
     assert!(!manager.matches("\u{18}", "app.interrupt"));
     assert_eq!(

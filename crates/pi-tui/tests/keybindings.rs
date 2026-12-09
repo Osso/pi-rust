@@ -182,3 +182,33 @@ fn reports_user_binding_conflicts_with_canonical_key_ids() {
     assert_eq!(keybindings.get_keys("tui.input.submit"), vec!["Shift+CTRL+x"]);
     assert_eq!(keybindings.get_keys("tui.input.newLine"), vec!["esc"]);
 }
+
+#[test]
+fn resolved_keys_omit_names_that_no_input_can_match() {
+    let keybindings = manager(vec![
+        ("tui.select.up", vec!["definitely-not-a-key"]),
+        ("tui.select.down", vec!["definitely-not-a-key"]),
+        (
+            "tui.editor.cursorLeft",
+            vec!["f5", "bad-key-name", "Shift+CTRL+x", "hyper+a"],
+        ),
+    ]);
+
+    assert!(keybindings.get_keys("tui.select.up").is_empty());
+    assert_eq!(
+        keybindings.get_keys("tui.editor.cursorLeft"),
+        vec!["f5", "Shift+CTRL+x", "hyper+a"]
+    );
+    let resolved = keybindings.get_resolved_bindings();
+    let down = resolved.iter().find(|(id, _)| id == "tui.select.down").unwrap();
+    assert!(down.1.is_empty());
+    assert!(keybindings.get_conflicts().is_empty(), "an unusable name claims no key");
+    assert_eq!(
+        keybindings.get_user_bindings()[0],
+        (
+            JsString::from("tui.select.up"),
+            vec![JsString::from("definitely-not-a-key")]
+        )
+    );
+    assert!(keybindings.matches("\x1b[15~", "tui.editor.cursorLeft"));
+}
