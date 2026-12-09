@@ -56,7 +56,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 
 ### Questions and hub
-- [x] List each server-session `ask_questions` call only by its dialog ID. Update its review from `supervisor` to `escalated` when the Supervisor escalates it; list stored escalations only for TUI requests marked `inbox: true`.
+- [x] List each server-session `ask_questions` call only by its dialog ID while its worker shows the dialog. Update its review from `supervisor` to `escalated` when the Supervisor escalates it. List every stored question past Supervisor review (TUI requests marked `inbox: true` and RPC requests alike) unless a running worker still shows it as a dialog with the same session and tool call ID; after a worker restart drops the dialog, the stored question stays listed and answerable, and its answer reaches the session through the reply route (user report from aso 2026-12-09, Supervisor-advised fix; `server_question_utils::escalated_rpc_questions_reach_the_inbox_once_their_dialog_is_gone`).
 - [x] A question posted to the Supervisor has `review:"supervisor"` in the originating session's direct entry. Only `none` and `escalated` are user inbox entries; answering through `session_rpc` removes the direct entry and publishes the change.
 - [x] Accept safe retries of identical direct answers and reject conflicting answers.
 - [x] Cancel unanswered questions when their worker ends.

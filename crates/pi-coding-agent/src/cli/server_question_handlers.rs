@@ -5,8 +5,8 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::cli::server_command::{AnsweredDirectQuestion, CommandContext, DirectQuestion, SharedWorker};
 use crate::cli::server_question_utils::{
-    control_center, direct_question_summary, load_server_question_settings, make_question_summary, question_store_host,
-    same_answers,
+    WorkerQuestionView, control_center, direct_question_summary, is_live_question, live_question_keys,
+    load_server_question_settings, make_question_summary, question_store_host, same_answers,
 };
 use crate::cli::server_worker::write_worker_line;
 use crate::questions::question_center::{
@@ -231,7 +231,9 @@ fn answer_escalated_question(
     let Some(center) = question_center_for_local_host(context)? else {
         return Ok(());
     };
-    let entry = find_stored_agent_question(&center, question_id)?;
+    // A dialog still shown by its worker is answered through that dialog only.
+    let entry =
+        find_stored_agent_question(&center, question_id)?.filter(|entry| !is_live_worker_question(context, entry));
     let Some(entry) = entry else {
         context.fail("not_found", "Question not found");
         return Ok(());
@@ -242,6 +244,19 @@ fn answer_escalated_question(
     let question = answer_open_question(&center, &entry, question_id, answers)?;
     context.respond(escalated_answer_response(question));
     Ok(())
+}
+
+fn is_live_worker_question(context: &CommandContext<'_>, entry: &AgentQuestionEntry) -> bool {
+    let workers = context.state.workers.lock().expect("server worker map lock").clone();
+    let guards: Vec<_> = workers
+        .values()
+        .map(|worker| worker.lock().expect("worker state lock"))
+        .collect();
+    let views: Vec<_> = guards
+        .iter()
+        .map(|worker| WorkerQuestionView::from(&**worker))
+        .collect();
+    is_live_question(&live_question_keys(&views), entry)
 }
 
 fn question_center_for_local_host(context: &CommandContext<'_>) -> Result<Option<QuestionCenter>, JsString> {
@@ -290,7 +305,7 @@ fn answer_open_question(
 
 fn find_agent_question<'a>(entries: &'a [QuestionEntry], question_id: &JsString) -> Option<&'a AgentQuestionEntry> {
     entries.iter().find_map(|entry| match entry {
-        QuestionEntry::Agent(entry) if entry.inbox && &entry.ref_id == question_id => Some(entry.as_ref()),
+        QuestionEntry::Agent(entry) if &entry.ref_id == question_id => Some(entry.as_ref()),
         _ => None,
     })
 }

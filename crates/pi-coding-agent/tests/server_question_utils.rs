@@ -2,7 +2,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use pi_coding_agent::cli::server_question_utils::question_updates;
+use pi_coding_agent::cli::server_command::DirectQuestion;
+use pi_coding_agent::cli::server_question_utils::{WorkerQuestionView, question_updates};
 use pi_coding_agent::config::{env_agent_dir, env_state_dir};
 use pi_coding_agent::core::session_control_db::{
     PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, claim_next_supervisor_request,
@@ -164,4 +165,52 @@ fn answered_user_history_stays_hidden_but_still_reports_invalid_rows() {
         .unwrap();
     }
     assert_eq!(question_updates(&[]).unwrap(), updates);
+}
+
+#[test]
+fn escalated_rpc_questions_reach_the_inbox_once_their_dialog_is_gone() {
+    let _guard = ENVIRONMENT_LOCK.lock().unwrap();
+    let environment = QuestionEnvironment::new();
+    environment.write_settings(json!({"supervisor":{"sessionId":"local"}}));
+    let path = environment.control_db_path();
+    let restarted = seed_agent_question(&path, "restarted-session", false);
+    let live = seed_agent_question(&path, "live-session", false);
+
+    let live_session = JsString::from("live-session");
+    let mut direct_questions = indexmap::IndexMap::new();
+    direct_questions.insert(
+        JsString::from("dialog-1"),
+        DirectQuestion {
+            dialog_id: "dialog-1".into(),
+            tool_call_id: "request-live-session".into(),
+            blocking: true,
+            created_at: "2026-12-09T00:00:00.000Z".into(),
+            questions: frame(json!([{"question":"Which runner?"}])),
+            supervisor_review: true,
+            supervisor_escalated: true,
+        },
+    );
+    let answered = indexmap::IndexMap::new();
+    let workers = [WorkerQuestionView {
+        session_id: &live_session,
+        direct_questions: &direct_questions,
+        answered_direct_questions: &answered,
+    }];
+
+    let ids: Vec<_> = question_updates(&workers)
+        .unwrap()
+        .iter()
+        .map(|question| question["questionId"].as_string().unwrap().to_utf8_lossy())
+        .collect();
+    assert_eq!(
+        ids,
+        [format!("a{restarted}"), "dialog-1".to_owned()],
+        "live a{live} is listed once"
+    );
+    let after_restart: Vec<_> = question_updates(&[])
+        .unwrap()
+        .iter()
+        .map(|question| question["questionId"].as_string().unwrap().to_utf8_lossy())
+        .collect();
+    assert_eq!(after_restart, [format!("a{live}"), format!("a{restarted}")]);
 }

@@ -109,7 +109,7 @@ pub struct QuestionPoll {
 
 pub fn poll_questions(workers: &[WorkerQuestionView<'_>]) -> Result<QuestionPoll, ControlDbError> {
     let center = control_center()?;
-    let (stored, open_asks) = read_stored_questions(center.as_ref())?;
+    let (stored, open_asks) = read_stored_questions(center.as_ref(), &live_question_keys(workers))?;
     let pending = pending_question_summaries(workers);
     let answered = answered_question_summaries(workers);
     let questions = stored.into_iter().chain(pending).chain(answered).collect();
@@ -135,7 +135,41 @@ pub fn any_user_question_answered(ids: &[i64]) -> Result<bool, ControlDbError> {
     Ok(false)
 }
 
-fn read_stored_questions(center: Option<&QuestionCenter>) -> Result<(Vec<JsObject>, HashSet<i64>), ControlDbError> {
+/// `(session id, tool call id)` of every question a worker still shows as its own dialog.
+pub(crate) fn live_question_keys(workers: &[WorkerQuestionView<'_>]) -> HashSet<(JsString, JsString)> {
+    workers
+        .iter()
+        .flat_map(|worker| {
+            let pending = worker
+                .direct_questions
+                .values()
+                .map(|question| question.tool_call_id.clone());
+            let answered = worker.answered_direct_questions.values().filter_map(|answer| {
+                answer
+                    .question
+                    .get(&JsString::from("toolCallId"))
+                    .and_then(JsValue::as_string)
+                    .cloned()
+            });
+            pending
+                .chain(answered)
+                .map(|tool_call_id| (worker.session_id.clone(), tool_call_id))
+        })
+        .collect()
+}
+
+/// True when a running worker still shows this stored question as its own dialog.
+pub(crate) fn is_live_question(live: &HashSet<(JsString, JsString)>, entry: &AgentQuestionEntry) -> bool {
+    live.contains(&(entry.session.session_id.clone(), entry.tool_call_id.clone()))
+}
+
+/// Stored agent questions past Supervisor review. A question that a running worker still shows
+/// as a dialog is listed only through that dialog; after the worker restarts, the stored copy is
+/// the only one left and stays answerable.
+fn read_stored_questions(
+    center: Option<&QuestionCenter>,
+    live: &HashSet<(JsString, JsString)>,
+) -> Result<(Vec<JsObject>, HashSet<i64>), ControlDbError> {
     let Some(center) = center else {
         return Ok((Vec::new(), HashSet::new()));
     };
@@ -150,7 +184,9 @@ fn read_stored_questions(center: Option<&QuestionCenter>) -> Result<(Vec<JsObjec
     let summaries = entries
         .iter()
         .filter_map(|entry| match entry {
-            QuestionEntry::Agent(entry) if entry.inbox && entry.state != AgentQuestionState::Supervisor => {
+            QuestionEntry::Agent(entry)
+                if entry.state != AgentQuestionState::Supervisor && !is_live_question(live, entry) =>
+            {
                 Some(make_question_summary(entry))
             }
             _ => None,
