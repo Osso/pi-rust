@@ -18,6 +18,50 @@ fn split_tool_call_id(id: &str) -> (&str, Option<&str>) {
     (parts.next().unwrap_or_default(), parts.next())
 }
 
+/// Normalizes a `call_id|item_id` tool-call id replayed to `model`; foreign item ids are re-hashed.
+fn normalize_responses_tool_call_id(
+    id: &str,
+    model: &Model,
+    source: &AssistantMessage,
+    allowed_tool_call_providers: &BTreeSet<String>,
+) -> String {
+    if !allowed_tool_call_providers.contains(&model.provider) {
+        return normalize_id_part(id);
+    }
+    let (call_id, Some(item_id)) = split_tool_call_id(id) else {
+        return normalize_id_part(id);
+    };
+    let normalized_call_id = normalize_id_part(call_id);
+    let is_foreign = source.provider != model.provider || source.api != model.api;
+    let mut normalized_item_id = if is_foreign {
+        build_foreign_responses_item_id(item_id)
+    } else {
+        normalize_id_part(item_id)
+    };
+    if !normalized_item_id.starts_with("fc_") {
+        normalized_item_id = normalize_id_part(&format!("fc_{normalized_item_id}"));
+    }
+    format!("{normalized_call_id}|{normalized_item_id}")
+}
+
+fn responses_system_prompt_item(model: &Model, system_prompt: &JsString) -> JsValue {
+    // Direct is enabled unless explicitly false, regardless of the model API.
+    let supports_developer_role = model
+        .compat
+        .as_ref()
+        .and_then(|compat| compat.raw("supportsDeveloperRole"))
+        != Some(&JsValue::Bool(false));
+    let role = if model.reasoning && supports_developer_role {
+        "developer"
+    } else {
+        "system"
+    };
+    JsValue::object(vec![
+        ("role", JsValue::String(role.into())),
+        ("content", JsValue::String(sanitize_surrogates(system_prompt).into())),
+    ])
+}
+
 pub fn convert_responses_messages(
     model: &Model,
     context: &Context,
@@ -29,23 +73,7 @@ pub fn convert_responses_messages(
     let mut messages = Vec::new();
 
     let normalize_tool_call_id = |id: &str, _target: &Model, source: &AssistantMessage| -> String {
-        if !allowed_tool_call_providers.contains(&model.provider) {
-            return normalize_id_part(id);
-        }
-        let (call_id, Some(item_id)) = split_tool_call_id(id) else {
-            return normalize_id_part(id);
-        };
-        let normalized_call_id = normalize_id_part(call_id);
-        let is_foreign = source.provider != model.provider || source.api != model.api;
-        let mut normalized_item_id = if is_foreign {
-            build_foreign_responses_item_id(item_id)
-        } else {
-            normalize_id_part(item_id)
-        };
-        if !normalized_item_id.starts_with("fc_") {
-            normalized_item_id = normalize_id_part(&format!("fc_{normalized_item_id}"));
-        }
-        format!("{normalized_call_id}|{normalized_item_id}")
+        normalize_responses_tool_call_id(id, model, source, allowed_tool_call_providers)
     };
 
     let transformed_messages = transform_messages_with(
@@ -55,25 +83,10 @@ pub fn convert_responses_messages(
         crate::request::now_millis() as f64,
     );
 
-    let include_system_prompt = options.include_system_prompt.unwrap_or(true);
-    if include_system_prompt
+    if options.include_system_prompt.unwrap_or(true)
         && let Some(system_prompt) = context.system_prompt.as_ref().filter(|prompt| !prompt.is_empty())
     {
-        // Direct is enabled unless explicitly false, regardless of the model API.
-        let supports_developer_role = model
-            .compat
-            .as_ref()
-            .and_then(|compat| compat.raw("supportsDeveloperRole"))
-            != Some(&JsValue::Bool(false));
-        let role = if model.reasoning && supports_developer_role {
-            "developer"
-        } else {
-            "system"
-        };
-        messages.push(JsValue::object(vec![
-            ("role", JsValue::String(role.into())),
-            ("content", JsValue::String(sanitize_surrogates(system_prompt).into())),
-        ]));
+        messages.push(responses_system_prompt_item(model, system_prompt));
     }
 
     let mut msg_index = 0;
