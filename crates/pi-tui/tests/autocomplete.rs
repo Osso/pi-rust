@@ -800,6 +800,7 @@ async fn shell_command_completion_passes_the_exact_path_to_the_shell() {
             ("nested/semi;colon.txt", "semi"),
             ("nested/plain.txt", "plain"),
             ("money$box/inner.txt", "inner"),
+            ("di\"r/inner.txt", "quoted dir"),
         ],
     );
     let provider = provider(Vec::new(), base.path().to_str().unwrap(), Some(fd));
@@ -838,6 +839,15 @@ async fn shell_command_completion_passes_the_exact_path_to_the_shell() {
     let inner = complete("!cat \"money\\$box/in").await;
     assert_eq!(inner, "\"money\\$box/inner.txt\"");
     assert_eq!(run_cat(&inner), "inner");
+    // An escaped `"` inside the quotes does not end the quoted path.
+    let quoted_dir = complete("!cat \"di\\\"r/in").await;
+    assert_eq!(quoted_dir, "\"di\\\"r/inner.txt\"");
+    assert_eq!(run_cat(&quoted_dir), "quoted dir");
+    let line = "see @\"di\\\"r/in";
+    let at_result = suggestions(&provider, &[line], 0, line.len(), false)
+        .await
+        .expect("@ completion inside an escaped quote");
+    assert_eq!(at_result.items[0].value, JsString::from("@\"di\\\"r/inner.txt\""));
 
     // A quoted `~` is not expanded by the shell, so such a home path is completed as absolute.
     let home = std::env::var("HOME").expect("HOME");

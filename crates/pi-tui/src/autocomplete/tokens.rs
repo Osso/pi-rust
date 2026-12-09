@@ -241,11 +241,7 @@ pub(super) fn matching_token_suffix_length(
 ) -> usize {
     let quoted = prefix.starts_with("\"") || prefix.starts_with("@\"");
     let end = if quoted {
-        after_cursor
-            .units()
-            .iter()
-            .position(|unit| *unit == u16::from(b'"'))
-            .map_or(0, |index| index + 1)
+        closing_quote_end(after_cursor)
     } else {
         find_autocomplete_separator_start(after_cursor).unwrap_or(after_cursor.len())
     };
@@ -282,6 +278,19 @@ pub(super) fn matching_token_suffix_length(
     }
 }
 
+/// Length up to and including the first unescaped `"` (0 when there is none).
+fn closing_quote_end(text: &JsString) -> usize {
+    let mut units = text.units().iter().copied().enumerate();
+    while let Some((index, unit)) = units.next() {
+        if unit == u16::from(b'\\') {
+            units.next();
+        } else if unit == u16::from(b'"') {
+            return index + 1;
+        }
+    }
+    0
+}
+
 fn last_index_of_units(haystack: &[u16], needle: &[u16]) -> Option<usize> {
     haystack.windows(needle.len()).rposition(|window| window == needle)
 }
@@ -306,18 +315,19 @@ fn ends_at_token_start(text: &JsString) -> bool {
     text.is_empty() || scalar_values(text).last().is_some_and(is_autocomplete_separator)
 }
 
+/// Start of a `"` quote still open at the end of `text`. Inside quotes `\` escapes the next
+/// character, as completion writes it, so an escaped `\"` does not close the quote.
 fn find_unclosed_quote_start(text: &JsString) -> Option<usize> {
-    let mut in_quotes = false;
     let mut quote_start = None;
-    for (index, unit) in text.units().iter().enumerate() {
-        if *unit == u16::from(b'"') {
-            in_quotes = !in_quotes;
-            if in_quotes {
-                quote_start = Some(index);
-            }
+    let mut units = text.units().iter().copied().enumerate();
+    while let Some((index, unit)) = units.next() {
+        if quote_start.is_some() && unit == u16::from(b'\\') {
+            units.next();
+        } else if unit == u16::from(b'"') {
+            quote_start = if quote_start.is_some() { None } else { Some(index) };
         }
     }
-    if in_quotes { quote_start } else { None }
+    quote_start
 }
 
 fn is_token_start(text: &JsString, index: usize) -> bool {
