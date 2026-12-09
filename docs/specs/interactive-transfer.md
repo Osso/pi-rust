@@ -5,6 +5,7 @@ Export the current session, share it as a gist, or copy the last assistant messa
 ## What it must do
 
 - [x] `/export` uses the shared UTF-16 path parser. A literal lowercase `.jsonl` suffix selects JSONL; all other paths select HTML. Success shows `Session exported to: <path>`. Failure shows `Failed to export session: <message>`.
+- [x] The HTML viewer hides closed and unclosed Markdown HTML comments, preserves surrounding text and escaped non-comment HTML, and leaves embedded source data unchanged (`export_html::template_behavior::assistant_markdown_hides_html_comments_in_export`) (QA r118).
 - [x] `/share` checks authentication before mounting and focusing the cancellable loader `Creating gist...`. Check cancellation before and after the temporary HTML export and after the upload. Export and upload failures, including a missing gist ID, show `Failed to create gist: <message>`. Escape immediately restores editor focus and shows `Share cancelled`; cancellation during upload sends SIGTERM. Remove the private temporary directory when the export/upload operation finishes.
 - [x] `/copy` checks for a last assistant message with text and exact success/error messages. Clipboard work stays delegated to the existing clipboard module.
 

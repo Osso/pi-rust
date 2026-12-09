@@ -1554,17 +1554,25 @@
       // Configure marked with syntax highlighting and TUI-compatible HTML handling
       const strictStrikethroughRegex = /^(~~)(?=[^\s~])((?:\\.|[^\\])*?(?:\\.|[^\s~\\]))\1(?=[^~]|$)/;
 
+      function tokenizeHtmlComment(src, openingOffset = 0) {
+        if (!src.startsWith('<!--', openingOffset)) return undefined;
+        const close = src.indexOf('-->', openingOffset + 4);
+        const raw = close === -1 ? src : src.slice(0, close + 3);
+        return { type: 'html', raw, text: '' };
+      }
+
       marked.use({
         breaks: true,
         gfm: true,
         tokenizer: {
-          // Treat HTML-like input as plain text so tags are shown verbatim,
+          // Hide comments; let other HTML-like input render as literal text,
           // matching the TUI markdown renderer.
-          html() {
-            return undefined;
+          html(src) {
+            const indent = /^ {0,3}/.exec(src)[0].length;
+            return tokenizeHtmlComment(src, indent);
           },
-          tag() {
-            return undefined;
+          tag(src) {
+            return tokenizeHtmlComment(src);
           },
           del(src) {
             const match = strictStrikethroughRegex.exec(src);

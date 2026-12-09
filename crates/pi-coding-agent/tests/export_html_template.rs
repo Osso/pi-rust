@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 const RENDER_SCRIPT: &str = r"
 const fs = require('node:fs');
 const vm = require('node:vm');
+const path = require('node:path');
 const templateJs = fs.readFileSync(process.argv[1], 'utf8');
+const marked = require(path.join(path.dirname(process.argv[1]), 'vendor/marked.min.js'));
 const sessionDataBase64 = fs.readFileSync(0, 'utf8');
 const html = [];
 const node = () => new Proxy(() => {}, {
@@ -44,9 +46,7 @@ vm.runInNewContext(templateJs, {
   TextDecoder, URLSearchParams, Map, Set, JSON, console,
   setTimeout: () => 0, clearTimeout: () => {}, requestAnimationFrame: () => 0,
   getComputedStyle: () => node(), matchMedia: () => node(), addEventListener: () => {},
-  marked: new Proxy({}, {
-    get: (_target, property) => property === 'parse' ? (text) => text : node(),
-  }),
+  marked,
   hljs: node(), localStorage: node(),
   navigator: node(), history: node(),
 });
@@ -216,6 +216,44 @@ fn custom_message_content_blocks_render_as_text_lines() {
 
     assert!(html.contains("NOTICE-TEXT"));
     assert!(!html.contains("\"type\":\"text\""));
+}
+
+#[test]
+fn assistant_markdown_hides_html_comments_in_export() {
+    let entries = json!([message_entry(
+        "a1",
+        None,
+        json!({
+            "role": "assistant",
+            "content": [{
+                "type": "text",
+                "text": "Before <!-- EBW-INLINE --> after.\n\n<!-- EBW-BLOCK\nsecond line -->\n\nVisible <em>literal</em>.\n\n<div>Block tag</div>\n\n`<!-- CODE -->`\n\n<!-- EBW-OPEN"
+            }, {
+                "type": "text",
+                "text": "Another line <!-- EBW-INLINE-OPEN"
+            }],
+            "api": "faux",
+            "provider": "faux",
+            "model": "faux",
+            "usage": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0, "cost": { "total": 0 } },
+            "stopReason": "stop"
+        })
+    )]);
+    let html = run_template(RENDER_SCRIPT, &session_data(entries, "a1", json!({})));
+    let assistant_text = html
+        .split("<div class=\"assistant-text markdown-content\">")
+        .skip(1)
+        .map(|block| block.split_once("</div>").expect("assistant text ends").0)
+        .collect::<Vec<_>>();
+    assert_eq!(assistant_text.len(), 2);
+    let markdown = assistant_text[0];
+    assert!(markdown.contains("<p>Before  after.</p>"), "{markdown}");
+    assert!(markdown.contains("<p>Visible &lt;em&gt;literal&lt;/em&gt;.</p>"));
+    assert!(markdown.contains("<p>&lt;div&gt;Block tag&lt;/div&gt;</p>"));
+    assert!(markdown.contains("<code>&lt;!-- CODE --&gt;</code>"));
+    assert!(!markdown.contains("EBW-"), "{markdown}");
+    assert!(!markdown.contains("second line"), "{markdown}");
+    assert_eq!(assistant_text[1].trim(), "<p>Another line </p>");
 }
 
 #[test]
