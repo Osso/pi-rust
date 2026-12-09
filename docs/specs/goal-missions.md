@@ -13,6 +13,7 @@ The goal mission feature keeps a user-owned continuous objective active across c
 - [x] Hand the mission to a goal after the working goal completes or is cleared. Preserve a running goal and a goal paused by the user.
 - [x] `/mission set` amends the mission. An existing mission goal takes the new objective in place, keeps its creation time and continuation count, ends any pause, and starts one run. An ordinary (non-mission) goal stays as it is (user decision 2026-12-07; `goal_extension::mission_set_amends_and_resumes_a_user_paused_mission_goal`).
 - [x] The footer `goal:`/`mission:` statuses, the startup goal notice and the `/goal` view show control characters in the objective or pause reason as spaces; the stored goal and the model's `<goal>` block keep the text unchanged (`goal_presentation::tests::displayed_goal_text_blanks_control_characters`, `mission::display_tests::mission_footer_status_blanks_control_characters`).
+- [x] A forked session takes the source session's unfinished goal, with its pause state, unless it already has a goal. This applies to `/fork` and to `pi --fork <session>` alike; `pi --fork` still starts as a startup runtime (QA r110; `main_process::cli_fork_keeps_the_unfinished_goal_of_the_source_session`).
 
 ### Follow-up coordination
 - [x] Send at most one generic goal prompt per session until its run starts, and deliver it as `FollowUp`.

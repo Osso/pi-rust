@@ -81,8 +81,10 @@ fn session_id_from_session_file(session_file: &JsString) -> Option<JsString> {
     header.fields.get("id").and_then(Value::as_string).cloned()
 }
 
+/// `/fork` (reason `fork`) and `pi --fork` (reason `startup` with the source file) inherit the
+/// source session's unfinished goal.
 fn is_goal_inheritance_event(event: &SessionStartEvent) -> Option<&JsString> {
-    if event.reason != SessionStartReason::Fork {
+    if !matches!(event.reason, SessionStartReason::Fork | SessionStartReason::Startup) {
         return None;
     }
     event

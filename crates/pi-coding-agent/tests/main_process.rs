@@ -1097,6 +1097,55 @@ fn cli_model_thinking_suffix_is_saved_to_the_session() {
     assert_eq!(levels, [Some("high".to_owned())]);
 }
 
+#[test]
+fn cli_fork_keeps_the_unfinished_goal_of_the_source_session() {
+    use pi_coding_agent::core::session_control_db::{get_control_db_path, list_session_metadata, write_session_goal};
+    use pi_js_compat::js_json::JsString;
+
+    let fixture = fixture();
+    let port = spawn_sse_server(SSE_BODY.to_owned());
+    let models = serde_json::json!({"providers": {"demo": {
+        "baseUrl": format!("http://127.0.0.1:{port}/v1"),
+        "api": "openai-completions",
+        "models": [{"id": "demo-model", "name": "Demo", "input": ["text"],
+            "contextWindow": 64000, "maxTokens": 4096}],
+    }}});
+    std::fs::write(fixture.agent_dir.join("models.json"), models.to_string()).expect("models.json");
+    let print_args = ["--print", "--model", "demo/demo-model", "--api-key", "test"];
+    let source = run_rust(&fixture, &[&print_args[..], &["source turn"]].concat());
+    assert_eq!(source.code, 0, "{}", source.stderr);
+    let control_db = get_control_db_path(JsString::from(fixture.state_dir.to_str().expect("state dir")));
+    let sessions = list_session_metadata(control_db.clone()).expect("session metadata");
+    let [source_session] = sessions.as_slice() else {
+        panic!("expected one source session: {sessions:?}");
+    };
+    let goal = serde_json::json!({"objective": "Ship the fork fix", "branch": "master",
+        "createdAt": "2026-12-09T00:00:00Z", "pausedAt": "2026-12-09T00:01:00Z",
+        "pauseReason": "Paused by user."});
+    write_session_goal(
+        control_db.clone(),
+        source_session.session_path.clone(),
+        Some(&JsString::from(goal.to_string())),
+    )
+    .expect("source goal");
+
+    let source_id = source_session.id.to_utf8_lossy();
+    let fork = run_rust(
+        &fixture,
+        &[&print_args[..], &["--fork", &source_id, "fork turn"]].concat(),
+    );
+    assert_eq!(fork.code, 0, "{}", fork.stderr);
+    let sessions = list_session_metadata(control_db).expect("session metadata");
+    let forked = sessions
+        .iter()
+        .find(|session| session.id != source_session.id)
+        .unwrap_or_else(|| panic!("expected the forked session: {sessions:?}"));
+    let forked_goal: serde_json::Value =
+        serde_json::from_str(&forked.goal_json.as_ref().expect("forked goal").to_utf8_lossy()).expect("goal json");
+    assert_eq!(forked_goal["objective"], "Ship the fork fix");
+    assert_eq!(forked_goal["pauseReason"], "Paused by user.");
+}
+
 #[tokio::test]
 async fn package_progress_precedes_the_package_manager_output() {
     use std::process::Stdio;

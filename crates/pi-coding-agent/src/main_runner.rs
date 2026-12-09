@@ -674,6 +674,15 @@ fn self_restart_session_start_event(handoff: Option<&SelfRestartHandoff>) -> Opt
     })
 }
 
+/// `pi --fork`: the first runtime still starts with reason `startup` (trust prompts and startup
+/// diagnostics apply), and names the source file so handlers can inherit from it like `/fork`.
+fn cli_fork_session_start_event(forked_from: Option<JsString>) -> Option<SessionStartEvent> {
+    Some(SessionStartEvent {
+        reason: SessionStartReason::Startup,
+        previous_session_file: Some(forked_from?),
+    })
+}
+
 async fn run_main_inner(args: &[String], options: MainOptions) -> Result<Option<i32>, CallbackError> {
     if let Some(code) = handle_early_main_commands(args).await? {
         return Ok(code);
@@ -999,6 +1008,8 @@ struct MainStartupSession {
     /// `--name`, written only after the runtime owns the session.
     startup_name: Option<JsString>,
     control_message: Option<crate::core::session_control_db::IncomingControlMessage>,
+    /// Source session file of `--fork`, reported to `session_start` handlers.
+    forked_from: Option<JsString>,
 }
 
 async fn prepare_main_session(
@@ -1034,6 +1045,11 @@ async fn prepare_main_session(
         None
     };
 
+    let forked_from = parsed
+        .fork
+        .as_deref()
+        .filter(|fork| !fork.is_empty())
+        .and_then(|_| session_manager.get_header()?.parent_session().cloned());
     Ok(MainStartupSession {
         migrations,
         settings_manager: startup_settings_manager,
@@ -1041,6 +1057,7 @@ async fn prepare_main_session(
         session_manager,
         startup_name,
         control_message,
+        forked_from,
     })
 }
 
@@ -1286,6 +1303,7 @@ impl MainStartupSession {
             session_manager,
             startup_name,
             control_message,
+            forked_from,
         } = self;
         let session_cwd = session_manager.get_cwd().clone();
         let runtime = create_agent_session_runtime(
@@ -1294,7 +1312,7 @@ impl MainStartupSession {
             agent_dir,
             session_manager,
             no_supervisor,
-            self_restart_session_start_event(handoff),
+            self_restart_session_start_event(handoff).or_else(|| cli_fork_session_start_event(forked_from)),
         )
         .await?;
         // A process that loses the session to another writer fails above and must not rename it.
