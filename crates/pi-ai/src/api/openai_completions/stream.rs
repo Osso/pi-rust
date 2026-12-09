@@ -192,49 +192,17 @@ pub async fn process_completions_stream(
         if !chunk.is_object() {
             continue;
         }
-        crate::api::openai_sdk::validate_chat_metadata(&chunk)
-            .map_err(|error| CompletionsFailure::Message(error.into()))?;
-
-        if output.response_id.as_deref().is_none_or(str::is_empty)
-            && let Some(id) = chunk.get("id").and_then(ingress_metadata_text).as_deref()
-        {
-            output.response_id = Some(id.to_owned());
-        }
-        if let Some(chunk_model) = chunk.get("model").and_then(ingress_metadata_text).as_deref()
-            && !chunk_model.is_empty()
-            && chunk_model != model.id
-            && output.response_model.as_deref().is_none_or(str::is_empty)
-        {
-            output.response_model = Some(chunk_model.to_owned());
-        }
-        let chunk_usage = chunk.get("usage").filter(|usage| usage.is_object());
-        if let Some(usage) = chunk_usage {
-            output.usage = parse_chunk_usage(usage, model);
-        }
-
-        let Some(choice) = chunk
+        record_chat_response_metadata(&chunk, output, model)?;
+        let choice = chunk
             .get("choices")
             .and_then(JsValue::as_array)
-            .and_then(|choices| choices.first())
-        else {
+            .and_then(|choices| choices.first());
+        record_chat_usage(&chunk, choice, output, model);
+
+        let Some(choice) = choice else {
             continue;
         };
-        if chunk_usage.is_none()
-            && let Some(usage) = choice.get("usage").filter(|usage| usage.is_object())
-        {
-            output.usage = parse_chunk_usage(usage, model);
-        }
-
-        if let Some(finish_reason) = choice.get("finish_reason").and_then(ingress_metadata_text).as_deref()
-            && !finish_reason.is_empty()
-        {
-            let mapped = map_stop_reason(finish_reason);
-            output.stop_reason = mapped.stop_reason;
-            if mapped.error_message.is_some() {
-                output.error_message = mapped.error_message;
-            }
-            has_finish_reason = true;
-        }
+        has_finish_reason |= record_chat_finish_reason(choice, output);
 
         let Some(delta) = choice.get("delta").filter(|delta| delta.is_object()) else {
             continue;
@@ -252,6 +220,59 @@ pub async fn process_completions_stream(
         );
     }
 
+    finish_chat_blocks(output, sender);
+    Ok(has_finish_reason)
+}
+
+fn record_chat_response_metadata(
+    chunk: &JsValue,
+    output: &mut AssistantMessage,
+    model: &Model,
+) -> Result<(), CompletionsFailure> {
+    crate::api::openai_sdk::validate_chat_metadata(chunk).map_err(|error| CompletionsFailure::Message(error.into()))?;
+
+    if output.response_id.as_deref().is_none_or(str::is_empty)
+        && let Some(id) = chunk.get("id").and_then(ingress_metadata_text)
+    {
+        output.response_id = Some(id);
+    }
+    if let Some(chunk_model) = chunk.get("model").and_then(ingress_metadata_text)
+        && !chunk_model.is_empty()
+        && chunk_model != model.id
+        && output.response_model.as_deref().is_none_or(str::is_empty)
+    {
+        output.response_model = Some(chunk_model);
+    }
+    Ok(())
+}
+
+fn record_chat_usage(chunk: &JsValue, choice: Option<&JsValue>, output: &mut AssistantMessage, model: &Model) {
+    let usage = chunk
+        .get("usage")
+        .filter(|usage| usage.is_object())
+        .or_else(|| choice?.get("usage").filter(|usage| usage.is_object()));
+    if let Some(usage) = usage {
+        output.usage = parse_chunk_usage(usage, model);
+    }
+}
+
+fn record_chat_finish_reason(choice: &JsValue, output: &mut AssistantMessage) -> bool {
+    let Some(finish_reason) = choice
+        .get("finish_reason")
+        .and_then(ingress_metadata_text)
+        .filter(|reason| !reason.is_empty())
+    else {
+        return false;
+    };
+    let mapped = map_stop_reason(&finish_reason);
+    output.stop_reason = mapped.stop_reason;
+    if mapped.error_message.is_some() {
+        output.error_message = mapped.error_message;
+    }
+    true
+}
+
+fn finish_chat_blocks(output: &mut AssistantMessage, sender: &AssistantMessageEventSender) {
     for index in 0..output.content.len() {
         if let AssistantContent::ToolCall(block) = &mut output.content[index] {
             let (arguments, error) = parse_tool_call_argument_parts(block.partial_args.as_deref());
@@ -262,7 +283,6 @@ pub async fn process_completions_stream(
         }
         finish_block(&output.content, index, sender, output);
     }
-    Ok(has_finish_reason)
 }
 
 fn append_chat_text_deltas(

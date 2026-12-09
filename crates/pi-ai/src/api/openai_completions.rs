@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::api::openai_sdk::{
-    SdkClient, SdkClientConfig, SdkError, format_request_error, format_sdk_error, ingress_metadata_text,
+    SdkClient, SdkClientConfig, SdkError, SseJsonStream, format_request_error, format_sdk_error, ingress_metadata_text,
     overlay_request_headers, seed_default_headers,
 };
 use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
@@ -424,6 +424,27 @@ async fn run_stream(
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
 ) -> Result<(), CompletionsFailure> {
+    let (client, params) = build_chat_stream_request(model, context, stream_options, options)?;
+    let mut stream = open_chat_stream(&client, params, model, stream_options).await?;
+    sender.push(AssistantMessageEvent::Start {
+        partial: output.clone(),
+    });
+
+    let has_finish_reason = process_completions_stream(&mut stream, output, sender, model).await?;
+    emit_chat_stream_done(
+        output,
+        sender,
+        stream_options.request.signal.as_ref(),
+        has_finish_reason,
+    )
+}
+
+fn build_chat_stream_request(
+    model: &Model,
+    context: &Context,
+    stream_options: &StreamOptions,
+    options: &OpenAICompletionsOptions,
+) -> Result<(SdkClient, JsValue), CompletionsFailure> {
     let api_key = get_client_api_key(
         &model.provider,
         stream_options.request.api_key.as_ref(),
@@ -437,8 +458,15 @@ async fn run_stream(
         .flatten();
     let client = create_client(model, &api_key, stream_options, cache_session_id, &compat);
     let params = build_params(model, context, stream_options, options, &compat, cache_retention);
+    Ok((client, params))
+}
 
-    let mut params = params;
+async fn open_chat_stream(
+    client: &SdkClient,
+    mut params: JsValue,
+    model: &Model,
+    stream_options: &StreamOptions,
+) -> Result<SseJsonStream, CompletionsFailure> {
     if let Some(on_payload) = &stream_options.request.on_payload
         && let Some(next_params) = on_payload(params.clone(), model.clone())
             .await
@@ -473,14 +501,16 @@ async fn run_stream(
         .await
         .map_err(CompletionsFailure::Callback)?;
     }
-    sender.push(AssistantMessageEvent::Start {
-        partial: output.clone(),
-    });
+    Ok(response.stream)
+}
 
-    let mut stream = response.stream;
-    let has_finish_reason = process_completions_stream(&mut stream, output, sender, model).await?;
-
-    if stream_options.request.signal.as_ref().is_some_and(AbortSignal::aborted) {
+fn emit_chat_stream_done(
+    output: &AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    signal: Option<&AbortSignal>,
+    has_finish_reason: bool,
+) -> Result<(), CompletionsFailure> {
+    if signal.is_some_and(AbortSignal::aborted) {
         return Err(CompletionsFailure::Message("Request was aborted".to_owned().into()));
     }
     if output.stop_reason == StopReason::Aborted {
