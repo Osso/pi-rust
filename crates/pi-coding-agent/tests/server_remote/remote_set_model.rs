@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::move_eligibility::{Machine, Session, wait_online};
+use super::move_eligibility::{Client, Machine, Session, wait_online};
 use super::{Model, ModelRequest};
 
 const PARENT_MARK: &str = "PARENT-MARK-7";
@@ -39,6 +39,26 @@ async fn parent_and_child(model: &mut Model) -> (ModelRequest, ModelRequest) {
     }
 }
 
+/// A session on `host` that is not the parent's child: its ID and runtime.
+async fn start_unrelated(client: &mut Client, host: &str, cwd: serde_json::Value) -> (String, String) {
+    let started = client.checked("start_session", json!({"hostId":host, "cwd":cwd})).await;
+    let id = started["session"]["sessionId"].as_str().unwrap().to_owned();
+    let attached = client
+        .checked(
+            "attach_session",
+            json!({"hostId":host, "sessionId":id, "mode":"control"}),
+        )
+        .await;
+    (id, attached["runtimeInstanceId"].as_str().unwrap().to_owned())
+}
+
+async fn session_model(client: &mut Client, host: &str, (id, runtime): &(String, String)) -> serde_json::Value {
+    let command = json!({"type":"get_state"});
+    let fields = json!({"hostId":host, "sessionId":id, "runtimeInstanceId":runtime, "command":command});
+    let state = client.checked("session_rpc", fields).await;
+    state["response"]["data"]["model"]["id"].clone()
+}
+
 /// 2026-12-08: set_agent_model on a child spawned with `host` failed with
 /// "does not support live session mutation".
 #[tokio::test]
@@ -49,6 +69,7 @@ async fn set_agent_model_changes_the_next_request_of_a_child_on_another_host() {
     let (hub, mut hub_client) = hub_machine.start_daemon().await;
     let (spoke, spoke_client) = spoke_machine.start_daemon().await;
     wait_online(&mut hub_client, "spoke-id").await;
+    let unrelated = start_unrelated(&mut hub_client, "spoke-id", json!(spoke_machine.path("work"))).await;
     let parent = Session::start(&mut hub_client, json!(hub_machine.path("work")), false).await;
     let (parent_id, parent_runtime) = (parent.id.clone(), parent.runtime.clone());
     let prompt = tokio::spawn(async move {
@@ -73,13 +94,14 @@ async fn set_agent_model_changes_the_next_request_of_a_child_on_another_host() {
         reported.contains("now uses remote-fixture/remote-model-2"),
         "set_agent_model result: {reported}"
     );
-    let unrelated = json!({"agentId":"agent_99", "provider":"remote-fixture", "modelId":"remote-model-2"});
-    after_change.respond(None, "set_agent_model", unrelated).await;
+    // A running session on the child's host that is not the parent's child cannot be targeted.
+    let outside = json!({"agentId":unrelated.0, "provider":"remote-fixture", "modelId":"remote-model-2"});
+    after_change.respond(None, "set_agent_model", outside).await;
     let refused = model.next().await;
     assert!(is_parent(&refused));
     let refused_text = refused.body["messages"].as_array().unwrap().last().unwrap().to_string();
     assert!(
-        refused_text.contains("Agent not found: agent_99"),
+        refused_text.contains(&format!("Agent not found: {}", unrelated.0)),
         "only the parent's own children can be targeted: {refused_text}"
     );
     refused.respond(None, "end_turn", json!({"reason":"done"})).await;
@@ -91,8 +113,12 @@ async fn set_agent_model_changes_the_next_request_of_a_child_on_another_host() {
     assert_eq!(child_next.body["model"], "remote-model-2");
     child_next.respond(None, "end_turn", json!({"reason":"done"})).await;
 
-    let (hub_client, reply) = prompt.await.expect("prompt task");
+    let (mut hub_client, reply) = prompt.await.expect("prompt task");
     assert_eq!(reply["success"], true, "{reply}");
+    assert_eq!(
+        session_model(&mut hub_client, "spoke-id", &unrelated).await,
+        "remote-model"
+    );
     for machine in [&hub_machine, &spoke_machine] {
         let settings = std::fs::read_to_string(machine.path("agent/settings.json")).unwrap();
         let settings: serde_json::Value = serde_json::from_str(&settings).unwrap();
