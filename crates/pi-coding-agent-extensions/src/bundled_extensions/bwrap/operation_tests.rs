@@ -117,6 +117,24 @@ fn worker_file_operations_refuse_a_named_pipe() {
             "{operation}: {message}"
         );
     }
+
+    // A directory search skips the pipe and still finds matches in regular files.
+    std::fs::write(directory.path().join("normal.txt"), "needle\n").unwrap();
+    let payload = json!({"workspace": workspace, "path": ".", "pattern": "needle"});
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = sender.send(crate::bundled_extensions::bwrap::worker::run_operation_json(
+            "grep", &payload,
+        ));
+    });
+    let result = receiver
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("directory grep blocked on the named pipe")
+        .unwrap();
+    assert!(
+        js_json::stringify_lossless(&result).contains("normal.txt:1: needle"),
+        "{result:?}"
+    );
 }
 
 fn unavailable_sandbox(directory: &Path) -> (SandboxParams, String) {

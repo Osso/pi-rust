@@ -585,7 +585,11 @@ fn run_worker_grep(
         .map_err(fs_error("stat", &root_path))?
         .is_dir();
     let files = if root_is_directory {
+        // Like ripgrep, skip named pipes inside a directory: reading one blocks for a peer.
         read_files_recursively(&root_path, workspace)?
+            .into_iter()
+            .filter(|file| crate::core::tools::node_fs::named_pipe_error(file).is_none())
+            .collect()
     } else {
         reject_named_pipe(&root_path)?;
         vec![root_path.clone()]
