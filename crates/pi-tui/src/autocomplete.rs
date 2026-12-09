@@ -35,8 +35,8 @@ use paths::{
     relative_project_scope,
 };
 use tokens::{
-    CompletionTarget, build_completion_value, build_fd_path_query, extract_at_prefix, extract_path_prefix,
-    matching_token_suffix_length, parse_path_prefix, to_display_path,
+    CompletionTarget, build_completion_value, build_fd_path_query, completion_needs_quotes, extract_at_prefix,
+    extract_path_prefix, matching_token_suffix_length, parse_path_prefix, to_display_path,
 };
 
 pub use paths::{posix_basename, posix_dirname};

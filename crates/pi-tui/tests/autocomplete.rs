@@ -799,6 +799,7 @@ async fn shell_command_completion_passes_the_exact_path_to_the_shell() {
             ("nested/tick`id`.txt", "tick"),
             ("nested/semi;colon.txt", "semi"),
             ("nested/plain.txt", "plain"),
+            ("money$box/inner.txt", "inner"),
         ],
     );
     let provider = provider(Vec::new(), base.path().to_str().unwrap(), Some(fd));
@@ -830,6 +831,32 @@ async fn shell_command_completion_passes_the_exact_path_to_the_shell() {
     assert_eq!(semi, "\"nested/semi;colon.txt\"");
     assert_eq!(run_cat(&semi), "semi");
     assert_eq!(complete("!cat nested/pl").await, "nested/plain.txt");
+
+    // Typing more inside a completed quoted path completes against the real (unescaped) name.
+    let directory = complete("!cat mo").await;
+    assert_eq!(directory, "\"money\\$box/\"");
+    let inner = complete("!cat \"money\\$box/in").await;
+    assert_eq!(inner, "\"money\\$box/inner.txt\"");
+    assert_eq!(run_cat(&inner), "inner");
+
+    // A quoted `~` is not expanded by the shell, so such a home path is completed as absolute.
+    let home = std::env::var("HOME").expect("HOME");
+    let home_dir = tempfile::Builder::new()
+        .prefix(".pi-shell-completion-")
+        .tempdir_in(&home)
+        .expect("temp dir in HOME");
+    fs::write(home_dir.path().join("cash $HOME.txt"), "home").expect("write home fixture");
+    fs::write(home_dir.path().join("plain.txt"), "home plain").expect("write home fixture");
+    let home_name = home_dir.path().file_name().unwrap().to_str().unwrap();
+    let quoted_home = complete(&format!("!cat ~/{home_name}/ca")).await;
+    assert_eq!(
+        quoted_home,
+        format!("\"{}/cash \\$HOME.txt\"", home_dir.path().to_str().unwrap())
+    );
+    assert_eq!(run_cat(&quoted_home), "home");
+    let plain_home = complete(&format!("!cat ~/{home_name}/pl")).await;
+    assert_eq!(plain_home, format!("~/{home_name}/plain.txt"));
+    assert_eq!(run_cat(&plain_home), "home plain");
 
     // Prompt text keeps the editor rule: quoted for the space, `$` kept as typed, `;` unquoted.
     assert_eq!(complete("see nested/ca").await, "\"nested/cash $HOME.txt\"");

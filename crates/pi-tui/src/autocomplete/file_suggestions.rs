@@ -61,6 +61,7 @@ impl CombinedAutocompleteProvider {
             } else {
                 relative_path
             };
+            let path_value = Self::expand_home_for_quoted_shell_path(path_value, parsed.is_quoted_prefix, target);
             let value = build_completion_value(&path_value, parsed.is_at_prefix, parsed.is_quoted_prefix, target);
             suggestions.push(AutocompleteItem {
                 value,
@@ -166,6 +167,18 @@ impl CombinedAutocompleteProvider {
                 }
             })
             .collect()
+    }
+
+    /// A shell does not expand a quoted `~`, so a `~/` path that must be quoted in a shell command
+    /// is completed as its absolute path.
+    fn expand_home_for_quoted_shell_path(path: JsString, is_quoted_prefix: bool, target: CompletionTarget) -> JsString {
+        if target != CompletionTarget::ShellCommand
+            || !path.starts_with("~/")
+            || !completion_needs_quotes(&path, is_quoted_prefix, target)
+        {
+            return path;
+        }
+        Self::expand_home_path(&path).unwrap_or(path)
     }
 
     fn expand_home_path(path: &JsString) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {

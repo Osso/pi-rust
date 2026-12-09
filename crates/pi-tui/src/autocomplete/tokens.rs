@@ -12,14 +12,14 @@ pub(super) struct PathPrefix {
 pub(super) fn parse_path_prefix(prefix: &JsString) -> PathPrefix {
     if let Some(raw_prefix) = prefix.strip_prefix("@\"") {
         return PathPrefix {
-            raw_prefix,
+            raw_prefix: unescape_quoted_path(&raw_prefix),
             is_at_prefix: true,
             is_quoted_prefix: true,
         };
     }
     if let Some(raw_prefix) = prefix.strip_prefix("\"") {
         return PathPrefix {
-            raw_prefix,
+            raw_prefix: unescape_quoted_path(&raw_prefix),
             is_at_prefix: false,
             is_quoted_prefix: true,
         };
@@ -55,6 +55,32 @@ impl CompletionTarget {
     }
 }
 
+/// Reverses the escaping of a completed quoted path (`\x` is `x`), so typing more of a quoted
+/// path completes against the real filename.
+fn unescape_quoted_path(value: &JsString) -> JsString {
+    let backslash = u16::from(b'\\');
+    let mut unescaped = JsString::default();
+    let mut units = value.units().iter().copied().peekable();
+    while let Some(unit) = units.next() {
+        match units.peek() {
+            Some(&next) if unit == backslash => {
+                unescaped.push_unit(next);
+                units.next();
+            }
+            _ => unescaped.push_unit(unit),
+        }
+    }
+    unescaped
+}
+
+pub(super) fn completion_needs_quotes(path: &JsString, is_quoted_prefix: bool, target: CompletionTarget) -> bool {
+    let shell = target == CompletionTarget::ShellCommand;
+    is_quoted_prefix
+        || path.contains("\"")
+        || scalar_values(path)
+            .any(|character| is_autocomplete_separator(character) || (shell && is_shell_special(character)))
+}
+
 pub(super) fn build_completion_value(
     path: &JsString,
     is_at_prefix: bool,
@@ -62,10 +88,7 @@ pub(super) fn build_completion_value(
     target: CompletionTarget,
 ) -> JsString {
     let shell = target == CompletionTarget::ShellCommand;
-    let needs_quotes = is_quoted_prefix
-        || path.contains("\"")
-        || scalar_values(path)
-            .any(|character| is_autocomplete_separator(character) || (shell && is_shell_special(character)));
+    let needs_quotes = completion_needs_quotes(path, is_quoted_prefix, target);
     let prefix = if is_at_prefix { "@" } else { "" };
     if !needs_quotes {
         return JsString::from(prefix) + path;
@@ -80,8 +103,8 @@ pub(super) fn build_completion_value(
     JsString::from(prefix) + "\"" + &quoted + "\""
 }
 
-/// Characters a POSIX shell treats specially in an unquoted word. `~` is left out: quoting it
-/// would stop home expansion of a `~/` path.
+/// Characters a POSIX shell treats specially in an unquoted word. `~` is left out: an unquoted
+/// `~/` path keeps home expansion, and a quoted one is expanded before quoting.
 fn is_shell_special(character: char) -> bool {
     "$`\\\"';&|<>()*?[]#{}!".contains(character)
 }
