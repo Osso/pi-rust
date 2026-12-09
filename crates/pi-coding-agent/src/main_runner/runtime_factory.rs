@@ -136,13 +136,11 @@ fn project_trust_context(
     })
 }
 
-async fn create_runtime(
-    options: &RuntimeFactoryOptions,
-    request: CreateAgentSessionRuntimeOptions,
-    auth_storage: crate::core::auth_storage::AuthStorage,
-) -> Result<CreateAgentSessionRuntimeResult, CallbackError> {
-    let mut session_manager = request.session_manager;
-    let parsed = &options.parsed;
+/// Index the session in the control DB and restore its agents into the orchestration store.
+fn attach_session_to_control_db(
+    session_manager: &mut SessionManager,
+    orchestration: Option<&FirstPartyOrchestration>,
+) -> Result<(), CallbackError> {
     session_manager
         .set_metadata_control_db_path(
             Some(&get_control_db_path(&get_user_state_root()?)),
@@ -152,12 +150,42 @@ async fn create_runtime(
             },
         )
         .map_err(CallbackError::from)?;
-    if let Some(orchestration) = &options.orchestration {
+    if let Some(orchestration) = orchestration {
         orchestration
             .store
-            .restore_from_session_manager(&session_manager)
+            .restore_from_session_manager(session_manager)
             .map_err(CallbackError::from)?;
     }
+    Ok(())
+}
+
+fn wake_waiting_agents_on_channel_message(
+    orchestration: &FirstPartyOrchestration,
+) -> Arc<dyn Fn(JsString) + Send + Sync> {
+    let handles = orchestration.runtime_handles.clone();
+    Arc::new(move |prompt: JsString| {
+        crate::bundled_extensions::agents_core::runtime::wake_wait_agents_after_coordination(&handles, &prompt);
+    })
+}
+
+/// A CLI thinking level is a session choice: record it even though the session already started
+/// at that level (set_thinking_level saves only on change).
+fn persist_started_thinking_level(session: &crate::core::agent_session::AgentSession) -> Result<(), CallbackError> {
+    let level = session.thinking_level();
+    session
+        .session_manager()
+        .set_session_thinking_level(&level.as_str().into())
+        .map_err(|error| CallbackError::from(error.to_string()))
+}
+
+async fn create_runtime(
+    options: &RuntimeFactoryOptions,
+    request: CreateAgentSessionRuntimeOptions,
+    auth_storage: crate::core::auth_storage::AuthStorage,
+) -> Result<CreateAgentSessionRuntimeResult, CallbackError> {
+    let mut session_manager = request.session_manager;
+    let parsed = &options.parsed;
+    attach_session_to_control_db(&mut session_manager, options.orchestration.as_ref())?;
 
     let is_initial_runtime = request
         .session_start_event
@@ -208,27 +236,18 @@ async fn create_runtime(
             .orchestration
             .as_ref()
             .map(|orchestration| Arc::clone(&orchestration.store)),
-        on_shared_channel_message_delivered: options.orchestration.as_ref().map(|orchestration| {
-            let handles = orchestration.runtime_handles.clone();
-            Arc::new(move |prompt: JsString| {
-                crate::bundled_extensions::agents_core::runtime::wake_wait_agents_after_coordination(&handles, &prompt);
-            }) as Arc<dyn Fn(JsString) + Send + Sync>
-        }),
+        on_shared_channel_message_delivered: options
+            .orchestration
+            .as_ref()
+            .map(wake_waiting_agents_on_channel_message),
         session_start_event: request.session_start_event,
     })
     .await?;
 
     bind_main_runtime_mutation_target(&result.session, options.orchestration.clone());
 
-    let cli_thinking_override = parsed.thinking.is_some() || cli_thinking_from_model;
-    if cli_thinking_override {
-        // set_thinking_level saves only on change; the session already started at this level.
-        let level = result.session.thinking_level();
-        result
-            .session
-            .session_manager()
-            .set_session_thinking_level(&level.as_str().into())
-            .map_err(|error| error.to_string())?;
+    if parsed.thinking.is_some() || cli_thinking_from_model {
+        persist_started_thinking_level(&result.session)?;
     }
 
     let model_fallback_message = result.model_fallback_message;
