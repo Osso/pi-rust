@@ -497,6 +497,28 @@ async fn start_local_server(host: &JsString, state: String) -> LocalServer {
     }
 }
 
+/// The browser authorization URL for the PKCE `code_challenge` and anti-forgery `state`.
+fn build_authorize_url(code_challenge: &str, state: &str, originator: &JsString) -> String {
+    crate::auth::oauth::support::url_append_query(
+        AUTHORIZE_URL,
+        &[
+            ("response_type", "code"),
+            ("client_id", CLIENT_ID),
+            ("redirect_uri", REDIRECT_URI),
+            ("scope", SCOPE),
+            ("code_challenge", code_challenge),
+            ("code_challenge_method", "S256"),
+            ("state", state),
+            ("id_token_add_organizations", "true"),
+            ("codex_cli_simplified_flow", "true"),
+            (
+                "originator",
+                &crate::auth::oauth::support::to_form_usv_string(originator),
+            ),
+        ],
+    )
+}
+
 pub(crate) async fn login_browser(
     runtime: &OAuthRuntime,
     callback_host: &JsString,
@@ -505,24 +527,7 @@ pub(crate) async fn login_browser(
 ) -> Result<OAuthCredential, AuthError> {
     let pkce = generate_pkce_with(|bytes| runtime.random.fill(bytes))?;
     let state = create_state(runtime)?;
-    let url = crate::auth::oauth::support::url_append_query(
-        AUTHORIZE_URL,
-        &[
-            ("response_type", "code"),
-            ("client_id", CLIENT_ID),
-            ("redirect_uri", REDIRECT_URI),
-            ("scope", SCOPE),
-            ("code_challenge", &pkce.challenge),
-            ("code_challenge_method", "S256"),
-            ("state", &state),
-            ("id_token_add_organizations", "true"),
-            ("codex_cli_simplified_flow", "true"),
-            (
-                "originator",
-                &crate::auth::oauth::support::to_form_usv_string(originator),
-            ),
-        ],
-    );
+    let url = build_authorize_url(&pkce.challenge, &state, originator);
     let server = start_local_server(callback_host, state.clone()).await;
     let manual_abort = AbortController::new();
     if let Err(error) = interaction.notify(AuthEvent::AuthUrl {
