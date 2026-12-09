@@ -234,9 +234,32 @@ pub fn build_permission_rule_content(tool_name: &str, input: &Map) -> JsString {
 }
 
 /// Persists an allow rule, preserving the rest of the settings file.
+///
+/// The read-modify-write runs under the settings-file lock the settings manager also takes, so
+/// neither writer loses the other's change.
 pub fn write_permission_rules(options: &WritePermissionRulesOptions) -> Result<(), RuleStoreError> {
     let settings_path = resolve_settings_path(options);
-    let current_content = match std::fs::read(encode_node_utf8(&settings_path))
+    let encoded_path = encode_node_utf8(&settings_path);
+    if let Some(parent) = Path::new(&encoded_path).parent() {
+        std::fs::create_dir_all(parent).map_err(|error| RuleStoreError {
+            message: error.to_string().into(),
+        })?;
+    }
+    let lock_error = |error: crate::utils::lockfile::LockError| RuleStoreError {
+        message: error.message.into(),
+    };
+    let lock =
+        crate::core::settings_file_lock::acquire_settings_file_lock(Path::new(&encoded_path)).map_err(lock_error)?;
+    let saved = merge_and_save_permission_rules(options, &settings_path);
+    let released = lock.release().map_err(lock_error);
+    saved.and(released)
+}
+
+fn merge_and_save_permission_rules(
+    options: &WritePermissionRulesOptions,
+    settings_path: &JsString,
+) -> Result<(), RuleStoreError> {
+    let current_content = match std::fs::read(encode_node_utf8(settings_path))
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
     {
         Ok(content) => Some(content),
@@ -247,7 +270,7 @@ pub fn write_permission_rules(options: &WritePermissionRulesOptions) -> Result<(
             });
         }
     };
-    let mut current_settings = read_settings(&settings_path)?;
+    let mut current_settings = read_settings(settings_path)?;
     let permission_rules = read_permission_rules(current_settings.get("permissionRules"));
     let existing_rules = permission_rules
         .iter()
@@ -267,18 +290,13 @@ pub fn write_permission_rules(options: &WritePermissionRulesOptions) -> Result<(
     let permission_rules_value = permission_rules_to_value(&behavior_rules);
     current_settings.insert("permissionRules".into(), permission_rules_value.clone());
 
-    if let Some(parent) = Path::new(&encode_node_utf8(&settings_path)).parent() {
-        std::fs::create_dir_all(parent).map_err(|error| RuleStoreError {
-            message: error.to_string().into(),
-        })?;
-    }
     let content = update_permission_rules_content(current_content.as_deref(), &permission_rules_value)?;
     crate::utils::atomic_file::replace_file_atomically(
-        Path::new(&encode_node_utf8(&settings_path)),
+        Path::new(&encode_node_utf8(settings_path)),
         content.as_bytes(),
         None,
     )
-    .map_err(|error| RuleStoreError::new(node_fs_error(&error, "open", &settings_path)))
+    .map_err(|error| RuleStoreError::new(node_fs_error(&error, "open", settings_path)))
 }
 
 fn resolve_settings_path(options: &WritePermissionRulesOptions) -> JsString {

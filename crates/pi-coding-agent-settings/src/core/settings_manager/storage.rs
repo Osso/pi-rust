@@ -43,26 +43,8 @@ impl FileSettingsStorage {
     }
 
     fn acquire_lock_sync_with_retry(path: &Path) -> Result<crate::utils::lockfile::LockGuard, SettingsFailure> {
-        let options = LockOptions {
-            realpath: false,
-            ..LockOptions::default()
-        };
-        let mut last_error = None;
-        for attempt in 1..=SETTINGS_LOCK_ATTEMPTS {
-            match acquire_sync(path, &options) {
-                Ok(guard) => return Ok(guard),
-                Err(error) => {
-                    if error.code != LockErrorCode::Locked || attempt == SETTINGS_LOCK_ATTEMPTS {
-                        return Err(SettingsFailure::new(error.message));
-                    }
-                    last_error = Some(error.message);
-                    std::thread::sleep(SETTINGS_LOCK_DELAY);
-                }
-            }
-        }
-        Err(SettingsFailure::new(
-            last_error.unwrap_or_else(|| "Failed to acquire settings lock".to_owned()),
-        ))
+        pi_coding_agent_data::core::settings_file_lock::acquire_settings_file_lock(path)
+            .map_err(|error| SettingsFailure::new(error.message))
     }
 
     fn read_settings_file(

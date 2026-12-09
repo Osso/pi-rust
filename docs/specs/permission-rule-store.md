@@ -21,6 +21,7 @@ Match `coding-agent/src/core/permissions/rule-store.ts` at `258073c32`.
   and indent new lines with the property's spaces/tabs.
 - [x] Treat only a top-level string followed by a colon as a property name. Append a missing property
   before the final object brace using the frozen compact/pretty rules.
+- [x] Read, merge and save persisted rules under the settings-file lock (`core::settings_file_lock`) the settings manager takes, so neither writer loses the other's change (QA round 95 follow-up, 2026-12-08). `permission_rule_store::persisting_a_rule_waits_for_the_settings_lock_held_by_another_writer`.
 - [x] Persist rules with the same atomic settings-file replacement as the [settings manager](settings-manager.md) (Supervisor-approved 2026-12-08).
 - [x] Report corrupt settings with the exact path and parser message; leave the file unchanged.
 - [x] Preserve unrelated settings bytes and native UTF-16 rule content.

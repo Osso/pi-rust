@@ -6,7 +6,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use pi_agent_core::harness::ThinkingLevel;
 use pi_ai::types::Transport;
@@ -22,7 +21,6 @@ use crate::core::permissions::presets::{
     ApprovalPresetName, SandboxProfileName, approval_preset_for_policy, find_approval_preset, is_approval_preset_name,
     is_sandbox_profile_name,
 };
-use crate::utils::lockfile::{LockErrorCode, LockOptions, acquire_sync};
 use crate::utils::paths::{PathError, PathInputOptions, normalize_path, resolve_path};
 use pi_js_compat::js_json;
 
@@ -53,9 +51,6 @@ pub use types::{
     ProviderRetrySettingsView, RetrySettings, RetrySettingsView, TerminalSettings, ThinkingBudgetsSettings,
     TreeFilterMode,
 };
-
-const SETTINGS_LOCK_ATTEMPTS: usize = 10;
-const SETTINGS_LOCK_DELAY: Duration = Duration::from_millis(20);
 
 /// A settings document. Insertion order is preserved for byte-identical files.
 pub type Settings = JsObject;

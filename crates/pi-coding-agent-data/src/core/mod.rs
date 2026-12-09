@@ -12,6 +12,7 @@ pub mod pi_manifest;
 pub mod retry_delay;
 pub mod rule_store;
 pub mod runtime_credentials;
+pub mod settings_file_lock;
 mod skill_block;
 pub mod timings;
 pub mod tool_capabilities;

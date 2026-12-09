@@ -462,3 +462,33 @@ fn non_session_updates_are_skipped_without_locations() {
         std::collections::BTreeMap::from([(JsString::from("bash"), vec![JsString::from("session-only")])])
     );
 }
+
+#[test]
+fn persisting_a_rule_waits_for_the_settings_lock_held_by_another_writer() {
+    let (cwd, agent_dir) = setup();
+    let settings_path = cwd.join(".pi/settings.json");
+    let before = fs::read_to_string(&settings_path).unwrap();
+    let held = pi_coding_agent::core::settings_file_lock::acquire_settings_file_lock(&settings_path).unwrap();
+    let options = WritePermissionRulesOptions {
+        cwd: cwd.display().to_string().into(),
+        agent_dir: agent_dir.display().to_string().into(),
+        destination: PermissionRuleDestination::ProjectSettings,
+        behavior: PermissionRuleBehavior::Allow,
+        tool_name: "bash".to_owned(),
+        rules: vec!["git status".to_owned().into()],
+    };
+    let writer = std::thread::spawn(move || write_permission_rules(&options));
+
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    assert_eq!(
+        fs::read_to_string(&settings_path).unwrap(),
+        before,
+        "the rule is not written while another writer holds the settings lock"
+    );
+    held.release().unwrap();
+    writer.join().unwrap().unwrap();
+
+    let settings: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings_path).unwrap()).unwrap();
+    assert_eq!(settings["permissionRules"]["allow"]["bash"], json!(["git status"]));
+    assert_eq!(settings["extensions"], json!(["./ext.ts"]));
+}
