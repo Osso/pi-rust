@@ -167,80 +167,108 @@ pub fn resolve_cli_model(
         ));
     }
 
-    let (mut provider, mut pattern, inferred_provider) =
-        match resolve_cli_provider_pattern(cli_model, cli_provider, &available_models) {
-            Ok(resolved) => resolved,
-            Err(error) => return Ok(cli_model_error(error)),
-        };
+    resolve_available_cli_model(cli_model, cli_provider, &available_models, options, registry)
+}
 
-    if provider.is_none()
-        && let Some(result) = resolve_unscoped_exact_cli_model(
-            cli_model,
-            &available_models,
-            registry,
-            options.inline_api_key,
-            &mut provider,
-        )?
-    {
-        return Ok(result);
+struct CliModelPattern {
+    provider: Option<String>,
+    pattern: JsString,
+    inferred_provider: bool,
+}
+
+fn resolve_available_cli_model(
+    cli_model: &JsString,
+    cli_provider: Option<&str>,
+    available_models: &[Model],
+    options: &ResolveCliModelOptions,
+    registry: &dyn ModelResolverRegistry,
+) -> Result<ResolveCliModelResult, NativeNodeError> {
+    let mut lookup = match resolve_cli_provider_pattern(cli_model, cli_provider, available_models) {
+        Ok(resolved) => resolved,
+        Err(error) => return Ok(cli_model_error(error)),
+    };
+    if lookup.provider.is_none() {
+        let (result, provider) =
+            resolve_unscoped_exact_cli_model(cli_model, available_models, registry, options.inline_api_key)?;
+        if let Some(result) = result {
+            return Ok(result);
+        }
+        lookup.provider = provider;
     }
-
     if cli_provider.is_some()
-        && let Some(provider) = &provider
+        && let Some(provider) = &lookup.provider
         && let Some(stripped) = strip_provider_prefix(cli_model, provider)
     {
-        pattern = stripped;
+        lookup.pattern = stripped;
     }
+    resolve_cli_candidates(cli_model, &lookup, available_models, options, registry)
+}
 
+fn resolve_cli_candidates(
+    cli_model: &JsString,
+    lookup: &CliModelPattern,
+    available_models: &[Model],
+    options: &ResolveCliModelOptions,
+    registry: &dyn ModelResolverRegistry,
+) -> Result<ResolveCliModelResult, NativeNodeError> {
     let parsed = parse_cli_model_candidates(
-        &pattern,
-        provider.as_deref(),
-        &available_models,
+        &lookup.pattern,
+        lookup.provider.as_deref(),
+        available_models,
         registry,
         options.inline_api_key,
     )?;
     let warning = parsed.warning.clone();
-    if let Some(model) = parsed.model {
-        let raw_match = if inferred_provider {
-            select_authenticated_raw_cli_model(
-                cli_model,
-                parsed.thinking_level,
-                &model,
-                &available_models,
-                registry,
-                options.inline_api_key,
-            )?
-        } else {
-            None
-        };
-        // An authenticated exact raw-id match replaces the parsed model and drops its warning.
-        let (model, warning) = match raw_match {
-            Some(raw_match) => (raw_match, None),
-            None => (model, warning),
-        };
-        return Ok(ResolveCliModelResult {
-            model: Some(model),
-            thinking_level: parsed.thinking_level,
-            warning,
-            error: None,
-        });
-    }
+    let Some(model) = parsed.model else {
+        return resolve_cli_fallbacks(cli_model, lookup, available_models, options, registry, warning);
+    };
+    let raw_match = if lookup.inferred_provider {
+        select_authenticated_raw_cli_model(
+            cli_model,
+            parsed.thinking_level,
+            &model,
+            available_models,
+            registry,
+            options.inline_api_key,
+        )?
+    } else {
+        None
+    };
+    // An authenticated exact raw-id match replaces the parsed model and drops its warning.
+    let (model, warning) = match raw_match {
+        Some(raw_match) => (raw_match, None),
+        None => (model, warning),
+    };
+    Ok(ResolveCliModelResult {
+        model: Some(model),
+        thinking_level: parsed.thinking_level,
+        warning,
+        error: None,
+    })
+}
 
-    if inferred_provider
+fn resolve_cli_fallbacks(
+    cli_model: &JsString,
+    lookup: &CliModelPattern,
+    available_models: &[Model],
+    options: &ResolveCliModelOptions,
+    registry: &dyn ModelResolverRegistry,
+    warning: Option<JsString>,
+) -> Result<ResolveCliModelResult, NativeNodeError> {
+    if lookup.inferred_provider
         && let Some(result) =
-            resolve_inferred_provider_fallback(cli_model, &available_models, registry, options.inline_api_key)?
+            resolve_inferred_provider_fallback(cli_model, available_models, registry, options.inline_api_key)?
     {
         return Ok(result);
     }
-
-    if let Some(provider) = &provider
-        && let Some(result) = resolve_custom_cli_model(provider, &pattern, &available_models, options, warning.as_ref())
+    if let Some(provider) = &lookup.provider
+        && let Some(result) =
+            resolve_custom_cli_model(provider, &lookup.pattern, available_models, options, warning.as_ref())
     {
         return Ok(result);
     }
-
-    let display = match &provider {
-        Some(provider) => js_format!("{}/{}", provider, pattern),
+    let display = match &lookup.provider {
+        Some(provider) => js_format!("{}/{}", provider, lookup.pattern),
         None => cli_model.clone(),
     };
     Ok(not_found_cli_model(&display, warning))
@@ -263,7 +291,7 @@ fn resolve_cli_provider_pattern(
     cli_model: &JsString,
     cli_provider: Option<&str>,
     available_models: &[Model],
-) -> Result<(Option<String>, JsString, bool), JsString> {
+) -> Result<CliModelPattern, JsString> {
     let mut provider_map = IndexMap::new();
     for model in available_models {
         provider_map.insert(JsString::from(&model.provider).to_lowercase(), model.provider.clone());
@@ -288,7 +316,11 @@ fn resolve_cli_provider_pattern(
         }
     }
 
-    Ok((provider, pattern, inferred_provider))
+    Ok(CliModelPattern {
+        provider,
+        pattern,
+        inferred_provider,
+    })
 }
 
 fn find_exact_cli_models(available_models: &[Model], id: &JsString) -> Vec<Model> {
@@ -307,8 +339,7 @@ fn resolve_unscoped_exact_cli_model(
     available_models: &[Model],
     registry: &dyn ModelResolverRegistry,
     inline_api_key: bool,
-    provider: &mut Option<String>,
-) -> Result<Option<ResolveCliModelResult>, NativeNodeError> {
+) -> Result<(Option<ResolveCliModelResult>, Option<String>), NativeNodeError> {
     let lower = cli_model.to_lowercase();
     let mut exact_matches = find_exact_cli_models(available_models, &lower);
     let colon = lower.units().iter().rposition(|unit| *unit == b':' as u16);
@@ -319,28 +350,26 @@ fn resolve_unscoped_exact_cli_model(
     }
     let (choice, choice_error) = choose_exact_model(cli_model, &exact_matches, registry, inline_api_key)?;
     if let Some(model) = choice {
-        if !by_base_id {
-            return Ok(Some(ResolveCliModelResult {
-                model: Some(model),
-                ..Default::default()
-            }));
+        if by_base_id {
+            return Ok((None, Some(model.provider)));
         }
-        *provider = Some(model.provider);
-    } else if let Some(error) = choice_error {
-        return Ok(Some(ResolveCliModelResult {
-            error: Some(error),
+        let result = ResolveCliModelResult {
+            model: Some(model),
             ..Default::default()
-        }));
-    } else {
-        for id in disabled_model_ids(cli_model) {
-            if let Ok(id) = id.to_utf8()
-                && registry.has_disabled_model_id(&id)
-            {
-                return Ok(Some(not_found_cli_model(cli_model, None)));
-            }
+        };
+        return Ok((Some(result), None));
+    }
+    if let Some(error) = choice_error {
+        return Ok((Some(cli_model_error(error)), None));
+    }
+    for id in disabled_model_ids(cli_model) {
+        if let Ok(id) = id.to_utf8()
+            && registry.has_disabled_model_id(&id)
+        {
+            return Ok((Some(not_found_cli_model(cli_model, None)), None));
         }
     }
-    Ok(None)
+    Ok((None, None))
 }
 
 fn parse_cli_model_candidates(
