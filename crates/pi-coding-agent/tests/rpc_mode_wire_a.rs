@@ -218,13 +218,7 @@ fn rpc_ask_secret_masked_request_and_transcript() {
     );
     session.normalizer = session.normalizer.path(destination.to_str().unwrap(), "<secretDir>");
     session.send(r#"{"id":"start","type":"prompt","message":"Store the test key"}"#);
-    let approval = |line: &str| line.contains("\"method\":\"select\"");
-
-    let native = session.rust.wait_for(approval);
-
-    session
-        .rust
-        .send(&json!({"type":"extension_ui_response","id":ui_request_id(&native),"value":"Allow once"}).to_string());
+    // Without approval settings the call runs without an approval dialog.
     let request = |line: &str| {
         serde_json::from_str::<Value>(line)
             .is_ok_and(|event| event["type"] == "extension_ui_request" && event["method"] == "input")
@@ -1219,11 +1213,6 @@ fn rpc_supervisor_escalation_updates_the_open_dialog() {
     );
     assert_success(&session.response("question"));
     session.finish("rpc_supervisor_escalation_updates_the_open_dialog");
-}
-
-fn ui_request_id(line: &str) -> String {
-    let value: Value = serde_json::from_str(line).expect("ui request json");
-    value["id"].as_str().expect("ui request id").to_owned()
 }
 
 fn wait_for_json_field(path: &Path, key: &str, expected_value: &str) -> Value {
