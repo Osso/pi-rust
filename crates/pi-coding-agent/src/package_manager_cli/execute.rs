@@ -23,11 +23,10 @@ pub async fn execute_package_command(
 
     let cwd = effects.cwd();
     let agent_dir = effects.agent_dir();
-    let writes_project_package_config = matches!(action, PackageAction::Install { .. } | PackageAction::Remove { .. })
-        && matches!(
-            action,
-            PackageAction::Install { local: true, .. } | PackageAction::Remove { local: true, .. }
-        );
+    let writes_project_package_config = matches!(
+        action,
+        PackageAction::Install { local: true, .. } | PackageAction::Remove { local: true, .. }
+    );
     let settings = effects
         .create_settings(CreateCommandSettingsOptions {
             cwd: cwd.clone(),
@@ -54,32 +53,10 @@ pub async fn execute_package_command(
 
     let exit_code = match action {
         PackageAction::Install { source, local } => {
-            let result = effects
-                .install_packages(&settings.store, &source, local, output.progress_sink())
-                .await;
-            match result {
-                Ok(()) => {
-                    output.log(chalk_out.green(&pi_js_compat::js_format!("Installed {}", source)));
-                    0
-                }
-                Err(message) => package_error(output, &message),
-            }
+            execute_install_package_action(output, effects, &settings.store, &source, local).await
         }
         PackageAction::Remove { source, local } => {
-            let result = effects
-                .remove_packages(&settings.store, &source, local, output.progress_sink())
-                .await;
-            match result {
-                Ok(true) => {
-                    output.log(chalk_out.green(&pi_js_compat::js_format!("Removed {}", source)));
-                    0
-                }
-                Ok(false) => {
-                    output.error(chalk_err.red(&pi_js_compat::js_format!("No matching package found for {}", source)));
-                    1
-                }
-                Err(message) => package_error(output, &message),
-            }
+            execute_remove_package_action(output, effects, &settings.store, &source, local).await
         }
         PackageAction::List => match effects.list_packages(&settings.store) {
             Ok(packages) => {
@@ -105,6 +82,48 @@ pub async fn execute_package_command(
     // keep this process alive, so settle the queue before the command returns.
     settings.store.with(SettingsManager::flush);
     Ok(Some(exit_code))
+}
+
+async fn execute_install_package_action(
+    output: &PackageCommandOutput,
+    effects: &dyn PackageCommandEffects,
+    settings: &Arc<SettingsManagerStore>,
+    source: &JsString,
+    local: bool,
+) -> i32 {
+    match effects
+        .install_packages(settings, source, local, output.progress_sink())
+        .await
+    {
+        Ok(()) => {
+            output.log(Chalk::stdout().green(&pi_js_compat::js_format!("Installed {}", source)));
+            0
+        }
+        Err(message) => package_error(output, &message),
+    }
+}
+
+async fn execute_remove_package_action(
+    output: &PackageCommandOutput,
+    effects: &dyn PackageCommandEffects,
+    settings: &Arc<SettingsManagerStore>,
+    source: &JsString,
+    local: bool,
+) -> i32 {
+    match effects
+        .remove_packages(settings, source, local, output.progress_sink())
+        .await
+    {
+        Ok(true) => {
+            output.log(Chalk::stdout().green(&pi_js_compat::js_format!("Removed {}", source)));
+            0
+        }
+        Ok(false) => {
+            output.error(Chalk::stdout().red(&pi_js_compat::js_format!("No matching package found for {}", source)));
+            1
+        }
+        Err(message) => package_error(output, &message),
+    }
 }
 
 async fn execute_update_package_action(
