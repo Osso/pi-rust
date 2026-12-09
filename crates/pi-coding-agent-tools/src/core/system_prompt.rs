@@ -145,14 +145,38 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> Result<JsStrin
     build_system_prompt_with_clock(options, pi_js_compat::date::js_now_millis)
 }
 
+/// `YYYY-MM-DD` in the local time zone.
+fn local_date_string(now_millis: f64) -> String {
+    let millis =
+        pi_js_compat::date::time_clip_millis(now_millis).expect("system clock must be a valid JavaScript date");
+    let fields = pi_js_compat::date::local_date_fields(millis).expect("local system date must be representable");
+    format!("{}-{:02}-{:02}", fields.year, fields.month + 1, fields.day)
+}
+
+/// `- name: snippet` for each selected tool with a non-empty prompt snippet, or `(none)`.
+fn format_tools_list(tools: &[&str], tool_snippets: Option<&HashMap<String, JsString>>) -> JsString {
+    let snippet_of = |name: &str| {
+        tool_snippets
+            .and_then(|snippets| snippets.get(name))
+            .filter(|snippet| !snippet.is_empty())
+    };
+    let lines: Vec<JsString> = tools
+        .iter()
+        .filter_map(|name| snippet_of(name).map(|snippet| js_format!("- {}: {}", name, snippet)))
+        .collect();
+    if lines.is_empty() {
+        JsString::from("(none)")
+    } else {
+        JsString::join(lines, "\n")
+    }
+}
+
 /// Rust-only clock injection for deterministic module/consumer proofs; production uses the wrapper above.
 pub fn build_system_prompt_with_clock(
     options: &BuildSystemPromptOptions,
     now: impl FnOnce() -> f64,
 ) -> Result<JsString, crate::config::ConfigError> {
-    let millis = pi_js_compat::date::time_clip_millis(now()).expect("system clock must be a valid JavaScript date");
-    let fields = pi_js_compat::date::local_date_fields(millis).expect("local system date must be representable");
-    let date = format!("{}-{:02}-{:02}", fields.year, fields.month + 1, fields.day);
+    let date = local_date_string(now());
     let prompt_cwd = options.cwd.replace('\\', "/");
     let append_section = options
         .append_system_prompt
@@ -188,28 +212,7 @@ pub fn build_system_prompt_with_clock(
         Some(tools) => tools.iter().map(String::as_str).collect(),
         None => DEFAULT_ACTIVE_TOOL_NAMES.iter().map(|name| name.as_str()).collect(),
     };
-    let tool_snippets = options.tool_snippets.as_ref();
-    let visible_tools: Vec<&str> = tools
-        .iter()
-        .copied()
-        .filter(|name| {
-            tool_snippets.is_some_and(|snippets| snippets.get(*name).is_some_and(|snippet| !snippet.is_empty()))
-        })
-        .collect();
-    let tools_list = if visible_tools.is_empty() {
-        JsString::from("(none)")
-    } else {
-        JsString::join(
-            visible_tools.iter().map(|name| {
-                let snippet = tool_snippets
-                    .and_then(|snippets| snippets.get(*name))
-                    .cloned()
-                    .unwrap_or_default();
-                js_format!("- {}: {}", name, snippet)
-            }),
-            "\n",
-        )
-    };
+    let tools_list = format_tools_list(&tools, options.tool_snippets.as_ref());
 
     let guidelines = build_tool_guidelines(&tools, options);
 
