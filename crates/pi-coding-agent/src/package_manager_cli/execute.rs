@@ -44,6 +44,11 @@ pub async fn execute_package_command(
         return Ok(Some(1));
     }
     output.error_lines(report_settings_errors(&settings.store, "package command"));
+    if let PackageAction::Install { local, .. } | PackageAction::Remove { local, .. } = &action
+        && let Some(message) = unreadable_package_settings(&settings.store, *local)
+    {
+        return Ok(Some(package_error(output, &message)));
+    }
     let npm_command: Option<Vec<JsString>> = settings.store.with(|manager| {
         manager
             .get_global_settings()
@@ -95,10 +100,13 @@ async fn execute_install_package_action(
         .install_packages(settings, source, local, output.progress_sink())
         .await
     {
-        Ok(()) => {
-            output.log(Chalk::stdout().green(&pi_js_compat::js_format!("Installed {}", source)));
-            0
-        }
+        Ok(()) => match save_package_settings(settings) {
+            Ok(()) => {
+                output.log(Chalk::stdout().green(&pi_js_compat::js_format!("Installed {}", source)));
+                0
+            }
+            Err(message) => package_error(output, &message),
+        },
         Err(message) => package_error(output, &message),
     }
 }
@@ -114,10 +122,13 @@ async fn execute_remove_package_action(
         .remove_packages(settings, source, local, output.progress_sink())
         .await
     {
-        Ok(true) => {
-            output.log(Chalk::stdout().green(&pi_js_compat::js_format!("Removed {}", source)));
-            0
-        }
+        Ok(true) => match save_package_settings(settings) {
+            Ok(()) => {
+                output.log(Chalk::stdout().green(&pi_js_compat::js_format!("Removed {}", source)));
+                0
+            }
+            Err(message) => package_error(output, &message),
+        },
         Ok(false) => {
             output.error(Chalk::stdout().red(&pi_js_compat::js_format!("No matching package found for {}", source)));
             1
@@ -187,6 +198,35 @@ fn update_outcome_line(chalk: &Chalk, source: Option<&JsString>, offline: bool) 
         (None, true) => chalk.yellow("Skipped package updates (offline mode)"),
         (Some(source), false) => chalk.green(&pi_js_compat::js_format!("Updated {}", source)),
         (None, false) => chalk.green("Updated packages"),
+    }
+}
+
+/// A settings file that could not be read is never rewritten, so install/remove in that scope
+/// cannot be recorded; refuse before changing anything.
+fn unreadable_package_settings(settings: &Arc<SettingsManagerStore>, local: bool) -> Option<JsString> {
+    settings.with(|manager| {
+        let (scope, error) = if local {
+            ("project", manager.project_settings_load_error())
+        } else {
+            ("global", manager.global_settings_load_error())
+        };
+        error.map(|error| pi_js_compat::js_format!("Cannot change {} package settings: {}", scope, error))
+    })
+}
+
+/// Writes the queued settings change now, so a failed write is reported instead of a success.
+fn save_package_settings(settings: &Arc<SettingsManagerStore>) -> Result<(), JsString> {
+    let errors = settings.with(|manager| {
+        manager.flush();
+        manager.drain_errors()
+    });
+    match errors.into_iter().next() {
+        None => Ok(()),
+        Some(error) => Err(pi_js_compat::js_format!(
+            "Could not save {} settings: {}",
+            error.scope.as_str(),
+            error.message
+        )),
     }
 }
 

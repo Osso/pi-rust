@@ -10,6 +10,7 @@ Package command execution follows frozen `packages/coding-agent/src/package-mana
 - [x] Include the release lookup's original error message in its wrapper.
 
 - [x] With offline mode on (`PI_OFFLINE`), `pi update` skips package updates and says so: `Skipped <source> (offline mode)` for one package, `Skipped package updates (offline mode)` for all; never `Updated` (`main_process::package_update_reports_the_offline_skip`).
+- [x] `install` and `remove` succeed only when the selected settings file records the change. If that file could not be read, they fail before any change with `Error: Cannot change <scope> package settings: <reason>`; if the write fails, they print `Error: Could not save <scope> settings: <reason>` instead of `Installed`/`Removed`; both exit 1 (`main_process::package_commands_fail_when_settings_cannot_be_saved`, QA round 108).
 - [x] Read stdout terminal width for update notes, independent of stdin. Empty source/option arguments follow frozen truthiness.
 
 ## How it works

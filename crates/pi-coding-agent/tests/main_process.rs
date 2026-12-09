@@ -1237,6 +1237,65 @@ fn install_accepts_an_empty_trailing_argument() {
     assert_eq!(settings["packages"], serde_json::json!(["../work/my-extension"]));
 }
 
+/// QA r108: when the project settings cannot be saved (target directory not writable) or read
+/// (a directory in its place), install and remove fail instead of reporting success.
+#[test]
+fn package_commands_fail_when_settings_cannot_be_saved() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let fixture = fixture();
+    std::fs::create_dir(fixture.work.join("project")).unwrap();
+    std::fs::create_dir(fixture.work.join("rival")).unwrap();
+    let installed = run_rust(&fixture, &["install", "-l", "./project", "--approve"]);
+    assert_eq!(installed.code, 0, "{}", installed.stderr);
+
+    // Saving follows the symlink and needs a writable target directory.
+    let settings = fixture.work.join(".pi/settings.json");
+    let target_dir = fixture.work.join("readonly-target");
+    std::fs::create_dir(&target_dir).unwrap();
+    std::fs::rename(&settings, target_dir.join("settings.json")).unwrap();
+    std::os::unix::fs::symlink(target_dir.join("settings.json"), &settings).unwrap();
+    std::fs::set_permissions(&target_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let before = std::fs::read(target_dir.join("settings.json")).unwrap();
+
+    let install = run_rust(&fixture, &["install", "-l", "./rival", "--approve"]);
+    let remove = run_rust(&fixture, &["remove", "-l", "./project", "--approve"]);
+    std::fs::set_permissions(&target_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    for output in [&install, &remove] {
+        assert_eq!(output.code, 1, "{}\n{}", output.stdout, output.stderr);
+        assert!(
+            !output.stdout.contains("Installed") && !output.stdout.contains("Removed"),
+            "{}\n{}",
+            output.stdout,
+            output.stderr
+        );
+        assert!(
+            output.stderr.contains("Could not save project settings"),
+            "{}\n{}",
+            output.stdout,
+            output.stderr
+        );
+    }
+    assert_eq!(std::fs::read(target_dir.join("settings.json")).unwrap(), before);
+
+    // A settings path that cannot be read is not rewritten either; the command says so.
+    std::fs::remove_file(&settings).unwrap();
+    std::fs::create_dir(&settings).unwrap();
+    let blocked = run_rust(&fixture, &["install", "-l", "./rival", "--approve"]);
+    assert_eq!(blocked.code, 1, "{}\n{}", blocked.stdout, blocked.stderr);
+    assert!(
+        blocked.stderr.contains("Cannot change project package settings"),
+        "{}\n{}",
+        blocked.stdout,
+        blocked.stderr
+    );
+    assert!(
+        !blocked.stdout.contains("Installed"),
+        "{}\n{}",
+        blocked.stdout,
+        blocked.stderr
+    );
+}
+
 /// `pi install` records the package in settings.json before the process exits (frozen Node keeps
 /// running until the queued settings write finishes). The write used to race process exit and was
 /// lost in about a third of runs, so repeat the install.

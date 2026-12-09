@@ -339,6 +339,11 @@ impl SettingsManager {
         self.global_settings_load_error.as_ref()
     }
 
+    /// Why the project settings file could not be loaded, if it failed.
+    pub fn project_settings_load_error(&self) -> Option<&JsString> {
+        self.project_settings_load_error.as_ref()
+    }
+
     pub fn get_global_settings(&self) -> Settings {
         self.global_settings.clone()
     }
