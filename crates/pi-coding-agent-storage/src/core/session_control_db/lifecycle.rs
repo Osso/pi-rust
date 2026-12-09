@@ -311,32 +311,17 @@ fn prepare_detached_job_finalization(
             terminal,
             &agent,
             &agent_data,
-            agent
-                .get("revision")
-                .and_then(Value::as_f64)
-                .map_or(0, |value| value as i64),
+            stored_agent_revision(&agent),
         )?))));
     }
-    let terminal_revision = agent
-        .get("revision")
-        .and_then(Value::as_f64)
-        .map_or(0, |value| value as i64)
-        + 1;
+    let terminal_revision = stored_agent_revision(&agent) + 1;
     let can_finalize = current_lifecycle == "running" || current_lifecycle == "cancelling";
     if !can_finalize || has_active_persisted_descendant(db, &session_path, &terminal.job_id)? {
         return Ok(Some(detached_job_preflight_error(
             FinalizeDetachedJobError::InvalidTransition,
         )));
     }
-    let mut terminal_agent = agent.clone();
-    for (key, value) in detached_job_agent_details(&agent, terminal, &terminal_lifecycle.into())? {
-        terminal_agent.insert(key, value);
-    }
-    terminal_agent.shift_remove("currentActivity");
-    terminal_agent.insert("lifecycle".into(), JsValue::String(terminal_lifecycle.into()));
-    terminal_agent.insert("revision".into(), JsValue::Number(terminal_revision as f64));
-    terminal_agent.insert("updatedAt".into(), JsValue::String(terminal.terminal_at.clone()));
-    terminal_agent.shift_remove("worker");
+    let terminal_agent = build_terminal_agent(&agent, terminal, terminal_lifecycle, terminal_revision)?;
     let terminal_agent_data = js_json::stringify_lossless(&JsValue::Object(terminal_agent));
     let terminal_agent_snapshot = parse_agent_snapshot(&terminal_agent_data, &context)?;
     let terminal_transport = if super::agents::should_notify_detached_job_owner(&agent) {
@@ -365,6 +350,32 @@ fn prepare_detached_job_finalization(
         terminal_revision,
         terminal_transport,
     }))))
+}
+
+fn stored_agent_revision(agent: &JsObject) -> i64 {
+    agent
+        .get("revision")
+        .and_then(Value::as_f64)
+        .map_or(0, |value| value as i64)
+}
+
+/// The stored agent object rewritten into its terminal lifecycle at `terminal_revision`.
+fn build_terminal_agent(
+    agent: &JsObject,
+    terminal: &DetachedJobTerminalInput,
+    terminal_lifecycle: &'static str,
+    terminal_revision: i64,
+) -> Result<JsObject, ControlDbError> {
+    let mut terminal_agent = agent.clone();
+    for (key, value) in detached_job_agent_details(agent, terminal, &terminal_lifecycle.into())? {
+        terminal_agent.insert(key, value);
+    }
+    terminal_agent.shift_remove("currentActivity");
+    terminal_agent.insert("lifecycle".into(), JsValue::String(terminal_lifecycle.into()));
+    terminal_agent.insert("revision".into(), JsValue::Number(terminal_revision as f64));
+    terminal_agent.insert("updatedAt".into(), JsValue::String(terminal.terminal_at.clone()));
+    terminal_agent.shift_remove("worker");
+    Ok(terminal_agent)
 }
 
 fn detached_job_preflight_error(error: FinalizeDetachedJobError) -> FinalizePreflight {
