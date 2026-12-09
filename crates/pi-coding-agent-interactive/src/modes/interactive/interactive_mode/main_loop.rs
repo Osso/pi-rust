@@ -293,28 +293,8 @@ impl InteractiveMode {
             }
         }
 
-        if let Some(command) = text.strip_prefix('!') {
-            let exclude_from_context = command.starts_with('!');
-            let command = if exclude_from_context {
-                command.slice(1, command.len()).trim()
-            } else {
-                command.trim()
-            };
-            if !command.is_empty() {
-                if self.session().is_bash_running() {
-                    self.show_warning(&js_format!(
-                        "A bash command is running. Press {} to cancel it first.",
-                        key_text("app.interrupt")
-                    ));
-                    self.editor().borrow_mut().set_text(&text)?;
-                    return Ok(());
-                }
-                self.add_submitted_text_to_history(&text)?;
-                self.handle_bash_command(command.to_owned(), exclude_from_context).await;
-                self.is_bash_mode.set(false);
-                self.update_editor_border_color();
-                return Ok(());
-            }
+        if self.submit_user_bash(&text).await? {
+            return Ok(());
         }
 
         // Only plain text edits a summary or steers a child.
@@ -328,38 +308,13 @@ impl InteractiveMode {
 
         let session = self.session();
         if session.is_compacting() {
-            if self.is_extension_command(&text) {
-                self.add_submitted_text_to_history(&text)?;
-                self.editor().borrow_mut().set_text(&JsString::default())?;
-                session
-                    .prompt(&text, PromptOptions::default())
-                    .await
-                    .map_err(CallbackError::from)?;
-            } else {
-                self.queue_compaction_message(&text, "steer")?;
-            }
-            return Ok(());
+            return self.submit_during_compaction(&session, &text).await;
         }
 
         self.add_submitted_text_to_history(&text)?;
         self.clear_editor()?;
         if session.is_streaming() {
-            let result = session
-                .prompt(
-                    &text,
-                    PromptOptions {
-                        streaming_behavior: Some(StreamingBehavior::Steer),
-                        on_user_message_prepared: Some(prepared_user_message_callback()),
-                        ..PromptOptions::default()
-                    },
-                )
-                .await;
-            self.cleanup_or_show_error(&session, &text, result);
-            if self.remove_provisional_user_messages() {
-                self.ui.request_render();
-            }
-            self.update_pending_messages_display();
-            self.ui.request_render();
+            self.steer_streaming_turn(&session, &text).await;
             return Ok(());
         }
 
@@ -367,6 +322,68 @@ impl InteractiveMode {
         self.pending_user_inputs.borrow_mut().push_back(text);
         self.user_input_available.notify_one();
         Ok(())
+    }
+
+    /// `!cmd` runs a shell command and `!!cmd` runs it without adding it to the context.
+    /// Returns false when `text` is not a non-empty shell command.
+    async fn submit_user_bash(&self, text: &JsString) -> Result<bool, CallbackError> {
+        let Some(command) = text.strip_prefix('!') else {
+            return Ok(false);
+        };
+        let exclude_from_context = command.starts_with('!');
+        let command = if exclude_from_context {
+            command.slice(1, command.len()).trim()
+        } else {
+            command.trim()
+        };
+        if command.is_empty() {
+            return Ok(false);
+        }
+        if self.session().is_bash_running() {
+            self.show_warning(&js_format!(
+                "A bash command is running. Press {} to cancel it first.",
+                key_text("app.interrupt")
+            ));
+            self.editor().borrow_mut().set_text(text)?;
+            return Ok(true);
+        }
+        self.add_submitted_text_to_history(text)?;
+        self.handle_bash_command(command.to_owned(), exclude_from_context).await;
+        self.is_bash_mode.set(false);
+        self.update_editor_border_color();
+        Ok(true)
+    }
+
+    /// During compaction, extension commands run at once and other text is queued as steering.
+    async fn submit_during_compaction(&self, session: &AgentSession, text: &JsString) -> Result<(), CallbackError> {
+        if !self.is_extension_command(text) {
+            return self.queue_compaction_message(text, "steer");
+        }
+        self.add_submitted_text_to_history(text)?;
+        self.editor().borrow_mut().set_text(&JsString::default())?;
+        session
+            .prompt(text, PromptOptions::default())
+            .await
+            .map_err(CallbackError::from)
+    }
+
+    async fn steer_streaming_turn(&self, session: &AgentSession, text: &JsString) {
+        let result = session
+            .prompt(
+                text,
+                PromptOptions {
+                    streaming_behavior: Some(StreamingBehavior::Steer),
+                    on_user_message_prepared: Some(prepared_user_message_callback()),
+                    ..PromptOptions::default()
+                },
+            )
+            .await;
+        self.cleanup_or_show_error(session, text, result);
+        if self.remove_provisional_user_messages() {
+            self.ui.request_render();
+        }
+        self.update_pending_messages_display();
+        self.ui.request_render();
     }
 
     pub(super) fn cleanup_or_show_error(
