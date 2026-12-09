@@ -2003,6 +2003,59 @@ async fn settings_row_overridden_by_the_project_keeps_the_effective_value() {
         .await;
 }
 
+/// Hide thinking follows the same rule: a project `hideThinkingBlock` keeps applying after a
+/// /settings change, which is still saved globally (verifier follow-up to QA round 100).
+#[tokio::test]
+async fn hide_thinking_row_overridden_by_the_project_keeps_the_effective_value() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent_dir = tempfile::tempdir().expect("agent dir");
+            let cwd = tempfile::tempdir().expect("cwd");
+            let both = r#"{"hideThinkingBlock":true}"#;
+            std::fs::write(agent_dir.path().join("settings.json"), both).unwrap();
+            std::fs::create_dir_all(cwd.path().join(".pi")).unwrap();
+            std::fs::write(cwd.path().join(".pi/settings.json"), both).unwrap();
+            let settings = SettingsManager::create(
+                &js_path(cwd.path()),
+                Some(&js_path(agent_dir.path())),
+                SettingsManagerCreateOptions::default(),
+            )
+            .expect("settings manager");
+            let (mode, _terminal, _faux, _temp) = build_mode_with_settings(
+                StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                None,
+                settings,
+            )
+            .await;
+
+            mode.show_settings_selector();
+            let selector = mode.editor_container.borrow().children()[0].clone();
+            selector.borrow_mut().handle_input(&JsString::from("Hide thinking"));
+            selector.borrow_mut().handle_input(&JsString::from("\r"));
+
+            let row = selector
+                .borrow_mut()
+                .render(120)
+                .iter()
+                .map(pi_tui::utils::strip_terminal_sequences)
+                .find(|line| line.starts_with("→"))
+                .expect("selected row");
+            assert!(row.contains("Hide thinking") && row.contains("true"), "{row:?}");
+            assert_eq!(
+                settings_file(&mode, agent_dir.path())["hideThinkingBlock"],
+                serde_json::json!(false)
+            );
+            assert!(mode.interaction.hide_thinking_block.get(), "thinking stays hidden");
+            assert!(
+                chat_text(&mode)
+                    .to_utf8_lossy()
+                    .contains("hideThinkingBlock in the project's .pi/settings.json still applies")
+            );
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 /// /reload shows settings file errors, like startup (settings-manager.md: the removed
 /// `thresholdPercent` names `thresholdTokens` on reload; QA round 23).
 #[tokio::test]

@@ -368,6 +368,7 @@ pub const ROW_SETTINGS_KEYS: &[(&str, &[&str])] = &[
     ("skill-commands", &["enableSkillCommands"]),
     ("transport", &["transport"]),
     ("http-idle-timeout", &["httpIdleTimeoutMs"]),
+    ("hide-thinking", &["hideThinkingBlock"]),
     ("mermaid-rendering", &["markdown", "mermaid"]),
     ("hide-tool-output", &["hideToolOutput"]),
     ("hide-coordination-messages", &["hideCoordinationMessages"]),

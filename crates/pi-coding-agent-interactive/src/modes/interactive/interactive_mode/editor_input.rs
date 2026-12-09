@@ -144,8 +144,13 @@ impl InteractiveMode {
     }
 
     pub(super) fn set_thinking_block_hidden(&self, hidden: bool) {
-        self.interaction.hide_thinking_block.set(hidden);
         self.settings_mut(|settings| settings.set_hide_thinking_block(hidden));
+        self.show_thinking_block_hidden(hidden);
+    }
+
+    /// Re-renders the transcript with thinking blocks hidden or shown; does not save the setting.
+    pub(super) fn show_thinking_block_hidden(&self, hidden: bool) {
+        self.interaction.hide_thinking_block.set(hidden);
         self.chat_container.borrow_mut().clear();
         self.rebuild_chat_from_messages();
         let streaming = self.interaction.streaming_component.borrow().clone();

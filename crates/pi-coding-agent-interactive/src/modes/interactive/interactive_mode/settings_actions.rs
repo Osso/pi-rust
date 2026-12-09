@@ -127,7 +127,7 @@ impl InteractiveMode {
                 }
             })),
             on_mermaid_rendering_mode_change: method!(apply_mermaid_rendering_setting),
-            on_hide_thinking_block_change: method!(set_thinking_block_hidden),
+            on_hide_thinking_block_change: method!(apply_hide_thinking_setting),
             on_hide_tool_output_change: method!(apply_hide_tool_output_setting),
             on_hide_coordination_messages_change: method!(apply_hide_coordination_setting),
             on_collapse_changelog_change: setting!(set_collapse_changelog),
@@ -265,6 +265,11 @@ impl InteractiveMode {
     pub(super) fn apply_mermaid_rendering_setting(&self, value: crate::core::settings_manager::MermaidRenderingMode) {
         self.settings_mut(|settings| settings.set_mermaid_rendering_mode(value));
         self.ui.request_render();
+    }
+
+    pub(super) fn apply_hide_thinking_setting(&self, hidden: bool) {
+        self.settings_mut(|settings| settings.set_hide_thinking_block(hidden));
+        self.show_thinking_block_hidden(self.settings(SettingsManager::get_hide_thinking_block));
     }
 
     pub(super) fn apply_hide_tool_output_setting(&self, hidden: bool) {

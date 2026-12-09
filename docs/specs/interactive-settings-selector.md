@@ -27,6 +27,7 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 - `crates/pi-coding-agent/tests/settings_selector.rs`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::disabling_terminal_progress_clears_the_active_indicator`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::settings_row_overridden_by_the_project_keeps_the_effective_value` — global write, effective row and side effect, and the notice.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::hide_thinking_row_overridden_by_the_project_keeps_the_effective_value` — the same for Hide thinking.
 - `crates/pi-coding-agent/tests/settings_selector.rs::gap_interactive_settings_numeric_displays_and_callbacks` — fractional and nonfinite display text and parsed choice values.
 - `crates/pi-coding-agent/tests/settings_selector.rs::gap_interactive_warnings_reopen_after_callback_failure` — warning state changes before callback failure and retains unknown raw fields on reopen.
 - `crates/pi-coding-agent/tests/settings_selector.rs::gap_interactive_theme_preview_invalidate_and_rollback` — actual preview theme changes preserve mounted description colors; invalidate, rollback and apply.
