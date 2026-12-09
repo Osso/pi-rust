@@ -272,38 +272,15 @@ async fn take_over_branch_summary(
     )
     .await;
     match result {
-        Ok(result) if result.aborted == Some(true) => Ok(Some(SessionBeforeTreeResult {
-            cancel: Some(true),
-            ..Default::default()
-        })),
+        Ok(result) if result.aborted == Some(true) => Ok(Some(cancelled_tree_navigation())),
         Ok(result) if result.error.is_none() => {
             logs.debug(format!(
                 "session_before_tree: takeover complete summaryLen={}",
                 result.summary.as_ref().map_or(0, JsString::len)
             ))?;
             let details = JsValue::object([
-                (
-                    "readFiles",
-                    JsValue::Array(
-                        result
-                            .read_files
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(JsValue::String)
-                            .collect(),
-                    ),
-                ),
-                (
-                    "modifiedFiles",
-                    JsValue::Array(
-                        result
-                            .modified_files
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(JsValue::String)
-                            .collect(),
-                    ),
-                ),
+                ("readFiles", file_list(result.read_files)),
+                ("modifiedFiles", file_list(result.modified_files)),
             ]);
             Ok(Some(SessionBeforeTreeResult {
                 summary: Some(SessionTreeSummary {
@@ -327,10 +304,18 @@ async fn take_over_branch_summary(
                 &pi_js_compat::js_format!("Claude bridge branch summary failed ({}); navigation cancelled.", error),
                 Some(NotifyType::Error),
             )?;
-            Ok(Some(SessionBeforeTreeResult {
-                cancel: Some(true),
-                ..Default::default()
-            }))
+            Ok(Some(cancelled_tree_navigation()))
         }
     }
+}
+
+fn cancelled_tree_navigation() -> SessionBeforeTreeResult {
+    SessionBeforeTreeResult {
+        cancel: Some(true),
+        ..Default::default()
+    }
+}
+
+fn file_list(files: Option<Vec<JsString>>) -> JsValue {
+    JsValue::Array(files.unwrap_or_default().into_iter().map(JsValue::String).collect())
 }
