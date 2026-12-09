@@ -485,6 +485,39 @@ fn detached_job_agent_details(
     terminal: &DetachedJobTerminalInput,
     terminal_lifecycle: &JsString,
 ) -> Result<JsObject, ControlDbError> {
+    // An aborted lifecycle reports neither a summary nor an error, whatever the outcome.
+    let outcome = (terminal_lifecycle != "aborted").then_some(&terminal.outcome);
+    let summary = match outcome {
+        Some(DetachedJobOutcome::Completed { summary, .. }) => summary.clone(),
+        Some(DetachedJobOutcome::Failed { error, .. }) => Some(error.message.clone()),
+        _ => None,
+    };
+    let mut result = JsObject::new();
+    result.insert("fileRefs".into(), detached_job_file_refs(agent, terminal)?);
+    insert_optional(&mut result, "summary", summary.map(JsValue::String));
+    insert_optional(
+        &mut result,
+        "durationMs",
+        terminal.duration_ms.map(|value| JsValue::Number(value as f64)),
+    );
+    insert_optional(
+        &mut result,
+        "toolCallId",
+        terminal.tool_call_id.clone().map(JsValue::String),
+    );
+    let mut details = JsObject::new();
+    if let Some(DetachedJobOutcome::Failed { error, .. }) = outcome {
+        details.insert(
+            "error".into(),
+            js_json::to_value(error).map_err(|error| ControlDbError::new(error.to_string()))?,
+        );
+    }
+    details.insert("result".into(), JsValue::Object(result));
+    Ok(details)
+}
+
+/// The job's output file first, then the agent's earlier result file references without it.
+fn detached_job_file_refs(agent: &JsObject, terminal: &DetachedJobTerminalInput) -> Result<JsValue, ControlDbError> {
     let existing_file_refs = match agent.get("result") {
         Some(Value::Object(result)) => parse_file_refs(
             result.get("fileRefs"),
@@ -505,79 +538,7 @@ fn detached_job_agent_details(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ControlDbError::new(error.to_string()))?;
     file_refs.extend(existing);
-    let file_refs_value = JsValue::Array(file_refs);
-    let mut result = JsObject::new();
-    result.insert("fileRefs".into(), file_refs_value);
-    if terminal_lifecycle == "aborted" {
-        insert_optional(
-            &mut result,
-            "durationMs",
-            terminal.duration_ms.map(|value| JsValue::Number(value as f64)),
-        );
-        insert_optional(
-            &mut result,
-            "toolCallId",
-            terminal.tool_call_id.clone().map(JsValue::String),
-        );
-        let mut details = JsObject::new();
-        details.insert("result".into(), JsValue::Object(result));
-        return Ok(details);
-    }
-    match &terminal.outcome {
-        DetachedJobOutcome::Completed { summary, .. } => {
-            if let Some(summary) = summary {
-                result.insert("summary".into(), JsValue::String(summary.clone()));
-            }
-            insert_optional(
-                &mut result,
-                "durationMs",
-                terminal.duration_ms.map(|value| JsValue::Number(value as f64)),
-            );
-            insert_optional(
-                &mut result,
-                "toolCallId",
-                terminal.tool_call_id.clone().map(JsValue::String),
-            );
-            let mut details = JsObject::new();
-            details.insert("result".into(), JsValue::Object(result));
-            Ok(details)
-        }
-        DetachedJobOutcome::Failed { error, .. } => {
-            result.insert("summary".into(), JsValue::String(error.message.clone()));
-            insert_optional(
-                &mut result,
-                "durationMs",
-                terminal.duration_ms.map(|value| JsValue::Number(value as f64)),
-            );
-            insert_optional(
-                &mut result,
-                "toolCallId",
-                terminal.tool_call_id.clone().map(JsValue::String),
-            );
-            let mut details = JsObject::new();
-            details.insert(
-                "error".into(),
-                js_json::to_value(error).map_err(|error| ControlDbError::new(error.to_string()))?,
-            );
-            details.insert("result".into(), JsValue::Object(result));
-            Ok(details)
-        }
-        DetachedJobOutcome::Aborted { .. } => {
-            insert_optional(
-                &mut result,
-                "durationMs",
-                terminal.duration_ms.map(|value| JsValue::Number(value as f64)),
-            );
-            insert_optional(
-                &mut result,
-                "toolCallId",
-                terminal.tool_call_id.clone().map(JsValue::String),
-            );
-            let mut details = JsObject::new();
-            details.insert("result".into(), JsValue::Object(result));
-            Ok(details)
-        }
-    }
+    Ok(JsValue::Array(file_refs))
 }
 
 fn insert_optional(map: &mut JsObject, key: &str, value: Option<JsValue>) {
