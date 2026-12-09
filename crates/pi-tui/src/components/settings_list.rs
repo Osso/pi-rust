@@ -125,6 +125,40 @@ impl SettingsList {
         }
     }
 
+    /// One `<cursor><label padded to max_label_width>  <value>` row, truncated to `width`.
+    fn render_item_row(&self, item: &SettingItem, is_selected: bool, max_label_width: usize, width: usize) -> JsString {
+        const SEPARATOR: &str = "  ";
+        let prefix = if is_selected {
+            self.theme.cursor.clone()
+        } else {
+            JsString::from("  ")
+        };
+        let label = truncate_to_width_with(&item.label, max_label_width, "", false);
+        let label_padding = " ".repeat(max_label_width.saturating_sub(visible_width(&label)));
+        let label_text = (self.theme.label)(&(label + &label_padding), is_selected);
+
+        let used_width = visible_width(&prefix) + max_label_width + visible_width(SEPARATOR);
+        let value_max_width = width as i64 - used_width as i64 - 2;
+        let truncated_value = if value_max_width <= 0 {
+            JsString::default()
+        } else {
+            truncate_to_width_with(&item.current_value, value_max_width as usize, "", false)
+        };
+        let value_text = (self.theme.value)(&truncated_value, is_selected);
+        truncate_to_width(&(prefix + label_text + SEPARATOR + value_text), width)
+    }
+
+    /// The selected item's description, wrapped and indented by up to two columns on each side.
+    fn render_description(&self, description: &JsString, width: usize) -> Vec<JsString> {
+        let indent_width = (width.saturating_sub(1) / 2).min(2);
+        let indent = JsString::from(" ".repeat(indent_width));
+        let description_width = width.saturating_sub(indent_width * 2).max(1);
+        wrap_text_with_ansi_signed(description, description_width as i128)
+            .into_iter()
+            .map(|line| (self.theme.description)(&(indent.clone() + line)))
+            .collect()
+    }
+
     fn render_main_list(&mut self, width: usize) -> Vec<JsString> {
         let mut lines = Vec::new();
 
@@ -172,32 +206,8 @@ impl SettingsList {
             .min(30);
 
         for (index, item_index) in display_indices.iter().enumerate().take(end_index).skip(start_index) {
-            let item = &state.items[*item_index];
             let is_selected = index == state.selected_index;
-            let prefix = if is_selected {
-                self.theme.cursor.clone()
-            } else {
-                JsString::from("  ")
-            };
-            let prefix_width = visible_width(&prefix);
-            let label = truncate_to_width_with(&item.label, max_label_width, "", false);
-            let label_padding = " ".repeat(max_label_width.saturating_sub(visible_width(&label)));
-            let label_padded = label + &label_padding;
-            let label_text = (self.theme.label)(&label_padded, is_selected);
-
-            const SEPARATOR: &str = "  ";
-            let used_width = prefix_width + max_label_width + visible_width(SEPARATOR);
-            let value_max_width = width as i64 - used_width as i64 - 2;
-            let truncated_value = if value_max_width <= 0 {
-                JsString::default()
-            } else {
-                truncate_to_width_with(&item.current_value, value_max_width as usize, "", false)
-            };
-            let value_text = (self.theme.value)(&truncated_value, is_selected);
-            lines.push(truncate_to_width(
-                &(prefix + label_text + SEPARATOR + value_text),
-                width,
-            ));
+            lines.push(self.render_item_row(&state.items[*item_index], is_selected, max_label_width, width));
         }
 
         if start_index > 0 || end_index < display_indices.len() {
@@ -216,12 +226,7 @@ impl SettingsList {
             && let Some(description) = selected_item.description.as_ref().filter(|text| !text.is_empty())
         {
             lines.push(JsString::default());
-            let indent_width = (width.saturating_sub(1) / 2).min(2);
-            let indent = JsString::from(" ".repeat(indent_width));
-            let description_width = width.saturating_sub(indent_width * 2).max(1);
-            for line in wrap_text_with_ansi_signed(description, description_width as i128) {
-                lines.push((self.theme.description)(&(indent.clone() + line)));
-            }
+            lines.extend(self.render_description(description, width));
         }
         drop(state);
 
