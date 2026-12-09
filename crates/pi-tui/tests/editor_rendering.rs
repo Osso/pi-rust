@@ -61,6 +61,24 @@ fn renders_an_optional_prompt_prefix_before_the_first_input_line() {
 }
 
 #[test]
+fn idle_prompt_prefix_follows_a_live_theme_change() {
+    let color = std::rc::Rc::new(std::cell::Cell::new(36));
+    let style_color = std::rc::Rc::clone(&color);
+    let (host, _) = editor_host::fake_host(24);
+    let mut theme = plain_theme();
+    theme.prompt_prefix = Some(std::rc::Rc::new(move |text| {
+        JsString::from(format!("\x1b[{}m", style_color.get())) + text + "\x1b[0m"
+    }));
+    let mut editor = Editor::new(host, theme, EditorOptions::default());
+    editor.set_text("hello");
+    assert!(editor.render(20)[1].starts_with("\x1b[36m›\x1b[0m"));
+
+    color.set(33);
+    let line = editor.render(20)[1].clone();
+    assert!(line.starts_with("\x1b[33m›\x1b[0m"), "{line:?}");
+}
+
+#[test]
 fn keeps_every_rendered_line_within_very_narrow_widths() {
     for padding_x in [0, 1] {
         for text in ["hello world", "界界界 hi"] {

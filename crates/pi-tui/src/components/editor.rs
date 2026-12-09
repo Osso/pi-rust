@@ -278,7 +278,6 @@ pub struct Editor {
     tui: Rc<dyn EditorHost>,
     theme: EditorTheme,
     padding_x: usize,
-    prompt_prefix: JsString,
     prompt_prefix_fn: StyleFn,
     prompt_cell: Rc<dyn EditorFixedCell>,
     working: bool,
@@ -334,11 +333,6 @@ impl Editor {
             .prompt_prefix
             .clone()
             .unwrap_or_else(|| Rc::new(|_| JsString::default()));
-        let prompt_prefix = theme
-            .prompt_prefix
-            .as_ref()
-            .map(|prefix| prefix(&JsString::from("›")))
-            .unwrap_or_default();
         let prompt_cell = tui.create_fixed_cell();
         let padding_x = options.padding_x.filter(|padding| *padding != usize::MAX).unwrap_or(0);
         let autocomplete_max_visible = options.autocomplete_max_visible.map_or(5, |max| max.clamp(3, 20));
@@ -348,7 +342,6 @@ impl Editor {
             tui,
             theme,
             padding_x,
-            prompt_prefix,
             prompt_prefix_fn,
             prompt_cell,
             working: false,
@@ -550,11 +543,16 @@ impl Editor {
             .unwrap_or_else(|| JsString::from(" "))
     }
 
+    /// The idle `›` prompt, styled on each call so a live theme change recolors it.
+    fn idle_prompt_text(&self) -> JsString {
+        (self.prompt_prefix_fn)(&JsString::from("›"))
+    }
+
     fn get_prompt_text(&self) -> JsString {
         if self.working {
             self.get_working_prompt_frame()
         } else {
-            self.prompt_prefix.clone()
+            self.idle_prompt_text()
         }
     }
 
@@ -721,7 +719,8 @@ impl Component for Editor {
         let padding_x = self.padding_x.min(max_padding);
         let content_width = 1.max(width.saturating_sub(padding_x * 2));
         let min_text_width = if padding_x > 0 { 2 } else { 3 };
-        let prompt_width = visible_width(&self.prompt_prefix) + usize::from(!self.prompt_prefix.is_empty());
+        let idle_prompt = self.idle_prompt_text();
+        let prompt_width = visible_width(&idle_prompt) + usize::from(!idle_prompt.is_empty());
         let prompt_prefix_width = prompt_width.min(content_width.saturating_sub(min_text_width));
         let editor_content_width = content_width - prompt_prefix_width;
         let layout_width = 1.max(editor_content_width - usize::from(padding_x == 0));

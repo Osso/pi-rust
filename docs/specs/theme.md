@@ -7,7 +7,7 @@ Frozen `modes/interactive/theme/theme.ts` defines theme loading, styling, global
 - [x] Custom discovery sorts raw filenames, ignores empty/invalid theme names and preserves built-in/custom/registered precedence.
 - [x] `--no-themes` disables theme discovery and name lookup from the agent `themes/` directory and package or extension resources. The settings picker still offers `dark`, `light`, and themes loaded from explicit `--theme <path>` arguments. A saved setting that names an excluded theme reports the existing theme-not-found error and uses `dark`. The rule covers the whole process, including startup prompts such as project trust that render before the main TUI.
 - [x] Registered empty sourcePath fails like absent sourcePath; export key order uses JS indexed-property enumeration.
-- [x] All style/adaptor callbacks preserve UTF-16 and live theme swaps; settings cursor retains its factory-time theme. Markdown strikethrough does not require initialized theme.
+- [x] All style/adaptor callbacks preserve UTF-16 and live theme swaps; settings cursor retains its factory-time theme. The editor's idle `›` prompt is styled at each render, so a theme switch or file reload recolors it. Markdown strikethrough does not require initialized theme.
 - [x] Watch the custom directory, accepting only the watched filename, and debounce reload by 100 ms.
 - [x] Reload valid edits on the UI event loop and notify immediately, without requiring a subsequent theme getter.
 - [x] Keep the last valid theme after invalid/missing files; observe atomic replacements and later recreation.
@@ -37,6 +37,7 @@ Frozen `modes/interactive/theme/theme.ts` defines theme loading, styling, global
 - `crates/pi-coding-agent/tests/main_interactive.rs::no_themes_applies_to_the_project_trust_prompt` — the trust prompt never renders an excluded saved theme.
 - `crates/pi-coding-agent/tests/main_interactive.rs::no_themes_reports_saved_custom_theme_missing_and_applies_dark` — startup error and rendered dark palette for an excluded saved theme.
 - `crates/pi-coding-agent/tests/raw_theme_native.rs` and `crates/pi-coding-agent/tests/raw_theme_error.rs` — raw name, path, variable references and error text.
+- `crates/pi-tui/tests/editor_rendering.rs::idle_prompt_prefix_follows_a_live_theme_change` — the idle prompt uses the prefix style current at render time.
 - `crates/pi-js-compat/tests/math_round.rs` — exact JS gray rounding.
 - `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::real_custom_watcher_debounces_and_retains_last_valid_theme` — real filesystem edits coalesce, notify before an external getter, ignore sibling edits, cache under the setting name, retain valid state, and observe replacement and recreation.
 - `crates/pi-coding-agent/tests/theme.rs::native_gap_cases::stop_or_switch_cancels_pending_watcher_reload` — pending reloads do not notify after stop or switching to dark.
