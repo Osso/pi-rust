@@ -14,7 +14,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue as Value};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{ChildStdin, Command};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
 use crate::core::extensions::types::{BoxFuture, HandlerError};
@@ -224,6 +224,7 @@ impl RunnerInput {
     }
 }
 
+#[derive(Clone)]
 struct ProcessHandle {
     generation: u64,
     pid: Option<u32>,
@@ -419,34 +420,12 @@ impl PyrunRunnerClient {
 
     async fn ensure_process(&self) -> Result<ProcessHandle, PyrunRunnerError> {
         let _startup_guard = self.startup.lock().await;
-        if let Some(process) = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .process
-            .as_ref()
-        {
-            return Ok(ProcessHandle {
-                generation: process.generation,
-                pid: process.pid,
-                stdin: Arc::clone(&process.stdin),
-                stderr: Arc::clone(&process.stderr),
-            });
+        if let Some(process) = self.clone_current_process() {
+            return Ok(process);
         }
 
         let (mut child, detached) = self.spawn_runner_process()?;
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| PyrunRunnerError::new("Pyrun runner stdin is unavailable"))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| PyrunRunnerError::new("Pyrun runner stdout is unavailable"))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| PyrunRunnerError::new("Pyrun runner stderr is unavailable"))?;
+        let (stdin, stdout, stderr) = take_runner_pipes(&mut child)?;
         let generation = now_generation(&self.next_generation);
         let pid = child.id();
         let stdin = Arc::new(AsyncMutex::new(RunnerInput(stdin)));
@@ -457,59 +436,32 @@ impl PyrunRunnerClient {
             stdin: Arc::clone(&stdin),
             stderr: Arc::clone(&stderr_buffer),
         };
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .process = Some(ProcessHandle {
-            generation,
-            pid,
-            stdin: Arc::clone(&stdin),
-            stderr: Arc::clone(&stderr_buffer),
-        });
+        self.store_process(&process);
 
         let state = Arc::clone(&self.state);
         let stderr_for_reader = Arc::clone(&stderr_buffer);
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stdout);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
-                }
-                let trimmed = line.trim_end_matches(['\n', '\r']);
-                if trimmed.is_empty() || trimmed.chars().all(char::is_whitespace) {
-                    continue;
-                }
-                handle_stdout_line(&state, &stdin, generation, trimmed).await;
-            }
-        });
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {}
-                }
-                let mut buffer = stderr_for_reader
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                buffer.push_str(&line);
-            }
-        });
-        spawn_runner_exit_observer(
-            Arc::clone(&self.state),
-            Arc::clone(&stderr_buffer),
-            child,
-            detached,
-            pid,
-            generation,
-        );
+        spawn_runner_stdout_reader(stdout, state, stdin, generation);
+        spawn_runner_stderr_reader(stderr, stderr_for_reader);
+        spawn_runner_exit_observer(Arc::clone(&self.state), &process, child, detached);
         Ok(process)
     }
+
+    fn clone_current_process(&self) -> Option<ProcessHandle> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .process
+            .as_ref()
+            .cloned()
+    }
+
+    fn store_process(&self, process: &ProcessHandle) {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .process = Some(process.clone());
+    }
+
     fn spawn_runner_process(&self) -> Result<(tokio::process::Child, bool), PyrunRunnerError> {
         let resolved = resolve_pyrun_runner_options(None)?;
         let command = self.options.command.clone().unwrap_or(resolved.command);
@@ -541,14 +493,71 @@ impl PyrunRunnerClient {
     }
 }
 
-fn spawn_runner_exit_observer(
+fn take_runner_pipes(child: &mut Child) -> Result<(ChildStdin, ChildStdout, ChildStderr), PyrunRunnerError> {
+    let stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| PyrunRunnerError::new("Pyrun runner stdin is unavailable"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| PyrunRunnerError::new("Pyrun runner stdout is unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| PyrunRunnerError::new("Pyrun runner stderr is unavailable"))?;
+    Ok((stdin, stdout, stderr))
+}
+
+fn spawn_runner_stdout_reader(
+    stdout: ChildStdout,
     state: Arc<Mutex<RunnerState>>,
-    stderr_for_exit: Arc<Mutex<JsString>>,
-    mut child: tokio::process::Child,
-    detached: bool,
-    pid: Option<u32>,
+    stdin: Arc<AsyncMutex<RunnerInput>>,
     generation: u64,
 ) {
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stdout);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let trimmed = line.trim_end_matches(['\n', '\r']);
+            if trimmed.is_empty() || trimmed.chars().all(char::is_whitespace) {
+                continue;
+            }
+            handle_stdout_line(&state, &stdin, generation, trimmed).await;
+        }
+    });
+}
+
+fn spawn_runner_stderr_reader(stderr: ChildStderr, stderr_buffer: Arc<Mutex<JsString>>) {
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {}
+            }
+            let mut buffer = stderr_buffer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            buffer.push_str(&line);
+        }
+    });
+}
+
+fn spawn_runner_exit_observer(
+    state: Arc<Mutex<RunnerState>>,
+    process: &ProcessHandle,
+    mut child: Child,
+    detached: bool,
+) {
+    let stderr_for_exit = Arc::clone(&process.stderr);
+    let pid = process.pid;
+    let generation = process.generation;
     tokio::spawn(async move {
         let status = child.wait().await;
         if detached && let Some(pid) = pid {
