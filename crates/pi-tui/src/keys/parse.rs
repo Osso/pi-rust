@@ -99,77 +99,82 @@ fn parse_ascii_key(data: &str) -> Option<String> {
         return Some(key_id.to_string());
     }
 
+    if let Some(key_id) = fixed_sequence_key(data) {
+        return Some(key_id.to_string());
+    }
+    match utf16_len(data) {
+        2 if data.encode_utf16().next() == Some(0x1b) => escape_prefixed_key(data.encode_utf16().nth(1).unwrap_or(0)),
+        1 => single_unit_key(data),
+        _ => None,
+    }
+}
+
+/// Byte sequences with one fixed key id (some depend on the Kitty protocol or Windows Terminal).
+fn fixed_sequence_key(data: &str) -> Option<&'static str> {
     match data {
-        "\x1b" => return Some("escape".to_string()),
-        "\x1c" => return Some("ctrl+\\".to_string()),
-        "\x1d" => return Some("ctrl+]".to_string()),
-        "\x1f" => return Some("ctrl+-".to_string()),
-        "\x1b\x1b" => return Some("ctrl+alt+[".to_string()),
-        "\x1b\x1c" => return Some("ctrl+alt+\\".to_string()),
-        "\x1b\x1d" => return Some("ctrl+alt+]".to_string()),
-        "\x1b\x1f" => return Some("ctrl+alt+-".to_string()),
-        "\t" => return Some("tab".to_string()),
-        "\r" => return Some("enter".to_string()),
-        "\x00" => return Some("ctrl+space".to_string()),
-        " " => return Some("space".to_string()),
-        "\x7f" => return Some("backspace".to_string()),
-        "\x1b[Z" => return Some("shift+tab".to_string()),
-        "\x1b\x7f" | "\x1b\x08" => return Some("alt+backspace".to_string()),
-        "\x1b[A" => return Some("up".to_string()),
-        "\x1b[B" => return Some("down".to_string()),
-        "\x1b[C" => return Some("right".to_string()),
-        "\x1b[D" => return Some("left".to_string()),
-        "\x1b[H" | "\x1bOH" => return Some("home".to_string()),
-        "\x1b[F" | "\x1bOF" => return Some("end".to_string()),
-        "\x1b[3~" => return Some("delete".to_string()),
-        "\x1b[5~" => return Some("pageUp".to_string()),
-        "\x1b[6~" => return Some("pageDown".to_string()),
-        "\n" if !is_kitty_protocol_active() => return Some("enter".to_string()),
-        "\x1bOM" => return Some("enter".to_string()),
-        "\x1b\r" if !is_kitty_protocol_active() => return Some("alt+enter".to_string()),
-        "\x1b " if !is_kitty_protocol_active() => return Some("alt+space".to_string()),
-        "\x1bB" if !is_kitty_protocol_active() => return Some("alt+left".to_string()),
-        "\x1bF" if !is_kitty_protocol_active() => return Some("alt+right".to_string()),
-        "\x08" => {
-            return Some(
-                if is_windows_terminal_session() {
-                    "ctrl+backspace"
-                } else {
-                    "backspace"
-                }
-                .to_string(),
-            );
-        }
-        _ => {}
+        "\x1b" => Some("escape"),
+        "\x1c" => Some("ctrl+\\"),
+        "\x1d" => Some("ctrl+]"),
+        "\x1f" => Some("ctrl+-"),
+        "\x1b\x1b" => Some("ctrl+alt+["),
+        "\x1b\x1c" => Some("ctrl+alt+\\"),
+        "\x1b\x1d" => Some("ctrl+alt+]"),
+        "\x1b\x1f" => Some("ctrl+alt+-"),
+        "\t" => Some("tab"),
+        "\r" => Some("enter"),
+        "\x00" => Some("ctrl+space"),
+        " " => Some("space"),
+        "\x7f" => Some("backspace"),
+        "\x1b[Z" => Some("shift+tab"),
+        "\x1b\x7f" | "\x1b\x08" => Some("alt+backspace"),
+        "\x1b[A" => Some("up"),
+        "\x1b[B" => Some("down"),
+        "\x1b[C" => Some("right"),
+        "\x1b[D" => Some("left"),
+        "\x1b[H" | "\x1bOH" => Some("home"),
+        "\x1b[F" | "\x1bOF" => Some("end"),
+        "\x1b[3~" => Some("delete"),
+        "\x1b[5~" => Some("pageUp"),
+        "\x1b[6~" => Some("pageDown"),
+        "\n" if !is_kitty_protocol_active() => Some("enter"),
+        "\x1bOM" => Some("enter"),
+        "\x1b\r" if !is_kitty_protocol_active() => Some("alt+enter"),
+        "\x1b " if !is_kitty_protocol_active() => Some("alt+space"),
+        "\x1bB" if !is_kitty_protocol_active() => Some("alt+left"),
+        "\x1bF" if !is_kitty_protocol_active() => Some("alt+right"),
+        "\x08" if is_windows_terminal_session() => Some("ctrl+backspace"),
+        "\x08" => Some("backspace"),
+        _ => None,
     }
+}
 
-    if utf16_len(data) == 2 && data.encode_utf16().next() == Some(0x1b) {
-        let code = data.encode_utf16().nth(1).unwrap_or(0);
-        if !is_kitty_protocol_active() && (1..=26).contains(&code) {
-            let letter = char::from_u32(u32::from(code) + 96)?;
-            return Some(format!("ctrl+alt+{letter}"));
-        }
-        if (48..=57).contains(&code) {
-            let digit = char::from_u32(u32::from(code))?;
-            return Some(format!("alt+{digit}"));
-        }
-        if !is_kitty_protocol_active() && ((97..=122).contains(&code) || is_symbol_codepoint(i64::from(code))) {
-            let key = char_from_utf16_code(i64::from(code))?;
-            return Some(format!("alt+{key}"));
-        }
+/// `ESC` followed by one code unit: legacy alt/ctrl+alt chords.
+fn escape_prefixed_key(code: u16) -> Option<String> {
+    if !is_kitty_protocol_active() && (1..=26).contains(&code) {
+        let letter = char::from_u32(u32::from(code) + 96)?;
+        return Some(format!("ctrl+alt+{letter}"));
     }
-
-    if utf16_len(data) == 1 {
-        let code = data.encode_utf16().next().unwrap_or(0);
-        if (1..=26).contains(&code) {
-            let letter = char::from_u32(u32::from(code) + 96)?;
-            return Some(format!("ctrl+{letter}"));
-        }
-        if (32..=126).contains(&code) {
-            return Some(data.to_string());
-        }
+    if (48..=57).contains(&code) {
+        let digit = char::from_u32(u32::from(code))?;
+        return Some(format!("alt+{digit}"));
     }
+    if !is_kitty_protocol_active() && ((97..=122).contains(&code) || is_symbol_codepoint(i64::from(code))) {
+        let key = char_from_utf16_code(i64::from(code))?;
+        return Some(format!("alt+{key}"));
+    }
+    None
+}
 
+/// One code unit: a ctrl+letter control code or a printable ASCII character.
+fn single_unit_key(data: &str) -> Option<String> {
+    let code = data.encode_utf16().next().unwrap_or(0);
+    if (1..=26).contains(&code) {
+        let letter = char::from_u32(u32::from(code) + 96)?;
+        return Some(format!("ctrl+{letter}"));
+    }
+    if (32..=126).contains(&code) {
+        return Some(data.to_string());
+    }
     None
 }
 
