@@ -132,3 +132,23 @@ fn a_read_only_file_still_refuses_the_save() {
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(fs::read(&target).unwrap(), b"{\"keep\":1}");
 }
+
+#[test]
+fn a_chain_of_as_many_symlinks_as_linux_follows_is_saved_through() {
+    let directory = tempfile::tempdir().unwrap();
+    let real = directory.path().join("settings.json");
+    fs::write(&real, b"{}").unwrap();
+    let mut previous = "settings.json".to_owned();
+    for hop in 0..MAX_SYMLINK_HOPS {
+        let name = format!("link-{hop}");
+        std::os::unix::fs::symlink(&previous, directory.path().join(&name)).unwrap();
+        previous = name;
+    }
+    let outer = directory.path().join(&previous);
+    assert_eq!(fs::read(&outer).unwrap(), b"{}", "Linux opens the chain");
+
+    replace_file_atomically(&outer, b"{\"a\":1}", None).unwrap();
+
+    assert_eq!(fs::read(&real).unwrap(), b"{\"a\":1}");
+    assert!(fs::symlink_metadata(&outer).unwrap().file_type().is_symlink());
+}

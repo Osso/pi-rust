@@ -108,7 +108,8 @@ fn is_process_present(pid: i32) -> bool {
 /// Follows `path` through symlinks to the file a write would land on (which may not exist yet).
 fn resolve_symlink_target(path: &Path) -> io::Result<PathBuf> {
     let mut target = path.to_path_buf();
-    for _ in 0..MAX_SYMLINK_HOPS {
+    // Linux follows up to `MAX_SYMLINK_HOPS` links, so one more lookup checks the last target.
+    for _ in 0..=MAX_SYMLINK_HOPS {
         match fs::symlink_metadata(&target) {
             Ok(metadata) if metadata.file_type().is_symlink() => {
                 let link = fs::read_link(&target)?;
