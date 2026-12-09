@@ -43,79 +43,106 @@ pub(super) fn wrap_overflowing_line(
         generated = split_text_segments(line);
         &generated
     };
-    let mut chunks = Vec::new();
-    let mut current_width = 0;
-    let mut chunk_start = 0;
-    let mut wrap_opportunity: Option<(usize, usize)> = None;
+    let mut state = WrapState::default();
+    for (index, segment) in segments.iter().enumerate() {
+        state.wrap_segment(line, max_width, segment, segments, index);
+    }
+    state.push_chunk(line, line.len());
+    state.chunks
+}
 
-    for index in 0..segments.len() {
-        let segment = &segments[index];
+#[derive(Default)]
+struct WrapState {
+    chunks: Vec<TextChunk>,
+    current_width: usize,
+    chunk_start: usize,
+    wrap_opportunity: Option<(usize, usize)>,
+}
+
+impl WrapState {
+    fn wrap_segment(
+        &mut self,
+        line: &JsString,
+        max_width: usize,
+        segment: &TextSegment,
+        segments: &[TextSegment],
+        index: usize,
+    ) {
         let grapheme = &segment.text;
         let grapheme_width = visible_width(grapheme);
         let char_index = segment.index;
         let is_whitespace = !is_paste_marker(grapheme) && is_whitespace_char(grapheme);
 
-        if current_width + grapheme_width > max_width {
-            if let Some((opportunity_index, opportunity_width)) = wrap_opportunity
-                && current_width - opportunity_width + grapheme_width <= max_width
-            {
-                chunks.push(TextChunk {
-                    text: line.slice(chunk_start, opportunity_index),
-                    start_index: chunk_start,
-                    end_index: opportunity_index,
-                });
-                chunk_start = opportunity_index;
-                current_width -= opportunity_width;
-            } else if chunk_start < char_index {
-                chunks.push(TextChunk {
-                    text: line.slice(chunk_start, char_index),
-                    start_index: chunk_start,
-                    end_index: char_index,
-                });
-                chunk_start = char_index;
-                current_width = 0;
-            }
-            wrap_opportunity = None;
+        self.wrap_at_overflow(line, max_width, grapheme_width, char_index);
+        if self.split_oversized_segment(segment, grapheme_width, max_width) {
+            return;
         }
+        self.current_width += grapheme_width;
+        self.record_wrap_opportunity(grapheme, segments.get(index + 1), is_whitespace);
+    }
 
+    fn wrap_at_overflow(&mut self, line: &JsString, max_width: usize, grapheme_width: usize, char_index: usize) {
+        if self.current_width + grapheme_width <= max_width {
+            return;
+        }
+        if let Some((opportunity_index, opportunity_width)) = self.wrap_opportunity
+            && self.current_width - opportunity_width + grapheme_width <= max_width
+        {
+            self.push_chunk(line, opportunity_index);
+            self.chunk_start = opportunity_index;
+            self.current_width -= opportunity_width;
+        } else if self.chunk_start < char_index {
+            self.push_chunk(line, char_index);
+            self.chunk_start = char_index;
+            self.current_width = 0;
+        }
+        self.wrap_opportunity = None;
+    }
+
+    fn split_oversized_segment(&mut self, segment: &TextSegment, grapheme_width: usize, max_width: usize) -> bool {
+        let grapheme = &segment.text;
+        let char_index = segment.index;
         // Only merged segments can be split further. An indivisible grapheme
         // overflows alone rather than recursing without progress.
-        if grapheme_width > max_width && grapheme_ranges(grapheme.units()).nth(1).is_some() {
-            let sub_chunks = word_wrap_line(grapheme, max_width, None);
-            for sub_chunk in &sub_chunks[..sub_chunks.len() - 1] {
-                chunks.push(TextChunk {
-                    text: sub_chunk.text.clone(),
-                    start_index: char_index + sub_chunk.start_index,
-                    end_index: char_index + sub_chunk.end_index,
-                });
-            }
-            let last = sub_chunks.last().expect("word wrap always returns a chunk");
-            chunk_start = char_index + last.start_index;
-            current_width = visible_width(&last.text);
-            wrap_opportunity = None;
-            continue;
+        if grapheme_width <= max_width || grapheme_ranges(grapheme.units()).nth(1).is_none() {
+            return false;
         }
+        let sub_chunks = word_wrap_line(grapheme, max_width, None);
+        for sub_chunk in &sub_chunks[..sub_chunks.len() - 1] {
+            self.chunks.push(TextChunk {
+                text: sub_chunk.text.clone(),
+                start_index: char_index + sub_chunk.start_index,
+                end_index: char_index + sub_chunk.end_index,
+            });
+        }
+        let last = sub_chunks.last().expect("word wrap always returns a chunk");
+        self.chunk_start = char_index + last.start_index;
+        self.current_width = visible_width(&last.text);
+        self.wrap_opportunity = None;
+        true
+    }
 
-        current_width += grapheme_width;
-
-        if let Some(next) = segments.get(index + 1) {
-            let next_is_whitespace = is_whitespace_char(&next.text);
-            if is_whitespace && (is_paste_marker(&next.text) || !next_is_whitespace) {
-                wrap_opportunity = Some((next.index, current_width));
-            } else if !is_whitespace && !next_is_whitespace {
-                let is_cjk = !is_paste_marker(grapheme) && scalar_values(grapheme).any(is_cjk_break);
-                let next_is_cjk = !is_paste_marker(&next.text) && scalar_values(&next.text).any(is_cjk_break);
-                if is_cjk || next_is_cjk {
-                    wrap_opportunity = Some((next.index, current_width));
-                }
+    fn record_wrap_opportunity(&mut self, grapheme: &JsString, next: Option<&TextSegment>, is_whitespace: bool) {
+        let Some(next) = next else {
+            return;
+        };
+        let next_is_whitespace = is_whitespace_char(&next.text);
+        if is_whitespace && (is_paste_marker(&next.text) || !next_is_whitespace) {
+            self.wrap_opportunity = Some((next.index, self.current_width));
+        } else if !is_whitespace && !next_is_whitespace {
+            let is_cjk = !is_paste_marker(grapheme) && scalar_values(grapheme).any(is_cjk_break);
+            let next_is_cjk = !is_paste_marker(&next.text) && scalar_values(&next.text).any(is_cjk_break);
+            if is_cjk || next_is_cjk {
+                self.wrap_opportunity = Some((next.index, self.current_width));
             }
         }
     }
 
-    chunks.push(TextChunk {
-        text: line.slice(chunk_start, line.len()),
-        start_index: chunk_start,
-        end_index: line.len(),
-    });
-    chunks
+    fn push_chunk(&mut self, line: &JsString, end_index: usize) {
+        self.chunks.push(TextChunk {
+            text: line.slice(self.chunk_start, end_index),
+            start_index: self.chunk_start,
+            end_index,
+        });
+    }
 }

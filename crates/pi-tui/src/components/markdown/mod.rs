@@ -352,63 +352,19 @@ impl Markdown {
         let mut lines: Vec<JsString> = Vec::new();
         match token {
             Token::Heading { depth, tokens, .. } => {
-                let heading_prefix = JsString::from("#".repeat(*depth as usize)) + JsString::from(" ");
-                let heading_style = |text: &JsString| {
-                    if *depth == 1 {
-                        self.theme.heading(&self.theme.bold(&self.theme.underline(text)))
-                    } else {
-                        self.theme.heading(&self.theme.bold(text))
-                    }
-                };
-                let context = InlineStyleContext {
-                    apply_text: &heading_style,
-                    style_prefix: Self::style_prefix(&heading_style),
-                };
-                let heading_text = self.render_inline_tokens(tokens, Some(&context));
-                let styled = if *depth >= 3 {
-                    heading_style(&heading_prefix) + heading_text
-                } else {
-                    heading_text
-                };
-                lines.push(styled);
-                if next_token_type.is_some_and(|next| next != "space") {
-                    lines.push(JsString::default());
-                }
+                self.render_heading(*depth, tokens, next_token_type, &mut lines);
             }
             Token::Paragraph { tokens, .. } => {
-                lines.push(self.render_inline_tokens(tokens, style_context));
-                if next_token_type.is_some_and(|next| next != "list" && next != "space") {
-                    lines.push(JsString::default());
-                }
+                self.render_paragraph(tokens, style_context, next_token_type, &mut lines);
             }
             Token::Text { .. } => {
                 lines.push(self.render_inline_tokens(std::slice::from_ref(token), style_context));
             }
             Token::Code { lang, text, .. } => {
-                let indent = self.theme.code_block_indent();
-                lines.push(
-                    self.theme
-                        .code_block_border(&(JsString::from("```") + lang.clone().unwrap_or_default())),
-                );
-                if let Some(highlighted) = self.theme.highlight_code(text, lang.as_ref()) {
-                    for line in highlighted {
-                        lines.push(indent.clone() + line);
-                    }
-                } else {
-                    for line in text.split('\n') {
-                        lines.push(indent.clone() + self.theme.code_block(&line));
-                    }
-                }
-                lines.push(self.theme.code_block_border(&"```".into()));
-                if next_token_type.is_some_and(|next| next != "space") {
-                    lines.push(JsString::default());
-                }
+                self.render_code_block(lang, text, next_token_type, &mut lines);
             }
             Token::List { .. } => {
-                lines.extend(self.render_list(token, 0, width, style_context));
-                if next_token_type.is_some_and(|next| next != "space" && next != "list") {
-                    lines.push(JsString::default());
-                }
+                self.render_list_token(token, width, style_context, next_token_type, &mut lines);
             }
             Token::Table { .. } => {
                 lines.extend(self.render_table(token, width, next_token_type, style_context));
@@ -416,18 +372,8 @@ impl Markdown {
             Token::Blockquote { tokens, .. } => {
                 self.render_blockquote(tokens, width, next_token_type, &mut lines);
             }
-            Token::Hr { .. } => {
-                lines.push(self.theme.hr(&"─".repeat(width.min(80)).into()));
-                if next_token_type.is_some_and(|next| next != "space") {
-                    lines.push(JsString::default());
-                }
-            }
-            Token::Html { raw, .. } => {
-                let visible_html = strip_html_comments(raw).trim();
-                if !visible_html.is_empty() {
-                    lines.push(self.apply_default_style(&visible_html));
-                }
-            }
+            Token::Hr { .. } => self.render_hr(width, next_token_type, &mut lines),
+            Token::Html { raw, .. } => self.render_html(raw, &mut lines),
             Token::Space { .. } => lines.push(JsString::default()),
             _ => {
                 if let Some(text) = token.has_text() {
@@ -436,6 +382,99 @@ impl Markdown {
             }
         }
         lines
+    }
+
+    fn render_heading(&self, depth: u8, tokens: &[Token], next_token_type: Option<&str>, lines: &mut Vec<JsString>) {
+        let heading_prefix = JsString::from("#".repeat(depth as usize)) + JsString::from(" ");
+        let heading_style = |text: &JsString| {
+            if depth == 1 {
+                self.theme.heading(&self.theme.bold(&self.theme.underline(text)))
+            } else {
+                self.theme.heading(&self.theme.bold(text))
+            }
+        };
+        let context = InlineStyleContext {
+            apply_text: &heading_style,
+            style_prefix: Self::style_prefix(&heading_style),
+        };
+        let heading_text = self.render_inline_tokens(tokens, Some(&context));
+        let styled = if depth >= 3 {
+            heading_style(&heading_prefix) + heading_text
+        } else {
+            heading_text
+        };
+        lines.push(styled);
+        if next_token_type.is_some_and(|next| next != "space") {
+            lines.push(JsString::default());
+        }
+    }
+
+    fn render_paragraph(
+        &self,
+        tokens: &[Token],
+        style_context: Option<&InlineStyleContext>,
+        next_token_type: Option<&str>,
+        lines: &mut Vec<JsString>,
+    ) {
+        lines.push(self.render_inline_tokens(tokens, style_context));
+        if next_token_type.is_some_and(|next| next != "list" && next != "space") {
+            lines.push(JsString::default());
+        }
+    }
+
+    fn render_code_block(
+        &self,
+        lang: &Option<JsString>,
+        text: &JsString,
+        next_token_type: Option<&str>,
+        lines: &mut Vec<JsString>,
+    ) {
+        let indent = self.theme.code_block_indent();
+        lines.push(
+            self.theme
+                .code_block_border(&(JsString::from("```") + lang.clone().unwrap_or_default())),
+        );
+        if let Some(highlighted) = self.theme.highlight_code(text, lang.as_ref()) {
+            for line in highlighted {
+                lines.push(indent.clone() + line);
+            }
+        } else {
+            for line in text.split('\n') {
+                lines.push(indent.clone() + self.theme.code_block(&line));
+            }
+        }
+        lines.push(self.theme.code_block_border(&"```".into()));
+        if next_token_type.is_some_and(|next| next != "space") {
+            lines.push(JsString::default());
+        }
+    }
+
+    fn render_list_token(
+        &self,
+        token: &Token,
+        width: usize,
+        style_context: Option<&InlineStyleContext>,
+        next_token_type: Option<&str>,
+        lines: &mut Vec<JsString>,
+    ) {
+        lines.extend(self.render_list(token, 0, width, style_context));
+        if next_token_type.is_some_and(|next| next != "space" && next != "list") {
+            lines.push(JsString::default());
+        }
+    }
+
+    fn render_hr(&self, width: usize, next_token_type: Option<&str>, lines: &mut Vec<JsString>) {
+        lines.push(self.theme.hr(&"─".repeat(width.min(80)).into()));
+        if next_token_type.is_some_and(|next| next != "space") {
+            lines.push(JsString::default());
+        }
+    }
+
+    fn render_html(&self, raw: &JsString, lines: &mut Vec<JsString>) {
+        let visible_html = strip_html_comments(raw).trim();
+        if !visible_html.is_empty() {
+            lines.push(self.apply_default_style(&visible_html));
+        }
     }
 
     fn render_blockquote(
