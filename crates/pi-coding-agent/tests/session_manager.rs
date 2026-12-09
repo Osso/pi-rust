@@ -659,6 +659,50 @@ fn append_after_the_transcript_was_removed_fails_without_recreating_it() {
     assert_eq!(session.get_entries().len(), 2);
 }
 
+/// QA r85: the reader skips one unparsable final record even when it ends with a newline, so the
+/// first append must remove it; otherwise the appended entry follows the bad line, which is then
+/// no longer final, and the transcript cannot be reopened.
+#[test]
+fn append_repairs_the_final_record_the_reader_skipped_so_the_file_reopens() {
+    let dir = temp_dir("session-tail-repair");
+    for (case, tail) in [
+        ("stray-line", "not JSON\n"),
+        ("stray-line-blank-after", "not JSON\n\n"),
+        ("torn-write", "{\"type\":\"message\",\"id\":\"tor"),
+        ("no-tail", ""),
+    ] {
+        let mut session = SessionManager::create(
+            &JsString::from(&dir.display().to_string()),
+            Some(&JsString::from(&dir.join(case).display().to_string())),
+            None,
+        )
+        .unwrap();
+        session.append_message(user_message("hello", 1)).unwrap();
+        session.append_message(assistant_message("world", 2)).unwrap();
+        let file = session.get_session_file().unwrap().to_owned();
+        drop(session);
+        let original = fs::read_to_string(encode_node_utf8(&file)).unwrap();
+        fs::write(encode_node_utf8(&file), format!("{original}{tail}")).unwrap();
+
+        let mut reopened = SessionManager::open(&file, None, None).unwrap();
+        reopened.append_message(user_message("after repair", 3)).unwrap();
+        drop(reopened);
+
+        let content = fs::read_to_string(encode_node_utf8(&file)).unwrap();
+        assert!(
+            content.starts_with(&original),
+            "{case}: earlier records changed:\n{content}"
+        );
+        assert!(
+            !content.contains("not JSON") && !content.contains("\"tor\n"),
+            "{case}:\n{content}"
+        );
+        let again = SessionManager::open(&file, None, None)
+            .unwrap_or_else(|error| panic!("{case}: reopen failed: {}", error.message().to_utf8_lossy()));
+        assert_eq!(again.get_entries().len(), 3, "{case}");
+    }
+}
+
 #[test]
 fn rewrites_empty_files_and_rejects_non_session_files() {
     let dir = temp_dir("session-corrupt");

@@ -33,11 +33,13 @@ pub(super) fn parse_session_entry_line(line: &str) -> Option<FileEntry> {
     parse_session_file_entry(line).ok()
 }
 
-pub(super) fn scan_for_previous_newline(
+/// Offset of the last byte before `end` that matches `matches`, scanning backwards in chunks.
+fn rposition_in_file(
     file: &mut File,
-    size: u64,
+    end: u64,
     file_path: &JsString,
-) -> Result<u64, SessionManagerError> {
+    matches: impl Fn(u8) -> bool,
+) -> Result<Option<u64>, SessionManagerError> {
     let scan_size = u64::try_from(TRAILING_LINE_SCAN_BYTES)
         .map_err(|_| SessionManagerError::new("trailing-line scan size exceeds file offsets"))?;
     let mut chunk = Vec::new();
@@ -45,7 +47,7 @@ pub(super) fn scan_for_previous_newline(
         .try_reserve_exact(TRAILING_LINE_SCAN_BYTES)
         .map_err(|cause| SessionManagerError::new(cause.to_string()))?;
     chunk.resize(TRAILING_LINE_SCAN_BYTES, 0);
-    let mut end = size;
+    let mut end = end;
     while end > 0 {
         let start = end.saturating_sub(scan_size);
         let length = usize::try_from(end - start)
@@ -54,33 +56,28 @@ pub(super) fn scan_for_previous_newline(
             .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
         file.read_exact(&mut chunk[..length])
             .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
-        if let Some(newline) = chunk[..length].iter().rposition(|byte| *byte == b'\n') {
-            let newline_end = u64::try_from(newline + 1)
+        if let Some(position) = chunk[..length].iter().rposition(|byte| matches(*byte)) {
+            let position = u64::try_from(position)
                 .map_err(|_| SessionManagerError::new("session line offset exceeds file size"))?;
-            return Ok(start + newline_end);
+            return Ok(Some(start + position));
         }
         end = start;
     }
-    Ok(0)
+    Ok(None)
 }
 
-pub(super) fn find_trailing_line_start(
+/// The `(start, end)` byte range of the last line that is not blank, if any.
+fn find_last_content_line(
     file: &mut File,
     size: u64,
     file_path: &JsString,
-) -> Result<Option<u64>, SessionManagerError> {
-    let Some(last_byte_offset) = size.checked_sub(1) else {
+) -> Result<Option<(u64, u64)>, SessionManagerError> {
+    let Some(last_content) = rposition_in_file(file, size, file_path, |byte| !byte.is_ascii_whitespace())? else {
         return Ok(None);
     };
-    let mut last_byte = [0_u8; 1];
-    file.seek(SeekFrom::Start(last_byte_offset))
-        .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
-    file.read_exact(&mut last_byte)
-        .map_err(|cause| filesystem_error(&cause, "read", file_path))?;
-    if last_byte[0] == b'\n' {
-        return Ok(None);
-    }
-    scan_for_previous_newline(file, size, file_path).map(Some)
+    let end = last_content + 1;
+    let start = rposition_in_file(file, end, file_path, |byte| byte == b'\n')?.map_or(0, |newline| newline + 1);
+    Ok(Some((start, end)))
 }
 
 pub(super) fn read_trailing_line(
@@ -123,27 +120,30 @@ pub(super) fn truncate_trailing_line(file_path: &JsString, line_start: u64) -> R
         .map_err(|cause| filesystem_error(&cause, "truncate", file_path))
 }
 
+/// Repairs the end of a loaded transcript before the first append, matching what the reader
+/// accepted: an unparsable last record (torn write or stray text, with or without a newline) is
+/// truncated, and a complete last record without a newline gets one. Otherwise the append would
+/// land after a bad line and the reader would then reject the file.
 pub(super) fn terminate_trailing_line(file_path: &JsString) -> Result<(), SessionManagerError> {
     let encoded_path = encode_node_utf8(file_path);
     let size = fs::metadata(&encoded_path)
         .map_err(|cause| filesystem_error(&cause, "stat", file_path))?
         .len();
-    if size == 0 {
-        return Ok(());
-    }
-
     let mut file = File::open(encoded_path).map_err(|cause| filesystem_error(&cause, "open", file_path))?;
-    let Some(line_start) = find_trailing_line_start(&mut file, size, file_path)? else {
+    let Some((line_start, line_end)) = find_last_content_line(&mut file, size, file_path)? else {
         return Ok(());
     };
-    let trailing = read_trailing_line(&mut file, line_start, size, file_path)?;
+    let trailing = read_trailing_line(&mut file, line_start, line_end, file_path)?;
+    let ends_with_newline =
+        rposition_in_file(&mut file, size, file_path, |byte| byte == b'\n')?.is_some_and(|newline| newline + 1 == size);
     drop(file);
 
-    let is_complete_json = parse_session_entry_line(&decode_utf8_lossy(&trailing)).is_some();
-    if is_complete_json {
-        append_trailing_newline(file_path)
-    } else {
+    if parse_session_entry_line(&decode_utf8_lossy(&trailing)).is_none() {
         truncate_trailing_line(file_path, line_start)
+    } else if ends_with_newline {
+        Ok(())
+    } else {
+        append_trailing_newline(file_path)
     }
 }
 
