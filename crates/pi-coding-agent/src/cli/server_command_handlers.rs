@@ -649,8 +649,12 @@ fn write_session_branch(
     } else {
         (manager.get_leaf_id().cloned(), None)
     };
-    let branch = manager
+    let source_id = manager.get_session_id().clone();
+    let mut branch = manager
         .persist_snapshot_branch(cwd, leaf.as_ref())
+        .map_err(|error| JsString::from(error.to_string()))?;
+    branch
+        .inherit_session_sandbox_profile(Some(&db), path, &source_id)
         .map_err(|error| JsString::from(error.to_string()))?;
     Ok(Some((branch, text)))
 }

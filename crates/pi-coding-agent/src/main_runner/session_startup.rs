@@ -42,8 +42,9 @@ fn fork_session_or_exit(
     cwd: &JsString,
     session_dir: Option<&JsString>,
     session_id: Option<&JsString>,
+    control_db_path: Option<&JsString>,
 ) -> MainResult<SessionManager> {
-    SessionManager::fork_from(
+    let mut manager = SessionManager::fork_from(
         source_path,
         cwd,
         session_dir,
@@ -53,7 +54,13 @@ fn fork_session_or_exit(
         }),
         None,
     )
-    .map_err(|error| report_session_error(&error))
+    .map_err(|error| report_session_error(&error))?;
+    let header = crate::core::session_manager::read_session_header(source_path)
+        .ok_or_else(|| report_session_error(&SessionManagerError::new("Cannot read fork source header")))?;
+    manager
+        .inherit_session_sandbox_profile(control_db_path, source_path, header.id())
+        .map_err(|error| report_session_error(&error))?;
+    Ok(manager)
 }
 
 /// Session loader used by the `--resume` picker.
@@ -300,7 +307,7 @@ fn fork_session_from_arg(
         return Err(MainExit(1).into());
     }
     let (path, _) = resolve_session_or_exit(fork, cwd, session_dir, control_db_path)?;
-    fork_session_or_exit(&path, cwd, session_dir, session_id)
+    fork_session_or_exit(&path, cwd, session_dir, session_id, control_db_path)
 }
 
 /// `--resume`: pick a session in the terminal picker; cancelling exits 0.

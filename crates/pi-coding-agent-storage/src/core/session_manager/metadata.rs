@@ -107,6 +107,27 @@ impl SessionManager {
             .map_err(control_db_error)
     }
 
+    /// Copy an explicit sandbox override from a fork's source transcript.
+    pub fn inherit_session_sandbox_profile(
+        &mut self,
+        control_db_path: Option<&JsString>,
+        source_file: &JsString,
+        source_id: &JsString,
+    ) -> Result<(), SessionManagerError> {
+        let Some(db) = control_db_path else {
+            return Ok(());
+        };
+        let source = read_session_transcript_path(&resolve(source_file)?);
+        let profile = read_session_sandbox_profile(db, &source, source_id).map_err(control_db_error)?;
+        if let Some(profile) = profile {
+            self.set_metadata_control_db_path(Some(db), Default::default())?;
+            if !self.set_session_sandbox_profile(Some(profile))? {
+                return Err(error("Cannot persist fork sandbox profile"));
+            }
+        }
+        Ok(())
+    }
+
     /// `setSessionSandboxProfile`. Returns `false` for an unpersisted session.
     pub fn set_session_sandbox_profile(
         &mut self,

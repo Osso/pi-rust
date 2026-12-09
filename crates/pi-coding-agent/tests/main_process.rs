@@ -1372,6 +1372,66 @@ fn cli_model_thinking_suffix_is_saved_to_the_session() {
     assert_eq!(levels, [Some("high".to_owned())]);
 }
 
+fn assert_rpc_sandbox_selection(rpc: &mut RpcProcess, profile: &str) {
+    rpc.send(serde_json::json!({"id":"sandbox-selector", "type":"prompt", "message":"/sandbox"}));
+    let scope = rpc.wait_for_frame("sandbox scope", |frame| frame["title"] == "Save sandbox profile to");
+    rpc.send(serde_json::json!({"type":"extension_ui_response", "id":scope["id"], "value":"session"}));
+    let choices = rpc.wait_for_frame("sandbox profile", |frame| frame["title"] == "Sandbox profile");
+    rpc.send(serde_json::json!({"type":"extension_ui_response", "id":choices["id"], "cancelled":true}));
+    assert!(
+        choices["options"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(format!("{profile} (current)"))),
+        "expected {profile} as current: {choices}"
+    );
+}
+
+#[test]
+fn cli_fork_preserves_the_session_sandbox_override() {
+    for (command, expected) in [
+        ("/sandbox read-only session", "Read Only"),
+        ("/sandbox inherit session", "Inherit global/project"),
+    ] {
+        assert_cli_fork_sandbox_selection(command, expected);
+    }
+}
+
+fn assert_cli_fork_sandbox_selection(sandbox_command: &str, expected: &str) {
+    let fixture = fixture();
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"sandboxProfile":"full-access"}"#,
+    )
+    .unwrap();
+    let (session_dir, source_id) = seed_unrestorable_model_session(&fixture);
+    let mut source = spawn_rpc_process(&fixture, &session_dir, &source_id);
+    source.send(serde_json::json!({"id":"select-model", "type":"set_model", "provider":"openai", "modelId":"gpt-4o"}));
+    assert_eq!(source.response("select-model")["success"], true);
+    source.send(serde_json::json!({"id":"set", "type":"prompt", "message":sandbox_command}));
+    let response = source.response("set");
+    assert_eq!(response["success"], true, "{response}");
+    assert_rpc_sandbox_selection(&mut source, expected);
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args([
+            "--mode",
+            "rpc",
+            "--offline",
+            "--model",
+            "openai/gpt-4o",
+            "--session-dir",
+        ])
+        .arg(&session_dir)
+        .args(["--fork", &source_id]);
+    let mut fork = spawn_rpc_command(&fixture, command);
+    fork.send(serde_json::json!({"id":"state", "type":"get_state"}));
+    let state = fork.response("state");
+    assert_ne!(state["data"]["sessionId"], source_id);
+    assert_rpc_sandbox_selection(&mut fork, expected);
+}
+
 #[test]
 fn cli_fork_keeps_the_unfinished_goal_of_the_source_session() {
     use pi_coding_agent::core::session_control_db::{get_control_db_path, list_session_metadata, write_session_goal};

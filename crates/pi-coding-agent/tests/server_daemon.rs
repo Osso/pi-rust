@@ -409,9 +409,18 @@ async fn daemon_shutdown_does_not_treat_terminated_workers_as_crashed() {
 
 #[tokio::test]
 async fn server_fork_and_clone_preserve_running_source() {
+    use pi_coding_agent::core::permissions::presets::SandboxProfileName;
+    use pi_coding_agent::core::session_control_db::{read_session_sandbox_profile, write_session_sandbox_profile};
     use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let path = fixture.seed_ended_session("branch-source");
+    write_session_sandbox_profile(
+        fixture.db(),
+        path.to_str().unwrap(),
+        "branch-source",
+        SandboxProfileName::ReadOnly,
+    )
+    .unwrap();
     let mut records = std::fs::read_to_string(&path).unwrap();
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let millis = pi_js_compat::date::date_parse_millis(&now).unwrap();
@@ -448,6 +457,15 @@ async fn server_fork_and_clone_preserve_running_source() {
         assert_eq!(session["cwd"], source["cwd"]);
         assert_eq!(session["owner"], "server");
         assert_eq!(session["attachment"], "rpc");
+        assert_eq!(
+            read_session_sandbox_profile(
+                fixture.db(),
+                session["sessionPath"].as_str().unwrap(),
+                session["sessionId"].as_str().unwrap(),
+            )
+            .unwrap(),
+            Some(SandboxProfileName::ReadOnly)
+        );
         let transcript = std::fs::read_to_string(session["sessionPath"].as_str().unwrap()).unwrap();
         let messages: Vec<_> = transcript
             .lines()

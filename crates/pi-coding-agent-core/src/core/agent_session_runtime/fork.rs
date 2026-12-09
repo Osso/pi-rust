@@ -7,10 +7,21 @@ impl AgentSessionRuntime {
     async fn replace_with_fork(
         &self,
         cwd: &JsString,
-        session_manager: SessionManager,
+        mut session_manager: SessionManager,
         previous_session_file: Option<JsString>,
         with_session: Option<ReplacedSessionCallback>,
     ) -> Result<(), CallbackError> {
+        if let Some(source_file) = previous_session_file.as_ref() {
+            let session = self.session();
+            let source = session.session_manager();
+            session_manager
+                .inherit_session_sandbox_profile(
+                    source.get_metadata_control_db_path(),
+                    source_file,
+                    source.get_session_id(),
+                )
+                .map_err(CallbackError::from)?;
+        }
         self.teardown_current(SessionShutdownReason::Fork, session_manager.get_session_file().cloned())
             .await?;
         self.activate_forked_session(cwd, session_manager, previous_session_file, with_session)

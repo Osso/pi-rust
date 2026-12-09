@@ -448,6 +448,14 @@ async fn create_runtime_harness_session(
         Default::default(),
         SettingsManagerCreateOptions::default(),
     )));
+    let persisted_profile = request
+        .session_manager
+        .read_persisted_session_settings()?
+        .and_then(|settings| settings.sandbox_profile);
+    settings_manager
+        .lock()
+        .unwrap()
+        .set_session_sandbox_profile(persisted_profile);
     let session = AgentSession::new(AgentSessionConfig {
         agent,
         session_manager: Arc::new(Mutex::new(request.session_manager)),
@@ -1144,6 +1152,55 @@ async fn cancelled_before_fork_returns_selected_user_text() {
     assert!(result.cancelled);
     assert_eq!(result.selected_text, Some(user_message.text));
     assert_eq!(harness.runtime.session().session_file(), session_file);
+}
+
+#[tokio::test]
+async fn fork_preserves_the_session_sandbox_override() {
+    use pi_coding_agent::core::permissions::presets::{SandboxProfileName, SandboxProfileScope};
+
+    pi_coding_agent::modes::interactive::theme::init_theme(Some(&"dark".into()), false).unwrap();
+    for (position, first_entry) in [
+        (ForkPosition::Before, true),
+        (ForkPosition::Before, false),
+        (ForkPosition::At, false),
+    ] {
+        for profile in [Some(SandboxProfileName::ReadOnly), None] {
+            let harness = build_harness(false, false).await;
+            harness.faux.set_responses(vec![
+                faux_assistant_message("first", Default::default()).into(),
+                faux_assistant_message("second", Default::default()).into(),
+            ]);
+            let session = harness.runtime.session();
+            session.prompt("first prompt", PromptOptions::default()).await.unwrap();
+            session.prompt("second prompt", PromptOptions::default()).await.unwrap();
+            session
+                .set_sandbox_profile(profile, SandboxProfileScope::Session)
+                .unwrap();
+            let expected = session.settings_manager().get_explicit_sandbox_profile();
+            let source_id = session.session_manager().get_session_id().clone();
+            let entry_id = if first_entry {
+                session
+                    .get_user_messages_for_forking()
+                    .first()
+                    .unwrap()
+                    .entry_id
+                    .clone()
+            } else if position == ForkPosition::Before {
+                session.get_user_messages_for_forking().last().unwrap().entry_id.clone()
+            } else {
+                session.session_manager().get_leaf_id().unwrap().clone()
+            };
+            harness.runtime.fork(&entry_id, position, None).await.unwrap();
+            let fork = harness.runtime.session();
+            assert_ne!(fork.session_manager().get_session_id(), &source_id);
+            assert_eq!(
+                fork.settings_manager().get_explicit_sandbox_profile(),
+                expected,
+                "position {position:?}, first entry {first_entry}"
+            );
+            assert_eq!(fork.settings_manager().get_session_sandbox_profile(), profile);
+        }
+    }
 }
 
 #[tokio::test]
