@@ -50,15 +50,13 @@ impl AgentSessionRuntime {
             ForkPosition::At => ExtensionForkPosition::At,
         };
         if self.emit_before_fork(entry_id, extension_position).await {
-            let selected_text = if position == ForkPosition::Before {
-                self.session().session_manager().get_entry(entry_id).and_then(|entry| {
-                    entry.as_message().and_then(|entry| match entry.message.as_ref() {
-                        pi_agent_core::agent::types::AgentMessage::User(user) => Some(user_content_text(&user.content)),
-                        _ => None,
-                    })
-                })
-            } else {
-                None
+            let selected_text = match position {
+                ForkPosition::Before => self
+                    .session()
+                    .session_manager()
+                    .get_entry(entry_id)
+                    .and_then(user_message_text),
+                ForkPosition::At => None,
             };
             return Ok(ForkResult {
                 cancelled: true,
@@ -71,25 +69,13 @@ impl AgentSessionRuntime {
             .get_entry(entry_id)
             .cloned()
             .ok_or_else(|| JsString::from("Invalid entry ID for forking"))?;
-        let mut selected_text = None;
-        let target_leaf_id = if position == ForkPosition::At {
-            selected_entry.id().cloned()
-        } else {
-            let is_user_message = selected_entry.as_message().is_some_and(|entry| {
-                matches!(
-                    entry.message.as_ref(),
-                    pi_agent_core::agent::types::AgentMessage::User(_)
-                )
-            });
-            if !is_user_message {
-                return Err("Invalid entry ID for forking".into());
+        let (target_leaf_id, selected_text) = match position {
+            ForkPosition::At => (selected_entry.id().cloned(), None),
+            ForkPosition::Before => {
+                let text =
+                    user_message_text(&selected_entry).ok_or_else(|| JsString::from("Invalid entry ID for forking"))?;
+                (selected_entry.parent_id().cloned(), Some(text))
             }
-            if let Some(entry) = selected_entry.as_message()
-                && let pi_agent_core::agent::types::AgentMessage::User(user) = entry.message.as_ref()
-            {
-                selected_text = Some(user_content_text(&user.content));
-            }
-            selected_entry.parent_id().cloned()
         };
 
         let previous_session_file = self.session().session_file();
@@ -99,7 +85,21 @@ impl AgentSessionRuntime {
                 .fork_persisted(target_leaf_id, selected_text, previous_session_file, with_session)
                 .await;
         }
+        self.fork_in_memory(target_leaf_id, previous_session_file, with_session)
+            .await?;
+        Ok(ForkResult {
+            cancelled: false,
+            selected_text,
+        })
+    }
 
+    /// Forks a non-persisted session by branching its in-memory manager.
+    async fn fork_in_memory(
+        &self,
+        target_leaf_id: Option<JsString>,
+        previous_session_file: Option<JsString>,
+        with_session: Option<ReplacedSessionCallback>,
+    ) -> Result<(), CallbackError> {
         let session_manager_handle = self.session().session_manager_handle();
         let target_session_file = lock(&session_manager_handle).get_session_file().cloned();
         let cwd = self.cwd().to_owned();
@@ -127,11 +127,7 @@ impl AgentSessionRuntime {
         }
         let session_manager = lock(&session_manager_handle).clone();
         self.activate_forked_session(&cwd, session_manager, previous_session_file, with_session)
-            .await?;
-        Ok(ForkResult {
-            cancelled: false,
-            selected_text,
-        })
+            .await
     }
 
     async fn fork_persisted(
@@ -187,5 +183,13 @@ impl AgentSessionRuntime {
             cancelled: false,
             selected_text,
         })
+    }
+}
+
+/// The text of a user-message entry; `None` for every other entry.
+fn user_message_text(entry: &crate::core::session_manager::SessionEntry) -> Option<JsString> {
+    match entry.as_message()?.message.as_ref() {
+        pi_agent_core::agent::types::AgentMessage::User(user) => Some(user_content_text(&user.content)),
+        _ => None,
     }
 }
