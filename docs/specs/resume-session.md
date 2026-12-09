@@ -6,7 +6,7 @@ The resume-session tool selects a persisted session and asks the main session ru
 
 ### Validation and lookup
 - [x] Reject child-agent calls before target validation. Accept exactly one of `path`, `id`, or `name`; validate and trim fields in source order, then validate an optional starter prompt.
-- [x] Resolve direct paths relative to the context cwd. Select the archive-aware transcript read path, then check existence, file type, and accepted suffix.
+- [x] Resolve direct paths relative to the context cwd. Select the archive-aware transcript read path, then check existence (`Session file does not exist: <path>`), file type (`Session path is not a file: <path>`, QA r112), and accepted suffix.
 - [x] Accept the source archive predicate literally: any `.zst` suffix passes, even though the failure message names `.jsonl` and `.jsonl.zst`.
 - [x] Resolve ID and name targets using scoped metadata, global metadata, scoped scans, and default-root scans in source order. Prefer an exact ID match before a prefix match and preserve ambiguity errors.
 

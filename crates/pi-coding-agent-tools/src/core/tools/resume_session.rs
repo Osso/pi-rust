@@ -151,7 +151,7 @@ fn assert_resume_session_path(path: &JsString) -> Result<JsString, ToolError> {
     let metadata = std::fs::metadata(&encoded)
         .map_err(|error| ToolError::new(pi_js_compat::node_fs::node_fs_error_record(&error, "stat", &path).message))?;
     if !metadata.is_file() {
-        return Err(ToolError::new(js_format!("Session file does not exist: {}", path)));
+        return Err(ToolError::new(js_format!("Session path is not a file: {}", path)));
     }
     if !path.ends_with(".jsonl") && !is_archived_session_file(&path) {
         return Err(ToolError::new(js_format!(

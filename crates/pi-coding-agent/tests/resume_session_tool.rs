@@ -460,7 +460,7 @@ async fn forwards_the_starter_prompt_and_reports_cancellation() {
 }
 
 #[tokio::test]
-async fn rejects_missing_or_non_jsonl_session_files() {
+async fn rejects_missing_directory_or_non_jsonl_session_paths() {
     let fixture = Fixture::new();
     let missing = fixture
         ._temp_dir
@@ -476,6 +476,17 @@ async fn rejects_missing_or_non_jsonl_session_files() {
     .await
     .expect_err("missing file must fail");
     assert_eq!(error.to_string(), format!("Session file does not exist: {missing}"));
+
+    let directory = fixture._temp_dir.path().join("directory.jsonl");
+    std::fs::create_dir(&directory).expect("create directory");
+    let directory = directory.to_str().expect("utf-8 test path").to_owned();
+    let error = execute(
+        fixture.context(Some(SwitchRecorder::new(false)), None).await,
+        json!({ "path": directory }),
+    )
+    .await
+    .expect_err("directory must fail");
+    assert_eq!(error.to_string(), format!("Session path is not a file: {directory}"));
 
     let text_path = fixture._temp_dir.path().join("session.txt");
     std::fs::write(&text_path, "not a session").expect("write file");
