@@ -100,6 +100,19 @@ pub fn is_known_local_session(
     })
 }
 
+/// An archived copy does not prevent delivery to a non-archived copy of the same session ID.
+pub fn is_archived_local_session(control_db_path: &JsString, session_id: &JsString) -> Result<bool, ControlDbError> {
+    let session_id = encode_node_utf8(session_id);
+    with_control_db(control_db_path, |db| {
+        Ok(db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM session_metadata WHERE id = ?1 AND archived_at IS NOT NULL)
+                AND NOT EXISTS (SELECT 1 FROM session_metadata WHERE id = ?1 AND archived_at IS NULL)",
+            [session_id],
+            |row| row.get(0),
+        )?)
+    })
+}
+
 /// `installRuntimeMailboxSignalKeepalive`: once this process advertises itself as a
 /// runtime mailbox listener, stray SIGUSR2 wakes must not terminate it.
 static RUNTIME_MAILBOX_SIGNAL_KEEPALIVE_INSTALLED: std::sync::atomic::AtomicBool =

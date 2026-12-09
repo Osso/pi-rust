@@ -2,15 +2,24 @@
 
 use crate::shared_tool_context as tool_context;
 
+use std::sync::Arc;
+
+use pi_agent_core::AgentMessage;
+use pi_ai::types::{UserContent, UserMessage, UserRole};
+use pi_coding_agent::bundled_extensions::agents_core::mailbox_runtime::{SendAgentMessageParams, send_agent_message};
 use pi_coding_agent::core::extensions::ExtensionContext;
 use pi_coding_agent::core::extensions::types::ContextTool;
+use pi_coding_agent::core::multi_agent_store::{MultiAgentStore, MultiAgentStoreOptions};
+use pi_coding_agent::core::session_archive_storage::archive_persisted_session;
 use pi_coding_agent::core::session_control_db::{
-    PostSharedChannelMessageInput, RuntimeMailboxAddress, WritableSessionMetadata, advance_shared_channel_cursor,
-    archive_session, get_control_db_path, has_pending_runtime_coordination_message, list_pending_architect_requests,
-    list_shared_channel_messages_after, post_shared_channel_message, read_shared_channel_cursor,
-    register_runtime_mailbox_listener, write_session_health, write_session_metadata,
+    PostSharedChannelMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageStatus, WritableSessionMetadata,
+    advance_shared_channel_cursor, archive_session, get_control_db_path, has_pending_runtime_coordination_message,
+    list_pending_architect_requests, list_runtime_mailbox_messages, list_shared_channel_messages_after,
+    post_shared_channel_message, read_session_metadata, read_shared_channel_cursor, register_runtime_mailbox_listener,
+    write_session_health, write_session_metadata,
 };
 use pi_coding_agent::core::session_health::{SessionCheckStatus, empty_session_health};
+use pi_coding_agent::core::session_manager::{SetMetadataControlDbPathOptions, SharedSessionManager};
 use pi_coding_agent::core::tools::ask_architect::AskArchitectTool;
 use pi_coding_agent::core::tools::ask_supervisor::{AskSupervisorTool, parameters as ask_supervisor_parameters};
 use pi_coding_agent::core::tools::channel_post::ChannelPostTool;
@@ -171,6 +180,97 @@ async fn returns_only_active_and_ended_non_archived_main_sessions_with_include_e
     assert!(!text.contains("archived-main"));
     assert!(!text.contains("archived-main-child"));
     assert!(!text.contains("historical-child"));
+}
+
+fn persist_mailbox_session(dir: &TempDir, db: &JsString, id: &str) -> SharedSessionManager {
+    let session = tool_context::persisted_session(
+        dir.path().to_str().unwrap(),
+        dir.path().join("sessions").to_str().unwrap(),
+        id,
+    );
+    {
+        let mut manager = session.lock().unwrap();
+        manager
+            .append_message(AgentMessage::User(UserMessage {
+                role: UserRole::Tag,
+                content: UserContent::Text("mailbox fixture".into()),
+                input_source: None,
+                provider_native: None,
+                timestamp: pi_js_compat::date::js_now_millis(),
+            }))
+            .unwrap();
+        manager.persist_for_recovery().unwrap();
+        manager
+            .set_metadata_control_db_path(Some(db), SetMetadataControlDbPathOptions::default())
+            .unwrap();
+    }
+    session
+}
+
+#[tokio::test]
+async fn send_agent_message_rejects_archived_local_session_and_queues_stopped_session() {
+    for archived in [false, true] {
+        let dir = TempDir::new().unwrap();
+        let db = get_control_db_path(dir.path().to_str().unwrap());
+        let sender = persist_mailbox_session(&dir, &db, "sender");
+        let target = persist_mailbox_session(&dir, &db, "target");
+        let target_path = target.lock().unwrap().get_session_file().unwrap().to_owned();
+        drop(target);
+        let target_path = if archived {
+            let archive = archive_persisted_session(&db, &target_path).unwrap();
+            assert!(!pi_js_compat::node_fs::exists_sync(&target_path));
+            assert!(pi_js_compat::node_fs::exists_sync(&archive));
+            archive
+        } else {
+            target_path
+        };
+        let metadata = read_session_metadata(&db, &target_path).unwrap().unwrap();
+        assert_eq!(metadata.is_archived, Some(archived));
+        assert_eq!(metadata.message_count, 1);
+
+        let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+        store.set_persistence_session_manager(Some(&*sender.lock().unwrap()));
+        let (_runner, ctx) = tool_context::TestContextBuilder::new(dir.path().to_str().unwrap(), sender)
+            .control_db_path(db.clone())
+            .build()
+            .await;
+        let result = send_agent_message(
+            &store,
+            &SendAgentMessageParams {
+                file_refs: None,
+                message: "hello stopped session".into(),
+                thread_id: None,
+                to_agent_id: "main".into(),
+                to_session_id: Some("target".into()),
+                to_host: None,
+            },
+            Some(&ctx),
+            None,
+        )
+        .unwrap();
+        let rows = list_runtime_mailbox_messages(&db).unwrap();
+        let messages = store.list_mailbox_messages().unwrap();
+        if archived {
+            assert_eq!(result.is_error, Some(true));
+            let content = js_json::to_value(&result.content).unwrap();
+            assert_eq!(
+                content[0]["text"],
+                json!(
+                    "Could not send agent message to main in session target: Session target is archived; resume it with `pi --session target` (or /resume) before sending messages."
+                )
+            );
+            assert!(rows.is_empty());
+            assert!(messages.is_empty());
+        } else {
+            assert_eq!(result.is_error, None);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].recipient.session_id, "target");
+            assert_eq!(rows[0].recipient.agent_id, None);
+            assert_eq!(rows[0].status, RuntimeMailboxMessageStatus::Pending);
+            assert_eq!(rows[0].body, "hello stopped session");
+            assert_eq!(messages.len(), 1);
+        }
+    }
 }
 
 #[tokio::test]

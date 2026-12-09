@@ -7,6 +7,7 @@ These model tools send messages to local or remote agents and their parent sessi
 - [x] Register the mailbox tools in the specified order.
 - [x] Send body verbatim; do not accept retired model-tool message arguments as a fallback.
 - [x] Reject blank toHost, remote host without target session, and unknown local sessions before producing mailbox rows.
+- [x] Reject messages to archived local sessions with resume guidance and no mailbox writes; stopped non-archived sessions still queue messages for reopen. `session_coordination_tools::send_agent_message_rejects_archived_local_session_and_queues_stopped_session` (user-approved 2026-12-09, QA r89).
 - [x] Persist remote messages locally with recipientHost and explicit recipient session/agent; report queued-for-relay.
 - [x] Allow a direct main-thread child to address `main`; persist its pending message and enqueue runtime IPC for the parent session, while rejecting nested-child sends to `main`.
 - [x] Let an attached agent with no `parentId` contact `main`. Preserve an explicit empty `parentId` as an empty target and validate the persisted parent-request target exactly.

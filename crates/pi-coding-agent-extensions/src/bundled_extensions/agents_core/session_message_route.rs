@@ -2,7 +2,9 @@
 use super::mailbox_runtime::SendAgentMessageParams;
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::federation::{local_federation_user, parse_federated_address, parse_federation_settings};
-use crate::core::session_control_db::{is_known_local_session, read_live_runtime_mailbox_session_agent_ids};
+use crate::core::session_control_db::{
+    is_archived_local_session, is_known_local_session, read_live_runtime_mailbox_session_agent_ids,
+};
 use pi_js_compat::js_json::{JsString, JsValue};
 
 pub(super) fn normalize_federation_route(
@@ -73,6 +75,15 @@ pub fn session_message_route_error(
     if !is_known_local_session(db, session).map_err(|error| HandlerError::new(error.to_string()))? {
         return Ok(Some(
             JsString::from("Unknown local session ") + session + "; pass toHost for a session on another host.",
+        ));
+    }
+    if is_archived_local_session(db, session).map_err(|error| HandlerError::new(error.to_string()))? {
+        return Ok(Some(
+            JsString::from("Session ")
+                + session
+                + " is archived; resume it with `pi --session "
+                + session
+                + "` (or /resume) before sending messages.",
         ));
     }
     if params.to_agent_id != "main" && params.to_agent_id != "supervisor" {
