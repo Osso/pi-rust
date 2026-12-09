@@ -448,20 +448,7 @@ async fn execute_bash(
     let (resolved_command, timeout) = parse_local_bash_params(&params, options.command_prefix.as_ref())?;
     let spawn_context = resolve_spawn_context(resolved_command, cwd, options.spawn_hook.as_ref())?;
     let lifecycle = resolve_bash_background_lifecycle(options.background_jobs.as_deref())?;
-    let detach_controller =
-        if options.configured_detach.is_none() && lifecycle.is_some() && options.detach_registry.is_some() {
-            Some(pi_js_compat::abort::AbortController::new())
-        } else {
-            None
-        };
-    let detach = options.configured_detach.clone().or_else(|| {
-        detach_controller.as_ref().map(|signal| BashDetachOptions {
-            artifacts: None,
-            job_id: None,
-            signal: signal.signal(),
-            adopt: None,
-        })
-    });
+    let (detach_controller, detach) = resolve_bash_detach(&options, lifecycle.is_some());
     let operations = Arc::clone(&options.operations);
     let custom_operations = options.custom_operations;
     let shell_path = options.shell_path.clone();
@@ -539,6 +526,29 @@ async fn execute_bash(
     accepting_output.store(false, Ordering::SeqCst);
     let snapshot = finish_output(&output, &throttle)?;
     format_bash_execution_result(result, &output, snapshot)
+}
+
+/// The detach options for this call: configured ones, or a fresh controller the detach registry
+/// can trigger when background jobs and a registry are available.
+fn resolve_bash_detach(
+    options: &BashExecutionOptions,
+    has_lifecycle: bool,
+) -> (Option<pi_js_compat::abort::AbortController>, Option<BashDetachOptions>) {
+    let detach_controller = if options.configured_detach.is_none() && has_lifecycle && options.detach_registry.is_some()
+    {
+        Some(pi_js_compat::abort::AbortController::new())
+    } else {
+        None
+    };
+    let detach = options.configured_detach.clone().or_else(|| {
+        detach_controller.as_ref().map(|signal| BashDetachOptions {
+            artifacts: None,
+            job_id: None,
+            signal: signal.signal(),
+            adopt: None,
+        })
+    });
+    (detach_controller, detach)
 }
 
 fn resolve_bash_background_lifecycle(
