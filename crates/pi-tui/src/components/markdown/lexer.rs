@@ -218,6 +218,31 @@ struct Lexer {
     top: bool,
 }
 
+#[derive(Default)]
+struct BlockquoteContent {
+    raw: JsString,
+    text: JsString,
+    tokens: Vec<Token>,
+}
+
+impl BlockquoteContent {
+    fn replace_tail(&mut self, token: Token, old_text_length: usize, text: &JsString) {
+        let last = self.tokens.last_mut().expect("checked above");
+        self.raw = self.raw.slice(0, self.raw.len() - last.raw().len());
+        self.raw.push_str(token.raw());
+        self.text = self.text.slice(0, self.text.len() - old_text_length);
+        self.text.push_str(text);
+        *last = token;
+    }
+}
+
+fn append_segment(value: &mut JsString, segment: &JsString) {
+    if !value.is_empty() {
+        value.push_str("\n");
+    }
+    value.push_str(segment);
+}
+
 impl Lexer {
     fn new() -> Self {
         Self {
@@ -279,88 +304,70 @@ impl Lexer {
         let mut source_length = usize::MAX;
 
         while !source.is_empty() {
-            if source.len() < source_length {
-                source_length = source.len();
-            } else {
+            if source.len() >= source_length {
                 panic!("Infinite loop on byte: {}", source.units()[0]);
             }
+            source_length = source.len();
 
-            if let Some(token) = self.space(&source) {
-                let raw_length = token.raw().len();
-                source = source.slice(raw_length, source.len());
-                if raw_length == 1
-                    && let Some(last) = tokens.last_mut()
-                {
-                    last.append_raw(&"\n".into());
-                } else {
-                    tokens.push(token);
-                }
-                continue;
-            }
-
-            if let Some(token) = self.code(&source) {
-                source = source.slice(token.raw().len(), source.len());
-                match tokens.last_mut() {
-                    Some(last @ (Token::Paragraph { .. } | Token::Text { .. })) => {
-                        last.merge_block(token.raw(), &token.text());
-                    }
-                    _ => tokens.push(token),
-                }
-                continue;
-            }
-
-            if let Some(token) = self
-                .fences(&source)
-                .or_else(|| self.heading(&source))
-                .or_else(|| self.hr(&source))
-                .or_else(|| self.blockquote(&source))
-                .or_else(|| self.list(&source))
-                .or_else(|| self.html(&source))
-            {
-                source = source.slice(token.raw().len(), source.len());
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.def(&source) {
-                source = source.slice(token.raw().len(), source.len());
-                self.merge_definition_token(tokens, token);
-                continue;
-            }
-
-            if let Some(token) = self.table(&source).or_else(|| self.lheading(&source)) {
-                source = source.slice(token.raw().len(), source.len());
-                tokens.push(token);
-                continue;
-            }
-
-            if self.top
-                && let Some(token) = self.paragraph(&source)
-            {
-                source = source.slice(token.raw().len(), source.len());
-                match tokens.last_mut() {
-                    Some(last @ Token::Paragraph { .. }) if last_paragraph_clipped => {
-                        last.merge_paragraph(token.raw(), &token.text());
-                    }
-                    _ => tokens.push(token),
-                }
-                last_paragraph_clipped = false;
-                continue;
-            }
-
-            if let Some(token) = self.text(&source) {
-                source = source.slice(token.raw().len(), source.len());
-                match tokens.last_mut() {
-                    Some(last @ Token::Text { .. }) => last.merge_text(token.raw(), &token.text()),
-                    _ => tokens.push(token),
-                }
-                continue;
-            }
-
-            panic!("Infinite loop on byte: {}", source.units()[0]);
+            let token = self
+                .next_block_token(&source)
+                .unwrap_or_else(|| panic!("Infinite loop on byte: {}", source.units()[0]));
+            source = source.slice(token.raw().len(), source.len());
+            let is_paragraph = matches!(&token, Token::Paragraph { .. });
+            self.append_block_token(tokens, token, last_paragraph_clipped);
+            last_paragraph_clipped &= !is_paragraph;
         }
 
         self.top = true;
+    }
+
+    fn next_block_token(&mut self, source: &JsString) -> Option<Token> {
+        self.space(source)
+            .or_else(|| self.code(source))
+            .or_else(|| self.standalone_block(source))
+            .or_else(|| self.def(source))
+            .or_else(|| self.table(source))
+            .or_else(|| self.lheading(source))
+            .or_else(|| self.paragraph_or_text(source))
+    }
+
+    fn standalone_block(&mut self, source: &JsString) -> Option<Token> {
+        self.fences(source)
+            .or_else(|| self.heading(source))
+            .or_else(|| self.hr(source))
+            .or_else(|| self.blockquote(source))
+            .or_else(|| self.list(source))
+            .or_else(|| self.html(source))
+    }
+
+    fn paragraph_or_text(&self, source: &JsString) -> Option<Token> {
+        if self.top
+            && let Some(token) = self.paragraph(source)
+        {
+            return Some(token);
+        }
+        self.text(source)
+    }
+
+    fn append_block_token(&mut self, tokens: &mut Vec<Token>, token: Token, last_paragraph_clipped: bool) {
+        match (&token, tokens.last_mut()) {
+            (Token::Def { .. }, _) => self.merge_definition_token(tokens, token),
+            (Token::Space { raw }, Some(last)) if raw.len() == 1 => last.append_raw(&"\n".into()),
+            (
+                Token::Code {
+                    code_block_style: Some(style),
+                    raw,
+                    text,
+                    ..
+                },
+                Some(last @ (Token::Paragraph { .. } | Token::Text { .. })),
+            ) if style == "indented" => last.merge_block(raw, text),
+            (Token::Paragraph { raw, text, .. }, Some(last @ Token::Paragraph { .. })) if last_paragraph_clipped => {
+                last.merge_paragraph(raw, text)
+            }
+            (Token::Text { raw, text, .. }, Some(last @ Token::Text { .. })) => last.merge_text(raw, text),
+            _ => tokens.push(token),
+        }
     }
 
     fn merge_definition_token(&mut self, tokens: &mut Vec<Token>, token: Token) {
@@ -446,94 +453,75 @@ impl Lexer {
     fn blockquote(&mut self, source: &JsString) -> Option<Token> {
         let caps = self.rules.blockquote.captures(source)?;
         let mut lines: Vec<JsString> = rtrim(caps.get(0)?.text(), '\n').split('\n').collect();
-        let mut raw = JsString::default();
-        let mut text = JsString::default();
-        let mut tokens: Vec<Token> = Vec::new();
+        let mut quote = BlockquoteContent::default();
 
         while !lines.is_empty() {
-            let mut in_blockquote = false;
-            let mut current_lines: Vec<JsString> = Vec::new();
-            let mut consumed = 0;
-            for line in &lines {
-                if is_match(&self.rules.blockquote_start, line) {
-                    current_lines.push(line.clone());
-                    in_blockquote = true;
-                } else if !in_blockquote {
-                    current_lines.push(line.clone());
-                } else {
-                    break;
-                }
-                consumed += 1;
-            }
-            lines.drain(..consumed);
-
-            let current_raw = JsString::join(current_lines, "\n");
-            let current_text = self.rules.blockquote_setext_replace2.replace_all(
-                self.rules
-                    .blockquote_setext_replace
-                    .replace_all(&current_raw, "\n    $1"),
-                "",
-            );
-            raw = if raw.is_empty() {
-                current_raw
-            } else {
-                raw + JsString::from("\n") + current_raw
-            };
-            text = if text.is_empty() {
-                current_text.clone()
-            } else {
-                text + JsString::from("\n") + current_text.clone()
-            };
-
-            let top = self.top;
-            self.top = true;
-            self.block_tokens(&current_text, &mut tokens, true);
-            self.top = top;
-
+            let raw = self.take_blockquote_segment(&mut lines);
+            self.lex_blockquote_segment(&raw, &mut quote);
             if lines.is_empty() {
                 break;
             }
-
-            match tokens.last().map(type_name) {
-                Some("code") => break,
-                Some("blockquote") => {
-                    let (old_raw, old_text) = match tokens.last() {
-                        Some(Token::Blockquote { raw, text, .. }) => (raw.clone(), text.clone()),
-                        _ => unreachable!(),
-                    };
-                    let new_text = old_raw.clone() + JsString::from("\n") + JsString::join(lines, "\n");
-                    let new_token = self.blockquote(&new_text).expect("blockquote must re-lex");
-                    let new_raw = new_token.raw().clone();
-                    let new_text = new_token.text();
-                    raw = raw.slice(0, raw.len() - old_raw.len());
-                    raw.push_str(&new_raw);
-                    text = text.slice(0, text.len() - old_text.len());
-                    text.push_str(&new_text);
-                    *tokens.last_mut().expect("checked above") = new_token;
-                    break;
-                }
-                Some("list") => {
-                    let old_raw = match tokens.last() {
-                        Some(Token::List { raw, .. }) => raw.clone(),
-                        _ => unreachable!(),
-                    };
-                    let new_text = old_raw.clone() + JsString::from("\n") + JsString::join(lines, "\n");
-                    let new_token = self.list(&new_text).expect("list must re-lex");
-                    let new_raw = new_token.raw().clone();
-                    raw = raw.slice(0, raw.len() - old_raw.len());
-                    raw.push_str(&new_raw);
-                    text = text.slice(0, text.len() - old_raw.len());
-                    text.push_str(&new_raw);
-                    let remaining = new_text.slice(new_raw.len(), new_text.len());
-                    *tokens.last_mut().expect("checked above") = new_token;
-                    lines = remaining.split('\n').collect();
-                    continue;
-                }
-                _ => {}
-            }
+            let Some(remaining) = self.extend_blockquote_tail(&mut quote, lines) else {
+                break;
+            };
+            lines = remaining;
         }
 
-        Some(Token::Blockquote { raw, text, tokens })
+        Some(Token::Blockquote {
+            raw: quote.raw,
+            text: quote.text,
+            tokens: quote.tokens,
+        })
+    }
+
+    fn take_blockquote_segment(&self, lines: &mut Vec<JsString>) -> JsString {
+        let mut in_blockquote = false;
+        let mut consumed = 0;
+        for line in lines.iter() {
+            if is_match(&self.rules.blockquote_start, line) {
+                in_blockquote = true;
+            } else if in_blockquote {
+                break;
+            }
+            consumed += 1;
+        }
+        JsString::join(lines.drain(..consumed), "\n")
+    }
+
+    fn lex_blockquote_segment(&mut self, raw: &JsString, quote: &mut BlockquoteContent) {
+        let escaped_setext = self.rules.blockquote_setext_replace.replace_all(raw, "\n    $1");
+        let text = self.rules.blockquote_setext_replace2.replace_all(escaped_setext, "");
+        append_segment(&mut quote.raw, raw);
+        append_segment(&mut quote.text, &text);
+
+        let top = self.top;
+        self.top = true;
+        self.block_tokens(&text, &mut quote.tokens, true);
+        self.top = top;
+    }
+
+    fn extend_blockquote_tail(&mut self, quote: &mut BlockquoteContent, lines: Vec<JsString>) -> Option<Vec<JsString>> {
+        match quote.tokens.last() {
+            Some(Token::Code { .. }) => None,
+            Some(Token::Blockquote { raw, text, .. }) => {
+                let old_text_length = text.len();
+                let source = raw.clone() + JsString::from("\n") + JsString::join(lines, "\n");
+                let token = self.blockquote(&source).expect("blockquote must re-lex");
+                let text = token.text();
+                quote.replace_tail(token, old_text_length, &text);
+                None
+            }
+            Some(Token::List { raw, .. }) => {
+                let old_text_length = raw.len();
+                let source = raw.clone() + JsString::from("\n") + JsString::join(lines, "\n");
+                let token = self.list(&source).expect("list must re-lex");
+                let raw = token.raw().clone();
+                let remaining = source.slice(raw.len(), source.len());
+                quote.replace_tail(token, old_text_length, &raw);
+                Some(remaining.split('\n').collect())
+            }
+            _ => Some(lines),
+        }
     }
 
     fn html(&self, source: &JsString) -> Option<Token> {
