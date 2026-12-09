@@ -39,18 +39,14 @@ pub(super) fn parse_path_prefix(prefix: &JsString) -> PathPrefix {
 }
 
 pub(super) fn build_completion_value(path: &JsString, is_at_prefix: bool, is_quoted_prefix: bool) -> JsString {
-    let has_quote = path.contains("\"");
-    let needs_quotes = is_quoted_prefix || has_quote || scalar_values(path).any(is_autocomplete_separator);
+    let needs_quotes = is_quoted_prefix || path.contains("\"") || scalar_values(path).any(is_autocomplete_separator);
     let prefix = if is_at_prefix { "@" } else { "" };
     if !needs_quotes {
         return JsString::from(prefix) + path;
     }
-    // A literal `"` inside the quotes is escaped (and so is `\`), so the quotes stay balanced.
-    let quoted = if has_quote {
-        path.replace("\\", "\\\\").replace("\"", "\\\"")
-    } else {
-        path.clone()
-    };
+    // Inside the quotes `\` and `"` are escaped, so the quotes stay balanced even when the name
+    // ends in `\`.
+    let quoted = path.replace("\\", "\\\\").replace("\"", "\\\"");
     JsString::from(prefix) + "\"" + &quoted + "\""
 }
 

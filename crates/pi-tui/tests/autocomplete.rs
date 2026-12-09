@@ -429,6 +429,7 @@ async fn completion_escapes_a_double_quote_inside_the_quoted_path() {
             ("nested/double\"quote.txt", "x"),
             ("nested/mix\" quote.txt", "x"),
             ("nested/probe\\slash\"quote.txt", "x"),
+            ("nested/back\\ space.txt", "x"),
         ],
     );
     let provider = provider(Vec::new(), base.path().to_str().unwrap(), Some(fd));
@@ -460,6 +461,13 @@ async fn completion_escapes_a_double_quote_inside_the_quoted_path() {
         .expect("@ backslash completion");
     let values: Vec<JsString> = result.items.iter().map(|item| item.value.clone()).collect();
     assert!(values.contains(&(JsString::from("@") + expected)), "{values:?}");
+
+    // A backslash is escaped whenever the path is quoted, not only next to a `"`.
+    let result = suggestions(&provider, &["nested/bac"], 0, 10, true)
+        .await
+        .expect("backslash with space");
+    let values: Vec<JsString> = result.items.iter().map(|item| item.value.clone()).collect();
+    assert_eq!(values, vec![JsString::from("\"nested/back\\\\ space.txt\"")]);
 }
 
 #[tokio::test]
