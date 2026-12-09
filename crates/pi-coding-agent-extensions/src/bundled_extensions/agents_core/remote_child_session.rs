@@ -13,7 +13,10 @@ use crate::core::extensions::types::ExtensionContext;
 use crate::core::multi_agent_store::{AgentLifecycle, AgentTranscriptMetadata, MultiAgentStore, is_active_lifecycle};
 use crate::core::server_remote_grants::{Grantee, RemoteGrantStore};
 
-use super::shared::{AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession, ChildAgentSessionFactory};
+use super::shared::{
+    AttachedSessionFactory, ChildAgentDispatchInput, ChildAgentSession, ChildAgentSessionFactory, ChildModelChange,
+    ChildModelSelection,
+};
 
 #[derive(Clone)]
 struct RemoteChildSession {
@@ -130,6 +133,20 @@ impl RemoteChildSession {
         Ok(())
     }
 
+    /// The worker applies the change from its next model request, then reports its effective values.
+    async fn change_worker_model(&self, change: ChildModelChange) -> Result<ChildModelSelection, JsString> {
+        if let Some((provider, model_id)) = &change.model {
+            self.rpc(pi_js_compat::js_json!({"type":"set_model", "provider":provider, "modelId":model_id}))
+                .await?;
+        }
+        if let Some(level) = change.thinking_level {
+            self.rpc(pi_js_compat::js_json!({"type":"set_thinking_level", "level":level.as_str()}))
+                .await?;
+        }
+        let state = self.rpc(pi_js_compat::js_json!({"type":"get_state"})).await?;
+        read_model_selection(state.get("data"))
+    }
+
     async fn dispose_remote_worker(&self) {
         let finished = self
             .store
@@ -159,6 +176,22 @@ impl RemoteChildSession {
             .await?;
         Ok(())
     }
+}
+
+fn read_model_selection(state: Option<&JsValue>) -> Result<ChildModelSelection, JsString> {
+    let state = state.ok_or_else(|| JsString::from("Remote child state is missing"))?;
+    let model = match state.get("model").filter(|model| !model.is_null()) {
+        Some(model) => Some((
+            encode_node_utf8(&field_string(model.get("provider"))?),
+            encode_node_utf8(&field_string(model.get("id"))?),
+        )),
+        None => None,
+    };
+    let level = state
+        .get("thinkingLevel")
+        .ok_or_else(|| JsString::from("Remote child thinking level is missing"))?;
+    let thinking_level = pi_js_compat::js_json::from_value(level).map_err(|error| JsString::from(error.to_string()))?;
+    Ok(ChildModelSelection { model, thinking_level })
 }
 
 fn is_settled_event(frame: &JsValue, session_id: &JsString) -> bool {
@@ -215,6 +248,14 @@ impl ChildAgentSession for RemoteChildSession {
     fn prompt(&self, text: JsString, _expand_prompt_templates: bool) -> BoxFuture<'static, Result<(), JsString>> {
         let child = self.clone();
         Box::pin(async move { child.run_prompt(text).await })
+    }
+
+    fn change_model(
+        &self,
+        change: ChildModelChange,
+    ) -> Option<BoxFuture<'static, Result<ChildModelSelection, JsString>>> {
+        let child = self.clone();
+        Some(Box::pin(async move { child.change_worker_model(change).await }))
     }
 
     fn transcript(&self) -> Option<AgentTranscriptMetadata> {

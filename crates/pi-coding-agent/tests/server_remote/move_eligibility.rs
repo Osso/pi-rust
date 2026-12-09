@@ -11,14 +11,14 @@ fn path_text(path: &Path) -> String {
     path.to_str().expect("fixture path is UTF-8").to_owned()
 }
 
-struct Machine {
+pub(super) struct Machine {
     root: tempfile::TempDir,
     host: &'static str,
     settings: Value,
 }
 
 impl Machine {
-    fn new(host: &'static str, provider: std::net::SocketAddr, hub: Option<&Machine>) -> Self {
+    pub(super) fn new(host: &'static str, provider: std::net::SocketAddr, hub: Option<&Machine>) -> Self {
         let root = tempfile::tempdir().expect("private machine root");
         for directory in ["agent", "state", "home", "work", "run", "bin", "sessions"] {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
@@ -40,7 +40,7 @@ impl Machine {
         machine
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         self.root.path().join(name)
     }
 
@@ -63,7 +63,8 @@ impl Machine {
     fn write_model(&self, provider: std::net::SocketAddr) {
         let model = json!({"providers":{"remote-fixture":{
             "baseUrl":format!("http://{provider}/v1"), "api":"openai-completions", "apiKey":"fixture-only",
-            "models":[{"id":"remote-model","name":"Remote fixture","reasoning":false,"input":["text"],"contextWindow":64000,"maxTokens":4096,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}]
+            "models":[{"id":"remote-model","name":"Remote fixture","reasoning":false,"input":["text"],"contextWindow":64000,"maxTokens":4096,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}},
+                {"id":"remote-model-2","name":"Second remote fixture","reasoning":false,"input":["text"],"contextWindow":64000,"maxTokens":4096,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0}}]
         }}});
         std::fs::write(self.path("agent/models.json"), model.to_string()).unwrap();
     }
@@ -113,7 +114,7 @@ impl Machine {
         command
     }
 
-    async fn start_daemon(&self) -> (Daemon, Client) {
+    pub(super) async fn start_daemon(&self) -> (Daemon, Client) {
         let stderr = self.path("daemon.stderr");
         // The daemon has no stdin to close and its own process group, so a cancelled test
         // (killed without running drops) would leave it running; tie it to the test thread.
@@ -169,13 +170,13 @@ impl Machine {
     }
 }
 
-struct Daemon {
+pub(super) struct Daemon {
     process: Child,
     stderr: PathBuf,
 }
 
 impl Daemon {
-    async fn stop(mut self) {
+    pub(super) async fn stop(mut self) {
         if self.process.try_wait().unwrap().is_none() {
             let pid = rustix::process::Pid::from_raw(i32::try_from(self.process.id().unwrap()).unwrap()).unwrap();
             let signal = rustix::process::Signal::TERM;
@@ -193,7 +194,7 @@ impl Daemon {
     }
 }
 
-struct Client {
+pub(super) struct Client {
     socket: BufReader<UnixStream>,
     next_id: u64,
 }
@@ -206,7 +207,7 @@ impl Client {
         }
     }
 
-    async fn request(&mut self, command: &str, fields: Value) -> Value {
+    pub(super) async fn request(&mut self, command: &str, fields: Value) -> Value {
         self.next_id += 1;
         let id = format!("fixture-{}", self.next_id);
         let mut fields = fields.as_object().unwrap().clone();
@@ -235,21 +236,21 @@ impl Client {
         .unwrap_or_else(|_| panic!("server timed out during {command}"))
     }
 
-    async fn checked(&mut self, command: &str, fields: Value) -> Value {
+    pub(super) async fn checked(&mut self, command: &str, fields: Value) -> Value {
         let frame = self.request(command, fields).await;
         assert_eq!(frame["success"], true, "{command}: {frame}");
         frame["data"].clone()
     }
 }
 
-struct Session {
-    id: String,
-    runtime: String,
+pub(super) struct Session {
+    pub(super) id: String,
+    pub(super) runtime: String,
     path: PathBuf,
 }
 
 impl Session {
-    async fn start(client: &mut Client, cwd: Value, hidden: bool) -> Self {
+    pub(super) async fn start(client: &mut Client, cwd: Value, hidden: bool) -> Self {
         let data = client
             .checked("start_session", json!({"cwd":cwd,"toolSession":hidden}))
             .await;
@@ -298,7 +299,7 @@ impl Session {
     }
 }
 
-async fn wait_online(hub: &mut Client, host: &str) {
+pub(super) async fn wait_online(hub: &mut Client, host: &str) {
     tokio::time::timeout(TIMEOUT, async {
         loop {
             let data = hub.checked("list_machines", json!({})).await;

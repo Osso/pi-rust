@@ -45,7 +45,7 @@ impl AgentSession {
         lock(&self.inner.session_manager)
             .set_session_model(&JsString::from(&model.provider), &JsString::from(&model.id))
             .map_err(AgentSessionError::from)?;
-        if self.inner.multi_agent_agent_id.is_none() {
+        if !self.is_sub_agent() {
             lock_settings_manager(&self.inner.settings_manager)
                 .set_default_model_and_provider(&model.provider, &model.id);
         }
@@ -145,6 +145,12 @@ impl AgentSession {
     // Thinking level management
     // =========================================================================
 
+    /// A sub-agent's model and effort are its own; they never become the global defaults. A worker
+    /// started for another host's parent is a sub-agent by its transcript, without a local agent ID.
+    fn is_sub_agent(&self) -> bool {
+        self.inner.multi_agent_agent_id.is_some() || lock(&self.inner.session_manager).is_subagent_session()
+    }
+
     pub(super) fn publish_child_agent_model(
         &self,
         model: &Model,
@@ -186,9 +192,7 @@ impl AgentSession {
             lock(&self.inner.session_manager)
                 .set_session_thinking_level(&effective.as_str().into())
                 .map_err(AgentSessionError::from)?;
-            if self.inner.multi_agent_agent_id.is_none()
-                && (self.supports_thinking() || effective != ThinkingLevel::Off)
-            {
+            if !self.is_sub_agent() && (self.supports_thinking() || effective != ThinkingLevel::Off) {
                 lock_settings_manager(&self.inner.settings_manager).set_default_thinking_level(effective);
             }
             self.emit(&AgentSessionEvent::ThinkingLevelChanged(ThinkingLevelChangedEvent {

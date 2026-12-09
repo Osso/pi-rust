@@ -225,6 +225,20 @@ pub struct AttachedSessionDispatchInput {
     pub session_path: JsString,
 }
 
+/// A `set_agent_model` request: a `(provider, modelId)` pair, an effort, or both.
+#[derive(Clone, Debug)]
+pub struct ChildModelChange {
+    pub model: Option<(String, String)>,
+    pub thinking_level: Option<pi_agent_core::harness::types::ThinkingLevel>,
+}
+
+/// A child's effective `(provider, modelId)` and effort after a change.
+#[derive(Clone, Debug)]
+pub struct ChildModelSelection {
+    pub model: Option<(String, String)>,
+    pub thinking_level: pi_agent_core::harness::types::ThinkingLevel,
+}
+
 pub trait ChildAgentSession: Send + Sync {
     fn abort(&self) {}
     fn dispose(&self) -> BoxFuture<'static, Result<(), JsString>> {
@@ -251,6 +265,14 @@ pub trait ChildAgentSession: Send + Sync {
     fn unsubscribe_events(&self, _subscription_id: u64) {}
     /// Live mutation surface when this session supports the `model`/`effort` commands.
     fn session_mutation_target(&self) -> Option<Arc<dyn crate::core::extensions::types::ViewedSessionMutationTarget>> {
+        None
+    }
+    /// Model/effort change for a child whose runtime runs in another process, such as a
+    /// worker on another host; `None` when this session cannot change it that way.
+    fn change_model(
+        &self,
+        _change: ChildModelChange,
+    ) -> Option<BoxFuture<'static, Result<ChildModelSelection, JsString>>> {
         None
     }
     /// Context window usage of this session's own runtime; `None` when it is not known here.

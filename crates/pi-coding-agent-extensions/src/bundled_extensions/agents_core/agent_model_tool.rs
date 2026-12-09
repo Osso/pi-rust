@@ -14,6 +14,7 @@ use crate::core::extensions::types::{ExtensionApi, HandlerError, ViewedSessionMu
 use crate::core::multi_agent_store::{MultiAgentStore, format_inactive_agent_selection_message, is_active_lifecycle};
 
 use super::runtime::MultiAgentRuntimeHandles;
+use super::shared::{ChildAgentSession, ChildModelChange, ChildModelSelection};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -40,11 +41,11 @@ pub fn set_agent_model_schema() -> Value {
 }
 
 /// Resolve an explicit child ID, never the selected/viewed agent.
-pub fn resolve_live_agent_mutation_target(
+fn resolve_live_child_session(
     store: &MultiAgentStore,
     handles: &MultiAgentRuntimeHandles,
     agent_id: &JsString,
-) -> Result<Arc<dyn ViewedSessionMutationTarget>, HandlerError> {
+) -> Result<Arc<dyn ChildAgentSession>, HandlerError> {
     let agent = store
         .get_agent(agent_id)
         .ok_or_else(|| HandlerError::new(js_format!("Agent not found: {}", agent_id)))?;
@@ -57,16 +58,51 @@ pub fn resolve_live_agent_mutation_target(
     if !is_active_lifecycle(agent.lifecycle) {
         return Err(HandlerError::new(format_inactive_agent_selection_message(&agent)));
     }
-    let session = handles
+    handles
         .sessions
         .lock()
         .expect("sessions")
         .get(agent_id)
         .cloned()
-        .ok_or_else(|| HandlerError::new(js_format!("Agent {} is not a live child session", agent_id)))?;
-    session
-        .session_mutation_target()
-        .ok_or_else(|| HandlerError::new(js_format!("Agent {} does not support live session mutation", agent_id)))
+        .ok_or_else(|| HandlerError::new(js_format!("Agent {} is not a live child session", agent_id)))
+}
+
+/// Apply the change to a child whose runtime is in this process.
+async fn change_local_model(
+    target: Arc<dyn ViewedSessionMutationTarget>,
+    change: ChildModelChange,
+) -> Result<ChildModelSelection, HandlerError> {
+    if let Some((provider, model_id)) = &change.model {
+        let model = target
+            .model_registry()
+            .find(provider, model_id)
+            .ok_or_else(|| HandlerError::new(format!("Model not found: {provider}/{model_id}")))?;
+        target
+            .set_model_with_thinking_level(model, change.thinking_level)
+            .await?;
+    } else if let Some(level) = change.thinking_level {
+        target.set_thinking_level(level)?;
+    }
+    Ok(ChildModelSelection {
+        model: target
+            .model()
+            .map(|model| (model.provider.to_string(), model.id.to_string())),
+        thinking_level: target.thinking_level(),
+    })
+}
+
+async fn change_child_model(
+    session: &dyn ChildAgentSession,
+    agent_id: &JsString,
+    change: ChildModelChange,
+) -> Result<ChildModelSelection, HandlerError> {
+    if let Some(target) = session.session_mutation_target() {
+        return change_local_model(target, change).await;
+    }
+    let remote = session
+        .change_model(change)
+        .ok_or_else(|| HandlerError::new(js_format!("Agent {} does not support live session mutation", agent_id)))?;
+    remote.await.map_err(HandlerError::new)
 }
 
 fn read_requested_model(params: &SetAgentModelParams) -> Result<Option<(&str, &str)>, HandlerError> {
@@ -94,32 +130,25 @@ pub async fn set_agent_model(
             "set_agent_model requires provider and modelId, thinkingLevel, or both",
         ));
     }
-    let target = resolve_live_agent_mutation_target(store, handles, &params.agent_id)?;
-    if let Some((provider, model_id)) = requested {
-        let model = target
-            .model_registry()
-            .find(provider, model_id)
-            .ok_or_else(|| HandlerError::new(format!("Model not found: {provider}/{model_id}")))?;
-        target
-            .set_model_with_thinking_level(model, params.thinking_level)
-            .await?;
-    } else if let Some(level) = params.thinking_level {
-        target.set_thinking_level(level)?;
-    }
+    let session = resolve_live_child_session(store, handles, &params.agent_id)?;
+    let change = ChildModelChange {
+        model: requested.map(|(provider, model_id)| (provider.to_owned(), model_id.to_owned())),
+        thinking_level: params.thinking_level,
+    };
+    let selection = change_child_model(session.as_ref(), &params.agent_id, change).await?;
     let name = store.get_agent(&params.agent_id).map_or_else(
         || pi_js_compat::js_json::JsString::from(&params.agent_id),
         |agent| agent.display_name,
     );
-    let model = target.model();
-    let description = model.as_ref().map_or_else(
+    let description = selection.model.as_ref().map_or_else(
         || "no model".to_owned(),
-        |model| format!("{}/{}", model.provider, model.id),
+        |(provider, model_id)| format!("{provider}/{model_id}"),
     );
-    let level = target.thinking_level();
+    let level = selection.thinking_level;
     let mut details = json!({"agentId": params.agent_id});
-    if let Some(model) = model {
-        details["provider"] = json!(model.provider);
-        details["modelId"] = json!(model.id);
+    if let Some((provider, model_id)) = selection.model {
+        details["provider"] = json!(provider);
+        details["modelId"] = json!(model_id);
     }
     details["thinkingLevel"] = json!(level);
     Ok(super::tool_results::tool_result(

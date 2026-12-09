@@ -22,6 +22,9 @@ mod turn_activity;
 #[path = "server_remote/move_eligibility.rs"]
 mod move_eligibility;
 
+#[path = "server_remote/remote_set_model.rs"]
+mod remote_set_model;
+
 struct ModelRequest {
     stream: TcpStream,
     body: Value,
