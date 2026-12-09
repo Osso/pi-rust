@@ -80,11 +80,20 @@ impl FileAuthStorageBackend {
             .map_err(|error| StorageError::filesystem(pi_js_compat::node_fs::node_read_error(&error, &self.auth_path)))
     }
 
+    /// Saves atomically: a reader or a process killed mid-save sees the old or the new file.
     fn write_next(&self, next: Option<String>) -> Result<(), StorageError> {
-        match next {
-            Some(content) => write_auth_file(&self.auth_path, &content),
-            None => Ok(()),
-        }
+        let Some(content) = next else {
+            return Ok(());
+        };
+        let encoded = js_json::encode_node_utf8(&self.auth_path);
+        crate::utils::atomic_file::replace_file_atomically(
+            Path::new(&encoded),
+            content.as_bytes(),
+            Some(AUTH_FILE_MODE),
+        )
+        .map_err(|error| {
+            StorageError::filesystem(pi_js_compat::node_fs::node_fs_error(&error, "open", &self.auth_path))
+        })
     }
 
     fn acquire_sync_with_retry(&self) -> Result<crate::utils::lockfile::LockGuard, StorageError> {

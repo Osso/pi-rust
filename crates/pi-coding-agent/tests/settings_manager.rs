@@ -1054,3 +1054,21 @@ fn preserves_external_warning_siblings_when_toggling_one_warning() {
         json!({"anthropicExtraUsage": false, "extensionNotice": false})
     );
 }
+
+#[test]
+fn save_replaces_the_settings_file_whole_so_an_open_reader_keeps_the_old_content() {
+    let workspace = Workspace::new();
+    workspace.write_global(r#"{"theme":"dark"}"#);
+    let reader_opened_before_save = fs::File::open(workspace.agent_dir.join("settings.json")).unwrap();
+    let mut manager = workspace.manager();
+
+    manager.set_default_thinking_level(pi_agent_core::harness::ThinkingLevel::High);
+    manager.flush();
+
+    assert_eq!(
+        std::io::read_to_string(reader_opened_before_save).unwrap(),
+        r#"{"theme":"dark"}"#
+    );
+    assert_eq!(workspace.global()["defaultThinkingLevel"], "high");
+    assert_eq!(workspace.global()["theme"], "dark");
+}

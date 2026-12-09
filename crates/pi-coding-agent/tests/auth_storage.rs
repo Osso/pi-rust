@@ -343,3 +343,26 @@ async fn settled_waits_for_a_cancelled_refresh_to_persist() {
     assert_eq!(access, Some(JsString::from("rotated-access")));
     unregister_oauth_provider(PROVIDER_ID);
 }
+
+#[test]
+fn set_replaces_a_symlinked_auth_file_whole_and_keeps_the_link() {
+    use std::os::unix::fs::PermissionsExt;
+    let _guard = serial();
+    let dir = temp_dir("atomic-save");
+    let real = dir.join("synced").join("auth.json");
+    fs::create_dir_all(real.parent().unwrap()).unwrap();
+    write_auth(&real, json!({"anthropic": {"type": "api_key", "key": "old"}}));
+    let auth_path = dir.join("auth.json");
+    std::os::unix::fs::symlink(&real, &auth_path).unwrap();
+    let reader_opened_before_save = fs::File::open(&auth_path).unwrap();
+    let storage = AuthStorage::create(Some(&JsString::from(&auth_path.display().to_string()))).unwrap();
+
+    storage.set("anthropic", api_key("new")).unwrap();
+
+    let before: Value = serde_json::from_str(&std::io::read_to_string(reader_opened_before_save).unwrap()).unwrap();
+    assert_eq!(before, json!({"anthropic": {"type": "api_key", "key": "old"}}));
+    assert!(fs::symlink_metadata(&auth_path).unwrap().file_type().is_symlink());
+    let stored: Value = serde_json::from_str(&fs::read_to_string(&real).unwrap()).unwrap();
+    assert_eq!(stored, json!({"anthropic": {"type": "api_key", "key": "new"}}));
+    assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+}

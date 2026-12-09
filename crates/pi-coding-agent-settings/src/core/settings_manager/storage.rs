@@ -106,7 +106,7 @@ impl FileSettingsStorage {
             }
         }
         if let Some(next) = next {
-            fs::write(path, next).map_err(|error| {
+            crate::utils::atomic_file::replace_file_atomically(path, next.as_bytes(), None).map_err(|error| {
                 SettingsFailure::new(pi_js_compat::node_fs::node_fs_error(&error, "open", source_path))
             })?;
         }

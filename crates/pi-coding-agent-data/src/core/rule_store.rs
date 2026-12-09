@@ -273,8 +273,12 @@ pub fn write_permission_rules(options: &WritePermissionRulesOptions) -> Result<(
         })?;
     }
     let content = update_permission_rules_content(current_content.as_deref(), &permission_rules_value)?;
-    std::fs::write(encode_node_utf8(&settings_path), content)
-        .map_err(|error| RuleStoreError::new(node_fs_error(&error, "open", &settings_path)))
+    crate::utils::atomic_file::replace_file_atomically(
+        Path::new(&encode_node_utf8(&settings_path)),
+        content.as_bytes(),
+        None,
+    )
+    .map_err(|error| RuleStoreError::new(node_fs_error(&error, "open", &settings_path)))
 }
 
 fn resolve_settings_path(options: &WritePermissionRulesOptions) -> JsString {

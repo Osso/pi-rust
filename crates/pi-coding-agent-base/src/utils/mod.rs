@@ -1,5 +1,6 @@
 pub mod abort;
 pub mod ansi;
+pub mod atomic_file;
 pub mod chalk;
 pub mod changelog;
 pub mod child_process;
