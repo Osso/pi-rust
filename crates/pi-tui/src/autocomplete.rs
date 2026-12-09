@@ -312,26 +312,8 @@ impl CombinedAutocompleteProvider {
         let overlap = matching_token_suffix_length(&item.value, &after_cursor, prefix, &before_prefix);
         let adjusted_after_cursor = after_cursor.slice(overlap, after_cursor.len());
 
-        let is_slash_command =
-            prefix.starts_with("/") && before_prefix.trim().is_empty() && !prefix.slice(1, prefix.len()).contains("/");
-        if is_slash_command {
-            let remainder_start = adjusted_after_cursor
-                .units()
-                .iter()
-                .position(|unit| is_js_whitespace_unit(*unit))
-                .unwrap_or(adjusted_after_cursor.len());
-            let remainder = adjusted_after_cursor.slice(remainder_start, adjusted_after_cursor.len());
-            let separator = if remainder.starts_with(" ") { "" } else { " " };
-            let new_line = before_prefix.clone() + "/" + &item.value + separator + &remainder;
-            let mut new_lines = lines.to_vec();
-            if let Some(line) = new_lines.get_mut(cursor_line) {
-                *line = new_line;
-            }
-            return CompletionResult {
-                lines: new_lines,
-                cursor_line,
-                cursor_col: before_prefix.len() + item.value.len() + 2,
-            };
+        if is_slash_completion(prefix, &before_prefix) {
+            return apply_slash_completion(lines, cursor_line, item, &before_prefix, &adjusted_after_cursor);
         }
 
         let is_directory = item.label.ends_with("/");
@@ -345,10 +327,7 @@ impl CombinedAutocompleteProvider {
         if prefix.starts_with("@") {
             let suffix = if is_directory { "" } else { " " };
             let new_line = before_prefix.clone() + &item.value + suffix + &adjusted_after_cursor;
-            let mut new_lines = lines.to_vec();
-            if let Some(line) = new_lines.get_mut(cursor_line) {
-                *line = new_line;
-            }
+            let new_lines = replace_completion_line(lines, cursor_line, new_line);
             return CompletionResult {
                 lines: new_lines,
                 cursor_line,
@@ -358,10 +337,7 @@ impl CombinedAutocompleteProvider {
 
         let text_before_cursor = current_line.slice(0, clamp_boundary(&current_line, cursor_col));
         let new_line = before_prefix.clone() + &item.value + &adjusted_after_cursor;
-        let mut new_lines = lines.to_vec();
-        if let Some(line) = new_lines.get_mut(cursor_line) {
-            *line = new_line;
-        }
+        let new_lines = replace_completion_line(lines, cursor_line, new_line);
 
         if text_before_cursor.contains("/") && text_before_cursor.contains(" ") {
             return CompletionResult {
@@ -385,6 +361,41 @@ impl CombinedAutocompleteProvider {
         let typing_slash_command = trimmed.starts_with("/") && !trimmed.contains(" ");
         !typing_slash_command
     }
+}
+
+fn is_slash_completion(prefix: &JsString, before_prefix: &JsString) -> bool {
+    prefix.starts_with("/") && before_prefix.trim().is_empty() && !prefix.slice(1, prefix.len()).contains("/")
+}
+
+fn apply_slash_completion(
+    lines: &[JsString],
+    cursor_line: usize,
+    item: &AutocompleteItem,
+    before_prefix: &JsString,
+    adjusted_after_cursor: &JsString,
+) -> CompletionResult {
+    let remainder_start = adjusted_after_cursor
+        .units()
+        .iter()
+        .position(|unit| is_js_whitespace_unit(*unit))
+        .unwrap_or(adjusted_after_cursor.len());
+    let remainder = adjusted_after_cursor.slice(remainder_start, adjusted_after_cursor.len());
+    let separator = if remainder.starts_with(" ") { "" } else { " " };
+    let new_line = before_prefix.clone() + "/" + &item.value + separator + &remainder;
+    let new_lines = replace_completion_line(lines, cursor_line, new_line);
+    CompletionResult {
+        lines: new_lines,
+        cursor_line,
+        cursor_col: before_prefix.len() + item.value.len() + 2,
+    }
+}
+
+fn replace_completion_line(lines: &[JsString], cursor_line: usize, new_line: JsString) -> Vec<JsString> {
+    let mut new_lines = lines.to_vec();
+    if let Some(line) = new_lines.get_mut(cursor_line) {
+        *line = new_line;
+    }
+    new_lines
 }
 
 #[derive(Clone)]

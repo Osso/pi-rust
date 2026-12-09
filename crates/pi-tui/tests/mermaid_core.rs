@@ -19,6 +19,17 @@ fn strict_streaming_retry_produces_art() {
 }
 
 #[test]
+fn er_diagram_renders_attributes_and_relationship_cardinalities() {
+    let source = "erDiagram\n CUSTOMER {\n int id PK\n }\n CUSTOMER ||--o{ ORDER : owns";
+    let art = mermaid::render(source).expect("valid ER diagram");
+    let text = art.plain_lines.join("\n");
+    for label in ["CUSTOMER", "int id PK", "ORDER", "1 owns 0..*"] {
+        assert!(text.contains(label), "missing {label:?} in {text}");
+    }
+    assert_eq!(art.warnings, Some(Vec::new()));
+}
+
+#[test]
 fn oversized_strict_diagram_does_not_retry() {
     let mut source = String::from("sequenceDiagram\n");
     for n in 0..128 {

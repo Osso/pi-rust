@@ -1265,67 +1265,82 @@ fn parse_er(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> Option<
         warnings: Vec::new(),
         dir: Dir::Down,
     };
-    let mut infos: Vec<ClassInfo> = Vec::new();
-    let mut cur_entity: Option<usize> = None;
-
-    for st in &statements[1..] {
-        if let Some(ei) = cur_entity {
-            if st == "}" {
-                cur_entity = None;
-            } else {
-                push_er_attribute(&mut infos[ei], st);
-            }
-            continue;
-        }
-        if let Some((rel, label_part)) = split_er_relationship(st) {
-            let tokens: Vec<&str> = rel.split_whitespace().collect();
-            let [lhs, op, rhs] = tokens.as_slice() else {
-                return None;
-            };
-            let (card_l, card_r, line) = parse_er_op(op)?;
-            let f = er_entity(&mut graph, &mut infos, lhs)?;
-            let t = er_entity(&mut graph, &mut infos, rhs)?;
-            if graph.edges.len() >= MAX_EDGES {
-                exceeded.set(true);
-                return None;
-            }
-            let rel_label = label_part.map(clean_label).unwrap_or_default();
-            let label = non_empty(
-                [card_l.to_string(), rel_label, card_r.to_string()]
-                    .iter()
-                    .filter(|s| !s.is_empty())
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join(" "),
-            );
-            graph.edges.push(Edge {
-                from: f,
-                to: t,
-                label,
-                head_to: Head::None,
-                head_from: Head::None,
-                line,
-            });
-            continue;
-        }
-        let (decl, open) = match st.strip_suffix('{') {
-            Some(d) => (d.trim(), true),
-            None => (st.as_str(), false),
-        };
-        if decl.is_empty() || decl.split_whitespace().count() != 1 {
-            return None;
-        }
-        let idx = er_entity(&mut graph, &mut infos, decl)?;
-        if open {
-            cur_entity = Some(idx);
-        }
-    }
-
+    let mut infos = Vec::new();
+    parse_er_statements(&mut graph, &mut infos, &statements[1..])?;
     if graph.nodes.is_empty() {
         return None;
     }
     sync_infos(&graph, &mut infos);
     Some((graph, infos))
+}
+
+fn parse_er_statements(graph: &mut Graph, infos: &mut Vec<ClassInfo>, statements: &[String]) -> Option<()> {
+    let mut cur_entity: Option<usize> = None;
+    for st in statements {
+        if cur_entity.is_some() && st == "}" {
+            cur_entity = None;
+            continue;
+        }
+        if let Some(ei) = cur_entity {
+            push_er_attribute(&mut infos[ei], st);
+            continue;
+        }
+        if let Some((rel, label_part)) = split_er_relationship(st) {
+            push_er_relationship(graph, infos, rel, label_part)?;
+            continue;
+        }
+        cur_entity = parse_er_declaration(graph, infos, st)?;
+    }
+    Some(())
+}
+
+fn parse_er_declaration(graph: &mut Graph, infos: &mut Vec<ClassInfo>, st: &str) -> Option<Option<usize>> {
+    let (decl, open) = match st.strip_suffix('{') {
+        Some(d) => (d.trim(), true),
+        None => (st, false),
+    };
+    if decl.is_empty() || decl.split_whitespace().count() != 1 {
+        return None;
+    }
+    let idx = er_entity(graph, infos, decl)?;
+    Some(open.then_some(idx))
+}
+
+fn push_er_relationship(
+    graph: &mut Graph,
+    infos: &mut Vec<ClassInfo>,
+    rel: &str,
+    label_part: Option<&str>,
+) -> Option<()> {
+    let tokens: Vec<&str> = rel.split_whitespace().collect();
+    let [lhs, op, rhs] = tokens.as_slice() else {
+        return None;
+    };
+    let (card_l, card_r, line) = parse_er_op(op)?;
+    let from = er_entity(graph, infos, lhs)?;
+    let to = er_entity(graph, infos, rhs)?;
+    if graph.edges.len() >= MAX_EDGES {
+        graph.exceeded.set(true);
+        return None;
+    }
+    let rel_label = label_part.map(clean_label).unwrap_or_default();
+    let label = non_empty(
+        [card_l.to_string(), rel_label, card_r.to_string()]
+            .iter()
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" "),
+    );
+    graph.edges.push(Edge {
+        from,
+        to,
+        label,
+        head_to: Head::None,
+        head_from: Head::None,
+        line,
+    });
+    Some(())
 }
 
 fn er_entity(graph: &mut Graph, infos: &mut Vec<ClassInfo>, token: &str) -> Option<usize> {
@@ -1893,11 +1908,7 @@ fn layout_canvas(graph: &Graph, extras: &[NodeExtra], max_width: Option<usize>) 
     let ranks = compute_ranks(graph);
     let max_rank = *ranks.iter().max().unwrap_or(&0);
 
-    let mut by_rank: Vec<Vec<usize>> = vec![Vec::new(); max_rank + 1];
-    for (idx, &r) in ranks.iter().enumerate() {
-        by_rank[r].push(idx);
-    }
-    order_ranks(&mut by_rank, &graph.edges, &ranks);
+    let by_rank = ordered_rank_rows(graph, &ranks, max_rank);
 
     let wrapped: Vec<Vec<String>> = graph
         .nodes
@@ -1938,13 +1949,38 @@ fn layout_canvas(graph: &Graph, extras: &[NodeExtra], max_width: Option<usize>) 
     }
 
     let mut canvas = Canvas::new(canvas_w, canvas_h);
-    for idx in 0..n {
+    draw_layout_nodes(&mut canvas, graph, extras, &placed, &wrapped);
+    draw_layout_edges(&mut canvas, graph, &placed, &plan, vertical);
+    canvas.finalize_mask();
+    Ok(canvas)
+}
+
+fn ordered_rank_rows(graph: &Graph, ranks: &[usize], max_rank: usize) -> Vec<Vec<usize>> {
+    let mut by_rank = vec![Vec::new(); max_rank + 1];
+    for (idx, &r) in ranks.iter().enumerate() {
+        by_rank[r].push(idx);
+    }
+    order_ranks(&mut by_rank, &graph.edges, ranks);
+    by_rank
+}
+
+fn draw_layout_nodes(
+    canvas: &mut Canvas,
+    graph: &Graph,
+    extras: &[NodeExtra],
+    placed: &[Placed],
+    wrapped: &[Vec<String>],
+) {
+    for (idx, node) in graph.nodes.iter().enumerate() {
         match &extras[idx] {
-            NodeExtra::Frame(sub) => draw_frame(&mut canvas, &placed[idx], &graph.nodes[idx].label, sub),
-            NodeExtra::Compartments(sections) => draw_class_box(&mut canvas, &placed[idx], sections),
-            NodeExtra::Plain => draw_box(&mut canvas, &placed[idx], &wrapped[idx], graph.nodes[idx].shape),
+            NodeExtra::Frame(sub) => draw_frame(canvas, &placed[idx], &node.label, sub),
+            NodeExtra::Compartments(sections) => draw_class_box(canvas, &placed[idx], sections),
+            NodeExtra::Plain => draw_box(canvas, &placed[idx], &wrapped[idx], node.shape),
         }
     }
+}
+
+fn draw_layout_edges(canvas: &mut Canvas, graph: &Graph, placed: &[Placed], plan: &RoutePlan, vertical: bool) {
     for (i, edge) in graph.edges.iter().enumerate() {
         canvas.cur_style = match edge.line {
             LineKind::Solid => STY_SOLID,
@@ -1952,7 +1988,7 @@ fn layout_canvas(graph: &Graph, extras: &[NodeExtra], max_width: Option<usize>) 
             LineKind::Thick => STY_THICK,
         };
         if edge.from == edge.to {
-            route_self(&mut canvas, &placed[edge.from], edge);
+            route_self(canvas, &placed[edge.from], edge);
             continue;
         }
         let (from, to) = (&placed[edge.from], &placed[edge.to]);
@@ -1960,15 +1996,12 @@ fn layout_canvas(graph: &Graph, extras: &[NodeExtra], max_width: Option<usize>) 
         let bus = plan.band_end[from.rank] + plan.edge_bus[i];
         let lane = plan.lane_base + plan.edge_lane[i];
         match (vertical, adjacent) {
-            (true, true) => route_forward(&mut canvas, from, to, edge, bus),
-            (true, false) => route_back(&mut canvas, from, to, edge, lane),
-            (false, true) => route_forward_lr(&mut canvas, from, to, edge, bus),
-            (false, false) => route_back_lr(&mut canvas, from, to, edge, lane),
+            (true, true) => route_forward(canvas, from, to, edge, bus),
+            (true, false) => route_back(canvas, from, to, edge, lane),
+            (false, true) => route_forward_lr(canvas, from, to, edge, bus),
+            (false, false) => route_back_lr(canvas, from, to, edge, lane),
         }
     }
-
-    canvas.finalize_mask();
-    Ok(canvas)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -2233,14 +2266,14 @@ fn place_td(
     placed: &mut [Placed],
 ) -> RoutePlan {
     let centers = assign_positions(by_rank, &sizes.lay_w, GAP_X, &graph.edges, ranks);
-    let (edge_bus, bus_tracks) = assign_td_bus_tracks(graph, ranks, &centers, max_rank);
+    let (edge_bus, bus_tracks) = assign_bus_tracks(graph, ranks, &centers, max_rank, false);
     let (rank_h, rank_y) = measure_td_rank_bands(by_rank, sizes, max_rank, &bus_tracks);
     let canvas_h = rank_y[max_rank] + rank_h[max_rank];
     let band_end = (0..=max_rank).map(|r| rank_y[r] + rank_h[r]).collect();
 
     let diagram_w = place_td_nodes(by_rank, sizes, &centers, &rank_h, &rank_y, placed);
     let content_w = measure_td_content_width(graph, ranks, placed, diagram_w);
-    let (canvas_w, lane_base, edge_lane) = assign_td_lanes(graph, ranks, placed, content_w);
+    let (canvas_w, lane_base, edge_lane) = assign_lanes(graph, ranks, placed, content_w, true);
 
     RoutePlan {
         canvas: (canvas_w, canvas_h),
@@ -2251,16 +2284,17 @@ fn place_td(
     }
 }
 
-fn assign_td_bus_tracks(
+fn assign_bus_tracks(
     graph: &Graph,
     ranks: &[usize],
     centers: &[usize],
     max_rank: usize,
+    exact: bool,
 ) -> (Vec<usize>, Vec<usize>) {
     let mut edge_bus = vec![0usize; graph.edges.len()];
     let mut bus_tracks = vec![0usize; max_rank + 1];
     for (r, tracks) in bus_tracks.iter_mut().enumerate().take(max_rank) {
-        let spans = bus_spans_td(graph, ranks, centers, r, false);
+        let spans = bus_spans_td(graph, ranks, centers, r, exact);
         if spans.is_empty() {
             continue;
         }
@@ -2354,17 +2388,23 @@ fn measure_td_content_width(graph: &Graph, ranks: &[usize], placed: &[Placed], d
     content_w
 }
 
-fn assign_td_lanes(graph: &Graph, ranks: &[usize], placed: &[Placed], content_w: usize) -> (usize, usize, Vec<usize>) {
+fn assign_lanes(
+    graph: &Graph,
+    ranks: &[usize],
+    placed: &[Placed],
+    content_extent: usize,
+    vertical: bool,
+) -> (usize, usize, Vec<usize>) {
     let mut edge_lane = vec![0usize; graph.edges.len()];
-    let lanes = lane_spans(graph, ranks, placed, true);
+    let lanes = lane_spans(graph, ranks, placed, vertical);
     if lanes.is_empty() {
-        return (content_w, 0, edge_lane);
+        return (content_extent, 0, edge_lane);
     }
     let (assigned, count) = assign_tracks(&lanes);
     for (idx, slot) in assigned {
         edge_lane[idx] = slot;
     }
-    (content_w + 1 + count, content_w + 1, edge_lane)
+    (content_extent + 1 + count, content_extent + 1, edge_lane)
 }
 
 fn place_lr(
@@ -2380,6 +2420,26 @@ fn place_lr(
         .map(|row| row.iter().map(|&i| sizes.box_w[i]).max().unwrap_or(0))
         .collect();
 
+    let base_gap = measure_lr_base_gap(graph, ranks);
+    let centers = assign_positions(by_rank, &sizes.lay_h, 1, &graph.edges, ranks);
+    let (edge_bus, bus_tracks) = assign_bus_tracks(graph, ranks, &centers, max_rank, true);
+    let rank_x = measure_lr_rank_positions(max_rank, &col_w, &bus_tracks, base_gap);
+    let canvas_w = rank_x[max_rank] + col_w[max_rank] + measure_lr_self_label_margin(&by_rank[max_rank], sizes);
+    let band_end = (0..=max_rank).map(|r| rank_x[r] + col_w[r]).collect();
+
+    let diagram_h = place_lr_nodes(by_rank, sizes, &centers, &rank_x, placed);
+    let (canvas_h, lane_base, edge_lane) = assign_lanes(graph, ranks, placed, diagram_h, false);
+
+    RoutePlan {
+        canvas: (canvas_w, canvas_h),
+        band_end,
+        edge_bus,
+        lane_base,
+        edge_lane,
+    }
+}
+
+fn measure_lr_base_gap(graph: &Graph, ranks: &[usize]) -> usize {
     let max_label = graph
         .edges
         .iter()
@@ -2387,39 +2447,34 @@ fn place_lr(
         .filter_map(|e| e.label.as_ref().map(|l| l.width().min(MAX_LABEL)))
         .max()
         .unwrap_or(0);
-    let base_gap = (GAP_X + 1).max(max_label + 3);
+    (GAP_X + 1).max(max_label + 3)
+}
 
-    let centers = assign_positions(by_rank, &sizes.lay_h, 1, &graph.edges, ranks);
-
-    let mut edge_bus = vec![0usize; graph.edges.len()];
-    let mut bus_tracks = vec![0usize; max_rank + 1];
-    for (r, tracks) in bus_tracks.iter_mut().enumerate().take(max_rank) {
-        let spans = bus_spans_td(graph, ranks, &centers, r, true);
-        if spans.is_empty() {
-            continue;
-        }
-        let (assigned, count) = assign_tracks(&spans);
-        for (idx, slot) in assigned {
-            edge_bus[idx] = slot;
-        }
-        *tracks = count;
-    }
-
+fn measure_lr_rank_positions(max_rank: usize, col_w: &[usize], bus_tracks: &[usize], base_gap: usize) -> Vec<usize> {
     let mut rank_x = vec![0usize; max_rank + 1];
     for r in 1..=max_rank {
         let gap = base_gap.max(bus_tracks[r - 1] + 1);
         rank_x[r] = rank_x[r - 1] + col_w[r - 1] + gap;
     }
-    let canvas_w = rank_x[max_rank]
-        + col_w[max_rank]
-        + by_rank[max_rank]
-            .iter()
-            .filter(|&&i| sizes.extra_h[i] > 0 && sizes.self_label_w[i] > 0)
-            .map(|&i| 2 + sizes.self_label_w[i])
-            .max()
-            .unwrap_or(0);
-    let band_end: Vec<usize> = (0..=max_rank).map(|r| rank_x[r] + col_w[r]).collect();
+    rank_x
+}
 
+fn measure_lr_self_label_margin(last_rank: &[usize], sizes: &NodeSizes) -> usize {
+    last_rank
+        .iter()
+        .filter(|&&i| sizes.extra_h[i] > 0 && sizes.self_label_w[i] > 0)
+        .map(|&i| 2 + sizes.self_label_w[i])
+        .max()
+        .unwrap_or(0)
+}
+
+fn place_lr_nodes(
+    by_rank: &[Vec<usize>],
+    sizes: &NodeSizes,
+    centers: &[usize],
+    rank_x: &[usize],
+    placed: &mut [Placed],
+) -> usize {
     let mut diagram_h = 1;
     for (r, row) in by_rank.iter().enumerate() {
         let x = rank_x[r];
@@ -2441,25 +2496,7 @@ fn place_lr(
         }
     }
 
-    let mut edge_lane = vec![0usize; graph.edges.len()];
-    let lanes = lane_spans(graph, ranks, placed, false);
-    let (canvas_h, lane_base) = if lanes.is_empty() {
-        (diagram_h, 0)
-    } else {
-        let (assigned, count) = assign_tracks(&lanes);
-        for (idx, slot) in assigned {
-            edge_lane[idx] = slot;
-        }
-        (diagram_h + 1 + count, diagram_h + 1)
-    };
-
-    RoutePlan {
-        canvas: (canvas_w, canvas_h),
-        band_end,
-        edge_bus,
-        lane_base,
-        edge_lane,
-    }
+    diagram_h
 }
 
 struct RoutePlan {

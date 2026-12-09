@@ -107,66 +107,74 @@ impl AnsiCodeTracker {
             return;
         }
 
+        self.apply_sgr_parameters(&params);
+    }
+
+    fn apply_sgr_parameters(&mut self, params: &JsString) {
         let parts: Vec<JsString> = params.split(';').collect();
         let mut index = 0;
         while index < parts.len() {
             let code = parse_sgr_number(&parts[index]);
-
-            if matches!(code, Some(38) | Some(48)) {
-                if parts.get(index + 1).is_some_and(|part| part == "5") && parts.get(index + 2).is_some() {
-                    let color_code = JsString::join(parts[index..index + 3].iter(), ";");
-                    if code == Some(38) {
-                        self.fg_color = Some(color_code);
-                    } else {
-                        self.bg_color = Some(color_code);
-                    }
-                    index += 3;
-                    continue;
-                }
-                if parts.get(index + 1).is_some_and(|part| part == "2") && parts.get(index + 4).is_some() {
-                    let color_code = JsString::join(parts[index..index + 5].iter(), ";");
-                    if code == Some(38) {
-                        self.fg_color = Some(color_code);
-                    } else {
-                        self.bg_color = Some(color_code);
-                    }
-                    index += 5;
-                    continue;
-                }
+            if let Some(consumed) = self.apply_extended_color(code, &parts[index..]) {
+                index += consumed;
+                continue;
             }
-
-            match code {
-                Some(0) => self.reset(),
-                Some(1) => self.bold = true,
-                Some(2) => self.dim = true,
-                Some(3) => self.italic = true,
-                Some(4) => self.underline = true,
-                Some(5) => self.blink = true,
-                Some(7) => self.inverse = true,
-                Some(8) => self.hidden = true,
-                Some(9) => self.strikethrough = true,
-                Some(21) => self.bold = false,
-                Some(22) => {
-                    self.bold = false;
-                    self.dim = false;
-                }
-                Some(23) => self.italic = false,
-                Some(24) => self.underline = false,
-                Some(25) => self.blink = false,
-                Some(27) => self.inverse = false,
-                Some(28) => self.hidden = false,
-                Some(29) => self.strikethrough = false,
-                Some(39) => self.fg_color = None,
-                Some(49) => self.bg_color = None,
-                Some(value) if (30..=37).contains(&value) || (90..=97).contains(&value) => {
-                    self.fg_color = Some(JsString::from(value.to_string()));
-                }
-                Some(value) if (40..=47).contains(&value) || (100..=107).contains(&value) => {
-                    self.bg_color = Some(JsString::from(value.to_string()));
-                }
-                _ => {}
-            }
+            self.apply_sgr_code(code);
             index += 1;
+        }
+    }
+
+    fn apply_extended_color(&mut self, code: Option<i64>, parts: &[JsString]) -> Option<usize> {
+        if !matches!(code, Some(38) | Some(48)) {
+            return None;
+        }
+        let consumed = if parts.get(1).is_some_and(|part| part == "5") && parts.get(2).is_some() {
+            3
+        } else if parts.get(1).is_some_and(|part| part == "2") && parts.get(4).is_some() {
+            5
+        } else {
+            return None;
+        };
+        let color_code = JsString::join(parts[..consumed].iter(), ";");
+        if code == Some(38) {
+            self.fg_color = Some(color_code);
+        } else {
+            self.bg_color = Some(color_code);
+        }
+        Some(consumed)
+    }
+
+    fn apply_sgr_code(&mut self, code: Option<i64>) {
+        match code {
+            Some(0) => self.reset(),
+            Some(1) => self.bold = true,
+            Some(2) => self.dim = true,
+            Some(3) => self.italic = true,
+            Some(4) => self.underline = true,
+            Some(5) => self.blink = true,
+            Some(7) => self.inverse = true,
+            Some(8) => self.hidden = true,
+            Some(9) => self.strikethrough = true,
+            Some(21) => self.bold = false,
+            Some(22) => {
+                self.bold = false;
+                self.dim = false;
+            }
+            Some(23) => self.italic = false,
+            Some(24) => self.underline = false,
+            Some(25) => self.blink = false,
+            Some(27) => self.inverse = false,
+            Some(28) => self.hidden = false,
+            Some(29) => self.strikethrough = false,
+            Some(39) => self.fg_color = None,
+            Some(49) => self.bg_color = None,
+            Some(value) if (30..=37).contains(&value) || (90..=97).contains(&value) => {
+                self.fg_color = Some(JsString::from(value.to_string()));
+            }
+            Some(value) if (40..=47).contains(&value) || (100..=107).contains(&value) => {
+                self.bg_color = Some(JsString::from(value.to_string()));
+            }
+            _ => {}
         }
     }
 
