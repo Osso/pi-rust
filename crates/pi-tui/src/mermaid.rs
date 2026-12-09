@@ -2233,11 +2233,34 @@ fn place_td(
     placed: &mut [Placed],
 ) -> RoutePlan {
     let centers = assign_positions(by_rank, &sizes.lay_w, GAP_X, &graph.edges, ranks);
+    let (edge_bus, bus_tracks) = assign_td_bus_tracks(graph, ranks, &centers, max_rank);
+    let (rank_h, rank_y) = measure_td_rank_bands(by_rank, sizes, max_rank, &bus_tracks);
+    let canvas_h = rank_y[max_rank] + rank_h[max_rank];
+    let band_end = (0..=max_rank).map(|r| rank_y[r] + rank_h[r]).collect();
 
+    let diagram_w = place_td_nodes(by_rank, sizes, &centers, &rank_h, &rank_y, placed);
+    let content_w = measure_td_content_width(graph, ranks, placed, diagram_w);
+    let (canvas_w, lane_base, edge_lane) = assign_td_lanes(graph, ranks, placed, content_w);
+
+    RoutePlan {
+        canvas: (canvas_w, canvas_h),
+        band_end,
+        edge_bus,
+        lane_base,
+        edge_lane,
+    }
+}
+
+fn assign_td_bus_tracks(
+    graph: &Graph,
+    ranks: &[usize],
+    centers: &[usize],
+    max_rank: usize,
+) -> (Vec<usize>, Vec<usize>) {
     let mut edge_bus = vec![0usize; graph.edges.len()];
     let mut bus_tracks = vec![0usize; max_rank + 1];
     for (r, tracks) in bus_tracks.iter_mut().enumerate().take(max_rank) {
-        let spans = bus_spans_td(graph, ranks, &centers, r, false);
+        let spans = bus_spans_td(graph, ranks, centers, r, false);
         if spans.is_empty() {
             continue;
         }
@@ -2247,7 +2270,15 @@ fn place_td(
         }
         *tracks = count;
     }
+    (edge_bus, bus_tracks)
+}
 
+fn measure_td_rank_bands(
+    by_rank: &[Vec<usize>],
+    sizes: &NodeSizes,
+    max_rank: usize,
+    bus_tracks: &[usize],
+) -> (Vec<usize>, Vec<usize>) {
     let rank_h: Vec<usize> = by_rank
         .iter()
         .map(|row| {
@@ -2262,9 +2293,17 @@ fn place_td(
         let gap = GAP_Y.max(bus_tracks[r - 1] + 1);
         rank_y[r] = rank_y[r - 1] + rank_h[r - 1] + gap;
     }
-    let canvas_h = rank_y[max_rank] + rank_h[max_rank];
-    let band_end: Vec<usize> = (0..=max_rank).map(|r| rank_y[r] + rank_h[r]).collect();
+    (rank_h, rank_y)
+}
 
+fn place_td_nodes(
+    by_rank: &[Vec<usize>],
+    sizes: &NodeSizes,
+    centers: &[usize],
+    rank_h: &[usize],
+    rank_y: &[usize],
+    placed: &mut [Placed],
+) -> usize {
     let mut diagram_w = 1;
     for (r, row) in by_rank.iter().enumerate() {
         for &idx in row {
@@ -2282,47 +2321,50 @@ fn place_td(
                 cy: y + h / 2,
                 rank: r,
             };
-            diagram_w = diagram_w.max(x + w);
-            if sizes.extra_h[idx] > 0 && sizes.self_label_w[idx] > 0 {
-                diagram_w = diagram_w.max(x + w + 2 + sizes.self_label_w[idx]);
-            }
+            diagram_w = extend_td_node_width(diagram_w, x, w, sizes, idx);
         }
     }
+    diagram_w
+}
 
+fn extend_td_node_width(diagram_w: usize, x: usize, w: usize, sizes: &NodeSizes, idx: usize) -> usize {
+    let diagram_w = diagram_w.max(x + w);
+    if sizes.extra_h[idx] > 0 && sizes.self_label_w[idx] > 0 {
+        return diagram_w.max(x + w + 2 + sizes.self_label_w[idx]);
+    }
+    diagram_w
+}
+
+fn measure_td_content_width(graph: &Graph, ranks: &[usize], placed: &[Placed], diagram_w: usize) -> usize {
     let mut content_w = diagram_w;
     for e in &graph.edges {
         if e.from == e.to {
             continue;
         }
-        if let Some(label) = &e.label {
-            let lw = label.width().min(MAX_LABEL);
-            if ranks[e.to] == ranks[e.from] + 1 {
-                content_w = content_w.max(placed[e.to].cx + 2 + lw);
-            } else {
-                content_w = content_w.max(diagram_w + lw + 1);
-            }
+        let Some(label) = &e.label else {
+            continue;
+        };
+        let lw = label.width().min(MAX_LABEL);
+        if ranks[e.to] == ranks[e.from] + 1 {
+            content_w = content_w.max(placed[e.to].cx + 2 + lw);
+        } else {
+            content_w = content_w.max(diagram_w + lw + 1);
         }
     }
+    content_w
+}
 
+fn assign_td_lanes(graph: &Graph, ranks: &[usize], placed: &[Placed], content_w: usize) -> (usize, usize, Vec<usize>) {
     let mut edge_lane = vec![0usize; graph.edges.len()];
     let lanes = lane_spans(graph, ranks, placed, true);
-    let (canvas_w, lane_base) = if lanes.is_empty() {
-        (content_w, 0)
-    } else {
-        let (assigned, count) = assign_tracks(&lanes);
-        for (idx, slot) in assigned {
-            edge_lane[idx] = slot;
-        }
-        (content_w + 1 + count, content_w + 1)
-    };
-
-    RoutePlan {
-        canvas: (canvas_w, canvas_h),
-        band_end,
-        edge_bus,
-        lane_base,
-        edge_lane,
+    if lanes.is_empty() {
+        return (content_w, 0, edge_lane);
     }
+    let (assigned, count) = assign_tracks(&lanes);
+    for (idx, slot) in assigned {
+        edge_lane[idx] = slot;
+    }
+    (content_w + 1 + count, content_w + 1, edge_lane)
 }
 
 fn place_lr(
@@ -3282,96 +3324,20 @@ fn note_geometry(xs: &[usize], anchor: &NoteAnchor, text_w: usize) -> (usize, us
 }
 
 fn layout_sequence(seq: &Sequence, styles: &MermaidStyles, max_width: Option<usize>) -> Result<MermaidArt, Oversize> {
-    let n = seq.labels.len();
     let labels: Vec<String> = seq.labels.iter().map(|l| fit_label(l, WRAP_WIDTH)).collect();
     let box_w: Vec<usize> = labels.iter().map(|l| l.width().max(1) + 2 * PAD + 2).collect();
     let box_h = 3usize;
 
     let xs = sequence_positions(seq, &box_w);
-
-    let mut canvas_w = xs[n - 1] + box_w[n - 1].div_ceil(2) + 1;
-    for item in &seq.items {
-        match item {
-            SeqItem::Message { from, to, text, .. } if from == to => {
-                canvas_w = canvas_w.max(xs[*from] + 5 + sequence_item_text_width(text.as_deref()) + 1);
-            }
-            SeqItem::Note { anchor, text } => {
-                let (x, w) = note_geometry(&xs, anchor, text.width());
-                canvas_w = canvas_w.max(x + w + 1);
-            }
-            SeqItem::Divider { text } => {
-                canvas_w = canvas_w.max(text.width() + 4);
-            }
-            _ => {}
-        }
-    }
-
-    let mut rows: Vec<usize> = Vec::with_capacity(seq.items.len());
-    let mut y = box_h + 1;
-    for item in &seq.items {
-        rows.push(y);
-        y += match item {
-            SeqItem::Message { from, to, text, .. } => {
-                if from == to {
-                    4
-                } else if text.is_some() {
-                    3
-                } else {
-                    2
-                }
-            }
-            SeqItem::Note { .. } => 4,
-            SeqItem::Divider { .. } => 2,
-        };
-    }
-    let bottom_top = y;
+    let canvas_w = measure_sequence_width(seq, &xs, &box_w);
+    let (rows, bottom_top) = sequence_item_rows(seq, box_h);
     let canvas_h = bottom_top + box_h;
-
-    if let Some(mw) = max_width
-        && canvas_w > mw
-    {
-        return Err(Oversize::Width);
-    }
-    if canvas_w.saturating_mul(canvas_h) > MAX_CANVAS_CELLS {
-        return Err(Oversize::Cells);
-    }
+    check_sequence_canvas_size(canvas_w, canvas_h, max_width)?;
 
     let mut canvas = Canvas::new(canvas_w, canvas_h);
-    for i in 0..n {
-        for by in [0, bottom_top] {
-            let p = Placed {
-                x: xs[i].saturating_sub(box_w[i] / 2),
-                y: by,
-                w: box_w[i],
-                h: box_h,
-                cx: xs[i],
-                cy: by + 1,
-                rank: 0,
-            };
-            draw_box(&mut canvas, &p, std::slice::from_ref(&labels[i]), Shape::Rect);
-        }
-    }
-    for (item, &r) in seq.items.iter().zip(&rows) {
-        if let SeqItem::Note { anchor, text } = item {
-            let (x, w) = note_geometry(&xs, anchor, text.width());
-            let p = Placed {
-                x,
-                y: r,
-                w,
-                h: 3,
-                cx: x + w / 2,
-                cy: r + 1,
-                rank: 0,
-            };
-            draw_box(&mut canvas, &p, std::slice::from_ref(text), Shape::Rect);
-        }
-    }
-    for &x in &xs {
-        canvas.junction(x, box_h - 1, D);
-        canvas.seg_v(x, box_h, bottom_top - 1);
-        canvas.junction(x, bottom_top, U);
-    }
-
+    draw_sequence_participants(&mut canvas, &labels, &xs, &box_w, box_h, bottom_top);
+    draw_sequence_notes(&mut canvas, seq, &xs, &rows);
+    draw_sequence_lifelines(&mut canvas, &xs, box_h, bottom_top);
     draw_sequence_items(&mut canvas, seq, &xs, &rows);
 
     canvas.finalize_mask();
@@ -3382,6 +3348,109 @@ fn layout_sequence(seq: &Sequence, styles: &MermaidStyles, max_width: Option<usi
         warnings: Some(Vec::new()),
         width: 0,
     })
+}
+
+fn check_sequence_canvas_size(canvas_w: usize, canvas_h: usize, max_width: Option<usize>) -> Result<(), Oversize> {
+    if let Some(mw) = max_width
+        && canvas_w > mw
+    {
+        return Err(Oversize::Width);
+    }
+    if canvas_w.saturating_mul(canvas_h) > MAX_CANVAS_CELLS {
+        return Err(Oversize::Cells);
+    }
+    Ok(())
+}
+
+fn measure_sequence_width(seq: &Sequence, xs: &[usize], box_w: &[usize]) -> usize {
+    let n = seq.labels.len();
+    let mut canvas_w = xs[n - 1] + box_w[n - 1].div_ceil(2) + 1;
+    for item in &seq.items {
+        match item {
+            SeqItem::Message { from, to, text, .. } if from == to => {
+                canvas_w = canvas_w.max(xs[*from] + 5 + sequence_item_text_width(text.as_deref()) + 1);
+            }
+            SeqItem::Note { anchor, text } => {
+                let (x, w) = note_geometry(xs, anchor, text.width());
+                canvas_w = canvas_w.max(x + w + 1);
+            }
+            SeqItem::Divider { text } => {
+                canvas_w = canvas_w.max(text.width() + 4);
+            }
+            _ => {}
+        }
+    }
+    canvas_w
+}
+
+fn sequence_item_rows(seq: &Sequence, box_h: usize) -> (Vec<usize>, usize) {
+    let mut rows = Vec::with_capacity(seq.items.len());
+    let mut y = box_h + 1;
+    for item in &seq.items {
+        rows.push(y);
+        y += sequence_item_height(item);
+    }
+    (rows, y)
+}
+
+fn sequence_item_height(item: &SeqItem) -> usize {
+    match item {
+        SeqItem::Message { from, to, .. } if from == to => 4,
+        SeqItem::Message { text, .. } if text.is_some() => 3,
+        SeqItem::Message { .. } => 2,
+        SeqItem::Note { .. } => 4,
+        SeqItem::Divider { .. } => 2,
+    }
+}
+
+fn draw_sequence_participants(
+    canvas: &mut Canvas,
+    labels: &[String],
+    xs: &[usize],
+    box_w: &[usize],
+    box_h: usize,
+    bottom_top: usize,
+) {
+    for (i, label) in labels.iter().enumerate() {
+        for by in [0, bottom_top] {
+            let p = Placed {
+                x: xs[i].saturating_sub(box_w[i] / 2),
+                y: by,
+                w: box_w[i],
+                h: box_h,
+                cx: xs[i],
+                cy: by + 1,
+                rank: 0,
+            };
+            draw_box(canvas, &p, std::slice::from_ref(label), Shape::Rect);
+        }
+    }
+}
+
+fn draw_sequence_notes(canvas: &mut Canvas, seq: &Sequence, xs: &[usize], rows: &[usize]) {
+    for (item, &r) in seq.items.iter().zip(rows) {
+        if let SeqItem::Note { anchor, text } = item {
+            let (x, w) = note_geometry(xs, anchor, text.width());
+            let p = Placed {
+                x,
+                y: r,
+                w,
+                h: 3,
+                cx: x + w / 2,
+                cy: r + 1,
+                rank: 0,
+            };
+            draw_box(canvas, &p, std::slice::from_ref(text), Shape::Rect);
+        }
+    }
+}
+
+fn draw_sequence_lifelines(canvas: &mut Canvas, xs: &[usize], box_h: usize, bottom_top: usize) {
+    for &x in xs {
+        canvas.junction(x, box_h - 1, D);
+        canvas.seg_v(x, box_h, bottom_top - 1);
+        canvas.junction(x, bottom_top, U);
+    }
 }
 
 fn sequence_item_text_width(text: Option<&str>) -> usize {
