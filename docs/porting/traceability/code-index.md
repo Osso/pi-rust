@@ -18,5 +18,6 @@ Differential: `oracle/coding-agent-code-index-tools-oracle.ts` (request `27700`,
 
 ## Discrepancies
 
+- [x] `outline`, `symbol`, and `references` skip tool approval like `read` and `grep` (user-approved 2026-12-09). `agent_session::never_ask_deny_runs_read_only_builtins_but_blocks_write`.
 - Spawn failures report `Failed to run code-index: spawn code-index <CODE>` (Node's `error.message` shape); the local binary is expected on `PATH`.
 - Bug-hunt fix (w39): abort sends SIGTERM and rejects without waiting (child reaped in the background); empty optional filters are omitted (JS truthiness); the collapsed hint keeps the space before the key. Tests `abort_sends_sigterm_and_rejects_without_waiting_for_exit`, `empty_optional_filters_are_omitted_like_js_falsy_values`, `collapsed_result_separates_the_expand_hint_with_a_space`.

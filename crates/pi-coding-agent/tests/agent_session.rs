@@ -5405,6 +5405,138 @@ async fn llm_reviewer_auto_approves_read_only_builtin_tools() {
     assert!(!tool_result.is_error);
 }
 
+#[test]
+fn never_ask_deny_runs_read_only_builtins_but_blocks_write() {
+    let temp = tempfile::tempdir().expect("probe directory");
+    shared_executable_script::write_executable_script(
+        &temp.path().join("code-index"),
+        "#!/bin/sh\n\
+         test -f sample.rs || exit 1\n\
+         case \"$1/$2\" in\n\
+         outline/sample.rs) printf 'outline: sample_function\\n';;\n\
+         symbol/sample_function) printf 'symbol: sample_function\\n';;\n\
+         references/sample_function) printf 'references: caller\\n';;\n\
+         *) exit 1;;\n\
+         esac\n",
+    );
+    let path = format!(
+        "{}:{}",
+        temp.path().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    env_probe::run_probe(
+        "never_ask_deny_read_only_builtins_probe",
+        &[
+            ("PATH", path.into()),
+            ("HOME", temp.path().as_os_str().to_owned()),
+            ("PI_CODING_AGENT_STATE_DIR", temp.path().join("state").into_os_string()),
+            ("PI_OFFLINE", "1".into()),
+        ],
+    );
+}
+
+#[tokio::test]
+#[ignore = "controlled PATH probe"]
+async fn never_ask_deny_read_only_builtins_probe() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("never")));
+    settings.insert(JsString::from("approvalPreset"), JsValue::from(json!("never-ask-deny")));
+    let fixture = fixture_with(
+        settings,
+        Vec::new(),
+        Some(
+            ["find", "ls", "outline", "symbol", "references", "write"]
+                .map(str::to_owned)
+                .to_vec(),
+        ),
+        None,
+    )
+    .await;
+    let cwd = fixture._temp_dir.path();
+    std::fs::write(
+        cwd.join("sample.rs"),
+        "pub fn sample_function() {}\npub fn caller() { sample_function(); }\n",
+    )
+    .expect("fixture file");
+    let calls = [
+        ("find", pi_js_compat::js_json!({"pattern": "sample.rs"}), "sample.rs"),
+        ("ls", pi_js_compat::js_json!({}), "sample.rs"),
+        (
+            "outline",
+            pi_js_compat::js_json!({"path": "sample.rs"}),
+            "outline: sample_function",
+        ),
+        (
+            "symbol",
+            pi_js_compat::js_json!({"name": "sample_function"}),
+            "symbol: sample_function",
+        ),
+        (
+            "references",
+            pi_js_compat::js_json!({"name": "sample_function"}),
+            "references: caller",
+        ),
+        (
+            "write",
+            pi_js_compat::js_json!({"path": "blocked.txt", "content": "must not write"}),
+            "Blocked by approval policy: never",
+        ),
+    ];
+    let tool_calls = calls
+        .iter()
+        .map(|(name, args, _)| {
+            pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+                format!("call-{name}"),
+                *name,
+                args.as_object().cloned().expect("arguments"),
+            ))
+        })
+        .collect::<Vec<_>>();
+    fixture.faux.set_responses(vec![
+        faux_assistant_message(
+            tool_calls,
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::ToolUse),
+                ..Default::default()
+            },
+        )
+        .into(),
+        faux_assistant_message("done", FauxAssistantMessageOptions::default()).into(),
+    ]);
+    fixture
+        .session
+        .prompt("inspect files", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    let results: Vec<_> = fixture
+        .session
+        .messages()
+        .into_iter()
+        .filter_map(|message| message.as_tool_result().cloned())
+        .collect();
+    assert_eq!(results.len(), calls.len());
+    for (name, _, expected) in calls {
+        let result = results.iter().find(|result| result.tool_name == name).expect(name);
+        let text = JsString::join(
+            result.content.iter().filter_map(|content| match content {
+                pi_ai::types::TextOrImageContent::Text(text) => Some(&text.text),
+                _ => None,
+            }),
+            "",
+        )
+        .to_utf8()
+        .expect("UTF-8 tool result");
+        assert_eq!(result.is_error, name == "write", "{name}: {text}");
+        assert!(text.contains(expected), "{name}: {text}");
+    }
+    assert!(!cwd.join("blocked.txt").exists());
+    fixture.session.dispose();
+}
+
 fn custom_grep_definition(
     executed: Arc<std::sync::Mutex<Vec<String>>>,
 ) -> pi_coding_agent::core::extensions::types::ToolDefinition {

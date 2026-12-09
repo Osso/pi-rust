@@ -4,6 +4,8 @@ Match the 258073c32 re-pin of `coding-agent/src/core/tools/find.ts` from 4f9e6f8
 
 ## What it must do
 
+- [x] Skip tool approval like `read` and `grep` (user-approved 2026-12-09). `agent_session::never_ask_deny_runs_read_only_builtins_but_blocks_write`.
+
 ### Numeric custom operations
 
 - [x] Publish `limit.minimum: 1` in the tool schema.

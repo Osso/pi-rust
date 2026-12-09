@@ -519,6 +519,7 @@ pub fn create_ls_tool_definition(cwd: impl Into<JsString>, options: LsToolOption
     let tool: Arc<dyn AgentTool> = Arc::new(LsTool::with_options(cwd, options));
     let mut definition = create_tool_definition_from_agent_tool(tool);
     definition.prompt_snippet = Some(LS_TOOL_SYSTEM_PROMPT_CONTRIBUTION.snippet.into());
+    definition.approval_required = Some(false);
     definition.approval_kind = Some(crate::core::extensions::types::ApprovalKind::ReadOnly);
     definition.render_call = Some(std::sync::Arc::new(render_call));
     definition.render_result = Some(Arc::new(render_result));
