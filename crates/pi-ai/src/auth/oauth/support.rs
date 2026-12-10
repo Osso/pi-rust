@@ -106,18 +106,16 @@ pub fn form_encode(pairs: &[(&str, &str)]) -> String {
 pub fn url_with_query(base: &str, pairs: &[(&str, &str)]) -> String {
     let mut url = Url::parse(base).expect("OAuth URL constants must be absolute");
     url.set_query(None);
-    {
-        let mut query = url.query_pairs_mut();
-        for (name, value) in pairs {
-            query.append_pair(name, value);
-        }
-    }
-    url.to_string()
+    append_url_query(url, pairs)
 }
 
 /// Appends query parameters to an existing URL.
 pub fn url_append_query(base: &str, pairs: &[(&str, &str)]) -> String {
-    let mut url = Url::parse(base).expect("OAuth URL constants must be absolute");
+    let url = Url::parse(base).expect("OAuth URL constants must be absolute");
+    append_url_query(url, pairs)
+}
+
+fn append_url_query(mut url: Url, pairs: &[(&str, &str)]) -> String {
     {
         let mut query = url.query_pairs_mut();
         for (name, value) in pairs {
@@ -128,31 +126,34 @@ pub fn url_append_query(base: &str, pairs: &[(&str, &str)]) -> String {
 }
 
 pub fn status_text(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        204 => "No Content",
-        301 => "Moved Permanently",
-        302 => "Found",
-        304 => "Not Modified",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        410 => "Gone",
-        418 => "I'm a Teapot",
-        422 => "Unprocessable Entity",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        501 => "Not Implemented",
-        502 => "Bad Gateway",
-        503 => "Service Unavailable",
-        504 => "Gateway Timeout",
-        _ => "",
-    }
+    const STATUS_TEXT: &[(u16, &str)] = &[
+        (200, "OK"),
+        (201, "Created"),
+        (202, "Accepted"),
+        (204, "No Content"),
+        (301, "Moved Permanently"),
+        (302, "Found"),
+        (304, "Not Modified"),
+        (400, "Bad Request"),
+        (401, "Unauthorized"),
+        (403, "Forbidden"),
+        (404, "Not Found"),
+        (405, "Method Not Allowed"),
+        (409, "Conflict"),
+        (410, "Gone"),
+        (418, "I'm a Teapot"),
+        (422, "Unprocessable Entity"),
+        (429, "Too Many Requests"),
+        (500, "Internal Server Error"),
+        (501, "Not Implemented"),
+        (502, "Bad Gateway"),
+        (503, "Service Unavailable"),
+        (504, "Gateway Timeout"),
+    ];
+    STATUS_TEXT
+        .iter()
+        .find(|(code, _)| *code == status)
+        .map_or("", |(_, text)| *text)
 }
 
 pub struct OAuthHttpResponse {
@@ -400,26 +401,32 @@ pub async fn start_callback_server(
     let task_listener = Arc::clone(&listener);
     let shutdown = AbortController::new();
     let task_shutdown = shutdown.signal();
-    let task = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                biased;
-                _ = task_shutdown.wait() => break,
-                accepted = accept_callback_connection(&task_listener) => {
-                    let Some(accepted) = accepted else { break };
-                    let Ok((stream, _)) = accepted else { continue };
-                    let handler = Arc::clone(&handler);
-                    tokio::spawn(serve_connection(stream, handler));
-                }
-            }
-        }
-    });
+    let task = tokio::spawn(serve_callbacks(task_listener, task_shutdown, handler));
     Ok(CallbackServer {
         port: local_port,
         listener,
         shutdown,
         task,
     })
+}
+
+async fn serve_callbacks(
+    task_listener: Arc<Mutex<Option<TcpListener>>>,
+    task_shutdown: AbortSignal,
+    handler: CallbackHandler,
+) {
+    loop {
+        tokio::select! {
+            biased;
+            _ = task_shutdown.wait() => break,
+            accepted = accept_callback_connection(&task_listener) => {
+                let Some(accepted) = accepted else { break };
+                let Ok((stream, _)) = accepted else { continue };
+                let handler = Arc::clone(&handler);
+                tokio::spawn(serve_connection(stream, handler));
+            }
+        }
+    }
 }
 
 async fn accept_callback_connection(

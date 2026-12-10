@@ -83,24 +83,14 @@ pub fn convert_responses_messages(
         crate::request::now_millis() as f64,
     );
 
-    if options.include_system_prompt.unwrap_or(true)
-        && let Some(system_prompt) = context.system_prompt.as_ref().filter(|prompt| !prompt.is_empty())
-    {
-        messages.push(responses_system_prompt_item(model, system_prompt));
-    }
+    append_responses_system_prompt(model, context, options, &mut messages);
 
     let mut msg_index = 0;
     let mut emitted_tool_call_ids: BTreeSet<String> = BTreeSet::new();
     for msg in &transformed_messages {
         match msg {
             Message::User(user) => {
-                if let Some(native) = &user.provider_native
-                    && native.provider == model.provider
-                    && native.api == model.api
-                    && native.format == ProviderNativeFormat::OpenAIResponsesInput
-                    && let JsValue::Array(items) = &native.value
-                {
-                    messages.extend(items.iter().cloned());
+                if append_native_responses_input(user, model, &mut messages) {
                     continue;
                 }
 
@@ -134,6 +124,32 @@ pub fn convert_responses_messages(
     }
 
     Ok(messages)
+}
+
+fn append_responses_system_prompt(
+    model: &Model,
+    context: &Context,
+    options: &ConvertResponsesMessagesOptions,
+    messages: &mut Vec<JsValue>,
+) {
+    if options.include_system_prompt.unwrap_or(true)
+        && let Some(system_prompt) = context.system_prompt.as_ref().filter(|prompt| !prompt.is_empty())
+    {
+        messages.push(responses_system_prompt_item(model, system_prompt));
+    }
+}
+
+fn append_native_responses_input(user: &crate::types::UserMessage, model: &Model, messages: &mut Vec<JsValue>) -> bool {
+    if let Some(native) = &user.provider_native
+        && native.provider == model.provider
+        && native.api == model.api
+        && native.format == ProviderNativeFormat::OpenAIResponsesInput
+        && let JsValue::Array(items) = &native.value
+    {
+        messages.extend(items.iter().cloned());
+        return true;
+    }
+    false
 }
 
 fn append_responses_user_message(user: &crate::types::UserMessage, messages: &mut Vec<JsValue>) -> bool {

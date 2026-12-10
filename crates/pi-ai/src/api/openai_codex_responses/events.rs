@@ -68,8 +68,7 @@ impl SseEventSource {
     async fn read_chunk(&mut self) -> Result<Option<Vec<u8>>, CodexStreamError> {
         let signal = self.signal.clone();
         let body = self.body.as_mut();
-        let read = body.next_chunk();
-        tokio::pin!(read);
+        let mut read = body.next_chunk();
         let abort = async {
             match &signal {
                 Some(signal) => signal.wait().await,
@@ -78,19 +77,7 @@ impl SseEventSource {
         };
 
         let result = match self.timeout_ms.filter(|timeout| *timeout > 0.0) {
-            Some(timeout_ms) => {
-                tokio::select! {
-                    chunk = &mut read => chunk,
-                    () = tokio::time::sleep(codex_timer_duration(timeout_ms)) => {
-                        return Err(CodexStreamError::Transport(format!(
-                            "Codex SSE body read timed out after {timeout_ms}ms"
-                        ).into()));
-                    }
-                    _ = abort => {
-                        return Err(CodexStreamError::Transport("Request was aborted".to_owned().into()));
-                    }
-                }
-            }
+            Some(timeout_ms) => read_sse_chunk_with_timeout(read, abort, timeout_ms).await?,
             None => {
                 tokio::select! {
                     chunk = &mut read => chunk,
@@ -113,6 +100,26 @@ impl SseEventSource {
             None => Ok(None),
         }
     }
+}
+
+type SseChunk = Option<Result<Vec<u8>, CallbackError>>;
+
+async fn read_sse_chunk_with_timeout(
+    mut read: BoxFuture<'_, SseChunk>,
+    abort: impl std::future::Future,
+    timeout_ms: f64,
+) -> Result<SseChunk, CodexStreamError> {
+    Ok(tokio::select! {
+        chunk = &mut read => chunk,
+        () = tokio::time::sleep(codex_timer_duration(timeout_ms)) => {
+            return Err(CodexStreamError::Transport(format!(
+                "Codex SSE body read timed out after {timeout_ms}ms"
+            ).into()));
+        }
+        _ = abort => {
+            return Err(CodexStreamError::Transport("Request was aborted".to_owned().into()));
+        }
+    })
 }
 
 impl ResponsesEventSource for SseEventSource {
@@ -179,18 +186,16 @@ where
                 let Some(event) = self.inner.next_event().await? else {
                     return Ok(None);
                 };
-                match map_codex_event(event, self.http_request_id.as_ref())? {
-                    Some(event) => {
-                        if matches!(
-                            event.get("type").and_then(ingress_metadata_text).as_deref(),
-                            Some("response.completed" | "response.incomplete")
-                        ) {
-                            self.finished = true;
-                        }
-                        return Ok(Some(event));
-                    }
-                    None => continue,
+                let Some(event) = map_codex_event(event, self.http_request_id.as_ref())? else {
+                    continue;
+                };
+                if matches!(
+                    event.get("type").and_then(ingress_metadata_text).as_deref(),
+                    Some("response.completed" | "response.incomplete")
+                ) {
+                    self.finished = true;
                 }
+                return Ok(Some(event));
             }
         })
     }
@@ -217,27 +222,7 @@ pub(super) fn map_codex_event(
     };
 
     match event_type.as_str() {
-        "error" => {
-            let (code, message) = extract_codex_event_error(&event);
-            let detail = message
-                .filter(|message| !message.is_empty())
-                .or_else(|| {
-                    code.as_ref()
-                        .filter(|code| !code.is_empty())
-                        .map(|code| JsString::from(code.as_str()))
-                })
-                .unwrap_or_else(|| pi_js_compat::js_json::stringify_lossless(&event).into());
-            let message = pi_js_compat::js_format!("Codex error: {}", detail);
-            let request_id = http_request_id
-                .filter(|id| !id.is_empty())
-                .cloned()
-                .or_else(|| extract_codex_request_id(&event));
-            Err(CodexStreamError::Api {
-                message: format_codex_request_id(message, request_id.as_ref()),
-                code,
-                payload: Some(event),
-            })
-        }
+        "error" => map_codex_api_error(event, http_request_id),
         "response.failed" => {
             let response = event.get("response").cloned().unwrap_or(JsValue::Null);
             let code = response
@@ -284,6 +269,31 @@ pub(super) fn map_codex_event(
         }
         _ => Ok(Some(event)),
     }
+}
+
+fn map_codex_api_error(
+    event: JsValue,
+    http_request_id: Option<&JsString>,
+) -> Result<Option<JsValue>, CodexStreamError> {
+    let (code, message) = extract_codex_event_error(&event);
+    let detail = message
+        .filter(|message| !message.is_empty())
+        .or_else(|| {
+            code.as_ref()
+                .filter(|code| !code.is_empty())
+                .map(|code| JsString::from(code.as_str()))
+        })
+        .unwrap_or_else(|| pi_js_compat::js_json::stringify_lossless(&event).into());
+    let message = pi_js_compat::js_format!("Codex error: {}", detail);
+    let request_id = http_request_id
+        .filter(|id| !id.is_empty())
+        .cloned()
+        .or_else(|| extract_codex_request_id(&event));
+    Err(CodexStreamError::Api {
+        message: format_codex_request_id(message, request_id.as_ref()),
+        code,
+        payload: Some(event),
+    })
 }
 
 fn normalize_codex_response(response: JsValue) -> JsValue {

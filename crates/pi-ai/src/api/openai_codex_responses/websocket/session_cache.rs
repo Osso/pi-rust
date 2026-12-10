@@ -91,33 +91,20 @@ pub(super) fn update_websocket_debug_stats(
 /// `closeOpenAICodexWebSocketSessions`.
 pub fn close_openai_codex_websocket_sessions(session_id: Option<&JsString>) {
     let mut cache = cache_lock();
-    let mut sockets = Vec::new();
-    match session_id.filter(|session_id| !session_id.is_empty()) {
-        Some(session_id) => {
-            if let Some(account_entries) = cache.remove(session_id) {
-                for entry in account_entries.into_values() {
-                    let mut entry = cache_entry_mutex(&entry);
-                    entry.idle_cancel.abort(None);
-                    entry.session_closed.abort(None);
-                    if let Some(socket) = entry.socket.take() {
-                        sockets.push(socket);
-                    }
-                }
-            }
-        }
-        None => {
-            for account_entries in std::mem::take(&mut *cache).into_values() {
-                for entry in account_entries.into_values() {
-                    let mut entry = cache_entry_mutex(&entry);
-                    entry.idle_cancel.abort(None);
-                    entry.session_closed.abort(None);
-                    if let Some(socket) = entry.socket.take() {
-                        sockets.push(socket);
-                    }
-                }
-            }
-        }
-    }
+    let accounts = match session_id.filter(|session_id| !session_id.is_empty()) {
+        Some(session_id) => cache.remove(session_id).into_iter().collect(),
+        None => std::mem::take(&mut *cache).into_values().collect::<Vec<_>>(),
+    };
+    let sockets: Vec<_> = accounts
+        .into_iter()
+        .flat_map(|entries| entries.into_values())
+        .filter_map(|entry| {
+            let mut entry = cache_entry_mutex(&entry);
+            entry.idle_cancel.abort(None);
+            entry.session_closed.abort(None);
+            entry.socket.take()
+        })
+        .collect();
     drop(cache);
     // The source's `socket.close()` returns before the close frame is written;
     // the frame needs a runtime, so without one the sockets are only dropped.

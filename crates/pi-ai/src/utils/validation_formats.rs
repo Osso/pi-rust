@@ -7,7 +7,27 @@ pub(super) fn check(format: &JsString, text: &JsString) -> bool {
     let Ok(format) = format.to_utf8() else {
         return true;
     };
+    if let Some(valid) = check_pattern(&format, text) {
+        return valid;
+    }
     match format.as_str() {
+        "date" => date(text),
+        "time" => time(text),
+        "date-time" => date_time(text),
+        "regex" => !text.is_empty() && JsRegex::new(text).is_ok(),
+        "ipv4" => ipv4(text.units()),
+        "ipv6" => ipv6(text.units()),
+        "hostname" => hostname(text, false),
+        "idn-hostname" => hostname(text, true),
+        "uri" => uri(text.units()),
+        "iri" => parse_url(text, false),
+        "iri-reference" => iri_reference(text),
+        _ => true,
+    }
+}
+
+fn check_pattern(format: &str, text: &JsString) -> Option<bool> {
+    let valid = match format {
         "duration" => test(
             text,
             r"^P((\d+Y(\d+M(\d+D)?)?|\d+M(\d+D)?|\d+D)(T(\d+H(\d+M(\d+S)?)?|\d+M(\d+S)?|\d+S))?|T(\d+H(\d+M(\d+S)?)?|\d+M(\d+S)?|\d+S)|\d+W)$",
@@ -50,19 +70,9 @@ pub(super) fn check(format: &JsString, text: &JsString) -> bool {
             "i",
         ),
         "relative-json-pointer" => test(text, r"^(?:0|[1-9][0-9]*)(?:#|(?:\/(?:[^~/]|~0|~1)*)*)$", ""),
-        "date" => date(text),
-        "time" => time(text),
-        "date-time" => date_time(text),
-        "regex" => !text.is_empty() && JsRegex::new(text).is_ok(),
-        "ipv4" => ipv4(text.units()),
-        "ipv6" => ipv6(text.units()),
-        "hostname" => hostname(text, false),
-        "idn-hostname" => hostname(text, true),
-        "uri" => uri(text.units()),
-        "iri" => parse_url(text, false),
-        "iri-reference" => iri_reference(text),
-        _ => true,
-    }
+        _ => return None,
+    };
+    Some(valid)
 }
 
 fn test(text: &JsString, pattern: &str, flags: &str) -> bool {
@@ -164,47 +174,55 @@ fn ipv6(units: &[u16]) -> bool {
     if units.is_empty() {
         return false;
     }
-    let mut groups = 0;
-    let mut compressed = units.starts_with(&[58, 58]);
+    let compressed = units.starts_with(&[58, 58]);
     if compressed && units.len() == 2 {
         return true;
     }
+    ipv6_groups(units, compressed)
+}
+
+fn ipv6_groups(units: &[u16], mut compressed: bool) -> bool {
+    let mut groups = 0;
     let mut index = if compressed { 2 } else { 0 };
     while index < units.len() {
         let start = index;
-        while units.get(index).is_some_and(|unit| ascii_hex(*unit)) {
-            index += 1;
-        }
-        if index == start {
-            return false;
-        }
+        index += units[index..].iter().take_while(|unit| ascii_hex(**unit)).count();
         if units.get(index) == Some(&46) {
-            if !ipv4(&units[start..]) {
-                return false;
-            }
-            groups += 2;
-            break;
+            return index != start && ipv4(&units[start..]) && valid_ipv6_group_count(groups + 2, compressed);
         }
-        if index - start > 4 {
+        if !(1..=4).contains(&(index - start)) {
             return false;
         }
         groups += 1;
         if index == units.len() {
             break;
         }
-        if units[index] != 58 {
+        let Some((next, has_compression)) = ipv6_separator(units, index, compressed) else {
             return false;
-        }
-        index += 1;
-        if units.get(index) == Some(&58) {
-            if compressed || units.get(index + 1) == Some(&58) {
-                return false;
-            }
-            compressed = true;
-            index += 1;
-        }
+        };
+        index = next;
+        compressed = has_compression;
     }
+    valid_ipv6_group_count(groups, compressed)
+}
+
+fn valid_ipv6_group_count(groups: usize, compressed: bool) -> bool {
     if compressed { groups <= 7 } else { groups == 8 }
+}
+
+fn ipv6_separator(units: &[u16], mut index: usize, mut compressed: bool) -> Option<(usize, bool)> {
+    if units[index] != 58 {
+        return None;
+    }
+    index += 1;
+    if units.get(index) == Some(&58) {
+        if compressed || units.get(index + 1) == Some(&58) {
+            return None;
+        }
+        compressed = true;
+        index += 1;
+    }
+    Some((index, compressed))
 }
 
 // WHATWG URL first converts its string input to USVString for format checking;
@@ -252,6 +270,11 @@ fn delimiter(unit: u16) -> bool {
 }
 
 fn valid_userinfo(units: &[u16]) -> bool {
+    valid_encoded_units(units, |unit| {
+        is_unreserved(unit) || is_sub_delimiter(unit) || unit == 58
+    })
+}
+fn valid_encoded_units(units: &[u16], allowed: impl Fn(u16) -> bool) -> bool {
     let mut index = 0;
     while index < units.len() {
         let unit = units[index];
@@ -262,7 +285,7 @@ fn valid_userinfo(units: &[u16]) -> bool {
             index += 3;
             continue;
         }
-        if !is_unreserved(unit) && !is_sub_delimiter(unit) && unit != 58 {
+        if !allowed(unit) {
             return false;
         }
         index += 1;
@@ -287,6 +310,23 @@ fn authority_end(units: &[u16], mut index: usize) -> Option<usize> {
         }
         index = start + at + 1;
     }
+    index = host_end(units, index)?;
+    if units.get(index) == Some(&58) {
+        index += 1;
+        while let Some(unit) = units.get(index).copied() {
+            if delimiter(unit) {
+                break;
+            }
+            if !ascii_digit(unit) {
+                return None;
+            }
+            index += 1;
+        }
+    }
+    Some(index)
+}
+
+fn host_end(units: &[u16], mut index: usize) -> Option<usize> {
     if units.get(index) == Some(&91) {
         index += 1;
         index += units[index..].iter().position(|unit| *unit == 93)? + 1;
@@ -296,18 +336,6 @@ fn authority_end(units: &[u16], mut index: usize) -> Option<usize> {
                 break;
             }
             if unit < 128 && !is_unreserved(unit) && !is_sub_delimiter(unit) {
-                return None;
-            }
-            index += 1;
-        }
-    }
-    if units.get(index) == Some(&58) {
-        index += 1;
-        while let Some(unit) = units.get(index).copied() {
-            if delimiter(unit) {
-                break;
-            }
-            if !ascii_digit(unit) {
                 return None;
             }
             index += 1;
@@ -336,19 +364,11 @@ fn uri(units: &[u16]) -> bool {
         };
         index = end;
     }
-    while index < units.len() {
-        let unit = units[index];
-        if unit == 37 {
-            if !percent_encoded(units, index) {
-                return false;
-            }
-            index += 3;
-            continue;
-        }
-        if unit > 127 || !(is_unreserved(unit) || is_sub_delimiter(unit) || matches!(unit, 58 | 64 | 47 | 63 | 35)) {
-            return false;
-        }
-        index += 1;
-    }
-    true
+    valid_uri_path(units, index)
+}
+
+fn valid_uri_path(units: &[u16], index: usize) -> bool {
+    valid_encoded_units(&units[index..], |unit| {
+        unit <= 127 && (is_unreserved(unit) || is_sub_delimiter(unit) || matches!(unit, 58 | 64 | 47 | 63 | 35))
+    })
 }

@@ -281,6 +281,17 @@ impl PendingToolCalls {
         self.late_results.clear();
     }
 
+    fn buffer_result(&mut self, tool_result: &ToolResultMessage) -> bool {
+        if self.ids.contains(&tool_result.tool_call_id) && !self.existing_result_ids.contains(&tool_result.tool_call_id)
+        {
+            self.existing_result_ids.insert(tool_result.tool_call_id.clone());
+            self.buffered_results
+                .insert(tool_result.tool_call_id.clone(), tool_result.clone());
+            return true;
+        }
+        false
+    }
+
     fn track(&mut self, tool_calls: Vec<ToolCall>, late_results: BTreeMap<String, (usize, ToolResultMessage)>) {
         self.ids = tool_calls.iter().map(|tool_call| tool_call.id.clone()).collect();
         self.calls = tool_calls;
@@ -330,13 +341,7 @@ fn insert_synthetic_tool_results(transformed: &[Message], now: f64) -> Vec<Messa
                 if moved_results.contains(&index) {
                     continue;
                 }
-                if pending.ids.contains(&tool_result.tool_call_id)
-                    && !pending.existing_result_ids.contains(&tool_result.tool_call_id)
-                {
-                    pending.existing_result_ids.insert(tool_result.tool_call_id.clone());
-                    pending
-                        .buffered_results
-                        .insert(tool_result.tool_call_id.clone(), tool_result.clone());
+                if pending.buffer_result(tool_result) {
                     continue;
                 }
                 result.push(Message::ToolResult(tool_result.clone()));

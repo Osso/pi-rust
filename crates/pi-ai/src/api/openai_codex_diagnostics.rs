@@ -127,30 +127,13 @@ impl CodexDiagnosticObserver {
 
 fn extract_metadata(payload: Option<&JsValue>, supplied_id: Option<&JsString>) -> DiagnosticMetadata {
     let event = payload.and_then(JsValue::as_object);
-    let response = event
-        .and_then(|event| event.get("response"))
-        .and_then(JsValue::as_object);
+    let response = event.and_then(|event| object_field(event, "response"));
     let error = event
-        .and_then(|event| event.get("error"))
-        .and_then(JsValue::as_object)
-        .or_else(|| {
-            response
-                .and_then(|response| response.get("error"))
-                .and_then(JsValue::as_object)
-        });
-    let header_id = event
-        .and_then(|event| event.get("headers"))
-        .and_then(JsValue::as_object)
-        .and_then(|headers| {
-            object_entries_lossless(headers)
-                .into_iter()
-                .find(|(name, _)| name.to_lowercase() == "x-request-id")
-                .map(|(_, value)| value)
-        });
+        .and_then(|event| object_field(event, "error"))
+        .or_else(|| response.and_then(|response| object_field(response, "error")));
+    let header_id = event.and_then(header_request_id);
 
-    let code = non_nullish(event.and_then(|event| event.get("code")))
-        .or_else(|| error.and_then(|error| non_nullish(error.get("code"))))
-        .or_else(|| error.and_then(|error| non_nullish(error.get("type"))));
+    let code = metadata_error_code(event, error);
     let supplied_id = supplied_id.cloned().map(JsValue::String);
     let candidate_id = supplied_id
         .as_ref()
@@ -162,7 +145,41 @@ fn extract_metadata(payload: Option<&JsValue>, supplied_id: Option<&JsString>) -
         .or_else(|| error.and_then(|error| non_nullish(error.get("message"))))
         .and_then(JsValue::as_string);
 
-    let request_id = match candidate_id {
+    let request_id = parse_request_id(candidate_id, message);
+
+    DiagnosticMetadata {
+        upstream_error_code: validated_ascii_string(code, error_code_pattern()),
+        request_id,
+    }
+}
+
+fn metadata_error_code<'a>(
+    event: Option<&'a pi_js_compat::js_json::JsObject>,
+    error: Option<&'a pi_js_compat::js_json::JsObject>,
+) -> Option<&'a JsValue> {
+    non_nullish(event.and_then(|event| event.get("code")))
+        .or_else(|| error.and_then(|error| non_nullish(error.get("code"))))
+        .or_else(|| error.and_then(|error| non_nullish(error.get("type"))))
+}
+
+fn object_field<'a>(
+    object: &'a pi_js_compat::js_json::JsObject,
+    name: &str,
+) -> Option<&'a pi_js_compat::js_json::JsObject> {
+    object.get(name).and_then(JsValue::as_object)
+}
+
+fn header_request_id(event: &pi_js_compat::js_json::JsObject) -> Option<&JsValue> {
+    event.get("headers").and_then(JsValue::as_object).and_then(|headers| {
+        object_entries_lossless(headers)
+            .into_iter()
+            .find(|(name, _)| name.to_lowercase() == "x-request-id")
+            .map(|(_, value)| value)
+    })
+}
+
+fn parse_request_id(candidate_id: Option<&JsValue>, message: Option<&JsString>) -> Option<String> {
+    match candidate_id {
         Some(candidate) => validated_ascii_string(Some(candidate), request_id_pattern()),
         None => message.and_then(|message| {
             let message = message.to_utf8().ok()?;
@@ -171,11 +188,6 @@ fn extract_metadata(payload: Option<&JsValue>, supplied_id: Option<&JsString>) -
                 .get(1)
                 .map(|value| value.as_str().to_owned())
         }),
-    };
-
-    DiagnosticMetadata {
-        upstream_error_code: validated_ascii_string(code, error_code_pattern()),
-        request_id,
     }
 }
 

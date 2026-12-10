@@ -630,22 +630,33 @@ fn check_chunk_error(text: &str) -> Result<(), GoogleRequestError> {
     let Ok(chunk) = parse_lossless(text) else {
         return Ok(());
     };
+    check_parsed_chunk_error(&chunk)
+}
+
+fn check_parsed_chunk_error(chunk: &JsValue) -> Result<(), GoogleRequestError> {
     let Some(error) = chunk.get("error") else {
         return Ok(());
     };
-    let Some(code) = error
-        .get("code")
-        .and_then(JsValue::as_f64)
-        .filter(|code| (400.0..600.0).contains(code))
-    else {
+    let Some((code, status)) = chunk_error_details(error) else {
         return Ok(());
     };
-    let status = match error.get("status").map(to_js_string).transpose() {
-        Ok(status) => status.unwrap_or_else(|| "undefined".into()),
-        Err(_) => return Ok(()),
-    };
-    let message = pi_js_compat::js_format!("got status: {}. {}", status, stringify_lossless(&chunk));
+    let body = stringify_lossless(chunk);
+    let message = pi_js_compat::js_format!("got status: {}. {}", status, body);
     Err(GoogleRequestError::new(message, Some(code)))
+}
+
+fn chunk_error_details(error: &JsValue) -> Option<(f64, pi_js_compat::js_json::JsString)> {
+    let code = error
+        .get("code")
+        .and_then(JsValue::as_f64)
+        .filter(|code| (400.0..600.0).contains(code))?;
+    let status = error
+        .get("status")
+        .map(to_js_string)
+        .transpose()
+        .ok()?
+        .unwrap_or_else(|| "undefined".into());
+    Some((code, status))
 }
 
 async fn read_http_error(response: HttpResponse) -> GoogleRequestError {

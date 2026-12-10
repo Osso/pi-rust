@@ -147,13 +147,12 @@ fn unicode_escape(units: &[u16], position: &mut usize, output: &mut Vec<u16>) ->
 fn append_escape(units: &[u16], position: &mut usize, output: &mut Vec<u16>) -> Option<()> {
     let escaped = *units.get(*position)?;
     *position += 1;
+    const SIMPLE_ESCAPES: &[(u16, u16)] = &[(0x62, 8), (0x66, 12), (0x6e, 10), (0x72, 13), (0x74, 9), (0x76, 11)];
+    if let Some((_, value)) = SIMPLE_ESCAPES.iter().find(|(unit, _)| *unit == escaped) {
+        output.push(*value);
+        return Some(());
+    }
     match escaped {
-        0x62 => output.push(8),
-        0x66 => output.push(12),
-        0x6e => output.push(10),
-        0x72 => output.push(13),
-        0x74 => output.push(9),
-        0x76 => output.push(11),
         0x30 if !units.get(*position).is_some_and(|unit| (0x30..=0x39).contains(unit)) => output.push(0),
         0x30..=0x39 => return None,
         0x78 => {

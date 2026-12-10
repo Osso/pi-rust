@@ -144,30 +144,7 @@ fn push_user_message(params: &mut Vec<JsValue>, message: &crate::types::UserMess
             object.insert("content".into(), JsValue::String(sanitize_surrogates(text).into()));
         }
         UserContent::Blocks(blocks) => {
-            let blocks: Vec<JsValue> = blocks
-                .iter()
-                .filter_map(|block| match block {
-                    TextOrImageContent::Text(text) => {
-                        if js_trimmed_is_empty(&text.text) {
-                            return None;
-                        }
-                        let mut block = JsObject::new();
-                        block.insert("type".into(), JsValue::String("text".into()));
-                        block.insert("text".into(), JsValue::String(sanitize_surrogates(&text.text).into()));
-                        Some(JsValue::Object(block))
-                    }
-                    TextOrImageContent::Image(image) => {
-                        let mut source = JsObject::new();
-                        source.insert("type".into(), JsValue::String("base64".into()));
-                        source.insert("media_type".into(), JsValue::String(image.mime_type.clone().into()));
-                        source.insert("data".into(), JsValue::String(image.data.clone().into()));
-                        let mut block = JsObject::new();
-                        block.insert("type".into(), JsValue::String("image".into()));
-                        block.insert("source".into(), JsValue::Object(source));
-                        Some(JsValue::Object(block))
-                    }
-                })
-                .collect();
+            let blocks: Vec<JsValue> = blocks.iter().filter_map(convert_user_block).collect();
             if blocks.is_empty() {
                 return;
             }
@@ -175,6 +152,30 @@ fn push_user_message(params: &mut Vec<JsValue>, message: &crate::types::UserMess
         }
     }
     params.push(JsValue::Object(object));
+}
+
+fn convert_user_block(block: &TextOrImageContent) -> Option<JsValue> {
+    match block {
+        TextOrImageContent::Text(text) => {
+            if js_trimmed_is_empty(&text.text) {
+                return None;
+            }
+            let mut block = JsObject::new();
+            block.insert("type".into(), JsValue::String("text".into()));
+            block.insert("text".into(), JsValue::String(sanitize_surrogates(&text.text).into()));
+            Some(JsValue::Object(block))
+        }
+        TextOrImageContent::Image(image) => {
+            let mut source = JsObject::new();
+            source.insert("type".into(), JsValue::String("base64".into()));
+            source.insert("media_type".into(), JsValue::String(image.mime_type.clone().into()));
+            source.insert("data".into(), JsValue::String(image.data.clone().into()));
+            let mut block = JsObject::new();
+            block.insert("type".into(), JsValue::String("image".into()));
+            block.insert("source".into(), JsValue::Object(source));
+            Some(JsValue::Object(block))
+        }
+    }
 }
 
 fn convert_assistant_content(

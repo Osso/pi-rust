@@ -97,20 +97,24 @@ fn unicode_label(label: &JsString) -> bool {
         japanese |= property(point, r"[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]");
         arabic |= (0x0660..=0x0669).contains(&point);
         extended_arabic |= (0x06f0..=0x06f9).contains(&point);
-        let previous = index.checked_sub(1).and_then(|previous| points.get(previous)).copied();
-        let next = points.get(index + 1).copied();
-        let valid_context = match point {
-            0x00b7 => previous == Some(0x006c) && next == Some(0x006c),
-            0x0375 => next.is_some_and(|point| property(point, r"\p{Script=Greek}")),
-            0x05f3 | 0x05f4 => previous.is_some_and(|point| property(point, r"\p{Script=Hebrew}")),
-            0x200d => previous.is_some_and(is_virama),
-            _ => true,
-        };
+        let valid_context = valid_label_context(&points, index, point);
         if !valid_context {
             return false;
         }
     }
     (!points.contains(&0x30fb) || japanese) && !(arabic && extended_arabic)
+}
+
+fn valid_label_context(points: &[u32], index: usize, point: u32) -> bool {
+    let previous = index.checked_sub(1).and_then(|previous| points.get(previous)).copied();
+    let next = points.get(index + 1).copied();
+    match point {
+        0x00b7 => previous == Some(0x006c) && next == Some(0x006c),
+        0x0375 => next.is_some_and(|point| property(point, r"\p{Script=Greek}")),
+        0x05f3 | 0x05f4 => previous.is_some_and(|point| property(point, r"\p{Script=Hebrew}")),
+        0x200d => previous.is_some_and(is_virama),
+        _ => true,
+    }
 }
 
 fn is_virama(point: u32) -> bool {
@@ -184,24 +188,7 @@ fn decode_punycode(units: &[u16]) -> Option<JsString> {
     let (mut n, mut index, mut bias) = (128u64, 0u64, 72u64);
     while position < units.len() {
         let old = index;
-        let (mut weight, mut k) = (1u64, 36u64);
-        loop {
-            let digit = decode_digit(*units.get(position)?)?;
-            position += 1;
-            index = index.checked_add(digit.checked_mul(weight)?)?;
-            let threshold = if k <= bias {
-                1
-            } else if k >= bias + 26 {
-                26
-            } else {
-                k - bias
-            };
-            if digit < threshold {
-                break;
-            }
-            weight = weight.checked_mul(36 - threshold)?;
-            k += 36;
-        }
+        index = decode_punycode_index(units, &mut position, index, bias)?;
         let count = output.len() as u64 + 1;
         bias = adapt_bias(index - old, count, old == 0);
         n = n.checked_add(index / count)?;
@@ -221,4 +208,26 @@ fn decode_punycode(units: &[u16]) -> Option<JsString> {
         }
     }
     Some(result)
+}
+
+fn decode_punycode_index(units: &[u16], position: &mut usize, mut index: u64, bias: u64) -> Option<u64> {
+    let (mut weight, mut k) = (1u64, 36u64);
+    loop {
+        let digit = decode_digit(*units.get(*position)?)?;
+        *position += 1;
+        index = index.checked_add(digit.checked_mul(weight)?)?;
+        let threshold = if k <= bias {
+            1
+        } else if k >= bias + 26 {
+            26
+        } else {
+            k - bias
+        };
+        if digit < threshold {
+            break;
+        }
+        weight = weight.checked_mul(36 - threshold)?;
+        k += 36;
+    }
+    Some(index)
 }

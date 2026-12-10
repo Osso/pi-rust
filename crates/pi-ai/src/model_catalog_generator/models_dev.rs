@@ -335,29 +335,33 @@ fn append_zai(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Generator
         for entry in values::tool_models(data, "zai-coding-plan")? {
             let (owned_id, owned_model) = entry?;
             let (id, source) = (&owned_id, &owned_model);
-            let glm52 = id == "glm-5.2";
-            let mut model = source_model(id, source, provider, "openai-completions", url)?;
-            if glm52 {
-                insert_before(
-                    &mut model,
-                    "input",
-                    literal(
-                        &json!({"thinkingLevelMap":{"minimal":null,"low":"high","medium":"high","high":"high","xhigh":"max"}}),
-                    ),
-                );
-            }
-            let mut compat = literal(&json!({"supportsDeveloperRole":false,"thinkingFormat":"zai"}));
-            if glm52 {
-                set(&mut compat, "supportsReasoningEffort", JsValue::Bool(true));
-            }
-            if !matches_id(id, &["glm-4.5", "glm-4.5-air", "glm-4.5-flash", "glm-4.5v"]) {
-                set(&mut compat, "zaiToolStream", JsValue::Bool(true));
-            }
-            insert_before(&mut model, "contextWindow", object([("compat", compat)]));
-            models.push(model);
+            models.push(build_zai_model(id, source, provider, url)?);
         }
     }
     Ok(())
+}
+
+fn build_zai_model(id: &JsString, source: &JsValue, provider: &str, url: &str) -> Result<JsValue, GeneratorError> {
+    let glm52 = id == "glm-5.2";
+    let mut model = source_model(id, source, provider, "openai-completions", url)?;
+    if glm52 {
+        insert_before(
+            &mut model,
+            "input",
+            literal(
+                &json!({"thinkingLevelMap":{"minimal":null,"low":"high","medium":"high","high":"high","xhigh":"max"}}),
+            ),
+        );
+    }
+    let mut compat = literal(&json!({"supportsDeveloperRole":false,"thinkingFormat":"zai"}));
+    if glm52 {
+        set(&mut compat, "supportsReasoningEffort", JsValue::Bool(true));
+    }
+    if !matches_id(id, &["glm-4.5", "glm-4.5-air", "glm-4.5-flash", "glm-4.5v"]) {
+        set(&mut compat, "zaiToolStream", JsValue::Bool(true));
+    }
+    insert_before(&mut model, "contextWindow", object([("compat", compat)]));
+    Ok(model)
 }
 fn append_huggingface_fireworks(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
     for (key, provider, api, url) in [
@@ -377,26 +381,37 @@ fn append_huggingface_fireworks(data: &JsValue, models: &mut Vec<JsValue>) -> Re
         for entry in values::tool_models(data, key)? {
             let (owned_id, owned_model) = entry?;
             let (id, source) = (&owned_id, &owned_model);
-            let mut model = source_model(id, source, provider, api, url)?;
-            if key == "huggingface" {
-                insert_before(
-                    &mut model,
-                    "contextWindow",
-                    literal(&json!({"compat":{"supportsDeveloperRole":false}})),
-                );
-            } else {
-                set(
-                    &mut model,
-                    "compat",
-                    literal(
-                        &json!({"sendSessionAffinityHeaders":true,"supportsEagerToolInputStreaming":false,"supportsCacheControlOnTools":false,"supportsLongCacheRetention":false}),
-                    ),
-                );
-            }
-            models.push(model);
+            models.push(build_huggingface_fireworks_model(id, source, key, provider, api, url)?);
         }
     }
     Ok(())
+}
+
+fn build_huggingface_fireworks_model(
+    id: &JsString,
+    source: &JsValue,
+    key: &str,
+    provider: &str,
+    api: &str,
+    url: &str,
+) -> Result<JsValue, GeneratorError> {
+    let mut model = source_model(id, source, provider, api, url)?;
+    if key == "huggingface" {
+        insert_before(
+            &mut model,
+            "contextWindow",
+            literal(&json!({"compat":{"supportsDeveloperRole":false}})),
+        );
+    } else {
+        set(
+            &mut model,
+            "compat",
+            literal(
+                &json!({"sendSessionAffinityHeaders":true,"supportsEagerToolInputStreaming":false,"supportsCacheControlOnTools":false,"supportsLongCacheRetention":false}),
+            ),
+        );
+    }
+    Ok(model)
 }
 fn append_nvidia(
     data: &JsValue,
@@ -460,32 +475,36 @@ fn append_together(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gene
         )?;
         let mut compat = base_openai_compat();
         if field(source, "reasoning") == &JsValue::Bool(true) {
-            let effort = matches_id(id, &["openai/gpt-oss-20b", "openai/gpt-oss-120b"]);
-            let both = id == "deepseek-ai/DeepSeek-V4-Pro";
-            let fixed = matches_id(id, &["deepseek-ai/DeepSeek-R1", "MiniMaxAI/MiniMax-M2.7"]);
-            let map = if effort {
-                json!({"off":null,"minimal":null})
-            } else if both {
-                json!({"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null})
-            } else if fixed {
-                json!({"off":null,"minimal":null,"low":null,"medium":null})
-            } else {
-                json!({"minimal":null,"low":null,"medium":null})
-            };
-            insert_before(&mut model, "input", literal(&json!({"thinkingLevelMap":map})));
-            if effort || both {
-                set(&mut compat, "supportsReasoningEffort", JsValue::Bool(true));
-            }
-            if effort {
-                set(&mut compat, "thinkingFormat", text("openai"));
-            } else if !fixed {
-                set(&mut compat, "thinkingFormat", text("together"));
-            }
+            apply_together_reasoning(id, &mut model, &mut compat);
         }
         insert_before(&mut model, "contextWindow", object([("compat", compat)]));
         models.push(model);
     }
     Ok(())
+}
+
+fn apply_together_reasoning(id: &JsString, model: &mut JsValue, compat: &mut JsValue) {
+    let effort = matches_id(id, &["openai/gpt-oss-20b", "openai/gpt-oss-120b"]);
+    let both = id == "deepseek-ai/DeepSeek-V4-Pro";
+    let fixed = matches_id(id, &["deepseek-ai/DeepSeek-R1", "MiniMaxAI/MiniMax-M2.7"]);
+    let map = if effort {
+        json!({"off":null,"minimal":null})
+    } else if both {
+        json!({"minimal":null,"low":null,"medium":null,"high":"high","xhigh":null})
+    } else if fixed {
+        json!({"off":null,"minimal":null,"low":null,"medium":null})
+    } else {
+        json!({"minimal":null,"low":null,"medium":null})
+    };
+    insert_before(model, "input", literal(&json!({"thinkingLevelMap":map})));
+    if effort || both {
+        set(compat, "supportsReasoningEffort", JsValue::Bool(true));
+    }
+    if effort {
+        set(compat, "thinkingFormat", text("openai"));
+    } else if !fixed {
+        set(compat, "thinkingFormat", text("together"));
+    }
 }
 fn append_opencode(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
     for (provider, path) in [

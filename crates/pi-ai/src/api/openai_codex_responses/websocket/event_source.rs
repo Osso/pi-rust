@@ -94,6 +94,80 @@ pub(super) struct WsEventSource {
 }
 
 impl WsEventSource {
+    async fn apply_wait(&mut self, outcome: WsWait) {
+        if matches!(
+            outcome,
+            WsWait::Message(Some(Ok(Message::Text(_) | Message::Binary(_))))
+        ) {
+            self.idle_deadline = None;
+        }
+        match outcome {
+            WsWait::Message(Some(Ok(Message::Text(text)))) => {
+                self.handle_text(text.as_str());
+            }
+            WsWait::Message(Some(Ok(Message::Binary(bytes)))) => {
+                let mut decoder = pi_js_compat::text_decoder::Utf8StreamDecoder::new();
+                let mut text = decoder.decode(&bytes);
+                text.push_str(&decoder.finish());
+                self.handle_text(&text);
+            }
+            WsWait::Message(Some(Ok(Message::Close(frame)))) => {
+                self.closed = true;
+                if !self.saw_completion {
+                    self.fail(close_error(frame.as_ref()));
+                }
+                self.done = true;
+            }
+            WsWait::Message(Some(Ok(Message::Ping(_)))) | WsWait::Message(Some(Ok(Message::Frame(_)))) => {}
+            WsWait::Message(Some(Ok(Message::Pong(_)))) => {
+                self.liveness.pongs_received += 1;
+                self.liveness.last_pong_at = Some(tokio::time::Instant::now());
+                self.pong_deadline = None;
+            }
+            WsWait::Message(Some(Err(error))) => {
+                self.closed = true;
+                self.fail(CodexStreamError::Transport(format!("WebSocket error: {error}").into()));
+            }
+            WsWait::Message(None) => {
+                self.closed = true;
+                if !self.saw_completion {
+                    self.fail(CodexStreamError::Transport("WebSocket closed".to_owned().into()));
+                }
+                self.done = true;
+            }
+            WsWait::Ping => {
+                if self.sink.send(Message::Ping(Vec::new().into())).await.is_ok() {
+                    let ping_at = tokio::time::Instant::now();
+                    self.liveness.pings_sent += 1;
+                    self.liveness.last_ping_at = Some(ping_at);
+                    self.pong_deadline
+                        .get_or_insert_with(|| ping_at + Duration::from_millis(WEBSOCKET_PONG_TIMEOUT_MS));
+                }
+            }
+            WsWait::PongTimeout => {
+                self.close_with(1000, "pong_timeout").await;
+                self.fail(CodexStreamError::Transport(
+                    format!("WebSocket pong timeout after {WEBSOCKET_PONG_TIMEOUT_MS}ms").into(),
+                ));
+            }
+            WsWait::Idle => {
+                let timeout_ms = self.idle_timeout_ms.unwrap_or_default();
+                self.close_with(1000, "idle_timeout").await;
+                self.fail(CodexStreamError::Transport(
+                    format!("WebSocket idle timeout after {timeout_ms}ms").into(),
+                ));
+            }
+            WsWait::SessionClosed => {
+                self.session_closed = None;
+                self.close_with(1000, "debug_close").await;
+            }
+            WsWait::Aborted => {
+                self.closed = true;
+                self.fail(CodexStreamError::Transport("Request was aborted".to_owned().into()));
+            }
+        }
+    }
+
     pub(super) fn new(
         sink: SplitSink<WsStream, Message>,
         stream: SplitStream<WsStream>,
@@ -286,77 +360,7 @@ impl ResponsesEventSource for WsEventSource {
                 }
 
                 let outcome = self.wait().await;
-                if matches!(
-                    outcome,
-                    WsWait::Message(Some(Ok(Message::Text(_) | Message::Binary(_))))
-                ) {
-                    self.idle_deadline = None;
-                }
-                match outcome {
-                    WsWait::Message(Some(Ok(Message::Text(text)))) => {
-                        self.handle_text(text.as_str());
-                    }
-                    WsWait::Message(Some(Ok(Message::Binary(bytes)))) => {
-                        let mut decoder = pi_js_compat::text_decoder::Utf8StreamDecoder::new();
-                        let mut text = decoder.decode(&bytes);
-                        text.push_str(&decoder.finish());
-                        self.handle_text(&text);
-                    }
-                    WsWait::Message(Some(Ok(Message::Close(frame)))) => {
-                        self.closed = true;
-                        if !self.saw_completion {
-                            self.fail(close_error(frame.as_ref()));
-                        }
-                        self.done = true;
-                    }
-                    WsWait::Message(Some(Ok(Message::Ping(_)))) | WsWait::Message(Some(Ok(Message::Frame(_)))) => {}
-                    WsWait::Message(Some(Ok(Message::Pong(_)))) => {
-                        self.liveness.pongs_received += 1;
-                        self.liveness.last_pong_at = Some(tokio::time::Instant::now());
-                        self.pong_deadline = None;
-                    }
-                    WsWait::Message(Some(Err(error))) => {
-                        self.closed = true;
-                        self.fail(CodexStreamError::Transport(format!("WebSocket error: {error}").into()));
-                    }
-                    WsWait::Message(None) => {
-                        self.closed = true;
-                        if !self.saw_completion {
-                            self.fail(CodexStreamError::Transport("WebSocket closed".to_owned().into()));
-                        }
-                        self.done = true;
-                    }
-                    WsWait::Ping => {
-                        if self.sink.send(Message::Ping(Vec::new().into())).await.is_ok() {
-                            let ping_at = tokio::time::Instant::now();
-                            self.liveness.pings_sent += 1;
-                            self.liveness.last_ping_at = Some(ping_at);
-                            self.pong_deadline
-                                .get_or_insert_with(|| ping_at + Duration::from_millis(WEBSOCKET_PONG_TIMEOUT_MS));
-                        }
-                    }
-                    WsWait::PongTimeout => {
-                        self.close_with(1000, "pong_timeout").await;
-                        self.fail(CodexStreamError::Transport(
-                            format!("WebSocket pong timeout after {WEBSOCKET_PONG_TIMEOUT_MS}ms").into(),
-                        ));
-                    }
-                    WsWait::Idle => {
-                        let timeout_ms = self.idle_timeout_ms.unwrap_or_default();
-                        self.close_with(1000, "idle_timeout").await;
-                        self.fail(CodexStreamError::Transport(
-                            format!("WebSocket idle timeout after {timeout_ms}ms").into(),
-                        ));
-                    }
-                    WsWait::SessionClosed => {
-                        self.session_closed = None;
-                        self.close_with(1000, "debug_close").await;
-                    }
-                    WsWait::Aborted => {
-                        self.closed = true;
-                        self.fail(CodexStreamError::Transport("Request was aborted".to_owned().into()));
-                    }
-                }
+                self.apply_wait(outcome).await;
             }
         })
     }

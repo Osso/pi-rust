@@ -99,31 +99,7 @@ pub fn build_params(
     params.insert("model".into(), JsValue::String(model.id.clone().into()));
     params.insert("messages".into(), JsValue::Array(messages.clone()));
     params.insert("stream".into(), JsValue::Bool(true));
-    if ((model.base_url.contains("api.openai.com") && cache_retention != CacheRetention::None)
-        || (cache_retention == CacheRetention::Long && compat.supports_long_cache_retention))
-        && let Some(key) = clamp_openai_prompt_cache_key(stream_options.session_id.as_ref())
-    {
-        params.insert("prompt_cache_key".into(), JsValue::String(key));
-    }
-    if cache_retention == CacheRetention::Long && compat.supports_long_cache_retention {
-        params.insert("prompt_cache_retention".into(), JsValue::String("24h".into()));
-    }
-    if compat.supports_usage_in_streaming {
-        params.insert(
-            "stream_options".into(),
-            lossless_object(vec![("include_usage", JsValue::Bool(true))]),
-        );
-    }
-    if compat.supports_store {
-        params.insert("store".into(), JsValue::Bool(false));
-    }
-    if let Some(max_tokens) = stream_options.max_tokens.filter(|max_tokens| *max_tokens != 0.0) {
-        let field = match compat.max_tokens_field {
-            MaxTokensField::MaxTokens => "max_tokens",
-            MaxTokensField::MaxCompletionTokens => "max_completion_tokens",
-        };
-        params.insert(field.into(), js_number_value(max_tokens).into());
-    }
+    insert_chat_optional_params(&mut params, model, stream_options, compat, cache_retention);
     if let Some(temperature) = stream_options.temperature {
         params.insert("temperature".into(), js_number_value(temperature).into());
     }
@@ -159,6 +135,40 @@ pub fn build_params(
     insert_chat_routing_params(&mut params, model);
 
     JsValue::Object(params)
+}
+
+fn insert_chat_optional_params(
+    params: &mut JsObject,
+    model: &Model,
+    stream_options: &StreamOptions,
+    compat: &ResolvedOpenAICompletionsCompat,
+    cache_retention: CacheRetention,
+) {
+    if ((model.base_url.contains("api.openai.com") && cache_retention != CacheRetention::None)
+        || (cache_retention == CacheRetention::Long && compat.supports_long_cache_retention))
+        && let Some(key) = clamp_openai_prompt_cache_key(stream_options.session_id.as_ref())
+    {
+        params.insert("prompt_cache_key".into(), JsValue::String(key));
+    }
+    if cache_retention == CacheRetention::Long && compat.supports_long_cache_retention {
+        params.insert("prompt_cache_retention".into(), JsValue::String("24h".into()));
+    }
+    if compat.supports_usage_in_streaming {
+        params.insert(
+            "stream_options".into(),
+            lossless_object(vec![("include_usage", JsValue::Bool(true))]),
+        );
+    }
+    if compat.supports_store {
+        params.insert("store".into(), JsValue::Bool(false));
+    }
+    if let Some(max_tokens) = stream_options.max_tokens.filter(|max_tokens| *max_tokens != 0.0) {
+        let field = match compat.max_tokens_field {
+            MaxTokensField::MaxTokens => "max_tokens",
+            MaxTokensField::MaxCompletionTokens => "max_completion_tokens",
+        };
+        params.insert(field.into(), js_number_value(max_tokens).into());
+    }
 }
 
 fn insert_chat_reasoning_params(

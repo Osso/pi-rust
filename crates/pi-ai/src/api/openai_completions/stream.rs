@@ -344,6 +344,15 @@ fn append_chat_text_deltas(
         });
     }
 
+    append_chat_content(sender, output, delta, text_block);
+}
+
+fn append_chat_content(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    delta: &JsValue,
+    text_block: &mut Option<usize>,
+) {
     if let Some(content) = delta.get("content").and_then(JsValue::as_string)
         && !content.is_empty()
     {

@@ -35,57 +35,61 @@ impl ApiKeyAuth for EnvApiKeyAuth {
         let name = self.name.clone();
         Some(Arc::new(move |interaction: Arc<dyn AuthInteraction>| {
             let name = name.clone();
-            Box::pin(async move {
-                let answer = interaction
-                    .prompt(AuthPrompt {
-                        signal: None,
-                        kind: AuthPromptKind::Secret {
-                            message: pi_js_compat::js_format!("Enter {}", name),
-                            placeholder: None,
-                        },
-                    })
-                    .await
-                    .map_err(AuthError::from)?;
-                Ok(ApiKeyCredential {
-                    key: Some(answer),
-                    env: None,
-                })
-            })
+            Box::pin(prompt_api_key(interaction, name))
         }))
     }
 
     fn resolve(&self, input: ApiKeyResolveInput) -> BoxFuture<'static, Result<Option<AuthResult>, AuthError>> {
         let env_vars = self.env_vars.clone();
-        Box::pin(async move {
-            if let Some(credential) = input.credential {
-                return Ok(credential.key.filter(|key| !key.is_empty()).map(|key| AuthResult {
-                    auth: ModelAuth {
-                        api_key: Some(key),
-                        headers: None,
-                        base_url: None,
-                    },
-                    env: None,
-                    source: Some("stored credential".into()),
-                }));
-            }
-            for env_var in env_vars {
-                if let Some(value) = input.ctx.env(&env_var).await?
-                    && !value.is_empty()
-                {
-                    return Ok(Some(AuthResult {
-                        auth: ModelAuth {
-                            api_key: Some(value),
-                            headers: None,
-                            base_url: None,
-                        },
-                        env: None,
-                        source: Some(env_var.into()),
-                    }));
-                }
-            }
-            Ok(None)
-        })
+        Box::pin(resolve_api_key(input, env_vars))
     }
+}
+
+async fn prompt_api_key(interaction: Arc<dyn AuthInteraction>, name: JsString) -> Result<ApiKeyCredential, AuthError> {
+    let answer = interaction
+        .prompt(AuthPrompt {
+            signal: None,
+            kind: AuthPromptKind::Secret {
+                message: pi_js_compat::js_format!("Enter {}", name),
+                placeholder: None,
+            },
+        })
+        .await
+        .map_err(AuthError::from)?;
+    Ok(ApiKeyCredential {
+        key: Some(answer),
+        env: None,
+    })
+}
+
+async fn resolve_api_key(input: ApiKeyResolveInput, env_vars: Vec<String>) -> Result<Option<AuthResult>, AuthError> {
+    if let Some(credential) = input.credential {
+        return Ok(credential.key.filter(|key| !key.is_empty()).map(|key| AuthResult {
+            auth: ModelAuth {
+                api_key: Some(key),
+                headers: None,
+                base_url: None,
+            },
+            env: None,
+            source: Some("stored credential".into()),
+        }));
+    }
+    for env_var in env_vars {
+        if let Some(value) = input.ctx.env(&env_var).await?
+            && !value.is_empty()
+        {
+            return Ok(Some(AuthResult {
+                auth: ModelAuth {
+                    api_key: Some(value),
+                    headers: None,
+                    base_url: None,
+                },
+                env: None,
+                source: Some(env_var.into()),
+            }));
+        }
+    }
+    Ok(None)
 }
 
 /// Loader for [`lazy_oauth`].

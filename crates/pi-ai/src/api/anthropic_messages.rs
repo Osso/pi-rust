@@ -581,17 +581,7 @@ async fn drive_stream(
     });
 
     let mut reader = AnthropicEventReader::new(response.body, options.request.signal.clone());
-    while let Some(event) = reader.next_event().await? {
-        match metadata_text(&event["type"], "event type")?.as_deref() {
-            Some("message_start") => apply_message_start(model, output, &event)?,
-            Some("content_block_start") => apply_content_block_start(sender, context, output, &event, is_oauth)?,
-            Some("content_block_delta") => apply_content_block_delta(sender, output, &event)?,
-            Some("content_block_stop") => apply_content_block_stop(sender, output, &event)?,
-            Some("message_delta") => apply_message_delta(model, output, &event)?,
-            _ => {}
-        }
-    }
-    reader.check_complete()?;
+    consume_anthropic_events(sender, model, context, output, &mut reader, is_oauth).await?;
 
     if options.request.signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err("Request was aborted".to_owned().into());
@@ -608,6 +598,28 @@ async fn drive_stream(
         message: output.clone(),
     });
     sender.end(Some(output.clone()));
+    Ok(())
+}
+
+async fn consume_anthropic_events(
+    sender: &AssistantMessageEventSender,
+    model: &Model,
+    context: &Context,
+    output: &mut AssistantMessage,
+    reader: &mut AnthropicEventReader,
+    is_oauth: bool,
+) -> Result<(), pi_js_compat::js_json::JsString> {
+    while let Some(event) = reader.next_event().await? {
+        match metadata_text(&event["type"], "event type")?.as_deref() {
+            Some("message_start") => apply_message_start(model, output, &event)?,
+            Some("content_block_start") => apply_content_block_start(sender, context, output, &event, is_oauth)?,
+            Some("content_block_delta") => apply_content_block_delta(sender, output, &event)?,
+            Some("content_block_stop") => apply_content_block_stop(sender, output, &event)?,
+            Some("message_delta") => apply_message_delta(model, output, &event)?,
+            _ => {}
+        }
+    }
+    reader.check_complete()?;
     Ok(())
 }
 

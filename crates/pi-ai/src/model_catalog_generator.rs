@@ -304,24 +304,8 @@ fn transform_http_model(model: &JsValue, gateway: bool) -> Result<Option<JsValue
             source.tag_key
         )));
     }
-    let mut tags = field(model, source.tag_key);
-    if gateway && !matches!(tags, JsValue::Array(_)) {
-        tags = &JS_NULL;
-    }
-    if !gateway && !matches!(tags, JsValue::Array(_) | JsValue::String(_) | JsValue::Null) {
-        return Err(type_error("model.supported_parameters?.includes is not a function"));
-    }
-    if !includes(tags, source.tool_tag) {
+    let Some((tags, image)) = http_model_modalities(model, source, gateway)? else {
         return Ok(None);
-    }
-    let modality = field(field(model, "architecture"), "modality");
-    if !gateway && !matches!(modality, JsValue::Null | JsValue::Array(_) | JsValue::String(_)) {
-        return Err(type_error("model.architecture?.modality?.includes is not a function"));
-    }
-    let image = if gateway {
-        includes(tags, "vision")
-    } else {
-        includes(modality, "image")
     };
     let cost = http_model_cost(model, gateway)?;
     let mut result = object([]);
@@ -349,6 +333,33 @@ fn transform_http_model(model: &JsValue, gateway: bool) -> Result<Option<JsValue
     };
     set(&mut result, "maxTokens", fallback(max_tokens, number(4096)));
     Ok(Some(result))
+}
+
+fn http_model_modalities<'a>(
+    model: &'a JsValue,
+    source: &HttpCatalogSource,
+    gateway: bool,
+) -> Result<Option<(&'a JsValue, bool)>, GeneratorError> {
+    let mut tags = field(model, source.tag_key);
+    if gateway && !matches!(tags, JsValue::Array(_)) {
+        tags = &JS_NULL;
+    }
+    if !gateway && !matches!(tags, JsValue::Array(_) | JsValue::String(_) | JsValue::Null) {
+        return Err(type_error("model.supported_parameters?.includes is not a function"));
+    }
+    if !includes(tags, source.tool_tag) {
+        return Ok(None);
+    }
+    let modality = field(field(model, "architecture"), "modality");
+    if !gateway && !matches!(modality, JsValue::Null | JsValue::Array(_) | JsValue::String(_)) {
+        return Err(type_error("model.architecture?.modality?.includes is not a function"));
+    }
+    let image = if gateway {
+        includes(tags, "vision")
+    } else {
+        includes(modality, "image")
+    };
+    Ok(Some((tags, image)))
 }
 
 /// Copies `id` and `name`; the gateway falls back to the id when the name is falsy.

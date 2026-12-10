@@ -159,20 +159,7 @@ pub(super) fn apply_content_block_delta(
                 });
             }
         }
-        Some("input_json_delta") => {
-            let partial_json = delta["partial_json"].as_string().cloned().unwrap_or_default();
-            if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(position) {
-                block.partial_json.get_or_insert_default().push_str(&partial_json);
-                block.arguments = parse_streaming_tool_arguments(block.partial_json.as_ref());
-                sender.push(AssistantMessageEvent::ToolCallDelta {
-                    content_index: position,
-                    delta: partial_json,
-                    partial: output.clone(),
-                });
-            } else if let Some(AssistantContent::HostedTool(block)) = output.content.get_mut(position) {
-                block.partial_json.get_or_insert_default().push_str(partial_json);
-            }
-        }
+        Some("input_json_delta") => append_anthropic_tool_delta(sender, output, delta, position),
         Some("citations_delta") => {
             if let Some(AssistantContent::Text(block)) = output.content.get_mut(position) {
                 let citation = delta.get("citation").ok_or("Missing Anthropic citation")?;
@@ -196,6 +183,26 @@ pub(super) fn apply_content_block_delta(
         _ => {}
     }
     Ok(())
+}
+
+fn append_anthropic_tool_delta(
+    sender: &AssistantMessageEventSender,
+    output: &mut AssistantMessage,
+    delta: &JsValue,
+    position: usize,
+) {
+    let partial_json = delta["partial_json"].as_string().cloned().unwrap_or_default();
+    if let Some(AssistantContent::ToolCall(block)) = output.content.get_mut(position) {
+        block.partial_json.get_or_insert_default().push_str(&partial_json);
+        block.arguments = parse_streaming_tool_arguments(block.partial_json.as_ref());
+        sender.push(AssistantMessageEvent::ToolCallDelta {
+            content_index: position,
+            delta: partial_json,
+            partial: output.clone(),
+        });
+    } else if let Some(AssistantContent::HostedTool(block)) = output.content.get_mut(position) {
+        block.partial_json.get_or_insert_default().push_str(partial_json);
+    }
 }
 
 pub(super) fn apply_content_block_stop(
@@ -323,6 +330,21 @@ impl AnthropicEventReader {
         result
     }
 
+    fn finish_body(&mut self) {
+        self.body = None;
+        let text = self.decoder.finish();
+        self.push_text(&text, true);
+        if !self.buffer.is_empty() {
+            let line = std::mem::take(&mut self.buffer);
+            if let Some(event) = self.state.decode_line(&line) {
+                self.queue.push_back(event);
+            }
+        }
+        if let Some(event) = self.state.flush() {
+            self.queue.push_back(event);
+        }
+    }
+
     async fn read_event(&mut self) -> Result<Option<JsValue>, JsString> {
         loop {
             if let Some(event) = self.queue.pop_front() {
@@ -339,18 +361,7 @@ impl AnthropicEventReader {
             }
             match body.next_chunk().await {
                 None => {
-                    self.body = None;
-                    let text = self.decoder.finish();
-                    self.push_text(&text, true);
-                    if !self.buffer.is_empty() {
-                        let line = std::mem::take(&mut self.buffer);
-                        if let Some(event) = self.state.decode_line(&line) {
-                            self.queue.push_back(event);
-                        }
-                    }
-                    if let Some(event) = self.state.flush() {
-                        self.queue.push_back(event);
-                    }
+                    self.finish_body();
                 }
                 Some(Err(error)) => {
                     if self.signal.as_ref().is_some_and(AbortSignal::aborted) {

@@ -548,21 +548,7 @@ fn run_and_emit(
         let mut output = AssistantMessage::empty(&model.api, &model.provider, &model.id, now_millis() as f64);
         let result = run_stream(&model, &context, &stream_options, &options, &mut output, &sender).await;
         if let Err(failure) = result {
-            for block in &mut output.content {
-                match block {
-                    AssistantContent::Text(block) => block.index = None,
-                    AssistantContent::Thinking(block) => block.index = None,
-                    AssistantContent::HostedTool(block) => {
-                        block.index = None;
-                        block.partial_json = None;
-                    }
-                    AssistantContent::ToolCall(block) => {
-                        block.index = None;
-                        block.partial_args = None;
-                        block.stream_index = None;
-                    }
-                }
-            }
+            clear_failed_content(&mut output);
             output.stop_reason = if stream_options.request.signal.as_ref().is_some_and(AbortSignal::aborted) {
                 StopReason::Aborted
             } else {
@@ -591,6 +577,24 @@ fn run_and_emit(
         }
     });
     stream
+}
+
+fn clear_failed_content(output: &mut AssistantMessage) {
+    for block in &mut output.content {
+        match block {
+            AssistantContent::Text(block) => block.index = None,
+            AssistantContent::Thinking(block) => block.index = None,
+            AssistantContent::HostedTool(block) => {
+                block.index = None;
+                block.partial_json = None;
+            }
+            AssistantContent::ToolCall(block) => {
+                block.index = None;
+                block.partial_args = None;
+                block.stream_index = None;
+            }
+        }
+    }
 }
 
 pub fn stream(

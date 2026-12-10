@@ -101,14 +101,7 @@ fn coerce_primitive_by_type(value: &Value, schema_type: &str) -> Option<Value> {
     match schema_type {
         "number" => coerce_number(value, false),
         "integer" => coerce_number(value, true),
-        "boolean" => match value {
-            Value::Null => Some(json!(false)),
-            Value::String(text) if text == "true" => Some(json!(true)),
-            Value::String(text) if text == "false" => Some(json!(false)),
-            Value::Number(number) if *number == 1.0 => Some(json!(true)),
-            Value::Number(number) if *number == 0.0 => Some(json!(false)),
-            _ => None,
-        },
+        "boolean" => coerce_boolean(value),
         "string" => match value {
             Value::Null => Some(json!("")),
             Value::Number(number) => Some(Value::String(js_number_to_string(*number).into())),
@@ -121,6 +114,17 @@ fn coerce_primitive_by_type(value: &Value, schema_type: &str) -> Option<Value> {
             Value::Bool(false) => Some(Value::Null),
             _ => None,
         },
+        _ => None,
+    }
+}
+
+fn coerce_boolean(value: &Value) -> Option<Value> {
+    match value {
+        Value::Null => Some(json!(false)),
+        Value::String(text) if text == "true" => Some(json!(true)),
+        Value::String(text) if text == "false" => Some(json!(false)),
+        Value::Number(number) if *number == 1.0 => Some(json!(true)),
+        Value::Number(number) if *number == 0.0 => Some(json!(false)),
         _ => None,
     }
 }

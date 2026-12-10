@@ -67,66 +67,41 @@ pub(super) async fn stream_with_deltas(
         partial: partial.clone(),
     });
 
-    for index in 0..message.content.len() {
+    for (index, block) in message.content.iter().enumerate() {
         if signal.is_some_and(AbortSignal::aborted) {
             end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(&partial));
             return Ok(());
         }
-        let Some(block) = message.content.get(index) else {
-            return Err(CallbackError::new(format!("Missing content block at index {index}")));
-        };
         match block {
             AssistantContent::Thinking(block) => {
-                partial
-                    .content
-                    .push(AssistantContent::Thinking(ThinkingContent::new("")));
-                sender.push(AssistantMessageEvent::ThinkingStart {
-                    content_index: index,
-                    partial: partial.clone(),
-                });
-                for chunk in split_text_by_token_size(&block.thinking, min_token_size, max_token_size) {
-                    schedule_chunk(&chunk, tokens_per_second).await;
-                    if signal.is_some_and(AbortSignal::aborted) {
-                        end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(&partial));
-                        return Ok(());
-                    }
-                    append_thinking(&mut partial, index, &chunk);
-                    sender.push(AssistantMessageEvent::ThinkingDelta {
-                        content_index: index,
-                        delta: chunk,
-                        partial: partial.clone(),
-                    });
+                if !stream_thinking_deltas(
+                    sender,
+                    &mut partial,
+                    index,
+                    block,
+                    (min_token_size, max_token_size),
+                    tokens_per_second,
+                    signal,
+                )
+                .await
+                {
+                    return Ok(());
                 }
-                sender.push(AssistantMessageEvent::ThinkingEnd {
-                    content_index: index,
-                    content: block.thinking.clone(),
-                    partial: partial.clone(),
-                });
             }
             AssistantContent::Text(block) => {
-                partial.content.push(AssistantContent::Text(TextContent::new("")));
-                sender.push(AssistantMessageEvent::TextStart {
-                    content_index: index,
-                    partial: partial.clone(),
-                });
-                for chunk in split_text_by_token_size(&block.text, min_token_size, max_token_size) {
-                    schedule_chunk(&chunk, tokens_per_second).await;
-                    if signal.is_some_and(AbortSignal::aborted) {
-                        end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(&partial));
-                        return Ok(());
-                    }
-                    append_text(&mut partial, index, &chunk);
-                    sender.push(AssistantMessageEvent::TextDelta {
-                        content_index: index,
-                        delta: chunk,
-                        partial: partial.clone(),
-                    });
+                if !stream_text_deltas(
+                    sender,
+                    &mut partial,
+                    index,
+                    block,
+                    (min_token_size, max_token_size),
+                    tokens_per_second,
+                    signal,
+                )
+                .await
+                {
+                    return Ok(());
                 }
-                sender.push(AssistantMessageEvent::TextEnd {
-                    content_index: index,
-                    content: block.text.clone(),
-                    partial: partial.clone(),
-                });
             }
             AssistantContent::HostedTool(block) => partial.content.push(AssistantContent::HostedTool(block.clone())),
             AssistantContent::ToolCall(block) => {
@@ -149,6 +124,80 @@ pub(super) async fn stream_with_deltas(
 
     finish_faux_stream(sender, message);
     Ok(())
+}
+
+async fn stream_thinking_deltas(
+    sender: &AssistantMessageEventSender,
+    partial: &mut AssistantMessage,
+    index: usize,
+    block: &ThinkingContent,
+    token_size: (f64, f64),
+    tokens_per_second: Option<f64>,
+    signal: Option<&AbortSignal>,
+) -> bool {
+    let (min_token_size, max_token_size) = token_size;
+    partial
+        .content
+        .push(AssistantContent::Thinking(ThinkingContent::new("")));
+    sender.push(AssistantMessageEvent::ThinkingStart {
+        content_index: index,
+        partial: partial.clone(),
+    });
+    for chunk in split_text_by_token_size(&block.thinking, min_token_size, max_token_size) {
+        schedule_chunk(&chunk, tokens_per_second).await;
+        if signal.is_some_and(AbortSignal::aborted) {
+            end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(partial));
+            return false;
+        }
+        append_thinking(partial, index, &chunk);
+        sender.push(AssistantMessageEvent::ThinkingDelta {
+            content_index: index,
+            delta: chunk,
+            partial: partial.clone(),
+        });
+    }
+    sender.push(AssistantMessageEvent::ThinkingEnd {
+        content_index: index,
+        content: block.thinking.clone(),
+        partial: partial.clone(),
+    });
+    true
+}
+
+async fn stream_text_deltas(
+    sender: &AssistantMessageEventSender,
+    partial: &mut AssistantMessage,
+    index: usize,
+    block: &TextContent,
+    token_size: (f64, f64),
+    tokens_per_second: Option<f64>,
+    signal: Option<&AbortSignal>,
+) -> bool {
+    let (min_token_size, max_token_size) = token_size;
+    partial.content.push(AssistantContent::Text(TextContent::new("")));
+    sender.push(AssistantMessageEvent::TextStart {
+        content_index: index,
+        partial: partial.clone(),
+    });
+    for chunk in split_text_by_token_size(&block.text, min_token_size, max_token_size) {
+        schedule_chunk(&chunk, tokens_per_second).await;
+        if signal.is_some_and(AbortSignal::aborted) {
+            end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(partial));
+            return false;
+        }
+        append_text(partial, index, &chunk);
+        sender.push(AssistantMessageEvent::TextDelta {
+            content_index: index,
+            delta: chunk,
+            partial: partial.clone(),
+        });
+    }
+    sender.push(AssistantMessageEvent::TextEnd {
+        content_index: index,
+        content: block.text.clone(),
+        partial: partial.clone(),
+    });
+    true
 }
 
 fn finish_faux_stream(sender: &AssistantMessageEventSender, message: AssistantMessage) {

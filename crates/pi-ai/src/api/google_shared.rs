@@ -181,15 +181,7 @@ fn convert_user_message(content: &UserContent, contents: &mut Vec<GoogleContent>
             role: "user".into(),
         }),
         UserContent::Blocks(blocks) => {
-            let parts: Vec<JsValue> = blocks
-                .iter()
-                .map(|block| match block {
-                    crate::types::TextOrImageContent::Text(text) => {
-                        pi_js_compat::js_json!({"text": sanitize_surrogates(&text.text)})
-                    }
-                    crate::types::TextOrImageContent::Image(image) => inline_image_part(image),
-                })
-                .collect();
+            let parts: Vec<JsValue> = blocks.iter().map(convert_user_part).collect();
             if !parts.is_empty() {
                 contents.push(GoogleContent {
                     parts,
@@ -197,6 +189,15 @@ fn convert_user_message(content: &UserContent, contents: &mut Vec<GoogleContent>
                 });
             }
         }
+    }
+}
+
+fn convert_user_part(block: &crate::types::TextOrImageContent) -> JsValue {
+    match block {
+        crate::types::TextOrImageContent::Text(text) => {
+            pi_js_compat::js_json!({"text": sanitize_surrogates(&text.text)})
+        }
+        crate::types::TextOrImageContent::Image(image) => inline_image_part(image),
     }
 }
 

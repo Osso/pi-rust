@@ -53,16 +53,15 @@ pub(crate) struct ProviderSpec {
 
 /// Builds a provider with the generated catalog and standard api-key auth.
 pub(crate) fn env_key_provider(spec: &ProviderSpec, api: ProviderApi) -> Arc<dyn Provider> {
-    create_provider(CreateProviderOptions {
-        id: spec.id.to_owned(),
-        name: Some(spec.name.to_owned()),
-        base_url: spec.base_url.map(Into::into),
-        headers: None,
-        auth: ProviderAuth::api_key(Arc::new(env_api_key_auth(spec.auth_name, spec.env_vars))),
-        models: provider_models(spec.id),
-        refresh_models: None,
+    custom_provider(
+        CustomProviderSpec {
+            id: spec.id,
+            name: spec.name,
+            base_url: spec.base_url,
+            auth: ProviderAuth::api_key(Arc::new(env_api_key_auth(spec.auth_name, spec.env_vars))),
+        },
         api,
-    })
+    )
 }
 
 pub(crate) fn provider_models(provider: &str) -> Vec<crate::types::Model> {

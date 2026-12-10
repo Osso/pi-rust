@@ -112,6 +112,23 @@ fn apply_overrides(model: &mut JsValue) -> Result<(), GeneratorError> {
         }
         metadata::merge(model, "thinkingLevelMap", patch);
     }
+    apply_token_overrides(model);
+    if same(model, "provider", "openrouter") {
+        override_router(model)?;
+    }
+    if same(model, "provider", "fireworks") && includes(field(model, "id"), "glm-5p2") {
+        set(model, "api", text("openai-completions"));
+        set(model, "baseUrl", text("https://api.fireworks.ai/inference/v1"));
+        set(
+            model,
+            "compat",
+            literal(&json!({"supportsStore":false,"supportsDeveloperRole":false})),
+        );
+    }
+    Ok(())
+}
+
+fn apply_token_overrides(model: &mut JsValue) {
     if is_provider(model, &["anthropic", "opencode", "opencode-go"])
         && is_id(
             model,
@@ -137,19 +154,6 @@ fn apply_overrides(model: &mut JsValue) -> Result<(), GeneratorError> {
     if same(model, "provider", "openai") && same(model, "id", "gpt-5-pro") {
         set(model, "maxTokens", number(128000));
     }
-    if same(model, "provider", "openrouter") {
-        override_router(model)?;
-    }
-    if same(model, "provider", "fireworks") && includes(field(model, "id"), "glm-5p2") {
-        set(model, "api", text("openai-completions"));
-        set(model, "baseUrl", text("https://api.fireworks.ai/inference/v1"));
-        set(
-            model,
-            "compat",
-            literal(&json!({"supportsStore":false,"supportsDeveloperRole":false})),
-        );
-    }
-    Ok(())
 }
 fn override_router(model: &mut JsValue) -> Result<(), GeneratorError> {
     if same(model, "id", "moonshotai/kimi-k2.5") {
