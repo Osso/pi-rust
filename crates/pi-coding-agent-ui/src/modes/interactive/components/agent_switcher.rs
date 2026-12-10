@@ -176,7 +176,7 @@ impl AgentSwitcherList {
         } else {
             with_theme(|theme| theme.fg(ThemeColor::Muted, "current"))
         };
-        compose_row_line(left_text, &right_text, width, is_selected)
+        compose_row_line(&[left_text], &right_text, width, is_selected)
     }
 
     fn render_agent_line(&self, row: &AgentSwitcherRow, index: usize, width: usize) -> JsString {
@@ -186,7 +186,7 @@ impl AgentSwitcherList {
         let left_text = js_format!("{}{}", selection_cursor(is_selected), agent_row_label(row, index));
         let id_text = with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!(" {}", format_agent_id(&agent.id))));
         let right_text = agent_status_text(agent, is_current);
-        compose_row_line(left_text + &id_text, &right_text, width, is_selected)
+        compose_row_line(&[left_text, id_text], &right_text, width, is_selected)
     }
 
     fn toggle_closed_agents(&mut self) {
@@ -427,11 +427,13 @@ fn selection_cursor(is_selected: bool) -> JsString {
 }
 
 /// Pads `left_text` and `right_text` apart to `width`, highlights selected rows, and truncates.
-fn compose_row_line(left_text: JsString, right_text: &JsString, width: usize, is_selected: bool) -> JsString {
-    let spacing = width
-        .saturating_sub(visible_width(&left_text) + visible_width(right_text))
-        .max(1);
-    let mut line = left_text + &" ".repeat(spacing) + right_text;
+/// Left parts, padding and right text in one row. Each left part is measured on its own, so a
+/// grapheme cannot span two parts (for example a display name ending in a prepended mark).
+fn compose_row_line(left_parts: &[JsString], right_text: &JsString, width: usize, is_selected: bool) -> JsString {
+    let left_width: usize = left_parts.iter().map(visible_width).sum();
+    let spacing = width.saturating_sub(left_width + visible_width(right_text)).max(1);
+    let mut line =
+        left_parts.iter().fold(JsString::default(), |line, part| line + part) + &" ".repeat(spacing) + right_text;
     if is_selected {
         line = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &line));
     }

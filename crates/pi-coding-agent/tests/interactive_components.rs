@@ -265,3 +265,30 @@ fn earendil_announcement_renders_text_and_borders_without_the_bundled_image() {
     assert!(lines[0].starts_with(accent), "{lines:?}");
     assert!(lines.last().expect("bottom border").starts_with(accent), "{lines:?}");
 }
+
+/// The display name and the agent ID are measured on their own: a name ending in a prepended
+/// mark (U+0D4E) must not merge with the space before the ID and shift the right column.
+#[test]
+fn agent_switcher_rows_keep_the_status_column_when_a_name_ends_in_a_prepended_mark() {
+    use pi_coding_agent::modes::interactive::components::agent_switcher::AgentSwitcherComponent;
+    theme();
+    let mut running = agent("id", "A\u{0D4E}", AgentLifecycle::Running);
+    running.agent_type = JsString::from("explore");
+    let agents = vec![running];
+    let mut switcher = AgentSwitcherComponent::new(
+        Rc::new(move || agents.clone()),
+        None,
+        Rc::new(|_| {}),
+        Rc::new(|| {}),
+        Rc::new(|_| {}),
+    );
+    let lines = switcher.render(80);
+    let row = lines
+        .iter()
+        .map(strip_terminal_sequences)
+        .find(|line| line.contains(" id"))
+        .expect("agent row");
+    // 2 + 6 + 2 + 3 columns on the left, 15 on the right: 52 spaces fill 80 columns.
+    let expected = format!("  -- 2. A\u{0D4E} id{}running explore", " ".repeat(52));
+    assert_eq!(row, JsString::from(expected));
+}
