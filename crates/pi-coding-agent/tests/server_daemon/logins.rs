@@ -95,6 +95,9 @@ async fn logins_start_cancel_and_replace() {
             .unwrap()
             .starts_with("https://claude.ai/oauth/authorize?")
     );
+    // A flow waiting for a browser must not block another server command.
+    let hello = daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
+    assert_eq!(hello["version"], 1);
     let second = daemon_data(
         daemon_request(
             &mut client,

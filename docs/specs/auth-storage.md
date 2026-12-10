@@ -6,7 +6,7 @@ Each AuthStorage instance owns an independent cached snapshot, loaded on constru
 
 Auth saves keep mode 0600. Saves replace the file atomically through `utils::atomic_file::replace_file_atomically` (Supervisor-approved 2026-12-08, QA round 95): new content goes to a `.<name>.tmp-<pid>-<n>` file beside the resolved target and is renamed over it, so a reader or a process killed mid-save sees the complete old or new file. A symlinked path keeps its link; the target gets the content. A save removes temp files of dead writers. No fsync. Replacement needs write access to the file's directory. Tests: `atomic_file::tests::a_writer_killed_mid_save_leaves_the_old_or_the_new_file`, `auth_storage::set_replaces_a_symlinked_auth_file_whole_and_keeps_the_link`.
 
-Auth sync and async lockers use 30,000ms stale policy; async heartbeat updates every 15,000ms. Sync acquisition retries ten attempts, 20ms between ELOCKED failures. Async acquisition retries ten times with factor two, randomized 100ms minimum, 10,000ms maximum. Auth policy must not change global lock defaults.
+Auth sync and async lockers use 30,000ms stale policy; async heartbeat updates every 15,000ms. Sync acquisition retries ten attempts, 20ms between ELOCKED failures. Async acquisition retries ten times with factor two, randomized 100ms minimum, 10,000ms maximum. Login persistence waits for the lock asynchronously so another process's credential refresh cannot block the server runtime. Auth policy must not change global lock defaults.
 
 Async backend rejects a compromised lock before callback, after callback and after write. Unlock errors are ignored on async completion; synchronous release errors propagate. Successful OAuth rotation must be rescued by the source-equivalent refresh path.
 

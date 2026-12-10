@@ -446,7 +446,33 @@ impl AuthStorage {
         let provider = pi_ai::oauth::get_oauth_provider(id)
             .ok_or_else(|| StorageError::new(format!("Unknown OAuth provider: {id}")))?;
         let value = provider.login(callbacks).await.map_err(StorageError::from_auth)?;
-        self.set(id, oauth_value(&value))
+        self.persist_login(id.into(), oauth_value(&value)).await
+    }
+
+    /// Wait asynchronously for another process's credential refresh to release the file lock.
+    async fn persist_login(&self, id: JsString, credential: JsValue) -> Result<(), StorageError> {
+        let merged = Arc::new(Mutex::new(None));
+        let captured = merged.clone();
+        let result = self
+            .storage
+            .with_lock_async(Box::new(move |current| {
+                Box::pin(async move {
+                    let mut data = parse_auth_data(current.as_deref())?;
+                    data.insert(id, credential);
+                    let content = js_json::stringify_lossless_pretty(&JsValue::Object(data.clone()));
+                    *lock(&captured) = Some(data);
+                    Ok(Some(content))
+                })
+            }))
+            .await;
+        if let Err(error) = result {
+            self.record_error(error.clone())?;
+            return Err(error);
+        }
+        let mut state = lock(&self.source_state);
+        state.data = lock(&merged).take().expect("backend must invoke callback");
+        state.load_error = None;
+        Ok(())
     }
     pub fn get_oauth_providers(&self) -> Vec<Arc<dyn pi_ai::oauth::OAuthProviderInterface>> {
         pi_ai::oauth::get_oauth_providers()

@@ -96,7 +96,9 @@ impl OAuthLoginCallbacks for LoginCallbacks {
     }
 }
 
-fn login_providers(storage: &AuthStorage) -> Result<Vec<Arc<dyn oauth::OAuthProviderInterface>>, JsString> {
+type LoginProviders = Vec<Arc<dyn oauth::OAuthProviderInterface>>;
+
+fn load_login_providers(storage: &AuthStorage) -> Result<LoginProviders, JsString> {
     let agent_dir = crate::config::get_agent_dir().map_err(error_text)?;
     let settings = SettingsManager::create(
         &agent_dir,
@@ -168,24 +170,21 @@ pub(super) async fn dispatch(command: &str, context: &CommandContext<'_>) -> Res
     match command {
         "finish_login" => return pending.finish(context).await,
         "cancel_login" => {
-            if let Some(id) = frame_string(context, "loginId") {
-                if let Some(flow) = pending.flows.lock().await.remove(&id) {
-                    flow.cancel().await;
-                }
+            if let Some(id) = frame_string(context, "loginId")
+                && let Some(flow) = pending.flows.lock().await.remove(&id)
+            {
+                flow.cancel().await;
             }
             context.respond(pi_js_compat::js_json!({}));
             return Ok(());
         }
         _ => {}
     }
-    let storage = AuthStorage::create(None).map_err(error_text)?;
-    let providers = login_providers(&storage)?;
+    let (storage, providers) = tokio::task::spawn_blocking(load_login_configuration)
+        .await
+        .map_err(error_text)??;
     if command == "list_logins" {
-        let logins: Vec<_> = providers.iter().map(|provider| {
-            let (logged_in, expires) = status(&storage, provider.id());
-            pi_js_compat::js_json!({"id": provider.id(), "name": provider.name(), "loggedIn": logged_in, "expires": expires})
-        }).collect();
-        context.respond(pi_js_compat::js_json!({"logins": logins}));
+        context.respond(list_login_status(&storage, &providers));
         return Ok(());
     }
     let Some(id) = frame_string(context, "provider").filter(|id| providers.iter().any(|provider| provider.id() == id))
@@ -195,12 +194,33 @@ pub(super) async fn dispatch(command: &str, context: &CommandContext<'_>) -> Res
     };
     if command == "logout" {
         pending.cancel_provider(&id).await;
-        storage.remove(id.as_str()).map_err(error_text)?;
+        let provider_id = id.clone();
+        tokio::task::spawn_blocking(move || storage.remove(provider_id.as_str()))
+            .await
+            .map_err(error_text)?
+            .map_err(error_text)?;
         context.respond(pi_js_compat::js_json!({"id": id, "loggedIn": false}));
     } else {
         pending.start(context, storage, id).await?;
     }
     Ok(())
+}
+
+fn load_login_configuration() -> Result<(AuthStorage, LoginProviders), JsString> {
+    let storage = AuthStorage::create(None).map_err(error_text)?;
+    if let Some(error) = storage.drain_errors().first() {
+        return Err(error_text(error));
+    }
+    let providers = load_login_providers(&storage)?;
+    Ok((storage, providers))
+}
+
+fn list_login_status(storage: &AuthStorage, providers: &LoginProviders) -> JsValue {
+    let logins: Vec<_> = providers.iter().map(|provider| {
+        let (logged_in, expires) = status(storage, provider.id());
+        pi_js_compat::js_json!({"id": provider.id(), "name": provider.name(), "loggedIn": logged_in, "expires": expires})
+    }).collect();
+    pi_js_compat::js_json!({"logins": logins})
 }
 
 impl PendingLogins {

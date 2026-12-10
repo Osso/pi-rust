@@ -177,6 +177,32 @@ async fn runs_oauth_login_interactions_from_terminal_io_and_persists_credentials
     assert_eq!(stored.get("refresh").unwrap().as_string().unwrap(), "refresh-token");
 }
 #[tokio::test]
+async fn login_persists_after_another_task_releases_the_auth_file_lock() {
+    let id = "test-login-file-lock";
+    register(
+        id,
+        "Lock Fixture",
+        Box::new(|_| Box::pin(async { Ok(credential("new-access".into())) })),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let auth_path = dir.path().join("auth.json");
+    std::fs::write(&auth_path, r#"{"other":{"type":"api_key","key":"keep"}}"#).unwrap();
+    let storage = AuthStorage::create(Some(&auth_path.to_str().unwrap().into())).unwrap();
+    let lock_path = dir.path().join("auth.json.lock");
+    std::fs::create_dir(&lock_path).unwrap();
+    let release = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        std::fs::remove_dir(lock_path).unwrap();
+    });
+    assert_eq!(run_login_command(options(id, storage, TestIo::new(&[]))).await, 0);
+    release.await.unwrap();
+    let stored: serde_json::Value = serde_json::from_slice(&std::fs::read(auth_path).unwrap()).unwrap();
+    assert_eq!(stored[id]["access"], "new-access");
+    assert_eq!(stored[id]["type"], "oauth");
+    assert_eq!(stored["other"]["key"], "keep");
+}
+
+#[tokio::test]
 async fn browser_open_success_and_failure_do_not_change_login_success() {
     for failed in [false, true] {
         let id = if failed {
