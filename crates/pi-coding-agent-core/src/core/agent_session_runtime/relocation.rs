@@ -34,34 +34,8 @@ impl AgentSessionRuntime {
         let follow_ups = outgoing_agent.clear_follow_up_queue();
         let previous_cwd = self.cwd().to_owned();
         let previous_session_file = self.session().session_file();
-        let (session_manager, cwd, session_file) = {
-            let session = self.session();
-            let mut session_manager = session.session_manager();
-            session_manager
-                .relocate(&prepared.target_cwd, Some(&self.services().agent_dir))
-                .map_err(CallbackError::from)?;
-            let mut details = JsObject::new();
-            details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
-            details.insert("cwd".into(), JsValue::String(prepared.target_cwd.clone()));
-            session_manager
-                .append_custom_message_entry(
-                    &"cwd_changed".into(),
-                    pi_agent_core::harness::messages::CustomMessageContent::Text(
-                        JsString::from("Working directory changed from ")
-                            + &previous_cwd
-                            + " to "
-                            + &prepared.target_cwd
-                            + ".",
-                    ),
-                    true,
-                    Some(JsValue::Object(details)),
-                )
-                .map_err(CallbackError::from)?;
-            let session_manager = session_manager.clone();
-            let cwd = session_manager.get_cwd().to_owned();
-            let session_file = session_manager.get_session_file().cloned();
-            (session_manager, cwd, session_file)
-        };
+        let (session_manager, cwd, session_file) =
+            self.relocate_session_transcript(&prepared.target_cwd, &previous_cwd)?;
         self.repair_process_working_directory(&cwd).await?;
         self.teardown_current(SessionShutdownReason::Resume, session_file)
             .await?;
@@ -84,6 +58,35 @@ impl AgentSessionRuntime {
         }
         self.finish_session_replacement(None).await?;
         Ok(())
+    }
+
+    fn relocate_session_transcript(
+        &self,
+        target_cwd: &JsString,
+        previous_cwd: &JsString,
+    ) -> Result<(SessionManager, JsString, Option<JsString>), CallbackError> {
+        let session = self.session();
+        let mut session_manager = session.session_manager();
+        session_manager
+            .relocate(target_cwd, Some(&self.services().agent_dir))
+            .map_err(CallbackError::from)?;
+        let mut details = JsObject::new();
+        details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
+        details.insert("cwd".into(), JsValue::String(target_cwd.clone()));
+        session_manager
+            .append_custom_message_entry(
+                &"cwd_changed".into(),
+                pi_agent_core::harness::messages::CustomMessageContent::Text(
+                    JsString::from("Working directory changed from ") + previous_cwd + " to " + target_cwd + ".",
+                ),
+                true,
+                Some(JsValue::Object(details)),
+            )
+            .map_err(CallbackError::from)?;
+        let session_manager = session_manager.clone();
+        let cwd = session_manager.get_cwd().to_owned();
+        let session_file = session_manager.get_session_file().cloned();
+        Ok((session_manager, cwd, session_file))
     }
 
     /// Holds the lifecycle permit across the tool-result prepare/activate boundary.

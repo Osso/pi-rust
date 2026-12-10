@@ -72,6 +72,14 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             .await?;
             HarnessCompactResult { summary: result.summary, first_kept_entry_id: result.first_kept_entry_id, tokens_before: result.tokens_before, duration_ms: result.duration_ms, details: result.details.map(|details| pi_js_compat::js_json!({"readFiles":details.read_files,"modifiedFiles":details.modified_files})) }
         };
+        self.append_and_emit_compaction(&result, from_hook).await?;
+        Ok(result)
+    }
+    async fn append_and_emit_compaction(
+        &self,
+        result: &HarnessCompactResult,
+        from_hook: bool,
+    ) -> Result<(), AgentHarnessError> {
         let id = self
             .inner
             .session
@@ -103,8 +111,9 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             )
             .await?;
         }
-        Ok(result)
+        Ok(())
     }
+
     pub async fn navigate_tree(
         &self,
         target_id: JsString,
@@ -143,19 +152,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             replace_instructions: options.replace_instructions,
             label: options.label.clone(),
         };
-        let hook = self
-            .hook(
-                HarnessHookKind::SessionBeforeTree,
-                HarnessEvent::SessionBeforeTree {
-                    preparation,
-                    signal: AbortSignal::default(),
-                },
-            )
-            .await?;
-        let hook = match hook {
-            Some(HarnessHookResult::SessionBeforeTree(result)) => result,
-            _ => SessionBeforeTreeResult::default(),
-        };
+        let hook = self.request_tree_navigation_hook(preparation).await?;
         if hook.cancel {
             return Ok(navigation_result(true));
         }
@@ -198,6 +195,25 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             cancelled: false,
             editor_text,
             summary_entry,
+        })
+    }
+
+    async fn request_tree_navigation_hook(
+        &self,
+        preparation: TreePreparation,
+    ) -> Result<SessionBeforeTreeResult, AgentHarnessError> {
+        let hook = self
+            .hook(
+                HarnessHookKind::SessionBeforeTree,
+                HarnessEvent::SessionBeforeTree {
+                    preparation,
+                    signal: AbortSignal::default(),
+                },
+            )
+            .await?;
+        Ok(match hook {
+            Some(HarnessHookResult::SessionBeforeTree(result)) => result,
+            _ => SessionBeforeTreeResult::default(),
         })
     }
 

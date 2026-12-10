@@ -130,6 +130,16 @@ pub async fn execute_shell_with_capture(
         return Err(error);
     }
     let aborted = options.abort.as_ref().is_some_and(AbortSignal::aborted);
+    capture_result(result, output, truncated, path, aborted)
+}
+
+fn capture_result(
+    result: Result<crate::harness::types::ShellExecResult, ExecutionError>,
+    output: JsString,
+    truncated: bool,
+    path: Option<JsString>,
+    aborted: bool,
+) -> Result<ShellCaptureResult, ExecutionError> {
     match result {
         Ok(result) => Ok(ShellCaptureResult {
             output,

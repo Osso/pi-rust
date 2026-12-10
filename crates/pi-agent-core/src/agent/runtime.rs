@@ -175,6 +175,22 @@ pub struct Agent {
     inner: Arc<AgentInner>,
 }
 
+fn create_initial_state(initial: Option<AgentInitialState>) -> AgentState {
+    let initial = initial.unwrap_or_default();
+    AgentState {
+        system_prompt: initial.system_prompt.unwrap_or_default(),
+        model: initial.model.unwrap_or_else(default_model),
+        thinking_level: initial.thinking_level.unwrap_or(ThinkingLevel::Off),
+        tools: initial.tools.unwrap_or_default(),
+        messages: initial.messages.unwrap_or_default(),
+        is_streaming: false,
+        is_model_request_active: false,
+        streaming_message: None,
+        pending_tool_calls: indexmap::IndexSet::new(),
+        error_message: None,
+    }
+}
+
 impl Agent {
     pub fn new(options: AgentOptions) -> Result<Self, AgentError> {
         let mut stream_options = SimpleStreamOptions::default();
@@ -182,19 +198,7 @@ impl Agent {
         stream_options.stream.request.on_response = options.on_response;
         stream_options.stream.on_retry = options.on_retry;
         let stream_function = options.stream_fn.unwrap_or_else(default_stream_fn);
-        let initial = options.initial_state.unwrap_or_default();
-        let state = AgentState {
-            system_prompt: initial.system_prompt.unwrap_or_default(),
-            model: initial.model.unwrap_or_else(default_model),
-            thinking_level: initial.thinking_level.unwrap_or(ThinkingLevel::Off),
-            tools: initial.tools.unwrap_or_default(),
-            messages: initial.messages.unwrap_or_default(),
-            is_streaming: false,
-            is_model_request_active: false,
-            streaming_message: None,
-            pending_tool_calls: indexmap::IndexSet::new(),
-            error_message: None,
-        };
+        let state = create_initial_state(options.initial_state);
         Ok(Self {
             inner: Arc::new(AgentInner {
                 state: Mutex::new(AgentStorage::new(state)),

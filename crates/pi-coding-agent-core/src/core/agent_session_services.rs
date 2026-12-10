@@ -220,17 +220,7 @@ pub async fn create_agent_session_services(
     let resource_loader = build_resource_loader(options, &cwd, &agent_dir, &settings_manager)?;
     resource_loader.reload_with_options(reload_options).await?;
 
-    let mut diagnostics = register_pending_providers(&model_registry, &resource_loader)?;
-    if let Some(models_json_error) = model_registry.get_error() {
-        diagnostics.push(AgentSessionRuntimeDiagnostic {
-            diagnostic_type: "warning".to_owned(),
-            message: JsString::from("models.json error: ") + &models_json_error,
-        });
-    }
-    diagnostics.extend(apply_extension_flag_values(
-        &resource_loader,
-        extension_flag_values.as_ref(),
-    ));
+    let diagnostics = collect_service_diagnostics(&model_registry, &resource_loader, extension_flag_values.as_ref())?;
 
     Ok(AgentSessionServices {
         cwd,
@@ -241,6 +231,23 @@ pub async fn create_agent_session_services(
         resource_loader,
         diagnostics,
     })
+}
+
+fn collect_service_diagnostics(
+    model_registry: &ModelRegistry,
+    resource_loader: &Arc<dyn ResourceLoader>,
+    extension_flag_values: Option<&IndexMap<String, UnknownFlagValue>>,
+) -> Result<Vec<AgentSessionRuntimeDiagnostic>, CallbackError> {
+    let mut diagnostics = register_pending_providers(model_registry, resource_loader)?;
+    if let Some(models_json_error) = model_registry.get_error() {
+        diagnostics.push(AgentSessionRuntimeDiagnostic {
+            diagnostic_type: "warning".to_owned(),
+            message: JsString::from("models.json error: ") + &models_json_error,
+        });
+    }
+    diagnostics.extend(apply_extension_flag_values(resource_loader, extension_flag_values));
+
+    Ok(diagnostics)
 }
 
 /// Creates an AgentSession from previously created services.

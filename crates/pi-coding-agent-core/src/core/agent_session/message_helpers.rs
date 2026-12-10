@@ -1,0 +1,344 @@
+use super::*;
+
+/// `getAssistantMessageText`: text blocks plus signed public narration.
+pub fn get_assistant_message_text(message: &AssistantMessage) -> JsString {
+    JsString::join(
+        message
+            .content
+            .iter()
+            .filter_map(crate::core::assistant_narration::get_assistant_content_text),
+        "",
+    )
+}
+
+/// `_isTerminalMultiAgentLifecycle`.
+pub(super) fn is_terminal_multi_agent_lifecycle(lifecycle: AgentLifecycle) -> bool {
+    matches!(
+        lifecycle,
+        AgentLifecycle::Completed | AgentLifecycle::Failed | AgentLifecycle::Aborted
+    )
+}
+
+pub(super) fn runtime_mailbox_steering_lifecycle(assistant: Option<&AssistantMessage>) -> AgentLifecycle {
+    match assistant.map(|message| message.stop_reason) {
+        Some(StopReason::Aborted) => AgentLifecycle::Aborted,
+        Some(StopReason::Error) => AgentLifecycle::Failed,
+        _ => AgentLifecycle::Completed,
+    }
+}
+
+/// `_runtimeMailboxSteeringDetail`: a completed steering turn's reply text, or a failed one's provider error.
+pub(super) fn runtime_mailbox_steering_detail(assistant: &AssistantMessage) -> Option<JsString> {
+    let text = if assistant.stop_reason == StopReason::Error {
+        assistant.error_message.clone()?
+    } else {
+        get_assistant_message_text(assistant)
+    };
+    let text = text.trim();
+    (!text.is_empty()).then_some(text)
+}
+
+pub(super) fn user_message_text(content: &UserContent) -> JsString {
+    match content {
+        UserContent::Text(text) => text.clone(),
+        UserContent::Blocks(blocks) => JsString::join(
+            blocks.iter().filter_map(|block| match block {
+                pi_ai::types::UserContentBlock::Text(text) => Some(&text.text),
+                pi_ai::types::UserContentBlock::Image(_) => None,
+            }),
+            "",
+        ),
+    }
+}
+
+pub(super) fn find_last_user_text(messages: &[AgentMessage]) -> Option<JsString> {
+    for message in messages.iter().rev() {
+        let AgentMessage::User(user) = message else {
+            continue;
+        };
+        return Some(user_message_text(&user.content));
+    }
+    None
+}
+
+pub(super) fn without_deleted_headers(headers: Option<&ProviderHeaders>) -> Option<ProviderHeaders> {
+    headers.map(|headers| {
+        headers
+            .iter()
+            .filter(|(_, value)| value.is_some())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    })
+}
+
+pub(super) fn is_allowed_session_tool(
+    name: &str,
+    allowed: Option<&HashSet<String>>,
+    excluded: Option<&HashSet<String>>,
+    no_supervisor: bool,
+) -> bool {
+    if no_supervisor && crate::core::tool_capabilities::STANDALONE_DISABLED_TOOL_NAMES.contains(&name) {
+        return false;
+    }
+    if name == "end_turn" {
+        return true;
+    }
+    allowed.is_none_or(|allowed| allowed.contains(name)) && !excluded.is_some_and(|excluded| excluded.contains(name))
+}
+
+pub(super) fn normalize_message_content(message: AgentMessage) -> AgentMessage {
+    match message {
+        AgentMessage::Custom(mut object) => {
+            if object.get("content").is_some_and(JsValue::is_null) {
+                object.insert("content".to_owned().into(), Value::Array(Vec::new()).into());
+            }
+            AgentMessage::Custom(object)
+        }
+        other => other,
+    }
+}
+
+pub fn thinking_level_from_model(level: pi_ai::types::ModelThinkingLevel) -> ThinkingLevel {
+    match level {
+        pi_ai::types::ModelThinkingLevel::Off => ThinkingLevel::Off,
+        pi_ai::types::ModelThinkingLevel::Minimal => ThinkingLevel::Minimal,
+        pi_ai::types::ModelThinkingLevel::Low => ThinkingLevel::Low,
+        pi_ai::types::ModelThinkingLevel::Medium => ThinkingLevel::Medium,
+        pi_ai::types::ModelThinkingLevel::High => ThinkingLevel::High,
+        pi_ai::types::ModelThinkingLevel::Xhigh => ThinkingLevel::XHigh,
+        pi_ai::types::ModelThinkingLevel::Max => ThinkingLevel::Max,
+        pi_ai::types::ModelThinkingLevel::Ultra => ThinkingLevel::Ultra,
+    }
+}
+
+pub(crate) fn model_thinking_level(level: ThinkingLevel) -> pi_ai::types::ModelThinkingLevel {
+    match level {
+        ThinkingLevel::Off => pi_ai::types::ModelThinkingLevel::Off,
+        ThinkingLevel::Minimal => pi_ai::types::ModelThinkingLevel::Minimal,
+        ThinkingLevel::Low => pi_ai::types::ModelThinkingLevel::Low,
+        ThinkingLevel::Medium => pi_ai::types::ModelThinkingLevel::Medium,
+        ThinkingLevel::High => pi_ai::types::ModelThinkingLevel::High,
+        ThinkingLevel::XHigh => pi_ai::types::ModelThinkingLevel::Xhigh,
+        ThinkingLevel::Max => pi_ai::types::ModelThinkingLevel::Max,
+        ThinkingLevel::Ultra => pi_ai::types::ModelThinkingLevel::Ultra,
+    }
+}
+
+pub(super) fn assistant_tool_calls(message: &AssistantMessage) -> Vec<&AgentToolCall> {
+    message
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            AssistantContent::ToolCall(call) => Some(call),
+            _ => None,
+        })
+        .collect()
+}
+
+pub(super) fn find_trailing_assistant_tool_batch(messages: &[AgentMessage]) -> Option<&AssistantMessage> {
+    for message in messages.iter().rev() {
+        match message {
+            AgentMessage::ToolResult(_) => continue,
+            AgentMessage::Assistant(assistant) => return Some(assistant),
+            _ => return None,
+        }
+    }
+    None
+}
+
+pub(super) fn is_completed_end_turn_batch(messages: &[AgentMessage], tool_calls: &[&AgentToolCall]) -> bool {
+    if tool_calls.is_empty() || tool_calls.iter().any(|call| call.name != "end_turn") {
+        return false;
+    }
+    tool_calls.iter().all(|call| {
+        messages.iter().any(|message| {
+            let AgentMessage::ToolResult(result) = message else {
+                return false;
+            };
+            result.tool_call_id == call.id && result.tool_name == "end_turn" && !result.is_error
+        })
+    })
+}
+
+/// `shouldContinueInterruptedSession`.
+pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
+    let mut relevant = messages;
+    while let Some((AgentMessage::Custom(object), preceding)) = relevant.split_last() {
+        if object.get("customType").and_then(JsValue::as_string) != Some(&JsString::from("self_restart")) {
+            break;
+        }
+        let interrupted_run = object
+            .get("details")
+            .and_then(JsValue::as_object)
+            .and_then(|details| details.get("interruptedRun"))
+            .and_then(JsValue::as_bool);
+        if interrupted_run == Some(true) {
+            return true;
+        }
+        relevant = preceding;
+    }
+    let Some(last) = relevant.last() else {
+        return false;
+    };
+    let assistant = match last {
+        AgentMessage::User(_) => return true,
+        AgentMessage::Assistant(assistant) => assistant.as_ref(),
+        AgentMessage::ToolResult(_) => {
+            let Some(assistant) = find_trailing_assistant_tool_batch(&relevant[..relevant.len() - 1]) else {
+                return true;
+            };
+            assistant
+        }
+        _ => return false,
+    };
+    match assistant.stop_reason {
+        StopReason::Aborted => return true,
+        // A length stop is terminal: its tool calls did not run.
+        StopReason::Length => return false,
+        _ => {}
+    }
+    let tool_calls = assistant_tool_calls(assistant);
+    if is_completed_end_turn_batch(relevant, &tool_calls) {
+        return false;
+    }
+    !tool_calls.is_empty() && tool_calls.iter().all(|call| call.name != "resume_session")
+}
+
+pub(super) fn estimate_messages_tokens(messages: &[AgentMessage]) -> f64 {
+    messages.iter().map(estimate_tokens).sum()
+}
+
+/// Estimate branch context tokens without using assistant usage from before the latest compaction.
+pub fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages: &[AgentMessage]) -> f64 {
+    let Some(compaction_index) = get_latest_compaction_entry(branch_entries)
+        .and_then(|compaction| branch_entries.iter().position(|entry| entry == compaction))
+    else {
+        return estimate_context_tokens(messages).tokens;
+    };
+    let has_post_compaction_usage = branch_entries
+        .iter()
+        .skip(compaction_index + 1)
+        .rev()
+        .find_map(|entry| {
+            let message = entry.as_message()?;
+            let AgentMessage::Assistant(assistant) = message.message.as_ref() else {
+                return None;
+            };
+            if assistant.stop_reason == StopReason::Aborted || assistant.stop_reason == StopReason::Error {
+                return None;
+            }
+            (calculate_context_tokens(&assistant.usage) > 0.0).then_some(())
+        })
+        .is_some();
+    if has_post_compaction_usage {
+        estimate_context_tokens(messages).tokens
+    } else {
+        estimate_messages_tokens(messages)
+    }
+}
+
+pub(super) fn normalize_required_request_auth_error(message: JsString, provider: &str) -> AgentSessionError {
+    if message.starts_with("No API key found") {
+        return crate::core::auth_guidance::format_no_api_key_found_message(provider)
+            .map_or_else(AgentSessionError::from, error);
+    }
+    error(message)
+}
+pub(super) fn normalize_prompt_snippet(text: Option<&JsString>) -> Option<JsString> {
+    let text = text?.trim();
+    let mut one_line = JsString::default();
+    let mut pending_space = false;
+    for unit in text.units() {
+        if pi_js_compat::string::is_js_whitespace_unit(*unit) {
+            pending_space = true;
+            continue;
+        }
+        if pending_space && !one_line.is_empty() {
+            one_line.push_unit(b' ' as u16);
+        }
+        pending_space = false;
+        one_line.push_unit(*unit);
+    }
+    (!one_line.is_empty()).then_some(one_line)
+}
+
+pub(super) fn normalize_prompt_guidelines(guidelines: &[JsString]) -> Vec<JsString> {
+    let mut seen = std::collections::HashSet::new();
+    guidelines
+        .iter()
+        .map(JsString::trim)
+        .filter(|text| !text.is_empty() && seen.insert(text.clone()))
+        .collect()
+}
+
+pub(super) fn split_prompt_command(text: &JsString) -> (JsString, JsString) {
+    let name_end = slash_command_name_end(text);
+    // The optional separator consumes one unit, not a run of whitespace.
+    let args_start = (name_end + 1).min(text.len());
+    (text.slice(1, name_end), text.slice(args_start, text.len()))
+}
+
+pub(super) fn slash_command_name(text: &JsString) -> JsString {
+    if text.units().first() != Some(&u16::from(b'/')) {
+        return JsString::from("/");
+    }
+    text.slice(0, slash_command_name_end(text))
+}
+
+pub(super) fn slash_command_name_end(text: &JsString) -> usize {
+    text.encode_utf16()
+        .position(pi_js_compat::string::is_js_whitespace_unit)
+        .unwrap_or(text.len())
+}
+
+pub(super) fn duplicate_fingerprint(message: &AssistantMessage) -> String {
+    let text = get_assistant_message_text(message);
+    pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json!({"text":text,"stopReason":message.stop_reason}))
+}
+/// Owner-side stored-marker lookup for the internally created guard message.
+///
+/// The source stores the marker in a `WeakMap` keyed by message identity; Rust
+/// messages are owned values, so the session recognizes its own guard message
+/// by the exact content and input source it wrote.
+pub(super) fn stored_runtime_message_marker(message: &AgentMessage) -> Option<RuntimeMessageMarker> {
+    match message {
+        AgentMessage::User(user)
+            if user.input_source == Some(InputSource::Extension)
+                && user_message_text(&user.content) == DUPLICATE_TURN_GUARD_PROMPT =>
+        {
+            Some(RuntimeMessageMarker::DuplicateTurnGuard)
+        }
+        _ => None,
+    }
+}
+
+/// Returns whether the session recognizes this message as its duplicate-turn guard.
+pub fn is_duplicate_turn_guard_message(message: &AgentMessage) -> bool {
+    is_duplicate_turn_guard_message_marker(stored_runtime_message_marker(message), None)
+}
+
+pub(super) fn append_custom_agent_message(
+    manager: &mut SessionManager,
+    object: &JsObject,
+) -> Result<Option<JsString>, SessionManagerError> {
+    let custom_type = object
+        .get("customType")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .unwrap_or_default();
+    let content = object
+        .get("content")
+        .map(pi_js_compat::js_json::from_value::<CustomMessageContent>)
+        .transpose()
+        .map_err(|error| SessionManagerError::new(error.to_string()))?
+        .unwrap_or(CustomMessageContent::Blocks(Vec::new()));
+    let display = object.get("display").and_then(JsValue::as_bool).unwrap_or(false);
+    let details = object.get("details").cloned();
+    manager
+        .append_custom_message_entry(&custom_type, content, display, details)
+        .map(Some)
+}
+pub(super) fn parse_timestamp_millis(text: &JsString) -> Option<i64> {
+    let millis = pi_js_compat::date::date_parse_utf16(text.units());
+    millis.is_finite().then_some(millis as i64)
+}

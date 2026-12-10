@@ -38,49 +38,8 @@ pub fn command_context_actions(session: SharedSession, runtime: SharedRuntime) -
         }),
         new_session: command_new_session_callback(new_session_runtime),
         fork: command_fork_callback(fork_runtime),
-        navigate_tree: Arc::new(move |target_id: JsString, options: Option<NavigateTreeOptions>| {
-            let session = Arc::clone(&navigate_tree_session);
-            Box::pin(async move {
-                let options = options.unwrap_or_default();
-                let session = lock(&session).clone();
-                let result = session
-                    .navigate_tree(
-                        &target_id,
-                        SessionNavigateTreeOptions {
-                            summarize: options.summarize,
-                            custom_instructions: options.custom_instructions,
-                            replace_instructions: options.replace_instructions,
-                            label: options.label,
-                        },
-                    )
-                    .await
-                    .map_err(|error| HandlerError::new(error.message().clone()))?;
-                Ok(SessionTransitionResult {
-                    cancelled: result.cancelled,
-                })
-            })
-        }),
-        switch_session: Arc::new(move |session_path: JsString, options: Option<SwitchSessionOptions>| {
-            let runtime = switch_session_runtime.clone();
-            Box::pin(async move {
-                let options = options.unwrap_or_default();
-                let with_session = options.with_session.map(adapt_with_session);
-                let result = runtime
-                    .switch_session(
-                        &session_path,
-                        crate::core::agent_session_runtime::SwitchSessionOptions {
-                            with_session,
-                            source_tool_result: options.source_tool_result,
-                            ..Default::default()
-                        },
-                    )
-                    .await
-                    .map_err(HandlerError::from)?;
-                Ok(SessionTransitionResult {
-                    cancelled: result.cancelled,
-                })
-            })
-        }),
+        navigate_tree: command_navigate_tree_callback(navigate_tree_session),
+        switch_session: command_switch_session_callback(switch_session_runtime),
         reload: Arc::new(move || {
             let runtime = reload_runtime.clone();
             Box::pin(async move { runtime.reload(None).await.map_err(HandlerError::from) })
@@ -99,6 +58,59 @@ pub fn command_context_actions(session: SharedSession, runtime: SharedRuntime) -
             })
         }),
     }
+}
+
+fn command_navigate_tree_callback(
+    navigate_tree_session: SharedSession,
+) -> crate::core::extensions::types::NavigateTreeCallback {
+    Arc::new(move |target_id: JsString, options: Option<NavigateTreeOptions>| {
+        let session = Arc::clone(&navigate_tree_session);
+        Box::pin(async move {
+            let options = options.unwrap_or_default();
+            let session = lock(&session).clone();
+            let result = session
+                .navigate_tree(
+                    &target_id,
+                    SessionNavigateTreeOptions {
+                        summarize: options.summarize,
+                        custom_instructions: options.custom_instructions,
+                        replace_instructions: options.replace_instructions,
+                        label: options.label,
+                    },
+                )
+                .await
+                .map_err(|error| HandlerError::new(error.message().clone()))?;
+            Ok(SessionTransitionResult {
+                cancelled: result.cancelled,
+            })
+        })
+    })
+}
+
+fn command_switch_session_callback(
+    switch_session_runtime: SharedRuntime,
+) -> crate::core::extensions::types::SwitchSessionCallback {
+    Arc::new(move |session_path: JsString, options: Option<SwitchSessionOptions>| {
+        let runtime = switch_session_runtime.clone();
+        Box::pin(async move {
+            let options = options.unwrap_or_default();
+            let with_session = options.with_session.map(adapt_with_session);
+            let result = runtime
+                .switch_session(
+                    &session_path,
+                    crate::core::agent_session_runtime::SwitchSessionOptions {
+                        with_session,
+                        source_tool_result: options.source_tool_result,
+                        ..Default::default()
+                    },
+                )
+                .await
+                .map_err(HandlerError::from)?;
+            Ok(SessionTransitionResult {
+                cancelled: result.cancelled,
+            })
+        })
+    })
 }
 
 fn command_new_session_callback(runtime: SharedRuntime) -> crate::core::extensions::types::NewSessionCallback {

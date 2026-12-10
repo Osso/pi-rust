@@ -470,37 +470,46 @@ impl<'a> Loader<'a> {
                     return Ok((None, diagnostics));
                 }
             };
-            let frontmatter = &parsed.frontmatter;
-            let description = frontmatter.get("description").and_then(|value| value.as_str());
-            for error in validate_description(description) {
-                diagnostics.push(invalid_metadata(&error, file_path));
-            }
-            let name = frontmatter
-                .get("name")
-                .and_then(|value| value.as_str())
-                .filter(|name| !name.is_empty())
-                .map_or_else(|| parent_dir_name.clone(), JsString::from);
-            for error in validate_name(&name, parent_dir_name) {
-                diagnostics.push(invalid_metadata(&error, file_path));
-            }
-            let Some(description) = description.filter(|description| !js_trim(description).is_empty()) else {
-                return Ok((None, diagnostics));
-            };
-
-            (
-                Some(Skill {
-                    name,
-                    description: description.into(),
-                    content: parsed.body.into(),
-                    file_path: file_path.to_owned(),
-                    disable_model_invocation: Some(
-                        frontmatter.get("disable-model-invocation") == Some(&serde_json::Value::Bool(true)),
-                    ),
-                }),
-                diagnostics,
-            )
+            validate_skill_metadata(parsed, file_path, parent_dir_name, diagnostics)
         })
     }
+}
+
+fn validate_skill_metadata(
+    parsed: super::frontmatter::ParsedFrontmatter,
+    file_path: &JsString,
+    parent_dir_name: &JsString,
+    mut diagnostics: Vec<SkillDiagnostic>,
+) -> (Option<Skill>, Vec<SkillDiagnostic>) {
+    let frontmatter = &parsed.frontmatter;
+    let description = frontmatter.get("description").and_then(|value| value.as_str());
+    for error in validate_description(description) {
+        diagnostics.push(invalid_metadata(&error, file_path));
+    }
+    let name = frontmatter
+        .get("name")
+        .and_then(|value| value.as_str())
+        .filter(|name| !name.is_empty())
+        .map_or_else(|| parent_dir_name.clone(), JsString::from);
+    for error in validate_name(&name, parent_dir_name) {
+        diagnostics.push(invalid_metadata(&error, file_path));
+    }
+    let Some(description) = description.filter(|description| !js_trim(description).is_empty()) else {
+        return (None, diagnostics);
+    };
+
+    (
+        Some(Skill {
+            name,
+            description: description.into(),
+            content: parsed.body.into(),
+            file_path: file_path.to_owned(),
+            disable_model_invocation: Some(
+                frontmatter.get("disable-model-invocation") == Some(&serde_json::Value::Bool(true)),
+            ),
+        }),
+        diagnostics,
+    )
 }
 
 fn push_file_info_diagnostic(diagnostics: &mut Vec<SkillDiagnostic>, error: &FileError, path: &JsString) {

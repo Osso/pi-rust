@@ -126,30 +126,33 @@ impl FooterComponent {
                 pi_coding_agent_tools::core::readonly_session_manager::ReadonlySessionManager::get_session_name,
             ),
         };
-        let mut usage_totals = create_usage_totals();
         let entries = session_manager
             .as_ref()
             .map(pi_coding_agent_tools::core::readonly_session_manager::ReadonlySessionManager::get_entries)
             .unwrap_or_default();
-        for entry in entries {
-            if let Some(KnownSessionEntry::Message(message)) = entry.known().as_deref()
-                && let pi_agent_core::agent::AgentMessage::Assistant(assistant) = message.message.as_ref()
-            {
-                add_usage_to_totals(&mut usage_totals, &assistant.usage);
-                let latest_prompt_tokens =
-                    assistant.usage.input + assistant.usage.cache_read + assistant.usage.cache_write;
-                data.latest_cache_hit_rate =
-                    (latest_prompt_tokens > 0.0).then(|| assistant.usage.cache_read / latest_prompt_tokens * 100.0);
-            }
-        }
-        data.input = usage_totals.input;
-        data.output = usage_totals.output;
-        data.cache_read = usage_totals.cache_read;
-        data.cache_write = usage_totals.cache_write;
-        data.cost = usage_totals.cost;
+        accumulate_footer_usage(&mut data, entries);
         self.cached_session_data = Some(data.clone());
         data
     }
+}
+
+fn accumulate_footer_usage(data: &mut SessionFooterData, entries: Vec<crate::core::session_manager::SessionEntry>) {
+    let mut usage_totals = create_usage_totals();
+    for entry in entries {
+        if let Some(KnownSessionEntry::Message(message)) = entry.known().as_deref()
+            && let pi_agent_core::agent::AgentMessage::Assistant(assistant) = message.message.as_ref()
+        {
+            add_usage_to_totals(&mut usage_totals, &assistant.usage);
+            let latest_prompt_tokens = assistant.usage.input + assistant.usage.cache_read + assistant.usage.cache_write;
+            data.latest_cache_hit_rate =
+                (latest_prompt_tokens > 0.0).then(|| assistant.usage.cache_read / latest_prompt_tokens * 100.0);
+        }
+    }
+    data.input = usage_totals.input;
+    data.output = usage_totals.output;
+    data.cache_read = usage_totals.cache_read;
+    data.cache_write = usage_totals.cache_write;
+    data.cost = usage_totals.cost;
 }
 
 impl FooterComponent {
@@ -189,46 +192,12 @@ impl FooterComponent {
             stats_left_width = visible_width(&stats_left);
         }
 
-        let min_padding = 2;
-        let model_name = displayed_model
-            .as_ref()
-            .filter(|model| !model.id.is_empty())
-            .map_or("no-model", |model| model.id.as_str());
-        let model_label = if displayed_model.as_ref().is_some_and(|model| model.reasoning) {
-            js_format!("{} • effort {}", model_name, displayed_thinking_level)
-        } else {
-            JsString::from(model_name)
-        };
-
-        let provider_label = if self.footer_data.get_available_provider_count() > 1.0
-            && let Some(model) = &displayed_model
-        {
-            let label = js_format!("({}) {}", model.provider, model_label);
-            let label_width = visible_width(&label);
-            (stats_left_width + min_padding + label_width <= width).then_some((label, label_width))
-        } else {
-            None
-        };
-        let (right_side, right_side_width) = provider_label.unwrap_or_else(|| {
-            let label_width = visible_width(&model_label);
-            (model_label, label_width)
-        });
-        let total_needed = stats_left_width + min_padding + right_side_width;
-
-        let remainder = if total_needed <= width {
-            let padding = " ".repeat(width - stats_left_width - right_side_width);
-            js_format!("{}{}", padding, right_side)
-        } else {
-            let available_for_right = width.saturating_sub(stats_left_width + min_padding);
-            if available_for_right > 0 {
-                let truncated_right = truncate(&right_side, available_for_right, "");
-                let truncated_right_width = visible_width(&truncated_right);
-                let padding = " ".repeat(width.saturating_sub(stats_left_width + truncated_right_width));
-                js_format!("{}{}", padding, truncated_right)
-            } else {
-                JsString::default()
-            }
-        };
+        let remainder = self.fit_model_label(
+            displayed_model.as_ref(),
+            &displayed_thinking_level,
+            stats_left_width,
+            width,
+        );
 
         let dim_stats_left = with_theme(|theme| theme.fg(ThemeColor::Dim, &stats_left));
         let dim_remainder = with_theme(|theme| theme.fg(ThemeColor::Dim, &remainder));
@@ -245,6 +214,54 @@ impl FooterComponent {
             .map(|line| truncate(&line, width, &dim_ellipsis));
         lines.extend(extension_lines);
         Ok(lines)
+    }
+
+    fn fit_model_label(
+        &self,
+        displayed_model: Option<&Model>,
+        displayed_thinking_level: &JsString,
+        stats_left_width: usize,
+        width: usize,
+    ) -> JsString {
+        let min_padding = 2;
+        let model_name = displayed_model
+            .filter(|model| !model.id.is_empty())
+            .map_or("no-model", |model| model.id.as_str());
+        let model_label = if displayed_model.is_some_and(|model| model.reasoning) {
+            js_format!("{} • effort {}", model_name, displayed_thinking_level)
+        } else {
+            JsString::from(model_name)
+        };
+
+        let provider_label = if self.footer_data.get_available_provider_count() > 1.0
+            && let Some(model) = displayed_model
+        {
+            let label = js_format!("({}) {}", model.provider, model_label);
+            let label_width = visible_width(&label);
+            (stats_left_width + min_padding + label_width <= width).then_some((label, label_width))
+        } else {
+            None
+        };
+        let (right_side, right_side_width) = provider_label.unwrap_or_else(|| {
+            let label_width = visible_width(&model_label);
+            (model_label, label_width)
+        });
+        let total_needed = stats_left_width + min_padding + right_side_width;
+
+        if total_needed <= width {
+            let padding = " ".repeat(width - stats_left_width - right_side_width);
+            js_format!("{}{}", padding, right_side)
+        } else {
+            let available_for_right = width.saturating_sub(stats_left_width + min_padding);
+            if available_for_right > 0 {
+                let truncated_right = truncate(&right_side, available_for_right, "");
+                let truncated_right_width = visible_width(&truncated_right);
+                let padding = " ".repeat(width.saturating_sub(stats_left_width + truncated_right_width));
+                js_format!("{}{}", padding, truncated_right)
+            } else {
+                JsString::default()
+            }
+        }
     }
 
     fn render_pwd(&self, session_data: &SessionFooterData) -> JsString {

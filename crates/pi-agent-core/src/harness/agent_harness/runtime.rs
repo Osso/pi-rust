@@ -2,6 +2,8 @@ use super::super::convert_to_llm;
 use super::super::prompt_templates::format_prompt_template_invocation;
 use super::super::skills::format_skill_invocation;
 use super::*;
+
+mod provider_callbacks;
 use crate::agent::types::reasoning_for;
 use crate::agent::{
     AgentContext, AgentError, AgentEvent, AgentLoopConfig, AgentLoopTurnUpdate, StreamFn, run_agent_loop,
@@ -147,30 +149,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
         text: JsString,
         options: Option<AgentHarnessPromptOptions>,
     ) -> Result<AssistantMessage, AgentHarnessError> {
-        let images = options.and_then(|options| options.images);
-        let mut messages = self.drain_next_turn().await?;
-        messages.push(create_user_message(text.clone(), images.clone()));
-        let before = self
-            .hook(
-                HarnessHookKind::BeforeAgentStart,
-                HarnessEvent::BeforeAgentStart {
-                    prompt: text,
-                    images,
-                    system_prompt: turn.system_prompt.clone(),
-                    resources: turn.resources.clone(),
-                },
-            )
-            .await?;
-        let system_prompt = if let Some(HarnessHookResult::BeforeAgentStart {
-            messages: extra,
-            system_prompt,
-        }) = before
-        {
-            messages.extend(extra.unwrap_or_default());
-            system_prompt
-        } else {
-            None
-        };
+        let (messages, system_prompt) = self.prepare_turn_messages(&turn, text, options).await?;
         let abort = AbortController::new();
         self.state().abort = Some(abort.clone());
         let active = Arc::new(Mutex::new(turn.clone()));
@@ -218,6 +197,39 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
                 })
         })
     }
+    async fn prepare_turn_messages(
+        &self,
+        turn: &TurnState,
+        text: JsString,
+        options: Option<AgentHarnessPromptOptions>,
+    ) -> Result<(Vec<AgentMessage>, Option<JsString>), AgentHarnessError> {
+        let images = options.and_then(|options| options.images);
+        let mut messages = self.drain_next_turn().await?;
+        messages.push(create_user_message(text.clone(), images.clone()));
+        let before = self
+            .hook(
+                HarnessHookKind::BeforeAgentStart,
+                HarnessEvent::BeforeAgentStart {
+                    prompt: text,
+                    images,
+                    system_prompt: turn.system_prompt.clone(),
+                    resources: turn.resources.clone(),
+                },
+            )
+            .await?;
+        let system_prompt = if let Some(HarnessHookResult::BeforeAgentStart {
+            messages: extra,
+            system_prompt,
+        }) = before
+        {
+            messages.extend(extra.unwrap_or_default());
+            system_prompt
+        } else {
+            None
+        };
+        Ok((messages, system_prompt))
+    }
+
     async fn emit_failure(
         &self,
         model: Model,
@@ -277,213 +289,6 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             }
             _ => self.emit(HarnessEvent::Agent(event), signal).await,
         }
-    }
-    async fn request_options(
-        &self,
-        model: Model,
-        turn: &TurnState,
-    ) -> Result<AgentHarnessStreamOptions, AgentHarnessError> {
-        let mut options = turn.stream_options.clone();
-        let mut cursor = None;
-        while let Some((id, hook)) = self.next_hook(HarnessHookKind::BeforeProviderRequest, cursor) {
-            cursor = Some(id);
-            let event = HarnessEvent::BeforeProviderRequest {
-                model: Box::new(model.clone()),
-                session_id: turn.session_id.clone(),
-                stream_options: options.clone(),
-            };
-            if let Some(HarnessHookResult::BeforeProviderRequest(patch)) = hook(event).await? {
-                options = options.patched(Some(&patch));
-            }
-        }
-        Ok(options)
-    }
-    fn stream_fn(&self, active: Arc<Mutex<TurnState>>) -> StreamFn {
-        let harness = self.clone();
-        Arc::new(move |model, context, stream_options| {
-            let harness = harness.clone();
-            let active = active.clone();
-            Box::pin(async move {
-                let turn = active.lock().expect("turn state").clone();
-                let options = harness.request_options(model.clone(), &turn).await?;
-                let options = harness.forward_options(options, stream_options, turn.session_id)?;
-                Ok(harness.inner.models.stream_simple(model, context, options))
-            })
-        })
-    }
-    fn forward_options(
-        &self,
-        request: AgentHarnessStreamOptions,
-        loop_options: SimpleStreamOptions,
-        session_id: JsString,
-    ) -> Result<SimpleStreamOptions, AgentError> {
-        let mut options = SimpleStreamOptions {
-            reasoning: loop_options.reasoning,
-            ..Default::default()
-        };
-        let stream = &mut options.stream;
-        stream.cache_retention = request.cache_retention;
-        stream.transport = request.transport;
-        stream.session_id = Some(session_id);
-        stream.metadata = request.metadata;
-        stream.request.timeout_ms = request.timeout_ms;
-        stream.request.max_retries = request.max_retries;
-        stream.request.max_retry_delay_ms = request.max_retry_delay_ms;
-        stream.request.signal = loop_options.stream.request.signal.clone();
-        stream.request.headers = request
-            .headers
-            .map(|headers| {
-                headers
-                    .into_iter()
-                    .map(|(key, value)| {
-                        key.to_utf8()
-                            .map(|key| (key, Some(value)))
-                            .map_err(|error| AgentError::new(error.to_string()))
-                    })
-                    .collect()
-            })
-            .transpose()?;
-        let harness = self.clone();
-        stream.request.on_payload = Some(Arc::new(move |payload, model| {
-            let harness = harness.clone();
-            Box::pin(async move {
-                harness
-                    .provider_payload(model, payload)
-                    .await
-                    .map_err(AgentHarnessError::into_callback_error)
-            })
-        }));
-        let harness = self.clone();
-        let signal = loop_options.stream.request.signal;
-        stream.request.on_response = Some(Arc::new(move |response, _| {
-            let harness = harness.clone();
-            let signal = signal.clone();
-            Box::pin(async move {
-                harness
-                    .emit(
-                        HarnessEvent::AfterProviderResponse {
-                            status: response.status,
-                            headers: response.headers,
-                        },
-                        signal,
-                    )
-                    .await
-                    .map_err(AgentHarnessError::into_callback_error)
-            })
-        }));
-        Ok(options)
-    }
-    async fn provider_payload(&self, model: Model, payload: JsValue) -> Result<Option<JsValue>, AgentHarnessError> {
-        let mut payload = Some(payload);
-        let mut cursor = None;
-        while let Some((id, hook)) = self.next_hook(HarnessHookKind::BeforeProviderPayload, cursor) {
-            cursor = Some(id);
-            if let Some(HarnessHookResult::BeforeProviderPayload(next)) = hook(HarnessEvent::BeforeProviderPayload {
-                model: Box::new(model.clone()),
-                payload: payload.clone(),
-            })
-            .await?
-            {
-                payload = next;
-            }
-        }
-        Ok(payload)
-    }
-    fn loop_config(&self, active: Arc<Mutex<TurnState>>) -> AgentLoopConfig {
-        let turn = active.lock().expect("turn state").clone();
-        let mut config = AgentLoopConfig::new(
-            turn.model,
-            Arc::new(|messages| Box::pin(async move { convert_to_llm(&messages) })),
-        );
-        config.stream_options.reasoning = reasoning_for(turn.thinking_level);
-        let harness = self.clone();
-        config.transform_context = Some(Arc::new(move |messages, _| {
-            let harness = harness.clone();
-            Box::pin(async move {
-                match harness
-                    .hook(
-                        HarnessHookKind::Context,
-                        HarnessEvent::Context {
-                            messages: messages.clone(),
-                        },
-                    )
-                    .await?
-                {
-                    Some(HarnessHookResult::Context(messages)) => Ok(messages),
-                    _ => Ok(messages),
-                }
-            })
-        }));
-        let harness = self.clone();
-        config.before_tool_call = Some(Arc::new(move |ctx, _| {
-            let harness = harness.clone();
-            Box::pin(async move {
-                match harness
-                    .hook(
-                        HarnessHookKind::ToolCall,
-                        HarnessEvent::ToolCall {
-                            input: ctx.args_snapshot(),
-                            tool_call_id: ctx.tool_call.id,
-                            tool_name: ctx.tool_call.name,
-                        },
-                    )
-                    .await?
-                {
-                    Some(HarnessHookResult::ToolCall(result)) => Ok(Some(result)),
-                    _ => Ok(None),
-                }
-            })
-        }));
-        let harness = self.clone();
-        config.after_tool_call = Some(Arc::new(move |ctx, _| {
-            let harness = harness.clone();
-            Box::pin(async move {
-                match harness
-                    .hook(
-                        HarnessHookKind::ToolResult,
-                        HarnessEvent::ToolResult {
-                            tool_call_id: ctx.tool_call.id,
-                            tool_name: ctx.tool_call.name,
-                            input: ctx.args,
-                            content: ctx.result.content,
-                            details: ctx.result.details,
-                            is_error: ctx.is_error,
-                        },
-                    )
-                    .await?
-                {
-                    Some(HarnessHookResult::ToolResult(result)) => Ok(Some(result)),
-                    _ => Ok(None),
-                }
-            })
-        }));
-        let harness = self.clone();
-        config.prepare_next_turn = Some(Arc::new(move |_| {
-            let harness = harness.clone();
-            let active = active.clone();
-            Box::pin(async move {
-                harness.flush_pending().await?;
-                let turn = harness.create_turn_state().await?;
-                let result = AgentLoopTurnUpdate {
-                    context: Some(turn.context(None)),
-                    model: Some(turn.model.clone()),
-                    thinking_level: Some(turn.thinking_level),
-                };
-                *active.lock().expect("turn state") = turn;
-                Ok(Some(result))
-            })
-        }));
-        let harness = self.clone();
-        config.get_steering_messages = Some(Arc::new(move || {
-            let harness = harness.clone();
-            Box::pin(async move { harness.drain_queue(true).await.map_err(Into::into) })
-        }));
-        let harness = self.clone();
-        config.get_follow_up_messages = Some(Arc::new(move || {
-            let harness = harness.clone();
-            Box::pin(async move { harness.drain_queue(false).await.map_err(Into::into) })
-        }));
-        config
     }
     async fn queue_update(&self) -> Result<(), AgentHarnessError> {
         let event = {
