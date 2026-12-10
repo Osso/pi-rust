@@ -138,6 +138,19 @@ fn register_session_start_hook(
     Ok(())
 }
 
+fn release_terminal_owners_on_shutdown(store: &MultiAgentStore) -> Result<(), HandlerError> {
+    let Some(persistence) = store.get_persistence_target() else {
+        return Ok(());
+    };
+    crate::core::session_control_db::release_terminal_runtime_owners(
+        &persistence.control_db_path,
+        &persistence.session_path,
+        super::lifecycle_runtime::runtime_process_identity(),
+    )
+    .map_err(|error| HandlerError::new(error.message()))?;
+    Ok(())
+}
+
 fn register_session_shutdown_hook(
     pi: &ExtensionApi,
     registration: &AgentsCoreRegistrationContext,
@@ -189,6 +202,7 @@ fn register_session_shutdown_hook(
                     }
                     registration.background_sessions.lock().expect("sessions").clear();
                     registration.active_dispatches.lock().expect("dispatches").clear();
+                    release_terminal_owners_on_shutdown(&registration.store)?;
                     Ok(None)
                 });
             future

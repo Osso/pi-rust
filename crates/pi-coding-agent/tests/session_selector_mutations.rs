@@ -179,6 +179,45 @@ async fn delete_and_archive_refuse_a_session_open_in_a_live_process() {
 }
 
 #[tokio::test]
+async fn delete_and_archive_refuse_only_live_completed_child_runtime_owners() {
+    use pi_coding_agent::core::runtime_process::{ProcessIdentity, read_process_identity};
+    use pi_coding_agent::core::session_control_db::serialize_process_identity;
+
+    let live = read_process_identity(std::process::id()).unwrap();
+    let dead = ProcessIdentity {
+        pid: i32::MAX as u32,
+        ..live.clone()
+    };
+    assert!(read_process_identity(dead.pid).is_err());
+    for (identity, protected) in [(&dead, false), (&live, true)] {
+        for operation in ["delete", "archive"] {
+            let temp = tempfile::tempdir().unwrap();
+            let mut request = setup(&temp.path().join(operation), false, false);
+            request["operation"] = json!(operation);
+            request["withDb"] = json!(true);
+            let path = request["paths"][0].as_str().unwrap();
+            let connection = rusqlite::Connection::open(request["db"].as_str().unwrap()).unwrap();
+            connection.execute("INSERT INTO multi_agent_agents(session_path,agent_id,data,updated_at) VALUES(?,'child','{\"lifecycle\":\"completed\"}','fixture')", [path]).unwrap();
+            connection.execute("INSERT INTO multi_agent_runtime_owners(session_path,agent_id,process_identity,owner_session_id) VALUES(?,'child',?,'0')", rusqlite::params![path, serialize_process_identity(identity)]).unwrap();
+            drop(connection);
+
+            let actual = native(&request).await;
+            let rendered = rendered_text(&actual);
+            let expected = if protected {
+                "Session is open in another pi process; close it first"
+            } else if operation == "archive" {
+                "Session archived"
+            } else {
+                "Session deleted"
+            };
+            assert!(rendered.contains(expected), "{operation}: {rendered}");
+            assert_eq!(actual["files"][0], protected, "{operation}: {identity:?}");
+            assert_eq!(actual["files"][2], !protected && operation == "archive");
+        }
+    }
+}
+
+#[tokio::test]
 async fn archiving_invalidates_the_all_scope_cache() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().join("archive-cache");

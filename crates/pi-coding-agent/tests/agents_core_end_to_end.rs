@@ -14,10 +14,16 @@ use pi_ai::types::{StopReason, TextContent, TextOrImageContent};
 use pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles;
 use pi_coding_agent::core::agent_session::{AgentSession, ExtensionBindings};
 use pi_coding_agent::core::auth_storage::AuthStorage;
+use pi_coding_agent::core::extensions::{
+    emit_session_shutdown_event,
+    types::{SessionShutdownEvent, SessionShutdownReason},
+};
 use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::multi_agent_store::{AgentLifecycle, SessionPersistence};
 use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
-use pi_coding_agent::core::session_control_db::{get_control_db_path, read_multi_agent_agent};
+use pi_coding_agent::core::session_control_db::{
+    get_control_db_path, read_multi_agent_agent, read_multi_agent_runtime_ownership,
+};
 use pi_coding_agent::core::session_manager::{SessionManager, lock_session_manager};
 use pi_coding_agent::main_runner::{
     FirstPartyOrchestration, create_first_party_extension_factories, create_first_party_multi_agent_store,
@@ -164,6 +170,42 @@ async fn startup_orchestration_spawns_and_renames_a_child() {
         .expect("read agent")
         .expect("persisted agent");
     assert_eq!(persisted.display_name, "Check tests");
+    assert_completed_child_owner_released_on_shutdown(&parent, &control_db_path, &parent_session_path, &agent_id).await;
+}
+
+async fn assert_completed_child_owner_released_on_shutdown(
+    parent: &AgentSession,
+    control_db_path: &JsString,
+    path: &JsString,
+    agent_id: &JsString,
+) {
+    assert!(
+        read_multi_agent_runtime_ownership(control_db_path, path, agent_id)
+            .unwrap()
+            .is_some()
+    );
+    emit_session_shutdown_event(
+        &parent.extension_runner(),
+        SessionShutdownEvent {
+            reason: SessionShutdownReason::Quit,
+            target_session_file: None,
+            close_transcript: None,
+        },
+    )
+    .await;
+    parent.dispose();
+    assert!(
+        read_multi_agent_runtime_ownership(control_db_path, path, agent_id)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        read_multi_agent_agent(control_db_path, path, agent_id)
+            .unwrap()
+            .unwrap()
+            .lifecycle,
+        AgentLifecycle::Completed
+    );
 }
 
 async fn assert_rename_agent_result(parent: &AgentSession, agent_id: &JsString, display_name: &str) {

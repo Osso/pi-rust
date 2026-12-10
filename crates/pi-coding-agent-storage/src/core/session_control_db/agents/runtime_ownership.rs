@@ -15,6 +15,73 @@ pub fn read_multi_agent_runtime_ownership(
     })
 }
 
+/// Release terminal ownership for the closing runtime, not for active agents or other runtimes.
+pub fn release_terminal_runtime_owners(
+    control_db_path: &JsString,
+    session_path: &JsString,
+    process_identity: &crate::core::runtime_process::ProcessIdentity,
+) -> Result<usize, ControlDbError> {
+    with_control_db(control_db_path, |db| {
+        Ok(db.execute(
+            "DELETE FROM multi_agent_runtime_owners AS owner
+             WHERE owner.session_path = ? AND owner.process_identity = ?
+             AND EXISTS (
+                 SELECT 1 FROM multi_agent_agents AS agent
+                 WHERE agent.session_path = owner.session_path AND agent.agent_id = owner.agent_id
+                 AND json_valid(agent.data)
+                 AND json_extract(agent.data, '$.lifecycle') IN ('completed', 'failed', 'aborted')
+             )",
+            params![session_path, serialize_process_identity(process_identity)],
+        )?)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::runtime_process::read_process_identity;
+
+    #[test]
+    fn shutdown_releases_only_terminal_owners_of_the_closing_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = JsString::from(dir.path().join("control.db").to_str().unwrap());
+        let identity = read_process_identity(std::process::id()).unwrap();
+        let foreign = crate::core::runtime_process::ProcessIdentity {
+            incarnation: Some("another-runtime".into()),
+            ..identity.clone()
+        };
+        let cases = [
+            ("/root.jsonl", "completed", "completed", &identity),
+            ("/root.jsonl", "active", "running", &identity),
+            ("/root.jsonl", "foreign", "completed", &foreign),
+            ("/other.jsonl", "other-root", "completed", &identity),
+        ];
+        with_control_db(&db, |db| {
+            for (path, id, lifecycle, owner) in cases {
+                let data = serde_json::json!({"lifecycle": lifecycle}).to_string();
+                db.execute(
+                    "INSERT INTO multi_agent_agents(session_path,agent_id,data,updated_at) VALUES(?,?,?,'fixture')",
+                    params![path, id, data],
+                )?;
+                db.execute(
+                    "INSERT INTO multi_agent_runtime_owners(session_path,agent_id,process_identity) VALUES(?,?,?)",
+                    params![path, id, serialize_process_identity(owner)],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            release_terminal_runtime_owners(&db, &"/root.jsonl".into(), &identity).unwrap(),
+            1
+        );
+        for (path, id, _, _) in cases {
+            let owner = read_multi_agent_runtime_ownership(&db, path, &id.into()).unwrap();
+            assert_eq!(owner.is_some(), id != "completed", "{id}");
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Attached runtime acquisition
 // ---------------------------------------------------------------------------

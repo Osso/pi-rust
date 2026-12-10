@@ -17,8 +17,8 @@ use rusqlite::Connection;
 use crate::core::detached_job_cleanup::read_linux_process_references;
 use crate::core::resident_session::is_resident_session;
 use crate::core::session_control_db::{
-    WritableSessionMetadata, list_runtime_mailbox_listeners, read_session_metadata, relocate_and_archive_session,
-    relocate_and_unarchive_session, write_session_metadata,
+    WritableSessionMetadata, list_runtime_mailbox_listeners, parse_process_identity, process_identity_is_alive,
+    read_session_metadata, relocate_and_archive_session, relocate_and_unarchive_session, write_session_metadata,
 };
 use crate::core::session_manager::build_session_info;
 use crate::core::sqlite::{
@@ -42,7 +42,6 @@ const ACTIVE_AGENT_TRANSCRIPTS_SQL: &str = "
  WHERE NOT json_valid(data) OR COALESCE(json_extract(data, '$.lifecycle'), '') NOT IN ('completed', 'failed', 'aborted')
  UNION SELECT json_extract(data, '$.transcript.path') AS path FROM multi_agent_agents
  WHERE json_valid(data) AND COALESCE(json_extract(data, '$.lifecycle'), '') NOT IN ('completed', 'failed', 'aborted')
- UNION SELECT session_path AS path FROM multi_agent_runtime_owners WHERE process_identity IS NOT NULL
 ";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -333,6 +332,7 @@ pub fn read_live_session_paths(db: &JsString) -> Result<HashSet<JsString>, Callb
     for path in read_path_rows(&connection, ACTIVE_AGENT_TRANSCRIPTS_SQL)? {
         paths.insert(node_resolve("", path).map_err(CallbackError::from)?);
     }
+    paths.extend(read_live_runtime_owner_paths(&connection)?);
     let mut statement = connection.prepare("SELECT metadata.session_path AS path, health.pid FROM session_metadata AS metadata JOIN session_health AS health ON health.session_id = metadata.id WHERE health.pid IS NOT NULL").map_err(ControlDbError::from).map_err(CallbackError::from)?;
     let rows = statement
         .query_map([], |row| Ok((row.get::<_, JsString>(0)?, row.get::<_, u32>(1)?)))
@@ -342,6 +342,27 @@ pub fn read_live_session_paths(db: &JsString) -> Result<HashSet<JsString>, Callb
         let (path, pid) = row.map_err(ControlDbError::from).map_err(CallbackError::from)?;
         if is_process_present(pid) {
             paths.insert(node_resolve("", path).map_err(CallbackError::from)?);
+        }
+    }
+    Ok(paths)
+}
+
+fn read_live_runtime_owner_paths(connection: &Connection) -> Result<Vec<JsString>, CallbackError> {
+    let mut statement = connection
+        .prepare(
+            "SELECT session_path, process_identity FROM multi_agent_runtime_owners WHERE process_identity IS NOT NULL",
+        )
+        .map_err(ControlDbError::from)?;
+    let rows = statement
+        .query_map([], |row| Ok((row.get::<_, JsString>(0)?, row.get::<_, JsString>(1)?)))
+        .map_err(ControlDbError::from)?;
+    let mut paths = Vec::new();
+    for row in rows {
+        let (path, identity) = row.map_err(ControlDbError::from)?;
+        if !path.is_empty()
+            && parse_process_identity(identity).is_ok_and(|identity| process_identity_is_alive(&identity))
+        {
+            paths.push(node_resolve("", path).map_err(CallbackError::from)?);
         }
     }
     Ok(paths)

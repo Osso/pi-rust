@@ -1,5 +1,7 @@
 //! Tests exercise idle archiving across real filesystem and control DB boundaries.
 use super::*;
+use crate::core::runtime_process::{ProcessIdentity, read_process_identity};
+use crate::core::session_control_db::serialize_process_identity;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -123,12 +125,67 @@ fn publication_requeries_real_database_guards_added_after_snapshot() {
         match guard {
             "health" => connection.execute("INSERT INTO session_health(session_id,agent_generation,pid,check_status,updated_at) VALUES('boundary',1,?,'ok','fixture')", [std::process::id()]).unwrap(),
             "listener" => connection.execute("INSERT INTO runtime_mailbox_listeners(recipient_session_id,recipient_agent_id_key,pid,session_path,session_path_asserted_at,updated_at) VALUES('boundary','',?,?,'fixture','fixture')", rusqlite::params![std::process::id(), path]).unwrap(),
-            "owner" => connection.execute("INSERT INTO multi_agent_runtime_owners(session_path,agent_id,process_identity) VALUES(?,'child','live')", [&path]).unwrap(),
+            "owner" => connection.execute("INSERT INTO multi_agent_runtime_owners(session_path,agent_id,process_identity) VALUES(?,'child',?)", rusqlite::params![path, serialize_process_identity(&read_process_identity(std::process::id()).unwrap())]).unwrap(),
             "child" => connection.execute("INSERT INTO multi_agent_agents(session_path,agent_id,data,updated_at) VALUES(?,'child','{}','fixture')", [&path]).unwrap(),
             _ => unreachable!(),
         };
         drop(connection);
         assert!(!can_publish(&db, &path, &before).unwrap(), "{guard}");
+    }
+}
+
+#[test]
+fn completed_child_runtime_owner_protects_archive_only_while_identity_is_live() {
+    let live = read_process_identity(std::process::id()).unwrap();
+    let dead = ProcessIdentity {
+        pid: i32::MAX as u32,
+        ..live.clone()
+    };
+    assert!(read_process_identity(dead.pid).is_err());
+    let reused = ProcessIdentity {
+        start_time_ticks: live.start_time_ticks + 1,
+        ..live.clone()
+    };
+    for (identity, protected) in [(dead, false), (reused, false), (live, true)] {
+        let root = tempfile::tempdir().unwrap();
+        let sessions = root.path().join("sessions");
+        let directory = sessions.join("project");
+        fs::create_dir_all(&directory).unwrap();
+        let (db, path) = create_fixture(&directory);
+        let disk_path = encode_node_utf8(&path);
+        File::open(&disk_path)
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let connection = Connection::open(encode_node_utf8(&db)).unwrap();
+        connection.execute("INSERT INTO session_health(session_id,agent_generation,pid,check_status,updated_at) VALUES('boundary',1,NULL,'dead','fixture')", []).unwrap();
+        connection.execute("INSERT INTO multi_agent_agents(session_path,agent_id,data,updated_at) VALUES(?,'child','{\"lifecycle\":\"completed\"}','fixture')", [&path]).unwrap();
+        connection.execute("INSERT INTO multi_agent_runtime_owners(session_path,agent_id,process_identity,owner_session_id) VALUES(?,'child',?,'boundary')", rusqlite::params![path, serialize_process_identity(&identity)]).unwrap();
+        drop(connection);
+
+        assert_eq!(
+            read_live_session_paths(&db).unwrap().contains(&path),
+            protected,
+            "{identity:?}"
+        );
+        let result = archive_pass(
+            &db,
+            &JsString::from(sessions.to_str().unwrap()),
+            &IdleSessionArchiveOptions {
+                now: Some(1_800_000_000_000.0),
+                ..Default::default()
+            },
+            &|| Ok(()),
+        )
+        .unwrap();
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let archive = path.clone() + ".zst";
+        assert_eq!(exists_sync(&path), protected);
+        assert_eq!(exists_sync(&archive), !protected);
+        let expected_path = if protected { &path } else { &archive };
+        let metadata = read_session_metadata(&db, expected_path).unwrap().unwrap();
+        assert_eq!(metadata.is_archived, Some(!protected));
+        assert_eq!(result.archived_paths, if protected { vec![] } else { vec![archive] });
     }
 }
 
