@@ -99,15 +99,12 @@ impl ExtensionEditorComponent {
             editor: options,
             external_editor_command,
         } = options;
-        let mut container = Container::new();
-        container.add_child(component(dynamic_border()));
-        container.add_child(component(Spacer::new(1)));
-        container.add_child(component(Text::new(
-            with_theme(|theme| theme.fg(ThemeColor::Accent, title)),
-            1,
-            0,
-        )));
-        container.add_child(component(Spacer::new(1)));
+        let mut container = Container::with_children(vec![
+            component(dynamic_border()),
+            component(Spacer::new(1)),
+            component(Text::new(with_theme(|theme| theme.fg(ThemeColor::Accent, title)), 1, 0)),
+            component(Spacer::new(1)),
+        ]);
 
         let host: Rc<dyn EditorHost> = tui.clone();
         let mut editor = Editor::new(host, get_editor_theme(), options);

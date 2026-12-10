@@ -1,5 +1,44 @@
 use super::*;
 
+/// Display settings read once when the interactive mode starts.
+struct InitialDisplaySettings {
+    show_hardware_cursor: bool,
+    clear_on_shrink: bool,
+    editor_padding_x: usize,
+    autocomplete_max_visible: usize,
+    hide_thinking_block: bool,
+    output_pad: usize,
+}
+
+impl InitialDisplaySettings {
+    fn read(session: &AgentSession) -> Self {
+        let settings = session.settings_manager();
+        Self {
+            show_hardware_cursor: settings.get_show_hardware_cursor(),
+            clear_on_shrink: settings.get_clear_on_shrink(),
+            editor_padding_x: settings.get_editor_padding_x() as usize,
+            autocomplete_max_visible: settings.get_autocomplete_max_visible() as usize,
+            hide_thinking_block: settings.get_hide_thinking_block(),
+            output_pad: settings.get_output_pad() as usize,
+        }
+    }
+}
+
+fn create_ui_handle(
+    display: &InitialDisplaySettings,
+    log_directory: JsString,
+    terminal: Option<Rc<RefCell<dyn Terminal>>>,
+) -> Rc<InteractiveTuiHandle> {
+    let renderer = create_interactive_tui(InteractiveTuiOptions {
+        show_hardware_cursor: display.show_hardware_cursor,
+        log_directory,
+        terminal,
+    });
+    let ui = InteractiveTuiHandle::new(renderer);
+    ui.set_clear_on_shrink(display.clear_on_shrink);
+    ui
+}
+
 impl InteractiveMode {
     /// Builds the interactive mode. Must run inside a tokio runtime context
     /// because [`FooterDataProvider`] captures the current runtime handle.
@@ -10,24 +49,11 @@ impl InteractiveMode {
     ) -> Result<Rc<Self>, CallbackError> {
         let session = runtime.session();
         let settings_handle = session.settings_manager_handle();
-        let settings = session.settings_manager();
-        let show_hardware_cursor = settings.get_show_hardware_cursor();
-        let clear_on_shrink = settings.get_clear_on_shrink();
-        let editor_padding_x = settings.get_editor_padding_x() as usize;
-        let autocomplete_max_visible = settings.get_autocomplete_max_visible() as usize;
-        let hide_thinking_block = settings.get_hide_thinking_block();
-        let output_pad = settings.get_output_pad() as usize;
+        let display = InitialDisplaySettings::read(&session);
         let agent_dir = session.agent_dir().to_owned();
-        drop(settings);
 
         let mode_slot: Rc<RefCell<Option<std::rc::Weak<InteractiveMode>>>> = Rc::new(RefCell::new(None));
-        let renderer = create_interactive_tui(InteractiveTuiOptions {
-            show_hardware_cursor,
-            log_directory: agent_dir.clone(),
-            terminal,
-        });
-        let ui = InteractiveTuiHandle::new(renderer);
-        ui.set_clear_on_shrink(clear_on_shrink);
+        let ui = create_ui_handle(&display, agent_dir.clone(), terminal);
 
         let theme_controller = Self::create_theme_controller(&session, &ui, &settings_handle, &mode_slot)?;
 
@@ -36,8 +62,8 @@ impl InteractiveMode {
             &ui,
             &agent_dir,
             options.control_db_path.as_ref(),
-            editor_padding_x,
-            autocomplete_max_visible,
+            display.editor_padding_x,
+            display.autocomplete_max_visible,
         )?;
 
         let mode = Self::assemble_mode(
@@ -46,8 +72,8 @@ impl InteractiveMode {
             ui,
             theme_controller,
             view,
-            hide_thinking_block,
-            output_pad,
+            display.hide_thinking_block,
+            display.output_pad,
         );
         mode.register_and_mount(&mode_slot);
         Ok(mode)

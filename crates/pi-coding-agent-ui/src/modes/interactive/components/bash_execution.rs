@@ -344,22 +344,8 @@ impl BashExecutionComponent {
             status_parts.push(hint);
         }
 
-        match self.status {
-            BashStatus::Cancelled => {
-                status_parts.push(with_theme(|theme| theme.fg(ThemeColor::Warning, "(cancelled)")));
-            }
-            BashStatus::Error => {
-                status_parts.push(with_theme(|theme| {
-                    theme.fg(
-                        ThemeColor::Error,
-                        js_format!(
-                            "(exit {})",
-                            pi_js_compat::number::js_number_to_string(self.exit_code.unwrap_or_default())
-                        ),
-                    )
-                }));
-            }
-            _ => {}
+        if let Some(outcome) = self.failure_outcome() {
+            status_parts.push(outcome);
         }
 
         let was_truncated = self.truncation_result.as_ref().is_some_and(|result| result.truncated) || context_truncated;
@@ -373,6 +359,22 @@ impl BashExecutionComponent {
         }
 
         status_parts
+    }
+
+    fn failure_outcome(&self) -> Option<JsString> {
+        match self.status {
+            BashStatus::Cancelled => Some(with_theme(|theme| theme.fg(ThemeColor::Warning, "(cancelled)"))),
+            BashStatus::Error => Some(with_theme(|theme| {
+                theme.fg(
+                    ThemeColor::Error,
+                    js_format!(
+                        "(exit {})",
+                        pi_js_compat::number::js_number_to_string(self.exit_code.unwrap_or_default())
+                    ),
+                )
+            })),
+            _ => None,
+        }
     }
 
     fn expansion_hint(&self, hidden_line_count: usize) -> Option<JsString> {

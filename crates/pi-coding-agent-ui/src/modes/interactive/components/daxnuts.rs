@@ -157,6 +157,41 @@ impl DaxnutsComponent {
     }
 }
 
+impl DaxnutsComponent {
+    fn credit_rows(visible: bool, width: usize) -> Vec<JsString> {
+        if !visible {
+            return vec![JsString::default(); 3];
+        }
+        vec![
+            Self::center(
+                with_theme(|theme| theme.fg(ThemeColor::Accent, "Free Kimi K2.5 via OpenCode Zen")),
+                width,
+            ),
+            Self::center(
+                with_theme(|theme| theme.fg(ThemeColor::Success, "\"Powered by daxnuts\"")),
+                width,
+            ),
+            Self::center(
+                with_theme(|theme| theme.fg(ThemeColor::Muted, "\u{2014} @thdxr")),
+                width,
+            ),
+        ]
+    }
+
+    fn link_rows(visible: bool, width: usize) -> Vec<JsString> {
+        if !visible {
+            return vec![JsString::default(); 2];
+        }
+        vec![
+            Self::center(with_theme(|theme| theme.fg(ThemeColor::Dim, "Try OpenCode")), width),
+            Self::center(
+                with_theme(|theme| theme.fg(ThemeColor::MdLink, "https://mistral.ai/news/mistral-vibe-2-0")),
+                width,
+            ),
+        ]
+    }
+}
+
 impl Component for DaxnutsComponent {
     fn dispose(&mut self) {
         DaxnutsComponent::dispose(self);
@@ -172,39 +207,10 @@ impl Component for DaxnutsComponent {
 
         lines.push(JsString::default());
         let text_phase = (self.tick as f64 - MAX_TICKS as f64 * 0.6).max(0.0);
-        if text_phase > 0.0 || self.tick >= MAX_TICKS {
-            lines.push(Self::center(
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "Free Kimi K2.5 via OpenCode Zen")),
-                width,
-            ));
-            lines.push(Self::center(
-                with_theme(|theme| theme.fg(ThemeColor::Success, "\"Powered by daxnuts\"")),
-                width,
-            ));
-            lines.push(Self::center(
-                with_theme(|theme| theme.fg(ThemeColor::Muted, "\u{2014} @thdxr")),
-                width,
-            ));
-        } else {
-            lines.push(JsString::default());
-            lines.push(JsString::default());
-            lines.push(JsString::default());
-        }
-
+        let finished = self.tick >= MAX_TICKS;
+        lines.extend(Self::credit_rows(text_phase > 0.0 || finished, width));
         lines.push(JsString::default());
-        if text_phase > 2.0 || self.tick >= MAX_TICKS {
-            lines.push(Self::center(
-                with_theme(|theme| theme.fg(ThemeColor::Dim, "Try OpenCode")),
-                width,
-            ));
-            lines.push(Self::center(
-                with_theme(|theme| theme.fg(ThemeColor::MdLink, "https://mistral.ai/news/mistral-vibe-2-0")),
-                width,
-            ));
-        } else {
-            lines.push(JsString::default());
-            lines.push(JsString::default());
-        }
+        lines.extend(Self::link_rows(text_phase > 2.0 || finished, width));
         lines.push(JsString::default());
 
         self.cached_lines = lines.clone();

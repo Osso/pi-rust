@@ -61,36 +61,7 @@ impl ApprovalSelectorComponent {
             .unwrap_or(0);
 
         let list_container = Rc::new(RefCell::new(Container::new()));
-        let container = Container::with_children(vec![
-            component(dynamic_border()),
-            component(Spacer::new(1)),
-            component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold("Approval presets"))),
-                1,
-                0,
-            )),
-            component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Muted, "Tab switches save scope: global/project")),
-                1,
-                0,
-            )),
-            component(Spacer::new(1)),
-            list_container.clone(),
-            component(Spacer::new(1)),
-            component(Text::new(
-                raw_key_hint("↑↓", "navigate")
-                    + "  "
-                    + &raw_key_hint("Tab", "scope")
-                    + "  "
-                    + &key_hint("tui.select.confirm", "save")
-                    + "  "
-                    + &key_hint("tui.select.cancel", "cancel"),
-                1,
-                0,
-            )),
-            component(Spacer::new(1)),
-            component(dynamic_border()),
-        ]);
+        let container = build_selector_layout(list_container.clone());
 
         let selector = Self {
             selected_index,
@@ -125,6 +96,39 @@ impl ApprovalSelectorComponent {
     pub fn scope(&self) -> ApprovalScope {
         self.scope
     }
+}
+
+fn build_selector_layout(list_container: Rc<RefCell<Container>>) -> Container {
+    Container::with_children(vec![
+        component(dynamic_border()),
+        component(Spacer::new(1)),
+        component(Text::new(
+            with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold("Approval presets"))),
+            1,
+            0,
+        )),
+        component(Text::new(
+            with_theme(|theme| theme.fg(ThemeColor::Muted, "Tab switches save scope: global/project")),
+            1,
+            0,
+        )),
+        component(Spacer::new(1)),
+        list_container,
+        component(Spacer::new(1)),
+        component(Text::new(selector_key_hints(), 1, 0)),
+        component(Spacer::new(1)),
+        component(dynamic_border()),
+    ])
+}
+
+fn selector_key_hints() -> JsString {
+    raw_key_hint("↑↓", "navigate")
+        + "  "
+        + &raw_key_hint("Tab", "scope")
+        + "  "
+        + &key_hint("tui.select.confirm", "save")
+        + "  "
+        + &key_hint("tui.select.cancel", "cancel")
 }
 
 impl Component for ApprovalSelectorComponent {

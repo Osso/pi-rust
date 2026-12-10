@@ -107,7 +107,16 @@ impl SandboxSelectorComponent {
     }
 
     fn layout_children(list_container: Rc<RefCell<Container>>) -> Vec<ComponentRef> {
-        let prefix_children = vec![
+        let controls = JsString::join(
+            [
+                raw_key_hint("↑↓", "navigate"),
+                raw_key_hint("Tab", "scope"),
+                key_hint("tui.select.confirm", "save"),
+                key_hint("tui.select.cancel", "cancel"),
+            ],
+            "  ",
+        );
+        vec![
             component(dynamic_border()),
             component(Spacer::new(1)),
             component(Text::new(
@@ -121,29 +130,12 @@ impl SandboxSelectorComponent {
                 0,
             )),
             component(Spacer::new(1)),
-        ];
-        let controls = JsString::join(
-            [
-                raw_key_hint("↑↓", "navigate"),
-                raw_key_hint("Tab", "scope"),
-                key_hint("tui.select.confirm", "save"),
-                key_hint("tui.select.cancel", "cancel"),
-            ],
-            "  ",
-        );
-        let suffix_children = vec![
+            list_container,
             component(Spacer::new(1)),
             component(Text::new(controls, 1, 0)),
             component(Spacer::new(1)),
             component(dynamic_border()),
-        ];
-
-        let list_child: ComponentRef = list_container;
-        prefix_children
-            .into_iter()
-            .chain([list_child])
-            .chain(suffix_children)
-            .collect()
+        ]
     }
 
     fn options_for_scope(&self) -> Vec<SandboxSelectorOption> {

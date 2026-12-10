@@ -92,6 +92,22 @@ pub struct LoginDialogComponent {
     focused: bool,
 }
 
+fn resolve_dialog_title(
+    provider_id: &str,
+    provider_name_override: Option<&JsString>,
+    title_override: Option<&JsString>,
+) -> JsString {
+    let provider_info = pi_ai::oauth::get_oauth_provider(provider_id);
+    let provider_name = provider_name_override
+        .filter(|name| !name.is_empty())
+        .cloned()
+        .or_else(|| provider_info.as_ref().map(|provider| provider.name().into()))
+        .unwrap_or_else(|| provider_id.into());
+    title_override
+        .cloned()
+        .unwrap_or_else(|| js_format!("Login to {}", provider_name))
+}
+
 fn click_hint() -> &'static str {
     if cfg!(target_os = "macos") {
         "Cmd+click to open"
@@ -108,16 +124,7 @@ impl LoginDialogComponent {
         provider_name_override: Option<&JsString>,
         title_override: Option<&JsString>,
     ) -> Self {
-        let provider_info = pi_ai::oauth::get_oauth_provider(provider_id);
-        let provider_name = provider_name_override
-            .filter(|name| !name.is_empty())
-            .cloned()
-            .or_else(|| provider_info.as_ref().map(|provider| provider.name().into()))
-            .unwrap_or_else(|| provider_id.into());
-        let title = title_override
-            .cloned()
-            .unwrap_or_else(|| js_format!("Login to {}", provider_name));
-
+        let title = resolve_dialog_title(provider_id, provider_name_override, title_override);
         let prefix_children = vec![
             component(dynamic_border()),
             component(Text::new(

@@ -44,10 +44,6 @@ impl ExtensionInputComponent {
         on_cancel: Rc<dyn Fn()>,
         options: ExtensionInputOptions,
     ) -> Self {
-        let mut container = Container::new();
-        container.add_child(component(dynamic_border()));
-        container.add_child(component(Spacer::new(1)));
-
         let (title_text, countdown) = create_timed_title(
             title,
             |text| with_theme(|theme| theme.fg(ThemeColor::Accent, text)),
@@ -55,23 +51,23 @@ impl ExtensionInputComponent {
             options.request_render.as_ref(),
             &on_cancel,
         );
-        container.add_child(title_text);
-        container.add_child(component(Spacer::new(1)));
-
         let input = Rc::new(RefCell::new(Input::new(InputOptions { mask: options.secret })));
-        container.add_child(input.clone());
-        container.add_child(component(Spacer::new(1)));
-        container.add_child(component(Text::new(
-            js_format!(
-                "{}  {}",
-                key_hint("tui.select.confirm", "submit"),
-                key_hint("tui.select.cancel", "cancel")
-            ),
-            1,
-            0,
-        )));
-        container.add_child(component(Spacer::new(1)));
-        container.add_child(component(dynamic_border()));
+        let hints = js_format!(
+            "{}  {}",
+            key_hint("tui.select.confirm", "submit"),
+            key_hint("tui.select.cancel", "cancel")
+        );
+        let container = Container::with_children(vec![
+            component(dynamic_border()),
+            component(Spacer::new(1)),
+            title_text,
+            component(Spacer::new(1)),
+            input.clone(),
+            component(Spacer::new(1)),
+            component(Text::new(hints, 1, 0)),
+            component(Spacer::new(1)),
+            component(dynamic_border()),
+        ]);
 
         Self {
             container,

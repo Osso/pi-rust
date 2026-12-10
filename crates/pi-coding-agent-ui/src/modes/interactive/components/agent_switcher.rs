@@ -165,11 +165,7 @@ impl AgentSwitcherList {
 
     fn render_main_thread_line(&self, width: usize, index: usize) -> JsString {
         let is_selected = index == self.selected_index;
-        let cursor = if is_selected {
-            with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
-        } else {
-            JsString::from("  ")
-        };
+        let cursor = selection_cursor(is_selected);
         let left_text = js_format!("{}{}", cursor, with_theme(|theme| theme.bold("Main thread")));
         let child_selected = self
             .all_agents
@@ -180,66 +176,17 @@ impl AgentSwitcherList {
         } else {
             with_theme(|theme| theme.fg(ThemeColor::Muted, "current"))
         };
-        let spacing = width
-            .saturating_sub(visible_width(&left_text) + visible_width(&right_text))
-            .max(1);
-        let mut line = left_text + &" ".repeat(spacing) + &right_text;
-        if is_selected {
-            line = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &line));
-        }
-        truncate_to_width_with(&line, width, "", false)
+        compose_row_line(left_text, &right_text, width, is_selected)
     }
 
     fn render_agent_line(&self, row: &AgentSwitcherRow, index: usize, width: usize) -> JsString {
         let agent = &row.agent;
         let is_selected = index == self.selected_index;
         let is_current = Some(&agent.id) == self.selected_agent_id.as_ref() && is_active_lifecycle(agent.lifecycle);
-        let cursor = if is_selected {
-            with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
-        } else {
-            JsString::from("  ")
-        };
-        let slot_label = agent
-            .slot
-            .as_ref()
-            .map_or_else(|| JsString::from("--"), |slot| js_format!("#{}", slot.index));
-        let row_label = js_format!("{}.", index + 1);
-        let selected_marker = if is_current { " selected" } else { "" };
-        let inactive_marker = if is_active_lifecycle(agent.lifecycle) {
-            ""
-        } else {
-            " inactive"
-        };
-        let lifecycle = format_lifecycle(agent.lifecycle);
-        let left_text = js_format!(
-            "{}{}{}",
-            cursor,
-            with_theme(|theme| theme.fg(
-                ThemeColor::Muted,
-                &js_format!("{}{} {} ", &row.tree_prefix, slot_label, row_label)
-            )),
-            with_theme(|theme| theme.bold(&agent.display_name))
-        );
+        let left_text = js_format!("{}{}", selection_cursor(is_selected), agent_row_label(row, index));
         let id_text = with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!(" {}", format_agent_id(&agent.id))));
-        let right_text = with_theme(|theme| {
-            theme.fg(
-                ThemeColor::Muted,
-                &js_format!(
-                    "{}{} {}{}",
-                    lifecycle,
-                    inactive_marker,
-                    &agent.agent_type,
-                    selected_marker
-                ),
-            )
-        });
-        let left_width = visible_width(&left_text) + visible_width(&id_text);
-        let spacing = width.saturating_sub(left_width + visible_width(&right_text)).max(1);
-        let mut line = left_text + &id_text + &" ".repeat(spacing) + &right_text;
-        if is_selected {
-            line = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &line));
-        }
-        truncate_to_width_with(&line, width, "", false)
+        let right_text = agent_status_text(agent, is_current);
+        compose_row_line(left_text + &id_text, &right_text, width, is_selected)
     }
 
     fn toggle_closed_agents(&mut self) {
@@ -410,17 +357,7 @@ impl AgentSwitcherComponent {
             1,
             0,
         )));
-        container.add_child(component(Text::new(
-            raw_key_hint("↑↓", "navigate")
-                + "  "
-                + &key_hint("tui.select.confirm", "select")
-                + "  "
-                + &key_hint("app.agent.toggleClosed", "closed")
-                + "  "
-                + &key_hint("tui.select.cancel", "cancel"),
-            1,
-            0,
-        )));
+        container.add_child(component(Text::new(switcher_key_hints(), 1, 0)));
         container.add_child(component(Spacer::new(1)));
         container.add_child(Rc::clone(&list));
         container.add_child(component(Spacer::new(1)));
@@ -428,6 +365,77 @@ impl AgentSwitcherComponent {
 
         Self { container, list }
     }
+}
+
+fn switcher_key_hints() -> JsString {
+    raw_key_hint("↑↓", "navigate")
+        + "  "
+        + &key_hint("tui.select.confirm", "select")
+        + "  "
+        + &key_hint("app.agent.toggleClosed", "closed")
+        + "  "
+        + &key_hint("tui.select.cancel", "cancel")
+}
+
+/// Tree prefix, slot, row number and bold display name of an agent row.
+fn agent_row_label(row: &AgentSwitcherRow, index: usize) -> JsString {
+    let agent = &row.agent;
+    let slot_label = agent
+        .slot
+        .as_ref()
+        .map_or_else(|| JsString::from("--"), |slot| js_format!("#{}", slot.index));
+    let row_label = js_format!("{}.", index + 1);
+    js_format!(
+        "{}{}",
+        with_theme(|theme| theme.fg(
+            ThemeColor::Muted,
+            &js_format!("{}{} {} ", &row.tree_prefix, slot_label, row_label)
+        )),
+        with_theme(|theme| theme.bold(&agent.display_name))
+    )
+}
+
+/// Lifecycle, agent type and selection markers shown at the right edge of an agent row.
+fn agent_status_text(agent: &AgentSnapshot, is_current: bool) -> JsString {
+    let selected_marker = if is_current { " selected" } else { "" };
+    let inactive_marker = if is_active_lifecycle(agent.lifecycle) {
+        ""
+    } else {
+        " inactive"
+    };
+    let lifecycle = format_lifecycle(agent.lifecycle);
+    with_theme(|theme| {
+        theme.fg(
+            ThemeColor::Muted,
+            &js_format!(
+                "{}{} {}{}",
+                lifecycle,
+                inactive_marker,
+                &agent.agent_type,
+                selected_marker
+            ),
+        )
+    })
+}
+
+fn selection_cursor(is_selected: bool) -> JsString {
+    if is_selected {
+        with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
+    } else {
+        JsString::from("  ")
+    }
+}
+
+/// Pads `left_text` and `right_text` apart to `width`, highlights selected rows, and truncates.
+fn compose_row_line(left_text: JsString, right_text: &JsString, width: usize, is_selected: bool) -> JsString {
+    let spacing = width
+        .saturating_sub(visible_width(&left_text) + visible_width(right_text))
+        .max(1);
+    let mut line = left_text + &" ".repeat(spacing) + right_text;
+    if is_selected {
+        line = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &line));
+    }
+    truncate_to_width_with(&line, width, "", false)
 }
 
 fn dynamic_border_with_accent() -> pi_tui::components::dynamic_border::DynamicBorder {

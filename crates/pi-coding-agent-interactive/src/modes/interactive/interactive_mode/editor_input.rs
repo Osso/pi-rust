@@ -351,6 +351,27 @@ impl InteractiveMode {
         self.interaction.last_escape_time.set(0.0);
     }
 
+    fn remove_mode_input_listeners(&self) {
+        if let Some(id) = self.interrupt_input_listener.take() {
+            self.ui.remove_input_listener(id);
+        }
+        if let Some(id) = self.agent_slot_input_listener.take() {
+            self.ui.remove_input_listener(id);
+        }
+    }
+
+    /// Drops the agent-session event subscription and the multi-agent update subscription.
+    fn release_session_subscriptions(&self) {
+        if let Some((session, id)) = self.unsubscribe.borrow_mut().take() {
+            session.unsubscribe(id);
+        }
+        let subscription = self.multi_agent_subscription.borrow_mut().take();
+        if let Some(subscription) = subscription {
+            subscription.unsubscribe();
+        }
+        *self.multi_agent_updates.borrow_mut() = None;
+    }
+
     /// `InteractiveMode.stop`: releases the session subscription and stops the TUI.
     pub fn stop(&self) -> Result<(), CallbackError> {
         if self.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_show_terminal_progress) {
@@ -363,22 +384,10 @@ impl InteractiveMode {
         self.stop_child_activity_timer();
         self.clear_child_agent_view();
         self.theme_controller.borrow_mut().disable_auto_sync();
-        if let Some(id) = self.interrupt_input_listener.take() {
-            self.ui.remove_input_listener(id);
-        }
-        if let Some(id) = self.agent_slot_input_listener.take() {
-            self.ui.remove_input_listener(id);
-        }
+        self.remove_mode_input_listeners();
         self.clear_extension_terminal_input_listeners();
         self.dispose_footers();
-        if let Some((session, id)) = self.unsubscribe.borrow_mut().take() {
-            session.unsubscribe(id);
-        }
-        let subscription = self.multi_agent_subscription.borrow_mut().take();
-        if let Some(subscription) = subscription {
-            subscription.unsubscribe();
-        }
-        *self.multi_agent_updates.borrow_mut() = None;
+        self.release_session_subscriptions();
         Self::cancel_partial_update_render();
         self.dispose_active_bash_components();
         self.clear_pending_tool_components();

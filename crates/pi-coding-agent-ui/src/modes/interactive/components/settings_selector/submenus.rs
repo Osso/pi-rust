@@ -40,28 +40,39 @@ impl SelectSubmenu {
             }));
         }
         let select_list = Rc::new(RefCell::new(select_list));
-        let mut children = vec![component(Text::new(
-            theme.bold(theme.fg(ThemeColor::Accent, title)),
-            0,
-            0,
-        ))];
-        if !description.is_empty() {
-            children.push(component(Spacer::new(1)));
-            children.push(component(Text::new(theme.fg(ThemeColor::Muted, description), 0, 0)));
-        }
-        children.push(component(Spacer::new(1)));
-        children.push(select_list.clone());
-        children.push(component(Spacer::new(1)));
-        children.push(component(Text::new(
-            theme.fg(ThemeColor::Dim, "  Enter to select · Esc to go back"),
-            0,
-            0,
-        )));
+        let children = select_submenu_children(&theme, title, description, select_list.clone());
         Self {
             container: Container::with_children(children),
             select_list,
         }
     }
+}
+
+/// Title, optional description, the list and the key hint of a select submenu.
+fn select_submenu_children(
+    theme: &crate::modes::interactive::theme::Theme,
+    title: JsString,
+    description: JsString,
+    select_list: Rc<RefCell<SelectList>>,
+) -> Vec<ComponentRef> {
+    let mut children = vec![component(Text::new(
+        theme.bold(theme.fg(ThemeColor::Accent, title)),
+        0,
+        0,
+    ))];
+    if !description.is_empty() {
+        children.push(component(Spacer::new(1)));
+        children.push(component(Text::new(theme.fg(ThemeColor::Muted, description), 0, 0)));
+    }
+    children.push(component(Spacer::new(1)));
+    children.push(select_list);
+    children.push(component(Spacer::new(1)));
+    children.push(component(Text::new(
+        theme.fg(ThemeColor::Dim, "  Enter to select · Esc to go back"),
+        0,
+        0,
+    )));
+    children
 }
 
 impl Component for SelectSubmenu {
@@ -90,21 +101,7 @@ pub struct WarningSettingsSubmenu {
 impl WarningSettingsSubmenu {
     pub fn new(warnings: &Settings, on_change: Rc<dyn Fn(Settings)>, on_cancel: Rc<dyn Fn()>) -> Self {
         let state = RefCell::new(warnings.clone());
-        let items = vec![SettingItem {
-            id: "anthropic-extra-usage".into(),
-            label: "Anthropic extra usage".into(),
-            description: Some("Warn when Anthropic subscription auth may use paid extra usage".into()),
-            current_value: bool_value(
-                state
-                    .borrow()
-                    .get("anthropicExtraUsage")
-                    .filter(|value| !matches!(value, JsValue::Null))
-                    .is_none_or(pi_js_compat::js_json::is_truthy),
-            )
-            .into(),
-            values: Some(bool_values()),
-            submenu: None,
-        }];
+        let items = vec![anthropic_extra_usage_item(warnings)];
         let settings_list = SettingsList::new(
             items,
             items_len(1),
@@ -127,6 +124,23 @@ impl WarningSettingsSubmenu {
             container: Container::with_children(vec![settings_list.clone()]),
             settings_list,
         }
+    }
+}
+
+fn anthropic_extra_usage_item(warnings: &Settings) -> SettingItem {
+    SettingItem {
+        id: "anthropic-extra-usage".into(),
+        label: "Anthropic extra usage".into(),
+        description: Some("Warn when Anthropic subscription auth may use paid extra usage".into()),
+        current_value: bool_value(
+            warnings
+                .get("anthropicExtraUsage")
+                .filter(|value| !matches!(value, JsValue::Null))
+                .is_none_or(pi_js_compat::js_json::is_truthy),
+        )
+        .into(),
+        values: Some(bool_values()),
+        submenu: None,
     }
 }
 

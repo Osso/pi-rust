@@ -108,7 +108,16 @@ pub(super) fn base_items(
 }
 
 fn primary_settings(config: &SettingsConfig, follow_up_key: &JsString) -> Vec<SettingItem> {
-    let mut items = vec![
+    let mut items = Vec::from(queue_mode_settings(config, follow_up_key));
+    items.extend(transport_settings(config));
+    items.extend(display_settings(config));
+    items.extend(startup_settings(config));
+    items.extend(navigation_settings(config));
+    items
+}
+
+fn queue_mode_settings(config: &SettingsConfig, follow_up_key: &JsString) -> [SettingItem; 3] {
+    [
         boolean_setting("autocompact", "Auto-compact", "Automatically compact context when it gets too large", config.auto_compact),
         SettingItem {
             id: "steering-mode".into(),
@@ -131,6 +140,11 @@ fn primary_settings(config: &SettingsConfig, follow_up_key: &JsString) -> Vec<Se
             values: Some(vec!["one-at-a-time".into(), "all".into()]),
             submenu: None,
         },
+    ]
+}
+
+fn transport_settings(config: &SettingsConfig) -> [SettingItem; 2] {
+    [
         SettingItem {
             id: "transport".into(),
             label: "Transport".into(),
@@ -160,12 +174,10 @@ fn primary_settings(config: &SettingsConfig, follow_up_key: &JsString) -> Vec<Se
             ),
             submenu: None,
         },
-    ];
-    items.extend(display_and_navigation_settings(config));
-    items
+    ]
 }
 
-fn display_and_navigation_settings(config: &SettingsConfig) -> [SettingItem; 10] {
+fn display_settings(config: &SettingsConfig) -> [SettingItem; 4] {
     [
         boolean_setting(
             "hide-thinking",
@@ -193,6 +205,11 @@ fn display_and_navigation_settings(config: &SettingsConfig) -> [SettingItem; 10]
             "Hide mailbox notices and broadcasts in chat and queued previews; delivery stays unchanged",
             config.hide_coordination_messages,
         ),
+    ]
+}
+
+fn startup_settings(config: &SettingsConfig) -> [SettingItem; 3] {
+    [
         boolean_setting(
             "collapse-changelog",
             "Collapse changelog",
@@ -211,6 +228,11 @@ fn display_and_navigation_settings(config: &SettingsConfig) -> [SettingItem; 10]
             "Send an anonymous version/update ping after changelog-detected updates",
             config.enable_install_telemetry,
         ),
+    ]
+}
+
+fn navigation_settings(config: &SettingsConfig) -> [SettingItem; 3] {
+    [
         SettingItem {
             id: "default-project-trust".into(),
             label: "Default project trust".into(),
@@ -234,13 +256,7 @@ fn display_and_navigation_settings(config: &SettingsConfig) -> [SettingItem; 10]
             label: "Tree filter mode".into(),
             description: Some("Default filter when opening /tree".into()),
             current_value: tree_filter_name(config.tree_filter_mode).into(),
-            values: Some(vec![
-                "default".into(),
-                "no-tools".into(),
-                "user-only".into(),
-                "labeled-only".into(),
-                "all".into(),
-            ]),
+            values: Some(string_values(&TREE_FILTER_MODE_NAMES)),
             submenu: None,
         },
     ]
@@ -375,6 +391,12 @@ pub(super) fn insert_image_settings(items: &mut Vec<SettingItem>, config: &Setti
             config.block_images,
         ),
     );
+}
+
+const TREE_FILTER_MODE_NAMES: [&str; 5] = ["default", "no-tools", "user-only", "labeled-only", "all"];
+
+fn string_values(values: &[&str]) -> Vec<JsString> {
+    values.iter().map(|value| JsString::from(*value)).collect()
 }
 
 fn boolean_setting(id: &str, label: &str, description: &str, value: bool) -> SettingItem {

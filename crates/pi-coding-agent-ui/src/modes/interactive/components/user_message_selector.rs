@@ -65,6 +65,27 @@ impl UserMessageList {
     }
 }
 
+impl UserMessageList {
+    fn render_message_line(&self, index: usize, width: usize) -> JsString {
+        let message = &self.messages[index];
+        let is_selected = index == self.selected_index;
+        let normalized_message = pi_tui::utils::blank_control_characters(&message.text).trim();
+        let cursor = if is_selected {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
+        } else {
+            JsString::from("  ")
+        };
+        let max_message_width = width.saturating_sub(2);
+        let truncated_message = truncate_to_width(&normalized_message, max_message_width);
+        cursor
+            + &if is_selected {
+                with_theme(|theme| theme.bold(&truncated_message))
+            } else {
+                truncated_message
+            }
+    }
+}
+
 impl Component for UserMessageList {
     fn render(&mut self, width: usize) -> Vec<JsString> {
         let mut lines = Vec::new();
@@ -84,23 +105,7 @@ impl Component for UserMessageList {
         let end_index = (start_index + self.max_visible).min(length);
 
         for index in start_index..end_index {
-            let message = &self.messages[index];
-            let is_selected = index == self.selected_index;
-            let normalized_message = pi_tui::utils::blank_control_characters(&message.text).trim();
-            let cursor = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
-            } else {
-                JsString::from("  ")
-            };
-            let max_message_width = width.saturating_sub(2);
-            let truncated_message = truncate_to_width(&normalized_message, max_message_width);
-            let message_line = cursor
-                + &if is_selected {
-                    with_theme(|theme| theme.bold(&truncated_message))
-                } else {
-                    truncated_message
-                };
-            lines.push(message_line);
+            lines.push(self.render_message_line(index, width));
 
             let metadata = truncate_to_width(&js_format!("  Message {} of {}", index + 1, length), width);
             lines.push(with_theme(|theme| theme.fg(ThemeColor::Muted, &metadata)));

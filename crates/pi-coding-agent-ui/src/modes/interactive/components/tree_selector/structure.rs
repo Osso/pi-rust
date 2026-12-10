@@ -390,60 +390,48 @@ impl TreeList {
     ) {
         let visible_root_ids = visible_children.get(&None).cloned().unwrap_or_default();
         self.multiple_roots = visible_root_ids.len() > 1;
+        let multiple_roots = self.multiple_roots;
+        let root_indent = usize::from(multiple_roots);
+        let mut stack = layout_items_for_children(&visible_root_ids, root_indent, multiple_roots, &[], multiple_roots);
 
-        type StackItem = (JsString, usize, bool, bool, bool, Vec<GutterInfo>, bool);
-        let mut stack: Vec<StackItem> = Vec::new();
-        for (index, root_id) in visible_root_ids.iter().enumerate().rev() {
-            let is_last = index == visible_root_ids.len() - 1;
-            stack.push((
-                root_id.clone(),
-                usize::from(self.multiple_roots),
-                self.multiple_roots,
-                self.multiple_roots,
-                is_last,
-                Vec::new(),
-                self.multiple_roots,
-            ));
-        }
-
-        while let Some((node_id, indent, just_branched, show_connector, is_last, gutters, is_virtual_root_child)) =
-            stack.pop()
-        {
-            let Some(flat_index) = entry_map.get(&node_id).copied() else {
+        while let Some(item) = stack.pop() {
+            let Some(flat_index) = entry_map.get(&item.node_id).copied() else {
                 continue;
             };
-            {
-                let flat = &mut self.flat_nodes[flat_index];
-                flat.indent = indent;
-                flat.show_connector = show_connector;
-                flat.is_last = is_last;
-                flat.gutters = gutters.clone();
-                flat.is_virtual_root_child = is_virtual_root_child;
-            }
+            self.apply_row_layout(flat_index, &item);
 
-            let children = visible_children.get(&Some(node_id)).cloned().unwrap_or_default();
+            let children = visible_children.get(&Some(item.node_id)).cloned().unwrap_or_default();
             let multiple_children = children.len() > 1;
-            let child_indent = if multiple_children || (just_branched && indent > 0) {
-                indent + 1
+            let child_indent = if multiple_children || (item.just_branched && item.indent > 0) {
+                item.indent + 1
             } else {
-                indent
+                item.indent
             };
 
-            let child_gutters = self.child_gutters(indent, show_connector, is_virtual_root_child, is_last, gutters);
-
-            for (index, child) in children.iter().enumerate().rev() {
-                let child_is_last = index == children.len() - 1;
-                stack.push((
-                    child.clone(),
-                    child_indent,
-                    multiple_children,
-                    multiple_children,
-                    child_is_last,
-                    child_gutters.clone(),
-                    false,
-                ));
-            }
+            let child_gutters = self.child_gutters(
+                item.indent,
+                item.show_connector,
+                item.is_virtual_root_child,
+                item.is_last,
+                item.gutters,
+            );
+            stack.extend(layout_items_for_children(
+                &children,
+                child_indent,
+                multiple_children,
+                &child_gutters,
+                false,
+            ));
         }
+    }
+
+    fn apply_row_layout(&mut self, flat_index: usize, item: &LayoutItem) {
+        let flat = &mut self.flat_nodes[flat_index];
+        flat.indent = item.indent;
+        flat.show_connector = item.show_connector;
+        flat.is_last = item.is_last;
+        flat.gutters = item.gutters.clone();
+        flat.is_virtual_root_child = item.is_virtual_root_child;
     }
 
     fn recalculate_compacted_user_structure(&mut self) {
@@ -470,68 +458,84 @@ impl TreeList {
     }
 
     fn get_searchable_text(node: &SessionTreeNode) -> JsString {
-        let entry = &node.entry;
-        let mut parts: Vec<JsString> = Vec::new();
-        if let Some(label) = &node.label {
-            parts.push(label.clone());
-        }
+        let mut parts: Vec<JsString> = node.label.iter().cloned().collect();
+        parts.extend(Self::entry_search_parts(node.entry.known().as_deref()));
+        JsString::join(parts, " ")
+    }
 
-        match entry.known().as_deref() {
-            Some(KnownSessionEntry::Message(message)) => {
-                let message = message.message.as_ref();
-                parts.push(message.role());
-                parts.push(slice_utf16(&extract_message_full_content(message), 200));
-                if message.role() == "bashExecution"
-                    && let AgentMessage::Custom(object) = message
-                    && let Some(command) = object.get("command").and_then(JsValue::as_string)
-                {
-                    parts.push(command.to_owned());
-                }
-            }
+    /// Kind keyword and text of an entry that the tree search matches against.
+    fn entry_search_parts(entry: Option<&KnownSessionEntry>) -> Vec<JsString> {
+        match entry {
+            Some(KnownSessionEntry::Message(message)) => Self::message_search_parts(message.message.as_ref()),
             Some(KnownSessionEntry::CustomMessage(entry)) => {
-                parts.push(entry.custom_type.clone());
-                parts.push(match &entry.content {
+                let content = match &entry.content {
                     CustomMessageContent::Text(text) => text.clone(),
                     CustomMessageContent::Blocks(_) => {
                         slice_utf16(&extract_custom_message_content(&entry.content), 200)
                     }
-                });
+                };
+                vec![entry.custom_type.clone(), content]
             }
-            Some(KnownSessionEntry::Compaction(entry)) => {
-                parts.push(JsString::from("compaction"));
-                parts.push(entry.summary.clone());
-            }
-            Some(KnownSessionEntry::BranchSummary(entry)) => {
-                parts.push(JsString::from("branch summary"));
-                parts.push(entry.summary.clone());
-            }
-            Some(KnownSessionEntry::SessionInfo(entry)) => {
-                parts.push(JsString::from("title"));
-                if let Some(name) = &entry.name {
-                    parts.push(name.clone());
-                }
-            }
-            Some(KnownSessionEntry::ModelChange(entry)) => {
-                parts.push(JsString::from("model"));
-                parts.push(entry.model_id.clone());
-            }
+            Some(KnownSessionEntry::Compaction(entry)) => vec!["compaction".into(), entry.summary.clone()],
+            Some(KnownSessionEntry::BranchSummary(entry)) => vec!["branch summary".into(), entry.summary.clone()],
+            Some(KnownSessionEntry::SessionInfo(entry)) => std::iter::once(JsString::from("title"))
+                .chain(entry.name.clone())
+                .collect(),
+            Some(KnownSessionEntry::ModelChange(entry)) => vec!["model".into(), entry.model_id.clone()],
             Some(KnownSessionEntry::ThinkingLevelChange(entry)) => {
-                parts.push(JsString::from("thinking"));
-                parts.push(entry.thinking_level.clone());
+                vec!["thinking".into(), entry.thinking_level.clone()]
             }
-            Some(KnownSessionEntry::Custom(entry)) => {
-                parts.push(JsString::from("custom"));
-                parts.push(entry.custom_type.clone());
-            }
-            Some(KnownSessionEntry::Label(entry)) => {
-                parts.push(JsString::from("label"));
-                parts.push(entry.label.clone().unwrap_or_default());
-            }
-            None => {}
+            Some(KnownSessionEntry::Custom(entry)) => vec!["custom".into(), entry.custom_type.clone()],
+            Some(KnownSessionEntry::Label(entry)) => vec!["label".into(), entry.label.clone().unwrap_or_default()],
+            None => Vec::new(),
         }
-
-        JsString::join(parts, " ")
     }
+
+    fn message_search_parts(message: &AgentMessage) -> Vec<JsString> {
+        let mut parts = vec![message.role(), slice_utf16(&extract_message_full_content(message), 200)];
+        if message.role() == "bashExecution"
+            && let AgentMessage::Custom(object) = message
+            && let Some(command) = object.get("command").and_then(JsValue::as_string)
+        {
+            parts.push(command.to_owned());
+        }
+        parts
+    }
+}
+
+/// A visible node waiting on the depth-first stack in `apply_legacy_visual_structure`.
+struct LayoutItem {
+    node_id: JsString,
+    indent: usize,
+    just_branched: bool,
+    show_connector: bool,
+    is_last: bool,
+    gutters: Vec<GutterInfo>,
+    is_virtual_root_child: bool,
+}
+
+/// Stack items for `children` in reverse order, so the first child pops first.
+fn layout_items_for_children(
+    children: &[JsString],
+    indent: usize,
+    branched: bool,
+    gutters: &[GutterInfo],
+    is_virtual_root_child: bool,
+) -> Vec<LayoutItem> {
+    children
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(index, child)| LayoutItem {
+            node_id: child.clone(),
+            indent,
+            just_branched: branched,
+            show_connector: branched,
+            is_last: index == children.len() - 1,
+            gutters: gutters.to_vec(),
+            is_virtual_root_child,
+        })
+        .collect()
 }
 
 /// A node waiting on the depth-first stack in `flatten_tree`.

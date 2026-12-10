@@ -128,48 +128,56 @@ fn add_to_group(
     agent_dir: &JsString,
 ) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
     for resource in resources {
-        let metadata = &resource.metadata;
-        let group_key = js_format!(
-            "{}:{}:{}:{}",
-            origin_name(metadata.origin),
-            scope_name(metadata.scope),
-            metadata.source,
-            metadata.base_dir.clone().unwrap_or_default()
-        );
-        let group_index = if let Some((_, index)) = group_indices.iter().find(|(key, _)| *key == group_key) {
-            *index
-        } else {
-            groups.push(ResourceGroup {
-                label: get_group_label(metadata, agent_dir)?,
-                scope: metadata.scope,
-                origin: metadata.origin,
-                source: metadata.source.clone(),
-                subgroups: Vec::new(),
-            });
-            let index = groups.len() - 1;
-            group_indices.push((group_key.clone(), index));
-            index
-        };
-        let group = &mut groups[group_index];
-        let subgroup_index = if let Some(index) = group
-            .subgroups
-            .iter()
-            .position(|subgroup| subgroup.resource_type == resource_type)
-        {
-            index
-        } else {
-            group.subgroups.push(ResourceSubgroup {
-                resource_type,
-                label: resource_type.label().into(),
-                items: Vec::new(),
-            });
-            group.subgroups.len() - 1
-        };
-        group.subgroups[subgroup_index]
+        let group_index = find_or_insert_group(&resource.metadata, groups, group_indices, agent_dir)?;
+        find_or_insert_subgroup(&mut groups[group_index], resource_type)
             .items
             .push(build_resource_item(resource, resource_type));
     }
     Ok(())
+}
+
+fn find_or_insert_group(
+    metadata: &PathMetadata,
+    groups: &mut Vec<ResourceGroup>,
+    group_indices: &mut Vec<(JsString, usize)>,
+    agent_dir: &JsString,
+) -> Result<usize, pi_js_compat::node_error::NativeNodeError> {
+    let group_key = js_format!(
+        "{}:{}:{}:{}",
+        origin_name(metadata.origin),
+        scope_name(metadata.scope),
+        metadata.source,
+        metadata.base_dir.clone().unwrap_or_default()
+    );
+    if let Some((_, index)) = group_indices.iter().find(|(key, _)| *key == group_key) {
+        return Ok(*index);
+    }
+    groups.push(ResourceGroup {
+        label: get_group_label(metadata, agent_dir)?,
+        scope: metadata.scope,
+        origin: metadata.origin,
+        source: metadata.source.clone(),
+        subgroups: Vec::new(),
+    });
+    let index = groups.len() - 1;
+    group_indices.push((group_key, index));
+    Ok(index)
+}
+
+fn find_or_insert_subgroup(group: &mut ResourceGroup, resource_type: ResourceType) -> &mut ResourceSubgroup {
+    let existing = group
+        .subgroups
+        .iter()
+        .position(|subgroup| subgroup.resource_type == resource_type);
+    let subgroup_index = existing.unwrap_or_else(|| {
+        group.subgroups.push(ResourceSubgroup {
+            resource_type,
+            label: resource_type.label().into(),
+            items: Vec::new(),
+        });
+        group.subgroups.len() - 1
+    });
+    &mut group.subgroups[subgroup_index]
 }
 
 fn build_resource_item(resource: &ResolvedResource, resource_type: ResourceType) -> ResourceItem {

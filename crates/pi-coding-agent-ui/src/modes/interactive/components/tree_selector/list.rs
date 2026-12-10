@@ -242,16 +242,7 @@ impl TreeList {
                     + &normalize(&extract_custom_message_content(&entry.content))
             }
             Some(KnownSessionEntry::Compaction(entry)) => {
-                let tokens = js_round(entry.tokens_before / 1000.0);
-                with_theme(|theme| {
-                    theme.fg(
-                        ThemeColor::BorderAccent,
-                        &js_format!(
-                            "[compaction: {}k tokens]: ",
-                            pi_js_compat::number::js_number_to_string(tokens)
-                        ),
-                    )
-                }) + &normalize(&entry.summary)
+                Self::compaction_display_text(entry.tokens_before, &entry.summary)
             }
             Some(KnownSessionEntry::BranchSummary(entry)) => {
                 with_theme(|theme| theme.fg(ThemeColor::Warning, "[branch summary]: ")) + &normalize(&entry.summary)
@@ -275,6 +266,19 @@ impl TreeList {
         } else {
             result
         })
+    }
+
+    fn compaction_display_text(tokens_before: f64, summary: &JsString) -> JsString {
+        let tokens = js_round(tokens_before / 1000.0);
+        with_theme(|theme| {
+            theme.fg(
+                ThemeColor::BorderAccent,
+                &js_format!(
+                    "[compaction: {}k tokens]: ",
+                    pi_js_compat::number::js_number_to_string(tokens)
+                ),
+            )
+        }) + &normalize(summary)
     }
 
     fn label_display_text(label: Option<&JsString>) -> JsString {
@@ -321,8 +325,16 @@ impl TreeList {
         let Some(selected_id) = self.selected_entry_id().filter(|id| !id.is_empty()).cloned() else {
             return self.selected_index;
         };
-        let indices: HashMap<JsString, usize> = self
-            .filtered_indices
+        let indices = self.filtered_row_indices();
+        if direction == BranchDirection::Down {
+            return self.find_branch_end_below(selected_id, &indices);
+        }
+        self.find_branch_start_above(selected_id, &indices)
+    }
+
+    /// Filtered row index of every visible entry, keyed by entry id.
+    fn filtered_row_indices(&self) -> HashMap<JsString, usize> {
+        self.filtered_indices
             .iter()
             .enumerate()
             .map(|(index, flat)| {
@@ -331,24 +343,29 @@ impl TreeList {
                     index,
                 )
             })
-            .collect();
-        let mut current_id = selected_id;
-        if direction == BranchDirection::Down {
-            loop {
-                let children = self
-                    .visible_children_map
-                    .get(&Some(current_id.clone()))
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]);
-                if children.is_empty() {
-                    return indices[&current_id] as f64;
-                }
-                if children.len() > 1 {
-                    return indices[&children[0]] as f64;
-                }
-                current_id = children[0].clone();
+            .collect()
+    }
+
+    /// Follows single-child links down to the next fork's first child or the branch leaf.
+    fn find_branch_end_below(&self, mut current_id: JsString, indices: &HashMap<JsString, usize>) -> f64 {
+        loop {
+            let children = self
+                .visible_children_map
+                .get(&Some(current_id.clone()))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            if children.is_empty() {
+                return indices[&current_id] as f64;
             }
+            if children.len() > 1 {
+                return indices[&children[0]] as f64;
+            }
+            current_id = children[0].clone();
         }
+    }
+
+    /// Walks up to the start of the current branch segment above the selection.
+    fn find_branch_start_above(&self, mut current_id: JsString, indices: &HashMap<JsString, usize>) -> f64 {
         loop {
             let Some(parent) = self.visible_parent_map.get(&current_id).cloned().flatten() else {
                 return indices[&current_id] as f64;
@@ -575,6 +592,24 @@ impl TreeList {
         }
     }
 
+    /// Dimmed tree connectors followed by the fold marker and the active-path marker.
+    fn render_row_prefix(&self, flat_node: &FlatNode, entry_id: &JsString) -> JsString {
+        let is_folded = self.folded_nodes.contains(entry_id);
+        let prefix_chars = self.render_tree_prefix(flat_node, entry_id, is_folded);
+        let shows_fold_in_connector = flat_node.show_connector && !flat_node.is_virtual_root_child;
+        let fold_marker = if is_folded && !shows_fold_in_connector {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "⊞ "))
+        } else {
+            JsString::default()
+        };
+        let path_marker = if self.active_path_ids.contains(entry_id) {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "• "))
+        } else {
+            JsString::default()
+        };
+        with_theme(|theme| theme.fg(ThemeColor::Dim, &prefix_chars)) + &fold_marker + &path_marker
+    }
+
     fn render_tree_row(&self, i: usize) -> HorizontalViewportRow {
         let flat_index = self.filtered_indices[i];
         let flat_node = &self.flat_nodes[flat_index];
@@ -585,32 +620,12 @@ impl TreeList {
         } else {
             JsString::from("  ")
         };
-        let is_folded = self.folded_nodes.contains(&entry_id);
-        let prefix_chars = self.render_tree_prefix(flat_node, &entry_id, is_folded);
-
-        let shows_fold_in_connector = flat_node.show_connector && !flat_node.is_virtual_root_child;
-        let fold_marker = if is_folded && !shows_fold_in_connector {
-            with_theme(|theme| theme.fg(ThemeColor::Accent, "⊞ "))
-        } else {
-            JsString::default()
-        };
-        let path_marker = if self.active_path_ids.contains(&entry_id) {
-            with_theme(|theme| theme.fg(ThemeColor::Accent, "• "))
-        } else {
-            JsString::default()
-        };
-        let label = flat_node
-            .node
-            .label
-            .as_ref()
-            .filter(|label| !label.is_empty())
-            .map(|label| with_theme(|theme| theme.fg(ThemeColor::Warning, &js_format!("[{}] ", normalize(label)))))
-            .unwrap_or_default();
+        let prefix_part = self.render_row_prefix(flat_node, &entry_id);
+        let label = render_node_label(flat_node.node.label.as_ref());
         let label_timestamp = self.render_label_timestamp(flat_node);
         let content = self
             .get_entry_display_text(&flat_node.node, is_selected)
             .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
-        let prefix_part = with_theme(|theme| theme.fg(ThemeColor::Dim, &prefix_chars)) + &fold_marker + &path_marker;
         let anchor_col = visible_width(&prefix_part);
         let mut gutter = cursor;
         let mut body = prefix_part + &label + &label_timestamp + &content;
@@ -629,6 +644,47 @@ impl TreeList {
     }
 }
 
+fn render_node_label(label: Option<&JsString>) -> JsString {
+    label
+        .filter(|label| !label.is_empty())
+        .map(|label| with_theme(|theme| theme.fg(ThemeColor::Warning, &js_format!("[{}] ", normalize(label)))))
+        .unwrap_or_default()
+}
+
+impl TreeList {
+    /// Filtered rows that fit `max_visible_lines`, centred on the selection when possible.
+    fn visible_row_range(&self) -> std::ops::Range<usize> {
+        let start = js_math_max(
+            0.0,
+            js_math_min(
+                self.selected_index - (self.max_visible_lines / 2.0).floor(),
+                self.filtered_indices.len() as f64 - self.max_visible_lines,
+            ),
+        );
+        let end = js_math_min(start + self.max_visible_lines, self.filtered_indices.len() as f64);
+        if start.is_nan() || end.is_nan() {
+            0..0
+        } else {
+            start as usize..end as usize
+        }
+    }
+
+    fn render_empty_list(&self, width: usize) -> Vec<JsString> {
+        vec![
+            truncate(
+                &with_theme(|theme| theme.fg(ThemeColor::Muted, "  No entries found")),
+                width,
+                "...",
+            ),
+            truncate(
+                &with_theme(|theme| theme.fg(ThemeColor::Muted, &js_format!("  (0/0){}", self.get_status_labels()))),
+                width,
+                "...",
+            ),
+        ]
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BranchDirection {
     Up,
@@ -640,41 +696,13 @@ impl Component for TreeList {
         TreeList::handle_input(self, data);
     }
     fn render(&mut self, width: usize) -> Vec<JsString> {
-        let mut lines = Vec::new();
-
         if self.filtered_indices.is_empty() {
-            lines.push(truncate(
-                &with_theme(|theme| theme.fg(ThemeColor::Muted, "  No entries found")),
-                width,
-                "...",
-            ));
-            lines.push(truncate(
-                &with_theme(|theme| theme.fg(ThemeColor::Muted, &js_format!("  (0/0){}", self.get_status_labels()))),
-                width,
-                "...",
-            ));
-            return lines;
+            return self.render_empty_list(width);
         }
 
-        let start = js_math_max(
-            0.0,
-            js_math_min(
-                self.selected_index - (self.max_visible_lines / 2.0).floor(),
-                self.filtered_indices.len() as f64 - self.max_visible_lines,
-            ),
-        );
-        let end = js_math_min(start + self.max_visible_lines, self.filtered_indices.len() as f64);
-        let range = if start.is_nan() || end.is_nan() {
-            0..0
-        } else {
-            start as usize..end as usize
-        };
-
-        let mut rendered_rows = Vec::new();
-        for i in range {
-            rendered_rows.push(self.render_tree_row(i));
-        }
-
+        let rendered_rows: Vec<HorizontalViewportRow> =
+            self.visible_row_range().map(|i| self.render_tree_row(i)).collect();
+        let mut lines = Vec::new();
         lines.extend(render_horizontal_viewport(&rendered_rows, width));
         lines.push(truncate(
             &with_theme(|theme| {

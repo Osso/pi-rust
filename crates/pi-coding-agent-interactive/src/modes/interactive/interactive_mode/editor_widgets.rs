@@ -1,5 +1,46 @@
 use super::*;
 
+/// Callbacks of the default editor that a custom extension editor takes over.
+struct InheritedEditorHooks {
+    on_submit: Option<pi_tui::components::editor::EditorCallback>,
+    on_change: Option<pi_tui::components::editor::EditorCallback>,
+    on_escape: Option<Rc<dyn Fn()>>,
+    on_ctrl_d: Option<Rc<dyn Fn()>>,
+    on_paste_image: Option<Rc<dyn Fn()>>,
+    action_handlers: IndexMap<JsString, crate::modes::interactive::components::custom_editor::AppActionHandler>,
+}
+
+impl InheritedEditorHooks {
+    fn capture(default_editor: &mut CustomEditor) -> Self {
+        Self {
+            on_submit: default_editor.editor_mut().on_submit.clone(),
+            on_change: default_editor.editor_mut().on_change.clone(),
+            on_escape: default_editor.on_escape.clone(),
+            on_ctrl_d: default_editor.on_ctrl_d.clone(),
+            on_paste_image: default_editor.on_paste_image.clone(),
+            action_handlers: default_editor.action_handlers.clone(),
+        }
+    }
+
+    /// Submit/change always come from the default editor; the other hooks only fill gaps the
+    /// extension editor left, and extension shortcuts forward to the default editor's handler.
+    fn apply_to(self, custom: &mut CustomEditor, default_editor: &Rc<RefCell<CustomEditor>>) {
+        custom.editor_mut().on_submit = self.on_submit;
+        custom.editor_mut().on_change = self.on_change;
+        custom.on_escape = custom.on_escape.take().or(self.on_escape);
+        custom.on_ctrl_d = custom.on_ctrl_d.take().or(self.on_ctrl_d);
+        custom.on_paste_image = custom.on_paste_image.take().or(self.on_paste_image);
+        if custom.on_extension_shortcut.is_none() {
+            let default_editor = Rc::clone(default_editor);
+            custom.on_extension_shortcut = Some(Rc::new(move |data| {
+                let shortcut = default_editor.borrow().on_extension_shortcut.clone();
+                shortcut.is_some_and(|shortcut| shortcut(data))
+            }));
+        }
+        custom.action_handlers.extend(self.action_handlers);
+    }
+}
+
 impl InteractiveMode {
     /// `getAutocompleteSourceTag`.
     pub(super) fn get_autocomplete_source_tag(source_info: Option<&SourceInfo>) -> Option<JsString> {
@@ -220,15 +261,10 @@ impl InteractiveMode {
             self.keybindings.clone(),
         );
         let mut default_editor = self.default_editor.borrow_mut();
-        let on_submit = default_editor.editor_mut().on_submit.clone();
-        let on_change = default_editor.editor_mut().on_change.clone();
         let border_color = default_editor.get_border_color();
         let padding_x = default_editor.get_padding_x();
         let autocomplete_max_visible = default_editor.get_autocomplete_max_visible();
-        let on_escape = default_editor.on_escape.clone();
-        let on_ctrl_d = default_editor.on_ctrl_d.clone();
-        let on_paste_image = default_editor.on_paste_image.clone();
-        let action_handlers = default_editor.action_handlers.clone();
+        let hooks = InheritedEditorHooks::capture(&mut default_editor);
         drop(default_editor);
 
         let mut editor = new_editor.borrow_mut();
@@ -240,19 +276,7 @@ impl InteractiveMode {
             editor.set_autocomplete_provider(provider);
         }
         if let Some(custom) = editor.as_any_mut().and_then(|any| any.downcast_mut::<CustomEditor>()) {
-            custom.editor_mut().on_submit = on_submit;
-            custom.editor_mut().on_change = on_change;
-            custom.on_escape = custom.on_escape.take().or(on_escape);
-            custom.on_ctrl_d = custom.on_ctrl_d.take().or(on_ctrl_d);
-            custom.on_paste_image = custom.on_paste_image.take().or(on_paste_image);
-            if custom.on_extension_shortcut.is_none() {
-                let default_editor = Rc::clone(&self.default_editor);
-                custom.on_extension_shortcut = Some(Rc::new(move |data| {
-                    let shortcut = default_editor.borrow().on_extension_shortcut.clone();
-                    shortcut.is_some_and(|shortcut| shortcut(data))
-                }));
-            }
-            custom.action_handlers.extend(action_handlers);
+            hooks.apply_to(custom, &self.default_editor);
         }
         drop(editor);
         Ok(new_editor)

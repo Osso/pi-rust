@@ -512,21 +512,15 @@ impl ConfigSelectorComponent {
             Rc::new(move |_path: &JsString, _enabled: bool| request_render())
         });
 
-        let mut top = Container::new();
-        top.add_child(component(Spacer::new(1)));
-        top.add_child(component(dynamic_border()));
-        top.add_child(component(Spacer::new(1)));
-
-        let mut bottom = Container::new();
-        bottom.add_child(component(Spacer::new(1)));
-        bottom.add_child(component(dynamic_border()));
-
         Ok(Self {
             resource_list,
-
             focused: false,
-            top,
-            bottom,
+            top: Container::with_children(vec![
+                component(Spacer::new(1)),
+                component(dynamic_border()),
+                component(Spacer::new(1)),
+            ]),
+            bottom: Container::with_children(vec![component(Spacer::new(1)), component(dynamic_border())]),
         })
     }
 

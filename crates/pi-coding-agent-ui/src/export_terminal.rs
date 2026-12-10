@@ -136,6 +136,7 @@ fn add_assistant_message(chat: &mut Container, message: AssistantMessage, pendin
         None,
         1,
     )));
+    let failure_text = tool_failure_text(&message);
     for content in message.content {
         let AssistantContent::ToolCall(call) = content else {
             continue;
@@ -153,32 +154,45 @@ fn add_assistant_message(chat: &mut Container, message: AssistantMessage, pendin
             cwd,
         );
         chat.add_child(tool.clone());
-        if matches!(message.stop_reason, StopReason::Aborted | StopReason::Error) {
-            let text = message
-                .error_message
-                .as_ref()
-                .filter(|text| !text.is_empty())
-                .cloned()
-                .unwrap_or_else(|| {
-                    if message.stop_reason == StopReason::Aborted {
-                        "Operation aborted".into()
-                    } else {
-                        "Error".into()
-                    }
-                });
-            tool.borrow_mut().update_result(
-                ToolExecutionResult {
-                    content: vec![TextOrImageContent::Text(TextContent::new(text))],
-                    details: None,
-                    is_error: true,
-                },
-                false,
-                Some(message.timestamp),
-            );
-        } else {
-            pending.insert(call.id, tool);
+        match &failure_text {
+            Some(text) => mark_tool_failed(&tool, text.clone(), message.timestamp),
+            None => {
+                pending.insert(call.id, tool);
+            }
         }
     }
+}
+
+/// Error text for tool calls of an aborted or failed turn; `None` while the turn's tools may still finish.
+fn tool_failure_text(message: &AssistantMessage) -> Option<JsString> {
+    if !matches!(message.stop_reason, StopReason::Aborted | StopReason::Error) {
+        return None;
+    }
+    let text = message
+        .error_message
+        .as_ref()
+        .filter(|text| !text.is_empty())
+        .cloned()
+        .unwrap_or_else(|| {
+            if message.stop_reason == StopReason::Aborted {
+                "Operation aborted".into()
+            } else {
+                "Error".into()
+            }
+        });
+    Some(text)
+}
+
+fn mark_tool_failed(tool: &Rc<RefCell<ToolExecutionComponent>>, text: JsString, timestamp: f64) {
+    tool.borrow_mut().update_result(
+        ToolExecutionResult {
+            content: vec![TextOrImageContent::Text(TextContent::new(text))],
+            details: None,
+            is_error: true,
+        },
+        false,
+        Some(timestamp),
+    );
 }
 
 fn add_custom_message(chat: &mut Container, value: &JsValue) -> Result<(), CallbackError> {
@@ -204,29 +218,33 @@ fn add_custom_message(chat: &mut Container, value: &JsValue) -> Result<(), Callb
         chat.add_child(component(Spacer::new(1)));
         chat.add_child(component(CompactionSummaryMessageComponent::new(message, None)));
     } else if role == "bashExecution" {
-        let mut bash = BashExecutionComponent::new(
-            text_field(value, "command"),
-            Rc::new(|| {}),
-            value["excludeFromContext"].as_bool().unwrap_or(false),
-            BashExecutionOptions {
-                show_elapsed: Some(false),
-            },
-        );
-        bash.append_output(text_field(value, "output"));
-        let truncation = value["truncated"].as_bool().unwrap_or(false).then(|| {
-            let mut result = truncate_tail("", TruncationOptions::default());
-            result.truncated = true;
-            result
-        });
-        bash.set_complete(
-            value["exitCode"].as_f64(),
-            value["cancelled"].as_bool().unwrap_or(false),
-            truncation,
-            value["fullOutputPath"].as_string().cloned(),
-        );
-        chat.add_child(component(bash));
+        chat.add_child(component(build_bash_execution(value)));
     }
     Ok(())
+}
+
+fn build_bash_execution(value: &JsValue) -> BashExecutionComponent {
+    let mut bash = BashExecutionComponent::new(
+        text_field(value, "command"),
+        Rc::new(|| {}),
+        value["excludeFromContext"].as_bool().unwrap_or(false),
+        BashExecutionOptions {
+            show_elapsed: Some(false),
+        },
+    );
+    bash.append_output(text_field(value, "output"));
+    let truncation = value["truncated"].as_bool().unwrap_or(false).then(|| {
+        let mut result = truncate_tail("", TruncationOptions::default());
+        result.truncated = true;
+        result
+    });
+    bash.set_complete(
+        value["exitCode"].as_f64(),
+        value["cancelled"].as_bool().unwrap_or(false),
+        truncation,
+        value["fullOutputPath"].as_string().cloned(),
+    );
+    bash
 }
 
 fn text_field(value: &JsValue, key: &str) -> JsString {

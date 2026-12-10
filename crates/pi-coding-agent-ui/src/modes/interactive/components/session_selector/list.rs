@@ -443,6 +443,16 @@ impl SessionList {
     }
 }
 
+/// Columns left for the session title after the cursor, tree prefix and details, never below 10.
+fn message_width_budget(width: usize, prefix_width: usize, details_width: usize) -> usize {
+    let right_width = details_width + 2;
+    let available_for_message = (width as isize)
+        .saturating_sub(2)
+        .saturating_sub(prefix_width as isize)
+        .saturating_sub(right_width as isize);
+    available_for_message.max(10) as usize
+}
+
 impl SessionList {
     fn render_session_details(
         &self,
@@ -471,9 +481,7 @@ impl SessionList {
         let session = &node.session;
         let is_selected = index as isize == self.selected_index;
         let is_confirming_delete = Some(session.path.clone()) == self.confirming_delete_path;
-        let is_current = self.is_current_session_path(&session.path);
         let prefix = Self::build_tree_prefix(node);
-        let has_name = session.name.as_ref().is_some_and(|name| !name.is_empty());
         let display_text = session.name.clone().unwrap_or_else(|| session.first_message.clone());
         let normalized_message = pi_tui::utils::blank_control_characters(&display_text).trim();
         let right_part = self.render_session_details(session, now)?;
@@ -482,22 +490,9 @@ impl SessionList {
         } else {
             JsString::from("  ")
         };
-        let prefix_width = visible_width(&prefix);
-        let right_width = visible_width(&right_part) + 2;
-        let available_for_message = (width as isize)
-            .saturating_sub(2)
-            .saturating_sub(prefix_width as isize)
-            .saturating_sub(right_width as isize);
-        let truncated_message = truncate(&normalized_message, (available_for_message.max(10)) as usize, "…");
-        let message_color = if is_confirming_delete {
-            Some(ThemeColor::Error)
-        } else if is_current {
-            Some(ThemeColor::Accent)
-        } else if has_name {
-            Some(ThemeColor::Warning)
-        } else {
-            None
-        };
+        let available_for_message = message_width_budget(width, visible_width(&prefix), visible_width(&right_part));
+        let truncated_message = truncate(&normalized_message, available_for_message, "…");
+        let message_color = self.session_message_color(session, is_confirming_delete);
         let mut styled_message = message_color.map_or_else(
             || truncated_message.clone(),
             |color| with_theme(|theme| theme.fg(color, &truncated_message)),
@@ -513,6 +508,20 @@ impl SessionList {
             is_selected,
             is_confirming_delete,
         ))
+    }
+
+    /// Error while confirming deletion, accent for the current session, warning for named sessions.
+    fn session_message_color(&self, session: &SessionInfo, is_confirming_delete: bool) -> Option<ThemeColor> {
+        let has_name = session.name.as_ref().is_some_and(|name| !name.is_empty());
+        if is_confirming_delete {
+            Some(ThemeColor::Error)
+        } else if self.is_current_session_path(&session.path) {
+            Some(ThemeColor::Accent)
+        } else if has_name {
+            Some(ThemeColor::Warning)
+        } else {
+            None
+        }
     }
 
     fn finish_session_row(

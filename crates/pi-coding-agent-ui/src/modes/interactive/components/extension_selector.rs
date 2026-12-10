@@ -40,6 +40,14 @@ pub struct ExtensionSelectorComponent {
     on_toggle_tools_expanded: Option<Rc<dyn Fn()>>,
 }
 
+fn selector_key_hints() -> JsString {
+    raw_key_hint("↑↓", "navigate")
+        + "  "
+        + &key_hint("tui.select.confirm", "select")
+        + "  "
+        + &key_hint("tui.select.cancel", "cancel")
+}
+
 impl ExtensionSelectorComponent {
     pub fn new(
         title: &JsString,
@@ -48,7 +56,6 @@ impl ExtensionSelectorComponent {
         on_cancel: Rc<dyn Fn()>,
         options_config: ExtensionSelectorOptions,
     ) -> Self {
-        let base_title = title.to_owned();
         let (title_text, countdown) = create_timed_title(
             title,
             |text| with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold(text))),
@@ -65,15 +72,7 @@ impl ExtensionSelectorComponent {
             component(Spacer::new(1)),
             list_container.clone(),
             component(Spacer::new(1)),
-            component(Text::new(
-                raw_key_hint("↑↓", "navigate")
-                    + "  "
-                    + &key_hint("tui.select.confirm", "select")
-                    + "  "
-                    + &key_hint("tui.select.cancel", "cancel"),
-                1,
-                0,
-            )),
+            component(Text::new(selector_key_hints(), 1, 0)),
             component(Spacer::new(1)),
             component(dynamic_border()),
         ]);
@@ -85,7 +84,7 @@ impl ExtensionSelectorComponent {
             list_container,
             on_select,
             on_cancel,
-            base_title,
+            base_title: title.to_owned(),
             countdown,
             on_toggle_tools_expanded: options_config.on_toggle_tools_expanded,
         };

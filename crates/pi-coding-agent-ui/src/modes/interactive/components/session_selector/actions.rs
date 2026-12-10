@@ -53,10 +53,10 @@ impl SessionSelectorComponent {
             }
             SessionDeleteResult::Success { method, .. } => method,
         };
-        if let Some(sessions) = &mut self.current_sessions {
+        if let Some(sessions) = &mut self.cache.current_sessions {
             sessions.retain(|session| &session.path != path);
         }
-        if let Some(sessions) = &mut self.all_sessions {
+        if let Some(sessions) = &mut self.cache.all_sessions {
             sessions.retain(|session| &session.path != path);
         }
         let sessions = self.cached_sessions().to_vec();
@@ -75,14 +75,8 @@ impl SessionSelectorComponent {
             }),
             Some(2000),
         );
-        self.clear_scope_caches();
+        self.cache.clear_sessions();
         self.begin_load_scope(self.scope.get(), LoadReason::Refresh, LoadContinuation::Render);
-    }
-
-    fn clear_scope_caches(&mut self) {
-        self.current_sessions = None;
-        self.all_sessions = None;
-        self.archived_sessions = None;
     }
 
     pub(super) fn begin_archive(&mut self, path: &JsString) {
@@ -95,10 +89,11 @@ impl SessionSelectorComponent {
             return;
         };
         let selected = self
+            .cache
             .current_sessions
             .iter()
-            .chain(self.all_sessions.iter())
-            .chain(self.archived_sessions.iter())
+            .chain(self.cache.all_sessions.iter())
+            .chain(self.cache.archived_sessions.iter())
             .flatten()
             .find(|session| &session.path == path);
         if selected.is_some_and(|session| session.is_archived.unwrap_or(false)) {
@@ -119,12 +114,7 @@ impl SessionSelectorComponent {
     }
 
     pub(super) fn cached_sessions(&self) -> &[SessionInfo] {
-        match self.scope.get() {
-            SessionScope::Current => self.current_sessions.as_deref(),
-            SessionScope::All => self.all_sessions.as_deref(),
-            SessionScope::Archived => self.archived_sessions.as_deref(),
-        }
-        .unwrap_or(&[])
+        self.cache.sessions(self.scope.get()).as_deref().unwrap_or(&[])
     }
 
     pub(super) fn queue_task(&mut self, mut future: SelectorTask) {
@@ -142,7 +132,7 @@ impl SessionSelectorComponent {
                 self.finish_load_continuation(context.continuation);
             }
             SelectorCompletion::Rename(Ok(())) => {
-                self.clear_scope_caches();
+                self.cache.clear_sessions();
                 self.begin_load_scope(self.scope.get(), LoadReason::Refresh, LoadContinuation::ExitRename)
             }
             SelectorCompletion::Rename(Err(error)) => {
@@ -158,7 +148,7 @@ impl SessionSelectorComponent {
                     }),
                     Some(2000),
                 );
-                self.clear_scope_caches();
+                self.cache.clear_sessions();
                 self.begin_load_scope(self.scope.get(), LoadReason::Refresh, LoadContinuation::Render);
             }
             SelectorCompletion::Archive(Err(error)) => {

@@ -130,25 +130,29 @@ fn indent_help_item(item: &JsString, width: usize) -> JsString {
     }
 }
 
+/// Each help entry as `label keys` or `keys label`, or the bare label when no key is bound.
+fn tree_help_items() -> Vec<JsString> {
+    TREE_HELP_ITEMS
+        .iter()
+        .map(|(keys, label, label_first)| {
+            let text = format_help_keys(keys);
+            if text.is_empty() {
+                JsString::from(*label)
+            } else if *label_first {
+                js_format!("{} {}", label, text)
+            } else {
+                js_format!("{} {}", text, label)
+            }
+        })
+        .collect()
+}
+
 /// Component that renders tree help as semantic rows with chunk-aware wrapping.
 pub struct TreeHelp;
 
 impl Component for TreeHelp {
     fn render(&mut self, width: usize) -> Vec<JsString> {
-        let items: Vec<JsString> = TREE_HELP_ITEMS
-            .iter()
-            .map(|(keys, label, label_first)| {
-                let text = format_help_keys(keys);
-                if text.is_empty() {
-                    JsString::from(*label)
-                } else if *label_first {
-                    js_format!("{} {}", label, text)
-                } else {
-                    js_format!("{} {}", text, label)
-                }
-            })
-            .collect();
-
+        let items = tree_help_items();
         let available_width = width.max(1);
         let separator = " · ";
         let mut lines: Vec<JsString> = Vec::new();

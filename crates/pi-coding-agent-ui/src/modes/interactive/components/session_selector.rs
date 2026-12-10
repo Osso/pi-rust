@@ -192,20 +192,13 @@ pub struct SessionSelectorComponent {
     scope: Rc<Cell<SessionScope>>,
     sort_mode: SortMode,
     name_filter: NameFilter,
-    current_sessions: Option<Vec<SessionInfo>>,
-    all_sessions: Option<Vec<SessionInfo>>,
-    archived_sessions: Option<Vec<SessionInfo>>,
+    cache: ScopeCache,
     current_sessions_loader: SessionListLoader,
     all_sessions_loader: SessionListLoader,
     archived_sessions_loader: Option<SessionListLoader>,
     request_render: Rc<dyn Fn()>,
     rename_session: Option<RenameSessionFn>,
     control_db_path: Option<JsString>,
-    current_loading: bool,
-    all_loading: bool,
-    archived_loading: bool,
-    all_load_seq: Rc<Cell<u64>>,
-    archived_load_seq: Rc<Cell<u64>>,
     mode: SelectorMode,
     rename_input: Rc<RefCell<Input>>,
     rename_submitted: Rc<RefCell<Option<JsString>>>,
@@ -213,6 +206,93 @@ pub struct SessionSelectorComponent {
     focused: bool,
     events: Rc<RefCell<SelectorEvents>>,
     tasks: Vec<SelectorTask>,
+}
+
+/// Recent-sorted, unfiltered list and header for the current folder; takes the keybindings from `options`.
+fn initial_list_and_header(
+    options: &mut SessionSelectorOptions<'_>,
+    request_render: Rc<dyn Fn()>,
+) -> (SessionList, SessionSelectorHeader) {
+    let keybindings = options.keybindings.take();
+    let session_list = SessionList::new(
+        Vec::new(),
+        false,
+        SortMode::Recent,
+        NameFilter::All,
+        keybindings.unwrap_or_else(|| KeybindingsManager::new(Default::default(), None)),
+        options.current_session_file_path,
+    );
+    let show_rename_hint = options.show_rename_hint.unwrap_or(options.rename_session.is_some());
+    (session_list, initial_header(request_render, show_rename_hint))
+}
+
+fn initial_header(request_render: Rc<dyn Fn()>, show_rename_hint: bool) -> SessionSelectorHeader {
+    let mut header =
+        SessionSelectorHeader::new(SessionScope::Current, SortMode::Recent, NameFilter::All, request_render);
+    header.set_show_rename_hint(show_rename_hint);
+    header
+}
+
+/// Per-scope cached session lists, loading flags and load sequence numbers.
+#[derive(Default)]
+struct ScopeCache {
+    current_sessions: Option<Vec<SessionInfo>>,
+    all_sessions: Option<Vec<SessionInfo>>,
+    archived_sessions: Option<Vec<SessionInfo>>,
+    current_loading: bool,
+    all_loading: bool,
+    archived_loading: bool,
+    all_load_seq: Rc<Cell<u64>>,
+    archived_load_seq: Rc<Cell<u64>>,
+}
+
+impl ScopeCache {
+    fn sessions(&self, scope: SessionScope) -> &Option<Vec<SessionInfo>> {
+        match scope {
+            SessionScope::Current => &self.current_sessions,
+            SessionScope::All => &self.all_sessions,
+            SessionScope::Archived => &self.archived_sessions,
+        }
+    }
+
+    fn store_sessions(&mut self, scope: SessionScope, sessions: Vec<SessionInfo>) {
+        match scope {
+            SessionScope::Current => self.current_sessions = Some(sessions),
+            SessionScope::All => self.all_sessions = Some(sessions),
+            SessionScope::Archived => self.archived_sessions = Some(sessions),
+        }
+    }
+
+    fn is_loading(&self, scope: SessionScope) -> bool {
+        match scope {
+            SessionScope::Current => self.current_loading,
+            SessionScope::All => self.all_loading,
+            SessionScope::Archived => self.archived_loading,
+        }
+    }
+
+    fn set_loading(&mut self, scope: SessionScope, loading: bool) {
+        match scope {
+            SessionScope::Current => self.current_loading = loading,
+            SessionScope::All => self.all_loading = loading,
+            SessionScope::Archived => self.archived_loading = loading,
+        }
+    }
+
+    /// Sequence counter of scopes whose reloads can race; the current folder has none.
+    fn load_seq(&self, scope: SessionScope) -> Option<&Rc<Cell<u64>>> {
+        match scope {
+            SessionScope::Current => None,
+            SessionScope::All => Some(&self.all_load_seq),
+            SessionScope::Archived => Some(&self.archived_load_seq),
+        }
+    }
+
+    fn clear_sessions(&mut self) {
+        self.current_sessions = None;
+        self.all_sessions = None;
+        self.archived_sessions = None;
+    }
 }
 
 /// Optional session management and display configuration.
@@ -233,33 +313,9 @@ impl SessionSelectorComponent {
         on_cancel: Rc<dyn Fn()>,
         on_exit: Rc<dyn Fn()>,
         request_render: Rc<dyn Fn()>,
-        options: SessionSelectorOptions<'_>,
+        mut options: SessionSelectorOptions<'_>,
     ) -> Self {
-        let SessionSelectorOptions {
-            rename_session,
-            show_rename_hint,
-            keybindings,
-            control_db_path,
-            archived_sessions_loader,
-            current_session_file_path,
-        } = options;
-        let keybindings = keybindings.unwrap_or_else(|| KeybindingsManager::new(Default::default(), None));
-        let session_list = SessionList::new(
-            Vec::new(),
-            false,
-            SortMode::Recent,
-            NameFilter::All,
-            keybindings,
-            current_session_file_path,
-        );
-        let mut header = SessionSelectorHeader::new(
-            SessionScope::Current,
-            SortMode::Recent,
-            NameFilter::All,
-            request_render.clone(),
-        );
-        header.set_show_rename_hint(show_rename_hint.unwrap_or(rename_session.is_some()));
-        let events = Rc::new(RefCell::new(SelectorEvents::default()));
+        let (session_list, header) = initial_list_and_header(&mut options, request_render.clone());
         let (rename_input, rename_submitted) = Self::rename_input();
         let mut selector = Self {
             container: Container::new(),
@@ -271,26 +327,19 @@ impl SessionSelectorComponent {
             scope: Rc::new(Cell::new(SessionScope::Current)),
             sort_mode: SortMode::Recent,
             name_filter: NameFilter::All,
-            current_sessions: None,
-            all_sessions: None,
-            archived_sessions: None,
+            cache: ScopeCache::default(),
             current_sessions_loader,
             all_sessions_loader,
-            archived_sessions_loader,
+            archived_sessions_loader: options.archived_sessions_loader,
             request_render,
-            rename_session,
-            control_db_path,
-            current_loading: false,
-            all_loading: false,
-            archived_loading: false,
-            all_load_seq: Rc::new(Cell::new(0)),
-            archived_load_seq: Rc::new(Cell::new(0)),
+            rename_session: options.rename_session,
+            control_db_path: options.control_db_path,
             mode: SelectorMode::List,
             rename_input: Rc::new(RefCell::new(rename_input)),
             rename_submitted,
             rename_target_path: None,
             focused: false,
-            events,
+            events: Rc::new(RefCell::new(SelectorEvents::default())),
             tasks: Vec::new(),
         };
         selector.install_list_callbacks();
@@ -421,12 +470,8 @@ impl SessionSelectorComponent {
                 loader
             }
         };
-        self.set_loading(scope, true);
-        let seq_cell = match scope {
-            SessionScope::All => Some(self.all_load_seq.clone()),
-            SessionScope::Archived => Some(self.archived_load_seq.clone()),
-            SessionScope::Current => None,
-        };
+        self.cache.set_loading(scope, true);
+        let seq_cell = self.cache.load_seq(scope).cloned();
         let seq = seq_cell.as_ref().map(|seq| {
             let next = seq.get() + 1;
             seq.set(next);
@@ -435,17 +480,7 @@ impl SessionSelectorComponent {
         self.header.borrow_mut().set_scope(scope);
         self.header.borrow_mut().set_loading(true);
         (self.request_render)();
-        let active_scope = self.scope.clone();
-        let header = self.header.clone();
-        let request_render = self.request_render.clone();
-        let progress = Rc::new(move |loaded, total| {
-            if scope != active_scope.get() || seq_cell.as_ref().is_some_and(|cell| Some(cell.get()) != seq) {
-                return;
-            }
-            header.borrow_mut().set_progress(loaded, total);
-            request_render();
-        });
-        let future = loader(Some(progress));
+        let future = loader(Some(self.load_progress_callback(scope, seq_cell, seq)));
         let context = LoadContext {
             scope,
             reason,
@@ -455,28 +490,31 @@ impl SessionSelectorComponent {
         self.queue_task(Box::pin(async move { SelectorCompletion::Load(context, future.await) }));
     }
 
-    fn set_loading(&mut self, scope: SessionScope, loading: bool) {
-        match scope {
-            SessionScope::Current => self.current_loading = loading,
-            SessionScope::All => self.all_loading = loading,
-            SessionScope::Archived => self.archived_loading = loading,
-        }
+    /// Shows load progress in the header while `scope` is active and no newer load superseded `seq`.
+    fn load_progress_callback(
+        &self,
+        scope: SessionScope,
+        seq_cell: Option<Rc<Cell<u64>>>,
+        seq: Option<u64>,
+    ) -> ProgressCallback {
+        let active_scope = self.scope.clone();
+        let header = self.header.clone();
+        let request_render = self.request_render.clone();
+        Rc::new(move |loaded, total| {
+            if scope != active_scope.get() || seq_cell.as_ref().is_some_and(|cell| Some(cell.get()) != seq) {
+                return;
+            }
+            header.borrow_mut().set_progress(loaded, total);
+            request_render();
+        })
     }
 
     fn apply_load_result(&mut self, context: &LoadContext, result: Result<Vec<SessionInfo>, JsString>) {
-        self.set_loading(context.scope, false);
+        self.cache.set_loading(context.scope, false);
         if let Ok(sessions) = &result {
-            match context.scope {
-                SessionScope::Current => self.current_sessions = Some(sessions.clone()),
-                SessionScope::All => self.all_sessions = Some(sessions.clone()),
-                SessionScope::Archived => self.archived_sessions = Some(sessions.clone()),
-            }
+            self.cache.store_sessions(context.scope, sessions.clone());
         }
-        let current_seq = match context.scope {
-            SessionScope::Current => None,
-            SessionScope::All => Some(self.all_load_seq.get()),
-            SessionScope::Archived => Some(self.archived_load_seq.get()),
-        };
+        let current_seq = self.cache.load_seq(context.scope).map(|seq| seq.get());
         if context.scope != self.scope.get() || context.seq != current_seq {
             return;
         }
@@ -539,11 +577,7 @@ impl SessionSelectorComponent {
         };
         self.scope.set(next);
         self.header.borrow_mut().set_scope(next);
-        let (cached, loading) = match next {
-            SessionScope::Current => (&self.current_sessions, self.current_loading),
-            SessionScope::All => (&self.all_sessions, self.all_loading),
-            SessionScope::Archived => (&self.archived_sessions, self.archived_loading),
-        };
+        let (cached, loading) = (self.cache.sessions(next), self.cache.is_loading(next));
         let has_cached_sessions = cached.is_some();
         self.session_list.borrow_mut().set_sessions(
             cached.as_ref().cloned().unwrap_or_default(),
@@ -613,11 +647,7 @@ impl SessionSelectorComponent {
         }
     }
     fn handle_rename_request(&mut self, path: &JsString) {
-        let loading = match self.scope.get() {
-            SessionScope::Current => self.current_loading,
-            SessionScope::All => self.all_loading,
-            SessionScope::Archived => self.archived_loading,
-        };
+        let loading = self.cache.is_loading(self.scope.get());
         if self.rename_session.is_none() || loading {
             return;
         }

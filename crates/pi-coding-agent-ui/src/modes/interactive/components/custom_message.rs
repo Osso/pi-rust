@@ -97,7 +97,12 @@ impl CustomMessageComponent {
             )
         });
         message_box.add_child(component(Text::new(label, 0, 0)));
+        message_box.add_child(component(self.build_message_markdown()));
 
+        self.container.add_child(component(message_box));
+    }
+
+    fn build_message_markdown(&self) -> Markdown {
         let text = match &self.message.content {
             CustomMessageContent::Text(text) => text.clone(),
             CustomMessageContent::Blocks(blocks) => JsString::join(
@@ -112,7 +117,7 @@ impl CustomMessageComponent {
         let color: StyleFn = Rc::new(|text: &JsString| {
             crate::modes::interactive::theme::with_theme(|theme| theme.fg(ThemeColor::CustomMessageText, text))
         });
-        message_box.add_child(component(Markdown::with_shared_theme(
+        Markdown::with_shared_theme(
             text,
             0,
             0,
@@ -122,9 +127,7 @@ impl CustomMessageComponent {
                 ..Default::default()
             }),
             MarkdownOptions::default(),
-        )));
-
-        self.container.add_child(component(message_box));
+        )
     }
 }
 

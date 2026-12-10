@@ -113,9 +113,6 @@ fn automatic_theme_submenu(
         ("Dark Theme", "Select the theme to use for dark terminal appearance")
     };
     let preview = callbacks.on_theme_preview.clone();
-    let select_state = state.clone();
-    let select_preview = preview.clone();
-    let selected = done.clone();
     let cancel_state = state.clone();
     let cancel_preview = preview.clone();
     component(SelectSubmenu::new(
@@ -123,24 +120,66 @@ fn automatic_theme_submenu(
         description,
         theme_items(themes),
         current,
-        Rc::new(move |value| {
-            let mut state = select_state.borrow_mut();
-            let theme = if light {
-                &mut state.light_theme
-            } else {
-                &mut state.dark_theme
-            };
-            *theme = value.clone();
-            drop(state);
-            preview_current_theme(&select_state, &select_preview);
-            selected(Some(value.clone()));
-        }),
+        store_automatic_theme_callback(light, state.clone(), preview.clone(), done.clone()),
         Rc::new(move || {
             preview_current_theme(&cancel_state, &cancel_preview);
             done(None);
         }),
         preview,
     ))
+}
+
+/// Stores the chosen light or dark theme, previews the resulting setting, and closes the submenu.
+fn store_automatic_theme_callback(
+    light: bool,
+    state: Rc<RefCell<ThemeState>>,
+    preview: Option<ThemePreviewFn>,
+    selected: SubmenuDone,
+) -> Rc<dyn Fn(&JsString)> {
+    Rc::new(move |value| {
+        let mut theme_state = state.borrow_mut();
+        let theme = if light {
+            &mut theme_state.light_theme
+        } else {
+            &mut theme_state.dark_theme
+        };
+        *theme = value.clone();
+        drop(theme_state);
+        preview_current_theme(&state, &preview);
+        selected(Some(value.clone()));
+    })
+}
+
+/// Single or automatic mode, the fixed theme and the light/dark pair derived from a saved theme setting.
+fn initial_theme_state(
+    current_theme_setting: &JsString,
+    terminal_theme: TerminalTheme,
+    available_themes: &[JsString],
+) -> ThemeState {
+    let auto_theme = parse_auto_theme_setting(Some(current_theme_setting));
+    let automatic = default_automatic_themes(current_theme_setting, available_themes);
+    let fixed = if auto_theme.is_some() || current_theme_setting.contains('/') {
+        None
+    } else {
+        Some(current_theme_setting)
+    };
+    let mode = if auto_theme.is_some() {
+        ThemeMode::Automatic
+    } else {
+        ThemeMode::Single
+    };
+    let active = if terminal_theme == TerminalTheme::Light {
+        &automatic.light_theme
+    } else {
+        &automatic.dark_theme
+    };
+    let single_theme = preferred_theme(available_themes, fixed.or(auto_theme.as_ref().map(|_| active)), "dark");
+    ThemeState {
+        mode,
+        single_theme,
+        light_theme: automatic.light_theme,
+        dark_theme: automatic.dark_theme,
+    }
 }
 
 fn preview_current_theme(state: &RefCell<ThemeState>, preview: &Option<ThemePreviewFn>) {
@@ -158,33 +197,12 @@ impl ThemeSubmenu {
         callbacks: Rc<SettingsCallbacks>,
         on_done: ThemeDoneFn,
     ) -> Self {
-        let auto_theme = parse_auto_theme_setting(Some(current_theme_setting));
-        let automatic = default_automatic_themes(current_theme_setting, &available_themes);
-        let fixed = if auto_theme.is_some() || current_theme_setting.contains('/') {
-            None
-        } else {
-            Some(current_theme_setting)
-        };
-        let mode = if auto_theme.is_some() {
-            ThemeMode::Automatic
-        } else {
-            ThemeMode::Single
-        };
-        let active = if terminal_theme == TerminalTheme::Light {
-            &automatic.light_theme
-        } else {
-            &automatic.dark_theme
-        };
-        let single_theme = preferred_theme(&available_themes, fixed.or(auto_theme.as_ref().map(|_| active)), "dark");
+        let state = initial_theme_state(current_theme_setting, terminal_theme, &available_themes);
+        let mode = state.mode;
         let mut submenu = Self {
             container: Container::new(),
             input: component(Container::new()),
-            state: Rc::new(RefCell::new(ThemeState {
-                mode,
-                single_theme,
-                light_theme: automatic.light_theme,
-                dark_theme: automatic.dark_theme,
-            })),
+            state: Rc::new(RefCell::new(state)),
             next_menu: Rc::new(Cell::new(None)),
             callbacks,
             available_themes,
@@ -223,43 +241,52 @@ impl ThemeSubmenu {
 
     fn show_single_menu(&mut self) {
         self.state.borrow_mut().mode = ThemeMode::Single;
-        let state = self.state.clone();
-        let next = self.next_menu.clone();
-        let callbacks = self.callbacks.clone();
-        let done = self.on_done.clone();
-        let preview_state = self.state.clone();
-        let preview_callbacks = self.callbacks.clone();
         let menu = component(SelectSubmenu::new(
             "Theme",
             "Select a theme, or choose Automatic to follow terminal appearance.",
             single_mode_theme_items(&self.available_themes),
             &self.state.borrow().single_theme,
-            Rc::new(move |value| {
-                if value == AUTOMATIC_THEME_VALUE {
-                    state.borrow_mut().mode = ThemeMode::Automatic;
-                    let setting = theme_setting(&state.borrow());
-                    if let Some(preview) = &callbacks.on_theme_preview {
-                        preview(&setting);
-                    }
-                    next.set(Some(ThemeMode::Automatic));
-                } else {
-                    state.borrow_mut().single_theme = value.clone();
-                    done(Some(value));
-                }
-            }),
+            self.single_theme_select_callback(),
             self.cancel_callback(),
-            Some(Rc::new(move |value| {
-                let setting = if value == AUTOMATIC_THEME_VALUE {
-                    automatic_setting(&preview_state.borrow())
-                } else {
-                    value.clone()
-                };
-                if let Some(preview) = &preview_callbacks.on_theme_preview {
-                    preview(&setting);
-                }
-            })),
+            Some(self.single_theme_preview_callback()),
         ));
         self.set_content(menu.clone(), menu);
+    }
+
+    /// Saves the chosen theme, or switches to automatic mode when Automatic is chosen.
+    fn single_theme_select_callback(&self) -> Rc<dyn Fn(&JsString)> {
+        let state = self.state.clone();
+        let next = self.next_menu.clone();
+        let callbacks = self.callbacks.clone();
+        let done = self.on_done.clone();
+        Rc::new(move |value| {
+            if value == AUTOMATIC_THEME_VALUE {
+                state.borrow_mut().mode = ThemeMode::Automatic;
+                let setting = theme_setting(&state.borrow());
+                if let Some(preview) = &callbacks.on_theme_preview {
+                    preview(&setting);
+                }
+                next.set(Some(ThemeMode::Automatic));
+            } else {
+                state.borrow_mut().single_theme = value.clone();
+                done(Some(value));
+            }
+        })
+    }
+
+    fn single_theme_preview_callback(&self) -> SelectionChangeFn {
+        let preview_state = self.state.clone();
+        let preview_callbacks = self.callbacks.clone();
+        Rc::new(move |value| {
+            let setting = if value == AUTOMATIC_THEME_VALUE {
+                automatic_setting(&preview_state.borrow())
+            } else {
+                value.clone()
+            };
+            if let Some(preview) = &preview_callbacks.on_theme_preview {
+                preview(&setting);
+            }
+        })
     }
 
     fn theme_item(&self, light: bool) -> SettingItem {
@@ -345,38 +372,42 @@ impl ThemeSubmenu {
     fn show_automatic_menu(&mut self) {
         self.state.borrow_mut().mode = ThemeMode::Automatic;
         let mut content = Self::automatic_menu_header();
-        let items = self.automatic_menu_items();
-        let state = self.state.clone();
-        let next = self.next_menu.clone();
-        let callbacks = self.callbacks.clone();
-        let terminal = self.terminal_theme;
-        let done = self.on_done.clone();
         let input = component(SettingsList::new(
-            items,
+            self.automatic_menu_items(),
             4,
             get_settings_list_theme(),
-            Rc::new(move |id, _| {
-                if id == "single-mode" {
-                    let setting = {
-                        let mut state = state.borrow_mut();
-                        state.mode = ThemeMode::Single;
-                        state.single_theme = active_automatic_theme(&state, terminal);
-                        state.single_theme.clone()
-                    };
-                    if let Some(preview) = &callbacks.on_theme_preview {
-                        preview(&setting);
-                    }
-                    next.set(Some(ThemeMode::Single));
-                } else if id == "apply" {
-                    let setting = automatic_setting(&state.borrow());
-                    done(Some(&setting));
-                }
-            }),
+            self.automatic_menu_change_callback(),
             self.cancel_callback(),
             SettingsListOptions::default(),
         ));
         content.add_child(input.clone());
         self.set_content(component(content), input);
+    }
+
+    /// Handles "Change mode" (back to a single theme) and "Apply" (save the light/dark pair).
+    fn automatic_menu_change_callback(&self) -> pi_tui::components::settings_list::SettingsChangeFn {
+        let state = self.state.clone();
+        let next = self.next_menu.clone();
+        let callbacks = self.callbacks.clone();
+        let terminal = self.terminal_theme;
+        let done = self.on_done.clone();
+        Rc::new(move |id, _| {
+            if id == "single-mode" {
+                let setting = {
+                    let mut state = state.borrow_mut();
+                    state.mode = ThemeMode::Single;
+                    state.single_theme = active_automatic_theme(&state, terminal);
+                    state.single_theme.clone()
+                };
+                if let Some(preview) = &callbacks.on_theme_preview {
+                    preview(&setting);
+                }
+                next.set(Some(ThemeMode::Single));
+            } else if id == "apply" {
+                let setting = automatic_setting(&state.borrow());
+                done(Some(&setting));
+            }
+        })
     }
 }
 

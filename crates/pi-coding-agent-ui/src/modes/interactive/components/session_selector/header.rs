@@ -135,27 +135,31 @@ impl SessionSelectorHeader {
                 JsString::default(),
             )
         } else {
-            let path_state = if self.show_path { "(on)" } else { "(off)" };
-            let sep = with_theme(|theme| theme.fg(ThemeColor::Muted, " · "));
-            let hint_1 = key_hint("tui.input.tab", "scope")
-                + &sep
-                + &with_theme(|theme| theme.fg(ThemeColor::Muted, "re:<pattern> regex · \"phrase\" exact"));
-            let mut hint_2_parts = vec![
-                key_hint("app.session.toggleSort", "sort"),
-                key_hint("app.session.toggleNamedFilter", "named"),
-                key_hint("app.session.delete", "delete"),
-                key_hint("app.session.archive", "archive"),
-                key_hint("app.session.togglePath", &js_format!("path {}", path_state)),
-            ];
-            if self.show_rename_hint {
-                hint_2_parts.push(key_hint("app.session.rename", "rename"));
-            }
-            let hint_2 = hint_2_parts
-                .into_iter()
-                .reduce(|left, right| left + &sep + right)
-                .unwrap_or_default();
-            (truncate(&hint_1, width, "…"), truncate(&hint_2, width, "…"))
+            self.render_key_hints(width)
         }
+    }
+
+    fn render_key_hints(&self, width: usize) -> (JsString, JsString) {
+        let path_state = if self.show_path { "(on)" } else { "(off)" };
+        let sep = with_theme(|theme| theme.fg(ThemeColor::Muted, " · "));
+        let hint_1 = key_hint("tui.input.tab", "scope")
+            + &sep
+            + &with_theme(|theme| theme.fg(ThemeColor::Muted, "re:<pattern> regex · \"phrase\" exact"));
+        let mut hint_2_parts = vec![
+            key_hint("app.session.toggleSort", "sort"),
+            key_hint("app.session.toggleNamedFilter", "named"),
+            key_hint("app.session.delete", "delete"),
+            key_hint("app.session.archive", "archive"),
+            key_hint("app.session.togglePath", &js_format!("path {}", path_state)),
+        ];
+        if self.show_rename_hint {
+            hint_2_parts.push(key_hint("app.session.rename", "rename"));
+        }
+        let hint_2 = hint_2_parts
+            .into_iter()
+            .reduce(|left, right| left + &sep + right)
+            .unwrap_or_default();
+        (truncate(&hint_1, width, "…"), truncate(&hint_2, width, "…"))
     }
 }
 
@@ -201,15 +205,9 @@ impl SessionSelectorHeader {
     }
 }
 
-impl Component for SessionSelectorHeader {
-    fn render(&mut self, width: usize) -> Vec<JsString> {
-        let title = match self.scope {
-            SessionScope::Current => "Resume Session (Current Folder)",
-            SessionScope::All => "Resume Session (All)",
-            SessionScope::Archived => "Resume Session (Archived)",
-        };
-        let left_text = with_theme(|theme| theme.bold(title));
-
+impl SessionSelectorHeader {
+    /// Scope, name filter and sort mode; collapses to the active scope when `width` is too narrow.
+    fn filter_status_text(&self, width: usize) -> JsString {
         let sort_label = match self.sort_mode {
             SortMode::Threaded => "Threaded",
             SortMode::Recent => "Recent",
@@ -227,12 +225,24 @@ impl Component for SessionSelectorHeader {
             + &with_theme(|theme| theme.fg(ThemeColor::Accent, name_label));
 
         let status_text = |scope_text: JsString| js_format!("{}  {}  {}", scope_text, name_text, sort_text);
-        let mut right_text = status_text(self.scope_choices_text());
+        let right_text = status_text(self.scope_choices_text());
         if visible_width(&right_text) > width {
             // Keep the name filter and sort mode visible: show only the active scope.
-            right_text = status_text(self.active_scope_text());
+            return status_text(self.active_scope_text());
         }
-        let right_text = truncate(&right_text, width, "");
+        right_text
+    }
+}
+
+impl Component for SessionSelectorHeader {
+    fn render(&mut self, width: usize) -> Vec<JsString> {
+        let title = match self.scope {
+            SessionScope::Current => "Resume Session (Current Folder)",
+            SessionScope::All => "Resume Session (All)",
+            SessionScope::Archived => "Resume Session (Archived)",
+        };
+        let left_text = with_theme(|theme| theme.bold(title));
+        let right_text = truncate(&self.filter_status_text(width), width, "");
         let available_left = width.saturating_sub(visible_width(&right_text)).saturating_sub(1);
         let left = truncate(&left_text, available_left, "");
         let spacing = width

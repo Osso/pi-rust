@@ -293,10 +293,7 @@ impl ScopedModelsSelectorComponent {
         }
 
         let length = self.filtered_items.len();
-        let start_index = (self.selected_index - (self.max_visible / 2) as isize)
-            .min(length as isize - self.max_visible as isize)
-            .max(0) as usize;
-        let end_index = (start_index + self.max_visible).min(length);
+        let (start_index, end_index) = self.visible_range();
         let all_enabled = self.enabled_ids.is_none();
 
         for (index, item) in self.filtered_items.iter().enumerate().take(end_index).skip(start_index) {
@@ -322,6 +319,15 @@ impl ScopedModelsSelectorComponent {
         }
 
         self.append_selected_model_description(&mut list_container);
+    }
+
+    /// Window of `max_visible` rows centred on the selection, clamped to the filtered list.
+    fn visible_range(&self) -> (usize, usize) {
+        let length = self.filtered_items.len();
+        let start_index = (self.selected_index - (self.max_visible / 2) as isize)
+            .min(length as isize - self.max_visible as isize)
+            .max(0) as usize;
+        (start_index, (start_index + self.max_visible).min(length))
     }
 
     fn append_selected_model_description(&self, list_container: &mut Container) {
@@ -463,6 +469,33 @@ impl DerefMut for ScopedModelsSelectorComponent {
         &mut self.container
     }
 }
+impl ScopedModelsSelectorComponent {
+    /// Applies selection movement, reordering and toggling keys; returns whether `data` matched one.
+    fn apply_list_key(&mut self, keybindings: &pi_tui::keybindings::KeybindingsManager, data: &JsString) -> bool {
+        if keybindings.matches(data, "tui.select.up") {
+            self.move_selection(true);
+            return true;
+        }
+        if keybindings.matches(data, "tui.select.down") {
+            self.move_selection(false);
+            return true;
+        }
+
+        let reorder_up = keybindings.matches(data, "app.models.reorderUp");
+        let reorder_down = keybindings.matches(data, "app.models.reorderDown");
+        if reorder_up || reorder_down {
+            self.reorder(if reorder_up { -1 } else { 1 });
+            return true;
+        }
+
+        if keybindings.matches(data, "tui.select.confirm") {
+            self.toggle_selected();
+            return true;
+        }
+        false
+    }
+}
+
 impl Component for ScopedModelsSelectorComponent {
     fn as_container(&self) -> Option<&Container> {
         Some(&self.container)
@@ -477,24 +510,7 @@ impl Component for ScopedModelsSelectorComponent {
     fn handle_input(&mut self, data: &JsString) {
         let keybindings = get_keybindings();
 
-        if keybindings.matches(data, "tui.select.up") {
-            self.move_selection(true);
-            return;
-        }
-        if keybindings.matches(data, "tui.select.down") {
-            self.move_selection(false);
-            return;
-        }
-
-        let reorder_up = keybindings.matches(data, "app.models.reorderUp");
-        let reorder_down = keybindings.matches(data, "app.models.reorderDown");
-        if reorder_up || reorder_down {
-            self.reorder(if reorder_up { -1 } else { 1 });
-            return;
-        }
-
-        if keybindings.matches(data, "tui.select.confirm") {
-            self.toggle_selected();
+        if self.apply_list_key(&keybindings, data) {
             return;
         }
 

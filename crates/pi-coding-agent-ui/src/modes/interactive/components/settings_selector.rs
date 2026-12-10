@@ -412,13 +412,10 @@ fn apply_row_change(callbacks: &SettingsCallbacks, id: &JsString, new_value: &Js
         "steering-mode" => apply_parsed(SteeringMode::parse(new_value), &callbacks.on_steering_mode_change),
         "follow-up-mode" => apply_parsed(SteeringMode::parse(new_value), &callbacks.on_follow_up_mode_change),
         "transport" => apply_parsed(parse_transport(new_value), &callbacks.on_transport_change),
-        "http-idle-timeout" => {
-            let timeout = HTTP_IDLE_TIMEOUT_CHOICES.iter().find(|(label, _)| new_value == *label);
-            apply_parsed(
-                timeout.map(|(_, ms)| *ms as f64),
-                &callbacks.on_http_idle_timeout_ms_change,
-            );
-        }
+        "http-idle-timeout" => apply_parsed(
+            parse_http_idle_timeout_ms(new_value),
+            &callbacks.on_http_idle_timeout_ms_change,
+        ),
         "mermaid-rendering" => (callbacks.on_mermaid_rendering_mode_change)(mermaid_mode(new_value)),
         "default-project-trust" => apply_parsed(
             default_project_trust_from_label(new_value),
@@ -437,6 +434,11 @@ fn apply_row_change(callbacks: &SettingsCallbacks, id: &JsString, new_value: &Js
         "theme" => (callbacks.on_theme_change)(new_value),
         _ => {}
     }
+}
+
+fn parse_http_idle_timeout_ms(label: &JsString) -> Option<f64> {
+    let timeout = HTTP_IDLE_TIMEOUT_CHOICES.iter().find(|(choice, _)| label == *choice);
+    timeout.map(|(_, ms)| *ms as f64)
 }
 
 fn apply_parsed<T>(value: Option<T>, callback: &Rc<dyn Fn(T)>) {

@@ -61,6 +61,25 @@ pub struct ModelSelectorComponent {
     focused: bool,
 }
 
+/// Search input prefilled with `initial_search_input` that submits the highlighted model.
+fn build_search_input(
+    initial_search_input: Option<&JsString>,
+    selection: Rc<RefCell<Selection>>,
+    on_select: Rc<dyn Fn(&Model)>,
+) -> Rc<RefCell<Input>> {
+    let search_input = Rc::new(RefCell::new(Input::new(InputOptions::default())));
+    if let Some(initial) = initial_search_input.filter(|value| !value.is_empty()) {
+        search_input.borrow_mut().set_value(initial);
+    }
+    search_input.borrow_mut().on_submit = Some(Rc::new(move |_| {
+        let model = selection.borrow().selected_model();
+        if let Some(model) = model {
+            on_select(&model);
+        }
+    }));
+    search_input
+}
+
 impl ModelSelectorComponent {
     pub fn new(
         ui: Rc<dyn ModelSelectorUi>,
@@ -71,19 +90,8 @@ impl ModelSelectorComponent {
         on_cancel: Rc<dyn Fn()>,
         initial_search_input: Option<&JsString>,
     ) -> Rc<RefCell<Self>> {
-        let search_input = Rc::new(RefCell::new(Input::new(InputOptions::default())));
-        if let Some(initial) = initial_search_input.filter(|value| !value.is_empty()) {
-            search_input.borrow_mut().set_value(initial);
-        }
         let selection = Rc::new(RefCell::new(Selection::default()));
-        let submitted = selection.clone();
-        let select = on_select.clone();
-        search_input.borrow_mut().on_submit = Some(Rc::new(move |_| {
-            let model = submitted.borrow().selected_model();
-            if let Some(model) = model {
-                select(&model);
-            }
-        }));
+        let search_input = build_search_input(initial_search_input, selection.clone(), on_select.clone());
         let scope = if scoped_models.is_empty() {
             ModelScope::All
         } else {
@@ -338,6 +346,11 @@ impl ModelSelectorComponent {
             });
             list.add_child(component(Text::new(line, 0, 0)));
         }
+        self.append_list_footer(&mut list, &selection);
+    }
+
+    /// Adds the error lines, the empty-list notice, or the highlighted model's name below the list.
+    fn append_list_footer(&self, list: &mut Container, selection: &Selection) {
         if let Some(error) = &self.error_message {
             for line in error.split('\n') {
                 list.add_child(component(Text::new(

@@ -117,6 +117,23 @@ pub struct OAuthSelectorComponent {
     suffix_children: Vec<ComponentRef>,
 }
 
+fn selector_header(mode: AuthSelectorMode) -> Vec<ComponentRef> {
+    let title = match mode {
+        AuthSelectorMode::Login => "Select provider to configure:",
+        AuthSelectorMode::Logout => "Select provider to logout:",
+    };
+    vec![
+        component(dynamic_border()),
+        component(Spacer::new(1)),
+        component(TruncatedText::new(
+            with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold(title))),
+            1,
+            0,
+        )),
+        component(Spacer::new(1)),
+    ]
+}
+
 impl OAuthSelectorComponent {
     pub fn new(
         mode: AuthSelectorMode,
@@ -126,22 +143,6 @@ impl OAuthSelectorComponent {
         on_cancel: Rc<dyn Fn()>,
         get_auth_status: Option<GetAuthStatus>,
     ) -> Self {
-        let title = match mode {
-            AuthSelectorMode::Login => "Select provider to configure:",
-            AuthSelectorMode::Logout => "Select provider to logout:",
-        };
-        let prefix_children = vec![
-            component(dynamic_border()),
-            component(Spacer::new(1)),
-            component(TruncatedText::new(
-                with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold(title))),
-                1,
-                0,
-            )),
-            component(Spacer::new(1)),
-        ];
-        let suffix_children = vec![component(Spacer::new(1)), component(dynamic_border())];
-
         let search_submitted = Rc::new(Cell::new(false));
         let mut search_input = Input::new(InputOptions::default());
         search_input.on_submit = Some(Rc::new({
@@ -150,6 +151,8 @@ impl OAuthSelectorComponent {
         }));
 
         let mut selector = Self {
+            prefix_children: selector_header(mode),
+            suffix_children: vec![component(Spacer::new(1)), component(dynamic_border())],
             search_input: component(search_input),
             search_submitted,
             list_container: Container::new(),
@@ -163,8 +166,6 @@ impl OAuthSelectorComponent {
             get_auth_status,
             search_value: JsString::default(),
             focused: false,
-            prefix_children,
-            suffix_children,
         };
         selector.filter_providers(&JsString::default());
         selector
@@ -199,16 +200,7 @@ impl OAuthSelectorComponent {
         let end_index = (start_index + MAX_VISIBLE).min(length);
 
         for index in start_index..end_index {
-            let provider = &self.filtered_providers[index];
-            let is_selected = index == self.selected_index;
-            let status_indicator = format_status_indicator(provider, &self.auth_storage, self.get_auth_status.as_ref());
-            let line = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
-                    + &with_theme(|theme| theme.fg(ThemeColor::Accent, &provider.name))
-                    + &status_indicator
-            } else {
-                js_format!("  {}", with_theme(|theme| theme.fg(ThemeColor::Text, &provider.name))) + &status_indicator
-            };
+            let line = self.provider_line(&self.filtered_providers[index], index == self.selected_index);
             self.list_container.add_child(component(TruncatedText::new(line, 1, 0)));
         }
 
@@ -224,17 +216,31 @@ impl OAuthSelectorComponent {
         }
 
         if self.filtered_providers.is_empty() {
-            let message = if self.all_providers.is_empty() {
-                match self.mode {
-                    AuthSelectorMode::Login => "No providers available",
-                    AuthSelectorMode::Logout => "No providers logged in. Use /login first.",
-                }
-            } else {
-                "No matching providers"
-            };
-            let message = with_theme(|theme| theme.fg(ThemeColor::Muted, &js_format!("  {}", message)));
+            let message =
+                with_theme(|theme| theme.fg(ThemeColor::Muted, &js_format!("  {}", self.empty_list_message())));
             self.list_container
                 .add_child(component(TruncatedText::new(message, 1, 0)));
+        }
+    }
+
+    fn provider_line(&self, provider: &AuthSelectorProvider, is_selected: bool) -> JsString {
+        let status_indicator = format_status_indicator(provider, &self.auth_storage, self.get_auth_status.as_ref());
+        if is_selected {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
+                + &with_theme(|theme| theme.fg(ThemeColor::Accent, &provider.name))
+                + &status_indicator
+        } else {
+            js_format!("  {}", with_theme(|theme| theme.fg(ThemeColor::Text, &provider.name))) + &status_indicator
+        }
+    }
+
+    fn empty_list_message(&self) -> &'static str {
+        if !self.all_providers.is_empty() {
+            return "No matching providers";
+        }
+        match self.mode {
+            AuthSelectorMode::Login => "No providers available",
+            AuthSelectorMode::Logout => "No providers logged in. Use /login first.",
         }
     }
 

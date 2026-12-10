@@ -55,22 +55,14 @@ impl UserMessageComponent {
         self.rebuild();
     }
 
-    fn rebuild(&mut self) {
-        self.container.clear();
-        let mut content_box = BoxComponent::new(
-            self.output_pad,
-            1,
-            Some(Rc::new(|content: &JsString| {
-                with_theme(|theme| theme.bg(ThemeBg::UserMessageBg, content))
-            })),
-        );
+    fn build_markdown(&self) -> Markdown {
         let color_key = if self.in_transit {
             ThemeColor::Dim
         } else {
             ThemeColor::UserMessageText
         };
         let color: StyleFn = Rc::new(move |content: &JsString| with_theme(|theme| theme.fg(color_key, content)));
-        let markdown = Rc::new(RefCell::new(Markdown::with_shared_theme(
+        Markdown::with_shared_theme(
             self.text.clone(),
             0,
             0,
@@ -83,7 +75,19 @@ impl UserMessageComponent {
                 preserve_ordered_list_markers: true,
                 preserve_backslash_escapes: true,
             },
-        )));
+        )
+    }
+
+    fn rebuild(&mut self) {
+        self.container.clear();
+        let mut content_box = BoxComponent::new(
+            self.output_pad,
+            1,
+            Some(Rc::new(|content: &JsString| {
+                with_theme(|theme| theme.bg(ThemeBg::UserMessageBg, content))
+            })),
+        );
+        let markdown = Rc::new(RefCell::new(self.build_markdown()));
         content_box.add_child(markdown.clone());
         self.markdown = Some(markdown);
         if self.in_transit {

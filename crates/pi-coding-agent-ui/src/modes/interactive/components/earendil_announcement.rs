@@ -57,27 +57,30 @@ impl EarendilAnnouncementComponent {
         container.add_child(component(Spacer::new(1)));
 
         if let Some(image_base64) = load_image_base64() {
-            let fallback_theme = theme;
-            let image_theme = Rc::new(ImageTheme {
-                fallback_color: Rc::new(move |text: &JsString| fallback_theme.fg(ThemeColor::Muted, text)),
-            });
-            container.add_child(component(Image::new(
-                image_base64,
-                "image/png",
-                image_theme,
-                ImageOptions {
-                    max_width_cells: Some(56.0),
-                    filename: Some(IMAGE_FILENAME.into()),
-                    ..Default::default()
-                },
-                None,
-            )));
+            container.add_child(component(build_announcement_image(image_base64, theme)));
             container.add_child(component(Spacer::new(1)));
         }
 
         container.add_child(component(DynamicBorder::new(accent_border)));
         Self { container }
     }
+}
+
+fn build_announcement_image(image_base64: String, theme: Arc<Theme>) -> Image {
+    let image_theme = Rc::new(ImageTheme {
+        fallback_color: Rc::new(move |text: &JsString| theme.fg(ThemeColor::Muted, text)),
+    });
+    Image::new(
+        image_base64,
+        "image/png",
+        image_theme,
+        ImageOptions {
+            max_width_cells: Some(56.0),
+            filename: Some(IMAGE_FILENAME.into()),
+            ..Default::default()
+        },
+        None,
+    )
 }
 
 impl Component for EarendilAnnouncementComponent {

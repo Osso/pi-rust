@@ -104,6 +104,28 @@ fn shuffled_positions() -> Vec<(usize, usize)> {
     positions
 }
 
+fn random_rain_drops() -> Vec<Drop> {
+    (0..WIDTH)
+        .map(|_| Drop {
+            y: -((random_f64() * (DISPLAY_HEIGHT * 2) as f64).floor() as isize),
+            settled: 0,
+        })
+        .collect()
+}
+
+fn random_noise_grid() -> Vec<Vec<JsString>> {
+    let characters = [
+        " ", "\u{2591}", "\u{2592}", "\u{2593}", "\u{2588}", "\u{2580}", "\u{2584}",
+    ];
+    (0..DISPLAY_HEIGHT)
+        .map(|_| {
+            (0..WIDTH)
+                .map(|_| characters[random_index(characters.len())].into())
+                .collect()
+        })
+        .collect()
+}
+
 /// "Armin says hi" animated XBM easter egg.
 pub struct ArminComponent {
     request_render: Rc<dyn Fn()>,
@@ -199,12 +221,7 @@ impl ArminComponent {
             Effect::Typewriter => EffectState::Typewriter { pos: 0 },
             Effect::Scanline => EffectState::Scanline { row: 0 },
             Effect::Rain => EffectState::Rain {
-                drops: (0..WIDTH)
-                    .map(|_| Drop {
-                        y: -((random_f64() * (DISPLAY_HEIGHT * 2) as f64).floor() as isize),
-                        settled: 0,
-                    })
-                    .collect(),
+                drops: random_rain_drops(),
             },
             Effect::Fade => EffectState::Fade {
                 positions: shuffled_positions(),
@@ -216,16 +233,7 @@ impl ArminComponent {
                 glitch_frames: 8,
             },
             Effect::Dissolve => {
-                let characters = [
-                    " ", "\u{2591}", "\u{2592}", "\u{2593}", "\u{2588}", "\u{2580}", "\u{2584}",
-                ];
-                self.current_grid = (0..DISPLAY_HEIGHT)
-                    .map(|_| {
-                        (0..WIDTH)
-                            .map(|_| characters[random_index(characters.len())].into())
-                            .collect()
-                    })
-                    .collect();
+                self.current_grid = random_noise_grid();
                 EffectState::Dissolve {
                     positions: shuffled_positions(),
                     idx: 0,
@@ -236,20 +244,7 @@ impl ArminComponent {
 
     fn tick_effect(&mut self) -> bool {
         match &mut self.effect_state {
-            EffectState::Typewriter { pos } => {
-                let mut position = *pos;
-                for _ in [(); 3] {
-                    let row = position / WIDTH;
-                    let x = position % WIDTH;
-                    if row >= DISPLAY_HEIGHT {
-                        return true;
-                    }
-                    self.current_grid[row][x] = self.final_grid[row][x].clone();
-                    position += 1;
-                }
-                *pos = position;
-                false
-            }
+            EffectState::Typewriter { pos } => Self::tick_typewriter(&mut self.current_grid, &self.final_grid, pos),
             EffectState::Scanline { row } => {
                 if *row >= DISPLAY_HEIGHT {
                     return true;
@@ -262,19 +257,7 @@ impl ArminComponent {
             EffectState::Fade { positions, idx } => {
                 Self::reveal_pixels(&mut self.current_grid, &self.final_grid, positions, idx, 15)
             }
-            EffectState::Crt { expansion } => {
-                let mid_row = DISPLAY_HEIGHT / 2;
-                self.current_grid = empty_grid();
-                let top = mid_row as isize - *expansion as isize;
-                let bottom = mid_row + *expansion;
-                let start = top.max(0) as usize;
-                let end = bottom.min(DISPLAY_HEIGHT - 1);
-                if start <= end {
-                    self.current_grid[start..=end].clone_from_slice(&self.final_grid[start..=end]);
-                }
-                *expansion += 1;
-                *expansion > DISPLAY_HEIGHT
-            }
+            EffectState::Crt { expansion } => Self::tick_crt(&mut self.current_grid, &self.final_grid, expansion),
             EffectState::Glitch { phase, glitch_frames } => {
                 if *phase >= *glitch_frames {
                     self.current_grid = self.final_grid.clone();
@@ -292,6 +275,35 @@ impl ArminComponent {
                 Self::reveal_pixels(&mut self.current_grid, &self.final_grid, positions, idx, 20)
             }
         }
+    }
+
+    fn tick_typewriter(current_grid: &mut [Vec<JsString>], final_grid: &[Vec<JsString>], pos: &mut usize) -> bool {
+        let mut position = *pos;
+        for _ in [(); 3] {
+            let row = position / WIDTH;
+            let x = position % WIDTH;
+            if row >= DISPLAY_HEIGHT {
+                return true;
+            }
+            current_grid[row][x] = final_grid[row][x].clone();
+            position += 1;
+        }
+        *pos = position;
+        false
+    }
+
+    fn tick_crt(current_grid: &mut Vec<Vec<JsString>>, final_grid: &[Vec<JsString>], expansion: &mut usize) -> bool {
+        let mid_row = DISPLAY_HEIGHT / 2;
+        *current_grid = empty_grid();
+        let top = mid_row as isize - *expansion as isize;
+        let bottom = mid_row + *expansion;
+        let start = top.max(0) as usize;
+        let end = bottom.min(DISPLAY_HEIGHT - 1);
+        if start <= end {
+            current_grid[start..=end].clone_from_slice(&final_grid[start..=end]);
+        }
+        *expansion += 1;
+        *expansion > DISPLAY_HEIGHT
     }
 
     fn reveal_pixels(

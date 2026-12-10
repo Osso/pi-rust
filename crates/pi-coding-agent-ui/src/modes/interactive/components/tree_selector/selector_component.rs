@@ -28,6 +28,42 @@ pub struct TreeSelectorComponent {
     container: Container,
 }
 
+/// Shared handles that swap the tree list and the label editor inside the dialog.
+#[derive(Clone)]
+struct LabelEditViews {
+    tree_list: Rc<RefCell<TreeList>>,
+    label_input: LabelInputHandle,
+    label_input_container: Rc<RefCell<Container>>,
+    tree_container: Rc<RefCell<Container>>,
+}
+
+impl LabelEditViews {
+    fn show_label_input(&self, input: LabelInput) {
+        let input = Rc::new(RefCell::new(input));
+        *self.label_input.borrow_mut() = Some(input.clone());
+        self.tree_container.borrow_mut().clear();
+        self.label_input_container.borrow_mut().clear();
+        self.label_input_container.borrow_mut().add_child(input);
+    }
+
+    fn hide_label_input(&self) {
+        hide_label_input(
+            &self.label_input,
+            &self.label_input_container,
+            &self.tree_container,
+            &self.tree_list,
+        );
+    }
+}
+
+/// Closes an empty tree dialog shortly after it opens.
+fn schedule_empty_tree_cancel(on_cancel: Rc<dyn Fn()>) {
+    tokio::task::spawn_local(async move {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        on_cancel();
+    });
+}
+
 /// Initial selection and filter for the tree dialog.
 pub struct TreeSelectorOptions {
     pub initial_selected_id: Option<JsString>,
@@ -44,18 +80,14 @@ impl TreeSelectorComponent {
         on_label_change: Option<LabelEditHandler>,
         options: TreeSelectorOptions,
     ) -> Self {
-        let TreeSelectorOptions {
-            initial_selected_id,
-            initial_filter_mode,
-        } = options;
         let max_visible_lines = js_math_max(5.0, (terminal_height / 2.0).floor());
         let is_empty = tree.is_empty();
         let mut tree_list = TreeList::new(
             &tree,
             current_leaf_id,
             max_visible_lines,
-            initial_selected_id,
-            initial_filter_mode,
+            options.initial_selected_id,
+            options.initial_filter_mode,
         );
         tree_list.on_select = Some(on_select);
         tree_list.on_cancel = Some(on_cancel.clone());
@@ -73,58 +105,35 @@ impl TreeSelectorComponent {
         component.wire_label_edit();
         component.rebuild_layout();
         if is_empty {
-            tokio::task::spawn_local(async move {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                on_cancel();
-            });
+            schedule_empty_tree_cancel(on_cancel);
         }
         component
     }
 
     fn wire_label_edit(&self) {
-        let tree_list = self.tree_list.clone();
-        let label_input = self.label_input.clone();
-        let label_input_container = self.label_input_container.clone();
-        let tree_container = self.tree_container.clone();
+        let views = LabelEditViews {
+            tree_list: self.tree_list.clone(),
+            label_input: self.label_input.clone(),
+            label_input_container: self.label_input_container.clone(),
+            tree_container: self.tree_container.clone(),
+        };
         let on_label_change = self.on_label_change.clone();
         let focused = self.focused.clone();
         self.tree_list.borrow_mut().on_label_edit = Some(Rc::new(move |entry_id, current_label| {
             let mut input = LabelInput::new(entry_id, current_label);
             input.set_focused(focused.get());
-            let submit_tree_list = tree_list.clone();
-            let submit_label_input = label_input.clone();
-            let submit_label_container = label_input_container.clone();
-            let submit_tree_container = tree_container.clone();
+            let submit_views = views.clone();
             let submit_label_change = on_label_change.clone();
             input.on_submit = Some(Rc::new(move |id, label| {
-                submit_tree_list.borrow_mut().update_node_label(id, label, None);
+                submit_views.tree_list.borrow_mut().update_node_label(id, label, None);
                 if let Some(callback) = &submit_label_change {
                     callback(id, label);
                 }
-                hide_label_input(
-                    &submit_label_input,
-                    &submit_label_container,
-                    &submit_tree_container,
-                    &submit_tree_list,
-                );
+                submit_views.hide_label_input();
             }));
-            let cancel_tree_list = tree_list.clone();
-            let cancel_label_input = label_input.clone();
-            let cancel_label_container = label_input_container.clone();
-            let cancel_tree_container = tree_container.clone();
-            input.on_cancel = Some(Rc::new(move || {
-                hide_label_input(
-                    &cancel_label_input,
-                    &cancel_label_container,
-                    &cancel_tree_container,
-                    &cancel_tree_list,
-                );
-            }));
-            let input = Rc::new(RefCell::new(input));
-            *label_input.borrow_mut() = Some(input.clone());
-            tree_container.borrow_mut().clear();
-            label_input_container.borrow_mut().clear();
-            label_input_container.borrow_mut().add_child(input);
+            let cancel_views = views.clone();
+            input.on_cancel = Some(Rc::new(move || cancel_views.hide_label_input()));
+            views.show_label_input(input);
         }));
     }
 

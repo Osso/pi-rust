@@ -56,6 +56,15 @@ pub struct TrustSelectorComponent {
     on_cancel: Rc<dyn Fn()>,
 }
 
+fn session_trust_text(project_trusted: bool) -> JsString {
+    let trust = if project_trusted { "trusted" } else { "untrusted" };
+    js_format!("Current session: {}", trust)
+}
+
+fn muted_text(text: &JsString) -> pi_tui::tui::ComponentRef {
+    component(Text::new(with_theme(|theme| theme.fg(ThemeColor::Muted, text)), 1, 0))
+}
+
 impl TrustSelectorComponent {
     pub fn new(options: TrustSelectorOptions) -> Result<Self, crate::utils::paths::PathError> {
         let trust_options = get_project_trust_options(&options.cwd, false)?;
@@ -67,14 +76,7 @@ impl TrustSelectorComponent {
                 saved_decision.as_ref(),
             ))
         );
-        let session_text = js_format!(
-            "Current session: {}",
-            if options.project_trusted {
-                "trusted"
-            } else {
-                "untrusted"
-            }
-        );
+        let session_text = session_trust_text(options.project_trusted);
 
         let list_container = Rc::new(RefCell::new(Container::new()));
         let container = Self::build_layout(&options.cwd, &saved_text, &session_text, list_container.clone());
@@ -111,22 +113,10 @@ impl TrustSelectorComponent {
                 1,
                 0,
             )),
-            component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Muted, pi_tui::utils::blank_control_characters(cwd))),
-                1,
-                0,
-            )),
+            muted_text(&pi_tui::utils::blank_control_characters(cwd)),
             component(Spacer::new(1)),
-            component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Muted, saved_text)),
-                1,
-                0,
-            )),
-            component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Muted, session_text)),
-                1,
-                0,
-            )),
+            muted_text(saved_text),
+            muted_text(session_text),
             component(Spacer::new(1)),
             list_container,
             component(Spacer::new(1)),

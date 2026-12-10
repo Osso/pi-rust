@@ -95,16 +95,10 @@ impl InteractiveMode {
     ) {
         self.set_prompt_activity(PromptActivitySource::Bash, true);
         self.ui.request_render();
-        let sender = self.ui_sender.clone();
-        let on_chunk: crate::core::bash_executor::BashChunkCallback = Arc::new(move |chunk| {
-            sender
-                .send(UiRequest::BashOutput(chunk.clone()))
-                .map_err(|_| CallbackError::new("Interactive UI is not available"))
-        });
         let result = session
             .execute_bash(
                 command,
-                Some(on_chunk),
+                Some(self.bash_chunk_forwarder()),
                 crate::core::agent_session::ExecuteBashOptions {
                     exclude_from_context: Some(exclude_from_context),
                     operations,
@@ -134,6 +128,16 @@ impl InteractiveMode {
         self.release_bash_view(bash);
         self.set_prompt_activity(PromptActivitySource::Bash, false);
         self.ui.request_render();
+    }
+
+    /// Queues each output chunk as a `UiRequest::BashOutput` for the UI loop.
+    fn bash_chunk_forwarder(&self) -> crate::core::bash_executor::BashChunkCallback {
+        let sender = self.ui_sender.clone();
+        Arc::new(move |chunk| {
+            sender
+                .send(UiRequest::BashOutput(chunk.clone()))
+                .map_err(|_| CallbackError::new("Interactive UI is not available"))
+        })
     }
 
     fn release_bash_view(&self, bash: &ComponentRef) {
