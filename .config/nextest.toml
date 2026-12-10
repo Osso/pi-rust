@@ -1,3 +1,9 @@
 # Bound every test so the gate finishes.
 [profile.default]
 slow-timeout = { period = "120s", terminate-after = 10 }
+
+# Parses several 9.6 MB event lines in a debug build; under full-suite load it timed out
+# twice (2026-12-10). Run it alone.
+[[profile.default.overrides]]
+filter = "test(=repin5_server_attach_retains_line_separators_and_hidden_name_reminder)"
+threads-required = "num-test-threads"
