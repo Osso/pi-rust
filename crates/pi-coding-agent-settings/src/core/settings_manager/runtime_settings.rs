@@ -234,27 +234,25 @@ impl SettingsManager {
     }
 
     pub(super) fn parse_timeout_setting(&self, setting_name: &str) -> Result<Option<u64>, SettingsFailure> {
-        let value = self.settings.get(setting_name);
+        let Some(value) = self.settings.get(setting_name) else {
+            return Ok(None);
+        };
         let parsed = match value {
-            None => None,
-            Some(Value::Number(number)) => parse_http_idle_timeout_ms(HttpIdleTimeout::Number(*number)),
+            Value::Number(number) => parse_http_idle_timeout_ms(HttpIdleTimeout::Number(*number)),
             // The timeout grammar is ASCII: unpaired units are an invalid number, as in JavaScript.
-            Some(Value::String(text)) => text
+            Value::String(text) => text
                 .to_utf8()
                 .ok()
                 .and_then(|text| parse_http_idle_timeout_ms(HttpIdleTimeout::String(&text))),
-            Some(_) => None,
+            _ => None,
         };
         if parsed.is_some() {
             return Ok(parsed);
         }
-        if let Some(value) = value {
-            return Err(SettingsFailure::new(
-                JsString::from(format!("Invalid {setting_name} setting: "))
-                    + js_json::to_js_string(value).map_err(SettingsFailure::new)?,
-            ));
-        }
-        Ok(None)
+        Err(SettingsFailure::new(
+            JsString::from(format!("Invalid {setting_name} setting: "))
+                + js_json::to_js_string(value).map_err(SettingsFailure::new)?,
+        ))
     }
 
     pub fn get_provider_retry_settings(&self) -> ProviderRetrySettingsView {
@@ -316,22 +314,15 @@ impl SettingsManager {
     }
 
     pub fn get_external_editor_command(&self) -> JsString {
-        if let Some(configured) = self.settings.get("externalEditor").and_then(Value::as_string)
-            && !configured.trim().is_empty()
-        {
+        let configured = self.settings.get("externalEditor").and_then(Value::as_string);
+        if let Some(configured) = configured.filter(|value| !value.trim().is_empty()) {
             return configured.clone();
         }
-        if let Some(environment_editor) = pi_js_compat::process_env::get("VISUAL")
-            .filter(|value| !value.is_empty())
-            .or_else(|| pi_js_compat::process_env::get("EDITOR").filter(|value| !value.is_empty()))
-        {
-            return environment_editor.into();
-        }
-        if cfg!(target_os = "windows") {
-            "notepad".into()
-        } else {
-            "nano".into()
-        }
+        let environment_editor = ["VISUAL", "EDITOR"]
+            .into_iter()
+            .find_map(|name| pi_js_compat::process_env::get(name).filter(|value| !value.is_empty()));
+        let default = if cfg!(target_os = "windows") { "notepad" } else { "nano" };
+        environment_editor.map_or_else(|| default.into(), Into::into)
     }
 
     pub fn set_hide_thinking_block(&mut self, hide: bool) {

@@ -3,31 +3,24 @@ use super::*;
 impl SettingsManager {
     pub fn reload(&mut self) {
         self.flush();
-        let global_load = Self::try_load_from_storage(self.storage.as_mut(), SettingsScope::Global, true);
-        self.record_unreported_errors(load_errors_for_scope(SettingsScope::Global, &global_load));
-        if let Some(error) = global_load.error {
-            self.global_settings_load_error = Some(error)
-        } else {
-            self.global_settings = global_load.settings;
-            self.global_settings_load_error = None;
-        }
-
-        self.modified_fields.clear();
-        self.modified_nested_fields.clear();
-        self.modified_project_fields.clear();
-        self.modified_project_nested_fields.clear();
-
-        let project_load =
-            Self::try_load_from_storage(self.storage.as_mut(), SettingsScope::Project, self.project_trusted);
-        self.record_unreported_errors(load_errors_for_scope(SettingsScope::Project, &project_load));
-        if let Some(error) = project_load.error {
-            self.project_settings_load_error = Some(error)
-        } else {
-            self.project_settings = project_load.settings;
-            self.project_settings_load_error = None;
-        }
-
+        self.reload_scope(SettingsScope::Global);
+        self.clear_modified_scope(SettingsScope::Global);
+        self.clear_modified_scope(SettingsScope::Project);
+        self.reload_scope(SettingsScope::Project);
         self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
+    }
+
+    fn reload_scope(&mut self, scope: SettingsScope) {
+        let load = Self::try_load_from_storage(self.storage.as_mut(), scope, self.project_trusted);
+        self.record_unreported_errors(load_errors_for_scope(scope, &load));
+        let (settings, error) = match scope {
+            SettingsScope::Global => (&mut self.global_settings, &mut self.global_settings_load_error),
+            SettingsScope::Project => (&mut self.project_settings, &mut self.project_settings_load_error),
+        };
+        if load.error.is_none() {
+            *settings = load.settings;
+        }
+        *error = load.error;
     }
 
     pub fn apply_overrides(&mut self, overrides: &Settings) {
@@ -95,66 +88,22 @@ impl SettingsManager {
         modified_fields: &[String],
         modified_nested_fields: &[(String, Vec<String>)],
     ) -> Result<(), SettingsFailure> {
-        let mut storage_error = None;
         let mut current_parse_error = None;
         let result = self.storage.with_lock(scope, &mut |current| {
-            let current_file_settings = match current {
-                Some(content) => match parse_settings(content) {
-                    Ok(mut settings) => {
-                        migrate_settings(&mut settings);
-                        settings
-                    }
-                    Err(error) => {
-                        current_parse_error = Some(error.message().clone());
-                        return None;
-                    }
-                },
-                None => Settings::new(),
-            };
-            let mut merged = current_file_settings.clone();
-            for field in modified_fields {
-                let Some(value) = snapshot_settings.get(field) else {
-                    merged.shift_remove(field);
-                    continue;
-                };
-                let nested_modified = modified_nested_fields
-                    .iter()
-                    .find(|(name, _)| name == field)
-                    .map(|(_, nested)| nested);
-                if let Some(nested_modified) = nested_modified.filter(|_| value.is_object()) {
-                    let mut merged_nested = current_file_settings
-                        .get(field)
-                        .and_then(Value::as_object)
-                        .cloned()
-                        .unwrap_or_default();
-                    let in_memory_nested = value.as_object().expect("checked object");
-                    for nested_key in nested_modified {
-                        match in_memory_nested.get(nested_key) {
-                            Some(value) => {
-                                merged_nested.insert(nested_key.as_str().into(), value.clone());
-                            }
-                            None => {
-                                merged_nested.shift_remove(nested_key);
-                            }
-                        }
-                    }
-                    merged.insert(field.as_str().into(), Value::Object(merged_nested));
-                } else {
-                    merged.insert(field.as_str().into(), value.clone());
+            let current = match parse_migrated_settings(current) {
+                Ok(settings) => settings,
+                Err(error) => {
+                    current_parse_error = Some(error.message().clone());
+                    return None;
                 }
-            }
+            };
+            let merged = merge_modified_fields(&current, snapshot_settings, modified_fields, modified_nested_fields);
             Some(js_json::stringify_lossless_pretty(&Value::Object(merged)))
         });
-        if let Err(error) = result {
-            storage_error = Some(error.message().clone());
-        }
         if let Some(error) = current_parse_error {
             return Err(SettingsFailure::new(error));
         }
-        if let Some(error) = storage_error {
-            return Err(SettingsFailure::new(error));
-        }
-        Ok(())
+        result.map_err(|error| SettingsFailure::new(error.message().clone()))
     }
 
     pub(super) fn save(&mut self) {
@@ -227,4 +176,43 @@ impl SettingsManager {
     pub fn drain_errors(&mut self) -> Vec<SettingsError> {
         std::mem::take(&mut self.errors)
     }
+}
+
+fn merge_modified_fields(
+    current: &Settings,
+    snapshot: &Settings,
+    modified_fields: &[String],
+    modified_nested_fields: &[(String, Vec<String>)],
+) -> Settings {
+    let mut merged = current.clone();
+    for field in modified_fields {
+        let Some(value) = snapshot.get(field) else {
+            merged.shift_remove(field);
+            continue;
+        };
+        let nested = modified_nested_fields.iter().find(|(name, _)| name == field);
+        let value = match (nested, value.as_object()) {
+            (Some((_, keys)), Some(snapshot_nested)) => {
+                merge_modified_nested(current.get(field), snapshot_nested, keys)
+            }
+            _ => value.clone(),
+        };
+        merged.insert(field.as_str().into(), value);
+    }
+    merged
+}
+
+fn merge_modified_nested(current: Option<&Value>, snapshot: &Settings, keys: &[String]) -> Value {
+    let mut merged = current.and_then(Value::as_object).cloned().unwrap_or_default();
+    for key in keys {
+        match snapshot.get(key) {
+            Some(value) => {
+                merged.insert(key.as_str().into(), value.clone());
+            }
+            None => {
+                merged.shift_remove(key);
+            }
+        }
+    }
+    Value::Object(merged)
 }

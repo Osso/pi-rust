@@ -28,11 +28,16 @@ pub(super) fn load_errors_for_scope(scope: SettingsScope, load: &SettingsLoad) -
     errors
 }
 
-pub(super) fn parse_settings(content: &str) -> Result<Settings, SettingsFailure> {
-    js_json::parse_lossless(content)
+pub(super) fn parse_migrated_settings(content: Option<&str>) -> Result<Settings, SettingsFailure> {
+    let Some(content) = content else {
+        return Ok(Settings::new());
+    };
+    let mut settings = js_json::parse_lossless(content)
         .map_err(|error| SettingsFailure::new(error.to_string()))?
         .into_object()
-        .ok_or_else(|| SettingsFailure::new("Settings must be a JSON object"))
+        .ok_or_else(|| SettingsFailure::new("Settings must be a JSON object"))?;
+    migrate_settings(&mut settings);
+    Ok(settings)
 }
 
 pub(super) fn migrate_settings(settings: &mut Settings) {
@@ -52,46 +57,49 @@ pub(super) fn migrate_settings(settings: &mut Settings) {
         settings.shift_remove("websockets");
     }
 
-    if let Some(skills_settings) = settings.get("skills").cloned().and_then(Value::into_object) {
-        if let Some(enable) = skills_settings.get("enableSkillCommands")
-            && !settings.contains_key("enableSkillCommands")
-        {
-            settings.insert("enableSkillCommands".into(), enable.clone());
-        }
-        match skills_settings.get("customDirectories").and_then(Value::as_array) {
-            Some(directories) if !directories.is_empty() => {
-                settings.insert("skills".into(), Value::Array(directories.clone()));
-            }
-            _ => {
-                settings.shift_remove("skills");
-            }
-        }
-    }
-
+    migrate_skills(settings);
     if enum_literal(settings.get("approvalPreset")).as_deref() == Some("llm-approved") {
         settings.insert("approvalPreset".into(), Value::String("llm-approved-deny".into()));
     }
+    migrate_retry(settings);
+}
 
-    if let Some(retry) = settings.get("retry").cloned().and_then(Value::into_object) {
-        let mut retry = retry;
-        if let Some(provider) = retry.get("provider") {
-            let mut provider = provider.as_object().cloned().unwrap_or_default();
-            let max_delay = retry.get("maxDelayMs").and_then(Value::as_f64);
-            let provider_delay = provider.get("maxRetryDelayMs");
-            if let Some(max_delay) = max_delay
-                && provider_delay.is_none_or(Value::is_null)
-            {
-                provider.insert("maxRetryDelayMs".into(), json_number(max_delay));
-                retry.insert("provider".into(), Value::Object(provider));
-            }
-        } else if let Some(max_delay) = retry.get("maxDelayMs").and_then(Value::as_f64) {
-            let mut provider = JsObject::new();
+fn migrate_skills(settings: &mut Settings) {
+    let Some(skills) = settings.get("skills").cloned().and_then(Value::into_object) else {
+        return;
+    };
+    if let Some(enable) = skills.get("enableSkillCommands")
+        && !settings.contains_key("enableSkillCommands")
+    {
+        settings.insert("enableSkillCommands".into(), enable.clone());
+    }
+    match skills.get("customDirectories").and_then(Value::as_array) {
+        Some(directories) if !directories.is_empty() => {
+            settings.insert("skills".into(), Value::Array(directories.clone()));
+        }
+        _ => {
+            settings.shift_remove("skills");
+        }
+    }
+}
+
+fn migrate_retry(settings: &mut Settings) {
+    let Some(mut retry) = settings.get("retry").cloned().and_then(Value::into_object) else {
+        return;
+    };
+    if let Some(max_delay) = retry.get("maxDelayMs").and_then(Value::as_f64) {
+        let mut provider = retry
+            .get("provider")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if provider.get("maxRetryDelayMs").is_none_or(Value::is_null) {
             provider.insert("maxRetryDelayMs".into(), json_number(max_delay));
             retry.insert("provider".into(), Value::Object(provider));
         }
-        retry.shift_remove("maxDelayMs");
-        settings.insert("retry".into(), Value::Object(retry));
     }
+    retry.shift_remove("maxDelayMs");
+    settings.insert("retry".into(), Value::Object(retry));
 }
 
 /// `JSON.stringify` writes non-finite numbers as `null`.

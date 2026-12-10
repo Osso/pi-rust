@@ -33,7 +33,7 @@ mod types;
 mod values;
 use loading::{
     SettingsLoad, deep_merge_settings, json_number, load_errors_for_scope, merge_settings_layers, migrate_settings,
-    parse_settings,
+    parse_migrated_settings,
 };
 use types::package_source_from_value;
 use values::{
@@ -312,12 +312,7 @@ impl SettingsManager {
             None
         })?;
 
-        let Some(content) = content else {
-            return Ok(Settings::new());
-        };
-        let mut settings = parse_settings(&content)?;
-        migrate_settings(&mut settings);
-        Ok(settings)
+        parse_migrated_settings(content.as_deref())
     }
 
     fn try_load_from_storage(

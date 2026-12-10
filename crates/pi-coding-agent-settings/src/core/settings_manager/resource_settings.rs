@@ -182,22 +182,16 @@ impl SettingsManager {
         patterns: Option<&[JsString]>,
         scope: SettingsScope,
     ) -> Result<(), SettingsFailure> {
-        if scope == SettingsScope::Project {
-            let value = patterns.map_or(Value::Null, strings_to_value);
-            return self.update_project_settings("enabledModels", &mut |settings| {
-                if value.is_null() {
-                    settings.shift_remove("enabledModels");
-                } else {
-                    settings.insert("enabledModels".into(), value.clone());
-                }
-            });
-        }
-        match patterns {
-            Some(patterns) => set_string_array(&mut self.global_settings, "enabledModels", patterns),
+        let mut update = |settings: &mut Settings| match patterns {
+            Some(patterns) => set_string_array(settings, "enabledModels", patterns),
             None => {
-                self.global_settings.shift_remove("enabledModels");
+                settings.shift_remove("enabledModels");
             }
+        };
+        if scope == SettingsScope::Project {
+            return self.update_project_settings("enabledModels", &mut update);
         }
+        update(&mut self.global_settings);
         self.mark_modified("enabledModels", None);
         self.save();
         Ok(())

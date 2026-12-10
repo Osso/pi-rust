@@ -59,7 +59,6 @@ impl FileSettingsStorage {
 
     fn persist_settings_update(
         path: &Path,
-        dir: &Path,
         source_path: &pi_js_compat::js_json::JsString,
         release: &mut Option<crate::utils::lockfile::LockGuard>,
         mut next: Option<String>,
@@ -68,9 +67,24 @@ impl FileSettingsStorage {
         if next.is_none() {
             return Ok(());
         }
+        Self::create_settings_directory(path)?;
+        if release.is_none() {
+            *release = Some(Self::acquire_lock_sync_with_retry(path)?);
+            next = Self::refresh_settings_update(path, source_path, next, apply)?;
+        }
+        if let Some(next) = next {
+            crate::utils::atomic_file::replace_file_atomically(path, next.as_bytes(), None).map_err(|error| {
+                SettingsFailure::new(pi_js_compat::node_fs::node_fs_error(&error, "open", source_path))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn create_settings_directory(path: &Path) -> Result<(), SettingsFailure> {
+        let dir = path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
         // `mkdirSync(dirname(path), { recursive: true })` runs unconditionally: an existing
         // non-directory reports EEXIST here instead of failing later at the lock.
-        fs::create_dir_all(dir).map_err(|error| {
+        fs::create_dir_all(&dir).map_err(|error| {
             SettingsFailure::new(
                 pi_js_compat::node_fs::node_fs_error(
                     &error,
@@ -79,20 +93,21 @@ impl FileSettingsStorage {
                 )
                 .to_utf8_lossy(),
             )
-        })?;
-        if release.is_none() {
-            *release = Some(Self::acquire_lock_sync_with_retry(path)?);
-            if path.exists() {
-                let current = Self::read_settings_file(path, source_path)?;
-                next = apply(Some(&current));
-            }
+        })
+    }
+
+    fn refresh_settings_update(
+        path: &Path,
+        source_path: &pi_js_compat::js_json::JsString,
+        next: Option<String>,
+        apply: &mut dyn FnMut(Option<&str>) -> Option<String>,
+    ) -> Result<Option<String>, SettingsFailure> {
+        // Another writer may have created the file before we acquired its lock.
+        if !path.exists() {
+            return Ok(next);
         }
-        if let Some(next) = next {
-            crate::utils::atomic_file::replace_file_atomically(path, next.as_bytes(), None).map_err(|error| {
-                SettingsFailure::new(pi_js_compat::node_fs::node_fs_error(&error, "open", source_path))
-            })?;
-        }
-        Ok(())
+        let current = Self::read_settings_file(path, source_path)?;
+        Ok(apply(Some(&current)))
     }
 }
 
@@ -109,22 +124,15 @@ impl SettingsStorage for FileSettingsStorage {
         let source_path = path;
         let encoded = pi_js_compat::js_json::encode_node_utf8(path);
         let path = Path::new(&encoded);
-        let dir = path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-
-        let file_exists = path.exists();
-        let mut release = if file_exists {
-            Some(Self::acquire_lock_sync_with_retry(path)?)
+        let (mut release, current) = if path.exists() {
+            let lock = Self::acquire_lock_sync_with_retry(path)?;
+            let content = Self::read_settings_file(path, source_path)?;
+            (Some(lock), Some(content))
         } else {
-            None
-        };
-
-        let current = if file_exists {
-            Some(Self::read_settings_file(path, source_path)?)
-        } else {
-            None
+            (None, None)
         };
         let next = apply(current.as_deref());
-        Self::persist_settings_update(path, &dir, source_path, &mut release, next, apply)?;
+        Self::persist_settings_update(path, source_path, &mut release, next, apply)?;
         drop(release);
         Ok(())
     }

@@ -35,24 +35,19 @@ pub struct HttpProxySettings {
 /// `parseHttpIdleTimeoutMs`: strings are trimmed, `disabled` → 0, empty → none,
 /// numeric strings re-enter as numbers; numbers must be finite and non-negative.
 pub fn parse_http_idle_timeout_ms(value: HttpIdleTimeout<'_>) -> Option<u64> {
-    match value {
-        HttpIdleTimeout::String(value) => {
-            let trimmed = js_trim(value);
-            if trimmed.eq_ignore_ascii_case("disabled") {
-                return Some(0);
-            }
-            if trimmed.is_empty() {
-                return None;
-            }
-            parse_http_idle_timeout_ms(HttpIdleTimeout::Number(parse_number(trimmed)))
-        }
-        HttpIdleTimeout::Number(value) => {
-            if !value.is_finite() || value < 0.0 {
-                return None;
-            }
-            Some(value.floor() as u64)
-        }
+    let number = match value {
+        HttpIdleTimeout::String(value) => parse_timeout_string(value)?,
+        HttpIdleTimeout::Number(value) => value,
+    };
+    (number.is_finite() && number >= 0.0).then(|| number.floor() as u64)
+}
+
+fn parse_timeout_string(value: &str) -> Option<f64> {
+    let trimmed = js_trim(value);
+    if trimmed.eq_ignore_ascii_case("disabled") {
+        return Some(0.0);
     }
+    (!trimmed.is_empty()).then(|| parse_number(trimmed))
 }
 
 pub fn format_http_idle_timeout_ms(timeout_ms: f64) -> String {
