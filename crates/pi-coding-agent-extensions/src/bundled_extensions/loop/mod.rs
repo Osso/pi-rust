@@ -488,9 +488,8 @@ fn execute_loop_tool(
     }
 
     if action == "stop" {
-        let stopped = controller.clear()?;
         return Ok(text_result(
-            if stopped { "Loop stopped" } else { "No active loop" }.to_owned(),
+            stop_loop_message(controller.clear()?),
             &LoopToolDetails {
                 action: LoopAction::Stop,
                 active: false,
@@ -500,6 +499,14 @@ fn execute_loop_tool(
         ));
     }
 
+    start_loop_tool(controller, params, ctx)
+}
+
+fn start_loop_tool(
+    controller: &LoopController,
+    params: &Value,
+    ctx: Option<ExtensionContext>,
+) -> Result<AgentToolResult, HandlerError> {
     let prompt = params
         .get("prompt")
         .and_then(Value::as_string)
@@ -550,7 +557,21 @@ fn current_loop_details(controller: &LoopController, action: LoopAction) -> Loop
 /// Bundled `loop` extension.
 pub fn loop_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let controller = LoopController::new(pi.clone());
+    register_loop_events(pi, &controller)?;
+    pi.register_tool(loop_tool_definition(controller.clone()))?;
+    pi.register_command(
+        "loop",
+        Some("Inject a recurring prompt (/loop <interval> <prompt> | /loop status | /loop stop).".into()),
+        None,
+        Arc::new(move |args, ctx: ExtensionCommandContext| {
+            let controller = controller.clone();
+            Box::pin(async move { handle_loop_command(&args, &ctx, &controller) })
+        }),
+    )
+    .map_err(HandlerError::from)
+}
 
+fn register_loop_events(pi: &ExtensionApi, controller: &LoopController) -> Result<(), HandlerError> {
     pi.on_session_start({
         let controller = controller.clone();
         move |_event: SessionStartEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
@@ -597,21 +618,7 @@ pub fn loop_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         }
     })
-    .map_err(HandlerError::new)?;
-
-    pi.register_tool(loop_tool_definition(controller.clone()))?;
-
-    pi.register_command(
-        "loop",
-        Some("Inject a recurring prompt (/loop <interval> <prompt> | /loop status | /loop stop).".into()),
-        None,
-        Arc::new(move |args, ctx: ExtensionCommandContext| {
-            let controller = controller.clone();
-            Box::pin(async move { handle_loop_command(&args, &ctx, &controller) })
-        }),
-    )
-    .map_err(HandlerError::from)?;
-    Ok(())
+    .map_err(HandlerError::new)
 }
 
 fn handle_loop_command(
@@ -628,11 +635,7 @@ fn handle_loop_command(
             ui.notify(&describe_loop(controller.status().as_ref()), Some(NotifyType::Info))?;
         }
         ParsedLoopCommand::Stop => {
-            let message = if controller.clear()? {
-                "Loop stopped"
-            } else {
-                "No active loop"
-            };
+            let message = stop_loop_message(controller.clear()?);
             ui.notify(&message.into(), Some(NotifyType::Info))?;
         }
         ParsedLoopCommand::Start { interval_ms, prompt } => {
@@ -645,6 +648,10 @@ fn handle_loop_command(
         }
     }
     Ok(())
+}
+
+fn stop_loop_message(stopped: bool) -> &'static str {
+    if stopped { "Loop stopped" } else { "No active loop" }
 }
 
 #[cfg(test)]

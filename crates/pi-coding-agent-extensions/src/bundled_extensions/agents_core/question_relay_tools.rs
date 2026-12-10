@@ -4,7 +4,7 @@ use super::mailbox_runtime::{ContactParentParams, contact_parent, current_messag
 use super::registration::tool_definition;
 use super::tool_results::tool_result;
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError};
-use crate::core::multi_agent_store::{MultiAgentStore, is_active_lifecycle};
+use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore, PersistenceTarget, is_active_lifecycle};
 use crate::core::session_control_db::{
     EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
     RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message, take_runtime_mailbox_messages_for_delivery,
@@ -181,16 +181,13 @@ fn send_questions_to_parent(
     params: &AskQuestionsParams,
     ctx: &ExtensionContext,
 ) -> Result<Inbox, HandlerError> {
-    let (Some(agent_id), Some(db)) = (ctx.multi_agent_agent_id()?, ctx.control_db_path()?) else {
+    let agent_id = ctx.multi_agent_agent_id()?.filter(|id| !id.is_empty());
+    let db = ctx.control_db_path()?.filter(|path| !path.is_empty());
+    let (Some(agent_id), Some(db)) = (agent_id, db) else {
         return Err(handler(
             "ask_questions in a child agent requires its agent identity and control database",
         ));
     };
-    if agent_id.is_empty() || db.is_empty() {
-        return Err(handler(
-            "ask_questions in a child agent requires its agent identity and control database",
-        ));
-    }
     let sent = contact_parent(
         store,
         &ContactParentParams {
@@ -292,16 +289,15 @@ fn delivered_answer_result(
 ) -> Result<AgentToolResult, HandlerError> {
     use pi_js_compat::js_json::{self, JsString, JsValue};
     let parsed = js_json::parse_lossless(&delivered.body).map_err(|error| HandlerError::new(error.into_message()))?;
-    let JsValueParts::Object(answer) = parsed.into_parts() else {
-        return Err(HandlerError::new(
-            JsString::from("Malformed question answer ") + &delivered.store_ref.message_id,
-        ));
+    let answer_type = JsValue::String("ask_questions_answer".into());
+    let answer = match parsed.into_parts() {
+        JsValueParts::Object(answer) if answer.get(&JsString::from("type")) == Some(&answer_type) => answer,
+        _ => {
+            return Err(HandlerError::new(
+                JsString::from("Malformed question answer ") + &delivered.store_ref.message_id,
+            ));
+        }
     };
-    if answer.get(&JsString::from("type")) != Some(&JsValue::String(JsString::from("ask_questions_answer"))) {
-        return Err(HandlerError::new(
-            JsString::from("Malformed question answer ") + &delivered.store_ref.message_id,
-        ));
-    }
     let answers = answer.get(&JsString::from("answers"));
     let text = format_answer_payload(answers)?;
     let cancelled = answer.get(&JsString::from("cancelled"));
@@ -383,55 +379,99 @@ fn answer_question(
     ctx: &ExtensionContext,
 ) -> Result<AgentToolResult, HandlerError> {
     let caller_id = current_message_sender_id(Some(ctx))?;
-    let target = store.get_agent(&params.agent_id);
+    let target = require_active_child(store, &params.agent_id, caller_id.as_ref())?;
+    let (persistence, session_id) = require_answer_mailbox(store, &target, ctx, &params.agent_id)?;
+    let answer = raw_json!({
+        "type": "ask_questions_answer",
+        "requestId": params.request_id,
+        "answers": params.answers,
+        "cancelled": params.cancelled == Some(true),
+    });
+    let message_id = answer_message_id(&params.agent_id, &params.request_id);
+    let session = ctx.session_manager()?;
+    let sender_session_id = session.get_session_id();
+    enqueue_stored_runtime_mailbox_message(
+        &persistence.control_db_path,
+        &EnqueueStoredRuntimeMailboxMessageInput {
+            recipient_host: None,
+            recipient: RuntimeMailboxAddress {
+                agent_id: Some(params.agent_id.clone()),
+                session_id,
+            },
+            sender: RuntimeMailboxAddress {
+                agent_id: ctx.multi_agent_agent_id()?,
+                session_id: sender_session_id,
+            },
+            kind: RuntimeMailboxMessageKind::Reply,
+            message: raw_json!({
+                "body": js_json::stringify_lossless(&answer),
+                "id": message_id,
+                "kind": "reply",
+                "status": "pending",
+                "fromAgentId": caller_id.unwrap(),
+                "toAgentId": params.agent_id,
+            }),
+            store_ref: RuntimeMailboxStoreRef {
+                message_id,
+                session_path: persistence.session_path,
+            },
+            updated_at: None,
+        },
+    )
+    .map_err(handler)?;
+    Ok(tool_result(
+        JsString::from("Answered ") + &target.display_name + " (request " + &params.request_id + ").",
+        json!({"agentId":params.agent_id,"requestId":params.request_id}),
+    ))
+}
+
+fn require_active_child(
+    store: &MultiAgentStore,
+    agent_id: &JsString,
+    caller_id: Option<&JsString>,
+) -> Result<AgentSnapshot, HandlerError> {
+    let target = store.get_agent(agent_id);
     let parent_id = target
         .as_ref()
         .and_then(|target| target.parent_id.clone())
         .unwrap_or_else(|| "main".into());
-    if caller_id.is_none() || target.is_none() || Some(&parent_id) != caller_id.as_ref() {
+    let Some(target) = target.filter(|_| Some(&parent_id) == caller_id) else {
         return Err(HandlerError::new(
-            JsString::from("Could not answer ") + &params.agent_id + ": not a direct child of this agent",
+            JsString::from("Could not answer ") + agent_id + ": not a direct child of this agent",
         ));
-    }
-    let target = target.unwrap();
+    };
     if !is_active_lifecycle(target.lifecycle) {
         return Err(HandlerError::new(
             JsString::from("Could not answer ")
-                + &params.agent_id
+                + agent_id
                 + ": inactive ("
                 + js_json::to_js_string(&js_json::to_value(&target.lifecycle).map_err(handler)?)
                     .map_err(HandlerError::new)?
                 + ")",
         ));
     }
+    Ok(target)
+}
+
+fn require_answer_mailbox(
+    store: &MultiAgentStore,
+    target: &AgentSnapshot,
+    ctx: &ExtensionContext,
+    agent_id: &JsString,
+) -> Result<(PersistenceTarget, JsString), HandlerError> {
     let persistence = store.get_persistence_target();
     let session_id = target
         .transcript
         .as_ref()
         .map(|transcript| transcript.session_id.clone());
     let db = ctx.control_db_path()?;
+    let persistence = persistence.filter(|target| Some(&target.control_db_path) == db.as_ref());
     let (Some(persistence), Some(session_id)) = (persistence, session_id) else {
         return Err(HandlerError::new(
-            JsString::from("Could not answer ") + &params.agent_id + ": runtime mailbox is unavailable",
+            JsString::from("Could not answer ") + agent_id + ": runtime mailbox is unavailable",
         ));
     };
-    if Some(&persistence.control_db_path) != db.as_ref() {
-        return Err(HandlerError::new(
-            JsString::from("Could not answer ") + &params.agent_id + ": runtime mailbox is unavailable",
-        ));
-    }
-    let answer = raw_json!({"type":"ask_questions_answer","requestId":params.request_id,"answers":params.answers,"cancelled":params.cancelled == Some(true)});
-    let message_id = answer_message_id(&params.agent_id, &params.request_id);
-    let session = ctx.session_manager()?;
-    let sender_session_id = session.get_session_id();
-    enqueue_stored_runtime_mailbox_message(&persistence.control_db_path, &EnqueueStoredRuntimeMailboxMessageInput {
-        recipient_host:None, recipient:RuntimeMailboxAddress { agent_id:Some(params.agent_id.clone()), session_id }, sender:RuntimeMailboxAddress { agent_id:ctx.multi_agent_agent_id()?, session_id:sender_session_id }, kind:RuntimeMailboxMessageKind::Reply,
-        message:raw_json!({"body":js_json::stringify_lossless(&answer),"id":message_id,"kind":"reply","status":"pending","fromAgentId":caller_id.unwrap(),"toAgentId":params.agent_id}), store_ref:RuntimeMailboxStoreRef { message_id, session_path:persistence.session_path }, updated_at:None
-    }).map_err(handler)?;
-    Ok(tool_result(
-        JsString::from("Answered ") + &target.display_name + " (request " + &params.request_id + ").",
-        json!({"agentId":params.agent_id,"requestId":params.request_id}),
-    ))
+    Ok((persistence, session_id))
 }
 pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentStore>) -> Result<(), HandlerError> {
     let mut ask = ask_questions::create_ask_questions_tool_definition();

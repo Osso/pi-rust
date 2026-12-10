@@ -33,32 +33,34 @@ struct Choice {
     request: Option<Value>,
 }
 
+impl Choice {
+    fn notice(label: &str, status: &str) -> Self {
+        Self {
+            text: format!("{label}: {status}").into(),
+            request: None,
+        }
+    }
+}
+
 fn append_choices(choices: &mut Vec<Choice>, source: &str, reply: &Value) -> Result<(), HandlerError> {
-    let label = if source == "broker" {
-        "Secrets Broker"
+    let (label, field) = if source == "broker" {
+        ("Secrets Broker", "grants")
     } else {
-        "Network"
+        ("Network", "rules")
     };
     if reply["status"] == "unavailable" {
-        choices.push(Choice {
-            text: format!("{label}: not available").into(),
-            request: None,
-        });
+        choices.push(Choice::notice(label, "not available"));
         return Ok(());
     }
-    let field = if source == "broker" { "grants" } else { "rules" };
     let entries = reply[field]
         .as_array()
         .ok_or_else(|| HandlerError::new(format!("Invalid {label} grants response")))?;
     if entries.is_empty() {
-        choices.push(Choice {
-            text: format!("{label}: no grants").into(),
-            request: None,
-        });
+        choices.push(Choice::notice(label, "no grants"));
         return Ok(());
     }
     for entry in entries {
-        choices.push(choose_entry(source, entry)?);
+        choices.push(revocation_choice(source, entry)?);
     }
     choices.push(Choice {
         text: format!("Revoke all {label} grants").into(),
@@ -67,7 +69,7 @@ fn append_choices(choices: &mut Vec<Choice>, source: &str, reply: &Value) -> Res
     Ok(())
 }
 
-fn choose_entry(source: &str, entry: &Value) -> Result<Choice, HandlerError> {
+fn revocation_choice(source: &str, entry: &Value) -> Result<Choice, HandlerError> {
     if source == "broker" {
         let scope = entry["scope"]
             .as_str()

@@ -194,13 +194,29 @@ impl SupervisorSessionServer {
     ) -> Result<(), HandlerError> {
         self.close_withdrawn_escalations(control_db_path)?;
         if !context.is_idle()? {
-            if has_pending_supervisor_approval_request(control_db_path.clone()).map_err(control_db_error)? {
-                self.chat_interrupted.store(true, Ordering::Release);
-                context.abort()?;
-            }
-            return Ok(());
+            return self.interrupt_chat_for_approval(context, control_db_path);
         }
+        self.serve_claimed_requests(context, control_db_path).await?;
+        self.resume_interrupted_chat(context)
+    }
 
+    fn interrupt_chat_for_approval(
+        &self,
+        context: &ExtensionContext,
+        control_db_path: &JsString,
+    ) -> Result<(), HandlerError> {
+        if has_pending_supervisor_approval_request(control_db_path.clone()).map_err(control_db_error)? {
+            self.chat_interrupted.store(true, Ordering::Release);
+            context.abort()?;
+        }
+        Ok(())
+    }
+
+    async fn serve_claimed_requests(
+        self: &Arc<Self>,
+        context: &ExtensionContext,
+        control_db_path: &JsString,
+    ) -> Result<(), HandlerError> {
         while self.is_active() && context.is_idle()? && !context.has_pending_messages()? {
             let Some(request) =
                 claim_next_supervisor_request(control_db_path.clone(), &self.claim_token).map_err(control_db_error)?
@@ -216,7 +232,10 @@ impl SupervisorSessionServer {
                 self.ask_user_after_escalation(context.clone(), control_db_path.clone(), &request)?;
             }
         }
+        Ok(())
+    }
 
+    fn resume_interrupted_chat(&self, context: &ExtensionContext) -> Result<(), HandlerError> {
         if self.chat_interrupted.load(Ordering::Acquire) && context.is_idle()? {
             self.chat_interrupted.store(false, Ordering::Release);
             self.pi
@@ -573,12 +592,8 @@ pub fn read_supervisor_response_after(
         } else {
             None
         };
-        for part in &assistant.content {
-            if let AssistantContent::ToolCall(call) = part
-                && call.name == SUPERVISOR_RESPONSE_TOOL_NAME
-            {
-                response = Some(JsValue::Object(call.arguments.clone()));
-            }
+        for arguments in assistant.content.iter().filter_map(supervisor_response_arguments) {
+            response = Some(JsValue::Object(arguments.clone()));
         }
     }
 
@@ -589,6 +604,13 @@ pub fn read_supervisor_response_after(
         return Err(js_format!("Supervisor model request failed: {}", error));
     }
     Err("Supervisor turn ended without a supervisor_response call".into())
+}
+
+fn supervisor_response_arguments(content: &AssistantContent) -> Option<&JsObject> {
+    match content {
+        AssistantContent::ToolCall(call) if call.name == SUPERVISOR_RESPONSE_TOOL_NAME => Some(&call.arguments),
+        _ => None,
+    }
 }
 
 fn custom_text_message(
