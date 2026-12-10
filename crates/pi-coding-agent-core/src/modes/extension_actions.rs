@@ -44,20 +44,24 @@ pub fn command_context_actions(session: SharedSession, runtime: SharedRuntime) -
             let runtime = reload_runtime.clone();
             Box::pin(async move { runtime.reload(None).await.map_err(HandlerError::from) })
         }),
-        restart: Arc::new(move |options: Option<RestartOptions>| {
-            let runtime = restart_runtime.clone();
-            Box::pin(async move {
-                let (notice, process) = options.map_or((None, false), |options| {
-                    (options.notice, options.process.unwrap_or(false))
-                });
-                let runtime = runtime.clone();
-                runtime
-                    .restart(notice.as_ref(), process)
-                    .await
-                    .map_err(HandlerError::from)
-            })
-        }),
+        restart: command_restart_callback(restart_runtime),
     }
+}
+
+fn command_restart_callback(restart_runtime: SharedRuntime) -> crate::core::extensions::types::RestartHandler {
+    Arc::new(move |options: Option<RestartOptions>| {
+        let runtime = restart_runtime.clone();
+        Box::pin(async move {
+            let (notice, process) = options.map_or((None, false), |options| {
+                (options.notice, options.process.unwrap_or(false))
+            });
+            let runtime = runtime.clone();
+            runtime
+                .restart(notice.as_ref(), process)
+                .await
+                .map_err(HandlerError::from)
+        })
+    })
 }
 
 fn command_navigate_tree_callback(

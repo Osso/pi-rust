@@ -172,6 +172,23 @@ impl RadiusPresence {
         self.state.lock().unwrap().coordinator.as_ref().and_then(Weak::upgrade)
     }
     async fn post(&self, path: &JsString, body: Value, read_json: bool) -> Result<Value, RadiusError> {
+        let request = self.build_post_request(path, &body)?;
+        let response = self.fetch.fetch(request, None).await.map_err(|e| e.message)?;
+        let status = response.status;
+        if (200..300).contains(&status) && !read_json {
+            return Ok(Value::Null);
+        }
+        let text = read_body_text(response.body).await.map_err(|e| e.message)?;
+        if !(200..300).contains(&status) {
+            return Err(RadiusError {
+                status: Some(status),
+                message: js_format!("Radius request failed: {} {}", status, text),
+            });
+        }
+        pi_js_compat::js_json::parse_lossless(text).map_err(|error| error.into_message().into())
+    }
+    /// Authenticated JSON POST to `path` under the Radius orchestrator base URL.
+    fn build_post_request(&self, path: &JsString, body: &Value) -> Result<HttpRequest, RadiusError> {
         let env = (self.options.env)();
         let base = radius_orchestrator_base_url(&env)?;
         let url = url::Url::parse(&encode_node_utf8(&base))
@@ -188,25 +205,9 @@ impl RadiusPresence {
                 ),
                 ("Content-Type".into(), "application/json".into()),
             ],
-            body: Some(pi_js_compat::js_json::stringify_lossless(&body).into_bytes()),
+            body: Some(pi_js_compat::js_json::stringify_lossless(body).into_bytes()),
         };
-        let response = self.fetch.fetch(request, None).await.map_err(|e| e.message)?;
-        let status = response.status;
-        if (200..300).contains(&status) && !read_json {
-            return Ok(Value::Null);
-        }
-        let text = read_body_text(response.body).await.map_err(|e| e.message)?;
-        if !(200..300).contains(&status) {
-            return Err(RadiusError {
-                status: Some(status),
-                message: js_format!("Radius request failed: {} {}", status, text),
-            });
-        }
-        if read_json {
-            pi_js_compat::js_json::parse_lossless(text).map_err(|error| error.into_message().into())
-        } else {
-            Ok(Value::Null)
-        }
+        Ok(request)
     }
     pub async fn start(self: &Arc<Self>, label: Option<JsString>) -> Result<Option<Value>, JsString> {
         if !self.enabled() {
@@ -432,32 +433,40 @@ impl RadiusPresence {
             if !self.enabled() {
                 return;
             }
-            let radius_id = {
-                let state = self.state.lock().unwrap();
-                let Some(heartbeat) = state.pis.get(id) else {
-                    return;
-                };
-                heartbeat.radius_id.clone()
+            let Some(radius_id) = self.pi_radius_id(id) else {
+                return;
             };
             let result = self
                 .post(&js_format!("pis/{}/heartbeat", radius_id), json!({}), false)
                 .await;
             match result {
                 Ok(_) => {
-                    let interval = {
-                        let mut state = self.state.lock().unwrap();
-                        let Some(heartbeat) = state.pis.get_mut(id) else {
-                            return;
-                        };
-                        heartbeat.not_found = 0;
-                        heartbeat.transient = 0;
-                        heartbeat.interval
-                    };
-                    self.schedule_pi(id, interval);
+                    if let Some(interval) = self.reset_pi_failures(id) {
+                        self.schedule_pi(id, interval);
+                    }
                 }
                 Err(error) => self.retry_pi(id, error).await,
             }
         })
+    }
+    fn pi_radius_id(&self, id: &JsString) -> Option<JsString> {
+        let state = self.state.lock().unwrap();
+        state.pis.get(id).map(|heartbeat| heartbeat.radius_id.clone())
+    }
+    /// Clears the Pi's failure counters and returns its heartbeat interval; `None` once untracked.
+    fn reset_pi_failures(&self, id: &JsString) -> Option<u64> {
+        let mut state = self.state.lock().unwrap();
+        let heartbeat = state.pis.get_mut(id)?;
+        heartbeat.not_found = 0;
+        heartbeat.transient = 0;
+        Some(heartbeat.interval)
+    }
+    /// Counts one more transient failure and returns the new count; `None` once untracked.
+    fn record_pi_transient_failure(&self, id: &JsString) -> Option<u32> {
+        let mut state = self.state.lock().unwrap();
+        let heartbeat = state.pis.get_mut(id)?;
+        heartbeat.transient += 1;
+        Some(heartbeat.transient)
     }
     async fn retry_pi(self: &Arc<Self>, id: &JsString, error: RadiusError) {
         let (recover, delay, count) = {
@@ -474,6 +483,9 @@ impl RadiusPresence {
             self.schedule_pi(id, delay);
             return;
         }
+        self.recover_pi_registration(id).await;
+    }
+    async fn recover_pi_registration(self: &Arc<Self>, id: &JsString) {
         match self.re_register_pi(id).await {
             Ok(true) => {}
             Ok(false) => {
@@ -489,13 +501,8 @@ impl RadiusPresence {
                 self.schedule_pi(id, delay);
             }
             Err(error) => {
-                let count = {
-                    let mut state = self.state.lock().unwrap();
-                    let Some(heartbeat) = state.pis.get_mut(id) else {
-                        return;
-                    };
-                    heartbeat.transient += 1;
-                    heartbeat.transient
+                let Some(count) = self.record_pi_transient_failure(id) else {
+                    return;
                 };
                 let delay = compute_backoff_delay_ms(count, (self.options.random)());
                 log_retry(&js_format!("Radius Pi {}", id), "re-registration", delay, count, &error);

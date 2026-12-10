@@ -274,23 +274,14 @@ impl DefaultPackageManager {
         let project_dirs = resource_dirs(project_base_dir);
         let (project_agents_skill_dirs, project_tool_skill_dirs) =
             self.collect_project_skill_dirs(home, user_agents_skills_dir)?;
+        let scope = AutoResourceScope {
+            dirs: &project_dirs,
+            metadata: &project_metadata,
+            settings: project_settings,
+            base_dir: project_base_dir,
+        };
 
-        Self::add_resources(
-            accumulator,
-            ResourceType::Extensions,
-            collect_auto_extension_entries(&project_dirs.extensions),
-            &project_metadata,
-            &project_settings.extensions,
-            project_base_dir,
-        )?;
-        Self::add_resources(
-            accumulator,
-            ResourceType::Skills,
-            collect_auto_skill_entries(&project_dirs.skills, SkillDiscoveryMode::Pi),
-            &project_metadata,
-            &project_settings.skills,
-            project_base_dir,
-        )?;
+        scope.add_extensions_and_skills(accumulator)?;
         Self::add_ancestor_skill_resources(
             accumulator,
             &project_agents_skill_dirs,
@@ -305,25 +296,7 @@ impl DefaultPackageManager {
             &project_metadata,
             project_settings,
         )?;
-        Self::add_resources(
-            accumulator,
-            ResourceType::Prompts,
-            collect_auto_prompt_entries(&project_dirs.prompts),
-            &project_metadata,
-            &project_settings.prompts,
-            project_base_dir,
-        )?;
-        if accumulator.discovers(ResourceType::Themes) {
-            Self::add_resources(
-                accumulator,
-                ResourceType::Themes,
-                collect_auto_theme_entries(&project_dirs.themes),
-                &project_metadata,
-                &project_settings.themes,
-                project_base_dir,
-            )?;
-        }
-        Ok(())
+        scope.add_prompts_and_themes(accumulator)
     }
 
     /// Ancestor `.agents/skills` and tool skill dirs, excluding the user's own home skill dirs.
@@ -360,22 +333,13 @@ impl DefaultPackageManager {
         user_dirs: &ResourceDirs,
         user_agents_skills_dir: &JsString,
     ) -> Result<(), PackageManagerError> {
-        Self::add_resources(
-            accumulator,
-            ResourceType::Extensions,
-            collect_auto_extension_entries(&user_dirs.extensions),
-            user_metadata,
-            &global_settings.extensions,
-            global_base_dir,
-        )?;
-        Self::add_resources(
-            accumulator,
-            ResourceType::Skills,
-            collect_auto_skill_entries(&user_dirs.skills, SkillDiscoveryMode::Pi),
-            user_metadata,
-            &global_settings.skills,
-            global_base_dir,
-        )?;
+        let scope = AutoResourceScope {
+            dirs: user_dirs,
+            metadata: user_metadata,
+            settings: global_settings,
+            base_dir: global_base_dir,
+        };
+        scope.add_extensions_and_skills(accumulator)?;
 
         let user_agents_base_dir = node_dirname(user_agents_skills_dir);
         let agents_metadata = PathMetadata {
@@ -390,26 +354,7 @@ impl DefaultPackageManager {
             &global_settings.skills,
             &user_agents_base_dir,
         )?;
-
-        Self::add_resources(
-            accumulator,
-            ResourceType::Prompts,
-            collect_auto_prompt_entries(&user_dirs.prompts),
-            user_metadata,
-            &global_settings.prompts,
-            global_base_dir,
-        )?;
-        if accumulator.discovers(ResourceType::Themes) {
-            Self::add_resources(
-                accumulator,
-                ResourceType::Themes,
-                collect_auto_theme_entries(&user_dirs.themes),
-                user_metadata,
-                &global_settings.themes,
-                global_base_dir,
-            )?;
-        }
-        Ok(())
+        scope.add_prompts_and_themes(accumulator)
     }
 
     pub(super) fn add_ancestor_skill_resources(
@@ -465,5 +410,57 @@ impl DefaultPackageManager {
             }
         }
         files
+    }
+}
+
+/// Auto-discovered resource directories of one scope with their metadata and settings overrides.
+struct AutoResourceScope<'a> {
+    dirs: &'a ResourceDirs,
+    metadata: &'a PathMetadata,
+    settings: &'a PackageSettingsSnapshot,
+    base_dir: &'a JsString,
+}
+
+impl AutoResourceScope<'_> {
+    fn add_extensions_and_skills(&self, accumulator: &mut ResourceAccumulator) -> Result<(), PackageManagerError> {
+        DefaultPackageManager::add_resources(
+            accumulator,
+            ResourceType::Extensions,
+            collect_auto_extension_entries(&self.dirs.extensions),
+            self.metadata,
+            &self.settings.extensions,
+            self.base_dir,
+        )?;
+        DefaultPackageManager::add_resources(
+            accumulator,
+            ResourceType::Skills,
+            collect_auto_skill_entries(&self.dirs.skills, SkillDiscoveryMode::Pi),
+            self.metadata,
+            &self.settings.skills,
+            self.base_dir,
+        )
+    }
+
+    /// Prompts, then themes when the accumulator discovers themes.
+    fn add_prompts_and_themes(&self, accumulator: &mut ResourceAccumulator) -> Result<(), PackageManagerError> {
+        DefaultPackageManager::add_resources(
+            accumulator,
+            ResourceType::Prompts,
+            collect_auto_prompt_entries(&self.dirs.prompts),
+            self.metadata,
+            &self.settings.prompts,
+            self.base_dir,
+        )?;
+        if !accumulator.discovers(ResourceType::Themes) {
+            return Ok(());
+        }
+        DefaultPackageManager::add_resources(
+            accumulator,
+            ResourceType::Themes,
+            collect_auto_theme_entries(&self.dirs.themes),
+            self.metadata,
+            &self.settings.themes,
+            self.base_dir,
+        )
     }
 }

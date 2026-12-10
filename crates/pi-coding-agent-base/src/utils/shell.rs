@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
+use indexmap::IndexSet;
 use rustix::process::{Pid, Signal, kill_process_group};
 
 use crate::config::get_bin_dir;
@@ -245,31 +246,28 @@ pub fn signal_exit_code(signal: &str) -> i32 {
     }
 }
 
-fn tracked_detached_child_pids() -> &'static Mutex<Vec<u32>> {
-    static TRACKED: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
-    TRACKED.get_or_init(|| Mutex::new(Vec::new()))
+fn tracked_detached_child_pids() -> &'static Mutex<IndexSet<u32>> {
+    static TRACKED: OnceLock<Mutex<IndexSet<u32>>> = OnceLock::new();
+    TRACKED.get_or_init(|| Mutex::new(IndexSet::new()))
 }
 
-fn tracked_pids() -> std::sync::MutexGuard<'static, Vec<u32>> {
+fn tracked_pids() -> std::sync::MutexGuard<'static, IndexSet<u32>> {
     tracked_detached_child_pids()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-fn foreground_cancellation_markers() -> std::sync::MutexGuard<'static, Vec<std::path::PathBuf>> {
-    static MARKERS: OnceLock<Mutex<Vec<std::path::PathBuf>>> = OnceLock::new();
+fn foreground_cancellation_markers() -> std::sync::MutexGuard<'static, IndexSet<std::path::PathBuf>> {
+    static MARKERS: OnceLock<Mutex<IndexSet<std::path::PathBuf>>> = OnceLock::new();
     MARKERS
-        .get_or_init(|| Mutex::new(Vec::new()))
+        .get_or_init(|| Mutex::new(IndexSet::new()))
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Registers the marker file that tells a runner process to kill its foreground payload.
 pub fn track_foreground_cancellation_marker(path: std::path::PathBuf) {
-    let mut markers = foreground_cancellation_markers();
-    if !markers.contains(&path) {
-        markers.push(path);
-    }
+    foreground_cancellation_markers().insert(path);
 }
 
 pub fn untrack_foreground_cancellation_marker(path: &std::path::Path) {
@@ -292,10 +290,7 @@ pub fn cancel_tracked_foreground_jobs() {
 
 /// Detached children are tracked so they can be killed on parent shutdown.
 pub fn track_detached_child_pid(pid: u32) {
-    let mut tracked = tracked_pids();
-    if !tracked.contains(&pid) {
-        tracked.push(pid);
-    }
+    tracked_pids().insert(pid);
 }
 
 pub fn untrack_detached_child_pid(pid: u32) {
@@ -303,7 +298,7 @@ pub fn untrack_detached_child_pid(pid: u32) {
 }
 
 pub fn kill_tracked_detached_children() {
-    let pids: Vec<u32> = std::mem::take(&mut tracked_pids());
+    let pids: IndexSet<u32> = std::mem::take(&mut tracked_pids());
     for pid in pids {
         kill_process_tree(pid);
     }

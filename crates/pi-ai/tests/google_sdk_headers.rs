@@ -11,26 +11,33 @@ fn normalize_sdk_runtime_versions(capture: &mut Value, model: &Value, stream: &V
     let Some(requests) = capture.get_mut("requests").and_then(Value::as_array_mut) else {
         return;
     };
+    let sdk_header_names = ["user-agent", "x-goog-api-client"];
+    let normalized_names: Vec<_> = sdk_header_names
+        .into_iter()
+        .filter(|name| !configured.contains(*name))
+        .collect();
     for request in requests {
-        for name in ["user-agent", "x-goog-api-client"] {
-            if configured.contains(name) {
-                continue;
-            }
-            if let Some(Value::String(value)) = request.get_mut("headers").and_then(|headers| headers.get_mut(name)) {
-                *value = value
-                    .split(' ')
-                    .map(|component| {
-                        if component.starts_with("gl-node/") {
-                            "gl-node/<host-version>"
-                        } else {
-                            component
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
+        for name in &normalized_names {
+            if let Some(Value::String(value)) = request.get_mut("headers").and_then(|headers| headers.get_mut(*name)) {
+                *value = mask_node_runtime_version(value);
             }
         }
     }
+}
+
+/// Replaces the `gl-node/<version>` component, which varies with the host Node.
+fn mask_node_runtime_version(header: &str) -> String {
+    header
+        .split(' ')
+        .map(|component| {
+            if component.starts_with("gl-node/") {
+                "gl-node/<host-version>"
+            } else {
+                component
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[test]

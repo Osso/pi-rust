@@ -89,31 +89,8 @@ impl FooterComponent {
             return cached.clone();
         }
 
-        let context_usage = self.session_override.as_ref().map_or_else(
-            || {
-                self.session.get_context_usage().map(|usage| FooterContextUsage {
-                    context_window: usage.context_window,
-                    percent: Some(usage.percent),
-                })
-            },
-            |override_| {
-                override_.context_usage.map(|usage| FooterContextUsage {
-                    context_window: usage.context_window,
-                    percent: usage.percent,
-                })
-            },
-        );
-        let override_manager = self
-            .session_override
-            .as_ref()
-            .and_then(|override_| override_.session_manager.clone());
-        let session_manager = override_manager.or_else(|| {
-            self.session_override.is_none().then(|| {
-                crate::core::readonly_session_manager::create_readonly_session_manager(
-                    self.session.session_manager_handle(),
-                )
-            })
-        });
+        let context_usage = self.read_context_usage();
+        let session_manager = self.footer_session_manager();
         let mut data = SessionFooterData {
             input: 0.0,
             output: 0.0,
@@ -133,6 +110,125 @@ impl FooterComponent {
         accumulate_footer_usage(&mut data, entries);
         self.cached_session_data = Some(data.clone());
         data
+    }
+
+    /// Context usage from the session override, or from the live session.
+    fn read_context_usage(&self) -> Option<FooterContextUsage> {
+        let Some(override_) = self.session_override.as_ref() else {
+            return self.session.get_context_usage().map(|usage| FooterContextUsage {
+                context_window: usage.context_window,
+                percent: Some(usage.percent),
+            });
+        };
+        override_.context_usage.map(|usage| FooterContextUsage {
+            context_window: usage.context_window,
+            percent: usage.percent,
+        })
+    }
+
+    /// The override's session manager when overridden; otherwise a read-only view of the live session.
+    fn footer_session_manager(
+        &self,
+    ) -> Option<pi_coding_agent_tools::core::readonly_session_manager::ReadonlySessionManager> {
+        match self.session_override.as_ref() {
+            Some(override_) => override_.session_manager.clone(),
+            None => Some(crate::core::readonly_session_manager::create_readonly_session_manager(
+                self.session.session_manager_handle(),
+            )),
+        }
+    }
+}
+
+/// Context window and percentage values shown in the footer stats.
+struct FooterContextDisplay {
+    context_window: f64,
+    percent_value: f64,
+    percent_text: String,
+}
+
+fn footer_context_display(
+    context_usage: Option<FooterContextUsage>,
+    displayed_model: Option<&Model>,
+) -> FooterContextDisplay {
+    let context_window = context_usage
+        .as_ref()
+        .map(|usage| usage.context_window)
+        .or_else(|| displayed_model.map(|model| model.context_window))
+        .unwrap_or(0.0);
+    let percent = context_usage.as_ref().and_then(|usage| usage.percent);
+    FooterContextDisplay {
+        context_window,
+        percent_value: percent.unwrap_or(0.0),
+        percent_text: percent.map_or_else(|| "?".to_owned(), |percent| to_fixed(percent, 1)),
+    }
+}
+
+/// Truncates the stats line to `width` and returns it with its visible width.
+fn fit_stats_left(stats_left: JsString, width: usize) -> (JsString, usize) {
+    let stats_left_width = visible_width(&stats_left);
+    if stats_left_width <= width {
+        return (stats_left, stats_left_width);
+    }
+    let truncated = truncate(&stats_left, width, "...");
+    let truncated_width = visible_width(&truncated);
+    (truncated, truncated_width)
+}
+
+/// Right-aligns the model label after the stats, truncating it when space is short.
+fn place_right_label(right_side: JsString, right_side_width: usize, stats_left_width: usize, width: usize) -> JsString {
+    let total_needed = stats_left_width + FOOTER_MIN_PADDING + right_side_width;
+    if total_needed <= width {
+        let padding = " ".repeat(width - stats_left_width - right_side_width);
+        return js_format!("{}{}", padding, right_side);
+    }
+    let available_for_right = width.saturating_sub(stats_left_width + FOOTER_MIN_PADDING);
+    if available_for_right == 0 {
+        return JsString::default();
+    }
+    let truncated_right = truncate(&right_side, available_for_right, "");
+    let truncated_right_width = visible_width(&truncated_right);
+    let padding = " ".repeat(width.saturating_sub(stats_left_width + truncated_right_width));
+    js_format!("{}{}", padding, truncated_right)
+}
+
+/// Token, cache, and cache-hit stats; zero (falsy) counters are omitted.
+fn token_stat_parts(session_data: &SessionFooterData) -> Vec<JsString> {
+    let counters = [
+        ("↑", session_data.input),
+        ("↓", session_data.output),
+        ("R", session_data.cache_read),
+        ("W", session_data.cache_write),
+    ];
+    let mut parts: Vec<JsString> = counters
+        .into_iter()
+        .filter(|(_, value)| is_truthy(&JsValue::Number(*value)))
+        .map(|(prefix, value)| js_format!("{}{}", prefix, format_tokens(value)))
+        .collect();
+    let has_cache_usage = session_data.cache_read > 0.0 || session_data.cache_write > 0.0;
+    if has_cache_usage && let Some(rate) = session_data.latest_cache_hit_rate {
+        parts.push(js_format!("CH{}%", to_fixed(rate, 1)));
+    }
+    parts
+}
+
+const FOOTER_MIN_PADDING: usize = 2;
+const CONTEXT_ERROR_PERCENT: f64 = 90.0;
+const CONTEXT_WARNING_PERCENT: f64 = 70.0;
+
+fn context_stat_part(context: &FooterContextDisplay, auto_compact_enabled: bool) -> JsString {
+    let auto_indicator = if auto_compact_enabled { " (auto)" } else { "" };
+    let context_window = format_tokens(context.context_window);
+    let context_percent_display = if context.percent_text == "?" {
+        format!("?/{context_window}{auto_indicator}")
+    } else {
+        format!("{}%/{context_window}{auto_indicator}", context.percent_text)
+    };
+    if context.percent_value > CONTEXT_ERROR_PERCENT {
+        with_theme(|theme| theme.fg(ThemeColor::Error, &context_percent_display))
+    } else if context.percent_value > CONTEXT_WARNING_PERCENT {
+        with_theme(|theme| theme.fg(ThemeColor::Warning, &context_percent_display))
+    } else {
+        context_percent_display.into()
     }
 }
 
@@ -157,41 +253,12 @@ fn accumulate_footer_usage(data: &mut SessionFooterData, entries: Vec<crate::cor
 
 impl FooterComponent {
     pub fn render_checked(&mut self, width: usize) -> Result<Vec<JsString>, CallbackError> {
-        let (displayed_model, displayed_thinking_level) = if let Some(view) = &self.session_override {
-            (view.model.clone(), view.thinking_level.clone())
-        } else {
-            let (model, level) = self.session.agent().model_and_thinking_level();
-            (Some(model), level.as_str().into())
-        };
+        let (displayed_model, displayed_thinking_level) = self.displayed_model_and_thinking_level();
         let session_data = self.get_session_data();
-
-        let context_usage = session_data.context_usage;
-        let context_window = context_usage
-            .as_ref()
-            .map(|usage| usage.context_window)
-            .or_else(|| displayed_model.as_ref().map(|model| model.context_window))
-            .unwrap_or(0.0);
-        let context_percent_value = context_usage.as_ref().and_then(|usage| usage.percent).unwrap_or(0.0);
-        let context_percent = context_usage
-            .as_ref()
-            .and_then(|usage| usage.percent)
-            .map_or_else(|| "?".to_owned(), |percent| to_fixed(percent, 1));
-
+        let context = footer_context_display(session_data.context_usage, displayed_model.as_ref());
         let pwd = self.render_pwd(&session_data);
-
-        let mut stats_left = self.render_stats_left(
-            &session_data,
-            displayed_model.as_ref(),
-            context_window,
-            context_percent_value,
-            &context_percent,
-        );
-        let mut stats_left_width = visible_width(&stats_left);
-        if stats_left_width > width {
-            stats_left = truncate(&stats_left, width, "...");
-            stats_left_width = visible_width(&stats_left);
-        }
-
+        let stats_left = self.render_stats_left(&session_data, displayed_model.as_ref(), &context);
+        let (stats_left, stats_left_width) = fit_stats_left(stats_left, width);
         let remainder = self.fit_model_label(
             displayed_model.as_ref(),
             &displayed_thinking_level,
@@ -216,6 +283,14 @@ impl FooterComponent {
         Ok(lines)
     }
 
+    fn displayed_model_and_thinking_level(&self) -> (Option<Model>, JsString) {
+        if let Some(view) = &self.session_override {
+            return (view.model.clone(), view.thinking_level.clone());
+        }
+        let (model, level) = self.session.agent().model_and_thinking_level();
+        (Some(model), level.as_str().into())
+    }
+
     fn fit_model_label(
         &self,
         displayed_model: Option<&Model>,
@@ -223,7 +298,6 @@ impl FooterComponent {
         stats_left_width: usize,
         width: usize,
     ) -> JsString {
-        let min_padding = 2;
         let model_name = displayed_model
             .filter(|model| !model.id.is_empty())
             .map_or("no-model", |model| model.id.as_str());
@@ -238,7 +312,7 @@ impl FooterComponent {
         {
             let label = js_format!("({}) {}", model.provider, model_label);
             let label_width = visible_width(&label);
-            (stats_left_width + min_padding + label_width <= width).then_some((label, label_width))
+            (stats_left_width + FOOTER_MIN_PADDING + label_width <= width).then_some((label, label_width))
         } else {
             None
         };
@@ -246,22 +320,7 @@ impl FooterComponent {
             let label_width = visible_width(&model_label);
             (model_label, label_width)
         });
-        let total_needed = stats_left_width + min_padding + right_side_width;
-
-        if total_needed <= width {
-            let padding = " ".repeat(width - stats_left_width - right_side_width);
-            js_format!("{}{}", padding, right_side)
-        } else {
-            let available_for_right = width.saturating_sub(stats_left_width + min_padding);
-            if available_for_right > 0 {
-                let truncated_right = truncate(&right_side, available_for_right, "");
-                let truncated_right_width = visible_width(&truncated_right);
-                let padding = " ".repeat(width.saturating_sub(stats_left_width + truncated_right_width));
-                js_format!("{}{}", padding, truncated_right)
-            } else {
-                JsString::default()
-            }
-        }
+        place_right_label(right_side, right_side_width, stats_left_width, width)
     }
 
     fn render_pwd(&self, session_data: &SessionFooterData) -> JsString {
@@ -294,31 +353,13 @@ impl FooterComponent {
         &self,
         session_data: &SessionFooterData,
         displayed_model: Option<&Model>,
-        context_window: f64,
-        context_percent_value: f64,
-        context_percent: &str,
+        context: &FooterContextDisplay,
     ) -> JsString {
         let mut stats_parts: Vec<JsString> = Vec::new();
         if let Some(executable_name) = self.footer_data.get_executable_name().filter(|name| !name.is_empty()) {
             stats_parts.push(js_format!("[{}]", executable_name));
         }
-        if is_truthy(&JsValue::Number(session_data.input)) {
-            stats_parts.push(js_format!("↑{}", format_tokens(session_data.input)));
-        }
-        if is_truthy(&JsValue::Number(session_data.output)) {
-            stats_parts.push(js_format!("↓{}", format_tokens(session_data.output)));
-        }
-        if is_truthy(&JsValue::Number(session_data.cache_read)) {
-            stats_parts.push(js_format!("R{}", format_tokens(session_data.cache_read)));
-        }
-        if is_truthy(&JsValue::Number(session_data.cache_write)) {
-            stats_parts.push(js_format!("W{}", format_tokens(session_data.cache_write)));
-        }
-        if (session_data.cache_read > 0.0 || session_data.cache_write > 0.0)
-            && let Some(rate) = session_data.latest_cache_hit_rate
-        {
-            stats_parts.push(js_format!("CH{}%", to_fixed(rate, 1)));
-        }
+        stats_parts.extend(token_stat_parts(session_data));
 
         let using_subscription =
             displayed_model.is_some_and(|model| self.session.model_registry().is_using_oauth(model));
@@ -330,20 +371,7 @@ impl FooterComponent {
             ));
         }
 
-        let auto_indicator = if self.auto_compact_enabled { " (auto)" } else { "" };
-        let context_percent_display = if context_percent == "?" {
-            format!("?/{}{auto_indicator}", format_tokens(context_window))
-        } else {
-            format!("{context_percent}%/{}{auto_indicator}", format_tokens(context_window))
-        };
-        let context_percent_str = if context_percent_value > 90.0 {
-            with_theme(|theme| theme.fg(ThemeColor::Error, &context_percent_display))
-        } else if context_percent_value > 70.0 {
-            with_theme(|theme| theme.fg(ThemeColor::Warning, &context_percent_display))
-        } else {
-            context_percent_display.into()
-        };
-        stats_parts.push(context_percent_str);
+        stats_parts.push(context_stat_part(context, self.auto_compact_enabled));
         if are_experimental_features_enabled() {
             stats_parts.push(js_format!(
                 "{} {}",

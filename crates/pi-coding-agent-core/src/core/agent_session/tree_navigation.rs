@@ -1,5 +1,34 @@
 use super::*;
 
+const TREE_NAVIGATION_WHILE_COMPACTING: &str =
+    "Wait for the current compaction or tree navigation to finish before navigating the session tree.";
+const TREE_NAVIGATION_WHILE_STREAMING: &str =
+    "Wait for the current response to finish before navigating the session tree.";
+
+/// Branch summary chosen for a tree navigation.
+struct ResolvedTreeSummary {
+    text: Option<JsString>,
+    details: Option<JsValue>,
+    from_extension: bool,
+}
+
+impl ResolvedTreeSummary {
+    fn from_extension(summary: Option<crate::core::extensions::types::SessionTreeSummary>) -> Self {
+        match summary {
+            Some(summary) => Self {
+                text: Some(summary.summary),
+                details: summary.details,
+                from_extension: true,
+            },
+            None => Self {
+                text: None,
+                details: None,
+                from_extension: false,
+            },
+        }
+    }
+}
+
 impl AgentSession {
     /// Navigates to a different node in the session tree.
     pub async fn navigate_tree(
@@ -8,15 +37,11 @@ impl AgentSession {
         options: NavigateTreeOptions,
     ) -> Result<NavigateTreeResult, AgentSessionError> {
         if self.is_compacting() {
-            return Err(error(
-                "Wait for the current compaction or tree navigation to finish before navigating the session tree.",
-            ));
+            return Err(error(TREE_NAVIGATION_WHILE_COMPACTING));
         }
         let turn_start_guard = self.inner.turn_start_lock.lock().await;
         if self.is_streaming() {
-            return Err(error(
-                "Wait for the current response to finish before navigating the session tree.",
-            ));
+            return Err(error(TREE_NAVIGATION_WHILE_STREAMING));
         }
         let Some((mut preparation, target_entry)) = self.prepare_tree_navigation(target_id, options)? else {
             return Ok(NavigateTreeResult {
@@ -27,44 +52,45 @@ impl AgentSession {
             });
         };
 
-        let controller_abort = AbortController::new();
-        let abort = controller_abort.signal();
-        *lock(&self.inner.branch_summary_abort_controller) = Some(controller_abort.clone());
+        let abort = self.install_branch_summary_abort();
         let runner = self.extension_runner();
         let extension_summary = match self.apply_tree_preparation(&runner, &mut preparation, &abort).await {
             Ok(summary) => summary,
             Err(aborted) => return Ok(self.cancel_tree_navigation(aborted)),
         };
-
-        let mut summary_text: Option<JsString> = None;
-        let mut summary_details = None;
-        let mut from_extension = false;
-        if preparation.user_wants_summary && !preparation.entries_to_summarize.is_empty() && extension_summary.is_none()
-        {
-            let result = self.generate_tree_summary(&preparation, &abort).await?;
-            if result.aborted == Some(true) {
-                return Ok(self.cancel_tree_navigation(Some(true)));
-            }
-            if let Some(summary_error) = result.error {
-                *lock(&self.inner.branch_summary_abort_controller) = None;
-                return Err(error(summary_error));
-            }
-            summary_text = result.summary;
-            summary_details = Some(pi_js_compat::js_json!({
-                "readFiles": result.read_files.unwrap_or_default(),
-                "modifiedFiles": result.modified_files.unwrap_or_default(),
-            }));
-        } else if let Some(summary) = extension_summary {
-            summary_text = Some(summary.summary);
-            summary_details = summary.details;
-            from_extension = true;
-        }
-
-        let (editor_text, summary_entry, had_summary) = self.apply_tree_navigation(
+        let Some(summary) = self
+            .resolve_tree_summary(&preparation, extension_summary, &abort)
+            .await?
+        else {
+            return Ok(self.cancel_tree_navigation(Some(true)));
+        };
+        self.commit_tree_navigation(
+            turn_start_guard,
+            &runner,
             &target_entry,
             target_id,
-            summary_text,
-            summary_details,
+            preparation,
+            summary,
+        )
+        .await
+    }
+
+    /// Moves the leaf, releases the turn-start lock, and notifies `session_tree` handlers.
+    async fn commit_tree_navigation(
+        &self,
+        turn_start_guard: tokio::sync::MutexGuard<'_, ()>,
+        runner: &ExtensionRunner,
+        target_entry: &SessionEntry,
+        target_id: &JsString,
+        preparation: crate::core::extensions::types::TreePreparation,
+        summary: ResolvedTreeSummary,
+    ) -> Result<NavigateTreeResult, AgentSessionError> {
+        let from_extension = summary.from_extension;
+        let (editor_text, summary_entry, had_summary) = self.apply_tree_navigation(
+            target_entry,
+            target_id,
+            summary.text,
+            summary.details,
             from_extension,
             preparation.label,
         )?;
@@ -72,7 +98,7 @@ impl AgentSession {
         *lock(&self.inner.branch_summary_abort_controller) = None;
         drop(turn_start_guard);
         self.emit_session_tree_event(
-            &runner,
+            runner,
             preparation.old_leaf_id,
             summary_entry.as_ref(),
             had_summary,
@@ -85,6 +111,44 @@ impl AgentSession {
             aborted: None,
             summary_entry,
         })
+    }
+
+    fn install_branch_summary_abort(&self) -> AbortSignal {
+        let controller_abort = AbortController::new();
+        let abort = controller_abort.signal();
+        *lock(&self.inner.branch_summary_abort_controller) = Some(controller_abort);
+        abort
+    }
+
+    /// Generates the requested branch summary or adopts the extension summary; `None` means aborted.
+    async fn resolve_tree_summary(
+        &self,
+        preparation: &crate::core::extensions::types::TreePreparation,
+        extension_summary: Option<crate::core::extensions::types::SessionTreeSummary>,
+        abort: &AbortSignal,
+    ) -> Result<Option<ResolvedTreeSummary>, AgentSessionError> {
+        let wants_generated_summary = preparation.user_wants_summary
+            && !preparation.entries_to_summarize.is_empty()
+            && extension_summary.is_none();
+        if !wants_generated_summary {
+            return Ok(Some(ResolvedTreeSummary::from_extension(extension_summary)));
+        }
+        let result = self.generate_tree_summary(preparation, abort).await?;
+        if result.aborted == Some(true) {
+            return Ok(None);
+        }
+        if let Some(summary_error) = result.error {
+            *lock(&self.inner.branch_summary_abort_controller) = None;
+            return Err(error(summary_error));
+        }
+        Ok(Some(ResolvedTreeSummary {
+            text: result.summary,
+            details: Some(pi_js_compat::js_json!({
+                "readFiles": result.read_files.unwrap_or_default(),
+                "modifiedFiles": result.modified_files.unwrap_or_default(),
+            })),
+            from_extension: false,
+        }))
     }
 
     pub(super) fn prepare_tree_navigation(

@@ -156,7 +156,7 @@ pub struct AgentSessionRuntime {
 
 struct RuntimeInner {
     state: Mutex<RuntimeState>,
-    reported_diagnostics: Mutex<Vec<AgentSessionRuntimeDiagnostic>>,
+    reported_diagnostics: Mutex<std::collections::HashSet<AgentSessionRuntimeDiagnostic>>,
     create_runtime: CreateAgentSessionRuntimeFactory,
     lifecycle: Arc<tokio::sync::Mutex<()>>,
     startup_archive: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -247,7 +247,7 @@ impl AgentSessionRuntime {
                     process_restarter: default_process_restarter(),
                     host_transition_executor: None,
                 }),
-                reported_diagnostics: Mutex::new(Vec::new()),
+                reported_diagnostics: Mutex::new(std::collections::HashSet::new()),
                 create_runtime,
                 lifecycle: Arc::new(tokio::sync::Mutex::new(())),
                 startup_archive: Mutex::new(None),
@@ -278,15 +278,10 @@ impl AgentSessionRuntime {
     pub fn take_unreported_diagnostics(&self) -> Vec<AgentSessionRuntimeDiagnostic> {
         let diagnostics = self.diagnostics();
         let mut reported = lock(&self.inner.reported_diagnostics);
-        let mut unreported = Vec::new();
-        for diagnostic in diagnostics {
-            if reported.contains(&diagnostic) {
-                continue;
-            }
-            reported.push(diagnostic.clone());
-            unreported.push(diagnostic);
-        }
-        unreported
+        diagnostics
+            .into_iter()
+            .filter(|diagnostic| reported.insert(diagnostic.clone()))
+            .collect()
     }
 
     /// Drains pending settings load/write errors as warnings worded

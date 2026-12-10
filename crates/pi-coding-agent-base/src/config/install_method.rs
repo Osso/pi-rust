@@ -226,76 +226,92 @@ fn get_self_update_command_for_method(
     target: &SelfUpdatePackageTarget,
     npm_command: Option<&[JsString]>,
 ) -> Option<SelfUpdateCommand> {
-    let renamed = target.package_name != *installed_package_name;
-    let install_spec = target.install_spec().clone();
-    let installed = installed_package_name.clone();
+    let change = PackageChange {
+        renamed: target.package_name != *installed_package_name,
+        install_spec: target.install_spec().clone(),
+        installed: installed_package_name.clone(),
+    };
     let (install_step, uninstall_step) = match method {
         InstallMethod::BunBinary | InstallMethod::Unknown => return None,
-        InstallMethod::Pnpm => {
-            let bin_dir_args = pnpm_bin_dir_args(context);
-            let install_args = [
-                js_strings(&["install", "-g", "--ignore-scripts", "--config.minimumReleaseAge=0"]),
-                bin_dir_args.clone(),
-                vec![install_spec],
-            ];
-            let uninstall_args = [js_strings(&["remove", "-g"]), bin_dir_args, vec![installed]];
-            (
-                make_step("pnpm".into(), install_args.concat()),
-                renamed.then(|| make_step("pnpm".into(), uninstall_args.concat())),
-            )
+        InstallMethod::Pnpm => pnpm_update_steps(context, change),
+        InstallMethod::Yarn => {
+            change.global_update_steps("yarn", &["global", "add", "--ignore-scripts"], &["global", "remove"])
         }
-        InstallMethod::Yarn => (
-            make_step(
-                "yarn".into(),
-                [js_strings(&["global", "add", "--ignore-scripts"]), vec![install_spec]].concat(),
-            ),
-            renamed.then(|| {
-                make_step(
-                    "yarn".into(),
-                    [js_strings(&["global", "remove"]), vec![installed]].concat(),
-                )
-            }),
+        InstallMethod::Bun => change.global_update_steps(
+            "bun",
+            &["install", "-g", "--ignore-scripts", "--minimum-release-age=0"],
+            &["uninstall", "-g"],
         ),
-        InstallMethod::Bun => (
-            make_step(
-                "bun".into(),
-                [
-                    js_strings(&["install", "-g", "--ignore-scripts", "--minimum-release-age=0"]),
-                    vec![install_spec],
-                ]
-                .concat(),
-            ),
-            renamed.then(|| {
-                make_step(
-                    "bun".into(),
-                    [js_strings(&["uninstall", "-g"]), vec![installed]].concat(),
-                )
-            }),
-        ),
-        InstallMethod::Npm => {
-            let (command, npm_args) = split_npm_command(npm_command);
-            let inferred = if npm_command.is_some_and(|args| !args.is_empty()) {
-                None
-            } else {
-                get_inferred_npm_install(context)
-            };
-            let mut prefix_args = npm_args;
-            if let Some((_, prefix)) = inferred {
-                prefix_args.extend(["--prefix".into(), JsString::from(prefix)]);
-            }
-            let install_args = [
-                prefix_args.clone(),
-                js_strings(&["install", "-g", "--ignore-scripts", "--min-release-age=0"]),
-                vec![install_spec],
-            ];
-            let uninstall_args = [prefix_args, js_strings(&["uninstall", "-g"]), vec![installed]];
-            (
-                make_step(command.clone(), install_args.concat()),
-                renamed.then(|| make_step(command, uninstall_args.concat())),
-            )
-        }
+        InstallMethod::Npm => npm_update_steps(context, npm_command, change),
     };
     Some(make_command(install_step, uninstall_step))
+}
+
+/// Install step plus the uninstall step needed when the package was renamed.
+type UpdateSteps = (SelfUpdateCommandStep, Option<SelfUpdateCommandStep>);
+
+/// Package being installed and the currently installed package it replaces.
+struct PackageChange {
+    renamed: bool,
+    install_spec: JsString,
+    installed: JsString,
+}
+
+impl PackageChange {
+    /// `<command> <install_args> <spec>`, plus `<command> <uninstall_args> <installed>` when renamed.
+    fn global_update_steps(self, command: &str, install_args: &[&str], uninstall_args: &[&str]) -> UpdateSteps {
+        let install = make_step(
+            command.into(),
+            [js_strings(install_args), vec![self.install_spec]].concat(),
+        );
+        let uninstall = self.renamed.then(|| {
+            make_step(
+                command.into(),
+                [js_strings(uninstall_args), vec![self.installed]].concat(),
+            )
+        });
+        (install, uninstall)
+    }
+}
+
+fn pnpm_update_steps(context: &InstallContext, change: PackageChange) -> UpdateSteps {
+    let bin_dir_args = pnpm_bin_dir_args(context);
+    let install_args = [
+        js_strings(&["install", "-g", "--ignore-scripts", "--config.minimumReleaseAge=0"]),
+        bin_dir_args.clone(),
+        vec![change.install_spec],
+    ];
+    let uninstall_args = [js_strings(&["remove", "-g"]), bin_dir_args, vec![change.installed]];
+    (
+        make_step("pnpm".into(), install_args.concat()),
+        change
+            .renamed
+            .then(|| make_step("pnpm".into(), uninstall_args.concat())),
+    )
+}
+
+/// Explicit npm command args, else `--prefix` for an inferred npm global install.
+fn npm_update_steps(context: &InstallContext, npm_command: Option<&[JsString]>, change: PackageChange) -> UpdateSteps {
+    let (command, npm_args) = split_npm_command(npm_command);
+    let inferred = if npm_command.is_some_and(|args| !args.is_empty()) {
+        None
+    } else {
+        get_inferred_npm_install(context)
+    };
+    let mut prefix_args = npm_args;
+    if let Some((_, prefix)) = inferred {
+        prefix_args.extend(["--prefix".into(), JsString::from(prefix)]);
+    }
+    let install_args = [
+        prefix_args.clone(),
+        js_strings(&["install", "-g", "--ignore-scripts", "--min-release-age=0"]),
+        vec![change.install_spec],
+    ];
+    let uninstall_args = [prefix_args, js_strings(&["uninstall", "-g"]), vec![change.installed]];
+    (
+        make_step(command.clone(), install_args.concat()),
+        change.renamed.then(|| make_step(command, uninstall_args.concat())),
+    )
 }
 
 pub(super) fn js_strings(values: &[&str]) -> Vec<JsString> {

@@ -413,16 +413,9 @@ impl AgentSession {
         let Some(theme) = current_theme_if_initialized() else {
             return Err(error("Theme not initialized. Call initTheme() first."));
         };
-        let weak = Arc::downgrade(&self.inner);
-        let get_tool_definition = Arc::new(move |name: &str| {
-            let inner = weak.upgrade()?;
-            AgentSession { inner }
-                .find_tool_definition(name)
-                .map(|entry| entry.html_definition)
-        });
         let cwd = lock(&self.inner.session_manager).get_cwd().to_owned();
         let tool_renderer = create_tool_html_renderer(ToolHtmlRendererDeps {
-            get_tool_definition,
+            get_tool_definition: self.html_tool_definition_lookup(),
             theme,
             cwd,
             width: None,
@@ -441,6 +434,17 @@ impl AgentSession {
         )
         .await
         .map_err(|export_error| error(export_error.message()))
+    }
+
+    /// Looks up HTML tool definitions without keeping the session alive.
+    fn html_tool_definition_lookup(&self) -> crate::core::export_html::ToolDefinitionLookup {
+        let weak = Arc::downgrade(&self.inner);
+        Arc::new(move |name: &str| {
+            let inner = weak.upgrade()?;
+            AgentSession { inner }
+                .find_tool_definition(name)
+                .map(|entry| entry.html_definition)
+        })
     }
 
     /// Text content of the last assistant message.

@@ -82,11 +82,11 @@ impl Highlighter<'_> {
             self.mode_buffer.push_str(self.code.slice(self.index, found_index));
             let advance = match self.process_lexeme(found) {
                 Lexeme::Advance(advance) => advance,
-                Lexeme::Illegal => return self.illegal_result(),
+                Lexeme::Illegal => return self.escaped_result(true),
             };
             self.index = found_index + advance;
             if self.iterations > 100_000 && self.iterations > (self.index as u64) * 3 {
-                return self.safe_mode_result();
+                return self.escaped_result(false);
             }
         }
         self.mode_buffer.push_str(self.code.slice(self.index, self.code.len()));
@@ -101,22 +101,12 @@ impl Highlighter<'_> {
         }
     }
 
-    fn illegal_result(&mut self) -> Highlighted {
+    /// The whole input HTML-escaped with no highlighting: after an illegal lexeme, or in safe mode.
+    fn escaped_result(&mut self, illegal: bool) -> Highlighted {
         Highlighted {
             value: escape_html(self.code),
             relevance: 0.0,
-            illegal: true,
-            language: String::new(),
-            top: self.top_mode(),
-            emitter: std::mem::take(&mut self.emitter),
-        }
-    }
-
-    fn safe_mode_result(&mut self) -> Highlighted {
-        Highlighted {
-            value: escape_html(self.code),
-            relevance: 0.0,
-            illegal: false,
+            illegal,
             language: String::new(),
             top: self.top_mode(),
             emitter: std::mem::take(&mut self.emitter),
@@ -392,25 +382,10 @@ impl Highlighter<'_> {
         let sub_language = self.language.modes[self.top_mode()].sub_language.clone();
         let result = match sub_language {
             Some(SubLanguage::One(name)) => {
-                let Some(entry) = resolve_language(&JsString::from(&name)) else {
-                    self.emitter.add_text(buffer);
+                let Some(result) = self.highlight_named_sub_language(name, buffer) else {
                     return;
                 };
-                let continuation = self.continuations.get(&entry.key).copied();
-                let mut continuations = std::mem::take(&mut self.continuations);
-                let result = highlight_compiled(
-                    entry.compiled(),
-                    &Arc::new(buffer),
-                    true,
-                    continuation,
-                    &mut continuations,
-                );
-                self.continuations = continuations;
-                self.continuations.insert(entry.key.clone(), result.top);
-                Highlighted {
-                    language: name,
-                    ..result
-                }
+                result
             }
             Some(SubLanguage::Many(subset)) => {
                 // An empty embedded list means all languages; an empty caller subset means none.
@@ -432,6 +407,29 @@ impl Highlighter<'_> {
             self.relevance += result.relevance;
         }
         self.emitter.add_sublanguage(result.emitter, &result.language);
+    }
+
+    /// Highlights `buffer` as `name`, resuming its continuation; unknown languages emit plain text and return `None`.
+    fn highlight_named_sub_language(&mut self, name: String, buffer: JsString) -> Option<Highlighted> {
+        let Some(entry) = resolve_language(&JsString::from(&name)) else {
+            self.emitter.add_text(buffer);
+            return None;
+        };
+        let continuation = self.continuations.get(&entry.key).copied();
+        let mut continuations = std::mem::take(&mut self.continuations);
+        let result = highlight_compiled(
+            entry.compiled(),
+            &Arc::new(buffer),
+            true,
+            continuation,
+            &mut continuations,
+        );
+        self.continuations = continuations;
+        self.continuations.insert(entry.key.clone(), result.top);
+        Some(Highlighted {
+            language: name,
+            ..result
+        })
     }
 
     fn process_continuations(&mut self) {

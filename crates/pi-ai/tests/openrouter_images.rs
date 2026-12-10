@@ -58,14 +58,9 @@ fn options(api_key: &str) -> ImagesOptions {
 }
 
 fn options_with_fetch(api_key: &str, fetch: Arc<dyn Fetch>) -> ImagesOptions {
-    ImagesOptions {
-        request: ImagesRequestOptions {
-            api_key: Some((api_key.to_owned()).into()),
-            fetch: Some(fetch),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
+    let mut options = options(api_key);
+    options.request.fetch = Some(fetch);
+    options
 }
 
 fn success_body() -> String {

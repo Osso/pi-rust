@@ -50,59 +50,14 @@ pub fn default_runtime_factory(options: DefaultRuntimeFactoryOptions) -> CreateA
     Arc::new(move |request| {
         let options = options.clone();
         Box::pin(async move {
-            let services =
-                create_agent_session_services(crate::core::agent_session_services::CreateAgentSessionServicesOptions {
-                    cwd: request.cwd.clone(),
-                    agent_dir: Some(request.agent_dir.clone()),
-                    settings_manager: None,
-                    model_registry: None,
-                    auth_storage: None,
-                    extension_flag_values: None,
-                    resource_loader_options: None,
-                    resource_loader: Some(options.resource_loader),
-                    resource_loader_reload_options: None,
-                })
-                .await?;
-            let result: CreateAgentSessionResult = create_agent_session_from_services(
-                crate::core::agent_session_services::CreateAgentSessionFromServicesOptions {
-                    no_supervisor: request.no_supervisor,
-                    services: AgentSessionServices {
-                        cwd: services.cwd.clone(),
-                        agent_dir: services.agent_dir.clone(),
-                        model_registry: services.model_registry.clone(),
-                        auth_storage: services.auth_storage.clone(),
-                        settings_manager: Arc::clone(&services.settings_manager),
-                        resource_loader: Arc::clone(&services.resource_loader),
-                        diagnostics: services.diagnostics.clone(),
-                    },
-                    session_manager: request.session_manager,
-                    model: options.model.clone(),
-                    thinking_level: options.thinking_level,
-                    scoped_models: options.scoped_models.clone(),
-                    tools: options.tools.clone(),
-                    exclude_tools: options.exclude_tools.clone(),
-                    no_tools: options.no_tools,
-                    permission_prompt_tool: options.permission_prompt_tool.clone(),
-                    multi_agent_runtime_role: None,
-                    multi_agent_execution_capability: None,
-                    custom_tools: options.custom_tools.clone(),
-                    base_tools: options.base_tools.clone(),
-                    multi_agent_store: None,
-                    on_shared_channel_message_delivered: None,
-                    session_start_event: request.session_start_event,
-                    tool_session: false,
-                },
-            )
+            let services = create_agent_session_services(default_factory_services_options(
+                &request,
+                Arc::clone(&options.resource_loader),
+            ))
             .await?;
-            let services = AgentSessionServices {
-                cwd: services.cwd,
-                agent_dir: services.agent_dir,
-                model_registry: services.model_registry,
-                auth_storage: services.auth_storage,
-                settings_manager: services.settings_manager,
-                resource_loader: services.resource_loader,
-                diagnostics: services.diagnostics,
-            };
+            let result: CreateAgentSessionResult =
+                create_agent_session_from_services(options.into_from_services_options(request, services.clone()))
+                    .await?;
             Ok(CreateAgentSessionRuntimeResult {
                 session: result.session,
                 services,
@@ -111,6 +66,52 @@ pub fn default_runtime_factory(options: DefaultRuntimeFactoryOptions) -> CreateA
             })
         })
     })
+}
+
+fn default_factory_services_options(
+    request: &CreateAgentSessionRuntimeOptions,
+    resource_loader: Arc<dyn crate::core::resource_loader::ResourceLoader>,
+) -> crate::core::agent_session_services::CreateAgentSessionServicesOptions {
+    crate::core::agent_session_services::CreateAgentSessionServicesOptions {
+        cwd: request.cwd.clone(),
+        agent_dir: Some(request.agent_dir.clone()),
+        settings_manager: None,
+        model_registry: None,
+        auth_storage: None,
+        extension_flag_values: None,
+        resource_loader_options: None,
+        resource_loader: Some(resource_loader),
+        resource_loader_reload_options: None,
+    }
+}
+
+impl DefaultRuntimeFactoryOptions {
+    fn into_from_services_options(
+        self,
+        request: CreateAgentSessionRuntimeOptions,
+        services: AgentSessionServices,
+    ) -> crate::core::agent_session_services::CreateAgentSessionFromServicesOptions {
+        crate::core::agent_session_services::CreateAgentSessionFromServicesOptions {
+            no_supervisor: request.no_supervisor,
+            services,
+            session_manager: request.session_manager,
+            model: self.model,
+            thinking_level: self.thinking_level,
+            scoped_models: self.scoped_models,
+            tools: self.tools,
+            exclude_tools: self.exclude_tools,
+            no_tools: self.no_tools,
+            permission_prompt_tool: self.permission_prompt_tool,
+            multi_agent_runtime_role: None,
+            multi_agent_execution_capability: None,
+            custom_tools: self.custom_tools,
+            base_tools: self.base_tools,
+            multi_agent_store: None,
+            on_shared_channel_message_delivered: None,
+            session_start_event: request.session_start_event,
+            tool_session: false,
+        }
+    }
 }
 
 /// Options for [`default_runtime_factory`].

@@ -68,19 +68,7 @@ impl AgentSession {
             },
         )
         .await;
-        lock(&self.inner.settings_manager).reload();
-        let (steering_mode, follow_up_mode) = {
-            let settings = lock(&self.inner.settings_manager);
-            (settings.get_steering_mode(), settings.get_follow_up_mode())
-        };
-        self.inner.agent.set_steering_mode(steering_mode);
-        self.inner.agent.set_follow_up_mode(follow_up_mode);
-        self.inner.model_registry.refresh().map_err(AgentSessionError::from)?;
-        self.inner
-            .resource_loader
-            .reload()
-            .await
-            .map_err(AgentSessionError::new)?;
+        self.reload_settings_and_resources().await?;
         self.build_runtime(
             Some(self.active_tool_names_for_reload()),
             Some(previous_flag_values),
@@ -102,6 +90,23 @@ impl AgentSession {
         self.extend_resources_with_reason(crate::core::extensions::types::ResourcesDiscoverReason::Reload)
             .await?;
         Ok(())
+    }
+
+    /// Reloads settings into the agent queue modes, then refreshes models and resources.
+    async fn reload_settings_and_resources(&self) -> Result<(), AgentSessionError> {
+        lock(&self.inner.settings_manager).reload();
+        let (steering_mode, follow_up_mode) = {
+            let settings = lock(&self.inner.settings_manager);
+            (settings.get_steering_mode(), settings.get_follow_up_mode())
+        };
+        self.inner.agent.set_steering_mode(steering_mode);
+        self.inner.agent.set_follow_up_mode(follow_up_mode);
+        self.inner.model_registry.refresh().map_err(AgentSessionError::from)?;
+        self.inner
+            .resource_loader
+            .reload()
+            .await
+            .map_err(AgentSessionError::new)
     }
 
     pub(super) fn apply_extension_bindings(&self, runner: &ExtensionRunner) {

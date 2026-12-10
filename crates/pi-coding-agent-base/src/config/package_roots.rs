@@ -184,15 +184,10 @@ pub(super) fn is_managed_by_global_package_manager(
 }
 
 fn path_comparison_candidates(path: &JsString) -> Result<Vec<JsString>, ConfigError> {
-    let mut candidates = Vec::new();
-    for resolve_symlinks in [false, true] {
-        if let Some(candidate) = normalize_existing_path_for_comparison(path, resolve_symlinks)?
-            && !candidates.contains(&candidate)
-        {
-            candidates.push(candidate);
-        }
-    }
-    Ok(candidates)
+    let lexical = normalize_existing_path_for_comparison(path, false)?;
+    let real = normalize_existing_path_for_comparison(path, true)?;
+    let distinct_real = real.filter(|candidate| lexical.as_ref() != Some(candidate));
+    Ok(lexical.into_iter().chain(distinct_real).collect())
 }
 
 /// `resolve(path)` (which reads `process.cwd()` and throws when it is gone), then `realpathSync`.

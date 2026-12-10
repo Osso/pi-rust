@@ -1,5 +1,12 @@
 use super::*;
 
+fn read_runtime_process_identity() -> crate::core::runtime_process::ProcessIdentity {
+    // Parse this during session construction; a failure propagates.
+    let instance_id = crate::core::session_control_db::get_runtime_process_instance_id()
+        .expect("runtime process identity must be readable");
+    serde_json::from_str(instance_id).expect("runtime process identity must be valid JSON")
+}
+
 impl AgentSession {
     pub(super) fn find_tool_definition(&self, name: &str) -> Option<ToolDefinitionEntry> {
         lock(&self.inner.tool_definitions)
@@ -52,11 +59,7 @@ impl AgentSession {
         let persistence = store.get_persistence_target()?;
         let control_db_path = self.runtime_mailbox_control_db_path()?;
         let id_store = Arc::clone(store);
-        // Parse this during session construction; a failure propagates.
-        let instance_id = crate::core::session_control_db::get_runtime_process_instance_id()
-            .expect("runtime process identity must be readable");
-        let process_identity: crate::core::runtime_process::ProcessIdentity =
-            serde_json::from_str(instance_id).expect("runtime process identity must be valid JSON");
+        let process_identity = read_runtime_process_identity();
         let coordinator = Arc::new(LifecycleCoordinator::new(LifecycleCoordinatorOptions {
             control_db_path: control_db_path.clone(),
             create_agent_id: Arc::new(move || {

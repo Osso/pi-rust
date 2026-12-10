@@ -141,7 +141,7 @@ impl SettingsScope {
 }
 
 /// One recorded load or write failure.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SettingsError {
     pub scope: SettingsScope,
     pub message: JsString,

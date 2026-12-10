@@ -1,5 +1,21 @@
 use super::*;
 
+/// Auth env first, then request env; request values win on duplicate names.
+fn merge_request_env(
+    auth: Option<pi_ai::types::ProviderEnv>,
+    request: Option<pi_ai::types::ProviderEnv>,
+) -> Option<pi_ai::types::ProviderEnv> {
+    match (auth, request) {
+        (None, None) => None,
+        (auth, request) => Some(
+            auth.into_iter()
+                .flatten()
+                .chain(request.into_iter().flatten())
+                .collect(),
+        ),
+    }
+}
+
 pub(super) struct SdkProviderRuntime {
     pub(super) settings: Arc<Mutex<SettingsManager>>,
     model_registry: ModelRegistry,
@@ -48,27 +64,14 @@ impl SdkProviderRuntime {
             ResolvedRequestAuth::Ok { api_key, headers, env } => (api_key, headers, env),
             ResolvedRequestAuth::Err { error } => return Err(CallbackError::new(error)),
         };
-        let diagnostic_context = ProviderDiagnosticContext::for_next_request(
-            lock(&self.session_manager).get_session_id().to_owned(),
-            &self.logical_request_number,
-        );
-        *lock(&self.last_diagnostic_request) = Some(ProviderDiagnosticRequest::new(&model, diagnostic_context.clone()));
+        let diagnostic_context = self.start_diagnostic_request(&model);
         options.stream.on_diagnostic = Some(wrap_on_diagnostic(
             Arc::clone(&self.provider_diagnostics),
             diagnostic_context.clone(),
             options.stream.on_diagnostic.take(),
         ));
-        let env = match (env, options.stream.request.env.take()) {
-            (None, None) => None,
-            (auth, request) => Some(
-                auth.into_iter()
-                    .flatten()
-                    .chain(request.into_iter().flatten())
-                    .collect(),
-            ),
-        };
         options.stream.request.api_key = api_key;
-        options.stream.request.env = env;
+        options.stream.request.env = merge_request_env(env, options.stream.request.env.take());
         options.stream.request.headers = crate::core::provider_attribution::merge_provider_attribution_headers(
             &model,
             &lock(&self.settings),
@@ -84,6 +87,16 @@ impl SdkProviderRuntime {
             options.stream.on_retry.take(),
         ));
         pi_ai::compat::stream_simple(model, context, options)
+    }
+
+    /// Numbers the next logical request and records it for session retry diagnostics.
+    fn start_diagnostic_request(&self, model: &Model) -> ProviderDiagnosticContext {
+        let diagnostic_context = ProviderDiagnosticContext::for_next_request(
+            lock(&self.session_manager).get_session_id().to_owned(),
+            &self.logical_request_number,
+        );
+        *lock(&self.last_diagnostic_request) = Some(ProviderDiagnosticRequest::new(model, diagnostic_context.clone()));
+        diagnostic_context
     }
 
     fn apply_request_timeouts(&self, options: &mut SimpleStreamOptions) -> Result<(), CallbackError> {

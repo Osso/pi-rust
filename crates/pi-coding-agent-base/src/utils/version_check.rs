@@ -171,21 +171,21 @@ pub fn compare_semver(left: &Semver, right: &Semver) -> i32 {
         (true, true) => 0,
         (true, false) => 1,
         (false, true) => -1,
-        (false, false) => {
-            for (left_identifier, right_identifier) in left.prerelease.iter().zip(right.prerelease.iter()) {
-                match compare_identifiers(left_identifier, right_identifier) {
-                    Ordering::Equal => {}
-                    Ordering::Less => return -1,
-                    Ordering::Greater => return 1,
-                }
-            }
-            match left.prerelease.len().cmp(&right.prerelease.len()) {
-                Ordering::Equal => 0,
-                Ordering::Less => -1,
-                Ordering::Greater => 1,
-            }
-        }
+        (false, false) => match compare_prerelease(&left.prerelease, &right.prerelease) {
+            Ordering::Equal => 0,
+            Ordering::Less => -1,
+            Ordering::Greater => 1,
+        },
     }
+}
+
+/// First differing identifier decides; otherwise the shorter prerelease sorts first.
+fn compare_prerelease(left: &[String], right: &[String]) -> std::cmp::Ordering {
+    left.iter()
+        .zip(right)
+        .map(|(left_identifier, right_identifier)| compare_identifiers(left_identifier, right_identifier))
+        .find(|ordering| ordering.is_ne())
+        .unwrap_or_else(|| left.len().cmp(&right.len()))
 }
 
 /// `comparePackageVersions`: `None` when either side is not a valid version.

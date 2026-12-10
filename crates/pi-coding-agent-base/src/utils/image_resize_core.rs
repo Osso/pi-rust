@@ -102,23 +102,9 @@ pub fn resize_image_or_explain(
     let original_width = image.get_width();
     let original_height = image.get_height();
 
-    if original_width <= limits.max_width
-        && original_height <= limits.max_height
-        && input_base64_size < limits.max_bytes
-    {
-        return Ok(ResizedImage {
-            data: buffer_to_base64(input_bytes),
-            mime_type: if mime_type.is_empty() {
-                format!("image/{}", image_format(mime_type))
-            } else {
-                mime_type.to_owned()
-            },
-            original_width,
-            original_height,
-            width: original_width,
-            height: original_height,
-            was_resized: false,
-        });
+    let fits_dimensions = original_width <= limits.max_width && original_height <= limits.max_height;
+    if fits_dimensions && input_base64_size < limits.max_bytes {
+        return Ok(unresized_image(input_bytes, mime_type, original_width, original_height));
     }
 
     let dimensions = target_dimensions(original_width, original_height, limits);
@@ -132,6 +118,23 @@ pub fn resize_image_or_explain(
         height,
         was_resized: true,
     })
+}
+
+/// The input returned as-is, base64-encoded.
+fn unresized_image(input_bytes: &[u8], mime_type: &str, width: u32, height: u32) -> ResizedImage {
+    ResizedImage {
+        data: buffer_to_base64(input_bytes),
+        mime_type: if mime_type.is_empty() {
+            format!("image/{}", image_format(mime_type))
+        } else {
+            mime_type.to_owned()
+        },
+        original_width: width,
+        original_height: height,
+        width,
+        height,
+        was_resized: false,
+    }
 }
 
 fn find_fitting_encoding(
@@ -188,13 +191,8 @@ fn next_dimension(value: u32) -> u32 {
 
 /// `Array.from(new Set([jpegQuality, 85, 70, 55, 40]))`.
 fn quality_steps(jpeg_quality: u8) -> Vec<u8> {
-    let mut steps = Vec::new();
-    for quality in [jpeg_quality, 85, 70, 55, 40] {
-        if !steps.contains(&quality) {
-            steps.push(quality);
-        }
-    }
-    steps
+    let fallback_qualities = [85, 70, 55, 40].into_iter().filter(|quality| *quality != jpeg_quality);
+    std::iter::once(jpeg_quality).chain(fallback_qualities).collect()
 }
 
 fn encode_candidates(image: &PhotonImage, width: u32, height: u32, qualities: &[u8]) -> Option<Vec<Candidate>> {

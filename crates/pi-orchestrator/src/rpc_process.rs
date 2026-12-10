@@ -71,6 +71,25 @@ pub fn random_uuid() -> Result<JsString, JsString> {
     ))
 }
 
+/// Node's `options.cwd` argument validation error.
+fn validate_spawn_cwd(cwd: &JsString) -> Result<(), JsString> {
+    match pi_js_compat::node_fs::node_path_argument_error(cwd) {
+        Some(error) => Err(error
+            .message
+            .replace("The argument 'path'", "The property 'options.cwd'")),
+        None => Ok(()),
+    }
+}
+
+fn command_program(command: &Command) -> Result<JsString, JsString> {
+    let program = command
+        .as_std()
+        .get_program()
+        .to_str()
+        .ok_or("RPC executable must be UTF-8")?;
+    Ok(JsString::from(program))
+}
+
 impl RpcProcessInstance {
     pub fn spawn(cwd: &JsString) -> Result<Self, JsString> {
         let executable = std::env::current_exe().map_err(|e| JsString::from(e.to_string()))?;
@@ -84,18 +103,8 @@ impl RpcProcessInstance {
         )
     }
     pub fn spawn_command(command: &mut Command, cwd: &JsString) -> Result<Self, JsString> {
-        if let Some(error) = pi_js_compat::node_fs::node_path_argument_error(cwd) {
-            return Err(error
-                .message
-                .replace("The argument 'path'", "The property 'options.cwd'"));
-        }
-        let program = JsString::from(
-            command
-                .as_std()
-                .get_program()
-                .to_str()
-                .ok_or("RPC executable must be UTF-8")?,
-        );
+        validate_spawn_cwd(cwd)?;
+        let program = command_program(command)?;
         let mut child = command
             .current_dir(encode_node_utf8(cwd))
             .stdin(Stdio::piped())

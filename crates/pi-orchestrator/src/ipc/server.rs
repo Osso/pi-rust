@@ -52,34 +52,44 @@ pub async fn start_ipc_server(path: &JsString, handler: Arc<dyn IpcRequestHandle
     remove_stale_socket(path).await?;
     let listener = UnixListener::bind(encode_node_utf8(path))
         .map_err(|error| pi_js_compat::node_fs::node_unix_listen_error(&error, path))?;
-    let path = path.to_owned();
-    let (stop, mut stopped) = oneshot::channel();
-    let task = tokio::spawn(async move {
-        let mut clients = JoinSet::new();
-        loop {
-            tokio::select! {
-                biased;
-                _ = &mut stopped => break,
-                result = listener.accept() => match result {
-                    Ok((socket, _)) => {
-                        let handler = handler.clone();
-                        clients.spawn(async move {
-                            if let Err(error) = serve_connection(socket, handler).await { eprintln!("IPC connection: {}", encode_node_utf8(&error)); }
-                        });
-                    },
-                    Err(error) => { eprintln!("IPC accept: {error}"); break; }
-                },
-                _ = clients.join_next(), if !clients.is_empty() => {}
-            }
-        }
-        drop(listener);
-        if let Err(error) = crate::storage::remove_if_exists(&path) {
-            eprintln!("IPC socket close: {}", encode_node_utf8(&error));
-        }
-        // Node Server.close stops accepts but leaves established streams alive.
-        clients.detach_all();
-    });
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(accept_connections(listener, handler, stopped, path.to_owned()));
     Ok(IpcServer { task, stop: Some(stop) })
+}
+
+/// Serves clients until stopped or accept fails, then removes the socket file.
+async fn accept_connections(
+    listener: UnixListener,
+    handler: Arc<dyn IpcRequestHandler>,
+    mut stopped: oneshot::Receiver<()>,
+    path: JsString,
+) {
+    let mut clients = JoinSet::new();
+    loop {
+        tokio::select! {
+            biased;
+            _ = &mut stopped => break,
+            result = listener.accept() => match result {
+                Ok((socket, _)) => spawn_client_connection(&mut clients, socket, handler.clone()),
+                Err(error) => { eprintln!("IPC accept: {error}"); break; }
+            },
+            _ = clients.join_next(), if !clients.is_empty() => {}
+        }
+    }
+    drop(listener);
+    if let Err(error) = crate::storage::remove_if_exists(&path) {
+        eprintln!("IPC socket close: {}", encode_node_utf8(&error));
+    }
+    // Node Server.close stops accepts but leaves established streams alive.
+    clients.detach_all();
+}
+
+fn spawn_client_connection(clients: &mut JoinSet<()>, socket: UnixStream, handler: Arc<dyn IpcRequestHandler>) {
+    clients.spawn(async move {
+        if let Err(error) = serve_connection(socket, handler).await {
+            eprintln!("IPC connection: {}", encode_node_utf8(&error));
+        }
+    });
 }
 
 async fn remove_stale_socket(path: &JsString) -> Result<(), JsString> {

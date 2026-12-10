@@ -177,9 +177,13 @@ impl InteractiveThemeController {
             self.core.borrow_mut().apply_theme_name(&theme_setting, true);
             return;
         }
+        self.apply_detected_background_theme(ui, &env);
+    }
 
+    /// Applies the detected terminal background theme and saves it when detection is confident.
+    fn apply_detected_background_theme(&mut self, ui: Rc<dyn ThemeUi>, env: &BTreeMap<String, String>) {
         let detector = BackgroundDetector(ui);
-        let detection = detect_terminal_background_theme(&detector, Duration::from_millis(100), &env);
+        let detection = detect_terminal_background_theme(&detector, Duration::from_millis(100), env);
         {
             let mut core = self.core.borrow_mut();
             core.terminal_theme = detection.theme;

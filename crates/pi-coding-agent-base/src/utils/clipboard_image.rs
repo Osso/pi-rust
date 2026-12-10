@@ -214,35 +214,13 @@ fn read_clipboard_image_via_wl_paste() -> Result<ClipboardReadOutcome, CallbackE
 }
 
 fn read_clipboard_image_via_xclip() -> Result<Option<ClipboardImage>, CallbackError> {
-    let Some(targets) = run_command(
-        "xclip",
-        &[
-            "-selection".into(),
-            "clipboard".into(),
-            "-t".into(),
-            "TARGETS".into(),
-            "-o".into(),
-        ],
-        DEFAULT_LIST_TIMEOUT,
-    )?
-    else {
+    let Some(targets) = read_xclip_clipboard_target("TARGETS".into(), DEFAULT_LIST_TIMEOUT)? else {
         return Ok(None);
     };
     let Some(mime_type) = select_preferred_image_mime_type(&split_types(&targets)) else {
         return Ok(None);
     };
-    let Some(bytes) = run_command(
-        "xclip",
-        &[
-            "-selection".into(),
-            "clipboard".into(),
-            "-t".into(),
-            mime_type.clone(),
-            "-o".into(),
-        ],
-        DEFAULT_READ_TIMEOUT,
-    )?
-    else {
+    let Some(bytes) = read_xclip_clipboard_target(mime_type.clone(), DEFAULT_READ_TIMEOUT)? else {
         return Ok(None);
     };
     if bytes.is_empty() {
@@ -252,6 +230,21 @@ fn read_clipboard_image_via_xclip() -> Result<Option<ClipboardImage>, CallbackEr
         bytes,
         mime_type: base_mime_type(&mime_type),
     }))
+}
+
+/// `xclip -selection clipboard -t <target> -o`.
+fn read_xclip_clipboard_target(target: JsString, timeout: Duration) -> Result<Option<Vec<u8>>, CallbackError> {
+    run_command(
+        "xclip",
+        &[
+            "-selection".into(),
+            "clipboard".into(),
+            "-t".into(),
+            target,
+            "-o".into(),
+        ],
+        timeout,
+    )
 }
 
 fn read_clipboard_image_via_powershell() -> Result<Option<ClipboardImage>, CallbackError> {

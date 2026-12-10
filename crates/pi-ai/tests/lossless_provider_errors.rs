@@ -32,51 +32,63 @@ fn serve_http_with_disconnect(
         socket
             .set_read_timeout(Some(std::time::Duration::from_secs(5)))
             .unwrap();
-        let mut request = Vec::new();
-        let mut byte = [0];
-        while !request.ends_with(b"\r\n\r\n") {
-            socket.read_exact(&mut byte).unwrap();
-            request.push(byte[0]);
-        }
-        let headers = String::from_utf8(request).unwrap();
-        let length: usize = headers
-            .lines()
-            .find_map(|line| {
-                line.to_ascii_lowercase()
-                    .strip_prefix("content-length:")
-                    .map(|n| n.trim().parse().unwrap())
-            })
-            .unwrap();
-        socket.read_exact(&mut vec![0; length]).unwrap();
+        read_http_request(&mut socket);
         socket.write_all(format!("HTTP/1.1 {status} Probe\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
-        for byte in events.bytes() {
-            if let Err(error) = socket.write_all(&[b'1', b'\r', b'\n', byte, b'\r', b'\n']) {
-                if disconnect_expected
-                    && matches!(
-                        error.kind(),
-                        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
-                    )
-                {
-                    return;
-                }
-                panic!("unexpected SSE write failure: {error}");
-            }
+        if !write_one_byte_chunks(&mut socket, &events, disconnect_expected) {
+            return;
         }
         if let Some(gate) = gate {
             gate.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
         }
         if let Err(error) = socket.write_all(b"0\r\n\r\n") {
             assert!(
-                disconnect_expected
-                    && matches!(
-                        error.kind(),
-                        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
-                    ),
+                disconnect_expected && is_client_disconnect(&error),
                 "unexpected SSE end failure: {error}"
             );
         }
     });
     (format!("http://{address}/v1"), task)
+}
+
+/// Reads the request head and its `Content-Length` body.
+fn read_http_request(socket: &mut std::net::TcpStream) {
+    let mut request = Vec::new();
+    let mut byte = [0];
+    while !request.ends_with(b"\r\n\r\n") {
+        socket.read_exact(&mut byte).unwrap();
+        request.push(byte[0]);
+    }
+    let headers = String::from_utf8(request).unwrap();
+    let length: usize = headers
+        .lines()
+        .find_map(|line| {
+            line.to_ascii_lowercase()
+                .strip_prefix("content-length:")
+                .map(|n| n.trim().parse().unwrap())
+        })
+        .unwrap();
+    socket.read_exact(&mut vec![0; length]).unwrap();
+}
+
+/// Writes each byte as its own chunk; returns false when the expected client disconnect happens.
+fn write_one_byte_chunks(socket: &mut std::net::TcpStream, events: &str, disconnect_expected: bool) -> bool {
+    for byte in events.bytes() {
+        if let Err(error) = socket.write_all(&[b'1', b'\r', b'\n', byte, b'\r', b'\n']) {
+            assert!(
+                disconnect_expected && is_client_disconnect(&error),
+                "unexpected SSE write failure: {error}"
+            );
+            return false;
+        }
+    }
+    true
+}
+
+fn is_client_disconnect(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+    )
 }
 
 fn test_model(api: &str, url: &str) -> Model {

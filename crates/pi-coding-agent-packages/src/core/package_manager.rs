@@ -425,47 +425,18 @@ impl DefaultPackageManager {
         let global_settings = self.settings.global_settings();
         let project_settings = self.settings.project_settings();
 
-        let mut all_packages: Vec<(PackageSource, SourceScope)> = Vec::new();
-        for package in &project_settings.packages {
-            all_packages.push((package.clone(), SourceScope::Project));
-        }
-        for package in &global_settings.packages {
-            all_packages.push((package.clone(), SourceScope::User));
-        }
+        let all_packages = scoped_packages(&project_settings, &global_settings);
         let package_sources = self.dedupe_packages(all_packages)?;
         self.resolve_package_sources(&package_sources, &mut accumulator, on_missing.as_ref())
             .await?;
 
         let global_base_dir = self.agent_dir.clone();
         let project_base_dir = node_join(&self.cwd, &config::package_config().config_dir_name);
-
-        for resource_type in accumulator.resource_types() {
-            Self::resolve_local_entries(
-                project_settings.resource_entries(resource_type),
-                resource_type,
-                &mut accumulator,
-                &PathMetadata {
-                    source: JsString::from("local"),
-                    scope: SourceScope::Project,
-                    origin: MetadataOrigin::TopLevel,
-                    base_dir: None,
-                },
-                &project_base_dir,
-            )?;
-            Self::resolve_local_entries(
-                global_settings.resource_entries(resource_type),
-                resource_type,
-                &mut accumulator,
-                &PathMetadata {
-                    source: JsString::from("local"),
-                    scope: SourceScope::User,
-                    origin: MetadataOrigin::TopLevel,
-                    base_dir: None,
-                },
-                &global_base_dir,
-            )?;
-        }
-
+        Self::resolve_settings_local_entries(
+            &mut accumulator,
+            (&project_settings, &project_base_dir),
+            (&global_settings, &global_base_dir),
+        )?;
         self.add_auto_discovered_resources(
             &mut accumulator,
             &global_settings,
@@ -474,6 +445,31 @@ impl DefaultPackageManager {
             &project_base_dir,
         )?;
         Ok(accumulator.into_paths())
+    }
+
+    /// Resolves each resource type's local settings entries, project scope first.
+    fn resolve_settings_local_entries(
+        accumulator: &mut ResourceAccumulator,
+        (project_settings, project_base_dir): (&PackageSettingsSnapshot, &JsString),
+        (global_settings, global_base_dir): (&PackageSettingsSnapshot, &JsString),
+    ) -> Result<(), PackageManagerError> {
+        for resource_type in accumulator.resource_types() {
+            Self::resolve_local_entries(
+                project_settings.resource_entries(resource_type),
+                resource_type,
+                accumulator,
+                &local_entry_metadata(SourceScope::Project),
+                project_base_dir,
+            )?;
+            Self::resolve_local_entries(
+                global_settings.resource_entries(resource_type),
+                resource_type,
+                accumulator,
+                &local_entry_metadata(SourceScope::User),
+                global_base_dir,
+            )?;
+        }
+        Ok(())
     }
 
     pub async fn resolve_extension_sources(
@@ -609,6 +605,32 @@ struct ResourceDirs {
     skills: JsString,
     prompts: JsString,
     themes: JsString,
+}
+
+/// Project packages first, then global packages, each tagged with its scope.
+fn scoped_packages(
+    project_settings: &PackageSettingsSnapshot,
+    global_settings: &PackageSettingsSnapshot,
+) -> Vec<(PackageSource, SourceScope)> {
+    let project = project_settings
+        .packages
+        .iter()
+        .map(|package| (package.clone(), SourceScope::Project));
+    let global = global_settings
+        .packages
+        .iter()
+        .map(|package| (package.clone(), SourceScope::User));
+    project.chain(global).collect()
+}
+
+/// Metadata for resource paths listed directly in settings.
+fn local_entry_metadata(scope: SourceScope) -> PathMetadata {
+    PathMetadata {
+        source: JsString::from("local"),
+        scope,
+        origin: MetadataOrigin::TopLevel,
+        base_dir: None,
+    }
 }
 
 fn resource_dirs(base_dir: &JsString) -> ResourceDirs {

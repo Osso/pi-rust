@@ -19,23 +19,13 @@ impl AgentSession {
             inner: &self.inner,
             call_id,
         };
-        let (prefix, shell_path) = {
-            let settings = lock(&self.inner.settings_manager);
-            (settings.get_shell_command_prefix().cloned(), settings.get_shell_path())
-        };
-        let resolved_command = match prefix.filter(|prefix| !prefix.is_empty()) {
-            Some(prefix) => prefix + "\n" + command,
-            None => command.clone(),
-        };
+        let (resolved_command, shell_path) = self.read_prefixed_bash_command(command);
         let operations = options.operations.clone().unwrap_or_else(|| {
             Arc::new(crate::core::tools::bash::create_local_bash_operations(
                 shell_path.as_ref(),
             ))
         });
-        let (cwd, session_id) = {
-            let manager = lock(&self.inner.session_manager);
-            (manager.get_cwd().to_owned(), manager.get_session_id().to_owned())
-        };
+        let (cwd, session_id) = self.read_session_cwd_and_id();
         let result = execute_user_bash_with_operations(
             &resolved_command,
             &cwd,
@@ -54,6 +44,24 @@ impl AgentSession {
             }
             Err(cause) => Err(error(cause.message)),
         }
+    }
+
+    /// Applies the configured shell command prefix and returns the shell path setting.
+    fn read_prefixed_bash_command(&self, command: &JsString) -> (JsString, Option<JsString>) {
+        let (prefix, shell_path) = {
+            let settings = lock(&self.inner.settings_manager);
+            (settings.get_shell_command_prefix().cloned(), settings.get_shell_path())
+        };
+        let resolved_command = match prefix.filter(|prefix| !prefix.is_empty()) {
+            Some(prefix) => prefix + "\n" + command,
+            None => command.clone(),
+        };
+        (resolved_command, shell_path)
+    }
+
+    fn read_session_cwd_and_id(&self) -> (JsString, JsString) {
+        let manager = lock(&self.inner.session_manager);
+        (manager.get_cwd().to_owned(), manager.get_session_id().to_owned())
     }
 
     /// Records a bash execution result in session history.

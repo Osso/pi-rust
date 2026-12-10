@@ -131,26 +131,17 @@ async fn execute_cli<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite 
             exit_code,
         } => {
             if !error.is_empty() {
-                stderr
-                    .write_all(encode_node_utf8(&error).as_bytes())
-                    .await
-                    .map_err(|e| JsString::from(e.to_string()))?;
+                write_js_text(stderr, &error).await?;
                 // Merged streams must show the diagnostic before usage text.
                 stderr.flush().await.map_err(|e| JsString::from(e.to_string()))?;
             }
-            stdout
-                .write_all(encode_node_utf8(&text).as_bytes())
-                .await
-                .map_err(|e| JsString::from(e.to_string()))?;
+            write_js_text(stdout, &text).await?;
             Ok(exit_code)
         }
         CliAction::Request(request) => {
             let response = send_ipc_request(&config.socket_path(), &request).await?;
             let text = pi_js_compat::js_json::stringify_lossless_pretty(&response);
-            stdout
-                .write_all(encode_node_utf8(&js_format!("{}\n", text)).as_bytes())
-                .await
-                .map_err(|e| JsString::from(e.to_string()))?;
+            write_js_text(stdout, &js_format!("{}\n", text)).await?;
             Ok(0)
         }
         CliAction::RpcStream(id) => {
@@ -163,6 +154,13 @@ async fn execute_cli<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite 
         }
     }
 }
+async fn write_js_text<W: AsyncWrite + Unpin>(writer: &mut W, text: &JsString) -> Result<(), JsString> {
+    writer
+        .write_all(encode_node_utf8(text).as_bytes())
+        .await
+        .map_err(|e| JsString::from(e.to_string()))
+}
+
 async fn rpc_stream<R: AsyncRead + Unpin, W: AsyncWrite + Unpin, E: AsyncWrite + Unpin>(
     path: &JsString,
     id: &JsString,

@@ -148,6 +148,25 @@ impl OutputAccumulator {
 
     /// Returns the current display snapshot.
     pub fn snapshot(&mut self, options: SnapshotOptions) -> Result<OutputSnapshot, NativeNodeError> {
+        let truncation = self.snapshot_truncation();
+        if options.persist_if_truncated && truncation.truncated {
+            self.ensure_temp_file()?;
+        }
+
+        let (full_output_path, full_output_error) = match &self.temp_file_error {
+            Some(error) => (None, Some(error.clone())),
+            None => (self.temp_file_path.clone(), None),
+        };
+        Ok(OutputSnapshot {
+            content: truncation.content.clone(),
+            truncation,
+            full_output_path,
+            full_output_error,
+        })
+    }
+
+    /// Tail of the retained text, with truncation measured against everything received.
+    fn snapshot_truncation(&self) -> TruncationResult {
         let tail_truncation = truncate_tail(
             self.snapshot_text(),
             TruncationOptions {
@@ -164,7 +183,7 @@ impl OutputAccumulator {
                 TruncatedBy::Lines
             })
         });
-        let truncation = TruncationResult {
+        TruncationResult {
             truncated,
             truncated_by,
             total_lines: self.total_lines,
@@ -172,22 +191,7 @@ impl OutputAccumulator {
             max_lines: self.max_lines,
             max_bytes: self.max_bytes,
             ..tail_truncation
-        };
-
-        if options.persist_if_truncated && truncation.truncated {
-            self.ensure_temp_file()?;
         }
-
-        let (full_output_path, full_output_error) = match &self.temp_file_error {
-            Some(error) => (None, Some(error.clone())),
-            None => (self.temp_file_path.clone(), None),
-        };
-        Ok(OutputSnapshot {
-            content: truncation.content.clone(),
-            truncation,
-            full_output_path,
-            full_output_error,
-        })
     }
 
     /// Closes the temp file and records close failures for the next snapshot.

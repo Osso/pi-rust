@@ -137,23 +137,13 @@ impl<'a> Search<'a> {
             return None;
         }
 
-        let use_add = match (&remove_path, &add_path) {
-            (None, _) => true,
-            (Some(remove), Some(add)) => !can_remove || (can_add && remove.old_pos < add.old_pos),
-            (Some(_), None) => !can_remove,
-        };
-        let mut base_path = if use_add {
-            add_to_path(add_path.as_ref().expect("add path"), true, false, 0)
-        } else {
-            add_to_path(remove_path.as_ref().expect("remove path"), false, true, 1)
-        };
+        let mut base_path = extend_best_path(remove_path.as_ref(), add_path.as_ref(), can_add, can_remove);
         let new_pos = extract_common(&mut base_path, self.new_tokens, self.old_tokens, diagonal);
-        if base_path.old_pos + 1 >= old_len && new_pos + 1 >= new_len {
-            return Some(flatten(base_path.last));
-        }
-
         let old_done = base_path.old_pos + 1 >= old_len;
         let new_done = new_pos + 1 >= new_len;
+        if old_done && new_done {
+            return Some(flatten(base_path.last));
+        }
         self.best_path.insert(diagonal, base_path);
         if old_done {
             self.max_diagonal = self.max_diagonal.min(diagonal - 1);
@@ -162,6 +152,20 @@ impl<'a> Search<'a> {
             self.min_diagonal = self.min_diagonal.max(diagonal + 1);
         }
         None
+    }
+}
+
+/// Extends the further-reaching neighbour: an insertion from `add`, or a removal from `remove`.
+fn extend_best_path(remove_path: Option<&Path>, add_path: Option<&Path>, can_add: bool, can_remove: bool) -> Path {
+    let use_add = match (remove_path, add_path) {
+        (None, _) => true,
+        (Some(remove), Some(add)) => !can_remove || (can_add && remove.old_pos < add.old_pos),
+        (Some(_), None) => !can_remove,
+    };
+    if use_add {
+        add_to_path(add_path.expect("add path"), true, false, 0)
+    } else {
+        add_to_path(remove_path.expect("remove path"), false, true, 1)
     }
 }
 

@@ -21,7 +21,7 @@ use crate::core::settings_manager::SettingsManager;
 use crate::utils::paths::{PathInputOptions, process_cwd, resolve_path};
 
 /// Non-fatal issues collected while creating services or sessions.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionRuntimeDiagnostic {
     #[serde(rename = "type")]
@@ -109,13 +109,7 @@ fn apply_extension_flag_values(
     };
     let mut diagnostics = Vec::new();
     let extensions_result = resource_loader.get_extensions();
-    let mut registered_flags: IndexMap<String, FlagType> = IndexMap::new();
-    for extension in &extensions_result.extensions {
-        for (name, flag) in &extension.read().flags {
-            registered_flags.insert(name.clone(), flag.flag_type);
-        }
-    }
-
+    let registered_flags = collect_registered_flag_types(&extensions_result.extensions);
     let mut unknown_flags = Vec::new();
     for (name, value) in extension_flag_values {
         let Some(flag_type) = registered_flags.get(name) else {
@@ -132,21 +126,34 @@ fn apply_extension_flag_values(
     }
 
     if !unknown_flags.is_empty() {
-        let plural = if unknown_flags.len() == 1 { "" } else { "s" };
-        diagnostics.push(AgentSessionRuntimeDiagnostic {
-            diagnostic_type: "error".to_owned(),
-            message: format!(
-                "Unknown option{plural}: {}",
-                unknown_flags
-                    .iter()
-                    .map(|name| format!("--{name}"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-            .into(),
-        });
+        diagnostics.push(unknown_flags_diagnostic(&unknown_flags));
     }
     diagnostics
+}
+
+fn collect_registered_flag_types(
+    extensions: &[crate::core::extensions::types::Extension],
+) -> IndexMap<String, FlagType> {
+    let mut registered_flags = IndexMap::new();
+    for extension in extensions {
+        for (name, flag) in &extension.read().flags {
+            registered_flags.insert(name.clone(), flag.flag_type);
+        }
+    }
+    registered_flags
+}
+
+fn unknown_flags_diagnostic(unknown_flags: &[String]) -> AgentSessionRuntimeDiagnostic {
+    let plural = if unknown_flags.len() == 1 { "" } else { "s" };
+    let options = unknown_flags
+        .iter()
+        .map(|name| format!("--{name}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    AgentSessionRuntimeDiagnostic {
+        diagnostic_type: "error".to_owned(),
+        message: format!("Unknown option{plural}: {options}").into(),
+    }
 }
 
 fn convert_extension_flag(flag_type: FlagType, value: &UnknownFlagValue) -> Option<FlagValue> {
@@ -183,27 +190,8 @@ fn register_pending_providers(
 pub async fn create_agent_session_services(
     mut options: CreateAgentSessionServicesOptions,
 ) -> Result<AgentSessionServices, CallbackError> {
-    let cwd = resolve_path(
-        &options.cwd,
-        &process_cwd().map_err(CallbackError::from)?,
-        &PathInputOptions::default(),
-    )
-    .map_err(CallbackError::from)?;
-    let agent_dir = options
-        .agent_dir
-        .as_ref()
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| {
-            resolve_path(
-                dir,
-                &process_cwd().map_err(CallbackError::from)?,
-                &PathInputOptions::default(),
-            )
-            .map_err(CallbackError::from)
-        })
-        .transpose()?
-        .map_or_else(get_agent_dir, Ok)
-        .map_err(CallbackError::from)?;
+    let cwd = resolve_from_process_cwd(&options.cwd)?;
+    let agent_dir = resolve_services_agent_dir(options.agent_dir.as_ref())?;
     let auth_storage = options
         .auth_storage
         .clone()
@@ -234,6 +222,25 @@ pub async fn create_agent_session_services(
         resource_loader,
         diagnostics,
     })
+}
+
+fn resolve_from_process_cwd(path: &JsString) -> Result<JsString, CallbackError> {
+    resolve_path(
+        path,
+        &process_cwd().map_err(CallbackError::from)?,
+        &PathInputOptions::default(),
+    )
+    .map_err(CallbackError::from)
+}
+
+/// A non-empty explicit agent dir resolves against the process cwd; otherwise the default agent dir.
+fn resolve_services_agent_dir(agent_dir: Option<&JsString>) -> Result<JsString, CallbackError> {
+    agent_dir
+        .filter(|dir| !dir.is_empty())
+        .map(resolve_from_process_cwd)
+        .transpose()?
+        .map_or_else(get_agent_dir, Ok)
+        .map_err(CallbackError::from)
 }
 
 fn collect_service_diagnostics(

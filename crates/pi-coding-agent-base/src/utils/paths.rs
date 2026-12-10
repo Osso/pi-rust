@@ -67,10 +67,9 @@ pub fn canonicalize_path(path: impl Into<JsString>) -> JsString {
 /// Node's JS realpath walk retains input units in non-symlink components.
 fn read_realpath(mut path: JsString) -> Result<JsString, PathError> {
     let mut known_hard = std::collections::HashSet::new();
-    let mut seen_links: std::collections::HashMap<(u64, u64), JsString> = std::collections::HashMap::new();
+    let mut links = RealpathLinks::default();
     let mut current = JsString::from("/");
     let mut position = 1;
-    let mut reached_pipe_or_socket = false;
     while position < path.len() {
         let previous = current;
         let next = path.find_from('/', position);
@@ -79,7 +78,7 @@ fn read_realpath(mut path: JsString) -> Result<JsString, PathError> {
         position = next.map_or(path.len(), |index| index + 1);
         current = path.slice(0, position);
         if known_hard.contains(&base) {
-            if reached_pipe_or_socket {
+            if links.reached_pipe_or_socket {
                 break;
             }
             continue;
@@ -90,22 +89,7 @@ fn read_realpath(mut path: JsString) -> Result<JsString, PathError> {
             known_hard.insert(base);
             continue;
         }
-        #[cfg(unix)]
-        let identity = Some(link_identity(&metadata));
-        #[cfg(not(unix))]
-        let identity = None;
-        let target = if let Some(target) = identity.and_then(|identity| seen_links.get(&identity)) {
-            target.clone()
-        } else {
-            let target_metadata = std::fs::metadata(&encoded).map_err(|error| PathError::new(error.to_string()))?;
-            reached_pipe_or_socket = is_pipe_or_socket(&target_metadata);
-            let target = std::fs::read_link(&encoded).map_err(|error| PathError::new(error.to_string()))?;
-            let target = JsString::from(target.to_string_lossy().as_ref());
-            if let Some(identity) = identity {
-                seen_links.insert(identity, target.clone());
-            }
-            target
-        };
+        let target = links.read_target(std::path::Path::new(&encoded), &metadata)?;
         let resolved = node_resolve(previous, target)?;
         path = node_resolve(resolved, path.slice(position, path.len()))?;
         current = "/".into();
@@ -114,10 +98,44 @@ fn read_realpath(mut path: JsString) -> Result<JsString, PathError> {
     Ok(path)
 }
 
-#[cfg(unix)]
-fn link_identity(metadata: &std::fs::Metadata) -> (u64, u64) {
-    use std::os::unix::fs::MetadataExt;
-    (metadata.dev(), metadata.ino())
+/// Symlink targets read during one realpath walk, keyed by device and inode.
+#[derive(Default)]
+struct RealpathLinks {
+    targets: std::collections::HashMap<(u64, u64), JsString>,
+    /// Set from the most recently read link's target type.
+    reached_pipe_or_socket: bool,
+}
+
+impl RealpathLinks {
+    /// Reads the link target once per identity; repeated links reuse the cached target.
+    fn read_target(&mut self, encoded: &std::path::Path, metadata: &std::fs::Metadata) -> Result<JsString, PathError> {
+        let identity = link_identity(metadata);
+        if let Some(target) = identity.and_then(|identity| self.targets.get(&identity)) {
+            return Ok(target.clone());
+        }
+        let target_metadata = std::fs::metadata(encoded).map_err(|error| PathError::new(error.to_string()))?;
+        self.reached_pipe_or_socket = is_pipe_or_socket(&target_metadata);
+        let target = std::fs::read_link(encoded).map_err(|error| PathError::new(error.to_string()))?;
+        let target = JsString::from(target.to_string_lossy().as_ref());
+        if let Some(identity) = identity {
+            self.targets.insert(identity, target.clone());
+        }
+        Ok(target)
+    }
+}
+
+/// `(device, inode)`; `None` where the platform has no stable file identity.
+fn link_identity(metadata: &std::fs::Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((metadata.dev(), metadata.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        None
+    }
 }
 
 fn is_pipe_or_socket(metadata: &std::fs::Metadata) -> bool {

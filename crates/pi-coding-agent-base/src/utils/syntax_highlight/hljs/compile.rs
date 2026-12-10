@@ -336,13 +336,11 @@ fn compile_keyword_value<'a>(
         }
         Value::Object(map) => {
             for (key, value) in map {
-                if key == "$pattern" {
-                    if let Some(source) = keyword_pattern_source(value) {
-                        *pattern = Some(source);
-                    }
-                    continue;
+                if key != "$pattern" {
+                    compile_keyword_value(value, case_insensitive, key, compiled, pattern);
+                } else if let Some(source) = keyword_pattern_source(value) {
+                    *pattern = Some(source);
                 }
-                compile_keyword_value(value, case_insensitive, key, compiled, pattern);
             }
         }
         _ => {}

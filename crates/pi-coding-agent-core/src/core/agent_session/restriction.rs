@@ -9,6 +9,25 @@ use pi_agent_core::agent::{AgentMessageIdentity, AgentStateIdentity};
 
 const CONTEXT_ENTRY: &str = "codex_restriction_context";
 
+fn format_validated_restriction_recovery(
+    task: &JsString,
+    reason: &JsString,
+    basis_quote: &JsString,
+    failure: &AssistantMessage,
+) -> JsString {
+    let failure_message = failure
+        .error_message
+        .as_ref()
+        .map_or_else(|| JsString::from("undefined"), Clone::clone);
+    pi_js_compat::js_format!(
+        "Main validated the narrower task: {}\nReason: {}\nOriginal user text cited: {}\nOriginal provider restriction: {}\nPerform only this bounded task within original constraints. No additional permission or access is granted; do not replay completed effects or attempt the refused portions.",
+        task,
+        reason,
+        basis_quote,
+        failure_message
+    )
+}
+
 #[derive(Clone)]
 pub(super) struct CodexRestrictionContext {
     user_request: JsString,
@@ -312,18 +331,7 @@ impl AgentSession {
                 reason,
                 basis_quote,
             } => {
-                let failure = pending
-                    .failure
-                    .error_message
-                    .as_ref()
-                    .map_or_else(|| JsString::from("undefined"), Clone::clone);
-                let content = pi_js_compat::js_format!(
-                    "Main validated the narrower task: {}\nReason: {}\nOriginal user text cited: {}\nOriginal provider restriction: {}\nPerform only this bounded task within original constraints. No additional permission or access is granted; do not replay completed effects or attempt the refused portions.",
-                    task,
-                    reason,
-                    basis_quote,
-                    failure
-                );
+                let content = format_validated_restriction_recovery(&task, &reason, &basis_quote, &pending.failure);
                 self.send_custom_message(
                     &"supervisor_restriction_recovery".into(),
                     CustomMessageContent::Text(content),

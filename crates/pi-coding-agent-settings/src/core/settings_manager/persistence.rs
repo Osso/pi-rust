@@ -54,11 +54,9 @@ impl SettingsManager {
     /// A reload before the pending errors are drained finds the same broken file again; keep one
     /// copy so each error is reported once.
     fn record_unreported_errors(&mut self, errors: Vec<SettingsError>) {
-        for error in errors {
-            if !self.errors.contains(&error) {
-                self.errors.push(error);
-            }
-        }
+        let mut recorded: std::collections::HashSet<SettingsError> = self.errors.iter().cloned().collect();
+        let unreported = errors.into_iter().filter(|error| recorded.insert(error.clone()));
+        self.errors.extend(unreported);
     }
 
     pub(super) fn record_error(&mut self, scope: SettingsScope, error: impl Into<JsString>) {

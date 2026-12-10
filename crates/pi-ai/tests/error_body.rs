@@ -402,44 +402,53 @@ fn first_numeric_status_wins_including_zero_and_nonfinite() {
     }
 }
 
+/// JS `String(status)` for the statuses exercised below.
+fn status_label(status: f64) -> &'static str {
+    if status.is_nan() {
+        "NaN"
+    } else if status.is_infinite() {
+        "Infinity"
+    } else {
+        "0"
+    }
+}
+
+fn expected_formatted_error(status: Option<f64>, has_body: bool, carries: bool, prefix: Option<&str>) -> String {
+    if status.is_none() && !carries && has_body {
+        let message = "message: body";
+        return prefix.map_or_else(|| message.to_owned(), |prefix| format!("{prefix}: {message}"));
+    }
+    let detail = if !carries && status.is_some() && has_body {
+        "body"
+    } else {
+        "message"
+    };
+    match (prefix, status.map(status_label)) {
+        (Some(prefix), Some(status)) => format!("{prefix} ({status}): {detail}"),
+        (None, Some(status)) if detail == "body" => format!("{status}: body"),
+        _ => "message".to_owned(),
+    }
+}
+
 #[test]
 fn formatting_covers_independent_optional_fields_and_empty_prefix() {
-    for status in [None, Some(-0.0), Some(f64::INFINITY), Some(f64::NAN)] {
-        for body in [None, Some("body".to_owned())] {
-            for carries in [false, true] {
-                for prefix in [None, Some(""), Some("Provider")] {
-                    let normalized = NormalizedProviderError {
-                        status,
-                        body: body.clone().map(Into::into),
-                        message: "message".to_owned().into(),
-                        message_carries_body: carries,
-                    };
-                    let detail = if !carries && status.is_some() && body.is_some() {
-                        "body"
-                    } else {
-                        "message"
-                    };
-                    let status_text = status.map(|number| {
-                        if number.is_nan() {
-                            "NaN"
-                        } else if number.is_infinite() {
-                            "Infinity"
-                        } else {
-                            "0"
-                        }
-                    });
-                    let expected = if status.is_none() && !carries && body.is_some() {
-                        let message = "message: body";
-                        prefix.map_or_else(|| message.to_owned(), |prefix| format!("{prefix}: {message}"))
-                    } else {
-                        match (prefix, status_text) {
-                            (Some(prefix), Some(status)) => format!("{prefix} ({status}): {detail}"),
-                            (None, Some(status)) if detail == "body" => format!("{status}: body"),
-                            _ => "message".to_owned(),
-                        }
-                    };
-                    assert_eq!(format_provider_error(&normalized, prefix), expected);
-                }
+    let statuses = [None, Some(-0.0), Some(f64::INFINITY), Some(f64::NAN)];
+    let bodies = [None, Some("body".to_owned())];
+    let prefixes = [None, Some(""), Some("Provider")];
+    for status in statuses {
+        for body in &bodies {
+            for (carries, prefix) in [false, true]
+                .into_iter()
+                .flat_map(|carries| prefixes.map(|prefix| (carries, prefix)))
+            {
+                let normalized = NormalizedProviderError {
+                    status,
+                    body: body.clone().map(Into::into),
+                    message: "message".to_owned().into(),
+                    message_carries_body: carries,
+                };
+                let expected = expected_formatted_error(status, body.is_some(), carries, prefix);
+                assert_eq!(format_provider_error(&normalized, prefix), expected);
             }
         }
     }

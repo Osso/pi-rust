@@ -197,43 +197,105 @@ fn configure_session_permissions(
     .map_err(|error| AgentSessionError::new(error.message().clone()))
 }
 
+fn validate_session_worker_options(config: &AgentSessionConfig) -> Result<(), AgentSessionError> {
+    assert_standalone_worker_options(&StandaloneWorkerOptions {
+        no_supervisor: config.no_supervisor.unwrap_or(false),
+        session_is_persisted: lock(&config.session_manager).is_persisted(),
+        has_multi_agent_store: config.multi_agent_store.is_some(),
+        multi_agent_runtime_role: config.multi_agent_runtime_role,
+        has_execution_capability: config.multi_agent_execution_capability.is_some(),
+        multi_agent_agent_id: config.multi_agent_agent_id.as_ref(),
+        multi_agent_parent_session_id: config.multi_agent_parent_session_id.as_ref(),
+        multi_agent_requires_agent_id: config.multi_agent_requires_agent_id,
+    })?;
+    validate_multi_agent_runtime_role(config.multi_agent_runtime_role, config.multi_agent_execution_capability)?;
+    Ok(())
+}
+
+/// Supervised sessions get a detach registry; the headless auto-detach delay comes from the environment.
+fn create_tool_detach_registry(no_supervisor: bool) -> Result<Option<Arc<ToolDetachRegistry>>, AgentSessionError> {
+    if no_supervisor {
+        return Ok(None);
+    }
+    let registry = read_headless_tool_auto_detach_after_ms()?
+        .map_or_else(ToolDetachRegistry::new, ToolDetachRegistry::with_auto_detach_after_ms);
+    Ok(Some(Arc::new(registry)))
+}
+
+fn create_placeholder_runner(config: &AgentSessionConfig) -> ExtensionRunner {
+    ExtensionRunner::new(
+        Vec::new(),
+        crate::core::extensions::extension_runtime::create_extension_runtime(),
+        config.cwd.clone(),
+        Arc::clone(&config.session_manager),
+        Arc::new(config.model_registry.clone()),
+        Some(Arc::clone(&config.settings_manager)),
+    )
+}
+
+/// Next-turn hooks installed before the session wraps them.
+#[derive(Clone)]
+struct PreviousNextTurnHooks {
+    with_context: Option<pi_agent_core::agent::runtime::PrepareNextTurnContextHook>,
+    signal_only: Option<pi_agent_core::PrepareNextTurnSignalHook>,
+}
+
+impl PreviousNextTurnHooks {
+    async fn run(
+        &self,
+        turn: &PrepareNextTurnContext,
+        signal: Option<AbortSignal>,
+    ) -> Result<Option<pi_agent_core::agent::types::AgentLoopTurnUpdate>, AgentError> {
+        if let Some(hook) = &self.with_context {
+            hook(turn.clone(), signal).await
+        } else if let Some(hook) = &self.signal_only {
+            hook(signal).await
+        } else {
+            Ok(None)
+        }
+    }
+}
+
+/// Compacts, runs the previous hooks, drains coordination messages, and returns the refreshed turn.
+async fn refresh_next_turn(
+    weak: std::sync::Weak<Inner>,
+    previous: PreviousNextTurnHooks,
+    turn: PrepareNextTurnContext,
+    signal: Option<AbortSignal>,
+) -> Result<Option<pi_agent_core::agent::types::AgentLoopTurnUpdate>, AgentError> {
+    let turn = match weak.upgrade() {
+        Some(inner) => AgentSession { inner }
+            .compact_for_next_turn(turn)
+            .await
+            .map_err(|failure| AgentError::new(failure.message().clone()))?,
+        None => turn,
+    };
+    let previous_snapshot = previous.run(&turn, signal).await?;
+    let Some(inner) = weak.upgrade() else {
+        return Ok(previous_snapshot);
+    };
+    let session = AgentSession { inner };
+    if !turn.tool_results.is_empty() {
+        session.drain_coordination_after_tool_results().await?;
+    }
+    let previous_context = previous_snapshot
+        .as_ref()
+        .and_then(|snapshot| snapshot.context.clone())
+        .unwrap_or(turn.context);
+    Ok(Some(session.build_next_turn_update(previous_context.messages)))
+}
+
 impl AgentSession {
     /// Builds a session and installs agent hooks, subscriptions, and tools.
     pub fn new(mut config: AgentSessionConfig) -> Result<Self, AgentSessionError> {
-        assert_standalone_worker_options(&StandaloneWorkerOptions {
-            no_supervisor: config.no_supervisor.unwrap_or(false),
-            session_is_persisted: lock(&config.session_manager).is_persisted(),
-            has_multi_agent_store: config.multi_agent_store.is_some(),
-            multi_agent_runtime_role: config.multi_agent_runtime_role,
-            has_execution_capability: config.multi_agent_execution_capability.is_some(),
-            multi_agent_agent_id: config.multi_agent_agent_id.as_ref(),
-            multi_agent_parent_session_id: config.multi_agent_parent_session_id.as_ref(),
-            multi_agent_requires_agent_id: config.multi_agent_requires_agent_id,
-        })?;
-        let no_supervisor = config.no_supervisor.unwrap_or(false);
-        validate_multi_agent_runtime_role(config.multi_agent_runtime_role, config.multi_agent_execution_capability)?;
-
-        let model_registry = config.model_registry.clone();
+        validate_session_worker_options(&config)?;
         let base_tools_override = build_base_tools_override(&config);
-        let tool_detach_registry = if no_supervisor {
-            None
-        } else {
-            let registry = read_headless_tool_auto_detach_after_ms()?
-                .map_or_else(ToolDetachRegistry::new, ToolDetachRegistry::with_auto_detach_after_ms);
-            Some(Arc::new(registry))
-        };
+        let tool_detach_registry = create_tool_detach_registry(config.no_supervisor.unwrap_or(false))?;
         let agent_dir = match config.agent_dir.clone() {
             Some(directory) => directory,
             None => crate::config::get_agent_dir()?,
         };
-        let placeholder_runner = ExtensionRunner::new(
-            Vec::new(),
-            crate::core::extensions::extension_runtime::create_extension_runtime(),
-            config.cwd.clone(),
-            Arc::clone(&config.session_manager),
-            Arc::new(model_registry),
-            Some(Arc::clone(&config.settings_manager)),
-        );
+        let placeholder_runner = create_placeholder_runner(&config);
 
         let control_db_path = resolve_session_control_db_path(&config)?;
 
@@ -367,64 +429,45 @@ impl AgentSession {
     }
 
     fn install_agent_next_turn_refresh(&self) {
-        let previous_with_context = self.inner.agent.prepare_next_turn_with_context_hook();
-        let previous_signal_only = self.inner.agent.prepare_next_turn_hook();
+        let previous = PreviousNextTurnHooks {
+            with_context: self.inner.agent.prepare_next_turn_with_context_hook(),
+            signal_only: self.inner.agent.prepare_next_turn_hook(),
+        };
         let weak = Arc::downgrade(&self.inner);
         self.inner.agent.set_prepare_next_turn_with_context(Some(Arc::new(
             move |turn: PrepareNextTurnContext, signal: Option<AbortSignal>| {
                 let weak = weak.clone();
-                let previous_with_context = previous_with_context.clone();
-                let previous_signal_only = previous_signal_only.clone();
-                Box::pin(async move {
-                    let turn = if let Some(inner) = weak.upgrade() {
-                        AgentSession { inner }
-                            .compact_for_next_turn(turn)
-                            .await
-                            .map_err(|failure| AgentError::new(failure.message().clone()))?
-                    } else {
-                        turn
-                    };
-                    let previous_snapshot = if let Some(hook) = previous_with_context {
-                        hook(turn.clone(), signal.clone()).await?
-                    } else if let Some(hook) = previous_signal_only {
-                        hook(signal.clone()).await?
-                    } else {
-                        None
-                    };
-                    let Some(inner) = weak.upgrade() else {
-                        return Ok(previous_snapshot);
-                    };
-                    if !turn.tool_results.is_empty() {
-                        AgentSession {
-                            inner: Arc::clone(&inner),
-                        }
-                        .drain_runtime_coordination_messages(DrainCoordinationOptions {
-                            checkpoint: Some(SteeringCheckpoint::AfterToolResult),
-                            include_next_model_call: true,
-                            trigger_if_idle: false,
-                        })
-                        .await
-                        .map_err(|error| AgentError::new(error.message()))?;
-                    }
-                    let previous_context = previous_snapshot
-                        .as_ref()
-                        .and_then(|snapshot| snapshot.context.clone())
-                        .unwrap_or(turn.context);
-                    let state = inner.agent.state();
-                    Ok(Some(pi_agent_core::agent::types::AgentLoopTurnUpdate {
-                        context: Some(pi_agent_core::agent::types::AgentContext {
-                            system_prompt: lock(&inner.system_prompt_override)
-                                .clone()
-                                .unwrap_or_else(|| lock(&inner.base_system_prompt).clone()),
-                            messages: previous_context.messages,
-                            tools: Some(state.tools),
-                        }),
-                        model: Some(state.model),
-                        thinking_level: Some(state.thinking_level),
-                    }))
-                })
+                let previous = previous.clone();
+                Box::pin(async move { refresh_next_turn(weak, previous, turn, signal).await })
             },
         )));
+    }
+
+    async fn drain_coordination_after_tool_results(&self) -> Result<(), AgentError> {
+        self.drain_runtime_coordination_messages(DrainCoordinationOptions {
+            checkpoint: Some(SteeringCheckpoint::AfterToolResult),
+            include_next_model_call: true,
+            trigger_if_idle: false,
+        })
+        .await
+        .map(|_| ())
+        .map_err(|error| AgentError::new(error.message()))
+    }
+
+    fn build_next_turn_update(&self, messages: Vec<AgentMessage>) -> pi_agent_core::agent::types::AgentLoopTurnUpdate {
+        let inner = &self.inner;
+        let state = inner.agent.state();
+        pi_agent_core::agent::types::AgentLoopTurnUpdate {
+            context: Some(pi_agent_core::agent::types::AgentContext {
+                system_prompt: lock(&inner.system_prompt_override)
+                    .clone()
+                    .unwrap_or_else(|| lock(&inner.base_system_prompt).clone()),
+                messages,
+                tools: Some(state.tools),
+            }),
+            model: Some(state.model),
+            thinking_level: Some(state.thinking_level),
+        }
     }
 
     fn install_duplicate_turn_stop(&self) {

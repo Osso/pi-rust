@@ -66,74 +66,87 @@ pub async fn start_ws_server_with_gate(script: ServerScript, gate: Option<FrameG
             let gate = gate.clone();
             let index = connection_index;
             connection_index += 1;
-            tokio::spawn(async move {
-                let headers = peek_http_headers(&stream).await;
-                let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
-                    return;
-                };
-                {
-                    let mut connections = captured.connections.lock().unwrap();
-                    while connections.len() <= index {
-                        connections.push(ServerConnection::default());
-                    }
-                    connections[index].headers = headers;
-                }
-                let mut frame_index = 0usize;
-                while let Some(message) = socket.next().await {
-                    let Ok(message) = message else {
-                        return;
-                    };
-                    match message {
-                        tokio_tungstenite::tungstenite::Message::Text(text) => {
-                            let frame: Value = serde_json::from_str(text.as_str()).expect("client frame");
-                            {
-                                let mut connections = captured.connections.lock().unwrap();
-                                connections[index].frames.push(frame);
-                                connections[index].raw_frames.push(text.as_str().to_owned());
-                            }
-                            captured.frame_notify.notify_waiters();
-                            let events = script(index, frame_index);
-                            if let Some(gate) = &gate
-                                && gate.connection == index
-                                && gate.frame == frame_index
-                            {
-                                gate.release.notified().await;
-                            }
-                            frame_index += 1;
-                            if !send_scripted_events(&mut socket, events, &captured).await {
-                                return;
-                            }
-                        }
-                        tokio_tungstenite::tungstenite::Message::Ping(payload) => {
-                            {
-                                let mut connections = captured.connections.lock().unwrap();
-                                connections[index].pings += 1;
-                            }
-                            if socket
-                                .send(tokio_tungstenite::tungstenite::Message::Pong(payload))
-                                .await
-                                .is_err()
-                            {
-                                return;
-                            }
-                            captured.ping_notify.notify_one();
-                        }
-                        tokio_tungstenite::tungstenite::Message::Close(frame) => {
-                            let mut connections = captured.connections.lock().unwrap();
-                            connections[index].close =
-                                frame.map(|frame| (u16::from(frame.code), frame.reason.as_str().to_owned()));
-                            // Keep polling so tungstenite flushes its close reply, like a real server.
-                        }
-                        _ => {}
-                    }
-                }
-            });
+            tokio::spawn(serve_ws_connection(stream, index, captured, script, gate));
         }
     });
     WsServer {
         url: format!("ws://{address}"),
         records,
         task,
+    }
+}
+
+/// Records the handshake and every client message of connection `index`, answering with the script.
+async fn serve_ws_connection(
+    stream: tokio::net::TcpStream,
+    index: usize,
+    captured: Arc<ServerRecords>,
+    script: ServerScript,
+    gate: Option<FrameGate>,
+) {
+    use tokio_tungstenite::tungstenite::Message;
+    let headers = peek_http_headers(&stream).await;
+    let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+        return;
+    };
+    record_connection_headers(&captured, index, headers);
+    let mut frame_index = 0usize;
+    while let Some(Ok(message)) = socket.next().await {
+        let keep_open = match message {
+            Message::Text(text) => {
+                record_client_frame(&captured, index, text.as_str());
+                let events = script(index, frame_index);
+                wait_for_frame_gate(gate.as_ref(), index, frame_index).await;
+                frame_index += 1;
+                send_scripted_events(&mut socket, events, &captured).await
+            }
+            Message::Ping(payload) => {
+                captured.connections.lock().unwrap()[index].pings += 1;
+                let sent = socket.send(Message::Pong(payload)).await.is_ok();
+                if sent {
+                    captured.ping_notify.notify_one();
+                }
+                sent
+            }
+            Message::Close(frame) => {
+                captured.connections.lock().unwrap()[index].close =
+                    frame.map(|frame| (u16::from(frame.code), frame.reason.as_str().to_owned()));
+                // Keep polling so tungstenite flushes its close reply, like a real server.
+                true
+            }
+            _ => true,
+        };
+        if !keep_open {
+            return;
+        }
+    }
+}
+
+fn record_connection_headers(captured: &ServerRecords, index: usize, headers: BTreeMap<String, String>) {
+    let mut connections = captured.connections.lock().unwrap();
+    while connections.len() <= index {
+        connections.push(ServerConnection::default());
+    }
+    connections[index].headers = headers;
+}
+
+fn record_client_frame(captured: &ServerRecords, index: usize, text: &str) {
+    let frame: Value = serde_json::from_str(text).expect("client frame");
+    {
+        let mut connections = captured.connections.lock().unwrap();
+        connections[index].frames.push(frame);
+        connections[index].raw_frames.push(text.to_owned());
+    }
+    captured.frame_notify.notify_waiters();
+}
+
+/// Holds the reply to the gated frame until the test releases it.
+async fn wait_for_frame_gate(gate: Option<&FrameGate>, index: usize, frame_index: usize) {
+    if let Some(gate) = gate
+        && gate.connection == index
+        && gate.frame == frame_index
+    {
+        gate.release.notified().await;
     }
 }
 

@@ -179,67 +179,98 @@ async fn create_agent_session_internal(
     mut options: CreateAgentSessionOptions,
 ) -> Result<CreateAgentSessionResult, pi_ai::request::CallbackError> {
     validate_session_options(&options)?;
-    let ResolvedSessionResources {
-        cwd,
-        agent_dir,
-        model_registry,
-        settings_manager,
-        session_manager,
-        resource_loader,
-    } = load_session_resources(&mut options).await?;
+    let resources = load_session_resources(&mut options).await?;
+    let session_agent = create_session_agent(&options, &resources)?;
+    let tools = select_session_tools(&options);
+    let provider_runtime = Arc::clone(&session_agent.provider_runtime);
+    let resource_loader = Arc::clone(&resources.resource_loader);
+    let model_fallback_message = session_agent.model_fallback_message.clone();
+    let config = build_agent_session_config(options, resources, session_agent, tools);
+    let session = AgentSession::new(config).map_err(pi_ai::request::CallbackError::from)?;
+    provider_runtime.bind_session(&session);
 
+    let extensions_result = resource_loader.get_extensions();
+    Ok(CreateAgentSessionResult {
+        session,
+        extensions_result,
+        model_fallback_message,
+    })
+}
+
+/// Agent and provider runtime for a new session, with any existing transcript restored.
+struct SessionAgent {
+    agent: Agent,
+    provider_runtime: Arc<SdkProviderRuntime>,
+    model_fallback_message: Option<JsString>,
+}
+
+fn create_session_agent(
+    options: &CreateAgentSessionOptions,
+    resources: &ResolvedSessionResources,
+) -> Result<SessionAgent, CallbackError> {
+    let session_manager = lock(&resources.session_manager);
     let (existing_session, restored_identities) = session_manager.build_session_context_with_identities();
     let has_existing_session = !existing_session.messages.is_empty();
     let (model, thinking_level, model_fallback_message) = resolve_session_model(
-        &options,
-        &settings_manager,
+        options,
+        &resources.settings_manager,
         &session_manager,
-        &model_registry,
+        &resources.model_registry,
         existing_session.model.as_ref(),
         has_existing_session,
     )?;
-
-    let SessionToolSelection {
-        allowed_tool_names,
-        excluded_tool_names,
-        initial_active_tool_names,
-    } = select_session_tools(&options);
-
-    let settings = Arc::clone(&settings_manager);
-    let session_manager = Arc::new(Mutex::new(session_manager));
-    let session_id = lock(&session_manager).get_session_id().to_owned();
+    let session_id = session_manager.get_session_id().to_owned();
+    drop(session_manager);
     let provider_runtime = Arc::new(SdkProviderRuntime::new(
-        Arc::clone(&settings),
-        model_registry.clone(),
-        cwd.clone(),
-        Arc::clone(&session_manager),
-        &agent_dir,
+        Arc::clone(&resources.settings_manager),
+        resources.model_registry.clone(),
+        resources.cwd.clone(),
+        Arc::clone(&resources.session_manager),
+        &resources.agent_dir,
     ));
     let agent = build_sdk_agent(&provider_runtime, model, thinking_level, session_id)?;
-
-    let mut restored_messages = existing_session.messages;
-    if has_existing_session && !restored_messages.is_empty() {
-        let agent_messages = agent.messages();
-        if agent_messages.is_empty() {
-            agent
-                .set_messages_with_identities(std::mem::take(&mut restored_messages), restored_identities)
-                .map_err(|error| JsString::from(error.message()))?;
-        }
-    }
-
-    let session = AgentSession::new(AgentSessionConfig {
+    restore_session_messages(&agent, existing_session.messages, restored_identities)?;
+    Ok(SessionAgent {
         agent,
-        session_manager,
-        settings_manager: settings,
-        cwd,
+        provider_runtime,
+        model_fallback_message,
+    })
+}
+
+/// Seeds a fresh agent with the session's existing messages.
+fn restore_session_messages(
+    agent: &Agent,
+    messages: Vec<AgentMessage>,
+    identities: Vec<pi_agent_core::agent::AgentMessageIdentity>,
+) -> Result<(), CallbackError> {
+    if messages.is_empty() || !agent.messages().is_empty() {
+        return Ok(());
+    }
+    agent
+        .set_messages_with_identities(messages, identities)
+        .map_err(|error| JsString::from(error.message()))?;
+    Ok(())
+}
+
+fn build_agent_session_config(
+    options: CreateAgentSessionOptions,
+    resources: ResolvedSessionResources,
+    session_agent: SessionAgent,
+    tools: SessionToolSelection,
+) -> AgentSessionConfig {
+    AgentSessionConfig {
+        agent: session_agent.agent,
+        session_manager: resources.session_manager,
+        settings_manager: resources.settings_manager,
+        cwd: resources.cwd,
         scoped_models: options.scoped_models,
-        resource_loader: Arc::clone(&resource_loader),
-        model_registry,
-        initial_active_tool_names: Some(initial_active_tool_names),
-        allowed_tool_names,
-        excluded_tool_names,
+        resource_loader: resources.resource_loader,
+        model_registry: resources.model_registry,
+        initial_active_tool_names: Some(tools.initial_active_tool_names),
+        allowed_tool_names: tools.allowed_tool_names,
+        excluded_tool_names: tools.excluded_tool_names,
         permission_prompt_tool: options.permission_prompt_tool,
-        agent_dir: Some(agent_dir),
+        agent_dir: Some(resources.agent_dir),
         control_db_path: options.control_db_path,
         base_tools: options.base_tools,
         custom_tools: options.custom_tools,
@@ -256,18 +287,9 @@ async fn create_agent_session_internal(
         disable_runtime_coordination_inbound: options.disable_runtime_coordination_inbound,
         keep_runtime_liveness: options.keep_runtime_liveness,
         on_shared_channel_message_delivered: options.on_shared_channel_message_delivered,
-        extension_runner_ref: Some(Arc::clone(&provider_runtime.extension_runner_ref)),
+        extension_runner_ref: Some(Arc::clone(&session_agent.provider_runtime.extension_runner_ref)),
         session_start_event: options.session_start_event,
-    })
-    .map_err(pi_ai::request::CallbackError::from)?;
-    provider_runtime.bind_session(&session);
-
-    let extensions_result = resource_loader.get_extensions();
-    Ok(CreateAgentSessionResult {
-        session,
-        extensions_result,
-        model_fallback_message,
-    })
+    }
 }
 
 fn validate_session_options(options: &CreateAgentSessionOptions) -> Result<(), CallbackError> {
@@ -287,117 +309,8 @@ fn validate_session_options(options: &CreateAgentSessionOptions) -> Result<(), C
     .map_err(|error| CallbackError::new(error.message().clone()))
 }
 
-struct ResolvedSessionResources {
-    cwd: JsString,
-    agent_dir: JsString,
-    model_registry: ModelRegistry,
-    settings_manager: Arc<Mutex<SettingsManager>>,
-    session_manager: SessionManager,
-    resource_loader: Arc<dyn ResourceLoader>,
-}
-
-async fn load_session_resources(
-    options: &mut CreateAgentSessionOptions,
-) -> Result<ResolvedSessionResources, CallbackError> {
-    let process_cwd = read_process_cwd()?;
-    let cwd_input = options
-        .cwd
-        .clone()
-        .or_else(|| {
-            options
-                .session_manager
-                .as_ref()
-                .map(|manager| manager.get_cwd().to_owned())
-        })
-        .unwrap_or_else(|| process_cwd.clone());
-    let cwd = resolve_path(&cwd_input, &process_cwd, &PathInputOptions::default())
-        .map_err(pi_ai::request::CallbackError::from)?;
-    // An empty `agentDir` selects the default agent directory.
-    let explicit_agent_dir = options.agent_dir.as_ref().filter(|dir| !dir.is_empty());
-    let agent_dir = match explicit_agent_dir {
-        Some(dir) => resolve_path(dir, &process_cwd, &PathInputOptions::default())
-            .map_err(pi_ai::request::CallbackError::from)?,
-        None => get_agent_dir().map_err(pi_ai::request::CallbackError::from)?,
-    };
-
-    let model_registry = load_model_registry(options, &agent_dir, explicit_agent_dir.is_some())?;
-
-    let settings_manager = match options.settings_manager.take() {
-        Some(manager) => manager,
-        None => Arc::new(Mutex::new(
-            SettingsManager::create(&cwd, Some(&agent_dir), Default::default())
-                .map_err(pi_ai::request::CallbackError::from)?,
-        )),
-    };
-    let session_manager = match options.session_manager.take() {
-        Some(manager) => manager,
-        None if options.no_supervisor == Some(true) => {
-            SessionManager::in_memory(Some(&cwd), None).map_err(pi_ai::request::CallbackError::from)?
-        }
-        None => {
-            let session_dir =
-                get_default_session_dir(&cwd, Some(&agent_dir)).map_err(pi_ai::request::CallbackError::from)?;
-            SessionManager::create(&cwd, Some(&session_dir), None).map_err(pi_ai::request::CallbackError::from)?
-        }
-    };
-    let resource_loader =
-        load_session_resource_loader(options, &cwd, &agent_dir, &settings_manager, &session_manager).await?;
-
-    Ok(ResolvedSessionResources {
-        cwd,
-        agent_dir,
-        model_registry,
-        settings_manager,
-        session_manager,
-        resource_loader,
-    })
-}
-
-fn load_model_registry(
-    options: &mut CreateAgentSessionOptions,
-    agent_dir: &JsString,
-    explicit_agent_dir: bool,
-) -> Result<ModelRegistry, CallbackError> {
-    let auth_path = explicit_agent_dir.then(|| node_join(agent_dir, "auth.json"));
-    let models_path = explicit_agent_dir.then(|| node_join(agent_dir, "models.json"));
-    let auth_storage = options
-        .auth_storage
-        .take()
-        .map_or_else(|| AuthStorage::create(auth_path.as_ref()), Ok)
-        .map_err(pi_ai::request::CallbackError::from)?;
-    options
-        .model_registry
-        .take()
-        .map_or_else(|| ModelRegistry::create(auth_storage, models_path), Ok)
-}
-
-async fn load_session_resource_loader(
-    options: &CreateAgentSessionOptions,
-    cwd: &JsString,
-    agent_dir: &JsString,
-    settings_manager: &Arc<Mutex<SettingsManager>>,
-    session_manager: &SessionManager,
-) -> Result<Arc<dyn ResourceLoader>, CallbackError> {
-    Ok(if let Some(loader) = options.resource_loader.clone() {
-        loader
-    } else {
-        let rules_scope = options.rules_scope.unwrap_or_else(|| {
-            let settings = lock(settings_manager);
-            rules_scope_for_runtime_role(options.multi_agent_runtime_role, &settings, session_manager)
-        });
-        let loader = Arc::new(DefaultResourceLoader::new(DefaultResourceLoaderOptions {
-            cwd: cwd.clone(),
-            agent_dir: agent_dir.clone(),
-            settings_manager: Some(Arc::clone(settings_manager)),
-            extension_factories: options.extension_factories.clone(),
-            rules_scope: Some(rules_scope),
-            ..Default::default()
-        })?);
-        loader.reload().await?;
-        crate::core::timings::time(&"resourceLoader.reload".into(), crate::core::timings::TimingLabel::Main);
-        loader
-    })
-}
+mod resources;
+use resources::{ResolvedSessionResources, load_session_resources};
 
 fn restore_session_model(
     model_registry: &ModelRegistry,
@@ -520,14 +433,7 @@ fn resolve_session_model(
             .and_then(|settings| settings.sandbox_profile),
     );
 
-    let saved_model = persisted_settings
-        .as_ref()
-        .and_then(|settings| settings.model.as_ref())
-        .map(|model| SessionModel {
-            provider: model.provider.clone(),
-            model_id: model.model_id.clone(),
-        })
-        .or_else(|| existing_session_model.cloned());
+    let saved_model = persisted_session_model(persisted_settings.as_ref()).or_else(|| existing_session_model.cloned());
     let (model, model_fallback_message) = select_session_model(
         options.model.clone(),
         saved_model,
@@ -548,6 +454,17 @@ fn resolve_session_model(
     );
 
     Ok((model, thinking_level, model_fallback_message))
+}
+
+fn persisted_session_model(
+    persisted_settings: Option<&crate::core::session_manager::PersistedSessionSettings>,
+) -> Option<SessionModel> {
+    persisted_settings
+        .and_then(|settings| settings.model.as_ref())
+        .map(|model| SessionModel {
+            provider: model.provider.clone(),
+            model_id: model.model_id.clone(),
+        })
 }
 
 struct SessionToolSelection {
@@ -594,15 +511,11 @@ fn build_sdk_agent(
     session_id: JsString,
 ) -> Result<Agent, CallbackError> {
     let convert_to_llm_with_block_images = build_image_filter(Arc::clone(&runtime.settings));
-
     let stream_fn = runtime.stream_fn();
     let steering_mode = lock(&runtime.settings).get_steering_mode();
     let follow_up_mode = lock(&runtime.settings).get_follow_up_mode();
     let transport = lock(&runtime.settings).get_transport();
-    let thinking_budgets = lock(&runtime.settings)
-        .get_thinking_budgets()
-        .and_then(|budgets| serde_json::to_value(budgets).ok())
-        .and_then(|value| serde_json::from_value(value).ok());
+    let thinking_budgets = read_agent_thinking_budgets(&runtime.settings);
     let max_retry_delay_ms = lock(&runtime.settings).get_provider_retry_settings().max_retry_delay_ms;
     let transform_context = build_context_hook(Arc::clone(&runtime.extension_runner_ref));
     Agent::new(AgentOptions {
@@ -625,6 +538,14 @@ fn build_sdk_agent(
         ..Default::default()
     })
     .map_err(|error| CallbackError::new(JsString::from(error.message())))
+}
+
+/// Settings thinking budgets re-shaped into the agent's budget type; `None` when unset or incompatible.
+fn read_agent_thinking_budgets<T: serde::de::DeserializeOwned>(settings: &Mutex<SettingsManager>) -> Option<T> {
+    lock(settings)
+        .get_thinking_budgets()
+        .and_then(|budgets| serde_json::to_value(budgets).ok())
+        .and_then(|value| serde_json::from_value(value).ok())
 }
 
 fn build_image_filter(settings: Arc<Mutex<SettingsManager>>) -> ConvertToLlm {

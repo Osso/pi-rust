@@ -26,45 +26,59 @@ fn unknown_instance(id: &JsString) -> Value {
     error_response(js_format!("Unknown instance: {}", id))
 }
 pub async fn handle_ipc_request(supervisor: &Arc<OrchestratorSupervisor>, request: Value) -> Result<Value, JsString> {
-    let id = request["instanceId"].as_string();
     match request["type"].as_string() {
-        Some(tag) if tag == "spawn" => {
-            let instance = supervisor
-                .spawn_instance(
-                    request["cwd"].as_string().ok_or("spawn cwd missing")?.into(),
-                    request["label"].as_string().map(JsString::from),
-                )
-                .await?;
-            Ok(json!({"type":"spawn_result","ok":true,"instance":instance_summary(&instance)}))
-        }
-        Some(tag) if tag == "list" => Ok(
-            json!({"type":"list_result","ok":true,"instances":supervisor.list_instances()?.iter().map(instance_summary).collect::<Vec<_>>()}),
-        ),
-        Some(tag) if tag == "status" || tag == "rpc_stream" => {
-            let id = id.ok_or("instanceId missing")?;
-            let Some(instance) = supervisor.get_instance(id)? else {
-                return Ok(unknown_instance(id));
-            };
-            Ok(
-                json!({"type":if request["type"]==json!("status"){"status_result"}else{"rpc_ready"},"ok":true,"instance":instance_summary(&instance)}),
-            )
-        }
-        Some(tag) if tag == "stop" => {
-            let id = id.ok_or("instanceId missing")?;
-            if supervisor.stop_instance(id).await?.is_none() {
-                return Ok(unknown_instance(id));
-            }
-            Ok(json!({"type":"stop_result","ok":true,"instanceId":id}))
-        }
-        Some(tag) if tag == "rpc" => {
-            let id = id.ok_or("instanceId missing")?;
-            let Some(response) = supervisor.handle_rpc(id, request["command"].clone()).await? else {
-                return Ok(unknown_instance(id));
-            };
-            Ok(json!({"type":"rpc_result","ok":true,"response":response}))
-        }
+        Some(tag) if tag == "spawn" => spawn_instance_response(supervisor, &request).await,
+        Some(tag) if tag == "list" => list_instances_response(supervisor),
+        Some(tag) if tag == "status" || tag == "rpc_stream" => instance_status_response(supervisor, &request),
+        Some(tag) if tag == "stop" => stop_instance_response(supervisor, &request).await,
+        Some(tag) if tag == "rpc" => rpc_command_response(supervisor, &request).await,
         _ => Err("unknown orchestrator request type".into()),
     }
+}
+fn require_instance_id(request: &Value) -> Result<&JsString, JsString> {
+    request["instanceId"]
+        .as_string()
+        .ok_or_else(|| JsString::from("instanceId missing"))
+}
+async fn spawn_instance_response(supervisor: &Arc<OrchestratorSupervisor>, request: &Value) -> Result<Value, JsString> {
+    let instance = supervisor
+        .spawn_instance(
+            request["cwd"].as_string().ok_or("spawn cwd missing")?.into(),
+            request["label"].as_string().map(JsString::from),
+        )
+        .await?;
+    Ok(json!({"type":"spawn_result","ok":true,"instance":instance_summary(&instance)}))
+}
+fn list_instances_response(supervisor: &Arc<OrchestratorSupervisor>) -> Result<Value, JsString> {
+    let instances = supervisor.list_instances()?;
+    Ok(json!({"type":"list_result","ok":true,"instances":instances.iter().map(instance_summary).collect::<Vec<_>>()}))
+}
+/// `status` answers `status_result`; `rpc_stream` answers `rpc_ready`.
+fn instance_status_response(supervisor: &Arc<OrchestratorSupervisor>, request: &Value) -> Result<Value, JsString> {
+    let id = require_instance_id(request)?;
+    let Some(instance) = supervisor.get_instance(id)? else {
+        return Ok(unknown_instance(id));
+    };
+    let response_type = if request["type"] == json!("status") {
+        "status_result"
+    } else {
+        "rpc_ready"
+    };
+    Ok(json!({"type":response_type,"ok":true,"instance":instance_summary(&instance)}))
+}
+async fn stop_instance_response(supervisor: &Arc<OrchestratorSupervisor>, request: &Value) -> Result<Value, JsString> {
+    let id = require_instance_id(request)?;
+    if supervisor.stop_instance(id).await?.is_none() {
+        return Ok(unknown_instance(id));
+    }
+    Ok(json!({"type":"stop_result","ok":true,"instanceId":id}))
+}
+async fn rpc_command_response(supervisor: &Arc<OrchestratorSupervisor>, request: &Value) -> Result<Value, JsString> {
+    let id = require_instance_id(request)?;
+    let Some(response) = supervisor.handle_rpc(id, request["command"].clone()).await? else {
+        return Ok(unknown_instance(id));
+    };
+    Ok(json!({"type":"rpc_result","ok":true,"response":response}))
 }
 pub struct OrchestratorHandler(pub Arc<OrchestratorSupervisor>);
 impl IpcRequestHandler for OrchestratorHandler {
