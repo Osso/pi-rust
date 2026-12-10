@@ -187,6 +187,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         spawn_error: false,
         pid: None,
         process_identity: None,
+        message_updates: Default::default(),
     }));
     let workers = Arc::new(Mutex::new(IndexMap::from([("s1".into(), Arc::clone(&worker))])));
     let (client, responses) = response_recording_client();
@@ -983,6 +984,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         spawn_error: false,
         pid: None,
         process_identity: None,
+        message_updates: Default::default(),
     }
 }
 

@@ -11,8 +11,8 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_command::{
-    AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, ServerState, SessionTurn, SharedWorker,
-    Worker, WorkerProcess,
+    AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, MessageUpdateThrottle, ServerState,
+    SessionTurn, SharedWorker, Worker, WorkerProcess,
 };
 use crate::cli::server_restore::{forget_owned_session, owned_sessions_path};
 use crate::cli::server_session_agents::read_active_session_agents;
@@ -27,6 +27,8 @@ use crate::utils::iso_time::format_iso_millis;
 
 const WORKER_STDERR_LIMIT: usize = 16_384;
 const RPC_WORKER_TIMEOUT: Duration = Duration::from_secs(30);
+/// Server clients receive at most ten `message_update` events per second per session.
+const MESSAGE_UPDATE_INTERVAL: Duration = Duration::from_millis(100);
 
 struct OwnedWorker {
     runtime_instance_id: JsString,
@@ -558,7 +560,64 @@ pub(super) fn dismiss_answered_dialog(worker: &mut Worker, id: &JsString) {
     }
 }
 
+/// Forwards a worker event to server clients. Each `message_update` repeats the whole message, so
+/// updates are sent at most once per [`MESSAGE_UPDATE_INTERVAL`] without the duplicate
+/// `assistantMessageEvent.partial`; the latest held update is sent before any other event.
+/// Incident 2026-12-10: 6,000 full-message updates overflowed the 64 MiB hub-link queue.
 fn forward_worker_event(worker: &mut Worker, event: &JsValue) {
+    let is_message_update = event.get("type").and_then(JsValue::as_string) == Some(&JsString::from("message_update"));
+    if is_message_update {
+        forward_message_update(worker, without_partial(event), tokio::time::Instant::now());
+        return;
+    }
+    flush_pending_message_update(worker);
+    send_session_event(worker, event);
+}
+
+fn without_partial(update: &JsValue) -> JsValue {
+    let mut update = update.clone();
+    if let Some(assistant_event) = update.get_mut("assistantMessageEvent").and_then(JsValue::as_object_mut) {
+        assistant_event.shift_remove("partial");
+    }
+    update
+}
+
+fn forward_message_update(worker: &mut Worker, update: JsValue, now: tokio::time::Instant) {
+    let throttle = &mut worker.message_updates;
+    let interval_ended = throttle
+        .last_forwarded
+        .is_none_or(|last| now >= last + MESSAGE_UPDATE_INTERVAL);
+    if interval_ended {
+        throttle.pending = None;
+        throttle.last_forwarded = Some(now);
+        send_session_event(worker, &update);
+    } else {
+        throttle.pending = Some(update);
+    }
+}
+
+fn flush_pending_message_update(worker: &mut Worker) {
+    if let Some(update) = worker.message_updates.pending.take() {
+        worker.message_updates.last_forwarded = Some(tokio::time::Instant::now());
+        send_session_event(worker, &update);
+    }
+}
+
+/// When the held `message_update`, if any, is due.
+fn message_update_deadline(worker: &Worker) -> Option<tokio::time::Instant> {
+    let throttle = &worker.message_updates;
+    throttle.pending.as_ref()?;
+    throttle.last_forwarded.map(|last| last + MESSAGE_UPDATE_INTERVAL)
+}
+
+async fn sleep_until_deadline(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
+    }
+}
+
+fn send_session_event(worker: &mut Worker, event: &JsValue) {
     worker.sequence = worker.sequence.wrapping_add(1);
     let sequence = worker.sequence;
     let packet = session_event_packet(worker, sequence, event.clone());
@@ -777,35 +836,42 @@ fn build_worker_state(
         spawn_error: false,
         pid: None,
         process_identity: None,
+        message_updates: MessageUpdateThrottle::default(),
     }))
 }
 
+/// Reads worker stdout lines and sends a held `message_update` when its interval ends.
 fn spawn_stdout_reader<R>(stdout: R, worker: SharedWorker)
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
         let mut reader = BufReader::new(stdout);
+        // `read_until` keeps partially read bytes here when the flush timer wins the select.
         let mut bytes = Vec::new();
         loop {
-            bytes.clear();
-            match reader.read_until(b'\n', &mut bytes).await {
-                Ok(0) => break,
-                Ok(_) => {
-                    if bytes.last() == Some(&b'\n') {
-                        bytes.pop();
-                    }
-                    if bytes.last() == Some(&b'\r') {
-                        bytes.pop();
-                    }
-                    let line = String::from_utf8_lossy(&bytes);
-                    let mut worker = worker.lock().expect("worker state lock");
-                    parse_worker_line(&mut worker, &line);
+            let deadline = message_update_deadline(&worker.lock().expect("worker state lock"));
+            let read = tokio::select! {
+                read = reader.read_until(b'\n', &mut bytes) => read,
+                () = sleep_until_deadline(deadline) => {
+                    flush_pending_message_update(&mut worker.lock().expect("worker state lock"));
+                    continue;
                 }
-                Err(_) => break,
+            };
+            if !matches!(read, Ok(length) if length > 0) {
+                break;
             }
+            let line = String::from_utf8_lossy(trim_line_ending(&bytes));
+            parse_worker_line(&mut worker.lock().expect("worker state lock"), &line);
+            bytes.clear();
         }
+        flush_pending_message_update(&mut worker.lock().expect("worker state lock"));
     });
+}
+
+fn trim_line_ending(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    line.strip_suffix(b"\r").unwrap_or(line)
 }
 
 fn spawn_stderr_reader<R>(stderr: R, worker: SharedWorker)
@@ -974,8 +1040,19 @@ mod tests {
 
     async fn attach_event_client(worker: &SharedWorker) -> oneshot::Receiver<JsValue> {
         let (sender, receiver) = oneshot::channel();
-        let sender = Arc::new(Mutex::new(Some(sender)));
-        let callback_sender = Arc::clone(&sender);
+        let sender = Mutex::new(Some(sender));
+        attach_fixture_client(
+            worker,
+            Arc::new(move |frame| {
+                if let Some(sender) = sender.lock().expect("event sender lock").take() {
+                    let _ = sender.send(frame);
+                }
+            }),
+        );
+        receiver
+    }
+
+    fn attach_fixture_client(worker: &SharedWorker, send: crate::cli::server_command::ClientSend) {
         let mut attachments = IndexMap::new();
         attachments.insert(
             JsString::from("fixture-session"),
@@ -991,17 +1068,133 @@ mod tests {
             .expect("worker state lock")
             .clients
             .push(Arc::new(Mutex::new(Client {
-                send: Arc::new(move |frame| {
-                    if let Some(sender) = callback_sender.lock().expect("event sender lock").take() {
-                        let _ = sender.send(frame);
-                    }
-                }),
+                send,
                 attachments: Mutex::new(attachments),
                 subscriptions: Mutex::new(IndexSet::new()),
                 hub_client: None,
                 via_hub_link: false,
             })));
-        receiver
+    }
+
+    /// A worker without a process whose stdout is the returned writer, with one attached client.
+    fn streaming_worker() -> (tokio::io::DuplexStream, tokio::sync::mpsc::UnboundedReceiver<JsValue>) {
+        let worker = super::build_worker_state("/work".into(), None, "fixture-runtime".into(), None, None, "".into());
+        worker.lock().unwrap().session_id = "fixture-session".into();
+        let (sender, frames) = tokio::sync::mpsc::unbounded_channel();
+        attach_fixture_client(
+            &worker,
+            Arc::new(move |frame| {
+                let _ = sender.send(frame);
+            }),
+        );
+        let (stdout, reader) = tokio::io::duplex(64 * 1024);
+        super::spawn_stdout_reader(reader, worker);
+        (stdout, frames)
+    }
+
+    fn streamed_text(text: &str) -> JsValue {
+        pi_js_compat::js_json!({"role": "assistant", "content": [{"type": "text", "text": text}]})
+    }
+
+    /// The RPC wire shape: the cumulative message twice, as `message` and `partial`.
+    fn text_delta_update(text: &str, delta: &str) -> JsValue {
+        let message = streamed_text(text);
+        pi_js_compat::js_json!({
+            "type": "message_update",
+            "message": message.clone(),
+            "assistantMessageEvent": {"type": "text_delta", "contentIndex": 0, "delta": delta, "partial": message}
+        })
+    }
+
+    async fn write_worker_event(stdout: &mut tokio::io::DuplexStream, event: &JsValue) {
+        use tokio::io::AsyncWriteExt;
+        let line = format!("{}\n", stringify_lossless(event));
+        stdout
+            .write_all(line.as_bytes())
+            .await
+            .expect("worker stdout accepts the line");
+    }
+
+    async fn receive_event(frames: &mut tokio::sync::mpsc::UnboundedReceiver<JsValue>) -> JsValue {
+        let frame = frames.recv().await.expect("forwarded frame");
+        frame.get("event").cloned().expect("session_event carries the event")
+    }
+
+    fn event_type(event: &JsValue) -> JsString {
+        event
+            .get("type")
+            .and_then(JsValue::as_string)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn assert_partial_absent(update: &JsValue) {
+        let assistant_event = update.get("assistantMessageEvent").expect("assistant event");
+        assert_eq!(assistant_event.get("type"), Some(&JsValue::String("text_delta".into())));
+        assert!(assistant_event.get("delta").is_some(), "delta is kept");
+        assert!(assistant_event.get("partial").is_none(), "partial is removed");
+    }
+
+    /// Incident 2026-12-10: a ~6,000-delta reply overflowed the 64 MiB hub-link output queue.
+    #[tokio::test(start_paused = true)]
+    async fn a_long_streamed_reply_reaches_server_clients_as_bounded_updates_ending_in_the_final_message() {
+        const DELTA_COUNT: usize = 6_000;
+        let (mut stdout, mut frames) = streaming_worker();
+        let started = tokio::time::Instant::now();
+        let mut text = String::new();
+        for delta in std::iter::repeat_n("word ", DELTA_COUNT) {
+            text.push_str(delta);
+            write_worker_event(&mut stdout, &text_delta_update(&text, delta)).await;
+            tokio::time::advance(Duration::from_millis(1)).await;
+        }
+        let message_end = pi_js_compat::js_json!({"type": "message_end", "message": streamed_text(&text)});
+        write_worker_event(&mut stdout, &message_end).await;
+        let elapsed_intervals = (started.elapsed().as_millis() / 100) as usize;
+        let mut updates = Vec::new();
+        let mut forwarded_bytes = 0;
+        let last = loop {
+            let event = receive_event(&mut frames).await;
+            forwarded_bytes += stringify_lossless(&event).len();
+            if event_type(&event) != "message_update" {
+                break event;
+            }
+            assert_partial_absent(&event);
+            updates.push(event);
+        };
+        assert_eq!(last, message_end, "message_end follows the updates");
+        assert!(
+            (elapsed_intervals / 2..=elapsed_intervals + 2).contains(&updates.len()),
+            "{} updates in {elapsed_intervals} intervals",
+            updates.len()
+        );
+        let final_update = updates.last().expect("at least one update");
+        assert_eq!(final_update.get("message"), Some(&streamed_text(&text)));
+        assert!(forwarded_bytes < 4 * 1024 * 1024, "{forwarded_bytes} bytes forwarded");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_held_message_update_is_sent_before_the_next_event_and_when_its_interval_ends() {
+        let (mut stdout, mut frames) = streaming_worker();
+        write_worker_event(&mut stdout, &text_delta_update("a", "a")).await;
+        assert_eq!(
+            receive_event(&mut frames).await.get("message"),
+            Some(&streamed_text("a"))
+        );
+        write_worker_event(&mut stdout, &text_delta_update("ab", "b")).await;
+        write_worker_event(&mut stdout, &text_delta_update("abc", "c")).await;
+        let tool_start = pi_js_compat::js_json!({"type": "tool_execution_start", "toolCallId": "call-1"});
+        write_worker_event(&mut stdout, &tool_start).await;
+        let held = receive_event(&mut frames).await;
+        assert_eq!(held.get("message"), Some(&streamed_text("abc")), "latest held update");
+        assert_partial_absent(&held);
+        assert_eq!(receive_event(&mut frames).await, tool_start);
+
+        write_worker_event(&mut stdout, &text_delta_update("abcd", "d")).await;
+        tokio::time::sleep(Duration::from_millis(99)).await;
+        assert!(frames.try_recv().is_err(), "the update waits for its interval to end");
+        let trailing = tokio::time::timeout(Duration::from_millis(2), receive_event(&mut frames)).await;
+        let trailing = trailing.expect("the held update is sent when its interval ends");
+        assert_eq!(trailing.get("message"), Some(&streamed_text("abcd")));
     }
 
     #[tokio::test(start_paused = true)]

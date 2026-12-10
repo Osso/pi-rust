@@ -247,4 +247,12 @@ pub struct Worker {
     /// A spawn failure not yet reported. Node's stdin still accepts the first write, so the
     /// first command is answered by the exit response that carries `spawn <file> <code>`.
     pub spawn_error: bool,
+    pub message_updates: MessageUpdateThrottle,
+}
+
+/// The `message_update` held back from server clients until its 100 ms interval ends.
+#[derive(Default)]
+pub struct MessageUpdateThrottle {
+    pub(crate) pending: Option<JsValue>,
+    pub(crate) last_forwarded: Option<tokio::time::Instant>,
 }
