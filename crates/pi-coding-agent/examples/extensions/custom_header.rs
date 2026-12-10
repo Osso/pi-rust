@@ -6,8 +6,8 @@ use pi_js_compat::js_json::JsString;
 use std::sync::Arc;
 
 use pi_coding_agent::core::extensions::types::{
-    BoxFuture, ExtensionApi, ExtensionContext, ExtensionMode, ExtensionUiComponent, ExtensionUiHeader, HandlerError,
-    NotifyType,
+    BoxFuture, ExtensionApi, ExtensionContext, ExtensionMode, ExtensionUiComponent, ExtensionUiFactoryContext,
+    ExtensionUiHeader, HandlerError, NotifyType,
 };
 use pi_coding_agent::modes::interactive::theme::{Theme, ThemeColor};
 
@@ -56,14 +56,7 @@ pub fn custom_header_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         |_event, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             Box::pin(async move {
                 if ctx.mode()? == ExtensionMode::Tui {
-                    ctx.ui()?.set_header(Some(Arc::new(|context| {
-                        Ok(ExtensionUiHeader {
-                            component: Box::new(CustomHeader {
-                                theme: context.theme.read(),
-                            }),
-                            set_expanded: None,
-                        })
-                    })))?;
+                    ctx.ui()?.set_header(Some(Arc::new(build_header)))?;
                 }
                 Ok(None)
             })
@@ -85,4 +78,13 @@ pub fn custom_header_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         }),
     )
     .map_err(HandlerError::new)
+}
+
+fn build_header(context: ExtensionUiFactoryContext) -> Result<ExtensionUiHeader, pi_ai::request::CallbackError> {
+    Ok(ExtensionUiHeader {
+        component: Box::new(CustomHeader {
+            theme: context.theme.read(),
+        }),
+        set_expanded: None,
+    })
 }

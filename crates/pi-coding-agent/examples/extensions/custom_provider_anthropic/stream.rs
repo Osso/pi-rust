@@ -81,16 +81,7 @@ fn stop_reason(reason: &JsString) -> &str {
     }
 }
 
-async fn drive(
-    sender: &AssistantMessageEventSender,
-    runtime: &OAuthRuntime,
-    model: &Model,
-    context: &Context,
-    options: &SimpleStreamOptions,
-    output: &mut Value,
-) -> Result<(), JsString> {
-    let key = options.stream.request.api_key.clone().unwrap_or_default();
-    let oauth = oauth_key(&key);
+fn request_headers(oauth: bool) -> ProviderHeaders {
     let beta = "fine-grained-tool-streaming-2025-05-14,interleaved-thinking-2025-05-14";
     let mut headers = ProviderHeaders::new();
     for (name, value) in [
@@ -112,6 +103,20 @@ async fn drive(
         headers.insert("user-agent".into(), Some("claude-cli/2.1.2 (external, cli)".into()));
         headers.insert("x-app".into(), Some("cli".into()));
     }
+    headers
+}
+
+async fn drive(
+    sender: &AssistantMessageEventSender,
+    runtime: &OAuthRuntime,
+    model: &Model,
+    context: &Context,
+    options: &SimpleStreamOptions,
+    output: &mut Value,
+) -> Result<(), JsString> {
+    let key = options.stream.request.api_key.clone().unwrap_or_default();
+    let oauth = oauth_key(&key);
+    let headers = request_headers(oauth);
     let auth = if oauth {
         Auth::Bearer(key.clone())
     } else {
@@ -137,19 +142,7 @@ async fn drive(
         })?;
     let mut reader = AnthropicEventReader::new(response.body, options.stream.request.signal.clone());
     while let Some(event) = reader.next_event().await? {
-        match event["type"].as_string() {
-            Some(tag) if tag == "message_start" => update_usage(model, output, &event["message"]["usage"]),
-            Some(tag) if tag == "message_delta" => {
-                if let Some(reason) = event["delta"]["stop_reason"].as_string().filter(|r| !r.is_empty()) {
-                    output["stopReason"] = json!(stop_reason(reason));
-                }
-                update_usage(model, output, &event["usage"]);
-            }
-            Some(tag) if tag == "content_block_start" => begin_block(sender, output, &event, context, oauth),
-            Some(tag) if tag == "content_block_delta" => delta_block(sender, output, &event),
-            Some(tag) if tag == "content_block_stop" => end_block(sender, output, &event),
-            _ => {}
-        }
+        apply_stream_event(sender, model, context, output, &event, oauth);
     }
     if options
         .stream
@@ -161,6 +154,28 @@ async fn drive(
         return Err("Request was aborted".into());
     }
     Ok(())
+}
+fn apply_stream_event(
+    sender: &AssistantMessageEventSender,
+    model: &Model,
+    context: &Context,
+    output: &mut Value,
+    event: &JsValue,
+    oauth: bool,
+) {
+    match event["type"].as_string() {
+        Some(tag) if tag == "message_start" => update_usage(model, output, &event["message"]["usage"]),
+        Some(tag) if tag == "message_delta" => {
+            if let Some(reason) = event["delta"]["stop_reason"].as_string().filter(|r| !r.is_empty()) {
+                output["stopReason"] = json!(stop_reason(reason));
+            }
+            update_usage(model, output, &event["usage"]);
+        }
+        Some(tag) if tag == "content_block_start" => begin_block(sender, output, event, context, oauth),
+        Some(tag) if tag == "content_block_delta" => delta_block(sender, output, event),
+        Some(tag) if tag == "content_block_stop" => end_block(sender, output, event),
+        _ => {}
+    }
 }
 fn begin_block(
     sender: &AssistantMessageEventSender,

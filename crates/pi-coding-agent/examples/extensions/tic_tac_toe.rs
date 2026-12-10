@@ -257,18 +257,7 @@ impl ExtensionUiComponent for GameComponent {
         if state.details.current_turn != 'X' {
             return;
         }
-        let mut moved = true;
-        if matches_key(key, "up") && state.user_row > 0 {
-            state.user_row -= 1;
-        } else if matches_key(key, "down") && state.user_row < 2 {
-            state.user_row += 1;
-        } else if matches_key(key, "left") && state.user_col > 0 {
-            state.user_col -= 1;
-        } else if matches_key(key, "right") && state.user_col < 2 {
-            state.user_col += 1;
-        } else {
-            moved = false;
-        }
+        let moved = move_user_cursor(&mut state, key);
         let play =
             (matches_key(key, "return") || key == " ") && state.details.board[state.user_row][state.user_col] == ' ';
         let (row, col) = (state.user_row, state.user_col);
@@ -286,6 +275,21 @@ impl ExtensionUiComponent for GameComponent {
         self.data.lock().unwrap().cached_width = 0;
     }
 }
+fn move_user_cursor(state: &mut State, key: &JsString) -> bool {
+    if matches_key(key, "up") && state.user_row > 0 {
+        state.user_row -= 1;
+    } else if matches_key(key, "down") && state.user_row < 2 {
+        state.user_row += 1;
+    } else if matches_key(key, "left") && state.user_col > 0 {
+        state.user_col -= 1;
+    } else if matches_key(key, "right") && state.user_col < 2 {
+        state.user_col += 1;
+    } else {
+        return false;
+    }
+    true
+}
+
 fn text_result(text: String, d: Details) -> AgentToolResult {
     AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(text))],
@@ -425,6 +429,38 @@ pub fn tic_tac_toe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let game = Arc::new(Mutex::new(Game::default()));
     register_game_lifecycle(pi, &game)?;
     register_game_renderers(pi)?;
+    register_game_command(pi, &game)?;
+    let state = game.clone();
+    let api = pi.clone();
+    pi.register_tool(ToolDefinition {
+        name:"tic_tac_toe".into(),label:"Tic-Tac-Toe".into(),description:ACTION_DESCRIPTION.into(),
+        prompt_snippet:Some("Play a tic-tac-toe action (move_up/down/left/right or play) as Player O".into()),
+        prompt_guidelines:Some(vec!["When it is your tic-tac-toe turn, decide the target cell first, then emit every move_* plus the final play as separate tic_tac_toe tool calls in a SINGLE assistant response. Never split them across responses or wait for intermediate results.".into(),"Never ask the user for the board. The board and your cursor position are included in the user's move message; use tic_tac_toe_see_board if you need them restated.".into()]),
+        parameters:json!({"type":"object","properties":{"action":{"type":"string","enum":["move_up","move_down","move_left","move_right","play"],"description":"The single action to perform this call. Emit multiple tic_tac_toe calls in one response to string actions together."}},"required":["action"]}),
+        approval_required:None,approval_kind:None,render_shell:None,prepare_arguments:None,prepare_execution:None,execution_mode:Some(ToolExecutionMode::Sequential),
+        execute:Arc::new(move|_,params,_,_,_| {let game=state.clone();let api=api.clone();Box::pin(async move{execute_action(&api,&game,params["action"].as_string().expect("validated action")).await})}),
+        render_call:Some(infallible_render_call(|args,theme,_|text_component(theme.fg(C::ToolTitle,theme.bold("tic_tac_toe "))+&theme.fg(C::Muted,args["action"].as_string().unwrap_or(&JsString::from("")))))),
+        render_result:Some(infallible_render_result(|result,options,theme,context| {
+            let prefix=if context.is_error {theme.fg(C::Error,"✗ ")} else {theme.fg(C::Success,"✓ ")};
+            let summary=prefix+&theme.fg(C::Muted,first_text(result));
+            render_tool_result(summary,result,options.expanded,theme)
+        })),
+    })?;
+    pi.register_tool(ToolDefinition {
+        name:"tic_tac_toe_see_board".into(),label:"See Board".into(),description:"Return the current tic-tac-toe board state and YOUR cursor position (Player O). Takes no arguments. Use this if you need the current state restated mid-turn (for example after a failed play). The user's cursor is never exposed.".into(),
+        prompt_snippet:Some("Inspect the tic-tac-toe board and your cursor".into()),prompt_guidelines:None,
+        parameters:json!({"type":"object","properties":{}}),approval_required:None,approval_kind:None,render_shell:None,prepare_arguments:None,prepare_execution:None,execution_mode:None,
+        execute:Arc::new(move|_,_,_,_,_| {let game=game.clone();Box::pin(async move{Ok(see_board(&game))})}),
+        render_call:Some(infallible_render_call(|_,theme,_|text_component(theme.fg(C::ToolTitle,theme.bold("tic_tac_toe_see_board"))))),
+        render_result:Some(infallible_render_result(|result,options,theme,_| {
+            let d=result_details(result);
+            let (r,c)=d.as_ref().map_or((0,0),|d|(d.agent_cursor_row,d.agent_cursor_col));
+            let summary=theme.fg(C::Success,"✓ ")+&theme.fg(C::Muted,format!("cursor ({r},{c})"));
+            render_tool_result(summary,result,options.expanded,theme)
+        })),
+    })
+}
+fn register_game_command(pi: &ExtensionApi, game: &SharedGame) -> Result<(), HandlerError> {
     let state = game.clone();
     let api = pi.clone();
     pi.register_command(
@@ -474,36 +510,9 @@ pub fn tic_tac_toe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         }),
     )?;
-    let state = game.clone();
-    let api = pi.clone();
-    pi.register_tool(ToolDefinition {
-        name:"tic_tac_toe".into(),label:"Tic-Tac-Toe".into(),description:ACTION_DESCRIPTION.into(),
-        prompt_snippet:Some("Play a tic-tac-toe action (move_up/down/left/right or play) as Player O".into()),
-        prompt_guidelines:Some(vec!["When it is your tic-tac-toe turn, decide the target cell first, then emit every move_* plus the final play as separate tic_tac_toe tool calls in a SINGLE assistant response. Never split them across responses or wait for intermediate results.".into(),"Never ask the user for the board. The board and your cursor position are included in the user's move message; use tic_tac_toe_see_board if you need them restated.".into()]),
-        parameters:json!({"type":"object","properties":{"action":{"type":"string","enum":["move_up","move_down","move_left","move_right","play"],"description":"The single action to perform this call. Emit multiple tic_tac_toe calls in one response to string actions together."}},"required":["action"]}),
-        approval_required:None,approval_kind:None,render_shell:None,prepare_arguments:None,prepare_execution:None,execution_mode:Some(ToolExecutionMode::Sequential),
-        execute:Arc::new(move|_,params,_,_,_| {let game=state.clone();let api=api.clone();Box::pin(async move{execute_action(&api,&game,params["action"].as_string().expect("validated action")).await})}),
-        render_call:Some(infallible_render_call(|args,theme,_|text_component(theme.fg(C::ToolTitle,theme.bold("tic_tac_toe "))+&theme.fg(C::Muted,args["action"].as_string().unwrap_or(&JsString::from("")))))),
-        render_result:Some(infallible_render_result(|result,options,theme,context| {
-            let prefix=if context.is_error {theme.fg(C::Error,"✗ ")} else {theme.fg(C::Success,"✓ ")};
-            let summary=prefix+&theme.fg(C::Muted,first_text(result));
-            render_tool_result(summary,result,options.expanded,theme)
-        })),
-    })?;
-    pi.register_tool(ToolDefinition {
-        name:"tic_tac_toe_see_board".into(),label:"See Board".into(),description:"Return the current tic-tac-toe board state and YOUR cursor position (Player O). Takes no arguments. Use this if you need the current state restated mid-turn (for example after a failed play). The user's cursor is never exposed.".into(),
-        prompt_snippet:Some("Inspect the tic-tac-toe board and your cursor".into()),prompt_guidelines:None,
-        parameters:json!({"type":"object","properties":{}}),approval_required:None,approval_kind:None,render_shell:None,prepare_arguments:None,prepare_execution:None,execution_mode:None,
-        execute:Arc::new(move|_,_,_,_,_| {let game=game.clone();Box::pin(async move{Ok(see_board(&game))})}),
-        render_call:Some(infallible_render_call(|_,theme,_|text_component(theme.fg(C::ToolTitle,theme.bold("tic_tac_toe_see_board"))))),
-        render_result:Some(infallible_render_result(|result,options,theme,_| {
-            let d=result_details(result);
-            let (r,c)=d.as_ref().map_or((0,0),|d|(d.agent_cursor_row,d.agent_cursor_col));
-            let summary=theme.fg(C::Success,"✓ ")+&theme.fg(C::Muted,format!("cursor ({r},{c})"));
-            render_tool_result(summary,result,options.expanded,theme)
-        })),
-    })
+    Ok(())
 }
+
 fn register_game_lifecycle(pi: &ExtensionApi, game: &SharedGame) -> Result<(), HandlerError> {
     let state = game.clone();
     pi.on_session_start(
@@ -692,54 +701,75 @@ fn cell_content(board: &Board, win: &Option<[(usize, usize); 3]>, r: usize, c: u
 fn render_board(board: &Board, width: usize, cursor: Option<(usize, usize, bool)>) -> Vec<JsString> {
     let win = win_line(board);
     let mut lines = vec![];
-    for gr in 0..=3 {
-        let mut row = String::new();
-        for gc in 0..=3 {
-            let highlight = cursor.is_some_and(|(r, c, _)| (gr == r || gr == r + 1) && (gc == c || gc == c + 1));
-            let agent = cursor.is_some_and(|(_, _, agent)| agent);
-            row += &paint_border(
-                corner(gr, gc),
-                highlight,
-                agent,
-                border_color(board, &win, &adjacent(gr, gc)),
-            );
-            if gc == 3 {
-                continue;
-            }
-            let cells = [gr.checked_sub(1).map(|r| (r, gc)), (gr < 3).then_some((gr, gc))]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>();
-            let highlight = cursor.is_some_and(|(r, c, _)| gc == c && (gr == r || gr == r + 1));
-            row += &paint_border(&"─".repeat(7), highlight, agent, border_color(board, &win, &cells));
-        }
+    for gr in [0, 1, 2, 3] {
+        let row = render_horizontal_border(board, &win, cursor, gr);
         lines.push(center(&row, width));
         if gr == 3 {
             break;
         }
-        for line in 0..3 {
-            let mut row = String::new();
-            for gc in 0usize..=3 {
-                let cells = [gc.checked_sub(1).map(|c| (gr, c)), (gc < 3).then_some((gr, gc))]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>();
-                let highlight = cursor.is_some_and(|(r, c, _)| gr == r && (gc == c || gc == c + 1));
-                row += &paint_border(
-                    "│",
-                    highlight,
-                    cursor.is_some_and(|(_, _, agent)| agent),
-                    border_color(board, &win, &cells),
-                );
-                if gc < 3 {
-                    row += &cell_content(board, &win, gr, gc, line);
-                }
-            }
+        for line in [0, 1, 2] {
+            let row = render_cell_row(board, &win, cursor, gr, line);
             lines.push(center(&row, width));
         }
     }
     lines
 }
+fn render_horizontal_border(
+    board: &Board,
+    win: &Option<[(usize, usize); 3]>,
+    cursor: Option<(usize, usize, bool)>,
+    gr: usize,
+) -> String {
+    let mut row = String::new();
+    for gc in [0, 1, 2, 3] {
+        let highlight = cursor.is_some_and(|(r, c, _)| (gr == r || gr == r + 1) && (gc == c || gc == c + 1));
+        let agent = cursor.is_some_and(|(_, _, agent)| agent);
+        row += &paint_border(
+            corner(gr, gc),
+            highlight,
+            agent,
+            border_color(board, win, &adjacent(gr, gc)),
+        );
+        if gc == 3 {
+            continue;
+        }
+        let cells = [gr.checked_sub(1).map(|r| (r, gc)), (gr < 3).then_some((gr, gc))]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        let highlight = cursor.is_some_and(|(r, c, _)| gc == c && (gr == r || gr == r + 1));
+        row += &paint_border(&"─".repeat(7), highlight, agent, border_color(board, win, &cells));
+    }
+    row
+}
+
+fn render_cell_row(
+    board: &Board,
+    win: &Option<[(usize, usize); 3]>,
+    cursor: Option<(usize, usize, bool)>,
+    gr: usize,
+    line: usize,
+) -> String {
+    let mut row = String::new();
+    for gc in [0usize, 1, 2, 3] {
+        let cells = [gc.checked_sub(1).map(|c| (gr, c)), (gc < 3).then_some((gr, gc))]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        let highlight = cursor.is_some_and(|(r, c, _)| gr == r && (gc == c || gc == c + 1));
+        row += &paint_border(
+            "│",
+            highlight,
+            cursor.is_some_and(|(_, _, agent)| agent),
+            border_color(board, win, &cells),
+        );
+        if gc < 3 {
+            row += &cell_content(board, win, gr, gc, line);
+        }
+    }
+    row
+}
+
 fn render_game(state: &State, width: usize) -> Vec<JsString> {
     let title = " Tic-Tac-Toe ";
     let fill = width.saturating_sub(visible_width(title));

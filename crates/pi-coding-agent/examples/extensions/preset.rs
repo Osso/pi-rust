@@ -81,26 +81,7 @@ pub(crate) fn register_with_logger(pi: &ExtensionApi, logger: Logger) -> Result<
         Arc::new(move |args, ctx| {
             let api = api.clone();
             let shared = shared.clone();
-            Box::pin(async move {
-                let name = args.trim();
-                if name.is_empty() {
-                    return select(&api, &shared, &ctx).await;
-                }
-                let preset = shared.lock().unwrap().presets.get(&name).cloned();
-                if let Some(preset) = preset {
-                    apply(&api, &shared, &name, preset, &ctx).await?;
-                    ctx.ui()?
-                        .notify(&js_format!("Preset \"{}\" activated", name), Some(NotifyType::Info))?;
-                    status(&shared, &ctx)?;
-                } else {
-                    let available = available(&shared);
-                    ctx.ui()?.notify(
-                        &js_format!("Unknown preset \"{}\". Available: {}", name, available),
-                        Some(NotifyType::Error),
-                    )?;
-                }
-                Ok(())
-            })
+            Box::pin(async move { switch_preset(&api, &shared, args, &ctx).await })
         }),
     )?;
     let shared = state.clone();
@@ -142,6 +123,32 @@ pub(crate) fn register_with_logger(pi: &ExtensionApi, logger: Logger) -> Result<
     )?;
     Ok(())
 }
+async fn switch_preset(
+    api: &ExtensionApi,
+    shared: &Shared,
+    args: JsString,
+    ctx: &ExtensionContext,
+) -> Result<(), HandlerError> {
+    let name = args.trim();
+    if name.is_empty() {
+        return select(api, shared, ctx).await;
+    }
+    let preset = shared.lock().unwrap().presets.get(&name).cloned();
+    if let Some(preset) = preset {
+        apply(api, shared, &name, preset, ctx).await?;
+        ctx.ui()?
+            .notify(&js_format!("Preset \"{}\" activated", name), Some(NotifyType::Info))?;
+        status(shared, ctx)?;
+    } else {
+        let available = available(shared);
+        ctx.ui()?.notify(
+            &js_format!("Unknown preset \"{}\". Available: {}", name, available),
+            Some(NotifyType::Error),
+        )?;
+    }
+    Ok(())
+}
+
 fn register_preset_session_start(pi: &ExtensionApi, state: &Shared, logger: Logger) -> Result<(), HandlerError> {
     let api = pi.clone();
     let shared = state.clone();
@@ -156,47 +163,9 @@ fn register_preset_session_start(pi: &ExtensionApi, state: &Shared, logger: Logg
                 let flag = api.get_flag("preset")?;
                 let name = flag.as_ref().and_then(FlagValue::as_str).filter(|s| !s.is_empty());
                 if let Some(name) = name {
-                    let preset = shared.lock().unwrap().presets.get(name).cloned();
-                    if let Some(preset) = preset {
-                        apply(&api, &shared, &JsString::from(name), preset, &ctx).await?;
-                        ctx.ui()?.notify(
-                            &JsString::from(format!("Preset \"{name}\" activated")),
-                            Some(NotifyType::Info),
-                        )?;
-                    } else {
-                        ctx.ui()?.notify(
-                            &js_format!("Unknown preset \"{}\". Available: {}", name, available(&shared)),
-                            Some(NotifyType::Warning),
-                        )?;
-                    }
+                    activate_named_preset(&api, &shared, name, &ctx).await?;
                 }
-                let entries = ctx.session_manager()?.get_entries();
-                let saved = entries
-                    .iter()
-                    .rev()
-                    .filter_map(|entry| {
-                        let value = serde_json::to_value(entry).expect("session entry");
-                        if value["type"] == "custom" && value["customType"] == "preset-state" {
-                            Some(value)
-                        } else {
-                            None
-                        }
-                    })
-                    .next();
-                if !flag.as_ref().is_some_and(|f| match f {
-                    FlagValue::String(s) => !s.is_empty(),
-                    FlagValue::Boolean(b) => *b,
-                }) && let Some(name) = saved
-                    .as_ref()
-                    .and_then(|s| s["data"]["name"].as_str())
-                    .filter(|s| !s.is_empty())
-                {
-                    let mut state = shared.lock().unwrap();
-                    if let Some(preset) = state.presets.get(name).cloned() {
-                        state.active = Some(name.into());
-                        state.preset = Some(preset);
-                    }
-                }
+                restore_preset(&shared, &ctx, flag.as_ref())?;
                 status(&shared, &ctx)?;
                 Ok(None)
             })
@@ -204,6 +173,59 @@ fn register_preset_session_start(pi: &ExtensionApi, state: &Shared, logger: Logg
     )?;
     Ok(())
 }
+fn restore_preset(shared: &Shared, ctx: &ExtensionContext, flag: Option<&FlagValue>) -> Result<(), HandlerError> {
+    let entries = ctx.session_manager()?.get_entries();
+    let saved = entries
+        .iter()
+        .rev()
+        .filter_map(|entry| {
+            let value = serde_json::to_value(entry).expect("session entry");
+            if value["type"] == "custom" && value["customType"] == "preset-state" {
+                Some(value)
+            } else {
+                None
+            }
+        })
+        .next();
+    if !flag.is_some_and(|f| match f {
+        FlagValue::String(s) => !s.is_empty(),
+        FlagValue::Boolean(b) => *b,
+    }) && let Some(name) = saved
+        .as_ref()
+        .and_then(|s| s["data"]["name"].as_str())
+        .filter(|s| !s.is_empty())
+    {
+        let mut state = shared.lock().unwrap();
+        if let Some(preset) = state.presets.get(name).cloned() {
+            state.active = Some(name.into());
+            state.preset = Some(preset);
+        }
+    }
+    Ok(())
+}
+
+async fn activate_named_preset(
+    api: &ExtensionApi,
+    shared: &Shared,
+    name: &str,
+    ctx: &ExtensionContext,
+) -> Result<(), HandlerError> {
+    let preset = shared.lock().unwrap().presets.get(name).cloned();
+    if let Some(preset) = preset {
+        apply(api, shared, &JsString::from(name), preset, ctx).await?;
+        ctx.ui()?.notify(
+            &JsString::from(format!("Preset \"{name}\" activated")),
+            Some(NotifyType::Info),
+        )?;
+    } else {
+        ctx.ui()?.notify(
+            &js_format!("Unknown preset \"{}\". Available: {}", name, available(shared)),
+            Some(NotifyType::Warning),
+        )?;
+    }
+    Ok(())
+}
+
 fn load_file(path: &JsString, label: &str, logger: &Logger) -> Result<IndexMap<JsString, Preset>, HandlerError> {
     if !exists_sync(path) {
         return Ok(IndexMap::new());
@@ -313,24 +335,7 @@ async fn apply(
         };
         shared.lock().unwrap().original = Some(original);
     }
-    if let (Some(provider), Some(id)) = (&preset.provider, &preset.model)
-        && !provider.is_empty()
-        && !id.is_empty()
-    {
-        if let Some(model) = ctx.model_registry()?.find(provider, id) {
-            if !pi.set_model(model).await? {
-                ctx.ui()?.notify(
-                    &js_format!("Preset \"{}\": No API key for {}/{}", name, provider, id),
-                    Some(NotifyType::Warning),
-                )?;
-            }
-        } else {
-            ctx.ui()?.notify(
-                &js_format!("Preset \"{}\": Model {}/{} not found", name, provider, id),
-                Some(NotifyType::Warning),
-            )?;
-        }
-    }
+    apply_preset_model(pi, ctx, name, &preset).await?;
     if let Some(thinking) = preset.thinking_level {
         pi.set_thinking_level(thinking)?;
     }
@@ -354,6 +359,33 @@ async fn apply(
     state.preset = Some(preset);
     Ok(())
 }
+async fn apply_preset_model(
+    pi: &ExtensionApi,
+    ctx: &ExtensionContext,
+    name: &JsString,
+    preset: &Preset,
+) -> Result<(), HandlerError> {
+    if let (Some(provider), Some(id)) = (&preset.provider, &preset.model)
+        && !provider.is_empty()
+        && !id.is_empty()
+    {
+        if let Some(model) = ctx.model_registry()?.find(provider, id) {
+            if !pi.set_model(model).await? {
+                ctx.ui()?.notify(
+                    &js_format!("Preset \"{}\": No API key for {}/{}", name, provider, id),
+                    Some(NotifyType::Warning),
+                )?;
+            }
+        } else {
+            ctx.ui()?.notify(
+                &js_format!("Preset \"{}\": Model {}/{} not found", name, provider, id),
+                Some(NotifyType::Warning),
+            )?;
+        }
+    }
+    Ok(())
+}
+
 async fn clear(pi: &ExtensionApi, shared: &Shared, ctx: &ExtensionContext) -> Result<(), HandlerError> {
     let original = {
         let mut state = shared.lock().unwrap();

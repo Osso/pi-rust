@@ -44,42 +44,52 @@ pub(crate) fn conversation_text(
             continue;
         }
         let content = &entry["message"]["content"];
-        let mut lines = Vec::new();
-        let parts = text_parts(content);
-        if !parts.is_empty() {
-            let text = JsString::join(parts, "\n").trim();
-            if !text.is_empty() {
-                lines.push(js_format!(
-                    "{}: {}",
-                    if role == "user" { "User" } else { "Assistant" },
-                    text
-                ));
-            }
-        }
-        if role == "assistant" {
-            for part in content.as_array().into_iter().flatten() {
-                if part["type"] == json!("toolCall")
-                    && let Some(name) = part["name"].as_string()
-                {
-                    let args = part
-                        .get("arguments")
-                        .filter(|v| !v.is_null())
-                        .cloned()
-                        .unwrap_or(json!({}));
-                    lines.push(js_format!(
-                        "Tool {} was called with args {}",
-                        name,
-                        pi_js_compat::js_json::stringify_lossless(&args)
-                    ));
-                }
-            }
-        }
+        let lines = conversation_lines(content, &role);
         if !lines.is_empty() {
             sections.push(JsString::join(lines, "\n"));
         }
     }
     Ok(JsString::join(sections, "\n\n"))
 }
+fn conversation_lines(content: &Value, role: &JsString) -> Vec<JsString> {
+    let mut lines = Vec::new();
+    let parts = text_parts(content);
+    if !parts.is_empty() {
+        let text = JsString::join(parts, "\n").trim();
+        if !text.is_empty() {
+            lines.push(js_format!(
+                "{}: {}",
+                if role == "user" { "User" } else { "Assistant" },
+                text
+            ));
+        }
+    }
+    if role == "assistant" {
+        append_tool_calls(&mut lines, content);
+    }
+
+    lines
+}
+
+fn append_tool_calls(lines: &mut Vec<JsString>, content: &Value) {
+    for part in content.as_array().into_iter().flatten() {
+        if part["type"] == json!("toolCall")
+            && let Some(name) = part["name"].as_string()
+        {
+            let args = part
+                .get("arguments")
+                .filter(|v| !v.is_null())
+                .cloned()
+                .unwrap_or(json!({}));
+            lines.push(js_format!(
+                "Tool {} was called with args {}",
+                name,
+                pi_js_compat::js_json::stringify_lossless(&args)
+            ));
+        }
+    }
+}
+
 struct Summary {
     text: JsString,
     context: ExtensionUiFactoryContext,
@@ -139,38 +149,22 @@ async fn run_summary(ctx: ExtensionCommandContext) -> Result<(), HandlerError> {
         }
         return Ok(());
     };
-    let request = match registry
+    let auth = registry
         .get_api_key_and_headers(&model)
         .await
-        .map_err(|error| HandlerError::new(error.message))?
-    {
-        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Err { error } => {
-            if has_ui {
-                ui.notify(&error, Some(NotifyType::Warning))?;
-            }
-            return Ok(());
-        }
-        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok { api_key, .. }
-            if api_key.as_ref().is_none_or(JsString::is_empty) =>
-        {
-            if has_ui {
-                ui.notify(
-                    &JsString::from("No API key for openai/gpt-5.2"),
-                    Some(NotifyType::Warning),
-                )?;
-            }
-            return Ok(());
-        }
-        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok {
-            api_key, headers, env, ..
-        } => pi_ai::request::ProviderRequestOptions {
-            api_key,
-            headers,
-            env,
-            ..Default::default()
-        },
+        .map_err(|error| HandlerError::new(error.message))?;
+    let Some(request) = summary_request(auth, ui.as_ref(), has_ui)? else {
+        return Ok(());
     };
     let text = complete_summary(model, conversation, request).await?;
+    show_summary(ctx, ui, text).await
+}
+
+async fn show_summary(
+    ctx: ExtensionCommandContext,
+    ui: Arc<dyn ExtensionUiContext>,
+    text: JsString,
+) -> Result<(), HandlerError> {
     if ctx.mode()? == ExtensionMode::Tui {
         ui.custom(
             Arc::new(move |context, done| {
@@ -186,6 +180,41 @@ async fn run_summary(ctx: ExtensionCommandContext) -> Result<(), HandlerError> {
         .map_err(HandlerError::from)?;
     }
     Ok(())
+}
+
+fn summary_request(
+    auth: pi_coding_agent::core::model_registry::ResolvedRequestAuth,
+    ui: &dyn ExtensionUiContext,
+    has_ui: bool,
+) -> Result<Option<pi_ai::request::ProviderRequestOptions>, HandlerError> {
+    let request = match auth {
+        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Err { error } => {
+            if has_ui {
+                ui.notify(&error, Some(NotifyType::Warning))?;
+            }
+            return Ok(None);
+        }
+        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok { api_key, .. }
+            if api_key.as_ref().is_none_or(JsString::is_empty) =>
+        {
+            if has_ui {
+                ui.notify(
+                    &JsString::from("No API key for openai/gpt-5.2"),
+                    Some(NotifyType::Warning),
+                )?;
+            }
+            return Ok(None);
+        }
+        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok {
+            api_key, headers, env, ..
+        } => pi_ai::request::ProviderRequestOptions {
+            api_key,
+            headers,
+            env,
+            ..Default::default()
+        },
+    };
+    Ok(Some(request))
 }
 
 async fn complete_summary(

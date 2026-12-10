@@ -36,23 +36,25 @@ pub fn reload_runtime_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         render_result: None,
         execute: Arc::new(move |_, _, _, _, _| {
             let api = api.clone();
-            Box::pin(async move {
-                api.send_user_message(
-                    UserMessageContent::Text("/reload-runtime".into()),
-                    Some(SendUserMessageOptions {
-                        deliver_as: Some(UserMessageDelivery::FollowUp),
-                        expand_prompt_templates: None,
-                    }),
-                )?;
-                Ok(AgentToolResult {
-                    content: vec![TextOrImageContent::Text(TextContent::new(
-                        "Queued /reload-runtime as a follow-up command.",
-                    ))],
-                    details: Some(JsValue::from(json!({}))),
-                    is_error: None,
-                    terminate: None,
-                })
-            })
+            Box::pin(async move { queue_reload(&api) })
         }),
+    })
+}
+
+fn queue_reload(api: &ExtensionApi) -> Result<AgentToolResult, HandlerError> {
+    api.send_user_message(
+        UserMessageContent::Text("/reload-runtime".into()),
+        Some(SendUserMessageOptions {
+            deliver_as: Some(UserMessageDelivery::FollowUp),
+            expand_prompt_templates: None,
+        }),
+    )?;
+    Ok(AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(
+            "Queued /reload-runtime as a follow-up command.",
+        ))],
+        details: Some(JsValue::from(json!({}))),
+        is_error: None,
+        terminate: None,
     })
 }

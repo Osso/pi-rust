@@ -36,7 +36,6 @@ pub const DOOM_KEYS: &[(&str, u32)] = &[
 ];
 
 pub fn map_key_to_doom(input: &JsString) -> Vec<u32> {
-    let units = input.units();
     // Existing pi-tui String-typed key APIs use the approved U+FFFD projection;
     // raw code units remain available for the example's charCodeAt branches.
     let projected = input.to_utf8_lossy();
@@ -46,13 +45,8 @@ pub fn map_key_to_doom(input: &JsString) -> Vec<u32> {
             return vec![code];
         }
     }
-    for (raw, shifted, code) in [("w", "W", 0xad), ("s", "S", 0xaf), ("a", "A", 0xa0), ("d", "D", 0xa1)] {
-        if data == raw || matches_key(data, raw) {
-            return vec![code];
-        }
-        if data == shifted || matches_key(data, format!("shift+{raw}")) {
-            return vec![code, 0xb6];
-        }
+    if let Some(codes) = movement_letter(data) {
+        return codes;
     }
     if matches_letter(data, "f", "F") {
         return vec![0xa3];
@@ -68,6 +62,22 @@ pub fn map_key_to_doom(input: &JsString) -> Vec<u32> {
     if parse_key(data).is_some_and(|key| key.starts_with("ctrl+") && key != "ctrl+c") {
         return vec![0xa3];
     }
+    map_literal_key(input.units(), data)
+}
+
+fn movement_letter(data: &str) -> Option<Vec<u32>> {
+    for (raw, shifted, code) in [("w", "W", 0xad), ("s", "S", 0xaf), ("a", "A", 0xa0), ("d", "D", 0xa1)] {
+        if data == raw || matches_key(data, raw) {
+            return Some(vec![code]);
+        }
+        if data == shifted || matches_key(data, format!("shift+{raw}")) {
+            return Some(vec![code, 0xb6]);
+        }
+    }
+    None
+}
+
+fn map_literal_key(units: &[u16], data: &str) -> Vec<u32> {
     let first = units.first().copied();
     let single = units.len() == 1;
     if single && first.is_some_and(|unit| unit < 32) && data != "\u{3}" {

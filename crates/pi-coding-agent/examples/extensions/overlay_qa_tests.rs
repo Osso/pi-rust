@@ -128,30 +128,7 @@ fn overlay_options(demo: Demo, index: usize) -> ExtensionUiOverlayOptions {
             o.anchor = Some(ANCHORS[index].0);
             o.width = absolute(40.);
         }
-        Demo::Margins => {
-            o.width = absolute(35.);
-            o.anchor = Some(Anchor::TopLeft);
-            match index {
-                1 => o.margin = Some(all_margin(3)),
-                2 => {
-                    o.margin = Some(OverlayMargin {
-                        top: Some(5),
-                        left: Some(10),
-                        ..Default::default()
-                    })
-                }
-                3 => {
-                    o.anchor = Some(Anchor::Center);
-                    o.offset_x = Some(10);
-                    o.offset_y = Some(-3);
-                }
-                4 => {
-                    o.anchor = Some(Anchor::BottomRight);
-                    o.margin = Some(all_margin(2));
-                }
-                _ => {}
-            }
-        }
+        Demo::Margins => set_margin_options(&mut o, index),
         Demo::Stack => {
             o.offset_x = Some([-8, 0, 8][index]);
             o.offset_y = Some([-4, 0, 4][index]);
@@ -199,6 +176,31 @@ fn overlay_options(demo: Demo, index: usize) -> ExtensionUiOverlayOptions {
     }
     o
 }
+fn set_margin_options(o: &mut ExtensionUiOverlayOptions, index: usize) {
+    o.width = absolute(35.);
+    o.anchor = Some(Anchor::TopLeft);
+    match index {
+        1 => o.margin = Some(all_margin(3)),
+        2 => {
+            o.margin = Some(OverlayMargin {
+                top: Some(5),
+                left: Some(10),
+                ..Default::default()
+            })
+        }
+        3 => {
+            o.anchor = Some(Anchor::Center);
+            o.offset_x = Some(10);
+            o.offset_y = Some(-3);
+        }
+        4 => {
+            o.anchor = Some(Anchor::BottomRight);
+            o.margin = Some(all_margin(2));
+        }
+        _ => {}
+    }
+}
+
 async fn show(ui: &Arc<dyn ExtensionUiContext>, demo: Demo, index: usize) -> Result<Option<JsValue>, HandlerError> {
     ui.custom(
         Arc::new(move |ctx, done| {
@@ -221,44 +223,42 @@ pub fn overlay_qa_tests_extension(api: &ExtensionApi) -> Result<(), HandlerError
             name,
             Some(description.into()),
             None,
-            Arc::new(move |_, ctx| {
-                Box::pin(async move {
-                    let ui = ctx.ui()?;
-                    if matches!(demo, Demo::Passive | Demo::Focus | Demo::Streaming) {
-                        ui.set_editor_text(&JsString::from(""))?;
-                    }
-                    if demo == Demo::Stack {
-                        return stack(ui).await;
-                    }
-                    let count = match demo {
-                        Demo::Anchors => 9,
-                        Demo::Margins | Demo::Percent => 5,
-                        _ => 1,
-                    };
-                    let mut index = 0;
-                    loop {
-                        let result = show(&ui, demo, index).await?;
-                        if result.as_ref().and_then(JsValue::as_string) == Some(&JsString::from("next")) {
-                            index = (index + 1) % count;
-                            continue;
-                        }
-                        if demo == Demo::Anchors
-                            && result.as_ref().and_then(JsValue::as_string) == Some(&JsString::from("confirm"))
-                        {
-                            ui.notify(
-                                &JsString::from(format!("Selected: {}", ANCHORS[index].1)),
-                                Some(NotifyType::Info),
-                            )?;
-                        }
-                        break;
-                    }
-                    Ok(())
-                })
-            }),
+            Arc::new(move |_, ctx| Box::pin(async move { run_demo(ctx, demo).await })),
         )?;
     }
     Ok(())
 }
+async fn run_demo(ctx: ExtensionCommandContext, demo: Demo) -> Result<(), HandlerError> {
+    let ui = ctx.ui()?;
+    if matches!(demo, Demo::Passive | Demo::Focus | Demo::Streaming) {
+        ui.set_editor_text(&JsString::from(""))?;
+    }
+    if demo == Demo::Stack {
+        return stack(ui).await;
+    }
+    let count = match demo {
+        Demo::Anchors => 9,
+        Demo::Margins | Demo::Percent => 5,
+        _ => 1,
+    };
+    let mut index = 0;
+    loop {
+        let result = show(&ui, demo, index).await?;
+        if result.as_ref().and_then(JsValue::as_string) == Some(&JsString::from("next")) {
+            index = (index + 1) % count;
+            continue;
+        }
+        if demo == Demo::Anchors && result.as_ref().and_then(JsValue::as_string) == Some(&JsString::from("confirm")) {
+            ui.notify(
+                &JsString::from(format!("Selected: {}", ANCHORS[index].1)),
+                Some(NotifyType::Info),
+            )?;
+        }
+        break;
+    }
+    Ok(())
+}
+
 async fn stack(ui: Arc<dyn ExtensionUiContext>) -> Result<(), HandlerError> {
     ui.notify(&JsString::from("Showing overlay 1 (back)..."), Some(NotifyType::Info))?;
     let p1 = show(&ui, Demo::Stack, 0);
@@ -436,28 +436,9 @@ impl Model {
         self.done.call(None);
     }
     fn input(self: &Rc<Self>, data: &JsString) {
-        if self.demo == Demo::Passive {
-            let mut s = self.state.borrow_mut();
-            s.inputs += 1;
-            s.last_input = JsString::from(format!(
-                "len={} c0={}",
-                data.encode_utf16().count(),
-                data.encode_utf16().next().map_or("NaN".into(), |u| u.to_string())
-            ));
-        }
+        self.record_passive_input(data);
         if matches_key(data, "escape") || matches_key(data, "ctrl+c") {
-            if self.demo == Demo::Focus {
-                self.close();
-                return;
-            }
-            let value = match self.demo {
-                Demo::Anchors => Some(json!("cancel")),
-                Demo::Margins | Demo::Percent => Some(json!("close")),
-                Demo::Stack => Some(json!(format!("Overlay {}", self.index + 1))),
-                _ => None,
-            };
-            self.cleanup();
-            self.done.call(value.map(JsValue::from));
+            self.cancel_input();
             return;
         }
         match self.demo {
@@ -475,16 +456,42 @@ impl Model {
             Demo::Passive => edit_text(&mut self.state.borrow_mut().typed, data),
             Demo::Focus if matches_key(data, "tab") => self.focus_first(),
             Demo::Streaming if matches_key(data, "tab") => self.cycle_streaming(),
-            Demo::Overflow => {
-                if let Some(p) = self.overflow.borrow().as_ref() {
-                    p.input(data);
-                    if matches_key(data, "up") || matches_key(data, "down") {
-                        self.tui.request_render();
-                    }
-                }
-            }
+            Demo::Overflow => self.input_overflow(data),
             _ => {}
         }
+    }
+    fn input_overflow(&self, data: &JsString) {
+        if let Some(p) = self.overflow.borrow().as_ref() {
+            p.input(data);
+            if matches_key(data, "up") || matches_key(data, "down") {
+                self.tui.request_render();
+            }
+        }
+    }
+    fn record_passive_input(&self, data: &JsString) {
+        if self.demo == Demo::Passive {
+            let mut s = self.state.borrow_mut();
+            s.inputs += 1;
+            s.last_input = JsString::from(format!(
+                "len={} c0={}",
+                data.encode_utf16().count(),
+                data.encode_utf16().next().map_or("NaN".into(), |u| u.to_string())
+            ));
+        }
+    }
+    fn cancel_input(&self) {
+        if self.demo == Demo::Focus {
+            self.close();
+            return;
+        }
+        let value = match self.demo {
+            Demo::Anchors => Some(json!("cancel")),
+            Demo::Margins | Demo::Percent => Some(json!("close")),
+            Demo::Stack => Some(json!(format!("Overlay {}", self.index + 1))),
+            _ => None,
+        };
+        self.cleanup();
+        self.done.call(value.map(JsValue::from));
     }
     fn menu_input(&self, data: &JsString) {
         let mut s = self.state.borrow_mut();

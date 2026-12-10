@@ -111,23 +111,27 @@ pub fn rainbow_editor_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.on_session_start(
         |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             Box::pin(async move {
-                ctx.ui()?.set_editor_component(Some(Arc::new(|tui, theme, kb| {
-                    Rc::new_cyclic(|owner| {
-                        RefCell::new(ComposedEditor {
-                            editor: CustomEditor::new(Rc::new(tui.clone()), theme, kb, Default::default())
-                                .expect("default editor has no history DB"),
-                            behavior: Rainbow {
-                                owner: owner.clone(),
-                                tui,
-                                frame: Arc::new(AtomicUsize::new(0)),
-                                timer: None,
-                            },
-                        })
-                    })
-                })));
+                ctx.ui()?.set_editor_component(Some(rainbow_editor_factory()));
                 Ok(None)
             })
         },
     )
     .map_err(HandlerError::new)
+}
+
+fn rainbow_editor_factory() -> ExtensionEditorFactory {
+    Arc::new(|tui, theme, kb| {
+        Rc::new_cyclic(|owner| {
+            RefCell::new(ComposedEditor {
+                editor: CustomEditor::new(Rc::new(tui.clone()), theme, kb, Default::default())
+                    .expect("default editor has no history DB"),
+                behavior: Rainbow {
+                    owner: owner.clone(),
+                    tui,
+                    frame: Arc::new(AtomicUsize::new(0)),
+                    timer: None,
+                },
+            })
+        })
+    })
 }

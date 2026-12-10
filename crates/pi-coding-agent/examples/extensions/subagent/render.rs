@@ -75,34 +75,10 @@ pub fn call(args: &Value, th: &Theme, _: &ToolRenderContext) -> ComponentRef {
         .cloned()
         .unwrap_or_else(|| JsString::from("user"));
     for (key, label) in [("chain", "steps"), ("tasks", "tasks")] {
-        if let Some(items) = args[key].as_array().filter(|a| !a.is_empty()) {
-            let mode = if key == "chain" { "chain" } else { "parallel" };
-            let mut s = th.fg(C::ToolTitle, th.bold("subagent "))
-                + &th.fg(C::Accent, &js_format!("{} ({} {})", mode, items.len(), label))
-                + &th.fg(C::Muted, &js_format!(" [{}]", scope));
-            for (i, item) in items.iter().take(3).enumerate() {
-                let task = if key == "chain" {
-                    text(&item["task"]).replace("{previous}", "").trim()
-                } else {
-                    text(&item["task"])
-                };
-                s.push_str("\n  ");
-                if key == "chain" {
-                    s.push_str(&(th.fg(C::Muted, &js_format!("{}.", i + 1)) + " "));
-                }
-                s.push_str(
-                    &(th.fg(C::Accent, text(&item["agent"]))
-                        + &th.fg(C::Dim, &js_format!(" {}", preview(&JsString::from(&task), 40)))),
-                );
-            }
-            if items.len() > 3 {
-                s.push_str(&js_format!(
-                    "\n  {}",
-                    th.fg(C::Muted, &js_format!("... +{} more", items.len() - 3))
-                ));
-            }
-            return txt(s);
-        }
+        let Some(items) = args[key].as_array().filter(|a| !a.is_empty()) else {
+            continue;
+        };
+        return txt(render_group_call(key, label, items, &scope, th));
     }
     let agent = args["agent"]
         .as_string()
@@ -118,6 +94,35 @@ pub fn call(args: &Value, th: &Theme, _: &ToolRenderContext) -> ComponentRef {
         + &th.fg(C::Muted, &js_format!(" [{}]", scope))
         + &js_format!("\n  {}", th.fg(C::Dim, &task)))
 }
+fn render_group_call(key: &str, label: &str, items: &[Value], scope: &JsString, th: &Theme) -> JsString {
+    let mode = if key == "chain" { "chain" } else { "parallel" };
+    let mut s = th.fg(C::ToolTitle, th.bold("subagent "))
+        + &th.fg(C::Accent, &js_format!("{} ({} {})", mode, items.len(), label))
+        + &th.fg(C::Muted, &js_format!(" [{}]", scope));
+    for (i, item) in items.iter().take(3).enumerate() {
+        let task = if key == "chain" {
+            text(&item["task"]).replace("{previous}", "").trim()
+        } else {
+            text(&item["task"])
+        };
+        s.push_str("\n  ");
+        if key == "chain" {
+            s.push_str(&(th.fg(C::Muted, &js_format!("{}.", i + 1)) + " "));
+        }
+        s.push_str(
+            &(th.fg(C::Accent, text(&item["agent"]))
+                + &th.fg(C::Dim, &js_format!(" {}", preview(&JsString::from(&task), 40)))),
+        );
+    }
+    if items.len() > 3 {
+        s.push_str(&js_format!(
+            "\n  {}",
+            th.fg(C::Muted, &js_format!("... +{} more", items.len() - 3))
+        ));
+    }
+    s
+}
+
 fn items(r: &JsValue) -> Vec<Value> {
     r["messages"]
         .as_array()
@@ -132,24 +137,7 @@ fn items(r: &JsValue) -> Vec<Value> {
 fn tool(p: &Value, th: &Theme) -> JsString {
     let name = text(&p["name"]);
     let a = &p["arguments"];
-    let mut path = a["file_path"]
-        .as_string()
-        .filter(|s| !s.is_empty())
-        .or_else(|| a["path"].as_string().filter(|s| !s.is_empty()))
-        .cloned()
-        .unwrap_or_else(|| {
-            JsString::from(if name == "find" || name == "grep" || name == "ls" {
-                "."
-            } else {
-                "..."
-            })
-        });
-    if let Some(home) = std::env::var_os("HOME") {
-        let home = JsString::from(home.to_str().expect("home directory must be UTF-8"));
-        if path.starts_with(&home) {
-            path = js_format!("~{}", path.slice(home.len(), path.len()));
-        }
-    }
+    let path = tool_path(&name, a);
     match name {
         name if name == "bash" => {
             th.fg(C::Muted, "$ ")
@@ -210,6 +198,28 @@ fn tool(p: &Value, th: &Theme) -> JsString {
         }
     }
 }
+fn tool_path(name: &JsString, a: &Value) -> JsString {
+    let mut path = a["file_path"]
+        .as_string()
+        .filter(|s| !s.is_empty())
+        .or_else(|| a["path"].as_string().filter(|s| !s.is_empty()))
+        .cloned()
+        .unwrap_or_else(|| {
+            JsString::from(if name == "find" || name == "grep" || name == "ls" {
+                "."
+            } else {
+                "..."
+            })
+        });
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = JsString::from(home.to_str().expect("home directory must be UTF-8"));
+        if path.starts_with(&home) {
+            path = js_format!("~{}", path.slice(home.len(), path.len()));
+        }
+    }
+    path
+}
+
 fn display(items: &[Value], limit: usize, expanded: bool, th: &Theme) -> JsString {
     let skip = items.len().saturating_sub(limit);
     let mut s = JsString::default();
@@ -318,22 +328,7 @@ fn render_single_result(r: &Value, options: &ToolRenderResultOptions, th: &Theme
     }
     let stats = usage(&r["usage"], r["model"].as_string());
     if options.expanded {
-        let mut c = Container::new();
-        c.add_child(txt(header));
-        if error && r["errorMessage"].as_string().is_some_and(|s| !s.is_empty()) {
-            c.add_child(txt(th.fg(C::Error, &js_format!("Error: {}", text(&r["errorMessage"])))));
-        }
-        spacer(&mut c);
-        c.add_child(txt(th.fg(C::Muted, "─── Task ───")));
-        c.add_child(txt(th.fg(C::Dim, text(&r["task"]))));
-        spacer(&mut c);
-        c.add_child(txt(th.fg(C::Muted, "─── Output ───")));
-        expanded_output(&mut c, r, th, true);
-        if !stats.is_empty() {
-            spacer(&mut c);
-            c.add_child(txt(th.fg(C::Dim, &stats)));
-        }
-        return component(c);
+        return render_expanded_single(r, th, header, stats, error);
     }
     let display_items = items(r);
     if error && r["errorMessage"].as_string().is_some_and(|s| !s.is_empty()) {
@@ -355,6 +350,25 @@ fn render_single_result(r: &Value, options: &ToolRenderResultOptions, th: &Theme
     txt(header)
 }
 
+fn render_expanded_single(r: &Value, th: &Theme, header: JsString, stats: JsString, error: bool) -> ComponentRef {
+    let mut c = Container::new();
+    c.add_child(txt(header));
+    if error && r["errorMessage"].as_string().is_some_and(|s| !s.is_empty()) {
+        c.add_child(txt(th.fg(C::Error, &js_format!("Error: {}", text(&r["errorMessage"])))));
+    }
+    spacer(&mut c);
+    c.add_child(txt(th.fg(C::Muted, "─── Task ───")));
+    c.add_child(txt(th.fg(C::Dim, text(&r["task"]))));
+    spacer(&mut c);
+    c.add_child(txt(th.fg(C::Muted, "─── Output ───")));
+    expanded_output(&mut c, r, th, true);
+    if !stats.is_empty() {
+        spacer(&mut c);
+        c.add_child(txt(th.fg(C::Dim, &stats)));
+    }
+    component(c)
+}
+
 fn render_group_result(rs: &[Value], chain: bool, options: &ToolRenderResultOptions, th: &Theme) -> ComponentRef {
     let running = if chain {
         0
@@ -374,19 +388,7 @@ fn render_group_result(rs: &[Value], chain: bool, options: &ToolRenderResultOpti
         })
         .count();
     let fail = rs.len() - success - running;
-    let (role, icon) = if chain {
-        if success == rs.len() {
-            (C::Success, "✓")
-        } else {
-            (C::Error, "✗")
-        }
-    } else if running > 0 {
-        (C::Warning, "⏳")
-    } else if fail > 0 {
-        (C::Warning, "◐")
-    } else {
-        (C::Success, "✓")
-    };
+    let (role, icon) = group_status_icon(chain, success, rs.len(), running, fail);
     let status = if chain {
         js_format!("{}/{} steps", success, rs.len())
     } else if running > 0 {
@@ -405,26 +407,28 @@ fn render_group_result(rs: &[Value], chain: bool, options: &ToolRenderResultOpti
     render_compact_group(rs, chain, running, options, th, header, stats)
 }
 
+fn group_status_icon(chain: bool, success: usize, total: usize, running: usize, fail: usize) -> (C, &'static str) {
+    if chain {
+        if success == total {
+            (C::Success, "✓")
+        } else {
+            (C::Error, "✗")
+        }
+    } else if running > 0 {
+        (C::Warning, "⏳")
+    } else if fail > 0 {
+        (C::Warning, "◐")
+    } else {
+        (C::Success, "✓")
+    }
+}
+
 fn render_expanded_group(rs: &[Value], chain: bool, th: &Theme, header: JsString, stats: JsString) -> ComponentRef {
     let mut c = Container::new();
     c.add_child(txt(header));
     for r in rs {
         spacer(&mut c);
-        let ok = if chain {
-            r["exitCode"] == pi_js_compat::js_json!(0)
-        } else {
-            !failed(r)
-        };
-        let icon = th.fg(if ok { C::Success } else { C::Error }, if ok { "✓" } else { "✗" });
-        let prefix = if chain {
-            js_format!(
-                "─── Step {}: ",
-                pi_js_compat::js_json::to_js_string(&r["step"]).expect("step value converts to JS text")
-            )
-        } else {
-            "─── ".into()
-        };
-        let heading = th.fg(C::Muted, &prefix) + &th.fg(C::Accent, text(&r["agent"])) + " " + &icon;
+        let heading = group_heading(r, chain, th);
         c.add_child(txt(heading));
         c.add_child(txt(th.fg(C::Muted, "Task: ") + &th.fg(C::Dim, text(&r["task"]))));
         expanded_output(&mut c, r, th, false);
@@ -440,6 +444,28 @@ fn render_expanded_group(rs: &[Value], chain: bool, th: &Theme, header: JsString
     component(c)
 }
 
+fn group_heading(r: &Value, chain: bool, th: &Theme) -> JsString {
+    let ok = if chain {
+        r["exitCode"] == pi_js_compat::js_json!(0)
+    } else {
+        !failed(r)
+    };
+    let icon = if !chain && r["exitCode"] == pi_js_compat::js_json!(-1) {
+        th.fg(C::Warning, "⏳")
+    } else {
+        th.fg(if ok { C::Success } else { C::Error }, if ok { "✓" } else { "✗" })
+    };
+    let prefix = if chain {
+        js_format!(
+            "─── Step {}: ",
+            pi_js_compat::js_json::to_js_string(&r["step"]).expect("step value converts to JS text")
+        )
+    } else {
+        "─── ".into()
+    };
+    th.fg(C::Muted, &prefix) + &th.fg(C::Accent, text(&r["agent"])) + " " + &icon
+}
+
 fn render_compact_group(
     rs: &[Value],
     chain: bool,
@@ -451,30 +477,7 @@ fn render_compact_group(
 ) -> ComponentRef {
     let mut s = header;
     for r in rs {
-        let ok = if chain {
-            r["exitCode"] == pi_js_compat::js_json!(0)
-        } else {
-            !failed(r)
-        };
-        let icon = if !chain && r["exitCode"] == pi_js_compat::js_json!(-1) {
-            th.fg(C::Warning, "⏳")
-        } else {
-            th.fg(if ok { C::Success } else { C::Error }, if ok { "✓" } else { "✗" })
-        };
-        let prefix = if chain {
-            js_format!(
-                "─── Step {}: ",
-                pi_js_compat::js_json::to_js_string(&r["step"]).expect("step value converts to JS text")
-            )
-        } else {
-            "─── ".into()
-        };
-        s.push_str(&js_format!(
-            "\n\n{}{} {}",
-            th.fg(C::Muted, &prefix),
-            th.fg(C::Accent, text(&r["agent"])),
-            icon
-        ));
+        s.push_str(&js_format!("\n\n{}", group_heading(r, chain, th)));
         let display_items = items(r);
         if display_items.is_empty() {
             s.push_str(&js_format!(

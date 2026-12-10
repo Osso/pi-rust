@@ -50,14 +50,7 @@ async fn deliver(
         ui.notify(&JsString::from(message), Some(NotifyType::Warning))?;
         return Ok(());
     }
-    let content = if name == "askwith" {
-        UserMessageContent::Blocks(vec![
-            TextOrImageContent::Text(TextContent::new(js_format!("User request: {}", args))),
-            TextOrImageContent::Text(TextContent::new("Please respond concisely.")),
-        ])
-    } else {
-        UserMessageContent::Text(args)
-    };
+    let content = message_content(name, args);
     let options = if idle {
         None
     } else {
@@ -75,4 +68,15 @@ async fn deliver(
         ui.notify(&JsString::from("Follow-up queued"), Some(NotifyType::Info))?;
     }
     Ok(())
+}
+
+fn message_content(name: &str, args: JsString) -> UserMessageContent {
+    if name == "askwith" {
+        UserMessageContent::Blocks(vec![
+            TextOrImageContent::Text(TextContent::new(js_format!("User request: {}", args))),
+            TextOrImageContent::Text(TextContent::new("Please respond concisely.")),
+        ])
+    } else {
+        UserMessageContent::Text(args)
+    }
 }

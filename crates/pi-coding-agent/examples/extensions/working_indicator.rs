@@ -83,39 +83,41 @@ pub fn working_indicator_extension(pi: &ExtensionApi) -> Result<(), HandlerError
         None,
         Arc::new(move |args, ctx| {
             let current = mode.clone();
-            Box::pin(async move {
-                let ui = ctx.ui()?;
-                let next = args.trim().to_lowercase();
-                if next.is_empty() {
-                    ui.notify(
-                        &JsString::from(format!("Working indicator: {}", current.lock().unwrap().description())),
-                        Some(NotifyType::Info),
-                    )?;
-                    return Ok(());
-                }
-                let mode = match &next {
-                    mode if mode == "dot" => Mode::Dot,
-                    mode if mode == "none" => Mode::None,
-                    mode if mode == "pulse" => Mode::Pulse,
-                    mode if mode == "spinner" => Mode::Spinner,
-                    mode if mode == "reset" => Mode::Default,
-                    _ => {
-                        ui.notify(
-                            &JsString::from("Usage: /working-indicator [dot|pulse|none|spinner|reset]"),
-                            Some(NotifyType::Error),
-                        )?;
-                        return Ok(());
-                    }
-                };
-                *current.lock().unwrap() = mode;
-                apply_indicator(mode, ui.as_ref())?;
-                ui.notify(
-                    &JsString::from(format!("Working indicator set to: {}", mode.description())),
-                    Some(NotifyType::Info),
-                )?;
-                Ok(())
-            })
+            Box::pin(async move { select_indicator(&current, args, ctx) })
         }),
     )
     .map_err(HandlerError::new)
+}
+
+fn select_indicator(current: &Mutex<Mode>, args: JsString, ctx: ExtensionCommandContext) -> Result<(), HandlerError> {
+    let ui = ctx.ui()?;
+    let next = args.trim().to_lowercase();
+    if next.is_empty() {
+        ui.notify(
+            &JsString::from(format!("Working indicator: {}", current.lock().unwrap().description())),
+            Some(NotifyType::Info),
+        )?;
+        return Ok(());
+    }
+    let mode = match &next {
+        mode if mode == "dot" => Mode::Dot,
+        mode if mode == "none" => Mode::None,
+        mode if mode == "pulse" => Mode::Pulse,
+        mode if mode == "spinner" => Mode::Spinner,
+        mode if mode == "reset" => Mode::Default,
+        _ => {
+            ui.notify(
+                &JsString::from("Usage: /working-indicator [dot|pulse|none|spinner|reset]"),
+                Some(NotifyType::Error),
+            )?;
+            return Ok(());
+        }
+    };
+    *current.lock().unwrap() = mode;
+    apply_indicator(mode, ui.as_ref())?;
+    ui.notify(
+        &JsString::from(format!("Working indicator set to: {}", mode.description())),
+        Some(NotifyType::Info),
+    )?;
+    Ok(())
 }

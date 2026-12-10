@@ -124,20 +124,7 @@ pub(crate) fn space_invaders_extension_with_random(api: &ExtensionApi, random: R
                     )?;
                     return Ok(());
                 }
-                let entries = ctx.session_manager()?.get_entries();
-                let entries = serde_json::to_value(entries).map_err(|e| HandlerError::new(e.to_string()))?;
-                let saved = entries
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .rev()
-                    .find(|e| e["type"] == "custom" && e["customType"] == "space-invaders-save")
-                    .map(|e| e["data"].clone())
-                    .filter(|v| !v.is_null());
-                let saved: Option<State> = saved
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .map_err(|e| HandlerError::new(e.to_string()))?;
+                let saved = read_saved_game(&ctx)?;
                 let error = Arc::new(Mutex::new(None));
                 let captured = error.clone();
                 let save: Save = Arc::new(move |state| {
@@ -171,6 +158,23 @@ pub(crate) fn space_invaders_extension_with_random(api: &ExtensionApi, random: R
     )
     .map_err(HandlerError::new)
 }
+fn read_saved_game(ctx: &ExtensionContext) -> Result<Option<State>, HandlerError> {
+    let entries = ctx.session_manager()?.get_entries();
+    let entries = serde_json::to_value(entries).map_err(|e| HandlerError::new(e.to_string()))?;
+    let saved = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|e| e["type"] == "custom" && e["customType"] == "space-invaders-save")
+        .map(|e| e["data"].clone())
+        .filter(|v| !v.is_null());
+    saved
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| HandlerError::new(e.to_string()))
+}
+
 #[derive(Default)]
 struct Keys {
     left: bool,
@@ -250,16 +254,7 @@ fn move_aliens(s: &mut State) {
         }
         s.alien_dropping = false;
     } else {
-        let min = s.aliens.iter().filter(|a| a.alive).map(|a| a.x).min().unwrap();
-        let max = s.aliens.iter().filter(|a| a.alive).map(|a| a.x).max().unwrap();
-        if (s.alien_direction == 1 && max >= WIDTH - 3) || (s.alien_direction == -1 && min <= 2) {
-            s.alien_direction *= -1;
-            s.alien_dropping = true;
-        } else {
-            for alien in s.aliens.iter_mut().filter(|a| a.alive) {
-                alien.x += s.alien_direction;
-            }
-        }
+        move_aliens_horizontally(s);
     }
     if count <= 5 {
         s.alien_move_delay = 1;
@@ -269,6 +264,19 @@ fn move_aliens(s: &mut State) {
         s.alien_move_delay = 3;
     }
 }
+fn move_aliens_horizontally(s: &mut State) {
+    let min = s.aliens.iter().filter(|a| a.alive).map(|a| a.x).min().unwrap();
+    let max = s.aliens.iter().filter(|a| a.alive).map(|a| a.x).max().unwrap();
+    if (s.alien_direction == 1 && max >= WIDTH - 3) || (s.alien_direction == -1 && min <= 2) {
+        s.alien_direction *= -1;
+        s.alien_dropping = true;
+    } else {
+        for alien in s.aliens.iter_mut().filter(|a| a.alive) {
+            alien.x += s.alien_direction;
+        }
+    }
+}
+
 fn alien_shoot(s: &mut State, random: &Random) {
     // Vec preserves Map insertion order even when replacing a column's shooter.
     let mut columns: Vec<&Alien> = Vec::new();
@@ -385,6 +393,17 @@ impl Invaders {
             timer.abort();
         }
     }
+    fn restart_if_requested(&self, mut inner: std::sync::MutexGuard<'_, Inner>, data: &JsString, released: bool) {
+        if !released && (inner.state.game_over || inner.state.victory) && (data == "r" || data == "R" || data == " ") {
+            let level = if inner.state.victory { inner.state.level + 1 } else { 1 };
+            inner.state = initial(inner.state.high_score, level);
+            inner.keys = Keys::default();
+            inner.version += 1;
+            drop(inner);
+            (self.save)(None);
+            self.tui.request_render();
+        }
+    }
 }
 impl Drop for Invaders {
     fn drop(&mut self) {
@@ -397,9 +416,10 @@ impl ExtensionUiComponent for Invaders {
     }
     fn handle_input(&self, data: &pi_js_compat::js_json::JsString) {
         let released = is_key_release(data);
+        let quit = data == "q" || data == "Q";
         let mut inner = self.inner.lock().unwrap();
         if inner.paused && !released {
-            if matches_key(data, "escape") || (data == "q" || data == "Q") {
+            if matches_key(data, "escape") || quit {
                 self.stop();
                 drop(inner);
                 self.done.call(None);
@@ -418,31 +438,15 @@ impl ExtensionUiComponent for Invaders {
             self.done.call(None);
             return;
         }
-        if !released && (data == "q" || data == "Q") {
+        if !released && quit {
             self.stop();
             drop(inner);
             (self.save)(None);
             self.done.call(None);
             return;
         }
-        if matches_key(data, "left") || (data == "a" || data == "A") || matches_key(data, "a") {
-            inner.keys.left = !released;
-        }
-        if matches_key(data, "right") || (data == "d" || data == "D") || matches_key(data, "d") {
-            inner.keys.right = !released;
-        }
-        if matches_key(data, "space") || (data == " " || data == "f" || data == "F") || matches_key(data, "f") {
-            inner.keys.fire = !released;
-        }
-        if !released && (inner.state.game_over || inner.state.victory) && (data == "r" || data == "R" || data == " ") {
-            let level = if inner.state.victory { inner.state.level + 1 } else { 1 };
-            inner.state = initial(inner.state.high_score, level);
-            inner.keys = Keys::default();
-            inner.version += 1;
-            drop(inner);
-            (self.save)(None);
-            self.tui.request_render();
-        }
+        update_movement_keys(&mut inner.keys, data, released);
+        self.restart_if_requested(inner, data, released);
     }
     fn invalidate(&self) {
         self.inner.lock().unwrap().cached_width = 0;
@@ -472,6 +476,18 @@ impl ExtensionUiComponent for Invaders {
         self.stop();
     }
 }
+fn update_movement_keys(keys: &mut Keys, data: &JsString, released: bool) {
+    if matches_key(data, "left") || (data == "a" || data == "A") || matches_key(data, "a") {
+        keys.left = !released;
+    }
+    if matches_key(data, "right") || (data == "d" || data == "D") || matches_key(data, "d") {
+        keys.right = !released;
+    }
+    if matches_key(data, "space") || (data == " " || data == "f" || data == "F") || matches_key(data, "f") {
+        keys.fire = !released;
+    }
+}
+
 fn color(code: u8, s: impl AsRef<str>) -> String {
     format!("\x1b[{code}m{}\x1b[0m", s.as_ref())
 }
@@ -494,15 +510,8 @@ fn cell(s: &State, x: i32, y: i32) -> String {
         let sprites = [["╲", "▼", "╱"], ["╱", "◆", "╲"], ["◄", "☆", "►"]];
         return color([32, 36, 35][a.r#type], sprites[a.r#type][(x - a.x + 1) as usize]);
     }
-    for shield in &s.shields {
-        let rx = x - shield.x;
-        let ry = y - (PLAYER_Y - 5);
-        if (0..4).contains(&rx) && (0..3).contains(&ry) {
-            if shield.segments[ry as usize][rx as usize] {
-                return dim("█");
-            }
-            break;
-        }
+    if shield_at(s, x, y) {
+        return dim("█");
     }
     if y == PLAYER_Y && (x - s.player.x).abs() <= 1 {
         return color(97, if x == s.player.x { "▲" } else { "═" });
@@ -512,6 +521,20 @@ fn cell(s: &State, x: i32, y: i32) -> String {
     }
     " ".into()
 }
+fn shield_at(s: &State, x: i32, y: i32) -> bool {
+    for shield in &s.shields {
+        let rx = x - shield.x;
+        let ry = y - (PLAYER_Y - 5);
+        if (0..4).contains(&rx) && (0..3).contains(&ry) {
+            if shield.segments[ry as usize][rx as usize] {
+                return true;
+            }
+            break;
+        }
+    }
+    false
+}
+
 fn render_frame(inner: &Inner, width: usize) -> Vec<String> {
     let s = &inner.state;
     let lives = s.player.lives as usize;

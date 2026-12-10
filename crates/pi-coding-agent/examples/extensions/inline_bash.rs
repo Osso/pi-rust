@@ -32,54 +32,9 @@ pub fn inline_bash_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                 let mut result = event.text;
                 let mut summaries = Vec::new();
                 for (full, command) in matches {
-                    let (output, error) = match api
-                        .exec(
-                            "bash".into(),
-                            vec!["-c".into(), pi_js_compat::js_json::encode_node_utf8(&command)],
-                            Some(ExtensionExecOptions {
-                                timeout: Some(30_000),
-                                ..Default::default()
-                            }),
-                        )
-                        .await
-                    {
-                        Ok(value) => {
-                            let output = if value.stdout.is_empty() {
-                                &value.stderr
-                            } else {
-                                &value.stdout
-                            };
-                            let error = (value.code != 0 && !value.stderr.is_empty())
-                                .then(|| format!("exit code {}", value.code));
-                            (js_trim(output).to_owned(), error)
-                        }
-                        Err(error) => {
-                            result = replace(&result, &full, format!("[error: {error}]"));
-                            summaries.push(pi_js_compat::js_format!(
-                                "{}{}{} ({}) -> \"\"",
-                                "!{",
-                                command,
-                                "}",
-                                error
-                            ));
-                            continue;
-                        }
-                    };
-                    result = replace(&result, &full, &output);
-                    let preview = if output.encode_utf16().count() > 50 {
-                        format!("{}...", utf16_slice_to_utf8(&output, 0, 50))
-                    } else {
-                        output
-                    };
-                    let status = error.map(|error| format!(" ({error})")).unwrap_or_default();
-                    summaries.push(pi_js_compat::js_format!(
-                        "{}{}{}{} -> \"{}\"",
-                        "!{",
-                        command,
-                        "}",
-                        status,
-                        preview
-                    ));
+                    let (replacement, summary) = expand_command(&api, &command).await;
+                    result = replace(&result, &full, replacement);
+                    summaries.push(summary);
                 }
                 if ctx.has_ui()? {
                     ctx.ui()?.notify(
@@ -99,4 +54,42 @@ pub fn inline_bash_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         },
     )
     .map_err(HandlerError::new)
+}
+
+async fn expand_command(api: &ExtensionApi, command: &JsString) -> (JsString, JsString) {
+    let value = api
+        .exec(
+            "bash".into(),
+            vec!["-c".into(), pi_js_compat::js_json::encode_node_utf8(command)],
+            Some(ExtensionExecOptions {
+                timeout: Some(30_000),
+                ..Default::default()
+            }),
+        )
+        .await;
+    let value = match value {
+        Ok(value) => value,
+        Err(error) => {
+            let summary = pi_js_compat::js_format!("{}{}{} ({}) -> \"\"", "!{", command, "}", error);
+            return (format!("[error: {error}]").into(), summary);
+        }
+    };
+    let output = if value.stdout.is_empty() {
+        &value.stderr
+    } else {
+        &value.stdout
+    };
+    let output = js_trim(output);
+    let preview = if output.encode_utf16().count() > 50 {
+        format!("{}...", utf16_slice_to_utf8(output, 0, 50))
+    } else {
+        output.to_owned()
+    };
+    let status = if value.code != 0 && !value.stderr.is_empty() {
+        format!(" (exit code {})", value.code)
+    } else {
+        String::new()
+    };
+    let summary = pi_js_compat::js_format!("{}{}{}{} -> \"{}\"", "!{", command, "}", status, preview);
+    (output.into(), summary)
 }

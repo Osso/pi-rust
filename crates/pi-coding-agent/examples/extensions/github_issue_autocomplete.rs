@@ -196,6 +196,28 @@ fn token(text: &JsString) -> Option<JsString> {
         .map(|capture| capture.text())
 }
 
+impl Provider {
+    async fn issue_suggestions(
+        &self,
+        query: JsString,
+        options: &AutocompleteOptions,
+    ) -> Option<AutocompleteSuggestions> {
+        let issues = self
+            .issues
+            .clone()
+            .await
+            .unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));
+        if options.signal.aborted() {
+            return None;
+        }
+        let items = filter(&issues?, &query);
+        (!items.is_empty()).then(|| AutocompleteSuggestions {
+            items,
+            prefix: pi_js_compat::js_format!("#{}", query),
+        })
+    }
+}
+
 impl AutocompleteProvider for Provider {
     fn get_suggestions(
         self: Rc<Self>,
@@ -206,23 +228,10 @@ impl AutocompleteProvider for Provider {
     ) -> AutocompleteFuture {
         Box::pin(async move {
             let text = lines.get(line).cloned().unwrap_or_else(JsString::default);
-            if let Some(query) = token(&text.slice(0, col)) {
-                let issues = self
-                    .issues
-                    .clone()
-                    .await
-                    .unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));
-                if !options.signal.aborted()
-                    && let Some(issues) = issues
-                {
-                    let items = filter(&issues, &query);
-                    if !items.is_empty() {
-                        return Some(AutocompleteSuggestions {
-                            items,
-                            prefix: pi_js_compat::js_format!("#{}", query),
-                        });
-                    }
-                }
+            if let Some(query) = token(&text.slice(0, col))
+                && let Some(suggestions) = self.issue_suggestions(query, &options).await
+            {
+                return Some(suggestions);
             }
             self.current
                 .clone()

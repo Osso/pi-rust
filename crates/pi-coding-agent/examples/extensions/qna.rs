@@ -80,98 +80,109 @@ pub fn qna_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         "qna",
         Some("Extract questions from last assistant message into editor".into()),
         None,
-        Arc::new(|_, ctx| {
-            Box::pin(async move {
-                let ui = ctx.ui()?;
-                if ctx.mode()? != ExtensionMode::Tui {
-                    ui.notify(
-                        &JsString::from("qna requires interactive mode"),
-                        Some(NotifyType::Error),
-                    )?;
-                    return Ok(());
-                }
-                let Some(model) = ctx.model()? else {
-                    ui.notify(&JsString::from("No model selected"), Some(NotifyType::Error))?;
-                    return Ok(());
-                };
-                let branch = ctx.session_manager()?.get_branch(None);
-                let text = match find_assistant_text(&branch) {
-                    AssistantText::Text(text) => text,
-                    AssistantText::Incomplete(reason) => {
-                        ui.notify(
-                            &pi_js_compat::js_format!("Last assistant message incomplete ({})", reason),
-                            Some(NotifyType::Error),
-                        )?;
-                        return Ok(());
-                    }
-                    AssistantText::Missing => {
-                        ui.notify(&JsString::from("No assistant messages found"), Some(NotifyType::Error))?;
-                        return Ok(());
-                    }
-                };
-                let registry = ctx.model_registry()?;
-                let result = ui
-                    .custom(
-                        Arc::new(move |context, done| {
-                            let controller_signal = pi_js_compat::abort::AbortController::new();
-                            let signal = controller_signal.signal();
-                            let loader = QnaLoader {
-                                message: format!("Extracting questions using {}...", model.id),
-                                controller: controller_signal,
-                                done: done.clone(),
-                            };
-                            let registry = registry.clone();
-                            let model = model.clone();
-                            let message = UserMessage {
-                                role: UserRole::Tag,
-                                content: UserContent::Blocks(vec![UserContentBlock::Text(TextContent::new(
-                                    text.clone(),
-                                ))]),
-                                input_source: None,
-                                provider_native: None,
-                                timestamp: pi_js_compat::date::js_now_millis(),
-                            };
-                            tokio::task::spawn_local(async move {
-                                let response = extract_questions(&registry, model, message, signal).await;
-                                let value = match response {
-                                    Ok(response) if response.stop_reason != StopReason::Aborted => {
-                                        Value::String(JsString::join(
-                                            response.content.iter().filter_map(|c| match c {
-                                                AssistantContent::Text(t) => Some(t.text.clone()),
-                                                _ => None,
-                                            }),
-                                            "\n",
-                                        ))
-                                    }
-                                    Ok(_) | Err(_) => Value::Null,
-                                };
-                                done.call(Some(value));
-                            });
-                            context.tui.request_render();
-                            pi_coding_agent::core::extensions::ready_custom_component(Box::new(loader))
-                        }),
-                        None,
-                    )
-                    .await?;
-                match &result {
-                    Some(Value::Null) => {
-                        ui.notify(&JsString::from("Cancelled"), Some(NotifyType::Info))?;
-                    }
-                    Some(Value::String(text)) => {
-                        ui.set_editor_text(&JsString::from(text))?;
-                        ui.notify(
-                            &JsString::from("Questions loaded. Edit and submit when ready."),
-                            Some(NotifyType::Info),
-                        )?;
-                    }
-                    _ => return Err(HandlerError::new("qna custom UI returned neither text nor null")),
-                }
-                Ok(())
-            })
-        }),
+        Arc::new(|_, ctx| Box::pin(run_qna(ctx))),
     )
     .map_err(HandlerError::new)
 }
+async fn run_qna(ctx: ExtensionCommandContext) -> Result<(), HandlerError> {
+    let ui = ctx.ui()?;
+    if ctx.mode()? != ExtensionMode::Tui {
+        ui.notify(
+            &JsString::from("qna requires interactive mode"),
+            Some(NotifyType::Error),
+        )?;
+        return Ok(());
+    }
+    let Some(model) = ctx.model()? else {
+        ui.notify(&JsString::from("No model selected"), Some(NotifyType::Error))?;
+        return Ok(());
+    };
+    let branch = ctx.session_manager()?.get_branch(None);
+    let text = match find_assistant_text(&branch) {
+        AssistantText::Text(text) => text,
+        AssistantText::Incomplete(reason) => {
+            ui.notify(
+                &pi_js_compat::js_format!("Last assistant message incomplete ({})", reason),
+                Some(NotifyType::Error),
+            )?;
+            return Ok(());
+        }
+        AssistantText::Missing => {
+            ui.notify(&JsString::from("No assistant messages found"), Some(NotifyType::Error))?;
+            return Ok(());
+        }
+    };
+    let registry = ctx.model_registry()?;
+    let result = ui.custom(question_loader(registry, model, text), None).await?;
+    display_questions(ui.as_ref(), result)
+}
+
+fn display_questions(ui: &dyn ExtensionUiContext, result: Option<Value>) -> Result<(), HandlerError> {
+    match &result {
+        Some(Value::Null) => {
+            ui.notify(&JsString::from("Cancelled"), Some(NotifyType::Info))?;
+        }
+        Some(Value::String(text)) => {
+            ui.set_editor_text(&JsString::from(text))?;
+            ui.notify(
+                &JsString::from("Questions loaded. Edit and submit when ready."),
+                Some(NotifyType::Info),
+            )?;
+        }
+        _ => return Err(HandlerError::new("qna custom UI returned neither text nor null")),
+    }
+    Ok(())
+}
+
+fn question_loader(
+    registry: Arc<pi_coding_agent::core::model_registry::ModelRegistry>,
+    model: pi_ai::types::Model,
+    text: JsString,
+) -> ExtensionUiCustomFactory {
+    Arc::new(move |context, done| {
+        let controller_signal = pi_js_compat::abort::AbortController::new();
+        let signal = controller_signal.signal();
+        let loader = QnaLoader {
+            message: format!("Extracting questions using {}...", model.id),
+            controller: controller_signal,
+            done: done.clone(),
+        };
+        let registry = registry.clone();
+        let model = model.clone();
+        let message = UserMessage {
+            role: UserRole::Tag,
+            content: UserContent::Blocks(vec![UserContentBlock::Text(TextContent::new(text.clone()))]),
+            input_source: None,
+            provider_native: None,
+            timestamp: pi_js_compat::date::js_now_millis(),
+        };
+        tokio::task::spawn_local(complete_questions(registry, model, message, signal, done));
+        context.tui.request_render();
+        pi_coding_agent::core::extensions::ready_custom_component(Box::new(loader))
+    })
+}
+
+async fn complete_questions(
+    registry: Arc<pi_coding_agent::core::model_registry::ModelRegistry>,
+    model: pi_ai::types::Model,
+    message: UserMessage,
+    signal: pi_js_compat::abort::AbortSignal,
+    done: ExtensionUiDone,
+) {
+    let response = extract_questions(&registry, model, message, signal).await;
+    let value = match response {
+        Ok(response) if response.stop_reason != StopReason::Aborted => Value::String(JsString::join(
+            response.content.iter().filter_map(|c| match c {
+                AssistantContent::Text(t) => Some(t.text.clone()),
+                _ => None,
+            }),
+            "\n",
+        )),
+        Ok(_) | Err(_) => Value::Null,
+    };
+    done.call(Some(value));
+}
+
 enum AssistantText {
     Missing,
     Incomplete(JsString),

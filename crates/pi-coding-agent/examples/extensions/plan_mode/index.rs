@@ -167,22 +167,7 @@ fn register_plan_constraints(pi: &ExtensionApi, state: &Shared) -> Result<(), Ha
                 let messages = event
                     .messages
                     .into_iter()
-                    .filter(|m| {
-                        let v = js_json::to_value(m).expect("message JSON");
-                        if v["customType"] == json!("plan-mode-context") {
-                            return false;
-                        }
-                        if v["role"] != json!("user") {
-                            return true;
-                        }
-                        if let Some(s) = v["content"].as_string() {
-                            return !s.contains("[PLAN MODE ACTIVE]");
-                        }
-                        !v["content"].as_array().into_iter().flatten().any(|b| {
-                            b["type"] == json!("text")
-                                && b["text"].as_string().is_some_and(|s| s.contains("[PLAN MODE ACTIVE]"))
-                        })
-                    })
+                    .filter(|m| keep_normal_context(&js_json::to_value(m).expect("message JSON")))
                     .collect();
                 Ok(Some(ContextEventResult {
                     messages: Some(messages),
@@ -199,6 +184,23 @@ fn register_plan_constraints(pi: &ExtensionApi, state: &Shared) -> Result<(), Ha
     })?;
     Ok(())
 }
+fn keep_normal_context(v: &Value) -> bool {
+    if v["customType"] == json!("plan-mode-context") {
+        return false;
+    }
+    if v["role"] != json!("user") {
+        return true;
+    }
+    if let Some(s) = v["content"].as_string() {
+        return !s.contains("[PLAN MODE ACTIVE]");
+    }
+    !v["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|b| b["type"] == json!("text") && b["text"].as_string().is_some_and(|s| s.contains("[PLAN MODE ACTIVE]")))
+}
+
 fn custom_message(kind: &str, content: JsString, display: bool) -> CustomMessagePayload {
     CustomMessagePayload {
         custom_type: kind.into(),
@@ -221,13 +223,11 @@ fn assistant_text(v: &Value) -> Option<JsString> {
     ))
 }
 fn unique(names: impl IntoIterator<Item = String>) -> Vec<String> {
-    let mut out = Vec::new();
-    for n in names {
-        if !out.contains(&n) {
-            out.push(n)
-        }
-    }
-    out
+    names
+        .into_iter()
+        .collect::<indexmap::IndexSet<_>>()
+        .into_iter()
+        .collect()
 }
 fn enable(pi: &ExtensionApi, s: &mut State) -> Result<(), HandlerError> {
     if s.tools.is_none() {
@@ -340,20 +340,7 @@ async fn finish_turn(
     {
         let mut s = shared.lock().unwrap();
         if s.executing && !s.todos.is_empty() {
-            if s.todos.iter().all(|t| t.completed) {
-                let list = JsString::join(s.todos.iter().map(|t| js_format!("~~{}~~", t.text)), "\n");
-                pi.send_message(
-                    custom_message("plan-complete", js_format!("**Plan Complete!** ✓\n\n{}", list), true),
-                    Some(SendMessageOptions {
-                        trigger_turn: Some(false),
-                        ..Default::default()
-                    }),
-                )?;
-                s.executing = false;
-                s.todos.clear();
-                update(&s, ctx)?;
-                persist(pi, &s)?;
-            }
+            complete_execution_if_finished(pi, &mut s, ctx)?;
             return Ok(());
         }
         if !s.enabled || !ctx.has_ui()? {
@@ -397,12 +384,21 @@ async fn finish_turn(
         .await?;
     if choice.as_ref().is_some_and(|c| c.starts_with("Execute")) {
         execute_selected_plan(pi, shared, ctx, plan_message)?;
-    } else if choice.as_ref() == Some(&JsString::from("Refine the plan"))
-        && let Some(text) = ctx
-            .ui()?
-            .editor(&JsString::from("Refine the plan:"), Some(&JsString::from("")))
-            .await?
-            .filter(|s| !(s).trim().is_empty())
+    } else if choice.as_ref() == Some(&JsString::from("Refine the plan")) {
+        refine_plan(pi, ctx, plan_message).await?;
+    }
+    Ok(())
+}
+async fn refine_plan(
+    pi: &ExtensionApi,
+    ctx: &ExtensionContext,
+    plan_message: CustomMessagePayload,
+) -> Result<(), HandlerError> {
+    if let Some(text) = ctx
+        .ui()?
+        .editor(&JsString::from("Refine the plan:"), Some(&JsString::from("")))
+        .await?
+        .filter(|s| !(s).trim().is_empty())
     {
         pi.send_message(
             plan_message,
@@ -421,6 +417,29 @@ async fn finish_turn(
     }
     Ok(())
 }
+
+fn complete_execution_if_finished(
+    pi: &ExtensionApi,
+    s: &mut State,
+    ctx: &ExtensionContext,
+) -> Result<(), HandlerError> {
+    if s.todos.iter().all(|t| t.completed) {
+        let list = JsString::join(s.todos.iter().map(|t| js_format!("~~{}~~", t.text)), "\n");
+        pi.send_message(
+            custom_message("plan-complete", js_format!("**Plan Complete!** ✓\n\n{}", list), true),
+            Some(SendMessageOptions {
+                trigger_turn: Some(false),
+                ..Default::default()
+            }),
+        )?;
+        s.executing = false;
+        s.todos.clear();
+        update(s, ctx)?;
+        persist(pi, s)?;
+    }
+    Ok(())
+}
+
 fn execute_selected_plan(
     pi: &ExtensionApi,
     shared: &Shared,
@@ -467,26 +486,7 @@ fn restore(pi: &ExtensionApi, shared: &Shared, ctx: &ExtensionContext) -> Result
         s.enabled = true;
     }
     if let Some(data) = saved.map(|e| &e["data"]).filter(|d| !d.is_null()) {
-        if let Some(v) = data["enabled"].as_bool() {
-            s.enabled = v;
-        }
-        if let Some(v) = data["executing"].as_bool() {
-            s.executing = v;
-        }
-        if let Some(todos) = data["todos"].as_array() {
-            s.todos = todos
-                .iter()
-                .map(|t| TodoItem {
-                    step: t["step"].as_u64().unwrap() as usize,
-                    text: t["text"].as_string().unwrap().into(),
-                    completed: t["completed"].as_bool().unwrap(),
-                })
-                .collect();
-        }
-        if !data["toolsBeforePlanMode"].is_null() {
-            s.tools =
-                Some(js_json::from_value(&data["toolsBeforePlanMode"]).map_err(|e| HandlerError::new(e.to_string()))?);
-        }
+        restore_saved_state(&mut s, data)?;
     }
     if saved.is_some() && s.executing && !s.todos.is_empty() {
         let start = entries
@@ -506,4 +506,28 @@ fn restore(pi: &ExtensionApi, shared: &Shared, ctx: &ExtensionContext) -> Result
         enable(pi, &mut s)?;
     }
     update(&s, ctx)
+}
+
+fn restore_saved_state(s: &mut State, data: &Value) -> Result<(), HandlerError> {
+    if let Some(v) = data["enabled"].as_bool() {
+        s.enabled = v;
+    }
+    if let Some(v) = data["executing"].as_bool() {
+        s.executing = v;
+    }
+    if let Some(todos) = data["todos"].as_array() {
+        s.todos = todos
+            .iter()
+            .map(|t| TodoItem {
+                step: t["step"].as_u64().unwrap() as usize,
+                text: t["text"].as_string().unwrap().into(),
+                completed: t["completed"].as_bool().unwrap(),
+            })
+            .collect();
+    }
+    if !data["toolsBeforePlanMode"].is_null() {
+        s.tools =
+            Some(js_json::from_value(&data["toolsBeforePlanMode"]).map_err(|e| HandlerError::new(e.to_string()))?);
+    }
+    Ok(())
 }

@@ -18,35 +18,41 @@ pub(crate) fn register_with_clock(
               ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>> {
             let now = now.clone();
-            Box::pin(async move {
-                if event.source == InputSource::Extension {
-                    return Ok(Some(InputEventResult::Continue));
-                }
-                if let Some(query) = event.text.strip_prefix("?quick ") {
-                    let query = query.trim();
-                    if query.is_empty() {
-                        ctx.ui()?
-                            .notify(&JsString::from("Usage: ?quick <question>"), Some(NotifyType::Warning))?;
-                        return Ok(Some(InputEventResult::Handled));
-                    }
-                    return Ok(Some(InputEventResult::Transform {
-                        text: pi_js_compat::js_format!("Respond briefly in 1-2 sentences: {}", query),
-                        images: None,
-                    }));
-                }
-                // Only ASCII input can lowercase to either ASCII keyword in JS.
-                if event.text.to_lowercase() == "ping" {
-                    ctx.ui()?.notify(&JsString::from("pong"), Some(NotifyType::Info))?;
-                    return Ok(Some(InputEventResult::Handled));
-                }
-                if event.text.to_lowercase() == "time" {
-                    let time = date::to_locale_string(now() as f64, date::LocaleDateFormat::DateTimeEnUs);
-                    ctx.ui()?.notify(&JsString::from(&time), Some(NotifyType::Info))?;
-                    return Ok(Some(InputEventResult::Handled));
-                }
-                Ok(Some(InputEventResult::Continue))
-            })
+            Box::pin(async move { transform_input(event, ctx, now.as_ref()) })
         },
     )
     .map_err(HandlerError::new)
+}
+
+fn transform_input(
+    event: InputEvent,
+    ctx: ExtensionContext,
+    now: &dyn Fn() -> i64,
+) -> Result<Option<InputEventResult>, HandlerError> {
+    if event.source == InputSource::Extension {
+        return Ok(Some(InputEventResult::Continue));
+    }
+    if let Some(query) = event.text.strip_prefix("?quick ") {
+        let query = query.trim();
+        if query.is_empty() {
+            ctx.ui()?
+                .notify(&JsString::from("Usage: ?quick <question>"), Some(NotifyType::Warning))?;
+            return Ok(Some(InputEventResult::Handled));
+        }
+        return Ok(Some(InputEventResult::Transform {
+            text: pi_js_compat::js_format!("Respond briefly in 1-2 sentences: {}", query),
+            images: None,
+        }));
+    }
+    // Only ASCII input can lowercase to either ASCII keyword in JS.
+    if event.text.to_lowercase() == "ping" {
+        ctx.ui()?.notify(&JsString::from("pong"), Some(NotifyType::Info))?;
+        return Ok(Some(InputEventResult::Handled));
+    }
+    if event.text.to_lowercase() == "time" {
+        let time = date::to_locale_string(now() as f64, date::LocaleDateFormat::DateTimeEnUs);
+        ctx.ui()?.notify(&JsString::from(&time), Some(NotifyType::Info))?;
+        return Ok(Some(InputEventResult::Handled));
+    }
+    Ok(Some(InputEventResult::Continue))
 }

@@ -22,13 +22,22 @@ use std::{cell::RefCell, sync::Arc};
 pub fn questionnaire_extension(api: &ExtensionApi) -> Result<(), HandlerError> {
     api.register_tool(ToolDefinition {
   name:"questionnaire".into(),label:"Questionnaire".into(),description:"Ask the user one or more questions. Use for clarifying requirements, getting preferences, or confirming decisions. For single questions, shows a simple option list. For multiple questions, shows a tab-based interface.".into(),
-  parameters:serde_json::json!({"type":"object","properties":{"questions":{"type":"array","description":"Questions to ask the user","items":{"type":"object","properties":{"id":{"type":"string","description":"Unique identifier for this question"},"label":{"type":"string","description":"Short contextual label for tab bar, e.g. 'Scope', 'Priority' (defaults to Q1, Q2)"},"prompt":{"type":"string","description":"The full question text to display"},"options":{"type":"array","description":"Available options to choose from","items":{"type":"object","properties":{"value":{"type":"string","description":"The value returned when selected"},"label":{"type":"string","description":"Display label for the option"},"description":{"type":"string","description":"Optional description shown below label"}},"required":["value","label"]}},"allowOther":{"type":"boolean","description":"Allow 'Type something' option (default: true)"}},"required":["id","prompt","options"]}}},"required":["questions"]}),
+  parameters: questionnaire_schema(),
   prompt_snippet:None,prompt_guidelines:None,approval_required:None,approval_kind:None,render_shell:None,prepare_arguments:None,prepare_execution:None,execution_mode:None,
   execute:Arc::new(|_,params,_,_,ctx|Box::pin(async move{execute(params,pi_coding_agent::core::extensions::types::require_extension_context(ctx)?).await})),
   render_call:Some(infallible_render_call(|args,theme,_|text(render_call(args,theme)))),
   render_result:Some(infallible_render_result(|result,_,theme,_|text(render_result(result,theme)))),
  })
 }
+fn questionnaire_option_schema() -> serde_json::Value {
+    serde_json::json!({"type":"object","properties":{"value":{"type":"string","description":"The value returned when selected"},"label":{"type":"string","description":"Display label for the option"},"description":{"type":"string","description":"Optional description shown below label"}},"required":["value","label"]})
+}
+fn questionnaire_schema() -> serde_json::Value {
+    let option = questionnaire_option_schema();
+    let question = serde_json::json!({"type":"object","properties":{"id":{"type":"string","description":"Unique identifier for this question"},"label":{"type":"string","description":"Short contextual label for tab bar, e.g. 'Scope', 'Priority' (defaults to Q1, Q2)"},"prompt":{"type":"string","description":"The full question text to display"},"options":{"type":"array","description":"Available options to choose from","items":option},"allowOther":{"type":"boolean","description":"Allow 'Type something' option (default: true)"}},"required":["id","prompt","options"]});
+    serde_json::json!({"type":"object","properties":{"questions":{"type":"array","description":"Questions to ask the user","items":question}},"required":["questions"]})
+}
+
 fn result(message: JsString, details: Value) -> AgentToolResult {
     let mut result = AgentToolResult::text(message);
     result.details = Some(details);
@@ -240,6 +249,45 @@ impl Questionnaire {
             );
         }
     }
+    fn navigate_tab(&self, state: &mut State, data: &JsString) -> bool {
+        if self.questions.len() <= 1 {
+            return false;
+        }
+        let total = self.questions.len() + 1;
+        let next = if matches_key(data, "tab") || matches_key(data, "right") {
+            Some((state.tab + 1) % total)
+        } else if matches_key(data, "shift+tab") || matches_key(data, "left") {
+            Some((state.tab + total - 1) % total)
+        } else {
+            None
+        };
+        if let Some(tab) = next {
+            state.tab = tab;
+            state.option = 0;
+            self.refresh(state);
+            return true;
+        }
+        false
+    }
+    fn select_option(&self, state: &mut State) {
+        let options = self.options(state.tab);
+        let Some(option) = usize::try_from(state.option).ok().and_then(|i| options.get(i)) else {
+            return;
+        };
+        let id = self.questions[state.tab]["id"].as_string().unwrap().to_owned();
+        if option["isOther"] == pi_js_compat::js_json!(true) {
+            state.input_id = Some(id);
+            state.editor.editor.set_text("");
+            self.refresh(state);
+            return;
+        }
+        let index = state.option + 1;
+        state.answers.insert(
+            id.clone(),
+            json!({"id":id,"value":option["value"],"label":option["label"],"wasCustom":false,"index":index}),
+        );
+        self.advance(state);
+    }
 }
 impl ExtensionUiComponent for Questionnaire {
     fn handle_input(&self, data: &pi_js_compat::js_json::JsString) {
@@ -248,21 +296,8 @@ impl ExtensionUiComponent for Questionnaire {
             self.input_editor(&mut state, data);
             return;
         }
-        if self.questions.len() > 1 {
-            let total = self.questions.len() + 1;
-            let next = if matches_key(data, "tab") || matches_key(data, "right") {
-                Some((state.tab + 1) % total)
-            } else if matches_key(data, "shift+tab") || matches_key(data, "left") {
-                Some((state.tab + total - 1) % total)
-            } else {
-                None
-            };
-            if let Some(tab) = next {
-                state.tab = tab;
-                state.option = 0;
-                self.refresh(&mut state);
-                return;
-            }
+        if self.navigate_tab(&mut state, data) {
+            return;
         }
         if state.tab == self.questions.len() {
             if matches_key(data, "enter") && self.all_answered(&state) {
@@ -283,23 +318,7 @@ impl ExtensionUiComponent for Questionnaire {
             return;
         }
         if matches_key(data, "enter") {
-            let options = self.options(state.tab);
-            let Some(option) = usize::try_from(state.option).ok().and_then(|i| options.get(i)) else {
-                return;
-            };
-            let id = self.questions[state.tab]["id"].as_string().unwrap().to_owned();
-            if option["isOther"] == pi_js_compat::js_json!(true) {
-                state.input_id = Some(id);
-                state.editor.editor.set_text("");
-                self.refresh(&mut state);
-                return;
-            }
-            let index = state.option + 1;
-            state.answers.insert(
-                id.clone(),
-                json!({"id":id,"value":option["value"],"label":option["label"],"wasCustom":false,"index":index}),
-            );
-            self.advance(&mut state);
+            self.select_option(&mut state);
         } else if matches_key(data, "escape") {
             self.submit(&state, true);
         }

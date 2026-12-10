@@ -55,19 +55,31 @@ fn register_echo_tool(
             let name = tool_name.clone();
             let prefix = tool_prefix.clone();
             Box::pin(async move {
-                let message = params["message"].as_string().ok_or_else(|| HandlerError::new("message must be a string"))?;
-                Ok(AgentToolResult {
-                    content: vec![TextOrImageContent::Text(TextContent::new(js_format!("{}{}", prefix, message)))],
-                    details: Some(pi_js_compat::js_json!({"tool":name,"prefix":prefix})),
-                    is_error: None,
-                    terminate: None,
-                })
+                echo_result(&params, &name, &prefix)
             })
         }),
         render_call: None,
         render_result: None,
     }))?;
     Ok(true)
+}
+
+fn echo_result(
+    params: &pi_js_compat::js_json::JsValue,
+    name: &str,
+    prefix: &str,
+) -> Result<AgentToolResult, HandlerError> {
+    let message = params["message"]
+        .as_string()
+        .ok_or_else(|| HandlerError::new("message must be a string"))?;
+    Ok(AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(js_format!(
+            "{}{}", prefix, message
+        )))],
+        details: Some(pi_js_compat::js_json!({"tool":name,"prefix":prefix})),
+        is_error: None,
+        terminate: None,
+    })
 }
 
 pub fn dynamic_tools_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {

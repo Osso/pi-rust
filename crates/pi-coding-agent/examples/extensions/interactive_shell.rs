@@ -107,28 +107,76 @@ pub(crate) fn interactive_shell_extension_with_environment(
     api: &ExtensionApi,
     env: Environment,
 ) -> Result<(), HandlerError> {
-    api.on_user_bash(move |event:UserBashEvent,ctx:ExtensionContext|->BoxFuture<'static,Result<Option<UserBashEventResult>,HandlerError>> {
-        let env=env.clone();
-        Box::pin(async move {
-            let force=event.command.starts_with("i ") || event.command.starts_with("i\t");
-            let command=if force {event.command.slice(2, event.command.len()).trim()} else {event.command};
-            if !force && !is_interactive(&command,&env) {return Ok(None);}
-            if ctx.mode()? != ExtensionMode::Tui {return Ok(Some(UserBashEventResult {operations:None,result:Some(JsValue::from(json!({"output":"(interactive commands require TUI)","exitCode":1,"cancelled":false,"truncated":false})))}));}
-            let error=Arc::new(Mutex::new(None));let captured=error.clone();
-            let result=ctx.ui()?.custom(Arc::new(move |context,done| {
-                match run_inherited(&context.tui,&command,&env) {
-                    Ok(status)=>done.call(Some(JsValue::from(json!(status)))),
-                    Err(error)=>{*captured.lock().unwrap()=Some(error);done.call(None);}
+    api.on_user_bash(
+        move |event: UserBashEvent,
+              ctx: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<UserBashEventResult>, HandlerError>> {
+            let env = env.clone();
+            Box::pin(async move { handle_interactive_shell(event, ctx, env).await })
+        },
+    )
+    .map_err(HandlerError::new)
+}
+async fn handle_interactive_shell(
+    event: UserBashEvent,
+    ctx: ExtensionContext,
+    env: Environment,
+) -> Result<Option<UserBashEventResult>, HandlerError> {
+    let force = event.command.starts_with("i ") || event.command.starts_with("i\t");
+    let command = if force {
+        event.command.slice(2, event.command.len()).trim()
+    } else {
+        event.command
+    };
+    if !force && !is_interactive(&command, &env) {
+        return Ok(None);
+    }
+    if ctx.mode()? != ExtensionMode::Tui {
+        return Ok(Some(UserBashEventResult {
+            operations: None,
+            result: Some(JsValue::from(
+                json!({"output":"(interactive commands require TUI)","exitCode":1,"cancelled":false,"truncated":false}),
+            )),
+        }));
+    }
+    let error = Arc::new(Mutex::new(None));
+    let captured = error.clone();
+    let result = ctx
+        .ui()?
+        .custom(
+            Arc::new(move |context, done| {
+                match run_inherited(&context.tui, &command, &env) {
+                    Ok(status) => done.call(Some(JsValue::from(json!(status)))),
+                    Err(error) => {
+                        *captured.lock().unwrap() = Some(error);
+                        done.call(None);
+                    }
                 }
                 pi_coding_agent::core::extensions::ready_custom_component(Box::new(Empty))
-            }),None).await?;
-            if let Some(error)=error.lock().unwrap().take() {return Err(HandlerError::from(error));}
-            let code=result.as_ref().and_then(|v|v.as_f64().map(|code| code as i64));
-            let output=if code==Some(0) {"(interactive command completed successfully)".into()} else {format!("(interactive command exited with code {})",code.map_or("null".into(),|c|c.to_string()))};
-            Ok(Some(UserBashEventResult {operations:None,result:Some(JsValue::from(json!({"output":output,"exitCode":code.unwrap_or(1),"cancelled":false,"truncated":false})))}))
-        })
-    }).map_err(HandlerError::new)
+            }),
+            None,
+        )
+        .await?;
+    if let Some(error) = error.lock().unwrap().take() {
+        return Err(HandlerError::from(error));
+    }
+    let code = result.as_ref().and_then(|v| v.as_f64().map(|code| code as i64));
+    let output = if code == Some(0) {
+        "(interactive command completed successfully)".into()
+    } else {
+        format!(
+            "(interactive command exited with code {})",
+            code.map_or("null".into(), |c| c.to_string())
+        )
+    };
+    Ok(Some(UserBashEventResult {
+        operations: None,
+        result: Some(JsValue::from(
+            json!({"output":output,"exitCode":code.unwrap_or(1),"cancelled":false,"truncated":false}),
+        )),
+    }))
 }
+
 fn run_inherited(
     tui: &ExtensionUiTui,
     command: &JsString,

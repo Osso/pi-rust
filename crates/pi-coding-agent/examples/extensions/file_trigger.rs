@@ -34,21 +34,7 @@ pub fn file_trigger_with_path(pi: &ExtensionApi, path: PathBuf) -> Result<(), Ha
         let path = path.clone();
         let watchers = watchers.clone();
         Box::pin(async move {
-            let watched = path.clone();
-            let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                match event {
-                    Ok(event) if event.kind.is_modify() || event.kind.is_remove() => {
-                        // Pinned source catches *all* read/send/write failures and leaves the file intact.
-                        let _caught = inject_and_clear(&api, &watched);
-                    }
-                    Ok(_) => {}
-                    Err(error) => eprintln!("file-trigger: {error}"),
-                }
-            })
-            .map_err(|error| watch_error(error, &path))?;
-            watcher
-                .watch(&path, RecursiveMode::NonRecursive)
-                .map_err(|error| watch_error(error, &path))?;
+            let watcher = watch_trigger_file(api, path)?;
             watchers
                 .lock()
                 .map_err(|error| HandlerError::new(error.to_string()))?
@@ -64,6 +50,25 @@ pub fn file_trigger_with_path(pi: &ExtensionApi, path: PathBuf) -> Result<(), Ha
     })
     .map_err(HandlerError::new)
 }
+fn watch_trigger_file(api: ExtensionApi, path: PathBuf) -> Result<notify::RecommendedWatcher, HandlerError> {
+    let watched = path.clone();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        match event {
+            Ok(event) if event.kind.is_modify() || event.kind.is_remove() => {
+                // Pinned source catches *all* read/send/write failures and leaves the file intact.
+                let _caught = inject_and_clear(&api, &watched);
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("file-trigger: {error}"),
+        }
+    })
+    .map_err(|error| watch_error(error, &path))?;
+    watcher
+        .watch(&path, RecursiveMode::NonRecursive)
+        .map_err(|error| watch_error(error, &path))?;
+    Ok(watcher)
+}
+
 fn watch_error(error: notify::Error, path: &std::path::Path) -> HandlerError {
     let error = match error.kind {
         notify::ErrorKind::Io(error) => error,

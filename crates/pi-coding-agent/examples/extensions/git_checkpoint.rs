@@ -58,36 +58,7 @@ pub fn git_checkpoint_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
               -> BoxFuture<'static, Result<Option<SessionBeforeForkResult>, HandlerError>> {
             let state = fork_state.clone();
             let api = api.clone();
-            Box::pin(async move {
-                let reference = state
-                    .lock()
-                    .map_err(|e| HandlerError::new(e.to_string()))?
-                    .refs
-                    .get(&event.entry_id)
-                    .cloned();
-                let Some(reference) = reference else {
-                    return Ok(None);
-                };
-                if !ctx.has_ui()? {
-                    return Ok(None);
-                }
-                let choice = ctx
-                    .ui()?
-                    .select(
-                        &JsString::from("Restore code state?"),
-                        &["Yes, restore code to that point".into(), "No, keep current code".into()],
-                        None,
-                    )
-                    .await?;
-                if choice.as_ref().is_some_and(|choice| choice.starts_with("Yes")) {
-                    // Source notifies even when git returns a nonzero status.
-                    api.exec("git".into(), vec!["stash".into(), "apply".into(), reference], None)
-                        .await?;
-                    ctx.ui()?
-                        .notify(&JsString::from("Code restored to checkpoint"), Some(NotifyType::Info))?;
-                }
-                Ok(None)
-            })
+            Box::pin(async move { restore_checkpoint(&api, &state, event, ctx).await })
         },
     )?;
     pi.on_agent_end(
@@ -100,4 +71,40 @@ pub fn git_checkpoint_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         },
     )
     .map_err(HandlerError::new)
+}
+
+async fn restore_checkpoint(
+    api: &ExtensionApi,
+    state: &Mutex<Checkpoints>,
+    event: SessionBeforeForkEvent,
+    ctx: ExtensionContext,
+) -> Result<Option<SessionBeforeForkResult>, HandlerError> {
+    let reference = state
+        .lock()
+        .map_err(|e| HandlerError::new(e.to_string()))?
+        .refs
+        .get(&event.entry_id)
+        .cloned();
+    let Some(reference) = reference else {
+        return Ok(None);
+    };
+    if !ctx.has_ui()? {
+        return Ok(None);
+    }
+    let choice = ctx
+        .ui()?
+        .select(
+            &JsString::from("Restore code state?"),
+            &["Yes, restore code to that point".into(), "No, keep current code".into()],
+            None,
+        )
+        .await?;
+    if choice.as_ref().is_some_and(|choice| choice.starts_with("Yes")) {
+        // Source notifies even when git returns a nonzero status.
+        api.exec("git".into(), vec!["stash".into(), "apply".into(), reference], None)
+            .await?;
+        ctx.ui()?
+            .notify(&JsString::from("Code restored to checkpoint"), Some(NotifyType::Info))?;
+    }
+    Ok(None)
 }

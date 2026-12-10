@@ -64,20 +64,7 @@ pub(crate) fn snake_extension_with_random(pi: &ExtensionApi, random: Random) -> 
                     )?;
                     return Ok(());
                 }
-                let entries = ctx.session_manager()?.get_entries();
-                let entries = serde_json::to_value(entries).map_err(|e| HandlerError::new(e.to_string()))?;
-                let saved = entries
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .rev()
-                    .find(|e| e["type"] == "custom" && e["customType"] == "snake-save")
-                    .map(|e| e["data"].clone())
-                    .filter(|v| !v.is_null());
-                let saved: Option<State> = saved
-                    .map(serde_json::from_value)
-                    .transpose()
-                    .map_err(|e| HandlerError::new(e.to_string()))?;
+                let saved = read_saved_game(&ctx)?;
                 // Surface write errors through the command rather than discarding them
                 // in the component callback.
                 let error = Arc::new(Mutex::new(None));
@@ -113,6 +100,23 @@ pub(crate) fn snake_extension_with_random(pi: &ExtensionApi, random: Random) -> 
     )
     .map_err(HandlerError::new)
 }
+fn read_saved_game(ctx: &ExtensionContext) -> Result<Option<State>, HandlerError> {
+    let entries = ctx.session_manager()?.get_entries();
+    let entries = serde_json::to_value(entries).map_err(|e| HandlerError::new(e.to_string()))?;
+    let saved = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .rev()
+        .find(|e| e["type"] == "custom" && e["customType"] == "snake-save")
+        .map(|e| e["data"].clone())
+        .filter(|v| !v.is_null());
+    saved
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|e| HandlerError::new(e.to_string()))
+}
+
 fn spawn_food(snake: &[Point], random: &Random) -> Point {
     loop {
         let food = Point {
@@ -274,29 +278,7 @@ impl ExtensionUiComponent for Snake {
             return;
         }
         let s = &mut inner.state;
-        let direction = if matches_key(data, "up") || (data == "w" || data == "W") {
-            Some(Direction::Up)
-        } else if matches_key(data, "down") || (data == "s" || data == "S") {
-            Some(Direction::Down)
-        } else if matches_key(data, "right") || (data == "d" || data == "D") {
-            Some(Direction::Right)
-        } else if matches_key(data, "left") || (data == "a" || data == "A") {
-            Some(Direction::Left)
-        } else {
-            None
-        };
-        if let Some(next) = direction {
-            let opposite = matches!(
-                (s.direction, next),
-                (Direction::Up, Direction::Down)
-                    | (Direction::Down, Direction::Up)
-                    | (Direction::Left, Direction::Right)
-                    | (Direction::Right, Direction::Left)
-            );
-            if !opposite {
-                s.next_direction = next;
-            }
-        }
+        steer_snake(s, data);
         if s.game_over && (data == "r" || data == "R" || data == " ") {
             let high = s.high_score;
             *s = initial(&self.random);
@@ -333,6 +315,32 @@ impl ExtensionUiComponent for Snake {
         self.stop();
     }
 }
+fn steer_snake(s: &mut State, data: &JsString) {
+    let direction = if matches_key(data, "up") || (data == "w" || data == "W") {
+        Some(Direction::Up)
+    } else if matches_key(data, "down") || (data == "s" || data == "S") {
+        Some(Direction::Down)
+    } else if matches_key(data, "right") || (data == "d" || data == "D") {
+        Some(Direction::Right)
+    } else if matches_key(data, "left") || (data == "a" || data == "A") {
+        Some(Direction::Left)
+    } else {
+        None
+    };
+    if let Some(next) = direction {
+        let opposite = matches!(
+            (s.direction, next),
+            (Direction::Up, Direction::Down)
+                | (Direction::Down, Direction::Up)
+                | (Direction::Left, Direction::Right)
+                | (Direction::Right, Direction::Left)
+        );
+        if !opposite {
+            s.next_direction = next;
+        }
+    }
+}
+
 fn dim(s: &str) -> String {
     format!("\x1b[2m{s}\x1b[22m")
 }

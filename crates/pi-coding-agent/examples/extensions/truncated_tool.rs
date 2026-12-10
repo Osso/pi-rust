@@ -92,18 +92,7 @@ async fn execute(params: &Value, cwd: &JsString) -> Result<AgentToolResult, Hand
     );
     let mut text = truncation.content.clone();
     if truncation.truncated {
-        let directory = tempfile::Builder::new()
-            .prefix("pi-rg-")
-            .tempdir()
-            .map_err(|e| HandlerError::new(e.to_string()))?
-            .keep();
-        let path = directory.join("output.txt").display().to_string();
-        with_file_mutation_queue(&JsString::from(&path), || async {
-            std::fs::write(&path, output.as_bytes())
-        })
-        .await
-        .map_err(|e| HandlerError::new(e.to_string()))?
-        .map_err(|e| HandlerError::new(e.to_string()))?;
+        let path = save_full_output(output.as_ref()).await?;
         details["truncation"] =
             JsValue::from(serde_json::to_value(&truncation).map_err(|e| HandlerError::new(e.to_string()))?);
         details["fullOutputPath"] = json!(path);
@@ -192,21 +181,42 @@ async fn run_search(command: &JsString, cwd: &JsString) -> Result<std::process::
             read=err.read(&mut err_buf),if !err_done=>{let n=read.map_err(|e|HandlerError::new(e.to_string()))?;err_done=n==0;stderr.extend_from_slice(&err_buf[..n]);}
         }
         if stdout.len() + stderr.len() > 100 * 1024 * 1024 {
-            if let Some(pid) = child.id().and_then(|id| rustix::process::Pid::from_raw(id as i32)) {
-                match rustix::process::kill_process_group(pid, rustix::process::Signal::KILL) {
-                    Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-                    Err(e) => {
-                        return Err(HandlerError::new(js_format!(
-                            "ripgrep buffer cleanup failed: {}",
-                            e.to_string()
-                        )));
-                    }
-                }
-            }
+            kill_search_process_group(&child)?;
             child.wait().await.map_err(|e| HandlerError::new(e.to_string()))?;
             return Err(HandlerError::new("ripgrep failed: spawnSync /bin/sh ENOBUFS"));
         }
     }
     let status = child.wait().await.map_err(|e| HandlerError::new(e.to_string()))?;
     Ok(std::process::Output { status, stdout, stderr })
+}
+
+fn kill_search_process_group(child: &tokio::process::Child) -> Result<(), HandlerError> {
+    if let Some(pid) = child.id().and_then(|id| rustix::process::Pid::from_raw(id as i32)) {
+        match rustix::process::kill_process_group(pid, rustix::process::Signal::KILL) {
+            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+            Err(e) => {
+                return Err(HandlerError::new(js_format!(
+                    "ripgrep buffer cleanup failed: {}",
+                    e.to_string()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn save_full_output(output: &str) -> Result<String, HandlerError> {
+    let directory = tempfile::Builder::new()
+        .prefix("pi-rg-")
+        .tempdir()
+        .map_err(|e| HandlerError::new(e.to_string()))?
+        .keep();
+    let path = directory.join("output.txt").display().to_string();
+    with_file_mutation_queue(&JsString::from(&path), || async {
+        std::fs::write(&path, output.as_bytes())
+    })
+    .await
+    .map_err(|e| HandlerError::new(e.to_string()))?
+    .map_err(|e| HandlerError::new(e.to_string()))?;
+    Ok(path)
 }

@@ -205,52 +205,68 @@ fn register_status_editor_ui(pi: &ExtensionApi, state: Arc<Mutex<State>>) -> Res
                 let refresh_api = api.clone();
                 let refresh_state = state.clone();
                 let cwd = ctx.cwd()?;
-                tokio::spawn(async move {
-                    // The pinned example deliberately ignores git failures (non-repositories have no branch).
-                    let result = refresh_api
-                        .exec(
-                            "git".to_owned(),
-                            vec!["branch".to_owned(), "--show-current".to_owned()],
-                            Some(ExtensionExecOptions {
-                                cwd: Some(cwd),
-                                ..Default::default()
-                            }),
-                        )
-                        .await
-                        .ok();
-                    let name = result
-                        .map(|r| pi_js_compat::string::js_trim(&r.stdout).to_owned())
-                        .filter(|name| !name.is_empty());
-                    *refreshed.lock().expect("branch state") = name;
-                    refresh_state.lock().expect("spinner state").render();
-                });
-                ui.set_editor_component(Some(Arc::new(move |tui, theme, kb| {
-                    state.lock().expect("spinner state").tui = Some(tui.clone());
-                    Rc::new(RefCell::new(ComposedEditor {
-                        editor: CustomEditor::new(
-                            Rc::new(tui),
-                            theme,
-                            kb,
-                            CustomEditorOptions {
-                                editor: EditorOptions {
-                                    padding_x: Some(0),
-                                    ..Default::default()
-                                },
-                                ..Default::default()
-                            },
-                        )
-                        .expect("default editor has no history DB"),
-                        behavior: BorderStatus {
-                            ctx: ctx.clone(),
-                            api: api.clone(),
-                            state: state.clone(),
-                            branch: branch.clone(),
-                        },
-                    }))
-                })));
+                tokio::spawn(refresh_branch(refresh_api, cwd, refreshed, refresh_state));
+                ui.set_editor_component(Some(status_editor_factory(ctx, api, state, branch)));
                 Ok(None)
             })
         },
     )
     .map_err(HandlerError::new)
+}
+
+async fn refresh_branch(
+    refresh_api: ExtensionApi,
+    cwd: JsString,
+    refreshed: Arc<Mutex<Option<String>>>,
+    refresh_state: Arc<Mutex<State>>,
+) {
+    // The pinned example deliberately ignores git failures (non-repositories have no branch).
+    let result = refresh_api
+        .exec(
+            "git".to_owned(),
+            vec!["branch".to_owned(), "--show-current".to_owned()],
+            Some(ExtensionExecOptions {
+                cwd: Some(cwd),
+                ..Default::default()
+            }),
+        )
+        .await
+        .ok();
+    let name = result
+        .map(|r| pi_js_compat::string::js_trim(&r.stdout).to_owned())
+        .filter(|name| !name.is_empty());
+    *refreshed.lock().expect("branch state") = name;
+    refresh_state.lock().expect("spinner state").render();
+}
+
+fn status_editor_factory(
+    ctx: ExtensionContext,
+    api: ExtensionApi,
+    state: Arc<Mutex<State>>,
+    branch: Arc<Mutex<Option<String>>>,
+) -> ExtensionEditorFactory {
+    Arc::new(move |tui, theme, kb| {
+        state.lock().expect("spinner state").tui = Some(tui.clone());
+        Rc::new(RefCell::new(ComposedEditor {
+            editor: CustomEditor::new(
+                Rc::new(tui),
+                theme,
+                kb,
+                CustomEditorOptions {
+                    editor: EditorOptions {
+                        padding_x: Some(0),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .expect("default editor has no history DB"),
+            behavior: BorderStatus {
+                ctx: ctx.clone(),
+                api: api.clone(),
+                state: state.clone(),
+                branch: branch.clone(),
+            },
+        }))
+    })
 }

@@ -91,18 +91,48 @@ fn tool_result_content(blocks: &[Value]) -> Value {
     }
     json!(blocks)
 }
-fn assistant_blocks(message: &Value, oauth: bool) -> Vec<Value> {
-    message["content"].as_array().expect("typed assistant content").iter().filter_map(|block| {
-        match text(&block["type"]) {
-            kind if kind == "text" && !text(&block["text"]).trim().is_empty()=>Some(json!({"type":"text","text":sanitize(&text(&block["text"]))})),
-            kind if kind == "thinking" && !text(&block["thinking"]).trim().is_empty()=> {
-                if truthy(&block["thinkingSignature"]) { Some(json!({"type":"thinking","thinking":sanitize(&text(&block["thinking"])),"signature":block["thinkingSignature"]})) }
-                else { Some(json!({"type":"text","text":sanitize(&text(&block["thinking"]))})) }
-            }
-            kind if kind == "toolCall" =>Some(json!({"type":"tool_use","id":block["id"],"name":tool_name(&text(&block["name"]),oauth),"input":block["arguments"]})),
-            _=>None,
-        }
-    }).collect()
+fn thinking_block(block: &Value) -> Option<Value> {
+    let thinking = text(&block["thinking"]);
+    if thinking.trim().is_empty() {
+        return None;
+    }
+    let thinking = sanitize(&thinking);
+    if truthy(&block["thinkingSignature"]) {
+        Some(json!({"type":"thinking","thinking":thinking,"signature":block["thinkingSignature"]}))
+    } else {
+        Some(json!({"type":"text","text":thinking}))
+    }
+}
+fn assistant_block(block: &Value, oauth: bool) -> Option<Value> {
+    match text(&block["type"]) {
+        kind if kind == "text" && !text(&block["text"]).trim().is_empty() => Some(content_block(block)),
+        kind if kind == "thinking" => thinking_block(block),
+        kind if kind == "toolCall" => Some(
+            json!({"type":"tool_use","id":block["id"],"name":tool_name(&text(&block["name"]),oauth),"input":block["arguments"]}),
+        ),
+        _ => None,
+    }
+}
+fn user_message(message: &Value) -> Option<Value> {
+    let content = &message["content"];
+    if let Some(text) = content.as_string() {
+        return (!text.trim().is_empty()).then(|| json!({"role":"user","content":sanitize(text)}));
+    }
+    let blocks = content.as_array().filter(|blocks| !blocks.is_empty())?;
+    let blocks = blocks.iter().map(content_block).collect::<Vec<_>>();
+    Some(json!({"role":"user","content":blocks}))
+}
+fn assistant_message(message: &Value, oauth: bool) -> Option<Value> {
+    let blocks = message["content"].as_array().expect("typed assistant content");
+    let blocks = blocks
+        .iter()
+        .filter_map(|block| assistant_block(block, oauth))
+        .collect::<Vec<_>>();
+    (!blocks.is_empty()).then(|| json!({"role":"assistant","content":blocks}))
+}
+fn tool_result_message(message: &Value) -> Value {
+    let content = tool_result_content(message["content"].as_array().expect("typed result"));
+    json!({"type":"tool_result","tool_use_id":message["toolCallId"],"content":content,"is_error":message["isError"]})
 }
 fn messages(context: &Context, oauth: bool) -> Vec<Value> {
     let messages = pi_js_compat::js_json::to_value(&&context.messages).expect("typed messages");
@@ -111,36 +141,28 @@ fn messages(context: &Context, oauth: bool) -> Vec<Value> {
     let mut index = 0;
     while index < messages.len() {
         let message = &messages[index];
-        match text(&message["role"]) {
-            role if role == "user" => {
-                if let Some(content) = message["content"].as_string() {
-                    if !content.trim().is_empty() {
-                        params.push(json!({"role":"user","content":sanitize(&JsString::from(content))}));
-                    }
-                } else if let Some(blocks) = message["content"].as_array().filter(|b| !b.is_empty()) {
-                    params.push(json!({"role":"user","content":blocks.iter().map(content_block).collect::<Vec<_>>()}));
-                }
-            }
-            role if role == "assistant" => {
-                let blocks = assistant_blocks(message, oauth);
-                if !blocks.is_empty() {
-                    params.push(json!({"role":"assistant","content":blocks}));
-                }
-            }
+        let encoded = match text(&message["role"]) {
+            role if role == "user" => user_message(message),
+            role if role == "assistant" => assistant_message(message, oauth),
             role if role == "toolResult" => {
-                let mut results = vec![];
-                while index < messages.len() && messages[index]["role"] == json!("toolResult") {
-                    let m = &messages[index];
-                    results.push(json!({"type":"tool_result","tool_use_id":m["toolCallId"],"content":tool_result_content(m["content"].as_array().expect("typed result")),"is_error":m["isError"]}));
-                    index += 1;
-                }
+                let results = messages[index..]
+                    .iter()
+                    .take_while(|message| message["role"] == json!("toolResult"))
+                    .map(tool_result_message)
+                    .collect::<Vec<_>>();
+                index += results.len();
                 params.push(json!({"role":"user","content":results}));
                 continue;
             }
-            _ => {}
-        }
+            _ => None,
+        };
+        params.extend(encoded);
         index += 1;
     }
+    cache_last_user_block(&mut params);
+    params
+}
+fn cache_last_user_block(params: &mut [Value]) {
     if let Some(last) = params.last_mut()
         && last["role"] == json!("user")
         && let Some(block) = last["content"].as_array_mut().and_then(|blocks| blocks.last_mut())
@@ -150,7 +172,6 @@ fn messages(context: &Context, oauth: bool) -> Vec<Value> {
     {
         block["cache_control"] = json!({"type":"ephemeral"});
     }
-    params
 }
 
 pub(super) fn build_params(model: &Model, context: &Context, options: &SimpleStreamOptions, oauth: bool) -> Value {
@@ -179,20 +200,24 @@ pub(super) fn build_params(model: &Model, context: &Context, options: &SimpleStr
     }).collect::<Vec<_>>());
     }
     if let Some(reasoning) = options.reasoning.filter(|_| model.reasoning) {
-        let custom = options.thinking_budgets.as_ref().and_then(|budgets| match reasoning {
-            ThinkingLevel::Minimal => budgets.minimal,
-            ThinkingLevel::Low => budgets.low,
-            ThinkingLevel::Medium => budgets.medium,
-            ThinkingLevel::High => budgets.high,
-            _ => None,
-        });
-        let budget = custom.unwrap_or(match reasoning {
-            ThinkingLevel::Minimal => 1024.0,
-            ThinkingLevel::Low => 4096.0,
-            ThinkingLevel::High => 20480.0,
-            _ => 10240.0,
-        });
+        let budget = thinking_budget(options, reasoning);
         params["thinking"] = json!({"type":"enabled","budget_tokens":js_number_value(budget)});
     }
     params
+}
+
+fn thinking_budget(options: &SimpleStreamOptions, reasoning: ThinkingLevel) -> f64 {
+    let custom = options.thinking_budgets.as_ref().and_then(|budgets| match reasoning {
+        ThinkingLevel::Minimal => budgets.minimal,
+        ThinkingLevel::Low => budgets.low,
+        ThinkingLevel::Medium => budgets.medium,
+        ThinkingLevel::High => budgets.high,
+        _ => None,
+    });
+    custom.unwrap_or(match reasoning {
+        ThinkingLevel::Minimal => 1024.0,
+        ThinkingLevel::Low => 4096.0,
+        ThinkingLevel::High => 20480.0,
+        _ => 10240.0,
+    })
 }

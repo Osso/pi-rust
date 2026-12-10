@@ -191,35 +191,35 @@ pub fn overlay_test_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         "overlay-test",
         Some("Test overlay rendering with edge cases".into()),
         None,
-        Arc::new(|_, ctx| {
-            Box::pin(async move {
-                let ui = ctx.ui()?;
-                let result = ui
-                    .custom(
-                        Arc::new(|context, done| {
-                            pi_coding_agent::core::extensions::ready_custom_component(Box::new(OverlayTest::new(
-                                context.theme.read(),
-                                done,
-                            )))
-                        }),
-                        Some(ExtensionUiCustomOptions {
-                            overlay: Some(true),
-                            ..Default::default()
-                        }),
-                    )
-                    .await
-                    .map_err(HandlerError::from)?;
-                if let Some(result) = result {
-                    let action = result["action"].as_string().expect("overlay action");
-                    let message = match result["query"].as_string().filter(|s| !s.is_empty()) {
-                        Some(query) => js_format!("{}: \"{}\"", action, query),
-                        None => action.to_owned(),
-                    };
-                    ui.notify(&message, Some(NotifyType::Info))?;
-                }
-                Ok(())
-            })
-        }),
+        Arc::new(|_, ctx| Box::pin(async move { show_overlay_test(ctx).await })),
     )
     .map_err(HandlerError::new)
+}
+
+async fn show_overlay_test(ctx: ExtensionCommandContext) -> Result<(), HandlerError> {
+    let ui = ctx.ui()?;
+    let result = ui
+        .custom(
+            Arc::new(|context, done| {
+                pi_coding_agent::core::extensions::ready_custom_component(Box::new(OverlayTest::new(
+                    context.theme.read(),
+                    done,
+                )))
+            }),
+            Some(ExtensionUiCustomOptions {
+                overlay: Some(true),
+                ..Default::default()
+            }),
+        )
+        .await
+        .map_err(HandlerError::from)?;
+    if let Some(result) = result {
+        let action = result["action"].as_string().expect("overlay action");
+        let message = match result["query"].as_string().filter(|s| !s.is_empty()) {
+            Some(query) => js_format!("{}: \"{}\"", action, query),
+            None => action.to_owned(),
+        };
+        ui.notify(&message, Some(NotifyType::Info))?;
+    }
+    Ok(())
 }

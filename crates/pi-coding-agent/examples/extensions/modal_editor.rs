@@ -27,14 +27,19 @@ impl EditorBehavior for Modal {
         if !self.normal {
             return editor.handle_input_deferred(&JsString::from(data));
         }
+        let movement = [
+            ("h", "\x1b[D"),
+            ("j", "\x1b[B"),
+            ("k", "\x1b[A"),
+            ("l", "\x1b[C"),
+            ("0", "\x01"),
+            ("$", "\x05"),
+            ("x", "\x1b[3~"),
+        ];
+        if let Some((_, sequence)) = movement.iter().find(|(key, _)| data == *key) {
+            return editor.handle_input_deferred(&JsString::from(*sequence));
+        }
         let sequence = match data {
-            data if data == "h" => JsString::from("\x1b[D"),
-            data if data == "j" => JsString::from("\x1b[B"),
-            data if data == "k" => JsString::from("\x1b[A"),
-            data if data == "l" => JsString::from("\x1b[C"),
-            data if data == "0" => JsString::from("\x01"),
-            data if data == "$" => JsString::from("\x05"),
-            data if data == "x" => JsString::from("\x1b[3~"),
             data if data == "i" => {
                 self.normal = false;
                 return EditorInput::Complete;
@@ -70,16 +75,20 @@ pub fn modal_editor_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.on_session_start(
         |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             Box::pin(async move {
-                ctx.ui()?.set_editor_component(Some(Arc::new(|tui, theme, kb| {
-                    Rc::new(RefCell::new(ComposedEditor {
-                        editor: CustomEditor::new(Rc::new(tui), theme, kb, Default::default())
-                            .expect("default editor has no history DB"),
-                        behavior: Modal { normal: false },
-                    }))
-                })));
+                ctx.ui()?.set_editor_component(Some(modal_editor_factory()));
                 Ok(None)
             })
         },
     )
     .map_err(HandlerError::new)
+}
+
+fn modal_editor_factory() -> ExtensionEditorFactory {
+    Arc::new(|tui, theme, kb| {
+        Rc::new(RefCell::new(ComposedEditor {
+            editor: CustomEditor::new(Rc::new(tui), theme, kb, Default::default())
+                .expect("default editor has no history DB"),
+            behavior: Modal { normal: false },
+        }))
+    })
 }

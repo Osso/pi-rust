@@ -46,28 +46,8 @@ pub(crate) fn register_with_clock(
         execute:Arc::new(move|_,params,_,_,ctx|{
             let log=log_execute.clone();let clock=clock.clone();let blocked=blocked.clone();
             Box::pin(async move{
-let ctx = pi_coding_agent::core::extensions::types::require_extension_context(ctx)?;
-                let path=params["path"].as_string().ok_or_else(||HandlerError::new("path must be a string"))?;
-                let absolute=node_resolve(&ctx.cwd()?,path).map_err(|error| HandlerError::new(error.message()))?;
-                let denied=blocked.iter().any(|pattern|pattern.is_match(&absolute));
-                log_access(&log,&absolute,denied,clock()).await;
-                if denied {
-                    return Ok(result(js_format!("Access denied: \"{}\" matches a blocked pattern (sensitive file). This tool blocks access to .env files, secrets, credentials, and SSH/AWS/GPG directories.", path),json!({"blocked":true})));
-                }
-                Ok(match read_text(&absolute) {
-                    Ok(content)=>{
-                        let lines:Vec<_>=content.split('\n').collect();
-                        let offset=params["offset"].as_f64().unwrap_or(0.0);
-                        let start=if offset!=0.0 {(offset-1.0).max(0.0)}else{0.0};
-                        let limit=params["limit"].as_f64().unwrap_or(0.0);
-                        let end=if limit!=0.0 {start+limit}else{lines.len() as f64};
-                        let a=slice_index(start,lines.len());let b=slice_index(end,lines.len());
-                        let mut text=if b>a {JsString::join(&lines[a..b], "\n")}else{JsString::default()};
-                        if text.len()>10*1024 {text=js_format!("{}\n\n[Output truncated at 10KB]",text.slice(0,10*1024));}
-                        result(text,json!({"lines":lines.len()}))
-                    }
-                    Err(message)=>result(js_format!("Error reading file: {}", message),json!({"error":true})),
-                })
+                let ctx = pi_coding_agent::core::extensions::types::require_extension_context(ctx)?;
+                execute_audited_read(params, ctx, &log, &blocked, clock.as_ref()).await
             })
         }),
     })?;
@@ -100,6 +80,57 @@ let ctx = pi_coding_agent::core::extensions::types::require_extension_context(ct
         }),
     )
     .map_err(HandlerError::new)
+}
+
+async fn execute_audited_read(
+    params: Value,
+    ctx: ExtensionContext,
+    log: &JsString,
+    blocked: &[pi_js_compat::js_regex::JsRegex],
+    clock: &(dyn Fn() -> i64 + Send + Sync),
+) -> Result<AgentToolResult, HandlerError> {
+    let path = params["path"]
+        .as_string()
+        .ok_or_else(|| HandlerError::new("path must be a string"))?;
+    let absolute = node_resolve(&ctx.cwd()?, path).map_err(|error| HandlerError::new(error.message()))?;
+    let denied = blocked.iter().any(|pattern| pattern.is_match(&absolute));
+    log_access(log, &absolute, denied, clock()).await;
+    if denied {
+        return Ok(result(
+            js_format!(
+                "Access denied: \"{}\" matches a blocked pattern (sensitive file). This tool blocks access to .env files, secrets, credentials, and SSH/AWS/GPG directories.",
+                path
+            ),
+            json!({"blocked":true}),
+        ));
+    }
+    Ok(match read_text(&absolute) {
+        Ok(content) => slice_result(&content, &params),
+        Err(message) => result(js_format!("Error reading file: {}", message), json!({"error":true})),
+    })
+}
+
+fn slice_result(content: &JsString, params: &Value) -> AgentToolResult {
+    let lines: Vec<_> = content.split('\n').collect();
+    let offset = params["offset"].as_f64().unwrap_or(0.0);
+    let start = if offset != 0.0 { (offset - 1.0).max(0.0) } else { 0.0 };
+    let limit = params["limit"].as_f64().unwrap_or(0.0);
+    let end = if limit != 0.0 {
+        start + limit
+    } else {
+        lines.len() as f64
+    };
+    let a = slice_index(start, lines.len());
+    let b = slice_index(end, lines.len());
+    let mut text = if b > a {
+        JsString::join(&lines[a..b], "\n")
+    } else {
+        JsString::default()
+    };
+    if text.len() > 10 * 1024 {
+        text = js_format!("{}\n\n[Output truncated at 10KB]", text.slice(0, 10 * 1024));
+    }
+    result(text, json!({"lines":lines.len()}))
 }
 
 fn result(text: impl Into<JsString>, details: Value) -> AgentToolResult {

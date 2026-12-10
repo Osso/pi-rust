@@ -80,33 +80,35 @@ pub fn todo_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         None,
         Arc::new(move |_, ctx| {
             let state = state.clone();
-            Box::pin(async move {
-                if ctx.mode()? != ExtensionMode::Tui {
-                    ctx.ui()?.notify(
-                        &JsString::from("/todos requires interactive mode"),
-                        Some(NotifyType::Error),
-                    )?;
-                    return Ok(());
-                }
-                let todos = state.lock().unwrap().todos.clone();
-                ctx.ui()?
-                    .custom(
-                        Arc::new(move |context, done| {
-                            pi_coding_agent::core::extensions::ready_custom_component(Box::new(TodoList {
-                                todos: todos.clone(),
-                                theme: context.theme.read(),
-                                done,
-                            }))
-                        }),
-                        None,
-                    )
-                    .await?;
-                Ok(())
-            })
+            Box::pin(async move { show_todos(&state, ctx).await })
         }),
     )
     .map_err(HandlerError::new)
 }
+async fn show_todos(state: &Mutex<State>, ctx: ExtensionCommandContext) -> Result<(), HandlerError> {
+    if ctx.mode()? != ExtensionMode::Tui {
+        ctx.ui()?.notify(
+            &JsString::from("/todos requires interactive mode"),
+            Some(NotifyType::Error),
+        )?;
+        return Ok(());
+    }
+    let todos = state.lock().unwrap().todos.clone();
+    ctx.ui()?
+        .custom(
+            Arc::new(move |context, done| {
+                pi_coding_agent::core::extensions::ready_custom_component(Box::new(TodoList {
+                    todos: todos.clone(),
+                    theme: context.theme.read(),
+                    done,
+                }))
+            }),
+            None,
+        )
+        .await?;
+    Ok(())
+}
+
 fn restore(state: &Mutex<State>, ctx: &ExtensionContext) -> Result<(), HandlerError> {
     let entries = ctx.session_manager()?.get_branch(None);
     let mut restored = State::default();

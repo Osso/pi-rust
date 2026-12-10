@@ -88,53 +88,63 @@ pub fn git_merge_and_resolve_extension(pi: &ExtensionApi) -> Result<(), HandlerE
     pi.on_agent_end(
         move |_: AgentEndEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let api = api.clone();
-            Box::pin(async move {
-                if git(&api, &["rev-parse", "--git-dir"]).await?.code != 0 {
-                    return Ok(None);
-                }
-                let mut reference = "MERGE_HEAD".to_owned();
-                if git(&api, &["rev-parse", "MERGE_HEAD"]).await?.code != 0 {
-                    if !js_trim(&git(&api, &["status", "--porcelain"]).await?.stdout).is_empty() {
-                        return Ok(None);
-                    }
-                    let upstream = git(&api, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).await?;
-                    if upstream.code != 0 {
-                        return Ok(None);
-                    }
-                    reference = js_trim(&upstream.stdout).into();
-                    let remote = reference.split('/').next().unwrap_or("");
-                    ctx.ui()?.notify(
-                        &JsString::from(format!("git-merge-and-resolve: fetching {remote}, merging {reference}")),
-                        Some(NotifyType::Info),
-                    )?;
-                    let fetch = git(&api, &["fetch", remote]).await?;
-                    if fetch.code != 0 {
-                        ctx.ui()?.notify(
-                            &JsString::from(format!(
-                                "git-merge-and-resolve: fetch failed: {}",
-                                js_trim(&fetch.stderr)
-                            )),
-                            Some(NotifyType::Warning),
-                        )?;
-                        return Ok(None);
-                    }
-                    if git(&api, &["merge", "--no-ff", &reference]).await?.code == 0 {
-                        return Ok(None);
-                    }
-                }
-                let conflicts = find_conflicts(&api, &ctx.cwd()?).await?;
-                if !conflicts.is_empty() {
-                    api.send_user_message(
-                        UserMessageContent::Text(JsString::from(format_conflicts(&reference, &conflicts))),
-                        Some(SendUserMessageOptions {
-                            deliver_as: Some(UserMessageDelivery::FollowUp),
-                            ..Default::default()
-                        }),
-                    )?;
-                }
-                Ok(None)
-            })
+            Box::pin(async move { merge_and_request_resolution(&api, &ctx).await })
         },
     )
     .map_err(HandlerError::new)
+}
+
+async fn merge_and_request_resolution(api: &ExtensionApi, ctx: &ExtensionContext) -> Result<Option<()>, HandlerError> {
+    if git(api, &["rev-parse", "--git-dir"]).await?.code != 0 {
+        return Ok(None);
+    }
+    let reference = if git(api, &["rev-parse", "MERGE_HEAD"]).await?.code == 0 {
+        "MERGE_HEAD".to_owned()
+    } else if let Some(reference) = merge_upstream(api, ctx).await? {
+        reference
+    } else {
+        return Ok(None);
+    };
+    let conflicts = find_conflicts(api, &ctx.cwd()?).await?;
+    if !conflicts.is_empty() {
+        api.send_user_message(
+            UserMessageContent::Text(JsString::from(format_conflicts(&reference, &conflicts))),
+            Some(SendUserMessageOptions {
+                deliver_as: Some(UserMessageDelivery::FollowUp),
+                ..Default::default()
+            }),
+        )?;
+    }
+    Ok(None)
+}
+
+async fn merge_upstream(api: &ExtensionApi, ctx: &ExtensionContext) -> Result<Option<String>, HandlerError> {
+    if !js_trim(&git(api, &["status", "--porcelain"]).await?.stdout).is_empty() {
+        return Ok(None);
+    }
+    let upstream = git(api, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).await?;
+    if upstream.code != 0 {
+        return Ok(None);
+    }
+    let reference: String = js_trim(&upstream.stdout).into();
+    let remote = reference.split('/').next().unwrap_or("");
+    ctx.ui()?.notify(
+        &JsString::from(format!("git-merge-and-resolve: fetching {remote}, merging {reference}")),
+        Some(NotifyType::Info),
+    )?;
+    let fetch = git(api, &["fetch", remote]).await?;
+    if fetch.code != 0 {
+        ctx.ui()?.notify(
+            &JsString::from(format!(
+                "git-merge-and-resolve: fetch failed: {}",
+                js_trim(&fetch.stderr)
+            )),
+            Some(NotifyType::Warning),
+        )?;
+        return Ok(None);
+    }
+    if git(api, &["merge", "--no-ff", &reference]).await?.code == 0 {
+        return Ok(None);
+    }
+    Ok(Some(reference))
 }

@@ -81,18 +81,22 @@ fn details(mode: &str, scope: &JsString, discovery: &AgentDiscoveryResult, resul
 }
 
 pub fn subagent_extension(api: &ExtensionApi, agent_dir: PathBuf, invocation: Invocation) -> Result<(), HandlerError> {
-    let item = serde_json::json!({"type":"object","properties":{"agent":{"type":"string","description":"Name of the agent to invoke"},"task":{"type":"string","description":"Task to delegate to the agent"},"cwd":{"type":"string","description":"Working directory for the agent process"}},"required":["agent","task"]});
-    let mut chain = item.clone();
-    chain["properties"]["task"]["description"] =
-        serde_json::json!("Task with optional {previous} placeholder for prior output");
     api.register_tool(ToolDefinition {
  name:"subagent".into(),label:"Subagent".into(),description:js_format!("Delegate tasks to specialized subagents with isolated context. Modes: single (agent + task), parallel (tasks array), chain (sequential with {} placeholder). Default agent scope is \"user\" (from {}). To enable project-local agents in {}/agents, set agentScope: \"both\" (or \"project\").", "{previous}", pi_js_compat::node_fs::decode_node_path(agent_dir.join("agents").as_os_str()), pi_coding_agent::config::config_dir_name()),
- parameters:serde_json::json!({"type":"object","properties":{"agent":{"type":"string","description":"Name of the agent to invoke (for single mode)"},"task":{"type":"string","description":"Task to delegate (for single mode)"},"tasks":{"type":"array","items":item,"description":"Array of {agent, task} for parallel execution"},"chain":{"type":"array","items":chain,"description":"Array of {agent, task} for sequential execution"},"agentScope":{"type":"string","enum":["user","project","both"],"description":"Which agent directories to use. Default: \"user\". Use \"both\" to include project-local agents.","default":"user"},"confirmProjectAgents":{"type":"boolean","description":"Prompt before running project-local agents. Default: true.","default":true},"cwd":{"type":"string","description":"Working directory for the agent process (single mode)"}}}),
+ parameters:subagent_schema(),
  prompt_snippet:None,prompt_guidelines:None,approval_required:None,approval_kind:None,render_shell:None,prepare_arguments:None,prepare_execution:None,execution_mode:None,
  execute:Arc::new(move|_,params,signal,update,ctx|{let dir=agent_dir.clone();let invocation=invocation.clone();Box::pin(async move{execute(params,signal,update,pi_coding_agent::core::extensions::types::require_extension_context(ctx)?,dir,invocation).await})}),
  render_call:Some(infallible_render_call(render::call)),render_result:Some(infallible_render_result(render::result)),
  })
 }
+fn subagent_schema() -> serde_json::Value {
+    let item = serde_json::json!({"type":"object","properties":{"agent":{"type":"string","description":"Name of the agent to invoke"},"task":{"type":"string","description":"Task to delegate to the agent"},"cwd":{"type":"string","description":"Working directory for the agent process"}},"required":["agent","task"]});
+    let mut chain = item.clone();
+    chain["properties"]["task"]["description"] =
+        serde_json::json!("Task with optional {previous} placeholder for prior output");
+    serde_json::json!({"type":"object","properties":{"agent":{"type":"string","description":"Name of the agent to invoke (for single mode)"},"task":{"type":"string","description":"Task to delegate (for single mode)"},"tasks":{"type":"array","items":item,"description":"Array of {agent, task} for parallel execution"},"chain":{"type":"array","items":chain,"description":"Array of {agent, task} for sequential execution"},"agentScope":{"type":"string","enum":["user","project","both"],"description":"Which agent directories to use. Default: \"user\". Use \"both\" to include project-local agents.","default":"user"},"confirmProjectAgents":{"type":"boolean","description":"Prompt before running project-local agents. Default: true.","default":true},"cwd":{"type":"string","description":"Working directory for the agent process (single mode)"}}})
+}
+
 async fn execute(
     params: Value,
     signal: Option<AbortSignal>,
@@ -133,35 +137,17 @@ async fn execute(
             false,
         ));
     }
-    let mode = if chain.is_some() {
-        "chain"
-    } else if tasks.is_some() {
-        "parallel"
-    } else {
-        "single"
-    };
-    if scope != "user" && params["confirmProjectAgents"].as_bool().unwrap_or(true) && ctx.has_ui()? {
-        let mut names = Vec::<JsString>::new();
-        for item in chain.into_iter().chain(tasks).flatten().chain(std::iter::once(&params)) {
-            let name = text(&item["agent"]);
-            if !name.is_empty() && !names.iter().any(|n| n == &name) {
-                names.push(name);
-            }
-        }
-        let names = names
-            .iter()
-            .filter(|n| discovery.agents.iter().any(|a| &a.name == *n && a.source == "project"))
-            .cloned()
-            .collect::<Vec<_>>();
-        if !names.is_empty() {
-            let dir = discovery
-                .project_agents_dir
-                .as_ref()
-                .map_or_else(|| "(unknown)".into(), |p| p.display().to_string());
-            if !ctx.ui()?.confirm(&JsString::from("Run project-local agents?"),&js_format!("Agents: {}\nSource: {}\n\nProject agents are repo-controlled. Only continue for trusted repositories.", JsString::join(&names, ", "), dir),None).await? {
-    return Ok(result("Canceled: project-local agents not approved.".into(),details(mode,&scope,&discovery,vec![]),false));
-   }
-        }
+    let mode = dispatch_mode(chain.is_some(), tasks.is_some());
+    if scope != "user"
+        && params["confirmProjectAgents"].as_bool().unwrap_or(true)
+        && ctx.has_ui()?
+        && !confirm_project_agents(&params, &discovery, &ctx).await?
+    {
+        return Ok(result(
+            "Canceled: project-local agents not approved.".into(),
+            details(mode, &scope, &discovery, vec![]),
+            false,
+        ));
     }
     let base = details(mode, &scope, &discovery, vec![]);
     if let Some(chain) = chain {
@@ -171,6 +157,19 @@ async fn execute(
         return run_parallel(&dispatch, tasks, &signal, &update, base).await;
     }
     let r = run_single(&dispatch, &params, None, signal, update, base.clone()).await?;
+    Ok(single_result(r, base))
+}
+fn dispatch_mode(has_chain: bool, has_tasks: bool) -> &'static str {
+    if has_chain {
+        "chain"
+    } else if has_tasks {
+        "parallel"
+    } else {
+        "single"
+    }
+}
+
+fn single_result(r: Value, base: Value) -> AgentToolResult {
     let is_error = failed(&r);
     let content = if is_error {
         js_format!(
@@ -183,8 +182,44 @@ async fn execute(
     };
     let mut d = base;
     d["results"] = json!([r]);
-    Ok(result(content, d, is_error))
+    result(content, d, is_error)
 }
+async fn confirm_project_agents(
+    params: &Value,
+    discovery: &AgentDiscoveryResult,
+    ctx: &ExtensionContext,
+) -> Result<bool, HandlerError> {
+    let mut names = Vec::<JsString>::new();
+    for item in params["chain"]
+        .as_array()
+        .filter(|v| !v.is_empty())
+        .into_iter()
+        .chain(params["tasks"].as_array().filter(|v| !v.is_empty()))
+        .flatten()
+        .chain(std::iter::once(params))
+    {
+        let name = text(&item["agent"]);
+        if !name.is_empty() && !names.iter().any(|n| n == &name) {
+            names.push(name);
+        }
+    }
+    let names = names
+        .iter()
+        .filter(|n| discovery.agents.iter().any(|a| &a.name == *n && a.source == "project"))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !names.is_empty() {
+        let dir = discovery
+            .project_agents_dir
+            .as_ref()
+            .map_or_else(|| "(unknown)".into(), |p| p.display().to_string());
+        if !ctx.ui()?.confirm(&JsString::from("Run project-local agents?"),&js_format!("Agents: {}\nSource: {}\n\nProject agents are repo-controlled. Only continue for trusted repositories.", JsString::join(&names, ", "), dir),None).await? {
+     return Ok(false);
+    }
+    }
+    Ok(true)
+}
+
 async fn run_chain(
     dispatch: &Dispatch,
     chain: &[Value],
@@ -307,7 +342,16 @@ async fn run_parallel(
         results.push(job.await.map_err(|e| HandlerError::new(e.to_string()))??);
     }
     let success = results.iter().filter(|r| !failed(r)).count();
-    let summaries = JsString::join(
+    let summaries = parallel_summaries(&results);
+    base["results"] = json!(results);
+    Ok(result(
+        js_format!("Parallel: {}/{} succeeded\n\n{}", success, tasks.len(), summaries),
+        base,
+        false,
+    ))
+}
+fn parallel_summaries(results: &[Value]) -> JsString {
+    JsString::join(
         results.iter().map(|r| {
             let status = if failed(r) {
                 let reason = r["stopReason"].as_string().filter(|r| *r != "end");
@@ -320,14 +364,9 @@ async fn run_parallel(
             js_format!("### [{}] {}\n\n{}", text(&r["agent"]), status, output)
         }),
         "\n\n---\n\n",
-    );
-    base["results"] = json!(results);
-    Ok(result(
-        js_format!("Parallel: {}/{} succeeded\n\n{}", success, tasks.len(), summaries),
-        base,
-        false,
-    ))
+    )
 }
+
 fn emit_parallel(
     all: &Mutex<Vec<Value>>,
     update: &Option<AgentToolUpdateCallback>,
@@ -447,22 +486,8 @@ async fn run_single(
         return Ok(r);
     };
     let stdout = child.stdout.take().expect("piped stdout");
-    let mut stderr = child.stderr.take().expect("piped stderr");
     let stderr_text = Arc::new(Mutex::new(JsString::default()));
-    let captured = stderr_text.clone();
-    let stderr = tokio::spawn(async move {
-        let mut bytes = [0; 8192];
-        loop {
-            let count = stderr.read(&mut bytes).await?;
-            if count == 0 {
-                return Ok::<_, std::io::Error>(());
-            }
-            captured
-                .lock()
-                .unwrap()
-                .push_str(String::from_utf8_lossy(&bytes[..count]).as_ref());
-        }
-    });
+    let stderr = capture_stderr(&mut child, stderr_text.clone());
     let aborted = read_subagent_events(&mut child, stdout, &stderr_text, signal, &mut r, &mut base, &update).await?;
     let status = child.wait().await.map_err(|e| HandlerError::new(e.to_string()))?;
     r["exitCode"] = json!(status.code().unwrap_or(0));
@@ -477,6 +502,27 @@ async fn run_single(
     }
     Ok(r)
 }
+fn capture_stderr(
+    child: &mut Child,
+    stderr_text: Arc<Mutex<JsString>>,
+) -> tokio::task::JoinHandle<Result<(), std::io::Error>> {
+    let mut stderr = child.stderr.take().expect("piped stderr");
+    let captured = stderr_text;
+    tokio::spawn(async move {
+        let mut bytes = [0; 8192];
+        loop {
+            let count = stderr.read(&mut bytes).await?;
+            if count == 0 {
+                return Ok::<_, std::io::Error>(());
+            }
+            captured
+                .lock()
+                .unwrap()
+                .push_str(String::from_utf8_lossy(&bytes[..count]).as_ref());
+        }
+    })
+}
+
 async fn read_subagent_events(
     child: &mut Child,
     stdout: tokio::process::ChildStdout,
@@ -567,29 +613,7 @@ fn apply_event(r: &mut Value, event: Value, base: &mut Value, update: &Option<Ag
         .push(message.clone());
     if event["type"] == pi_js_compat::js_json!("message_end") && message["role"] == pi_js_compat::js_json!("assistant")
     {
-        r["usage"]["turns"] = json!(r["usage"]["turns"].as_u64().unwrap_or(0) + 1);
-        for key in ["input", "output", "cacheRead", "cacheWrite"] {
-            let total = r["usage"][key].as_f64().unwrap_or(0.0) + message["usage"][key].as_f64().unwrap_or(0.0);
-            r["usage"][key] = JsValue::from(pi_js_compat::number::js_number_value(total));
-        }
-        r["usage"]["cost"] = JsValue::from(pi_js_compat::number::js_number_value(
-            r["usage"]["cost"].as_f64().unwrap_or(0.0) + message["usage"]["cost"]["total"].as_f64().unwrap_or(0.0),
-        ));
-        r["usage"]["contextTokens"] = JsValue::from(pi_js_compat::number::js_number_value(
-            message["usage"]["totalTokens"].as_f64().unwrap_or(0.0),
-        ));
-        for key in ["stopReason", "errorMessage"] {
-            if message[key].as_string().is_some_and(|s| !s.is_empty()) {
-                r[key] = message[key].clone();
-            }
-        }
-        if r["model"]
-            .as_string()
-            .is_none_or(pi_js_compat::js_json::JsString::is_empty)
-            && message["model"].is_string()
-        {
-            r["model"] = message["model"].clone();
-        }
+        apply_assistant_usage(r, &message);
     }
     if let Some(update) = update {
         base["results"] = json!([r]);
@@ -602,5 +626,31 @@ fn apply_event(r: &mut Value, event: Value, base: &mut Value, update: &Option<Ag
         .unwrap_or_else(|error| {
             pi_coding_agent::utils::uncaught::throw_uncaught(pi_coding_agent::utils::uncaught::ERROR, error.message)
         });
+    }
+}
+
+fn apply_assistant_usage(r: &mut Value, message: &Value) {
+    r["usage"]["turns"] = json!(r["usage"]["turns"].as_u64().unwrap_or(0) + 1);
+    for key in ["input", "output", "cacheRead", "cacheWrite"] {
+        let total = r["usage"][key].as_f64().unwrap_or(0.0) + message["usage"][key].as_f64().unwrap_or(0.0);
+        r["usage"][key] = JsValue::from(pi_js_compat::number::js_number_value(total));
+    }
+    r["usage"]["cost"] = JsValue::from(pi_js_compat::number::js_number_value(
+        r["usage"]["cost"].as_f64().unwrap_or(0.0) + message["usage"]["cost"]["total"].as_f64().unwrap_or(0.0),
+    ));
+    r["usage"]["contextTokens"] = JsValue::from(pi_js_compat::number::js_number_value(
+        message["usage"]["totalTokens"].as_f64().unwrap_or(0.0),
+    ));
+    for key in ["stopReason", "errorMessage"] {
+        if message[key].as_string().is_some_and(|s| !s.is_empty()) {
+            r[key] = message[key].clone();
+        }
+    }
+    if r["model"]
+        .as_string()
+        .is_none_or(pi_js_compat::js_json::JsString::is_empty)
+        && message["model"].is_string()
+    {
+        r["model"] = message["model"].clone();
     }
 }

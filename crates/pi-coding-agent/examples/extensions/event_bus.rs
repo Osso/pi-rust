@@ -27,21 +27,7 @@ pub fn event_bus_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     )?;
     pi.events.on(
         &JsString::from("my:notification"),
-        Arc::new(move |data| {
-            let notification: Notification =
-                pi_js_compat::js_json::from_value(data).map_err(|error| JsString::from(error.to_string()))?;
-            let ctx = current
-                .lock()
-                .map_err(|error| JsString::from(error.to_string()))?
-                .clone();
-            if let Some(ctx) = ctx {
-                ctx.ui().map_err(|error| error.message)?.notify(
-                    &js_format!("Event from {}: {}", notification.from, notification.message),
-                    Some(NotifyType::Info),
-                )?;
-            }
-            Ok(())
-        }),
+        Arc::new(move |data| notify_event(&current, data)),
     )?;
     let events = pi.events.clone();
     pi.register_command(
@@ -79,4 +65,23 @@ pub fn event_bus_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         },
     )
     .map_err(HandlerError::new)
+}
+
+fn notify_event(
+    current: &Mutex<Option<ExtensionContext>>,
+    data: &pi_js_compat::js_json::JsValue,
+) -> Result<(), pi_js_compat::callback_error::CallbackError> {
+    let notification: Notification =
+        pi_js_compat::js_json::from_value(data).map_err(|error| JsString::from(error.to_string()))?;
+    let ctx = current
+        .lock()
+        .map_err(|error| JsString::from(error.to_string()))?
+        .clone();
+    if let Some(ctx) = ctx {
+        ctx.ui().map_err(|error| error.message)?.notify(
+            &js_format!("Event from {}: {}", notification.from, notification.message),
+            Some(NotifyType::Info),
+        )?;
+    }
+    Ok(())
 }

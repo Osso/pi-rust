@@ -136,34 +136,7 @@ fn render_call(name: &str, args: &Value, theme: &Theme) -> JsString {
                 output.push_str(theme.fg(Muted, &js_format!(" ({} lines)", count)));
             }
         }
-        "find" | "grep" => {
-            let pattern = string_arg(args, "pattern", "");
-            let pattern = if name == "grep" {
-                js_format!("/{}/", pattern)
-            } else {
-                pattern
-            };
-            output = js_format!(
-                "{} {}{}",
-                title,
-                theme.fg(Accent, &pattern),
-                theme.fg(ToolOutput, &js_format!(" in {}", path))
-            );
-            if name == "grep"
-                && let Some(glob) = args["glob"].as_string().filter(|s| !s.is_empty())
-            {
-                output.push_str(theme.fg(ToolOutput, &js_format!(" ({})", glob)));
-            }
-            if let Some(limit) = args.get("limit") {
-                let limit = number_text(limit);
-                let suffix = if name == "find" {
-                    js_format!(" (limit {})", limit)
-                } else {
-                    js_format!(" limit {}", limit)
-                };
-                output.push_str(theme.fg(ToolOutput, &suffix));
-            }
-        }
+        "find" | "grep" => return render_search_call(name, args, theme, title, path),
         "ls" => {
             if let Some(limit) = args.get("limit") {
                 output.push_str(theme.fg(ToolOutput, &js_format!(" (limit {})", number_text(limit))));
@@ -174,23 +147,43 @@ fn render_call(name: &str, args: &Value, theme: &Theme) -> JsString {
     output
 }
 
+fn render_search_call(name: &str, args: &Value, theme: &Theme, title: JsString, path: JsString) -> JsString {
+    use ThemeColor::{Accent, ToolOutput};
+    let pattern = string_arg(args, "pattern", "");
+    let pattern = if name == "grep" {
+        js_format!("/{}/", pattern)
+    } else {
+        pattern
+    };
+    let mut output = js_format!(
+        "{} {}{}",
+        title,
+        theme.fg(Accent, &pattern),
+        theme.fg(ToolOutput, &js_format!(" in {}", path))
+    );
+    if name == "grep"
+        && let Some(glob) = args["glob"].as_string().filter(|s| !s.is_empty())
+    {
+        output.push_str(theme.fg(ToolOutput, &js_format!(" ({})", glob)));
+    }
+    if let Some(limit) = args.get("limit") {
+        let limit = number_text(limit);
+        let suffix = if name == "find" {
+            js_format!(" (limit {})", limit)
+        } else {
+            js_format!(" limit {}", limit)
+        };
+        output.push_str(theme.fg(ToolOutput, &suffix));
+    }
+    output
+}
+
 fn render_result(name: &str, text: Option<&JsString>, expanded: bool, theme: &Theme) -> JsString {
     let Some(text) = text else {
         return JsString::default();
     };
     if !expanded {
-        if let Some(unit) = match name {
-            "find" => Some("files"),
-            "grep" => Some("matches"),
-            "ls" => Some("entries"),
-            _ => None,
-        } {
-            let count = (text).trim().split('\n').filter(|line| !line.is_empty()).count();
-            if count > 0 {
-                return theme.fg(ThemeColor::Muted, &js_format!(" → {} {}", count, unit));
-            }
-        }
-        return JsString::default();
+        return render_result_count(name, text, theme);
     }
     if name == "write" {
         return if text.is_empty() {
@@ -222,6 +215,21 @@ fn render_result(name: &str, text: Option<&JsString>, expanded: bool, theme: &Th
             "\n"
         )
     )
+}
+
+fn render_result_count(name: &str, text: &JsString, theme: &Theme) -> JsString {
+    if let Some(unit) = match name {
+        "find" => Some("files"),
+        "grep" => Some("matches"),
+        "ls" => Some("entries"),
+        _ => None,
+    } {
+        let count = (text).trim().split('\n').filter(|line| !line.is_empty()).count();
+        if count > 0 {
+            return theme.fg(ThemeColor::Muted, &js_format!(" → {} {}", count, unit));
+        }
+    }
+    JsString::default()
 }
 
 #[cfg(test)]

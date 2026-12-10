@@ -35,26 +35,7 @@ fn start_animation(timer: &Timer, pi: &ExtensionApi, ctx: &ExtensionContext) -> 
     let ui = ctx.ui()?;
     let delay = Duration::from_millis(80);
     let first = tokio::time::Instant::now() + delay;
-    let task = tokio::spawn(async move {
-        let mut ticks = tokio::time::interval_at(first, delay);
-        let mut frame = 0;
-        loop {
-            ticks.tick().await;
-            match read_base_title(&api) {
-                Ok(base) => {
-                    if let Err(error) = ui.set_title(&js_format!("{} {}", FRAMES[frame % FRAMES.len()], base)) {
-                        // Forward interval callback failures to the uncaught error handler.
-                        pi_js_compat::callback_error::throw_callback_uncaught(error);
-                    }
-                }
-                Err(error) => {
-                    eprintln!("titlebar-spinner: {error}");
-                    return;
-                }
-            }
-            frame += 1;
-        }
-    });
+    let task = tokio::spawn(async move { animate_title(api, ui, first, delay).await });
     *timer.lock().unwrap() = Some(task);
     Ok(())
 }
@@ -78,4 +59,30 @@ pub fn titlebar_spinner_extension(pi: &ExtensionApi) -> Result<(), HandlerError>
         Box::pin(async move { result.map(|()| None) }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })
     .map_err(HandlerError::new)
+}
+
+async fn animate_title(
+    api: ExtensionApi,
+    ui: Arc<dyn ExtensionUiContext>,
+    first: tokio::time::Instant,
+    delay: Duration,
+) {
+    let mut ticks = tokio::time::interval_at(first, delay);
+    let mut frame = 0;
+    loop {
+        ticks.tick().await;
+        match read_base_title(&api) {
+            Ok(base) => {
+                if let Err(error) = ui.set_title(&js_format!("{} {}", FRAMES[frame % FRAMES.len()], base)) {
+                    // Forward interval callback failures to the uncaught error handler.
+                    pi_js_compat::callback_error::throw_callback_uncaught(error);
+                }
+            }
+            Err(error) => {
+                eprintln!("titlebar-spinner: {error}");
+                return;
+            }
+        }
+        frame += 1;
+    }
 }

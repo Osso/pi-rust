@@ -20,15 +20,39 @@ use std::{cell::RefCell, sync::Arc};
 
 pub fn question_extension(api: &ExtensionApi) -> Result<(), HandlerError> {
     api.register_tool(ToolDefinition {
-        name:"question".into(),label:"Question".into(),
-        description:"Ask the user a question and let them pick from options. Use when you need user input to proceed.".into(),
-        parameters:serde_json::json!({"type":"object","properties":{"question":{"type":"string","description":"The question to ask the user"},"options":{"type":"array","description":"Options for the user to choose from","items":{"type":"object","properties":{"label":{"type":"string","description":"Display label for the option"},"description":{"type":"string","description":"Optional description shown below label"}},"required":["label"]}}},"required":["question","options"]}),
-        prompt_snippet:None,prompt_guidelines:None,approval_required:None,approval_kind:None,render_shell:None,prepare_arguments:None,prepare_execution:None,execution_mode:Some(ToolExecutionMode::Sequential),
-        execute:Arc::new(|_,params,_,_,ctx| Box::pin(async move { execute(params,pi_coding_agent::core::extensions::types::require_extension_context(ctx)?).await })),
-        render_call:Some(infallible_render_call(|args,theme,_| text(render_call(args,theme)))),
-        render_result:Some(infallible_render_result(|result,_,theme,_|text(render_result(result,theme)))),
+        name: "question".into(),
+        label: "Question".into(),
+        description: "Ask the user a question and let them pick from options. Use when you need user input to proceed."
+            .into(),
+        parameters: question_schema(),
+        prompt_snippet: None,
+        prompt_guidelines: None,
+        approval_required: None,
+        approval_kind: None,
+        render_shell: None,
+        prepare_arguments: None,
+        prepare_execution: None,
+        execution_mode: Some(ToolExecutionMode::Sequential),
+        execute: Arc::new(|_, params, _, _, ctx| {
+            Box::pin(async move {
+                execute(
+                    params,
+                    pi_coding_agent::core::extensions::types::require_extension_context(ctx)?,
+                )
+                .await
+            })
+        }),
+        render_call: Some(infallible_render_call(|args, theme, _| text(render_call(args, theme)))),
+        render_result: Some(infallible_render_result(|result, _, theme, _| {
+            text(render_result(result, theme))
+        })),
     })
 }
+fn question_schema() -> serde_json::Value {
+    let option = serde_json::json!({"type":"object","properties":{"label":{"type":"string","description":"Display label for the option"},"description":{"type":"string","description":"Optional description shown below label"}},"required":["label"]});
+    serde_json::json!({"type":"object","properties":{"question":{"type":"string","description":"The question to ask the user"},"options":{"type":"array","description":"Options for the user to choose from","items":option}},"required":["question","options"]})
+}
+
 fn result(message: JsString, details: Value) -> AgentToolResult {
     let mut result = AgentToolResult::text(message);
     result.details = Some(details);
@@ -105,28 +129,31 @@ impl QuestionForm {
         state.cache = None;
         self.tui.request_render();
     }
+    fn input_editor(&self, state: &mut State, data: &JsString) {
+        if matches_key(data, "escape") {
+            state.editing = false;
+            state.editor.editor.set_text("");
+            self.refresh(state);
+            return;
+        }
+        if let Some(value) = state.editor.input(data) {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                state.editing = false;
+                state.editor.editor.set_text("");
+                self.refresh(state);
+            } else {
+                self.done.call(Some(json!({"answer":trimmed,"wasCustom":true})));
+            }
+        }
+        self.refresh(state);
+    }
 }
 impl ExtensionUiComponent for QuestionForm {
     fn handle_input(&self, data: &pi_js_compat::js_json::JsString) {
         let mut state = self.state.borrow_mut();
         if state.editing {
-            if matches_key(data, "escape") {
-                state.editing = false;
-                state.editor.editor.set_text("");
-                self.refresh(&mut state);
-                return;
-            }
-            if let Some(value) = state.editor.input(data) {
-                let trimmed = value.trim();
-                if trimmed.is_empty() {
-                    state.editing = false;
-                    state.editor.editor.set_text("");
-                    self.refresh(&mut state);
-                } else {
-                    self.done.call(Some(json!({"answer":trimmed,"wasCustom":true})));
-                }
-            }
-            self.refresh(&mut state);
+            self.input_editor(&mut state, data);
             return;
         }
         if matches_key(data, "up") {

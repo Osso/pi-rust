@@ -88,19 +88,7 @@ pub fn custom_footer_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
                 };
                 let ui = ctx.ui()?;
                 if enabled {
-                    ui.set_footer(Some(Arc::new(move |context| {
-                        let tui = context.tui;
-                        let subscription = context.footer_data.on_branch_change(move || {
-                            tui.request_render();
-                            Ok(())
-                        });
-                        Box::new(CustomFooter {
-                            ctx: ctx.clone(),
-                            theme: context.theme.read(),
-                            data: context.footer_data,
-                            subscription: Mutex::new(Some(subscription)),
-                        })
-                    })));
+                    ui.set_footer(Some(footer_factory(ctx)));
                     ui.notify(&JsString::from("Custom footer enabled"), Some(NotifyType::Info))?;
                 } else {
                     ui.set_footer(None);
@@ -111,4 +99,20 @@ pub fn custom_footer_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         }),
     )
     .map_err(HandlerError::new)
+}
+
+fn footer_factory(ctx: ExtensionCommandContext) -> ExtensionUiFooterFactory {
+    Arc::new(move |context| {
+        let tui = context.tui;
+        let subscription = context.footer_data.on_branch_change(move || {
+            tui.request_render();
+            Ok(())
+        });
+        Box::new(CustomFooter {
+            ctx: ctx.clone(),
+            theme: context.theme.read(),
+            data: context.footer_data,
+            subscription: Mutex::new(Some(subscription)),
+        })
+    })
 }

@@ -14,20 +14,24 @@ pub fn session_name_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         Arc::new(move |args, ctx| {
             let api = api.clone();
             Box::pin(async move {
-                let name = args.trim();
-                let message = if !name.is_empty() {
-                    api.set_session_name(&name, None)?;
-                    js_format!("Session named: {}", name)
-                } else {
-                    match api.get_session_name()?.filter(|name| !name.is_empty()) {
-                        Some(current) => js_format!("Session: {}", current),
-                        None => "No session name set".into(),
-                    }
-                };
+                let message = session_name_message(&api, &args)?;
                 ctx.ui()?.notify(&JsString::from(&message), Some(NotifyType::Info))?;
                 Ok(())
             })
         }),
     )
     .map_err(HandlerError::new)
+}
+
+fn session_name_message(api: &ExtensionApi, args: &JsString) -> Result<JsString, HandlerError> {
+    let name = args.trim();
+    Ok(if !name.is_empty() {
+        api.set_session_name(&name, None)?;
+        js_format!("Session named: {}", name)
+    } else {
+        match api.get_session_name()?.filter(|name| !name.is_empty()) {
+            Some(current) => js_format!("Session: {}", current),
+            None => "No session name set".into(),
+        }
+    })
 }
