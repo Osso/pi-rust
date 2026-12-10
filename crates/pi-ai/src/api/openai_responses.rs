@@ -211,6 +211,23 @@ fn provider_error_prefix(provider: &str) -> String {
     format!("{provider_name} API error")
 }
 
+fn response_pricing_options(model: &Model, params: &JsValue) -> OpenAIResponsesStreamOptions {
+    let service_tier = params.get("service_tier").and_then(|value| match value {
+        JsValue::String(value) => value.to_utf8().ok(),
+        _ => None,
+    });
+    OpenAIResponsesStreamOptions {
+        service_tier,
+        apply_service_tier_pricing: Some(Arc::new({
+            let model_id = model.id.clone();
+            move |usage: &mut Usage, service_tier: Option<&str>| {
+                apply_service_tier_pricing(usage, service_tier, &model_id);
+            }
+        })),
+        ..Default::default()
+    }
+}
+
 async fn run_stream(
     model: &Model,
     context: &Context,
@@ -241,20 +258,7 @@ async fn run_stream(
     });
 
     let mut stream = response.stream;
-    let service_tier = params.get("service_tier").and_then(|value| match value {
-        JsValue::String(value) => value.to_utf8().ok(),
-        _ => None,
-    });
-    let stream_options_for_shared = OpenAIResponsesStreamOptions {
-        service_tier,
-        apply_service_tier_pricing: Some(Arc::new({
-            let model_id = model.id.clone();
-            move |usage: &mut Usage, service_tier: Option<&str>| {
-                apply_service_tier_pricing(usage, service_tier, &model_id);
-            }
-        })),
-        ..Default::default()
-    };
+    let stream_options_for_shared = response_pricing_options(model, &params);
     process_responses_stream(&mut stream, output, sender, model, Some(&stream_options_for_shared)).await?;
 
     if stream_options.request.signal.as_ref().is_some_and(AbortSignal::aborted) {

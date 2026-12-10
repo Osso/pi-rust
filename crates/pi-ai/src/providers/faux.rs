@@ -222,7 +222,23 @@ pub fn create_faux_core(options: RegisterFauxProviderOptions) -> FauxCore {
         .unwrap_or(DEFAULT_MAX_TOKEN_SIZE as f64)
         .max(min_token_size);
 
-    let definitions = options.models.filter(|models| !models.is_empty()).unwrap_or_else(|| {
+    let models = build_faux_models(options.models, &api, &provider);
+
+    FauxCore {
+        api,
+        provider,
+        models,
+        min_token_size,
+        max_token_size,
+        tokens_per_second: options.tokens_per_second,
+        pending_responses: Arc::new(Mutex::new(Vec::new())),
+        state: Arc::new(Mutex::new(FauxProviderState::default())),
+        prompt_cache: Arc::new(Mutex::new(HashMap::new())),
+    }
+}
+
+fn build_faux_models(definitions: Option<Vec<FauxModelDefinition>>, api: &str, provider: &str) -> Vec<Model> {
+    let definitions = definitions.filter(|models| !models.is_empty()).unwrap_or_else(|| {
         vec![FauxModelDefinition {
             id: DEFAULT_MODEL_ID.to_owned(),
             name: Some(DEFAULT_MODEL_NAME.into()),
@@ -233,14 +249,14 @@ pub fn create_faux_core(options: RegisterFauxProviderOptions) -> FauxCore {
             max_tokens: Some(16_384.0),
         }]
     });
-    let models = definitions
+    definitions
         .into_iter()
         .map(|definition| Model {
             properties: Default::default(),
             id: definition.id.clone(),
             name: definition.name.unwrap_or_else(|| definition.id.clone().into()),
-            api: api.clone(),
-            provider: provider.clone(),
+            api: api.to_owned(),
+            provider: provider.to_owned(),
             base_url: DEFAULT_BASE_URL.into(),
             reasoning: definition.reasoning.unwrap_or(false),
             thinking_level_map: None,
@@ -257,19 +273,7 @@ pub fn create_faux_core(options: RegisterFauxProviderOptions) -> FauxCore {
             headers: None,
             compat: None,
         })
-        .collect();
-
-    FauxCore {
-        api,
-        provider,
-        models,
-        min_token_size,
-        max_token_size,
-        tokens_per_second: options.tokens_per_second,
-        pending_responses: Arc::new(Mutex::new(Vec::new())),
-        state: Arc::new(Mutex::new(FauxProviderState::default())),
-        prompt_cache: Arc::new(Mutex::new(HashMap::new())),
-    }
+        .collect()
 }
 
 impl FauxCore {
@@ -340,36 +344,13 @@ impl FauxCore {
         };
 
         tokio::spawn(async move {
-            if let Some(on_response) = options
-                .as_ref()
-                .and_then(|options| options.stream.request.on_response.clone())
-                && let Err(error) = on_response(
-                    ProviderResponse {
-                        status: 200.0,
-                        headers: Default::default(),
-                    },
-                    request_model.clone(),
-                )
-                .await
-            {
+            if let Err(error) = notify_faux_response(options.as_ref(), &request_model).await {
                 end_faux_callback_error(&sender, &resolver, &request_model, error);
                 return;
             }
 
             let Some(step) = step else {
-                let mut message = create_error_message(
-                    "No more faux responses queued",
-                    &resolver.api,
-                    &resolver.provider,
-                    &request_model.id,
-                );
-                message = with_usage_estimate(
-                    message,
-                    &context,
-                    options.as_ref().map(|options| &options.stream),
-                    &resolver.prompt_cache,
-                );
-                end_faux_error(&sender, ErrorReason::Error, message);
+                end_faux_exhausted(&sender, &resolver, &request_model, &context, options.as_ref());
                 return;
             };
 
@@ -401,6 +382,45 @@ impl FauxCore {
 
         stream
     }
+}
+
+fn end_faux_exhausted(
+    sender: &AssistantMessageEventSender,
+    resolver: &FauxResolver,
+    request_model: &Model,
+    context: &Context,
+    options: Option<&SimpleStreamOptions>,
+) {
+    let mut message = create_error_message(
+        "No more faux responses queued",
+        &resolver.api,
+        &resolver.provider,
+        &request_model.id,
+    );
+    message = with_usage_estimate(
+        message,
+        context,
+        options.map(|options| &options.stream),
+        &resolver.prompt_cache,
+    );
+    end_faux_error(sender, ErrorReason::Error, message);
+}
+
+async fn notify_faux_response(
+    options: Option<&SimpleStreamOptions>,
+    request_model: &Model,
+) -> Result<(), CallbackError> {
+    if let Some(on_response) = options.and_then(|options| options.stream.request.on_response.clone()) {
+        on_response(
+            ProviderResponse {
+                status: 200.0,
+                headers: Default::default(),
+            },
+            request_model.clone(),
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 struct FauxResolver {

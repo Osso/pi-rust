@@ -160,3 +160,24 @@ fn required_string(value: &Value, key: &str) -> Result<String, GoogleRequestErro
             GoogleRequestError::new(format!("The incoming JSON object does not contain a {key} field"), None)
         })
 }
+
+pub(super) fn parse_access_token(
+    status: u16,
+    text: &str,
+    now: f64,
+    quota_project_id: Option<JsString>,
+) -> Result<AccessToken, GoogleRequestError> {
+    let value: Value = serde_json::from_str(text)
+        .map_err(|_| GoogleRequestError::new("invalid token response", Some(f64::from(status))))?;
+    let access_token = value
+        .get("access_token")
+        .and_then(Value::as_str)
+        .ok_or_else(|| GoogleRequestError::new("invalid token response", Some(f64::from(status))))?
+        .to_owned();
+    let expires_in = value.get("expires_in").and_then(Value::as_f64).unwrap_or(0.0);
+    Ok(AccessToken {
+        value: access_token,
+        expires_at: now + expires_in * 1000.0,
+        quota_project_id,
+    })
+}

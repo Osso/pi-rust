@@ -1,7 +1,6 @@
 //! Port of `packages/ai/src/auth/oauth/anthropic.ts` (Claude Pro/Max).
 
 use pi_js_compat::js_json::JsString;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use pi_js_compat::abort::{AbortController, AbortSignal};
@@ -295,34 +294,19 @@ async fn login_anthropic(
         return Err(abandon_login(server, &manual_abort, AuthError::from(error)));
     }
 
-    let manual_prompt = interaction.manual_code_input(AuthPrompt {
-        signal: Some(manual_abort.signal()),
-        kind: AuthPromptKind::ManualCode {
-            message: ("Complete login in your browser, or paste the authorization code / redirect URL here:"
-                .to_owned())
-            .into(),
-            placeholder: Some((REDIRECT_URI.to_owned()).into()),
-        },
-    });
-    let has_manual_input = manual_prompt.is_some();
-    let mut prompt = Box::pin(async move {
-        match manual_prompt {
-            Some(prompt) => prompt.await,
-            None => std::future::pending().await,
-        }
-    });
-    let mut manual = None;
+    let (has_manual_input, prompt) =
+        crate::auth::oauth::support::browser_manual_input(interaction.as_ref(), &manual_abort, REDIRECT_URI);
+    let mut prompt = Box::pin(prompt);
     let CallbackWait {
         receiver,
         settle: wait_settle,
     } = wait;
     let mut receiver = Box::pin(receiver);
-    let result = wait_for_anthropic_code(
+    let (result, manual) = crate::auth::oauth::support::wait_for_browser_callback(
         receiver.as_mut(),
         prompt.as_mut(),
-        &wait_settle,
+        || settle_wait(&wait_settle, None),
         has_manual_input,
-        &mut manual,
     )
     .await;
     if let Some(Err(error)) = &manual {
@@ -372,36 +356,6 @@ fn notify_anthropic_auth_url(interaction: &dyn AuthInteraction, pkce: &Pkce) -> 
                 .to_owned()).into(),
         ),
     })
-}
-
-async fn wait_for_anthropic_code(
-    mut receiver: Pin<&mut oneshot::Receiver<Option<CallbackCode>>>,
-    mut prompt: Pin<&mut impl Future<Output = Result<JsString, CallbackError>>>,
-    wait_settle: &Arc<Mutex<Option<oneshot::Sender<Option<CallbackCode>>>>>,
-    has_manual_input: bool,
-    manual: &mut Option<Result<JsString, CallbackError>>,
-) -> Option<CallbackCode> {
-    let result = loop {
-        tokio::select! {
-            biased;
-            response = receiver.as_mut() => {
-                break response.ok().flatten();
-            }
-            response = prompt.as_mut(), if manual.is_none() => {
-                *manual = Some(response.map_err(crate::auth::oauth::support::normalize_manual_rejection));
-                settle_wait(wait_settle, None);
-            }
-        }
-    };
-
-    if result.is_none() && manual.is_none() && has_manual_input {
-        *manual = Some(
-            prompt
-                .await
-                .map_err(crate::auth::oauth::support::normalize_manual_rejection),
-        );
-    }
-    result
 }
 
 /// Closes the callback server and cancels the manual prompt before failing login.

@@ -25,17 +25,7 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedOpenA
     let transformed_messages =
         transform_messages_with(&context.messages, model, Some(&normalizer), now_millis() as f64);
 
-    if let Some(system_prompt) = context.system_prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
-        let role = if model.reasoning && compat.supports_developer_role {
-            "developer"
-        } else {
-            "system"
-        };
-        params.push(lossless_object(vec![
-            ("role", JsValue::String(role.into())),
-            ("content", JsValue::String(sanitize_surrogates(system_prompt).into())),
-        ]));
-    }
+    append_chat_system_prompt(model, context, compat, &mut params);
 
     let mut last_role: Option<String> = None;
     let mut index = 0;
@@ -79,6 +69,25 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedOpenA
         index += 1;
     }
     params
+}
+
+fn append_chat_system_prompt(
+    model: &Model,
+    context: &Context,
+    compat: &ResolvedOpenAICompletionsCompat,
+    params: &mut Vec<JsValue>,
+) {
+    if let Some(system_prompt) = context.system_prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
+        let role = if model.reasoning && compat.supports_developer_role {
+            "developer"
+        } else {
+            "system"
+        };
+        params.push(lossless_object(vec![
+            ("role", JsValue::String(role.into())),
+            ("content", JsValue::String(sanitize_surrogates(system_prompt).into())),
+        ]));
+    }
 }
 
 fn append_chat_user_message(user: &crate::types::UserMessage, params: &mut Vec<JsValue>) -> bool {
@@ -241,28 +250,7 @@ fn insert_assistant_tool_calls(assistant: &AssistantMessage, assistant_message: 
         })
         .collect::<Vec<_>>();
     if !tool_calls.is_empty() {
-        let mut serialized_calls = Vec::new();
-        for tool_call in &tool_calls {
-            serialized_calls.push(lossless_object(vec![
-                ("id", JsValue::String(tool_call.id.clone().into())),
-                ("type", JsValue::String("function".into())),
-                (
-                    "function",
-                    lossless_object(vec![
-                        ("name", JsValue::String(tool_call.name.clone().into())),
-                        (
-                            "arguments",
-                            JsValue::String(
-                                pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::JsValue::Object(
-                                    tool_call.arguments.clone(),
-                                ))
-                                .into(),
-                            ),
-                        ),
-                    ]),
-                ),
-            ]));
-        }
+        let serialized_calls = serialize_chat_tool_calls(&tool_calls);
         assistant_message.insert("tool_calls".into(), JsValue::Array(serialized_calls));
 
         let reasoning_details = tool_calls
@@ -286,6 +274,32 @@ fn insert_assistant_tool_calls(assistant: &AssistantMessage, assistant_message: 
             assistant_message.insert("reasoning_details".into(), JsValue::Array(reasoning_details));
         }
     }
+}
+
+fn serialize_chat_tool_calls(tool_calls: &[&ToolCall]) -> Vec<JsValue> {
+    let mut serialized_calls = Vec::new();
+    for tool_call in tool_calls {
+        serialized_calls.push(lossless_object(vec![
+            ("id", JsValue::String(tool_call.id.clone().into())),
+            ("type", JsValue::String("function".into())),
+            (
+                "function",
+                lossless_object(vec![
+                    ("name", JsValue::String(tool_call.name.clone().into())),
+                    (
+                        "arguments",
+                        JsValue::String(
+                            pi_js_compat::js_json::stringify_lossless(&pi_js_compat::js_json::JsValue::Object(
+                                tool_call.arguments.clone(),
+                            ))
+                            .into(),
+                        ),
+                    ),
+                ]),
+            ),
+        ]));
+    }
+    serialized_calls
 }
 
 fn append_chat_tool_results(

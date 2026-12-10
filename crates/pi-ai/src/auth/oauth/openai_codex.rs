@@ -550,48 +550,22 @@ pub(crate) async fn login_browser(
         return Err(AuthError::from(error));
     }
 
-    let manual_prompt = interaction.manual_code_input(AuthPrompt {
-        signal: Some(manual_abort.signal()),
-        kind: AuthPromptKind::ManualCode {
-            message: ("Complete login in your browser, or paste the authorization code / redirect URL here:"
-                .to_owned())
-            .into(),
-            placeholder: Some((REDIRECT_URI.to_owned()).into()),
-        },
-    });
-    let has_manual_input = manual_prompt.is_some();
-    let mut prompt = Box::pin(async move {
-        match manual_prompt {
-            Some(prompt) => prompt.await,
-            None => std::future::pending().await,
-        }
-    });
+    let (has_manual_input, prompt) =
+        crate::auth::oauth::support::browser_manual_input(interaction.as_ref(), &manual_abort, REDIRECT_URI);
+    let mut prompt = Box::pin(prompt);
     let LocalServer {
         server: mut callback_server,
         receiver,
         settle,
     } = server;
     let mut receiver = Box::pin(receiver);
-    let mut manual: Option<Result<JsString, CallbackError>> = None;
-    let result = loop {
-        tokio::select! {
-            biased;
-            response = &mut receiver => break response.ok().flatten(),
-            response = &mut prompt, if manual.is_none() => {
-                manual = Some(response.map_err(crate::auth::oauth::support::normalize_manual_rejection));
-                settle_local(&settle, None);
-            }
-
-        }
-    };
-
-    if result.is_none() && manual.is_none() && has_manual_input {
-        manual = Some(
-            prompt
-                .await
-                .map_err(crate::auth::oauth::support::normalize_manual_rejection),
-        );
-    }
+    let (result, manual) = crate::auth::oauth::support::wait_for_browser_callback(
+        receiver.as_mut(),
+        prompt.as_mut(),
+        || settle_local(&settle, None),
+        has_manual_input,
+    )
+    .await;
     if let Some(Err(error)) = &manual {
         close_server(callback_server);
         manual_abort.abort(None);

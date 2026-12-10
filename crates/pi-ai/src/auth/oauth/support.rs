@@ -496,3 +496,59 @@ async fn write_reply(stream: &mut tokio::net::TcpStream, reply: CallbackReply) -
     stream.write_all(&body).await?;
     stream.flush().await
 }
+
+/// Request manual authorization input, leaving the future pending if no input is available.
+pub(super) fn browser_manual_input<'a>(
+    interaction: &'a dyn crate::auth::AuthInteraction,
+    abort: &AbortController,
+    redirect_uri: &str,
+) -> (
+    bool,
+    impl std::future::Future<Output = Result<pi_js_compat::js_json::JsString, CallbackError>> + Send + 'a,
+) {
+    let prompt = interaction.manual_code_input(crate::auth::AuthPrompt {
+        signal: Some(abort.signal()),
+        kind: crate::auth::AuthPromptKind::ManualCode {
+            message: "Complete login in your browser, or paste the authorization code / redirect URL here:".into(),
+            placeholder: Some(redirect_uri.into()),
+        },
+    });
+    let has_manual_input = prompt.is_some();
+    let pending_input = async move {
+        match prompt {
+            Some(prompt) => prompt.await,
+            None => std::future::pending().await,
+        }
+    };
+    (has_manual_input, pending_input)
+}
+
+pub(super) async fn wait_for_browser_callback<T>(
+    mut receiver: std::pin::Pin<&mut tokio::sync::oneshot::Receiver<Option<T>>>,
+    mut prompt: std::pin::Pin<
+        &mut impl std::future::Future<Output = Result<pi_js_compat::js_json::JsString, CallbackError>>,
+    >,
+    settle: impl Fn(),
+    has_manual_input: bool,
+) -> (
+    Option<T>,
+    Option<Result<pi_js_compat::js_json::JsString, CallbackError>>,
+) {
+    let mut manual: Option<Result<pi_js_compat::js_json::JsString, CallbackError>> = None;
+    let result = loop {
+        tokio::select! {
+            biased;
+            response = receiver.as_mut() => break response.ok().flatten(),
+            response = prompt.as_mut(), if manual.is_none() => {
+                manual = Some(response.map_err(normalize_manual_rejection));
+                settle();
+            }
+
+        }
+    };
+
+    if result.is_none() && manual.is_none() && has_manual_input {
+        manual = Some(prompt.await.map_err(normalize_manual_rejection));
+    }
+    (result, manual)
+}

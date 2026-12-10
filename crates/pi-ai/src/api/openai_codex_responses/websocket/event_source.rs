@@ -95,46 +95,8 @@ pub(super) struct WsEventSource {
 
 impl WsEventSource {
     async fn apply_wait(&mut self, outcome: WsWait) {
-        if matches!(
-            outcome,
-            WsWait::Message(Some(Ok(Message::Text(_) | Message::Binary(_))))
-        ) {
-            self.idle_deadline = None;
-        }
         match outcome {
-            WsWait::Message(Some(Ok(Message::Text(text)))) => {
-                self.handle_text(text.as_str());
-            }
-            WsWait::Message(Some(Ok(Message::Binary(bytes)))) => {
-                let mut decoder = pi_js_compat::text_decoder::Utf8StreamDecoder::new();
-                let mut text = decoder.decode(&bytes);
-                text.push_str(&decoder.finish());
-                self.handle_text(&text);
-            }
-            WsWait::Message(Some(Ok(Message::Close(frame)))) => {
-                self.closed = true;
-                if !self.saw_completion {
-                    self.fail(close_error(frame.as_ref()));
-                }
-                self.done = true;
-            }
-            WsWait::Message(Some(Ok(Message::Ping(_)))) | WsWait::Message(Some(Ok(Message::Frame(_)))) => {}
-            WsWait::Message(Some(Ok(Message::Pong(_)))) => {
-                self.liveness.pongs_received += 1;
-                self.liveness.last_pong_at = Some(tokio::time::Instant::now());
-                self.pong_deadline = None;
-            }
-            WsWait::Message(Some(Err(error))) => {
-                self.closed = true;
-                self.fail(CodexStreamError::Transport(format!("WebSocket error: {error}").into()));
-            }
-            WsWait::Message(None) => {
-                self.closed = true;
-                if !self.saw_completion {
-                    self.fail(CodexStreamError::Transport("WebSocket closed".to_owned().into()));
-                }
-                self.done = true;
-            }
+            WsWait::Message(message) => self.apply_message(message),
             WsWait::Ping => {
                 if self.sink.send(Message::Ping(Vec::new().into())).await.is_ok() {
                     let ping_at = tokio::time::Instant::now();
@@ -164,6 +126,47 @@ impl WsEventSource {
             WsWait::Aborted => {
                 self.closed = true;
                 self.fail(CodexStreamError::Transport("Request was aborted".to_owned().into()));
+            }
+        }
+    }
+
+    fn apply_message(&mut self, message: Option<Result<Message, tokio_tungstenite::tungstenite::Error>>) {
+        if matches!(message, Some(Ok(Message::Text(_) | Message::Binary(_)))) {
+            self.idle_deadline = None;
+        }
+        match message {
+            Some(Ok(Message::Text(text))) => {
+                self.handle_text(text.as_str());
+            }
+            Some(Ok(Message::Binary(bytes))) => {
+                let mut decoder = pi_js_compat::text_decoder::Utf8StreamDecoder::new();
+                let mut text = decoder.decode(&bytes);
+                text.push_str(&decoder.finish());
+                self.handle_text(&text);
+            }
+            Some(Ok(Message::Close(frame))) => {
+                self.closed = true;
+                if !self.saw_completion {
+                    self.fail(close_error(frame.as_ref()));
+                }
+                self.done = true;
+            }
+            Some(Ok(Message::Ping(_))) | Some(Ok(Message::Frame(_))) => {}
+            Some(Ok(Message::Pong(_))) => {
+                self.liveness.pongs_received += 1;
+                self.liveness.last_pong_at = Some(tokio::time::Instant::now());
+                self.pong_deadline = None;
+            }
+            Some(Err(error)) => {
+                self.closed = true;
+                self.fail(CodexStreamError::Transport(format!("WebSocket error: {error}").into()));
+            }
+            None => {
+                self.closed = true;
+                if !self.saw_completion {
+                    self.fail(CodexStreamError::Transport("WebSocket closed".to_owned().into()));
+                }
+                self.done = true;
             }
         }
     }

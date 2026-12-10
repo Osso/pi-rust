@@ -647,6 +647,30 @@ pub(crate) fn build_generate_content_params(
         now,
     } = input;
     let contents = convert_messages(model, context, now);
+    let config = build_generate_content_config(context, temperature, max_tokens, tool_choice, thinking_config);
+    if request_aborted {
+        return Err(GoogleRequestError::new("Request aborted", None));
+    }
+
+    let mut params = JsObject::new();
+    params.insert("model".into(), JsValue::String(model.id.clone().into()));
+    let contents = contents
+        .iter()
+        .map(pi_js_compat::js_json::to_value)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| GoogleRequestError::new(error.to_string(), None))?;
+    params.insert("contents".into(), JsValue::Array(contents));
+    params.insert("config".into(), JsValue::Object(config));
+    Ok(params)
+}
+
+fn build_generate_content_config(
+    context: &Context,
+    temperature: Option<f64>,
+    max_tokens: Option<f64>,
+    tool_choice: Option<&str>,
+    thinking_config: Option<Value>,
+) -> JsObject {
     let tools = context.tools.as_deref().filter(|tools| !tools.is_empty());
     let function_calling_mode = tools
         .and(tool_choice)
@@ -684,20 +708,7 @@ pub(crate) fn build_generate_content_params(
     if let Some(thinking_config) = thinking_config {
         config.insert("thinkingConfig".into(), thinking_config.into());
     }
-    if request_aborted {
-        return Err(GoogleRequestError::new("Request aborted", None));
-    }
-
-    let mut params = JsObject::new();
-    params.insert("model".into(), JsValue::String(model.id.clone().into()));
-    let contents = contents
-        .iter()
-        .map(pi_js_compat::js_json::to_value)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| GoogleRequestError::new(error.to_string(), None))?;
-    params.insert("contents".into(), JsValue::Array(contents));
-    params.insert("config".into(), JsValue::Object(config));
-    Ok(params)
+    config
 }
 
 /// Failure raised by a Google SDK request.

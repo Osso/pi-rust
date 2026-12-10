@@ -190,6 +190,11 @@ fn add_direct_supplements(models: &mut Vec<JsValue>) {
     {
         models.push(literal(&json!({"id":"gpt-5-chat-latest","name":"GPT-5 Chat Latest","api":"openai-responses","baseUrl":"https://api.openai.com/v1","provider":"openai","reasoning":false,"input":["text","image"],"cost":{"input":1.25,"output":10,"cacheRead":0.125,"cacheWrite":0},"contextWindow":128000,"maxTokens":16384})));
     }
+    add_deepseek_supplements(models);
+    add_ant_ling_supplements(models);
+}
+
+fn add_deepseek_supplements(models: &mut Vec<JsValue>) {
     for (id, name, cost) in [
         ("deepseek-v4-flash", "DeepSeek V4 Flash", [0.14, 0.28, 0.0028, 0.0]),
         ("deepseek-v4-pro", "DeepSeek V4 Pro", [0.435, 0.87, 0.003625, 0.0]),
@@ -211,6 +216,9 @@ fn add_direct_supplements(models: &mut Vec<JsValue>) {
             ),
         ]));
     }
+}
+
+fn add_ant_ling_supplements(models: &mut Vec<JsValue>) {
     for (id, name, reasoning, cost) in [
         ("Ling-2.6-flash", "Ling 2.6 Flash", false, [0.01, 0.02, 0.0, 0.0]),
         ("Ling-2.6-1T", "Ling 2.6 1T", false, [0.06, 0.25, 0.0, 0.0]),
