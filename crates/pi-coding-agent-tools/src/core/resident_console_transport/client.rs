@@ -37,25 +37,10 @@ where
             "version": RESIDENT_CONSOLE_PROTOCOL_VERSION,
             "service": service,
         })));
-        let mut line = String::new();
-        if reader.read_line(&mut line).await.map_err(|error| error.to_string())? == 0 {
-            return Err("Resident console disconnected before attach".into());
-        }
+        let line = read_attach_line(&mut reader).await?;
         let snapshot = parse_attach_response::<Entry>(&line, service)?;
         let (finished, _finished_rx) = tokio::sync::watch::channel(false);
-        let state = Arc::new(ClientState {
-            pending: Mutex::new(HashMap::new()),
-            listeners: Arc::new(Mutex::new(EventDispatchState {
-                listeners: Vec::new(),
-                unheard_events: Vec::new(),
-            })),
-            close_listeners: Arc::new(Mutex::new(DisconnectState::Open(Vec::new()))),
-            runtime,
-            next_listener: AtomicU64::new(1),
-            closed: AtomicBool::new(false),
-            finish_guard: AtomicBool::new(false),
-            finished,
-        });
+        let state = Arc::new(ClientState::new(runtime, finished));
         spawn_client_reader(reader, Arc::clone(&state));
         Ok(Self {
             snapshot,
@@ -157,6 +142,22 @@ where
 }
 
 impl<Event> ClientState<Event> {
+    fn new(runtime: tokio::runtime::Handle, finished: tokio::sync::watch::Sender<bool>) -> Self {
+        Self {
+            pending: Mutex::new(HashMap::new()),
+            listeners: Arc::new(Mutex::new(EventDispatchState {
+                listeners: Vec::new(),
+                unheard_events: Vec::new(),
+            })),
+            close_listeners: Arc::new(Mutex::new(DisconnectState::Open(Vec::new()))),
+            runtime,
+            next_listener: AtomicU64::new(1),
+            closed: AtomicBool::new(false),
+            finish_guard: AtomicBool::new(false),
+            finished,
+        }
+    }
+
     fn pending(&self) -> MutexGuard<'_, HashMap<JsString, oneshot::Sender<Result<(), JsString>>>> {
         self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -205,6 +206,14 @@ impl<Event> ClientState<Event> {
     }
 }
 
+async fn read_attach_line(reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>) -> Result<String, JsString> {
+    let mut line = String::new();
+    if reader.read_line(&mut line).await.map_err(|error| error.to_string())? == 0 {
+        return Err("Resident console disconnected before attach".into());
+    }
+    Ok(line)
+}
+
 fn parse_attach_response<Entry>(
     line: &str,
     service: ResidentConsoleService,
@@ -221,16 +230,7 @@ where
             .cloned()
             .unwrap_or_else(|| "Resident attach failed".into()));
     }
-    let valid = message["type"]
-        .as_string()
-        .is_some_and(|kind| kind == "attached" || kind == "probed")
-        && message["version"].as_u64() == Some(u64::from(RESIDENT_CONSOLE_PROTOCOL_VERSION))
-        && js_json::from_value::<ResidentConsoleService>(&message["service"]).ok() == Some(service)
-        && message["sessionId"].is_string()
-        && message["cwd"].is_string()
-        && message["generation"].as_u64().is_some()
-        && message["branch"].is_array();
-    if !valid {
+    if !is_valid_attach_message(&message, service) {
         return Err("Invalid resident console attach response".into());
     }
     let branch: Vec<Entry> = js_json::from_value(&message["branch"])
@@ -247,6 +247,18 @@ where
         identity,
         branch,
     })
+}
+
+fn is_valid_attach_message(message: &Value, service: ResidentConsoleService) -> bool {
+    message["type"]
+        .as_string()
+        .is_some_and(|kind| kind == "attached" || kind == "probed")
+        && message["version"].as_u64() == Some(u64::from(RESIDENT_CONSOLE_PROTOCOL_VERSION))
+        && js_json::from_value::<ResidentConsoleService>(&message["service"]).ok() == Some(service)
+        && message["sessionId"].is_string()
+        && message["cwd"].is_string()
+        && message["generation"].as_u64().is_some()
+        && message["branch"].is_array()
 }
 
 fn read_resident_console_identity(value: &Value) -> Result<ResidentConsoleIdentity, JsString> {
@@ -296,37 +308,47 @@ where
     }
     match message["type"].as_string() {
         Some(kind) if kind == "event" && message["sequence"].as_u64().is_some() && message.get("event").is_some() => {
-            let Ok(event) = js_json::from_value::<Event>(&message["event"]) else {
-                state.finish(Some(&"Invalid resident console response".into()));
-                return;
-            };
-            let event = ResidentConsoleEvent {
-                sequence: message["sequence"].as_u64().unwrap_or_default(),
-                event,
-            };
-            state.emit_event(event);
+            dispatch_client_event(state, &message);
         }
-        Some(kind) if kind == "prompt_accepted" || kind == "error" => {
-            let Some(id) = message["id"].as_string() else {
-                return;
-            };
-            let Some(pending) = state.pending().remove(id) else {
-                return;
-            };
-            if message["type"]
-                .as_string()
-                .is_some_and(|kind| kind == "prompt_accepted")
-            {
-                let _ = pending.send(Ok(()));
-            } else {
-                let error = message["message"]
-                    .as_string()
-                    .cloned()
-                    .unwrap_or_else(|| "Resident prompt rejected".into());
-                let _ = pending.send(Err(error));
-            }
-        }
+        Some(kind) if kind == "prompt_accepted" || kind == "error" => settle_pending_prompt(state, &message),
         _ => {}
+    }
+}
+
+fn dispatch_client_event<Event>(state: &Arc<ClientState<Event>>, message: &Value)
+where
+    Event: DeserializeOwned,
+{
+    let Ok(event) = js_json::from_value::<Event>(&message["event"]) else {
+        state.finish(Some(&"Invalid resident console response".into()));
+        return;
+    };
+    let event = ResidentConsoleEvent {
+        sequence: message["sequence"].as_u64().unwrap_or_default(),
+        event,
+    };
+    state.emit_event(event);
+}
+
+/// Resolves the pending prompt named by a `prompt_accepted` or `error` reply.
+fn settle_pending_prompt<Event>(state: &Arc<ClientState<Event>>, message: &Value) {
+    let Some(id) = message["id"].as_string() else {
+        return;
+    };
+    let Some(pending) = state.pending().remove(id) else {
+        return;
+    };
+    if message["type"]
+        .as_string()
+        .is_some_and(|kind| kind == "prompt_accepted")
+    {
+        let _ = pending.send(Ok(()));
+    } else {
+        let error = message["message"]
+            .as_string()
+            .cloned()
+            .unwrap_or_else(|| "Resident prompt rejected".into());
+        let _ = pending.send(Err(error));
     }
 }
 

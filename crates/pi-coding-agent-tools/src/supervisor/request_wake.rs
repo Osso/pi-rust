@@ -31,6 +31,24 @@ pub struct SupervisorRequestWakeServer {
     accept_task: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
+/// Counts each accepted connection as one wake until shutdown or an accept error.
+async fn accept_wake_connections(
+    listener: tokio::net::UnixListener,
+    generation: watch::Sender<u64>,
+    shutdown: AbortSignal,
+) {
+    loop {
+        tokio::select! {
+            _ = shutdown.wait() => break,
+            accepted = listener.accept() => {
+                let Ok((stream, _address)) = accepted else { break };
+                generation.send_modify(|value| *value += 1);
+                drop(stream);
+            }
+        }
+    }
+}
+
 impl SupervisorRequestWakeServer {
     pub fn new(control_db_path: &JsString) -> Self {
         let (generation, generation_rx) = watch::channel(0);
@@ -60,18 +78,7 @@ impl SupervisorRequestWakeServer {
         set_private_socket_mode(Path::new(&encode_node_utf8(&self.socket_path)))?;
         let generation = self.generation.clone();
         let shutdown = self.shutdown().signal();
-        let task = tokio::spawn(async move {
-            loop {
-                tokio::select! {
-                    _ = shutdown.wait() => break,
-                    accepted = listener.accept() => {
-                        let Ok((stream, _address)) = accepted else { break };
-                        generation.send_modify(|value| *value += 1);
-                        drop(stream);
-                    }
-                }
-            }
-        });
+        let task = tokio::spawn(accept_wake_connections(listener, generation, shutdown));
         *self.accept_task() = Some(task);
         Ok(())
     }

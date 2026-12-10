@@ -261,16 +261,12 @@ async fn execute_edit(
     with_file_mutation_queue(&absolute_path, || async {
         check_edit_access(operations.as_ref(), &absolute_path, &path, signal.as_ref()).await?;
 
-        let buffer = operations
-            .read_file(&absolute_path)
-            .await
-            .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+        let buffer = operations.read_file(&absolute_path).await.map_err(fs_operation_error)?;
         check_aborted(signal.as_ref())?;
 
         let raw_content = String::from_utf8_lossy(&buffer);
         let bom = strip_bom(raw_content.as_ref());
-        let normalized_content = normalize_to_lf(&bom.text);
-        let applied = apply_edits_to_normalized_content(&normalized_content, &edits, &path)
+        let applied = apply_edits_to_normalized_content(normalize_to_lf(&bom.text), &edits, &path)
             .map_err(|error| ToolError::new(error.message))?;
         check_aborted(signal.as_ref())?;
 
@@ -284,25 +280,37 @@ async fn execute_edit(
         operations
             .write_file(&absolute_path, &final_content)
             .await
-            .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
+            .map_err(fs_operation_error)?;
         check_aborted(signal.as_ref())?;
-        let mut details = Map::new();
-        details.insert("diff".into(), Value::String(diff_result.diff));
-        details.insert("patch".into(), Value::String(patch));
-        if let Some(first_changed_line) = diff_result.first_changed_line {
-            details.insert("firstChangedLine".into(), json!(first_changed_line));
-        }
-        Ok(AgentToolResult {
-            content: vec![TextOrImageContent::Text(TextContent::new(
-                JsString::from(format!("Successfully replaced {} block(s) in ", edits.len())) + &path + ".",
-            ))],
-            details: Some(Value::Object(details)),
-            is_error: None,
-            terminate: None,
-        })
+        Ok(edit_success_result(edits.len(), &path, diff_result, patch))
     })
     .await
     .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
+}
+
+fn fs_operation_error(error: std::io::Error) -> ToolError {
+    ToolError::new(super::node_fs::operation_error_message(&error))
+}
+
+fn edit_success_result(
+    edit_count: usize,
+    path: &JsString,
+    diff_result: super::edit_diff::EditDiffResult,
+    patch: JsString,
+) -> AgentToolResult {
+    let summary = JsString::from(format!("Successfully replaced {edit_count} block(s) in ")) + path + ".";
+    let mut details = Map::new();
+    details.insert("diff".into(), Value::String(diff_result.diff));
+    details.insert("patch".into(), Value::String(patch));
+    if let Some(first_changed_line) = diff_result.first_changed_line {
+        details.insert("firstChangedLine".into(), json!(first_changed_line));
+    }
+    AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(summary))],
+        details: Some(Value::Object(details)),
+        is_error: None,
+        terminate: None,
+    }
 }
 
 async fn check_edit_access(

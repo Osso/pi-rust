@@ -134,28 +134,12 @@ fn format_truncation_notice(
     snapshot: &super::super::output_accumulator::OutputSnapshot,
 ) -> JsString {
     let truncation = &snapshot.truncation;
-    let full_output = if let Some(path) = &snapshot.full_output_path {
-        js_format!("Full output: {}", path)
-    } else {
-        let error = snapshot.full_output_error.clone().unwrap_or_else(|| "undefined".into());
-        js_format!("Could not save the full output: {}", error)
-    };
+    let full_output = full_output_notice(snapshot);
     let start_line = truncation.total_lines - truncation.output_lines + 1;
     let end_line = truncation.total_lines;
     if truncation.last_line_partial {
         let last_bytes = output.lock().expect("output lock").last_line_bytes();
-        let line_size = if last_bytes >= truncation.output_bytes {
-            js_format!(" (line is {})", format_size(last_bytes as f64))
-        } else {
-            JsString::default()
-        };
-        js_format!(
-            "\n\n[Showing last {} of line {}{}. {}]",
-            format_size(truncation.output_bytes as f64),
-            start_line.to_string(),
-            line_size,
-            full_output
-        )
+        partial_line_notice(truncation, last_bytes, start_line, &full_output)
     } else if truncation.truncated_by == Some(TruncatedBy::Lines) {
         js_format!(
             "\n\n[Showing lines {}-{} of {}. {}]",
@@ -174,6 +158,36 @@ fn format_truncation_notice(
             full_output
         )
     }
+}
+
+fn full_output_notice(snapshot: &super::super::output_accumulator::OutputSnapshot) -> JsString {
+    if let Some(path) = &snapshot.full_output_path {
+        js_format!("Full output: {}", path)
+    } else {
+        let error = snapshot.full_output_error.clone().unwrap_or_else(|| "undefined".into());
+        js_format!("Could not save the full output: {}", error)
+    }
+}
+
+/// Notice for output that ends inside one oversized line.
+fn partial_line_notice(
+    truncation: &TruncationResult,
+    last_bytes: usize,
+    start_line: usize,
+    full_output: &JsString,
+) -> JsString {
+    let line_size = if last_bytes >= truncation.output_bytes {
+        js_format!(" (line is {})", format_size(last_bytes as f64))
+    } else {
+        JsString::default()
+    };
+    js_format!(
+        "\n\n[Showing last {} of line {}{}. {}]",
+        format_size(truncation.output_bytes as f64),
+        start_line.to_string(),
+        line_size,
+        full_output
+    )
 }
 
 pub(super) fn append_status(text: impl Into<JsString>, status: impl Into<JsString>) -> JsString {

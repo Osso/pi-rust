@@ -237,18 +237,26 @@ pub fn create_faux_core(options: RegisterFauxProviderOptions) -> FauxCore {
     }
 }
 
+fn request_signal(options: Option<&SimpleStreamOptions>) -> Option<AbortSignal> {
+    options.and_then(|options| options.stream.request.signal.clone())
+}
+
+fn default_faux_model_definition() -> FauxModelDefinition {
+    FauxModelDefinition {
+        id: DEFAULT_MODEL_ID.to_owned(),
+        name: Some(DEFAULT_MODEL_NAME.into()),
+        reasoning: Some(false),
+        input: Some(vec![Modality::Text, Modality::Image]),
+        cost: Some(ModelCostRates::default()),
+        context_window: Some(128_000.0),
+        max_tokens: Some(16_384.0),
+    }
+}
+
 fn build_faux_models(definitions: Option<Vec<FauxModelDefinition>>, api: &str, provider: &str) -> Vec<Model> {
-    let definitions = definitions.filter(|models| !models.is_empty()).unwrap_or_else(|| {
-        vec![FauxModelDefinition {
-            id: DEFAULT_MODEL_ID.to_owned(),
-            name: Some(DEFAULT_MODEL_NAME.into()),
-            reasoning: Some(false),
-            input: Some(vec![Modality::Text, Modality::Image]),
-            cost: Some(ModelCostRates::default()),
-            context_window: Some(128_000.0),
-            max_tokens: Some(16_384.0),
-        }]
-    });
+    let definitions = definitions
+        .filter(|models| !models.is_empty())
+        .unwrap_or_else(|| vec![default_faux_model_definition()]);
     definitions
         .into_iter()
         .map(|definition| Model {
@@ -316,6 +324,25 @@ impl FauxCore {
         }
     }
 
+    /// Removes and returns the oldest queued response step.
+    fn take_next_step(&self) -> Option<FauxResponseStep> {
+        let mut pending = lock(&self.pending_responses);
+        if pending.is_empty() {
+            None
+        } else {
+            Some(pending.remove(0))
+        }
+    }
+
+    fn resolver(&self) -> FauxResolver {
+        FauxResolver {
+            prompt_cache: Arc::clone(&self.prompt_cache),
+            state: Arc::clone(&self.state),
+            api: self.api.clone(),
+            provider: self.provider.clone(),
+        }
+    }
+
     fn stream_with_options(
         &self,
         request_model: Model,
@@ -323,25 +350,12 @@ impl FauxCore {
         options: Option<SimpleStreamOptions>,
     ) -> AssistantMessageEventStream {
         let (sender, stream) = create_assistant_message_event_stream();
-        let step = {
-            let mut pending = lock(&self.pending_responses);
-            if pending.is_empty() {
-                None
-            } else {
-                Some(pending.remove(0))
-            }
-        };
+        let step = self.take_next_step();
         lock(&self.state).call_count += 1;
 
-        let min_token_size = self.min_token_size;
-        let max_token_size = self.max_token_size;
-        let tokens_per_second = self.tokens_per_second;
-        let resolver = FauxResolver {
-            prompt_cache: Arc::clone(&self.prompt_cache),
-            state: Arc::clone(&self.state),
-            api: self.api.clone(),
-            provider: self.provider.clone(),
-        };
+        let (min_token_size, max_token_size, tokens_per_second) =
+            (self.min_token_size, self.max_token_size, self.tokens_per_second);
+        let resolver = self.resolver();
 
         tokio::spawn(async move {
             if let Err(error) = notify_faux_response(options.as_ref(), &request_model).await {
@@ -354,14 +368,11 @@ impl FauxCore {
                 return;
             };
 
-            let signal = options
-                .as_ref()
-                .and_then(|options| options.stream.request.signal.clone());
+            let signal = request_signal(options.as_ref());
 
-            let result = resolver.resolve(step, &context, options.as_ref(), &request_model).await;
-            match result {
+            let result = match resolver.resolve(step, &context, options.as_ref(), &request_model).await {
                 Ok(message) => {
-                    if let Err(error) = stream_with_deltas(
+                    stream_with_deltas(
                         &sender,
                         message,
                         min_token_size,
@@ -370,13 +381,11 @@ impl FauxCore {
                         signal.as_ref(),
                     )
                     .await
-                    {
-                        end_faux_callback_error(&sender, &resolver, &request_model, error);
-                    }
                 }
-                Err(error) => {
-                    end_faux_callback_error(&sender, &resolver, &request_model, error);
-                }
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                end_faux_callback_error(&sender, &resolver, &request_model, error);
             }
         });
 

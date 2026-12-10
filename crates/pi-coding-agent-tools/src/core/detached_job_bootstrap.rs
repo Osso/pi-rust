@@ -89,6 +89,19 @@ pub struct GatedDetachedPayload {
     released: bool,
 }
 
+/// Replaces the inherited environment with the explicit one, or with the current process env.
+fn set_payload_env(command: &mut Command, env: Option<&[(JsString, JsString)]>) {
+    command.env_clear();
+    match env {
+        Some(environment) => command.envs(
+            environment
+                .iter()
+                .map(|(name, value)| (encode_node_utf8(name), encode_node_utf8(value))),
+        ),
+        None => command.envs(pi_js_compat::process_env::vars()),
+    };
+}
+
 pub fn spawn_gated_detached_payload(
     input: &GatedDetachedPayloadInput<'_>,
 ) -> Result<GatedDetachedPayload, DetachedPayloadError> {
@@ -105,15 +118,7 @@ pub fn spawn_gated_detached_payload(
         .stdin(Stdio::piped())
         .stdout(Stdio::from(output.try_clone()?))
         .stderr(Stdio::from(output));
-    command.env_clear();
-    match input.env {
-        Some(environment) => command.envs(
-            environment
-                .iter()
-                .map(|(name, value)| (encode_node_utf8(name), encode_node_utf8(value))),
-        ),
-        None => command.envs(pi_js_compat::process_env::vars()),
-    };
+    set_payload_env(&mut command, input.env);
     let mut child = command
         .spawn()
         .map_err(|_| DetachedPayloadError::SpawnFailed(input.command.to_owned()))?;

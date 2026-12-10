@@ -105,18 +105,33 @@ fn cap_update_until_settled(
     })
 }
 
+fn wrap_prepare_execution(
+    prepare: pi_agent_core::agent::types::AgentToolPrepareExecution,
+) -> crate::core::extensions::types::PrepareExecution {
+    Arc::new(move |tool_call_id, signal, _context| {
+        let prepare = Arc::clone(&prepare);
+        Box::pin(async move { prepare(tool_call_id, signal).await.map_err(HandlerError::from) })
+    })
+}
+
+/// Runs the agent tool without an extension context, defaulting to a no-op update callback.
+fn wrap_agent_execute(tool: Arc<dyn AgentTool>) -> crate::core::extensions::types::ToolExecute {
+    Arc::new(move |tool_call_id, params, signal, on_update, _context| {
+        let tool = Arc::clone(&tool);
+        let on_update = on_update.unwrap_or_else(|| Arc::new(|_result| Ok(())));
+        Box::pin(async move {
+            tool.execute(tool_call_id, params, signal, on_update, None)
+                .await
+                .map_err(|error| HandlerError::new(error.message))
+        })
+    })
+}
+
 /// `createToolDefinitionFromAgentTool`: synthesize a minimal definition from an [`AgentTool`].
 pub fn create_tool_definition_from_agent_tool(tool: Arc<dyn AgentTool>) -> ToolDefinition {
     let execute_tool = Arc::clone(&tool);
     let prepare_arguments_tool = Arc::clone(&tool);
-    let prepare_execution = tool.prepare_execution().map(|prepare| {
-        let callback: crate::core::extensions::types::PrepareExecution =
-            Arc::new(move |tool_call_id, signal, _context| {
-                let prepare = Arc::clone(&prepare);
-                Box::pin(async move { prepare(tool_call_id, signal).await.map_err(HandlerError::from) })
-            });
-        callback
-    });
+    let prepare_execution = tool.prepare_execution().map(wrap_prepare_execution);
     ToolDefinition {
         name: tool.name().to_owned(),
         label: tool.label(),
@@ -134,15 +149,7 @@ pub fn create_tool_definition_from_agent_tool(tool: Arc<dyn AgentTool>) -> ToolD
         })),
         prepare_execution,
         execution_mode: tool.execution_mode(),
-        execute: Arc::new(move |tool_call_id, params, signal, on_update, _context| {
-            let tool = Arc::clone(&execute_tool);
-            let on_update = on_update.unwrap_or_else(|| Arc::new(|_result| Ok(())));
-            Box::pin(async move {
-                tool.execute(tool_call_id, params, signal, on_update, None)
-                    .await
-                    .map_err(|error| HandlerError::new(error.message))
-            })
-        }),
+        execute: wrap_agent_execute(execute_tool),
         render_call: None,
         render_result: None,
     }

@@ -140,6 +140,14 @@ fn collect_unique_items(schema: &JsObject, instance_path: &JsString, values: &[V
     }
 }
 
+/// `<requirement> "<value>"`, keeping the value's UTF-16 units.
+fn quoted_requirement(requirement: &str, value: &JsString) -> JsString {
+    JsString::join(
+        [JsString::from(requirement) + " \"", value.clone(), JsString::from("\"")],
+        "",
+    )
+}
+
 fn collect_string_keywords(schema: &JsObject, instance_path: &JsString, text: &JsString, issues: &mut Issues) {
     let units = text.units();
     if let Some(maximum) = object_number(schema, "maxLength")
@@ -161,32 +169,12 @@ fn collect_string_keywords(schema: &JsObject, instance_path: &JsString, text: &J
     if let Some(format) = object_string(schema, "format")
         && !super::super::validation_formats::check(format, text)
     {
-        issues.message(
-            instance_path,
-            JsString::join(
-                [
-                    JsString::from("must match format \""),
-                    format.clone(),
-                    JsString::from("\""),
-                ],
-                "",
-            ),
-        );
+        issues.message(instance_path, quoted_requirement("must match format", format));
     }
     if let Some(pattern) = object_string(schema, "pattern") {
         let matched = Regex::unicode(pattern).is_ok_and(|regex| regex.is_match(text));
         if !matched {
-            issues.message(
-                instance_path,
-                JsString::join(
-                    [
-                        JsString::from("must match pattern \""),
-                        pattern.clone(),
-                        JsString::from("\""),
-                    ],
-                    "",
-                ),
-            );
+            issues.message(instance_path, quoted_requirement("must match pattern", pattern));
         }
     }
 }

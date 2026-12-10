@@ -631,93 +631,64 @@ pub fn is_ls_tool_result(event: &ToolResultEvent) -> bool {
     event.tool_name == ToolName::Ls
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ExtensionEvent {
-    ProjectTrust(ProjectTrustEvent),
-    ResourcesDiscover(ResourcesDiscoverEvent),
-    SessionStart(SessionStartEvent),
-    SessionInfoChanged(SessionInfoChangedEvent),
-    SessionBeforeSwitch(SessionBeforeSwitchEvent),
-    SessionBeforeFork(SessionBeforeForkEvent),
-    SessionBeforeCompact(SessionBeforeCompactEvent),
-    Compaction(CompactionEvent),
-    BackgroundCompactionStart(BackgroundCompactionStartEvent),
-    BackgroundCompactionEnd(BackgroundCompactionEndEvent),
-    SessionCompactionSource(SessionCompactionSourceEvent),
-    SessionCompact(SessionCompactEvent),
-    SessionShutdown(SessionShutdownEvent),
-    RuntimeMailbox(RuntimeMailboxEvent),
-    SessionBeforeTree(SessionBeforeTreeEvent),
-    SessionTree(SessionTreeEvent),
-    Context(ContextEvent),
-    BeforeProviderRequest(Box<BeforeProviderRequestEvent>),
-    AfterProviderResponse(AfterProviderResponseEvent),
-    BeforeAgentStart(BeforeAgentStartEvent),
-    AgentStart(AgentStartEvent),
-    ModelRequestStart(ModelRequestStartEvent),
-    ModelRequestEnd(ModelRequestEndEvent),
-    AgentEnd(AgentEndEvent),
-    AgentSettled(AgentSettledEvent),
-    TurnStart(TurnStartEvent),
-    TurnEnd(TurnEndEvent),
-    MessageStart(MessageStartEvent),
-    MessageUpdate(Box<MessageUpdateEvent>),
-    MessageEnd(MessageEndEvent),
-    ToolExecutionStart(ToolExecutionStartEvent),
-    ToolExecutionUpdate(ToolExecutionUpdateEvent),
-    ToolExecutionEnd(ToolExecutionEndEvent),
-    ModelSelect(Box<ModelSelectEvent>),
-    ThinkingLevelSelect(ThinkingLevelSelectEvent),
-    UserBash(UserBashEvent),
-    Input(InputEvent),
-    ToolCall(ToolCallEvent),
-    ToolResult(ToolResultEvent),
+/// Declares `ExtensionEvent` and its handler-lookup name table from one list.
+macro_rules! extension_events {
+    ($($variant:ident($payload:ty) => $name:literal,)*) => {
+        #[derive(Debug, Clone, Serialize, Deserialize)]
+        #[serde(tag = "type", rename_all = "snake_case")]
+        pub enum ExtensionEvent {
+            $($variant($payload),)*
+        }
+
+        impl ExtensionEvent {
+            /// Event name used by handler lookup and error records.
+            pub fn event_type(&self) -> &'static str {
+                match self {
+                    $(Self::$variant(_) => $name,)*
+                }
+            }
+        }
+    };
 }
 
-impl ExtensionEvent {
-    /// Event name used by handler lookup and error records.
-    pub fn event_type(&self) -> &'static str {
-        match self {
-            Self::ProjectTrust(_) => "project_trust",
-            Self::ResourcesDiscover(_) => "resources_discover",
-            Self::SessionStart(_) => "session_start",
-            Self::SessionInfoChanged(_) => "session_info_changed",
-            Self::SessionBeforeSwitch(_) => "session_before_switch",
-            Self::SessionBeforeFork(_) => "session_before_fork",
-            Self::SessionBeforeCompact(_) => "session_before_compact",
-            Self::Compaction(_) => "compaction",
-            Self::BackgroundCompactionStart(_) => "background_compaction_start",
-            Self::BackgroundCompactionEnd(_) => "background_compaction_end",
-            Self::SessionCompactionSource(_) => "session_compaction_source",
-            Self::SessionCompact(_) => "session_compact",
-            Self::SessionShutdown(_) => "session_shutdown",
-            Self::RuntimeMailbox(_) => "runtime_mailbox",
-            Self::SessionBeforeTree(_) => "session_before_tree",
-            Self::SessionTree(_) => "session_tree",
-            Self::Context(_) => "context",
-            Self::BeforeProviderRequest(_) => "before_provider_request",
-            Self::AfterProviderResponse(_) => "after_provider_response",
-            Self::BeforeAgentStart(_) => "before_agent_start",
-            Self::AgentStart(_) => "agent_start",
-            Self::ModelRequestStart(_) => "model_request_start",
-            Self::ModelRequestEnd(_) => "model_request_end",
-            Self::AgentEnd(_) => "agent_end",
-            Self::AgentSettled(_) => "agent_settled",
-            Self::TurnStart(_) => "turn_start",
-            Self::TurnEnd(_) => "turn_end",
-            Self::MessageStart(_) => "message_start",
-            Self::MessageUpdate(_) => "message_update",
-            Self::MessageEnd(_) => "message_end",
-            Self::ToolExecutionStart(_) => "tool_execution_start",
-            Self::ToolExecutionUpdate(_) => "tool_execution_update",
-            Self::ToolExecutionEnd(_) => "tool_execution_end",
-            Self::ModelSelect(_) => "model_select",
-            Self::ThinkingLevelSelect(_) => "thinking_level_select",
-            Self::UserBash(_) => "user_bash",
-            Self::Input(_) => "input",
-            Self::ToolCall(_) => "tool_call",
-            Self::ToolResult(_) => "tool_result",
-        }
-    }
+extension_events! {
+    ProjectTrust(ProjectTrustEvent) => "project_trust",
+    ResourcesDiscover(ResourcesDiscoverEvent) => "resources_discover",
+    SessionStart(SessionStartEvent) => "session_start",
+    SessionInfoChanged(SessionInfoChangedEvent) => "session_info_changed",
+    SessionBeforeSwitch(SessionBeforeSwitchEvent) => "session_before_switch",
+    SessionBeforeFork(SessionBeforeForkEvent) => "session_before_fork",
+    SessionBeforeCompact(SessionBeforeCompactEvent) => "session_before_compact",
+    Compaction(CompactionEvent) => "compaction",
+    BackgroundCompactionStart(BackgroundCompactionStartEvent) => "background_compaction_start",
+    BackgroundCompactionEnd(BackgroundCompactionEndEvent) => "background_compaction_end",
+    SessionCompactionSource(SessionCompactionSourceEvent) => "session_compaction_source",
+    SessionCompact(SessionCompactEvent) => "session_compact",
+    SessionShutdown(SessionShutdownEvent) => "session_shutdown",
+    RuntimeMailbox(RuntimeMailboxEvent) => "runtime_mailbox",
+    SessionBeforeTree(SessionBeforeTreeEvent) => "session_before_tree",
+    SessionTree(SessionTreeEvent) => "session_tree",
+    Context(ContextEvent) => "context",
+    BeforeProviderRequest(Box<BeforeProviderRequestEvent>) => "before_provider_request",
+    AfterProviderResponse(AfterProviderResponseEvent) => "after_provider_response",
+    BeforeAgentStart(BeforeAgentStartEvent) => "before_agent_start",
+    AgentStart(AgentStartEvent) => "agent_start",
+    ModelRequestStart(ModelRequestStartEvent) => "model_request_start",
+    ModelRequestEnd(ModelRequestEndEvent) => "model_request_end",
+    AgentEnd(AgentEndEvent) => "agent_end",
+    AgentSettled(AgentSettledEvent) => "agent_settled",
+    TurnStart(TurnStartEvent) => "turn_start",
+    TurnEnd(TurnEndEvent) => "turn_end",
+    MessageStart(MessageStartEvent) => "message_start",
+    MessageUpdate(Box<MessageUpdateEvent>) => "message_update",
+    MessageEnd(MessageEndEvent) => "message_end",
+    ToolExecutionStart(ToolExecutionStartEvent) => "tool_execution_start",
+    ToolExecutionUpdate(ToolExecutionUpdateEvent) => "tool_execution_update",
+    ToolExecutionEnd(ToolExecutionEndEvent) => "tool_execution_end",
+    ModelSelect(Box<ModelSelectEvent>) => "model_select",
+    ThinkingLevelSelect(ThinkingLevelSelectEvent) => "thinking_level_select",
+    UserBash(UserBashEvent) => "user_bash",
+    Input(InputEvent) => "input",
+    ToolCall(ToolCallEvent) => "tool_call",
+    ToolResult(ToolResultEvent) => "tool_result",
 }

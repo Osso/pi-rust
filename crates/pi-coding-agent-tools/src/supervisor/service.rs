@@ -224,31 +224,47 @@ pub fn parse_supervisor_response_with_payload(
 ) -> Option<SupervisorResponse> {
     let response = parse_response_object(raw_response)?;
     let response_kind = response_text(&response, "kind")?.to_utf8().ok()?;
-    if kind == SupervisorRequestKind::SupervisorAdvisory {
-        let answer = response_text(&response, "answer")?;
-        return (response_kind == "advisory" && !answer.trim().is_empty())
-            .then_some(SupervisorResponse::Advisory { answer });
+    match kind {
+        SupervisorRequestKind::SupervisorAdvisory => parse_advisory_response(&response, &response_kind),
+        SupervisorRequestKind::Question => parse_question_response(&response, payload),
+        SupervisorRequestKind::GoalSetReview => parse_goal_set_response(&response, &response_kind),
+        SupervisorRequestKind::ApprovalReview => parse_approval_response(&response, &response_kind),
+        SupervisorRequestKind::GoalCompletionReview | SupervisorRequestKind::GoalIdleReview => {
+            parse_goal_progress_response(&response, &response_kind)
+        }
     }
-    if kind == SupervisorRequestKind::Question {
-        return parse_question_response(&response, payload);
-    }
-    if kind == SupervisorRequestKind::GoalSetReview {
-        let objective = response_text(&response, "objective")?.trim();
-        let reason = response_text(&response, "reason")?;
-        return (response_kind == "set" && !objective.is_empty())
-            .then_some(SupervisorResponse::Set { objective, reason });
-    }
-    let reason = response_text(&response, "reason")?;
-    match response_kind.as_str() {
+}
+
+fn parse_advisory_response(response: &JsObject, response_kind: &str) -> Option<SupervisorResponse> {
+    let answer = response_text(response, "answer")?;
+    (response_kind == "advisory" && !answer.trim().is_empty()).then_some(SupervisorResponse::Advisory { answer })
+}
+
+fn parse_goal_set_response(response: &JsObject, response_kind: &str) -> Option<SupervisorResponse> {
+    let objective = response_text(response, "objective")?.trim();
+    let reason = response_text(response, "reason")?;
+    (response_kind == "set" && !objective.is_empty()).then_some(SupervisorResponse::Set { objective, reason })
+}
+
+fn parse_approval_response(response: &JsObject, response_kind: &str) -> Option<SupervisorResponse> {
+    let reason = response_text(response, "reason")?;
+    match response_kind {
         "error" => Some(SupervisorResponse::Error { reason }),
-        "approve" if kind == SupervisorRequestKind::ApprovalReview => Some(SupervisorResponse::Approve { reason }),
-        "reject" if kind == SupervisorRequestKind::ApprovalReview => Some(SupervisorResponse::Reject { reason }),
-        _ if kind == SupervisorRequestKind::ApprovalReview => None,
+        "approve" => Some(SupervisorResponse::Approve { reason }),
+        "reject" => Some(SupervisorResponse::Reject { reason }),
+        _ => None,
+    }
+}
+
+fn parse_goal_progress_response(response: &JsObject, response_kind: &str) -> Option<SupervisorResponse> {
+    let reason = response_text(response, "reason")?;
+    match response_kind {
+        "error" => Some(SupervisorResponse::Error { reason }),
         "complete" => Some(SupervisorResponse::Complete { reason }),
         "pause" => Some(SupervisorResponse::Pause { reason }),
         "wait" => Some(SupervisorResponse::Wait { reason }),
         "continue" => {
-            let instructions = response_text(&response, "instructions")?;
+            let instructions = response_text(response, "instructions")?;
             (!instructions.trim().is_empty()).then_some(SupervisorResponse::Continue { instructions, reason })
         }
         _ => None,

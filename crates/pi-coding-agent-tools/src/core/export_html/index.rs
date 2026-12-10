@@ -516,6 +516,18 @@ pub async fn export_session_to_html(
     crate::core::tools::edit::with_edit_preview_turn(|| write_session_html(sm, state, options.unwrap_or_default()))
 }
 
+fn summarize_tools(state: &AgentState) -> Vec<ToolSummary> {
+    state
+        .tools
+        .iter()
+        .map(|tool| ToolSummary {
+            name: tool.name().to_owned(),
+            description: tool.description(),
+            parameters: tool.parameters().clone().into(),
+        })
+        .collect()
+}
+
 fn write_session_html(
     sm: &SessionManager,
     state: Option<&AgentState>,
@@ -543,17 +555,7 @@ fn write_session_html(
         entries,
         leaf_id: sm.get_leaf_id().cloned(),
         system_prompt: state.map(|state| state.system_prompt.clone()),
-        tools: state.map(|state| {
-            state
-                .tools
-                .iter()
-                .map(|tool| ToolSummary {
-                    name: tool.name().to_owned(),
-                    description: tool.description(),
-                    parameters: tool.parameters().clone().into(),
-                })
-                .collect()
-        }),
+        tools: state.map(summarize_tools),
         rendered_tools,
     };
 

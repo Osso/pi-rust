@@ -153,51 +153,36 @@ pub type RegisterProviderHandler =
 pub type UnregisterProviderRuntimeCallback =
     Arc<dyn Fn(&str, Option<&JsString>) -> Result<(), CallbackError> + Send + Sync>;
 
-pub trait ApprovalReviewer: Send + Sync {
-    fn call(
-        &self,
-        event: ToolCallEvent,
-        ctx: ExtensionContext,
-    ) -> BoxFuture<'static, Result<Option<ApprovalReviewerResult>, HandlerError>>;
+/// Declares an object-safe tool-call hook trait implemented by matching closures.
+macro_rules! tool_call_hook {
+    ($trait_name:ident, $result:ty) => {
+        pub trait $trait_name: Send + Sync {
+            fn call(
+                &self,
+                event: ToolCallEvent,
+                ctx: ExtensionContext,
+            ) -> BoxFuture<'static, Result<Option<$result>, HandlerError>>;
+        }
+
+        impl<F> $trait_name for F
+        where
+            F: Fn(ToolCallEvent, ExtensionContext) -> BoxFuture<'static, Result<Option<$result>, HandlerError>>
+                + Send
+                + Sync,
+        {
+            fn call(
+                &self,
+                event: ToolCallEvent,
+                ctx: ExtensionContext,
+            ) -> BoxFuture<'static, Result<Option<$result>, HandlerError>> {
+                self(event, ctx)
+            }
+        }
+    };
 }
 
-impl<F> ApprovalReviewer for F
-where
-    F: Fn(ToolCallEvent, ExtensionContext) -> BoxFuture<'static, Result<Option<ApprovalReviewerResult>, HandlerError>>
-        + Send
-        + Sync,
-{
-    fn call(
-        &self,
-        event: ToolCallEvent,
-        ctx: ExtensionContext,
-    ) -> BoxFuture<'static, Result<Option<ApprovalReviewerResult>, HandlerError>> {
-        self(event, ctx)
-    }
-}
-
-pub trait ToolGate: Send + Sync {
-    fn call(
-        &self,
-        event: ToolCallEvent,
-        ctx: ExtensionContext,
-    ) -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>;
-}
-
-impl<F> ToolGate for F
-where
-    F: Fn(ToolCallEvent, ExtensionContext) -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>
-        + Send
-        + Sync,
-{
-    fn call(
-        &self,
-        event: ToolCallEvent,
-        ctx: ExtensionContext,
-    ) -> BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>> {
-        self(event, ctx)
-    }
-}
+tool_call_hook!(ApprovalReviewer, ApprovalReviewerResult);
+tool_call_hook!(ToolGate, ToolCallEventResult);
 
 pub type ApprovalReviewerHandle = Arc<dyn ApprovalReviewer + Send + Sync>;
 pub type ToolGateHandle = Arc<dyn ToolGate + Send + Sync>;

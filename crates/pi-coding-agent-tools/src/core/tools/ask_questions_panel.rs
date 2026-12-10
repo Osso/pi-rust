@@ -77,6 +77,45 @@ fn format_single_line(text: &JsString) -> JsString {
     }
     JsString::from_utf16(formatted)
 }
+fn option_marker(multi_select: bool, selected: bool) -> &'static str {
+    match (multi_select, selected) {
+        (true, true) => "[x] ",
+        (true, false) => "[ ] ",
+        (false, true) => "● ",
+        (false, false) => "○ ",
+    }
+}
+
+fn option_description(option: &super::ask_questions::QuestionOption, theme: &Theme) -> JsString {
+    option
+        .description
+        .as_ref()
+        .filter(|text| !text.is_empty())
+        .map(|text| theme.fg(ThemeColor::Muted, &js_format!(" — {}", displayed_question_text(text))))
+        .unwrap_or_default()
+}
+
+fn question_tab_text(question: &Question, index: usize, answered: bool) -> JsString {
+    let marker = if answered { "■" } else { "□" };
+    let header = question.header.clone().unwrap_or_else(|| js_format!("Q{}", index + 1));
+    let header = format_single_line(&displayed_question_text(&header));
+    js_format!(" {} {} ", marker, header)
+}
+
+/// First tab label to show so that the labels from it onward, after an ellipsis, fit the width;
+/// never past the active tab.
+fn first_visible_tab(labels: &[JsString], active_tab: usize, width: usize) -> usize {
+    let mut first = 0;
+    while first < active_tab {
+        let candidate = js_format!(" … {}", JsString::join(&labels[first..], " "));
+        if visible_width(&candidate) <= width {
+            break;
+        }
+        first += 1;
+    }
+    first
+}
+
 fn render_tab_label(theme: &Theme, text: &JsString, active: bool, inactive_color: ThemeColor) -> JsString {
     if active {
         theme.bg(ThemeBg::SelectedBg, theme.fg(ThemeColor::Text, text))
@@ -354,14 +393,7 @@ impl QuestionPanel {
             .iter()
             .enumerate()
             .map(|(index, question)| {
-                let marker = if state.answers[index].has_answer() {
-                    "■"
-                } else {
-                    "□"
-                };
-                let header = question.header.clone().unwrap_or_else(|| js_format!("Q{}", index + 1));
-                let header = format_single_line(&displayed_question_text(&header));
-                let text = js_format!(" {} {} ", marker, header);
+                let text = question_tab_text(question, index, state.answers[index].has_answer());
                 render_tab_label(theme, &text, index == state.tab, ThemeColor::Muted)
             })
             .collect::<Vec<_>>();
@@ -376,14 +408,7 @@ impl QuestionPanel {
             self.is_submit(state),
             submit_color,
         ));
-        let mut first = 0;
-        while first < state.tab {
-            let candidate = js_format!(" … {}", JsString::join(&labels[first..], " "));
-            if visible_width(&candidate) <= width {
-                break;
-            }
-            first += 1;
-        }
+        let first = first_visible_tab(&labels, state.tab, width);
         let prefix = if first > 0 { "… " } else { "" };
         truncate_to_width(
             &js_format!(" {}{}", prefix, JsString::join(&labels[first..], " ")),
@@ -400,18 +425,8 @@ impl QuestionPanel {
             .iter()
             .map(|option| {
                 let selected = answer.selected.contains(&option.label);
-                let marker = match (question.multi_select == Some(true), selected) {
-                    (true, true) => "[x] ",
-                    (true, false) => "[ ] ",
-                    (false, true) => "● ",
-                    (false, false) => "○ ",
-                };
-                let description = option
-                    .description
-                    .as_ref()
-                    .filter(|text| !text.is_empty())
-                    .map(|text| theme.fg(ThemeColor::Muted, &js_format!(" — {}", displayed_question_text(text))))
-                    .unwrap_or_default();
+                let marker = option_marker(question.multi_select == Some(true), selected);
+                let description = option_description(option, theme);
                 (marker, displayed_question_text(&option.label), description)
             })
             .enumerate()

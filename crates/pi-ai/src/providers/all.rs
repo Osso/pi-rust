@@ -37,43 +37,46 @@ pub fn get_builtin_models(provider: &str) -> Vec<Model> {
     models_data::provider_models(provider).unwrap_or_default()
 }
 
+/// Constructors of the built-in providers, in registration order.
+const BUILTIN_PROVIDER_FACTORIES: [fn() -> Arc<dyn Provider>; 33] = [
+    ant_ling_provider,
+    anthropic_provider,
+    cerebras_provider,
+    cloudflare_ai_gateway_provider,
+    cloudflare_workers_ai_provider,
+    deepseek_provider,
+    fireworks_provider,
+    google_provider,
+    google_vertex_provider,
+    groq_provider,
+    huggingface_provider,
+    kimi_coding_provider,
+    minimax_provider,
+    minimax_cn_provider,
+    moonshotai_provider,
+    moonshotai_cn_provider,
+    nvidia_provider,
+    openai_provider,
+    openai_codex_provider,
+    || crate::providers::openai_codex::openai_codex_provider_with_id("openai-codex-gc", "OpenAI Codex (GlobalComix)"),
+    || crate::providers::openai_codex::openai_codex_provider_with_id("openai-codex-team", "OpenAI Codex (Team)"),
+    opencode_provider,
+    opencode_go_provider,
+    openrouter_provider,
+    together_provider,
+    vercel_ai_gateway_provider,
+    xai_provider,
+    xiaomi_provider,
+    xiaomi_token_plan_ams_provider,
+    xiaomi_token_plan_cn_provider,
+    xiaomi_token_plan_sgp_provider,
+    zai_provider,
+    zai_coding_cn_provider,
+];
+
 /// All built-in providers, freshly constructed.
 pub fn builtin_providers() -> Vec<Arc<dyn Provider>> {
-    vec![
-        ant_ling_provider(),
-        anthropic_provider(),
-        cerebras_provider(),
-        cloudflare_ai_gateway_provider(),
-        cloudflare_workers_ai_provider(),
-        deepseek_provider(),
-        fireworks_provider(),
-        google_provider(),
-        google_vertex_provider(),
-        groq_provider(),
-        huggingface_provider(),
-        kimi_coding_provider(),
-        minimax_provider(),
-        minimax_cn_provider(),
-        moonshotai_provider(),
-        moonshotai_cn_provider(),
-        nvidia_provider(),
-        openai_provider(),
-        openai_codex_provider(),
-        crate::providers::openai_codex::openai_codex_provider_with_id("openai-codex-gc", "OpenAI Codex (GlobalComix)"),
-        crate::providers::openai_codex::openai_codex_provider_with_id("openai-codex-team", "OpenAI Codex (Team)"),
-        opencode_provider(),
-        opencode_go_provider(),
-        openrouter_provider(),
-        together_provider(),
-        vercel_ai_gateway_provider(),
-        xai_provider(),
-        xiaomi_provider(),
-        xiaomi_token_plan_ams_provider(),
-        xiaomi_token_plan_cn_provider(),
-        xiaomi_token_plan_sgp_provider(),
-        zai_provider(),
-        zai_coding_cn_provider(),
-    ]
+    BUILTIN_PROVIDER_FACTORIES.iter().map(|create| create()).collect()
 }
 
 /// A `Models` collection with every built-in provider registered.

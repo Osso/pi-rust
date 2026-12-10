@@ -356,6 +356,31 @@ impl Default for ResourceLoaderState {
     }
 }
 
+/// Caller-supplied replacements for loaded resources.
+struct ResourceOverrides {
+    extensions: Option<ExtensionsOverride>,
+    skills: Option<SkillsOverride>,
+    prompts: Option<PromptsOverride>,
+    themes: Option<ThemesOverride>,
+    agents_files: Option<AgentsFilesOverride>,
+    system_prompt: Option<SystemPromptOverride>,
+    append_system_prompt: Option<AppendSystemPromptOverride>,
+}
+
+impl ResourceOverrides {
+    fn take_from(options: &mut DefaultResourceLoaderOptions) -> Self {
+        Self {
+            extensions: options.extensions_override.take(),
+            skills: options.skills_override.take(),
+            prompts: options.prompts_override.take(),
+            themes: options.themes_override.take(),
+            agents_files: options.agents_files_override.take(),
+            system_prompt: options.system_prompt_override.take(),
+            append_system_prompt: options.append_system_prompt_override.take(),
+        }
+    }
+}
+
 /// Resource loader used by the SDK and session services.
 pub struct DefaultResourceLoader {
     cwd: JsString,
@@ -377,14 +402,38 @@ pub struct DefaultResourceLoader {
     rules_scope: RulesScope,
     system_prompt_source: Option<JsString>,
     append_system_prompt_source: Option<Vec<JsString>>,
-    extensions_override: Option<ExtensionsOverride>,
-    skills_override: Option<SkillsOverride>,
-    prompts_override: Option<PromptsOverride>,
-    themes_override: Option<ThemesOverride>,
-    agents_files_override: Option<AgentsFilesOverride>,
-    system_prompt_override: Option<SystemPromptOverride>,
-    append_system_prompt_override: Option<AppendSystemPromptOverride>,
+    overrides: ResourceOverrides,
     state: Mutex<ResourceLoaderState>,
+}
+
+fn wrap_event_bus(event_bus: Option<Arc<dyn EventBus>>) -> Arc<ReloadableEventBus> {
+    Arc::new(create_reloadable_event_bus(
+        event_bus.unwrap_or_else(|| Arc::new(create_event_bus())),
+    ))
+}
+
+fn create_settings_manager(cwd: &JsString, agent_dir: &JsString) -> Result<Arc<Mutex<SettingsManager>>, CallbackError> {
+    let manager = SettingsManager::create(cwd, Some(agent_dir), Default::default())?;
+    Ok(Arc::new(Mutex::new(manager)))
+}
+
+fn create_package_manager(
+    cwd: &JsString,
+    agent_dir: &JsString,
+    settings_manager: &Arc<Mutex<SettingsManager>>,
+    no_themes: bool,
+) -> Result<DefaultPackageManager, CallbackError> {
+    let package_manager = DefaultPackageManager::new(
+        cwd,
+        agent_dir,
+        Arc::new(SettingsManagerStore::from_shared(Arc::clone(settings_manager))),
+    )
+    .map_err(pi_coding_agent_tool_support::core::package_manager::PackageManagerError::into_callback)?;
+    Ok(if no_themes {
+        package_manager.without_theme_discovery()
+    } else {
+        package_manager
+    })
 }
 
 fn read_constructor_path(input: &JsString) -> Result<JsString, CallbackError> {
@@ -393,39 +442,22 @@ fn read_constructor_path(input: &JsString) -> Result<JsString, CallbackError> {
 }
 
 impl DefaultResourceLoader {
-    pub fn new(options: DefaultResourceLoaderOptions) -> Result<Self, CallbackError> {
+    pub fn new(mut options: DefaultResourceLoaderOptions) -> Result<Self, CallbackError> {
         let cwd = read_constructor_path(&options.cwd)?;
         let agent_dir = read_constructor_path(&options.agent_dir)?;
-        let settings_manager = match options.settings_manager {
+        let settings_manager = match options.settings_manager.take() {
             Some(manager) => manager,
-            None => Arc::new(Mutex::new(SettingsManager::create(
-                &cwd,
-                Some(&agent_dir),
-                Default::default(),
-            )?)),
+            None => create_settings_manager(&cwd, &agent_dir)?,
         };
-        let package_manager = DefaultPackageManager::new(
-            &cwd,
-            &agent_dir,
-            Arc::new(SettingsManagerStore::from_shared(Arc::clone(&settings_manager))),
-        )
-        .map_err(pi_coding_agent_tool_support::core::package_manager::PackageManagerError::into_callback)?;
-        let package_manager = if options.no_themes {
-            package_manager.without_theme_discovery()
-        } else {
-            package_manager
-        };
+        let package_manager = create_package_manager(&cwd, &agent_dir, &settings_manager, options.no_themes)?;
         Ok(Self {
+            event_bus: wrap_event_bus(options.event_bus.take()),
+            extension_registry: options.extension_registry.take().unwrap_or_default(),
+            overrides: ResourceOverrides::take_from(&mut options),
             cwd,
             agent_dir,
             settings_manager,
-            event_bus: Arc::new(create_reloadable_event_bus(
-                options.event_bus.unwrap_or_else(|| Arc::new(create_event_bus())),
-            )),
             package_manager,
-            extension_registry: options
-                .extension_registry
-                .unwrap_or_else(|| Arc::new(ExtensionRegistry::new())),
             additional_extension_paths: options.additional_extension_paths,
             additional_skill_paths: options.additional_skill_paths,
             additional_prompt_template_paths: options.additional_prompt_template_paths,
@@ -439,13 +471,6 @@ impl DefaultResourceLoader {
             rules_scope: options.rules_scope.unwrap_or(RulesScope::Main),
             system_prompt_source: options.system_prompt,
             append_system_prompt_source: options.append_system_prompt,
-            extensions_override: options.extensions_override,
-            skills_override: options.skills_override,
-            prompts_override: options.prompts_override,
-            themes_override: options.themes_override,
-            agents_files_override: options.agents_files_override,
-            system_prompt_override: options.system_prompt_override,
-            append_system_prompt_override: options.append_system_prompt_override,
             state: Mutex::new(ResourceLoaderState::default()),
         })
     }
@@ -460,27 +485,27 @@ impl DefaultResourceLoader {
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Resolves a configured resource path, trimming surrounding whitespace first.
     fn resolve_resource_path(&self, path: &JsString) -> Result<JsString, JsString> {
-        self.resolve_path_with_options(
-            path,
-            PathInputOptions {
-                trim: true,
-                ..PathInputOptions::default()
-            },
-        )
+        self.resolve_path_with_options(path, true, false)
     }
 
+    /// Resolves an extension load path, normalizing Unicode spaces first.
     fn resolve_extension_load_path(&self, path: &JsString) -> Result<JsString, JsString> {
-        self.resolve_path_with_options(
-            path,
-            PathInputOptions {
-                normalize_unicode_spaces: true,
-                ..PathInputOptions::default()
-            },
-        )
+        self.resolve_path_with_options(path, false, true)
     }
 
-    fn resolve_path_with_options(&self, path: &JsString, options: PathInputOptions) -> Result<JsString, JsString> {
+    fn resolve_path_with_options(
+        &self,
+        path: &JsString,
+        trim: bool,
+        normalize_unicode_spaces: bool,
+    ) -> Result<JsString, JsString> {
+        let options = PathInputOptions {
+            trim,
+            normalize_unicode_spaces,
+            ..PathInputOptions::default()
+        };
         resolve_path(path, &self.cwd, &options).map_err(|error| error.message().clone())
     }
 
@@ -629,41 +654,25 @@ impl ResourceLoader for DefaultResourceLoader {
             self.normalize_extension_paths(&paths.theme_paths)?
         };
         let mut state = self.state().clone();
-
-        for entry in &skill_paths {
-            state
-                .extension_skill_source_infos
-                .insert(entry.path.clone(), create_source_info(&entry.path, &entry.metadata));
-        }
-        for entry in &prompt_paths {
-            state
-                .extension_prompt_source_infos
-                .insert(entry.path.clone(), create_source_info(&entry.path, &entry.metadata));
-        }
-        for entry in &theme_paths {
-            state
-                .extension_theme_source_infos
-                .insert(entry.path.clone(), create_source_info(&entry.path, &entry.metadata));
-        }
+        record_source_infos(&mut state.extension_skill_source_infos, &skill_paths);
+        record_source_infos(&mut state.extension_prompt_source_infos, &prompt_paths);
+        record_source_infos(&mut state.extension_theme_source_infos, &theme_paths);
 
         *self.state() = state.clone();
         if !skill_paths.is_empty() {
-            let added: Vec<JsString> = skill_paths.iter().map(|entry| entry.path.clone()).collect();
-            state.last_skill_paths = self.merge_paths(&state.last_skill_paths, &added)?;
+            state.last_skill_paths = self.merge_paths(&state.last_skill_paths, &entry_paths(&skill_paths))?;
             let last_skill_paths = state.last_skill_paths.clone();
             self.publish_reload_step(self.update_skills_from_paths(&mut state, &last_skill_paths), &state)?;
         }
 
         if !prompt_paths.is_empty() {
-            let added: Vec<JsString> = prompt_paths.iter().map(|entry| entry.path.clone()).collect();
-            state.last_prompt_paths = self.merge_paths(&state.last_prompt_paths, &added)?;
+            state.last_prompt_paths = self.merge_paths(&state.last_prompt_paths, &entry_paths(&prompt_paths))?;
             let last_prompt_paths = state.last_prompt_paths.clone();
             self.publish_reload_step(self.update_prompts_from_paths(&mut state, &last_prompt_paths), &state)?;
         }
 
         if !theme_paths.is_empty() {
-            let added: Vec<JsString> = theme_paths.iter().map(|entry| entry.path.clone()).collect();
-            state.last_theme_paths = self.merge_paths(&state.last_theme_paths, &added)?;
+            state.last_theme_paths = self.merge_paths(&state.last_theme_paths, &entry_paths(&theme_paths))?;
             let last_theme_paths = state.last_theme_paths.clone();
             self.publish_reload_step(self.update_themes_from_paths(&mut state, &last_theme_paths), &state)?;
         }
@@ -680,6 +689,16 @@ impl ResourceLoader for DefaultResourceLoader {
     ) -> BoxFuture<'_, Result<(), JsString>> {
         Box::pin(self.reload_with(resolve_project_trust))
     }
+}
+
+fn record_source_infos(source_infos: &mut IndexMap<JsString, SourceInfo>, entries: &[ExtendedResourcePath]) {
+    for entry in entries {
+        source_infos.insert(entry.path.clone(), create_source_info(&entry.path, &entry.metadata));
+    }
+}
+
+fn entry_paths(entries: &[ExtendedResourcePath]) -> Vec<JsString> {
+    entries.iter().map(|entry| entry.path.clone()).collect()
 }
 
 fn find_path_prefix_match<'a, T>(

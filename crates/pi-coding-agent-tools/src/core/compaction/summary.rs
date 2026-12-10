@@ -448,16 +448,20 @@ struct TurnPrefixSummaryRequestOptions<'a> {
     session_id: Option<JsString>,
 }
 
+/// Half the reserve, capped by the model output limit when it has one.
+fn turn_prefix_max_tokens(reserve_tokens: f64, model_max_tokens: f64) -> f64 {
+    let model_limit = if model_max_tokens > 0.0 {
+        model_max_tokens
+    } else {
+        f64::INFINITY
+    };
+    (0.5 * reserve_tokens).floor().min(model_limit)
+}
+
 fn build_turn_prefix_summary_request(
     options: &TurnPrefixSummaryRequestOptions<'_>,
 ) -> Result<(Context, SimpleStreamOptions), CompactionError> {
-    let max_tokens = (0.5 * options.reserve_tokens)
-        .floor()
-        .min(if options.model.max_tokens > 0.0 {
-            options.model.max_tokens
-        } else {
-            f64::INFINITY
-        });
+    let max_tokens = turn_prefix_max_tokens(options.reserve_tokens, options.model.max_tokens);
     let conversation_text = serialize_conversation(
         &convert_to_llm(options.messages).map_err(|error| CompactionError::new(error.message()))?,
     );
@@ -576,12 +580,14 @@ pub async fn compact(
             model: model.id.clone(),
         }),
         provider_native: None,
-        details: Some(
-            pi_js_compat::js_json::to_value(&CompactionDetails {
-                read_files: file_lists.read_files,
-                modified_files: file_lists.modified_files,
-            })
-            .map_err(|failure| CompactionError::new(failure.to_string()))?,
-        ),
+        details: Some(compaction_details_value(file_lists)?),
     })
+}
+
+fn compaction_details_value(file_lists: FileLists) -> Result<Value, CompactionError> {
+    pi_js_compat::js_json::to_value(&CompactionDetails {
+        read_files: file_lists.read_files,
+        modified_files: file_lists.modified_files,
+    })
+    .map_err(|failure| CompactionError::new(failure.to_string()))
 }

@@ -27,6 +27,60 @@ mod emission;
 mod providers;
 mod registrations;
 
+/// Binds optional context actions, keeping inert defaults for missing ones.
+fn bind_optional_context_actions(state: &mut ExtensionContextState, actions: &mut ExtensionContextActions) {
+    bind_optional_session_actions(state, actions);
+    bind_optional_multi_agent_actions(state, actions);
+}
+
+fn bind_optional_session_actions(state: &mut ExtensionContextState, actions: &mut ExtensionContextActions) {
+    state.get_thinking_level_fn = actions
+        .get_thinking_level
+        .take()
+        .unwrap_or_else(|| Arc::new(|| ThinkingLevel::Off));
+    state.set_thinking_level_fn = actions
+        .set_thinking_level
+        .take()
+        .unwrap_or_else(|| Arc::new(|_| Ok(())));
+    state.get_footer_data = actions.get_footer_data.take().unwrap_or_else(|| Arc::new(returns_none));
+    state.get_scoped_models = actions.get_scoped_models.take().unwrap_or_else(|| Arc::new(Vec::new));
+    state.get_control_db_path_fn = actions
+        .get_control_db_path
+        .take()
+        .unwrap_or_else(|| Arc::new(returns_none));
+    state.get_no_supervisor_fn = actions
+        .get_no_supervisor
+        .take()
+        .unwrap_or_else(|| Arc::new(returns_false));
+    state.register_supervisor_review_cancellation_fn = actions
+        .register_supervisor_review_cancellation
+        .take()
+        .unwrap_or_else(|| Arc::new(|_| Ok(Arc::new(do_nothing))));
+}
+
+fn bind_optional_multi_agent_actions(state: &mut ExtensionContextState, actions: &mut ExtensionContextActions) {
+    state.get_multi_agent_agent_id_fn = actions
+        .get_multi_agent_agent_id
+        .take()
+        .unwrap_or_else(|| Arc::new(returns_none));
+    state.get_multi_agent_parent_session_id_fn = actions
+        .get_multi_agent_parent_session_id
+        .take()
+        .unwrap_or_else(|| Arc::new(returns_none));
+    state.get_multi_agent_requires_agent_id_fn = actions
+        .get_multi_agent_requires_agent_id
+        .take()
+        .unwrap_or_else(|| Arc::new(returns_false));
+    state.get_multi_agent_store_fn = actions
+        .get_multi_agent_store
+        .take()
+        .unwrap_or_else(|| Arc::new(returns_none));
+    state.get_tool_detach_registry_fn = actions
+        .get_tool_detach_registry
+        .take()
+        .unwrap_or_else(|| Arc::new(returns_none));
+}
+
 fn is_valid_user_bash_event_result(result: &UserBashEventResult) -> bool {
     match (&result.operations, &result.result) {
         (Some(_), None) => true,
@@ -344,16 +398,11 @@ impl ExtensionRunner {
         self.runtime.set_actions(actions);
     }
 
-    fn bind_context_actions(&self, actions: ExtensionContextActions, set_model: SetModelHandler) {
+    fn bind_context_actions(&self, mut actions: ExtensionContextActions, set_model: SetModelHandler) {
         let mut state = self.live();
+        bind_optional_context_actions(&mut state, &mut actions);
         state.get_model = actions.get_model;
         state.set_model_fn = set_model;
-        state.get_thinking_level_fn = actions
-            .get_thinking_level
-            .unwrap_or_else(|| Arc::new(|| ThinkingLevel::Off));
-        state.set_thinking_level_fn = actions.set_thinking_level.unwrap_or_else(|| Arc::new(|_| Ok(())));
-        state.get_footer_data = actions.get_footer_data.unwrap_or_else(|| Arc::new(|| None));
-        state.get_scoped_models = actions.get_scoped_models.unwrap_or_else(|| Arc::new(Vec::new));
         state.is_idle_fn = actions.is_idle;
         state.has_active_retry_fn = actions.has_active_retry;
         state.is_project_trusted_fn = actions.is_project_trusted;
@@ -362,21 +411,7 @@ impl ExtensionRunner {
         state.has_pending_messages_fn = actions.has_pending_messages;
         state.shutdown_handler = actions.shutdown;
         state.restart_fn = actions.restart;
-        state.get_control_db_path_fn = actions.get_control_db_path.unwrap_or_else(|| Arc::new(|| None));
         state.get_context_usage_fn = actions.get_context_usage;
-        state.get_multi_agent_agent_id_fn = actions.get_multi_agent_agent_id.unwrap_or_else(|| Arc::new(|| None));
-        state.get_multi_agent_parent_session_id_fn = actions
-            .get_multi_agent_parent_session_id
-            .unwrap_or_else(|| Arc::new(|| None));
-        state.get_no_supervisor_fn = actions.get_no_supervisor.unwrap_or_else(|| Arc::new(|| false));
-        state.register_supervisor_review_cancellation_fn = actions
-            .register_supervisor_review_cancellation
-            .unwrap_or_else(|| Arc::new(|_| Ok(Arc::new(|| {}))));
-        state.get_multi_agent_requires_agent_id_fn = actions
-            .get_multi_agent_requires_agent_id
-            .unwrap_or_else(|| Arc::new(|| false));
-        state.get_multi_agent_store_fn = actions.get_multi_agent_store.unwrap_or_else(|| Arc::new(|| None));
-        state.get_tool_detach_registry_fn = actions.get_tool_detach_registry.unwrap_or_else(|| Arc::new(|| None));
         state.compact_fn = actions.compact;
         state.get_system_prompt_fn = actions.get_system_prompt;
         state.get_system_prompt_options_fn = actions.get_system_prompt_options;

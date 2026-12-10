@@ -43,65 +43,59 @@ pub struct BuiltinSlashCommand {
     pub argument_hint: Option<&'static str>,
 }
 
-impl BuiltinSlashCommand {
-    fn new(name: &'static str, description: &'static str, argument_hint: Option<&'static str>) -> Self {
-        Self {
-            name,
-            description: description.into(),
-            argument_hint,
-        }
-    }
-}
+/// Built-in commands before `quit`, as (name, description) in declaration order.
+const BUILTIN_COMMANDS: [(&str, &str); 27] = [
+    ("settings", "Open settings menu"),
+    ("model", "Select model (opens selector UI)"),
+    ("scoped-models", "Enable/disable models for Ctrl+P cycling"),
+    ("export", "Export session (HTML default, or specify path: .html/.jsonl)"),
+    ("import", "Import and resume a session from a JSONL file"),
+    ("share", "Share session as a secret GitHub gist"),
+    ("copy", "Copy last agent message to clipboard"),
+    ("cd", "Move the current session to another working directory"),
+    ("name", "Set session display name"),
+    ("unname", "Remove session display name"),
+    ("session", "Show session info and stats"),
+    ("tools", "Show available tools"),
+    ("extensions", "Show loaded extensions"),
+    ("changelog", "Show changelog entries"),
+    ("hotkeys", "Show all keyboard shortcuts"),
+    ("fork", "Create a new fork from a previous user message"),
+    ("clone", "Duplicate the current session at the current position"),
+    ("tree", "Navigate session tree (switch branches)"),
+    ("trust", "Save project trust decision for future sessions"),
+    ("login", "Configure provider authentication"),
+    ("logout", "Remove provider authentication"),
+    ("new", "Start a new session"),
+    (
+        "continue",
+        "Continue from the current transcript without adding a user message",
+    ),
+    ("compact", "Manually compact the session context"),
+    ("resume", "Resume a different session"),
+    ("agents", "Open agent switcher"),
+    (
+        "reload",
+        "Reload keybindings, extensions, skills, prompts, themes, and context files",
+    ),
+];
 
 /// The built-in command list in declaration order.
 pub fn builtin_slash_commands() -> Vec<BuiltinSlashCommand> {
-    let app_name = &package_config().app_name;
-    vec![
-        BuiltinSlashCommand::new("settings", "Open settings menu", None),
-        BuiltinSlashCommand::new("model", "Select model (opens selector UI)", None),
-        BuiltinSlashCommand::new("scoped-models", "Enable/disable models for Ctrl+P cycling", None),
-        BuiltinSlashCommand::new(
-            "export",
-            "Export session (HTML default, or specify path: .html/.jsonl)",
-            None,
-        ),
-        BuiltinSlashCommand::new("import", "Import and resume a session from a JSONL file", None),
-        BuiltinSlashCommand::new("share", "Share session as a secret GitHub gist", None),
-        BuiltinSlashCommand::new("copy", "Copy last agent message to clipboard", None),
-        BuiltinSlashCommand::new("cd", "Move the current session to another working directory", None),
-        BuiltinSlashCommand::new("name", "Set session display name", None),
-        BuiltinSlashCommand::new("unname", "Remove session display name", None),
-        BuiltinSlashCommand::new("session", "Show session info and stats", None),
-        BuiltinSlashCommand::new("tools", "Show available tools", None),
-        BuiltinSlashCommand::new("extensions", "Show loaded extensions", None),
-        BuiltinSlashCommand::new("changelog", "Show changelog entries", None),
-        BuiltinSlashCommand::new("hotkeys", "Show all keyboard shortcuts", None),
-        BuiltinSlashCommand::new("fork", "Create a new fork from a previous user message", None),
-        BuiltinSlashCommand::new("clone", "Duplicate the current session at the current position", None),
-        BuiltinSlashCommand::new("tree", "Navigate session tree (switch branches)", None),
-        BuiltinSlashCommand::new("trust", "Save project trust decision for future sessions", None),
-        BuiltinSlashCommand::new("login", "Configure provider authentication", None),
-        BuiltinSlashCommand::new("logout", "Remove provider authentication", None),
-        BuiltinSlashCommand::new("new", "Start a new session", None),
-        BuiltinSlashCommand::new(
-            "continue",
-            "Continue from the current transcript without adding a user message",
-            None,
-        ),
-        BuiltinSlashCommand::new("compact", "Manually compact the session context", None),
-        BuiltinSlashCommand::new("resume", "Resume a different session", None),
-        BuiltinSlashCommand::new("agents", "Open agent switcher", None),
-        BuiltinSlashCommand::new(
-            "reload",
-            "Reload keybindings, extensions, skills, prompts, themes, and context files",
-            None,
-        ),
-        BuiltinSlashCommand {
-            name: "quit",
-            description: pi_js_compat::js_format!("Quit {}", app_name),
+    let quit = BuiltinSlashCommand {
+        name: "quit",
+        description: pi_js_compat::js_format!("Quit {}", &package_config().app_name),
+        argument_hint: None,
+    };
+    BUILTIN_COMMANDS
+        .iter()
+        .map(|&(name, description)| BuiltinSlashCommand {
+            name,
+            description: description.into(),
             argument_hint: None,
-        },
-    ]
+        })
+        .chain(std::iter::once(quit))
+        .collect()
 }
 
 /// Whether input invokes a slash command. A first word that contains another `/` is an absolute

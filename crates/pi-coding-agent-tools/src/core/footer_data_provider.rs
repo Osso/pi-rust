@@ -342,32 +342,34 @@ impl FooterState {
         lock(&self.branch_change_callbacks).retain(|(callback_id, _)| *callback_id != id);
     }
 
-    fn resolve_branch_sync(&self) -> Option<JsString> {
+    /// The HEAD branch, or `Err(repo_dir)` when git must resolve a detached HEAD.
+    fn read_head(&self) -> Option<Result<JsString, JsString>> {
         let paths = lock(&self.git_paths).clone()?;
         let branch = read_head_branch(&paths.head_path)?;
-        if branch == ".invalid" {
-            return Some(
-                self.git
-                    .resolve_sync(&paths.repo_dir)
-                    .unwrap_or_else(|| "detached".into()),
-            );
+        Some(if branch == ".invalid" {
+            Err(paths.repo_dir)
+        } else {
+            Ok(branch)
+        })
+    }
+
+    fn resolve_branch_sync(&self) -> Option<JsString> {
+        match self.read_head()? {
+            Ok(branch) => Some(branch),
+            Err(repo_dir) => Some(self.git.resolve_sync(&repo_dir).unwrap_or_else(detached_branch)),
         }
-        Some(branch)
     }
 
     async fn resolve_branch_async(&self) -> Option<JsString> {
-        let paths = lock(&self.git_paths).clone()?;
-        let branch = read_head_branch(&paths.head_path)?;
-        if branch == ".invalid" {
-            return Some(
-                self.git
-                    .resolve_async(&paths.repo_dir)
-                    .await
-                    .unwrap_or_else(|| "detached".into()),
-            );
+        match self.read_head()? {
+            Ok(branch) => Some(branch),
+            Err(repo_dir) => Some(self.git.resolve_async(&repo_dir).await.unwrap_or_else(detached_branch)),
         }
-        Some(branch)
     }
+}
+
+fn detached_branch() -> JsString {
+    "detached".into()
 }
 
 /// Provides git branch and extension statuses to the footer.

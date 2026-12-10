@@ -71,7 +71,16 @@ impl DefaultResourceLoader {
         Ok(Some(loaded))
     }
 
-    async fn resolve_resource_sets(&self) -> Result<ResolvedResourceSets, JsString> {
+    /// Package-manager resources, then the CLI-supplied extension sources.
+    async fn resolve_package_and_cli_paths(
+        &self,
+    ) -> Result<
+        (
+            crate::core::package_manager::ResolvedPaths,
+            crate::core::package_manager::ResolvedPaths,
+        ),
+        JsString,
+    > {
         let resolved_paths = self
             .package_manager
             .resolve(None)
@@ -82,6 +91,11 @@ impl DefaultResourceLoader {
             .resolve_extension_sources(&self.additional_extension_paths, false, true)
             .await
             .map_err(|error| error.message().clone())?;
+        Ok((resolved_paths, cli_paths))
+    }
+
+    async fn resolve_resource_sets(&self) -> Result<ResolvedResourceSets, JsString> {
+        let (resolved_paths, cli_paths) = self.resolve_package_and_cli_paths().await?;
 
         let mut metadata_by_path: IndexMap<JsString, PathMetadata> = IndexMap::new();
         let enabled_extensions = enabled_paths(&resolved_paths.extensions, &mut metadata_by_path);
@@ -93,14 +107,10 @@ impl DefaultResourceLoader {
             .map(|resource| map_skill_path(resource, &mut metadata_by_path))
             .collect();
 
-        for resource in cli_paths.extensions.iter().chain(cli_paths.skills.iter()) {
-            metadata_by_path.entry(resource.path.clone()).or_insert(PathMetadata {
-                source: "cli".into(),
-                scope: crate::core::package_manager::SourceScope::Temporary,
-                origin: MetadataOrigin::TopLevel,
-                base_dir: None,
-            });
-        }
+        record_cli_metadata(
+            cli_paths.extensions.iter().chain(cli_paths.skills.iter()),
+            &mut metadata_by_path,
+        );
 
         Ok(ResolvedResourceSets {
             cli_extensions: enabled_paths(&cli_paths.extensions, &mut metadata_by_path),
@@ -147,7 +157,7 @@ impl DefaultResourceLoader {
             }
         }
 
-        if let Some(override_fn) = &self.extensions_override {
+        if let Some(override_fn) = &self.overrides.extensions {
             extensions_result = override_fn(extensions_result);
         }
         self.apply_extension_source_info(&mut extensions_result.extensions, &resource_sets.metadata_by_path)?;
@@ -255,7 +265,7 @@ impl DefaultResourceLoader {
                 load_project_context_files(&self.cwd, &self.agent_dir).map_err(|error| error.message)?
             },
         };
-        let resolved_agents_files = match &self.agents_files_override {
+        let resolved_agents_files = match &self.overrides.agents_files {
             Some(override_fn) => override_fn(agents_files),
             None => agents_files,
         };
@@ -282,7 +292,7 @@ impl DefaultResourceLoader {
             .clone()
             .or_else(|| self.discover_system_prompt_file());
         let base_system_prompt = resolve_prompt_input(system_prompt_source.as_ref(), "system prompt");
-        state.system_prompt = match &self.system_prompt_override {
+        state.system_prompt = match &self.overrides.system_prompt {
             Some(override_fn) => override_fn(base_system_prompt.as_ref()),
             None => base_system_prompt,
         };
@@ -296,7 +306,7 @@ impl DefaultResourceLoader {
             .iter()
             .filter_map(|source| resolve_prompt_input(Some(source), "append system prompt"))
             .collect();
-        state.append_system_prompt = match &self.append_system_prompt_override {
+        state.append_system_prompt = match &self.overrides.append_system_prompt {
             Some(override_fn) => override_fn(&base_append),
             None => base_append,
         };
@@ -407,6 +417,21 @@ fn load_rule_scope_files(shared_dir: &JsString, scope: RulesScope) -> Result<Vec
         files.extend(load_rules_files_from_dir(&node_join(shared_dir, *directory))?);
     }
     Ok(files)
+}
+
+/// CLI resources keep any metadata already recorded for the same path.
+fn record_cli_metadata<'a>(
+    resources: impl Iterator<Item = &'a ResolvedResource>,
+    metadata_by_path: &mut IndexMap<JsString, PathMetadata>,
+) {
+    for resource in resources {
+        metadata_by_path.entry(resource.path.clone()).or_insert(PathMetadata {
+            source: "cli".into(),
+            scope: crate::core::package_manager::SourceScope::Temporary,
+            origin: MetadataOrigin::TopLevel,
+            base_dir: None,
+        });
+    }
 }
 
 fn enabled_resources(

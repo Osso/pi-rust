@@ -392,6 +392,23 @@ fn read_tool_session_grant(ctx: &ExtensionContext, host: &JsString) -> Result<Op
         .map_err(|error| error.to_string().into())
 }
 
+/// This process, identified for the remote host as the owner of a tool session.
+fn current_tool_owner() -> Result<JsValue, JsString> {
+    let process = read_process_identity(std::process::id()).map_err(|error| error.message)?;
+    let owner = ToolOwner {
+        host_id: server_host_id(),
+        process,
+    };
+    pi_js_compat::js_json::to_value(&owner).map_err(|error| JsString::from(error.to_string()))
+}
+
+fn nonempty_session_field<'a>(session: Option<&'a JsValue>, key: &str) -> Option<&'a JsString> {
+    session
+        .and_then(|value| value.get(key))
+        .and_then(JsValue::as_string)
+        .filter(|id| !id.is_empty())
+}
+
 async fn start_remote_tool_session(
     hub: &HubConnection,
     ctx: &ExtensionContext,
@@ -405,27 +422,15 @@ async fn start_remote_tool_session(
         .map_err(|error| error.message().clone())?;
     let mut fields = pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true,"rootRef":root_ref});
     if cfg!(target_os = "linux") {
-        let process = read_process_identity(std::process::id()).map_err(|error| error.message)?;
-        let owner = ToolOwner {
-            host_id: server_host_id(),
-            process,
-        };
-        fields["toolOwner"] =
-            pi_js_compat::js_json::to_value(&owner).map_err(|error| JsString::from(error.to_string()))?;
+        fields["toolOwner"] = current_tool_owner()?;
     }
     if let Some(grant) = read_tool_session_grant(ctx, host)? {
         fields["grant"] = JsValue::String(grant);
     }
     let started = hub.request("start_session", fields).await?;
     let session = started.get("session");
-    let session_id = session
-        .and_then(|value| value.get("sessionId"))
-        .and_then(JsValue::as_string)
-        .filter(|id| !id.is_empty());
-    let runtime_id = session
-        .and_then(|value| value.get("runtimeInstanceId"))
-        .and_then(JsValue::as_string)
-        .filter(|id| !id.is_empty());
+    let session_id = nonempty_session_field(session, "sessionId");
+    let runtime_id = nonempty_session_field(session, "runtimeInstanceId");
     let (Some(session_id), Some(runtime_instance_id)) = (session_id, runtime_id) else {
         return Err(js_format!("Could not start a session on host {}", host));
     };

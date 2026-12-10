@@ -494,45 +494,25 @@ pub fn prepare_compaction(
     path_entries: &[SessionEntry],
     settings: CompactionSettings,
 ) -> Result<Option<CompactionPreparation>, CompactionError> {
-    if path_entries
-        .last()
-        .is_some_and(|entry| entry.entry_type() == "compaction")
-    {
+    if path_entries.last().is_some_and(is_compaction_entry) {
         return Ok(None);
     }
 
-    let prev_compaction_index = path_entries
-        .iter()
-        .rposition(|entry| entry.entry_type() == "compaction");
+    let prev_compaction_index = path_entries.iter().rposition(is_compaction_entry);
 
-    let (previous_summary, boundary_start) = match prev_compaction_index {
-        Some(index) => {
-            let (summary, start) = previous_compaction_boundary(path_entries, index)?;
-            (Some(summary), start)
-        }
-        None => (None, 0),
-    };
-    let boundary_end = path_entries.len();
+    let (previous_summary, boundary_start) = compaction_boundary_start(path_entries, prev_compaction_index)?;
     let tokens_before = estimate_tokens_before(path_entries, prev_compaction_index)?;
 
-    let cut_point = find_cut_point(
-        path_entries,
-        boundary_start,
-        boundary_end,
-        settings.keep_recent_messages,
-    );
-    let first_kept_entry = path_entries.get(cut_point.first_kept_entry_index);
-    if cut_point.first_kept_entry_index < boundary_end && first_kept_entry.and_then(SessionEntry::id).is_none() {
+    let Some((cut_point, first_kept_entry_id)) =
+        kept_cut_point(path_entries, boundary_start, settings.keep_recent_messages)
+    else {
         return Ok(None);
-    }
-    let first_kept_entry_id = first_kept_entry.and_then(SessionEntry::id).cloned().unwrap_or_default();
-    let (messages_to_summarize, turn_prefix_messages) =
-        split_compaction_messages(path_entries, boundary_start, &cut_point)?;
-    let has_summarizable_messages = has_llm_messages(&messages_to_summarize)?;
-    let has_summarizable_prefix = has_llm_messages(&turn_prefix_messages)?;
-    if !has_summarizable_messages && !has_summarizable_prefix {
+    };
+    let Some((messages_to_summarize, turn_prefix_messages)) =
+        summarizable_messages(path_entries, boundary_start, &cut_point)?
+    else {
         return Ok(None);
-    }
+    };
 
     let file_ops = extract_file_operations(
         path_entries,
@@ -573,6 +553,69 @@ fn split_compaction_messages(
         Vec::new()
     };
     Ok((messages_to_summarize, turn_prefix_messages))
+}
+
+/// Cut point for the entries after `boundary_start` and the id of its first kept entry.
+fn kept_cut_point(
+    path_entries: &[SessionEntry],
+    boundary_start: usize,
+    keep_recent_messages: f64,
+) -> Option<(CutPointResult, JsString)> {
+    let boundary_end = path_entries.len();
+    let cut_point = find_cut_point(path_entries, boundary_start, boundary_end, keep_recent_messages);
+    let kept_id = first_kept_entry_id(path_entries, cut_point.first_kept_entry_index, boundary_end)?;
+    Some((cut_point, kept_id))
+}
+
+fn is_compaction_entry(entry: &SessionEntry) -> bool {
+    entry.entry_type() == "compaction"
+}
+
+/// Messages to summarize and the split-turn prefix.
+type SummarizableMessages = (Vec<AgentMessage>, Vec<AgentMessage>);
+
+/// Messages to summarize and the split-turn prefix, or `None` when neither has LLM messages.
+fn summarizable_messages(
+    path_entries: &[SessionEntry],
+    boundary_start: usize,
+    cut_point: &CutPointResult,
+) -> Result<Option<SummarizableMessages>, CompactionError> {
+    let (messages_to_summarize, turn_prefix_messages) =
+        split_compaction_messages(path_entries, boundary_start, cut_point)?;
+    let has_summarizable_messages = has_llm_messages(&messages_to_summarize)?;
+    let has_summarizable_prefix = has_llm_messages(&turn_prefix_messages)?;
+    if !has_summarizable_messages && !has_summarizable_prefix {
+        return Ok(None);
+    }
+    Ok(Some((messages_to_summarize, turn_prefix_messages)))
+}
+
+/// Previous summary and start of the entries after the previous compaction, or the whole path.
+fn compaction_boundary_start(
+    path_entries: &[SessionEntry],
+    prev_compaction_index: Option<usize>,
+) -> Result<(Option<JsString>, usize), CompactionError> {
+    match prev_compaction_index {
+        Some(index) => {
+            let (summary, start) = previous_compaction_boundary(path_entries, index)?;
+            Ok((Some(summary), start))
+        }
+        None => Ok((None, 0)),
+    }
+}
+
+/// Id of the first kept entry; `None` when an in-range kept entry has no id. Keeping nothing
+/// yields an empty id.
+fn first_kept_entry_id(
+    path_entries: &[SessionEntry],
+    first_kept_index: usize,
+    boundary_end: usize,
+) -> Option<JsString> {
+    let first_kept_entry = path_entries.get(first_kept_index);
+    if first_kept_index < boundary_end && first_kept_entry.and_then(SessionEntry::id).is_none() {
+        return None;
+    }
+    Some(first_kept_entry.and_then(SessionEntry::id).cloned().unwrap_or_default())
 }
 
 /// Returns the previous compaction summary and the index where its kept entries start.

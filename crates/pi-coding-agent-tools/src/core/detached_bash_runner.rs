@@ -196,6 +196,28 @@ pub fn get_detached_bash_runner_invocation(
     Ok(DetachedBashRunnerInvocation { args, executable })
 }
 
+/// Detached runner command with a cleared environment and null stdio.
+fn detached_runner_command(
+    invocation: &DetachedBashRunnerInvocation,
+    directory: &JsString,
+    env: std::collections::BTreeMap<String, String>,
+    session_id: &JsString,
+) -> Command {
+    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "bash");
+    let mut command = Command::new(encode_node_utf8(&invocation.executable));
+    pi_js_compat::node_child_process::set_node_detached(&mut command);
+    command
+        .args(invocation.args.iter().map(encode_node_utf8))
+        .current_dir(encode_node_utf8(directory))
+        .env_clear()
+        .envs(env)
+        .envs(tool_env.map(|(key, value)| (encode_node_utf8(&key), encode_node_utf8(&value))))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command
+}
+
 /// `launchDetachedBashRunner`.
 pub fn launch_detached_bash_runner(
     manifest_path: &JsString,
@@ -221,19 +243,7 @@ pub fn launch_detached_bash_runner(
         .filter_map(|key| source_env.get(key).map(|value| (key.to_owned(), value.clone())))
         .collect();
     let env = runner_env_outside_service(minimal_env, &cgroup, &source_env);
-    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "bash");
-    let directory = node_dirname(manifest_path);
-    let mut command = Command::new(encode_node_utf8(&invocation.executable));
-    pi_js_compat::node_child_process::set_node_detached(&mut command);
-    command
-        .args(invocation.args.iter().map(encode_node_utf8))
-        .current_dir(encode_node_utf8(&directory))
-        .env_clear()
-        .envs(env)
-        .envs(tool_env.map(|(key, value)| (encode_node_utf8(&key), encode_node_utf8(&value))))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+    let mut command = detached_runner_command(&invocation, &node_dirname(manifest_path), env, session_id);
     let mut child = command.spawn()?;
     // Read the identity before the reaper starts: a runner that exits at once stays a zombie,
     // and its `/proc` entry stays readable, until it is reaped.
@@ -509,14 +519,7 @@ async fn wait_for_detached_bash_exit(
         if cancel_reason.is_none() {
             cancel_reason = cancel_foreground_bash_payload(payload_pid, foreground_cancellation_path)?;
         }
-        let now = pi_js_compat::date::js_now_millis();
-        if !timed_out && timeout_at.is_some_and(|deadline| now >= deadline) {
-            timed_out = true;
-            terminate_payload_group(payload_pid, &mut kill_at)?;
-        }
-        if kill_at.is_some_and(|deadline| now >= deadline) {
-            signal_payload_group(payload_pid, Signal::KILL)?;
-        }
+        enforce_payload_deadlines(payload_pid, timeout_at, &mut timed_out, &mut kill_at)?;
         apply_runtime_commands(manifest, payload_pid, &mut identity, &mut cancel_reason, &mut kill_at)?;
         tokio::select! {
             result = &mut exit_future, if exit.is_none() => {
@@ -525,6 +528,24 @@ async fn wait_for_detached_bash_exit(
             () = tokio::time::sleep(Duration::from_millis(EXIT_POLL_MS)) => {}
         }
     }
+}
+
+/// Terminates the payload once its timeout passes and kills it once the grace period ends.
+fn enforce_payload_deadlines(
+    payload_pid: u32,
+    timeout_at: Option<f64>,
+    timed_out: &mut bool,
+    kill_at: &mut Option<f64>,
+) -> Result<(), DetachedBashRunnerError> {
+    let now = pi_js_compat::date::js_now_millis();
+    if !*timed_out && timeout_at.is_some_and(|deadline| now >= deadline) {
+        *timed_out = true;
+        terminate_payload_group(payload_pid, kill_at)?;
+    }
+    if kill_at.is_some_and(|deadline| now >= deadline) {
+        signal_payload_group(payload_pid, Signal::KILL)?;
+    }
+    Ok(())
 }
 
 fn signal_payload_group(pid: u32, signal: Signal) -> Result<(), DetachedBashRunnerError> {
@@ -630,41 +651,43 @@ fn detached_bash_outcome(controlled: &ControlledExit) -> DetachedJobOutcome {
     }
 }
 
+/// Linux signal names indexed by signal number minus one.
+const SIGNAL_NAMES: [&str; 31] = [
+    "SIGHUP",
+    "SIGINT",
+    "SIGQUIT",
+    "SIGILL",
+    "SIGTRAP",
+    "SIGABRT",
+    "SIGBUS",
+    "SIGFPE",
+    "SIGKILL",
+    "SIGUSR1",
+    "SIGSEGV",
+    "SIGUSR2",
+    "SIGPIPE",
+    "SIGALRM",
+    "SIGTERM",
+    "SIGSTKFLT",
+    "SIGCHLD",
+    "SIGCONT",
+    "SIGSTOP",
+    "SIGTSTP",
+    "SIGTTIN",
+    "SIGTTOU",
+    "SIGURG",
+    "SIGXCPU",
+    "SIGXFSZ",
+    "SIGVTALRM",
+    "SIGPROF",
+    "SIGWINCH",
+    "SIGIO",
+    "SIGPWR",
+    "SIGSYS",
+];
+
 /// Node signal names for the signals a detached payload can report.
 pub fn signal_name(signal: i32) -> Option<JsString> {
-    const SIGNAL_NAMES: [&str; 31] = [
-        "SIGHUP",
-        "SIGINT",
-        "SIGQUIT",
-        "SIGILL",
-        "SIGTRAP",
-        "SIGABRT",
-        "SIGBUS",
-        "SIGFPE",
-        "SIGKILL",
-        "SIGUSR1",
-        "SIGSEGV",
-        "SIGUSR2",
-        "SIGPIPE",
-        "SIGALRM",
-        "SIGTERM",
-        "SIGSTKFLT",
-        "SIGCHLD",
-        "SIGCONT",
-        "SIGSTOP",
-        "SIGTSTP",
-        "SIGTTIN",
-        "SIGTTOU",
-        "SIGURG",
-        "SIGXCPU",
-        "SIGXFSZ",
-        "SIGVTALRM",
-        "SIGPROF",
-        "SIGWINCH",
-        "SIGIO",
-        "SIGPWR",
-        "SIGSYS",
-    ];
     let index = usize::try_from(signal.checked_sub(1)?).ok()?;
     SIGNAL_NAMES.get(index).map(|name| JsString::from(*name))
 }

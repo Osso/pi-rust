@@ -36,6 +36,24 @@ pub fn is_authorized_supervisor_interrupt(
     }
 }
 
+fn interrupt_body(reason: &JsString) -> JsString {
+    JsString::from("Supervisor interrupt: ")
+        + &reason.trim()
+        + "\nIf a tool call or turn was running, the Supervisor stopped it. Continue your work with this in mind."
+}
+
+/// Stored mailbox payload for one main-to-main interrupt message.
+fn interrupt_message(body: JsString, message_id: JsString) -> JsValue {
+    let mut message = JsObject::new();
+    message.insert("body".into(), JsValue::String(body));
+    message.insert("id".into(), JsValue::String(message_id));
+    message.insert("kind".into(), JsValue::String("message".into()));
+    message.insert("status".into(), JsValue::String("pending".into()));
+    message.insert("fromAgentId".into(), JsValue::String("main".into()));
+    message.insert("toAgentId".into(), JsValue::String("main".into()));
+    JsValue::Object(message)
+}
+
 /// Queue an interrupt for a main session on this host or on another host through the relay.
 pub fn send_supervisor_interrupt(
     control_db_path: &JsString,
@@ -49,10 +67,7 @@ pub fn send_supervisor_interrupt(
         target.session_id,
         pi_ai::utils::random_uuid::random_uuid()?
     );
-    let reason = reason.trim();
-    let body = JsString::from("Supervisor interrupt: ")
-        + &reason
-        + "\nIf a tool call or turn was running, the Supervisor stopped it. Continue your work with this in mind.";
+    let body = interrupt_body(reason);
     let recipient = RuntimeMailboxAddress {
         session_id: target.session_id.clone(),
         agent_id: None,
@@ -64,14 +79,7 @@ pub fn send_supervisor_interrupt(
     let recipient_host = is_remote_host(target.host.as_ref())
         .then(|| target.host.clone())
         .flatten();
-    let mut message = JsObject::new();
-    message.insert("body".into(), JsValue::String(body));
-    message.insert("id".into(), JsValue::String(message_id.clone()));
-    message.insert("kind".into(), JsValue::String("message".into()));
-    message.insert("status".into(), JsValue::String("pending".into()));
-    message.insert("fromAgentId".into(), JsValue::String("main".into()));
-    message.insert("toAgentId".into(), JsValue::String("main".into()));
-
+    let message = interrupt_message(body, message_id.clone());
     enqueue_stored_runtime_mailbox_message(
         control_db_path,
         &EnqueueStoredRuntimeMailboxMessageInput {
@@ -83,7 +91,7 @@ pub fn send_supervisor_interrupt(
                 message_id,
                 session_path: STORE_PATH.into(),
             },
-            message: JsValue::Object(message),
+            message,
             updated_at: None,
         },
     )?;

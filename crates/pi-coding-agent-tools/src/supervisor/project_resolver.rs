@@ -304,24 +304,21 @@ pub fn read_remote_repository_names(cwd: &JsString) -> Vec<JsString> {
     }
     let stdout =
         JsString::from(String::from_utf8_lossy(&output.stdout.expect("successful sync capture has stdout")).as_ref());
-    let mut names: Vec<JsString> = Vec::new();
+    let mut names = indexmap::IndexSet::new();
     for line in stdout.split('\n') {
         let Some(remote_url) = second_whitespace_field(&line.trim()) else {
             continue;
         };
-        for name in [
-            extract_remote_repository_identity(&remote_url),
-            extract_remote_repository_name(&remote_url),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
+        names.extend(
+            [
+                extract_remote_repository_identity(&remote_url),
+                extract_remote_repository_name(&remote_url),
+            ]
+            .into_iter()
+            .flatten(),
+        );
     }
-    names
+    names.into_iter().collect()
 }
 
 /// `line.split(/\s+/)[1]` on an already-trimmed line, filtered by `Boolean`.

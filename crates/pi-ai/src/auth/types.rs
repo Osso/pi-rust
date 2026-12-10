@@ -292,6 +292,20 @@ pub enum AuthEvent {
     },
 }
 
+/// Optional auth event field; a missing key and `null` both read as `None`.
+fn optional_field<T, E>(value: &JsValue, name: &str) -> Result<Option<T>, E>
+where
+    T: serde::de::DeserializeOwned,
+    E: serde::de::Error,
+{
+    value
+        .get(name)
+        .map(pi_js_compat::js_json::from_value::<Option<T>>)
+        .transpose()
+        .map(Option::flatten)
+        .map_err(E::custom)
+}
+
 impl<'de> Deserialize<'de> for AuthEvent {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = JsValue::deserialize(deserializer)?;
@@ -302,19 +316,11 @@ impl<'de> Deserialize<'de> for AuthEvent {
                 .cloned()
                 .ok_or_else(|| D::Error::custom(format!("Missing auth event string: {name}")))
         };
-        let optional = |name: &str| -> Result<Option<JsString>, D::Error> {
-            value
-                .get(name)
-                .map(pi_js_compat::js_json::from_value::<Option<JsString>>)
-                .transpose()
-                .map(Option::flatten)
-                .map_err(D::Error::custom)
-        };
         let tag = field("type")?;
         if tag == "auth_url" {
             return Ok(Self::AuthUrl {
                 url: field("url")?,
-                instructions: optional("instructions")?,
+                instructions: optional_field(&value, "instructions")?,
             });
         }
         if tag == "progress" {
@@ -326,18 +332,8 @@ impl<'de> Deserialize<'de> for AuthEvent {
             return Ok(Self::DeviceCode {
                 user_code: field("userCode")?,
                 verification_uri: field("verificationUri")?,
-                interval_seconds: value
-                    .get("intervalSeconds")
-                    .map(pi_js_compat::js_json::from_value::<Option<f64>>)
-                    .transpose()
-                    .map_err(D::Error::custom)?
-                    .flatten(),
-                expires_in_seconds: value
-                    .get("expiresInSeconds")
-                    .map(pi_js_compat::js_json::from_value::<Option<f64>>)
-                    .transpose()
-                    .map_err(D::Error::custom)?
-                    .flatten(),
+                interval_seconds: optional_field(&value, "intervalSeconds")?,
+                expires_in_seconds: optional_field(&value, "expiresInSeconds")?,
             });
         }
         Err(D::Error::custom("unknown auth event type"))

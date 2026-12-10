@@ -107,18 +107,10 @@ async fn run_code_index_command(
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
     let mut child = command.spawn()?;
-    let mut stdout = child.stdout.take().expect("code-index stdout");
-    let mut stderr = child.stderr.take().expect("code-index stderr");
-    let stdout_task = tokio::spawn(async move {
-        let mut buffer = Vec::new();
-        let _ = stdout.read_to_end(&mut buffer).await;
-        buffer
-    });
-    let stderr_task = tokio::spawn(async move {
-        let mut buffer = Vec::new();
-        let _ = stderr.read_to_end(&mut buffer).await;
-        buffer
-    });
+    let stdout = child.stdout.take().expect("code-index stdout");
+    let stderr = child.stderr.take().expect("code-index stderr");
+    let stdout_task = spawn_pipe_reader(stdout);
+    let stderr_task = spawn_pipe_reader(stderr);
     let status = wait_with_cancellation(child, signal).await?;
     let stdout = String::from_utf8_lossy(&stdout_task.await.unwrap_or_default()).into_owned();
     let stderr = String::from_utf8_lossy(&stderr_task.await.unwrap_or_default()).into_owned();
@@ -126,6 +118,18 @@ async fn run_code_index_command(
         stdout: stdout.into(),
         stderr: stderr.into(),
         exit_code: status.and_then(|status| status.code()),
+    })
+}
+
+/// Reads a child pipe to the end; read errors keep the bytes read so far.
+fn spawn_pipe_reader<R>(mut pipe: R) -> tokio::task::JoinHandle<Vec<u8>>
+where
+    R: tokio::io::AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut buffer = Vec::new();
+        let _ = pipe.read_to_end(&mut buffer).await;
+        buffer
     })
 }
 
@@ -494,25 +498,7 @@ fn format_code_index_result(
     let output = get_text_output(Some(result), show_images).trim();
     let mut text = JsString::default();
     if !output.is_empty() {
-        let lines = output.split('\n').collect::<Vec<_>>();
-        let max_lines = if options.expanded { lines.len() } else { 20 };
-        let display_lines = lines.iter().take(max_lines).collect::<Vec<_>>();
-        let remaining = lines.len().saturating_sub(max_lines);
-        text.push_str(js_format!(
-            "\n{}",
-            JsString::join(
-                display_lines.iter().map(|line| theme.fg(ThemeColor::ToolOutput, *line)),
-                "\n"
-            )
-        ));
-        if remaining > 0 {
-            text.push_str(js_format!(
-                "{}{}{}",
-                theme.fg(ThemeColor::Muted, format!("\n... ({remaining} more lines,")),
-                js_format!(" {}", key_hint("app.tools.expand", "to expand")),
-                theme.fg(ThemeColor::Muted, ")")
-            ));
-        }
+        text.push_str(format_output_preview(&output, options.expanded, theme));
     }
     if let Some(truncation) = result
         .details
@@ -527,6 +513,30 @@ fn format_code_index_result(
                 ThemeColor::Warning,
                 format!("[Truncated: {} limit]", format_size(truncation.max_bytes))
             )
+        ));
+    }
+    text
+}
+
+/// Output lines, capped at 20 unless expanded, plus a hint naming the hidden line count.
+fn format_output_preview(output: &JsString, expanded: bool, theme: &Theme) -> JsString {
+    let lines = output.split('\n').collect::<Vec<_>>();
+    let max_lines = if expanded { lines.len() } else { 20 };
+    let display_lines = lines.iter().take(max_lines).collect::<Vec<_>>();
+    let remaining = lines.len().saturating_sub(max_lines);
+    let mut text = js_format!(
+        "\n{}",
+        JsString::join(
+            display_lines.iter().map(|line| theme.fg(ThemeColor::ToolOutput, *line)),
+            "\n"
+        )
+    );
+    if remaining > 0 {
+        text.push_str(js_format!(
+            "{}{}{}",
+            theme.fg(ThemeColor::Muted, format!("\n... ({remaining} more lines,")),
+            js_format!(" {}", key_hint("app.tools.expand", "to expand")),
+            theme.fg(ThemeColor::Muted, ")")
         ));
     }
     text

@@ -86,6 +86,19 @@ pub fn is_external_session_alias(session_arg: &JsString) -> bool {
     parse_external_session_alias(session_arg).is_some()
 }
 
+/// Configured session directory, or the default directory for the source session's cwd.
+fn import_destination_dir(
+    options: &ExternalSessionImportOptions,
+    source_cwd: &JsString,
+) -> Result<JsString, SessionManagerError> {
+    match options.session_dir.as_ref().filter(|dir| !dir.is_empty()) {
+        Some(dir) => {
+            resolve_path(dir, process_cwd().map_err(path_error)?, &PathInputOptions::default()).map_err(path_error)
+        }
+        None => get_default_session_dir(source_cwd, None),
+    }
+}
+
 pub fn import_external_session_alias(
     session_arg: &JsString,
     options: &ExternalSessionImportOptions,
@@ -107,12 +120,7 @@ pub fn import_external_session_alias(
     };
 
     let session_id = js_format!("{}-{}", alias.provider.as_str(), source.id);
-    let destination_dir = match options.session_dir.as_ref().filter(|dir| !dir.is_empty()) {
-        Some(dir) => {
-            resolve_path(dir, process_cwd().map_err(path_error)?, &PathInputOptions::default()).map_err(path_error)?
-        }
-        None => get_default_session_dir(&source.cwd, None)?,
-    };
+    let destination_dir = import_destination_dir(options, &source.cwd)?;
     let destination_path = node_join(destination_dir, js_format!("{}.jsonl", sanitize_file_name(&session_id)));
     let existing_destination_path = read_session_transcript_path(&destination_path);
     if !exists_sync(&existing_destination_path) {
@@ -419,6 +427,27 @@ fn is_text_block_type(block_type: &JsString) -> bool {
     *block_type == "text" || *block_type == "input_text" || *block_type == "output_text"
 }
 
+fn short_entry_id() -> Result<JsString, SessionManagerError> {
+    Ok(random_uuid()
+        .map_err(Box::new)?
+        .chars()
+        .take(8)
+        .collect::<String>()
+        .into())
+}
+
+/// ISO timestamp of the source message, or now when the source has none.
+fn imported_message_timestamp(timestamp: Option<f64>) -> Result<String, SessionManagerError> {
+    match timestamp {
+        Some(timestamp) => {
+            let millis = pi_js_compat::date::time_clip_millis(timestamp)
+                .ok_or_else(|| SessionManagerError::new("Invalid time value"))?;
+            Ok(iso_time::format_iso_millis(millis))
+        }
+        None => Ok(iso_time::now_iso_string()),
+    }
+}
+
 fn write_imported_session(
     path: &JsString,
     session_id: &JsString,
@@ -436,23 +465,11 @@ fn write_imported_session(
     let mut entries = vec![FileEntry::Header(header)];
     let mut parent_id: Option<JsString> = None;
     for message in &source.messages {
-        let id: JsString = random_uuid()
-            .map_err(Box::new)?
-            .chars()
-            .take(8)
-            .collect::<String>()
-            .into();
+        let id = short_entry_id()?;
         let message = message
             .as_ref()
             .map_err(|_| SessionManagerError::new("Invalid time value"))?;
-        let timestamp = match message.timestamp() {
-            Some(timestamp) => {
-                let millis = pi_js_compat::date::time_clip_millis(timestamp)
-                    .ok_or_else(|| SessionManagerError::new("Invalid time value"))?;
-                iso_time::format_iso_millis(millis)
-            }
-            None => iso_time::now_iso_string(),
-        };
+        let timestamp = imported_message_timestamp(message.timestamp())?;
         entries.push(FileEntry::Entry(SessionEntry::Known(KnownSessionEntry::Message(
             SessionMessageEntry {
                 mailbox_store_refs: None,
@@ -465,6 +482,10 @@ fn write_imported_session(
         parent_id = Some(id);
     }
 
+    write_session_entries(path, &entries)
+}
+
+fn write_session_entries(path: &JsString, entries: &[FileEntry]) -> Result<(), SessionManagerError> {
     let lines: Vec<String> = entries
         .iter()
         .map(serialize_session_entry_for_persistence)

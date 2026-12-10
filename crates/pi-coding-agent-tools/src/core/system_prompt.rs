@@ -2,7 +2,7 @@
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsString;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::config::{get_docs_path, get_examples_path, get_readme_path};
 use crate::core::skills::{Skill, format_skills_for_prompt};
@@ -79,65 +79,64 @@ fn append_context_files(prompt: &mut JsString, context_files: &[ContextFile]) {
 }
 
 fn build_tool_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> JsString {
-    let mut guidelines_list: Vec<JsString> = Vec::new();
-    let mut guidelines_set: HashSet<JsString> = HashSet::new();
-    let mut add_guideline = |guideline: JsString| {
-        if guidelines_set.insert(guideline.to_owned()) {
-            guidelines_list.push(guideline);
-        }
-    };
+    let mut candidates = delegation_guidelines(tools, options);
+    candidates.extend(command_tool_guidelines(tools));
+    candidates.extend(
+        build_pyrun_agent_guidelines(tools)
+            .iter()
+            .chain(options.prompt_guidelines.as_deref().unwrap_or(&[]))
+            .map(|guideline| guideline.trim())
+            .filter(|guideline| !guideline.is_empty()),
+    );
+    candidates.push("Be concise in your responses".into());
+    candidates.push("Show file paths clearly when working with files".into());
 
-    let has_bash = tools.contains(&"bash");
-    let has_backgroundable_command_tool = has_bash || tools.contains(&"pyrun_eval");
-    let has_grep = tools.contains(&"grep");
-    let has_find = tools.contains(&"find");
-    let has_ls = tools.contains(&"ls");
+    // First occurrence wins, keeping declaration order.
+    let guidelines: indexmap::IndexSet<JsString> = candidates.into_iter().collect();
+    JsString::join(guidelines.iter().map(|guideline| js_format!("- {}", guideline)), "\n")
+}
+
+/// spawn_agent delegation rules; implement/verify/review delegation applies to main sessions only.
+fn delegation_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> Vec<JsString> {
+    let mut guidelines = Vec::new();
     let has_spawn_agent = tools.contains(&"spawn_agent");
-
     if has_spawn_agent {
-        add_guideline("For codebase research, exploration, or file-reading investigation, you must use spawn_agent with agentType \"explore\" before direct file search, unless the user explicitly asks you not to delegate.".into());
+        guidelines.push("For codebase research, exploration, or file-reading investigation, you must use spawn_agent with agentType \"explore\" before direct file search, unless the user explicitly asks you not to delegate.".into());
     }
     if has_spawn_agent && !options.child_agent {
-        add_guideline("For scoped code changes, use spawn_agent with agentType \"implement\" unless the change is trivial or the user explicitly asks you not to delegate.".into());
-        add_guideline("Before claiming work is fixed, tested, passing, or complete, you must use spawn_agent with agentType \"verifier\" to run proof commands, unless the user explicitly asks you not to delegate.".into());
-        add_guideline("For code changes that affect user-facing behavior, public APIs, CLI output, configuration, specs, or changelog-worthy behavior, use spawn_agent with agentType \"documentation-update\" to audit and update relevant docs, specs, or changelogs before final completion.".into());
-        add_guideline("Documentation updates do not replace verification; still use a verifier before claiming work is fixed, tested, passing, or complete.".into());
-        add_guideline("For final code review or second opinions on non-trivial changes, use spawn_agent with agentType \"reviewer\".".into());
+        guidelines.push("For scoped code changes, use spawn_agent with agentType \"implement\" unless the change is trivial or the user explicitly asks you not to delegate.".into());
+        guidelines.push("Before claiming work is fixed, tested, passing, or complete, you must use spawn_agent with agentType \"verifier\" to run proof commands, unless the user explicitly asks you not to delegate.".into());
+        guidelines.push("For code changes that affect user-facing behavior, public APIs, CLI output, configuration, specs, or changelog-worthy behavior, use spawn_agent with agentType \"documentation-update\" to audit and update relevant docs, specs, or changelogs before final completion.".into());
+        guidelines.push("Documentation updates do not replace verification; still use a verifier before claiming work is fixed, tested, passing, or complete.".into());
+        guidelines.push("For final code review or second opinions on non-trivial changes, use spawn_agent with agentType \"reviewer\".".into());
     }
+
+    guidelines
+}
+
+fn command_tool_guidelines(tools: &[&str]) -> Vec<JsString> {
+    let mut guidelines = Vec::new();
+    let has_bash = tools.contains(&"bash");
+    let has_backgroundable_command_tool = has_bash || tools.contains(&"pyrun_eval");
+    let has_file_tools = tools.contains(&"grep") || tools.contains(&"find") || tools.contains(&"ls");
 
     if has_backgroundable_command_tool && tools.contains(&"wait_agent") {
         let auto_background_after_minutes = DEFAULT_AUTO_DETACH_AFTER_MS / MILLISECONDS_PER_MINUTE;
-        add_guideline(js_format!(
+        guidelines.push(js_format!(
             "Supported long-running command tools such as bash and Pyrun are automatically backgrounded after {} minutes; use wait_agent to wait for any agent completion, then inspect reported background job details or attached log files instead of assuming the command stopped.",
             auto_background_after_minutes
         ));
     }
 
-    if has_bash && !has_grep && !has_find && !has_ls {
-        add_guideline("Use bash for file operations like ls, rg, find".into());
+    if has_bash && !has_file_tools {
+        guidelines.push("Use bash for file operations like ls, rg, find".into());
     }
 
     if tools.len() > 1 {
-        add_guideline("Before making tool calls, identify all calls whose inputs are already known and independent. Emit those calls together in the same assistant response; do not serialize independent exploration calls. Only wait when a later call requires an earlier result.".into());
+        guidelines.push("Before making tool calls, identify all calls whose inputs are already known and independent. Emit those calls together in the same assistant response; do not serialize independent exploration calls. Only wait when a later call requires an earlier result.".into());
     }
 
-    for guideline in build_pyrun_agent_guidelines(tools)
-        .iter()
-        .chain(options.prompt_guidelines.as_deref().unwrap_or(&[]))
-    {
-        let normalized = guideline.trim();
-        if !normalized.is_empty() {
-            add_guideline(normalized);
-        }
-    }
-
-    add_guideline("Be concise in your responses".into());
-    add_guideline("Show file paths clearly when working with files".into());
-
-    JsString::join(
-        guidelines_list.iter().map(|guideline| js_format!("- {}", guideline)),
-        "\n",
-    )
+    guidelines
 }
 
 /// Builds the prompt using the current local date.
@@ -171,6 +170,33 @@ fn format_tools_list(tools: &[&str], tool_snippets: Option<&HashMap<String, JsSt
     }
 }
 
+/// Tool list, guidelines and pi documentation pointers of the default prompt.
+fn default_prompt_body(tools_list: &JsString, guidelines: &JsString) -> Result<JsString, crate::config::ConfigError> {
+    let readme_path = get_readme_path()?;
+    let docs_path = get_docs_path()?;
+    let examples_path = get_examples_path()?;
+    Ok(js_format!(
+        "You are an expert coding assistant operating inside pi, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.
+
+Available tools:
+{}
+
+In addition to the tools above, you may have access to other custom tools depending on the project.
+
+Guidelines:
+{}
+
+Pi documentation (read only when the user asks about pi itself, its SDK, extensions, themes, skills, or TUI):
+- Main documentation: {}
+- Additional docs: {}
+- Examples: {} (extensions, custom tools, SDK)
+- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory
+- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), pi packages (docs/packages.md)
+- When working on pi topics, read the docs and examples, and follow .md cross-references before implementing
+- Always read pi .md files completely and follow links to related docs (e.g., tui.md for TUI API details)", tools_list, guidelines, readme_path, docs_path, examples_path
+    ))
+}
+
 /// Rust-only clock injection for deterministic module/consumer proofs; production uses the wrapper above.
 pub fn build_system_prompt_with_clock(
     options: &BuildSystemPromptOptions,
@@ -192,10 +218,6 @@ pub fn build_system_prompt_with_clock(
         return Ok(append_date_and_cwd(&prompt, &date, &prompt_cwd));
     }
 
-    let readme_path = get_readme_path()?;
-    let docs_path = get_docs_path()?;
-    let examples_path = get_examples_path()?;
-
     let tools: Vec<&str> = match &options.selected_tools {
         Some(tools) => tools.iter().map(String::as_str).collect(),
         None => DEFAULT_ACTIVE_TOOL_NAMES.iter().map(|name| name.as_str()).collect(),
@@ -204,26 +226,7 @@ pub fn build_system_prompt_with_clock(
 
     let guidelines = build_tool_guidelines(&tools, options);
 
-    let mut prompt = js_format!(
-        "You are an expert coding assistant operating inside pi, a coding agent harness. You help users by reading files, executing commands, editing code, and writing new files.
-
-Available tools:
-{}
-
-In addition to the tools above, you may have access to other custom tools depending on the project.
-
-Guidelines:
-{}
-
-Pi documentation (read only when the user asks about pi itself, its SDK, extensions, themes, skills, or TUI):
-- Main documentation: {}
-- Additional docs: {}
-- Examples: {} (extensions, custom tools, SDK)
-- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory
-- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), pi packages (docs/packages.md)
-- When working on pi topics, read the docs and examples, and follow .md cross-references before implementing
-- Always read pi .md files completely and follow links to related docs (e.g., tui.md for TUI API details)", tools_list, guidelines, readme_path, docs_path, examples_path
-    );
+    let mut prompt = default_prompt_body(&tools_list, &guidelines)?;
 
     prompt.push_str(&append_section);
     append_context_files(&mut prompt, context_files);

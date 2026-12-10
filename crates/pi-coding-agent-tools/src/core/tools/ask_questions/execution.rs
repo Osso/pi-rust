@@ -91,6 +91,31 @@ fn spawn_queued_question_delivery(
     });
 }
 
+/// Dialog for RPC clients; a Supervisor review adds the escalation notifier.
+fn rpc_question_dialog(
+    params: &JsValue,
+    race: &QuestionRace,
+    request: &JsString,
+    blocking: bool,
+    supervisor_escalation: Option<Arc<Notify>>,
+) -> Result<QuestionDialog, CallbackError> {
+    let questions = params["questions"]
+        .as_array()
+        .cloned()
+        .ok_or_else(|| CallbackError::new("ask_questions requires questions"))?;
+    let options = ExtensionUiDialogOptions {
+        signal: Some(race.dismissal.signal()),
+        blocking: Some(blocking),
+        tool_call_id: Some(request.clone()),
+        review: supervisor_escalation
+            .is_some()
+            .then_some(ExtensionUiQuestionReview::Supervisor),
+        escalated: supervisor_escalation,
+        ..Default::default()
+    };
+    Ok(QuestionDialog::Rpc { questions, options })
+}
+
 fn start_question_request(
     context: &ExtensionContext,
     ui: &Arc<dyn ExtensionUiContext>,
@@ -116,38 +141,33 @@ fn start_question_request(
     let dialog = if from_tui_session {
         QuestionDialog::Inline(parsed.questions)
     } else {
-        let questions = params["questions"]
-            .as_array()
-            .cloned()
-            .ok_or_else(|| CallbackError::new("ask_questions requires questions"))?;
-        let has_supervisor = supervisor.is_some();
-        let options = ExtensionUiDialogOptions {
-            signal: Some(race.dismissal.signal()),
-            blocking: Some(parsed.blocking),
-            tool_call_id: Some(request.clone()),
-            review: has_supervisor.then_some(ExtensionUiQuestionReview::Supervisor),
-            escalated: has_supervisor.then_some(escalated),
-            ..Default::default()
-        };
-        QuestionDialog::Rpc { questions, options }
+        let supervisor_escalation = supervisor.is_some().then_some(escalated);
+        rpc_question_dialog(params, &race, request, parsed.blocking, supervisor_escalation)?
     };
-    let notification_session_manager = context
-        .session_manager()
-        .map_err(|error| CallbackError::new(error.message));
     let (queue, pending) = queue_questions(
         Arc::clone(ui),
-        notification_session_manager,
+        context
+            .session_manager()
+            .map_err(|error| CallbackError::new(error.message)),
         dialog,
         Arc::clone(&race),
         supervisor.clone(),
         abort_subscription,
     );
-    Ok(async move {
-        let result = wait_for_question_result(pending, &race).await;
-        let result = finish_supervisor_question(supervisor, result).await;
-        drop(queue);
-        result
-    })
+    Ok(await_queued_question(queue, pending, race, supervisor))
+}
+
+/// Waits for the queued dialog or the Supervisor, keeping the queue entry alive until then.
+async fn await_queued_question(
+    queue: Arc<super::queue::QuestionQueue>,
+    pending: oneshot::Receiver<Result<PanelResult, CallbackError>>,
+    race: Arc<QuestionRace>,
+    supervisor: Option<super::super::ask_questions_supervisor::SupervisorQuestionHandle>,
+) -> Result<PanelResult, CallbackError> {
+    let result = wait_for_question_result(pending, &race).await;
+    let result = finish_supervisor_question(supervisor, result).await;
+    drop(queue);
+    result
 }
 
 fn format_blocking_question_result(params: &JsValue, result: PanelResult) -> AgentToolResult {

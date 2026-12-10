@@ -151,6 +151,24 @@ pub struct ExtensionContextState {
         Arc<dyn Fn() -> BoxFuture<'static, Result<(), HandlerError>> + Send + Sync>,
 }
 
+pub(in crate::core::extensions) fn returns_none<T>() -> Option<T> {
+    None
+}
+
+pub(in crate::core::extensions) fn returns_true() -> bool {
+    true
+}
+
+pub(in crate::core::extensions) fn returns_false() -> bool {
+    false
+}
+
+pub(in crate::core::extensions) fn do_nothing() {}
+
+pub(in crate::core::extensions) fn returns_ok() -> Result<(), HandlerError> {
+    Ok(())
+}
+
 impl ExtensionContextState {
     pub(in crate::core::extensions) fn new(
         cwd: impl Into<JsString>,
@@ -167,38 +185,38 @@ impl ExtensionContextState {
             session_manager,
             model_registry,
             settings_manager,
-            get_model: Arc::new(|| None),
+            get_model: Arc::new(returns_none),
             set_model_fn: Arc::new(|_| Box::pin(async { Ok(false) })),
             get_thinking_level_fn: Arc::new(|| ThinkingLevel::Off),
             set_thinking_level_fn: Arc::new(|_| Ok(())),
             get_scoped_models: Arc::new(Vec::new),
-            get_footer_data: Arc::new(|| None),
-            is_idle_fn: Arc::new(|| true),
-            has_active_retry_fn: Arc::new(|| false),
-            is_project_trusted_fn: Arc::new(|| true),
-            get_signal_fn: Arc::new(|| None),
-            abort_fn: Arc::new(|| {}),
+            get_footer_data: Arc::new(returns_none),
+            is_idle_fn: Arc::new(returns_true),
+            has_active_retry_fn: Arc::new(returns_false),
+            is_project_trusted_fn: Arc::new(returns_true),
+            get_signal_fn: Arc::new(returns_none),
+            abort_fn: Arc::new(do_nothing),
             register_supervisor_review_cancellation_fn: Arc::new(|_| Ok(Arc::new(|| {}))),
-            has_pending_messages_fn: Arc::new(|| false),
-            shutdown_handler: Arc::new(|| {}),
+            has_pending_messages_fn: Arc::new(returns_false),
+            shutdown_handler: Arc::new(do_nothing),
             restart_fn: Arc::new(|_| Box::pin(async { Ok(()) })),
-            get_control_db_path_fn: Arc::new(|| None),
-            get_context_usage_fn: Arc::new(|| None),
-            get_multi_agent_agent_id_fn: Arc::new(|| None),
-            get_multi_agent_parent_session_id_fn: Arc::new(|| None),
-            get_no_supervisor_fn: Arc::new(|| false),
-            get_multi_agent_requires_agent_id_fn: Arc::new(|| false),
-            get_multi_agent_store_fn: Arc::new(|| None),
-            get_detached_job_lifecycle_fn: Arc::new(|| None),
-            get_tool_detach_registry_fn: Arc::new(|| None),
+            get_control_db_path_fn: Arc::new(returns_none),
+            get_context_usage_fn: Arc::new(returns_none),
+            get_multi_agent_agent_id_fn: Arc::new(returns_none),
+            get_multi_agent_parent_session_id_fn: Arc::new(returns_none),
+            get_no_supervisor_fn: Arc::new(returns_false),
+            get_multi_agent_requires_agent_id_fn: Arc::new(returns_false),
+            get_multi_agent_store_fn: Arc::new(returns_none),
+            get_detached_job_lifecycle_fn: Arc::new(returns_none),
+            get_tool_detach_registry_fn: Arc::new(returns_none),
             compact_fn: Arc::new(|_| {}),
             get_system_prompt_fn: Arc::new(JsString::default),
             get_system_prompt_options_fn: None,
             relocate_handler: None,
             tool_result_relocation_handlers: None,
             pending_tool_result_relocations: IndexMap::new(),
-            show_approval_selector_handler: Arc::new(|| Ok(())),
-            show_sandbox_selector_handler: Arc::new(|| Ok(())),
+            show_approval_selector_handler: Arc::new(returns_ok),
+            show_sandbox_selector_handler: Arc::new(returns_ok),
             wait_for_idle_fn: Arc::new(|| Box::pin(async {})),
             new_session_handler: Arc::new(|_| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),
             fork_handler: Arc::new(|_, _| Box::pin(async { Ok(SessionTransitionResult { cancelled: false }) })),

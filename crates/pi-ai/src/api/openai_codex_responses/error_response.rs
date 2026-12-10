@@ -56,8 +56,31 @@ pub(super) fn codex_conversion_error(message: &'static str) -> CallbackError {
     .into()
 }
 
+/// "You have hit your ChatGPT usage limit" text with the optional plan and reset time.
+fn usage_limit_message(error: &JsValue) -> Result<JsString, CallbackError> {
+    use pi_js_compat::js_json::{is_truthy, to_js_number};
+    let plan = match error.get("plan_type").filter(|value| is_truthy(value)) {
+        Some(JsValue::String(plan)) => pi_js_compat::js_format!(" ({} plan)", plan.to_lowercase()),
+        Some(_) => return Err(codex_conversion_error("err.plan_type.toLowerCase is not a function")),
+        None => JsString::default(),
+    };
+    let when = match error.get("resets_at").filter(|value| is_truthy(value)) {
+        Some(reset) => {
+            let reset = to_js_number(reset).map_err(codex_conversion_error)?;
+            let minutes = pi_js_compat::number::math_round((reset * 1000.0 - now_millis() as f64) / 60_000.0);
+            let minutes = pi_js_compat::number::js_math_max(0.0, minutes);
+            JsString::from(format!(
+                " Try again in ~{} min.",
+                pi_js_compat::number::js_number_to_string(minutes)
+            ))
+        }
+        None => JsString::default(),
+    };
+    Ok(pi_js_compat::js_format!("You have hit your ChatGPT usage limit{}.{}", plan, when).trim())
+}
+
 fn apply_http_error_fields(parsed: &JsValue, status: u16, info: &mut ParsedErrorResponse) -> Result<(), CallbackError> {
-    use pi_js_compat::js_json::{is_truthy, to_js_number, to_js_string};
+    use pi_js_compat::js_json::{is_truthy, to_js_string};
     info.request_id = extract_codex_request_id(parsed);
     let Some(error) = parsed.get("error").filter(|value| is_truthy(value)) else {
         return Ok(());
@@ -74,25 +97,7 @@ fn apply_http_error_fields(parsed: &JsValue, status: u16, info: &mut ParsedError
         .iter()
         .any(|pattern| folded.contains(*pattern));
     if usage_limit || status == 429 {
-        let plan = match error.get("plan_type").filter(|value| is_truthy(value)) {
-            Some(JsValue::String(plan)) => pi_js_compat::js_format!(" ({} plan)", plan.to_lowercase()),
-            Some(_) => return Err(codex_conversion_error("err.plan_type.toLowerCase is not a function")),
-            None => JsString::default(),
-        };
-        let when = match error.get("resets_at").filter(|value| is_truthy(value)) {
-            Some(reset) => {
-                let reset = to_js_number(reset).map_err(codex_conversion_error)?;
-                let minutes = pi_js_compat::number::math_round((reset * 1000.0 - now_millis() as f64) / 60_000.0);
-                let minutes = pi_js_compat::number::js_math_max(0.0, minutes);
-                JsString::from(format!(
-                    " Try again in ~{} min.",
-                    pi_js_compat::number::js_number_to_string(minutes)
-                ))
-            }
-            None => JsString::default(),
-        };
-        info.friendly_message =
-            Some(pi_js_compat::js_format!("You have hit your ChatGPT usage limit{}.{}", plan, when).trim());
+        info.friendly_message = Some(usage_limit_message(error)?);
     }
     if let Some(message) = error.get("message").filter(|value| is_truthy(value)) {
         info.message = message.clone();

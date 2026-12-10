@@ -10,6 +10,7 @@ pub(super) struct MatchEntry {
     pub(super) line_text: Option<JsString>,
 }
 
+#[derive(Default)]
 pub(super) struct MatchCollection {
     pub(super) entries: Vec<MatchEntry>,
     pub(super) match_count: f64,
@@ -211,14 +212,7 @@ async fn drain_rg_child(
     let stderr = child.stderr.take().expect("rg stderr");
     let stderr_read = read_utf8_chunks(stderr);
     tokio::pin!(stderr_read);
-    let mut matches = MatchCollection {
-        entries: Vec::new(),
-        match_count: 0.0,
-        match_limit_reached: false,
-        killed_due_to_limit: false,
-        trailing_context: None,
-        search_errors: Vec::new(),
-    };
+    let mut matches = MatchCollection::default();
     let mut reader = LineBuffer::default();
     let mut bytes = [0; RG_READ_BUFFER_BYTES];
     let mut stdout_open = true;

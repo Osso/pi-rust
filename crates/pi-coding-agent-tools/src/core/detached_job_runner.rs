@@ -442,15 +442,32 @@ fn launch_detached_bash_job(
 ) -> Result<LaunchedDetachedBashJob, DetachedJobError> {
     let reserved = reserve_detached_job(options, DetachedJobAgentType::Bash)?;
     let artifacts = reserved.artifacts;
-    let activation_path = node_join(&artifacts.directory, "activation.json");
-    let foreground_completion_path = node_join(&artifacts.directory, "foreground-completed");
     let manifest_path = node_join(&artifacts.directory, "launch.json");
     let process_identity =
         crate::core::detached_bash_runner::launch_detached_bash_runner(&manifest_path, &options.owner_session_id, None)
             .map_err(|error| DetachedJobError::Launch(error.message().clone()))?;
     let runner_pid = process_identity.pid;
-    let manifest = DetachedBashLaunchManifestData {
-        activation_path: activation_path.clone(),
+    let manifest = bash_launch_manifest(options, input, &reserved.job_id, &artifacts);
+    write_launch_manifest_or_kill_runner(options, &manifest_path, &manifest, runner_pid)?;
+    Ok(LaunchedDetachedBashJob {
+        activation_path: manifest.activation_path,
+        artifacts,
+        foreground_completion_path: manifest.foreground_completion_path,
+        job_id: reserved.job_id,
+        manifest_path,
+        process_identity,
+        runner_pid,
+    })
+}
+
+fn bash_launch_manifest(
+    options: &DetachedJobLifecycleControllerOptions,
+    input: &LaunchDetachedBashInput,
+    job_id: &JsString,
+    artifacts: &DetachedJobArtifacts,
+) -> DetachedBashLaunchManifestData {
+    DetachedBashLaunchManifestData {
+        activation_path: node_join(&artifacts.directory, "activation.json"),
         args: input.args.clone(),
         artifacts: artifacts.clone(),
         command: input.command.clone(),
@@ -461,33 +478,32 @@ fn launch_detached_bash_job(
             .iter()
             .map(|(name, value)| (name.clone(), JsValue::String(value.clone())))
             .collect(),
-        foreground_completion_path: foreground_completion_path.clone(),
+        foreground_completion_path: node_join(&artifacts.directory, "foreground-completed"),
         runner_address: crate::core::session_control_db::RuntimeMailboxAddress {
-            agent_id: Some(reserved.job_id.clone()),
+            agent_id: Some(job_id.clone()),
             session_id: options.owner_session_id.clone(),
         },
         session_path: options.session_path.clone(),
         timeout_ms: input.timeout_ms,
         tool_call_id: input.tool_call_id.clone(),
+    }
+}
+
+/// Writes the launch manifest; a failed write kills the already-started runner.
+fn write_launch_manifest_or_kill_runner(
+    options: &DetachedJobLifecycleControllerOptions,
+    manifest_path: &JsString,
+    manifest: &DetachedBashLaunchManifestData,
+    runner_pid: u32,
+) -> Result<(), DetachedJobError> {
+    let write_result = match options.write_bash_launch_manifest.as_ref() {
+        Some(write_manifest) => write_manifest(manifest_path, manifest),
+        None => write_detached_bash_launch_manifest(manifest_path, manifest).map_err(|error| error.message().clone()),
     };
-    let write_manifest = options.write_bash_launch_manifest.as_ref();
-    let write_result = match write_manifest {
-        Some(write_manifest) => write_manifest(&manifest_path, &manifest),
-        None => write_detached_bash_launch_manifest(&manifest_path, &manifest).map_err(|error| error.message().clone()),
-    };
-    if let Err(message) = write_result {
+    write_result.map_err(|message| {
         let _ =
             crate::core::detached_bash_runner::terminate_foreground_runner(runner_pid, rustix::process::Signal::KILL);
-        return Err(DetachedJobError::Launch(message));
-    }
-    Ok(LaunchedDetachedBashJob {
-        activation_path,
-        artifacts,
-        foreground_completion_path,
-        job_id: reserved.job_id,
-        manifest_path,
-        process_identity,
-        runner_pid,
+        DetachedJobError::Launch(message)
     })
 }
 
@@ -564,13 +580,7 @@ fn register_detached_job(
         &input.job_id,
     )?;
     let output_label = input.agent_type.output_label();
-    let mut file_refs = vec![AgentFileReference {
-        label: Some(output_label.into()),
-        path: artifacts.output_path.clone(),
-    }];
-    if let Some(extra_refs) = &input.file_refs {
-        file_refs.extend(extra_refs.iter().cloned());
-    }
+    let file_refs = detached_job_file_refs(input, &artifacts, output_label);
     let prepared = options
         .coordinator
         .prepare_child(&detached_child_request(options, input, file_refs))?;
@@ -580,16 +590,7 @@ fn register_detached_job(
         &input.process_identity,
         options.owner_agent_id.clone(),
     )?;
-    let (agent, control_ownership) = match created {
-        CreateMultiAgentChildWithRuntimeOwnershipResult::Ok { agent, ownership } => (*agent, *ownership),
-        CreateMultiAgentChildWithRuntimeOwnershipResult::Err { error } => {
-            return Err(DetachedJobError::Launch(js_format!(
-                "Could not own detached {} job: {}",
-                input.agent_type.as_str(),
-                error.as_str()
-            )));
-        }
-    };
+    let (agent, control_ownership) = owned_child_parts(created, input)?;
     options.store.publish_lifecycle_coordinator_snapshot(&agent)?;
     let identity = detached_job_identity(options, input, &control_ownership, output_label)?;
     Ok(DetachedJobOwnership {
@@ -598,6 +599,35 @@ fn register_detached_job(
         control_ownership,
         identity,
     })
+}
+
+fn owned_child_parts(
+    created: CreateMultiAgentChildWithRuntimeOwnershipResult,
+    input: &RegisterDetachedJobInput,
+) -> Result<(AgentSnapshot, MultiAgentRuntimeOwnership), DetachedJobError> {
+    match created {
+        CreateMultiAgentChildWithRuntimeOwnershipResult::Ok { agent, ownership } => Ok((*agent, *ownership)),
+        CreateMultiAgentChildWithRuntimeOwnershipResult::Err { error } => Err(DetachedJobError::Launch(js_format!(
+            "Could not own detached {} job: {}",
+            input.agent_type.as_str(),
+            error.as_str()
+        ))),
+    }
+}
+
+/// Output file reference first, then any caller-supplied references.
+fn detached_job_file_refs(
+    input: &RegisterDetachedJobInput,
+    artifacts: &DetachedJobArtifacts,
+    output_label: &str,
+) -> Vec<AgentFileReference> {
+    let output_ref = AgentFileReference {
+        label: Some(output_label.into()),
+        path: artifacts.output_path.clone(),
+    };
+    std::iter::once(output_ref)
+        .chain(input.file_refs.iter().flatten().cloned())
+        .collect()
 }
 
 fn detached_job_identity(
@@ -649,12 +679,7 @@ fn detached_child_request(
             slot: None,
             transcript: None,
             event_stream: None,
-            worker: Some(AgentWorkerAdapter {
-                adapter: AgentWorkerAdapterKind::Runtime,
-                handle_id: input.worker_handle_id.clone(),
-                cwd: Some(input.cwd.clone()),
-                tool_call_id: input.tool_call_id.clone(),
-            }),
+            worker: Some(detached_worker_adapter(input)),
         },
         agent_id: Some(input.job_id.clone()),
         detached: input.detached,
@@ -664,5 +689,14 @@ fn detached_child_request(
             duration_ms: None,
             tool_call_id: None,
         }),
+    }
+}
+
+fn detached_worker_adapter(input: &RegisterDetachedJobInput) -> AgentWorkerAdapter {
+    AgentWorkerAdapter {
+        adapter: AgentWorkerAdapterKind::Runtime,
+        handle_id: input.worker_handle_id.clone(),
+        cwd: Some(input.cwd.clone()),
+        tool_call_id: input.tool_call_id.clone(),
     }
 }

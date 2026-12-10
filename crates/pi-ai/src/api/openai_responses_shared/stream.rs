@@ -73,20 +73,15 @@ fn create_slot(
 ) -> Option<()> {
     match item.get("type").and_then(ingress_metadata_text).as_deref() {
         Some("reasoning") => {
-            output
-                .content
-                .push(AssistantContent::Thinking(ThinkingContent::new("")));
-            let content_index = output.content.len() - 1;
+            let content_index = push_block(output, AssistantContent::Thinking(ThinkingContent::new("")));
             slots.insert(output_index, Slot::Thinking { content_index });
             sender.push(AssistantMessageEvent::ThinkingStart {
                 content_index,
                 partial: output.clone(),
             });
-            Some(())
         }
         Some("message") => {
-            output.content.push(AssistantContent::Text(TextContent::new("")));
-            let content_index = output.content.len() - 1;
+            let content_index = push_block(output, AssistantContent::Text(TextContent::new("")));
             slots.insert(
                 output_index,
                 Slot::Text {
@@ -98,21 +93,24 @@ fn create_slot(
                 content_index,
                 partial: output.clone(),
             });
-            Some(())
         }
         Some("function_call") => {
-            let block = initial_tool_call(item);
-            output.content.push(AssistantContent::ToolCall(block));
-            let content_index = output.content.len() - 1;
+            let content_index = push_block(output, AssistantContent::ToolCall(initial_tool_call(item)));
             slots.insert(output_index, Slot::ToolCall { content_index });
             sender.push(AssistantMessageEvent::ToolCallStart {
                 content_index,
                 partial: output.clone(),
             });
-            Some(())
         }
-        _ => None,
+        _ => return None,
     }
+    Some(())
+}
+
+/// Appends an empty content block and returns its index.
+fn push_block(output: &mut AssistantMessage, block: AssistantContent) -> usize {
+    output.content.push(block);
+    output.content.len() - 1
 }
 
 fn initial_tool_call(item: &JsValue) -> ToolCall {

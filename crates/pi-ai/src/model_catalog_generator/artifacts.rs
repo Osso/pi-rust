@@ -89,6 +89,17 @@ fn materialize_provider(models: &JsValue) -> Result<JsValue, GeneratorError> {
     }
     Ok(JsValue::Object(output))
 }
+/// Deletes every `*.json` file directly under `providers`.
+fn remove_provider_json_files(filesystem: &mut dyn CatalogFileSystem, providers: &Path) -> Result<(), GeneratorError> {
+    for name in filesystem.read_dir(providers)? {
+        if name.units().ends_with(JsString::from(".json").units()) {
+            let path = providers.join(pi_js_compat::js_json::encode_node_utf8(&name));
+            filesystem.remove(&path)?;
+        }
+    }
+    Ok(())
+}
+
 impl Generator<'_> {
     pub fn generate(&mut self, root: &Path) -> Result<JsValue, GeneratorError> {
         self.generate_with_filesystem(root, &mut NativeCatalogFileSystem)
@@ -101,12 +112,7 @@ impl Generator<'_> {
         let catalog = self.generate_catalog()?;
         let providers = root.join("crates/pi-ai/data/providers");
         // No staging, manifest or rollback: a failure leaves the source's partial writes.
-        for name in filesystem.read_dir(&providers)? {
-            if name.units().ends_with(JsString::from(".json").units()) {
-                let path = providers.join(pi_js_compat::js_json::encode_node_utf8(&name));
-                filesystem.remove(&path)?;
-            }
-        }
+        remove_provider_json_files(filesystem, &providers)?;
         for (provider, models) in entries(&catalog) {
             let materialized = materialize_provider(models)?;
             let filename = pi_js_compat::js_json::encode_node_utf8(provider) + ".json";
@@ -134,6 +140,11 @@ impl Generator<'_> {
             "log",
             "Generated crates/pi-ai/src/providers/model_catalogs_generated.rs",
         );
+        self.log_model_statistics();
+        Ok(catalog)
+    }
+
+    fn log_model_statistics(&mut self) {
         self.log("log", "\nModel Statistics:");
         self.log("log", &format!("  Total tool-capable models: {}", self.total_models));
         self.log("log", &format!("  Reasoning-capable models: {}", self.reasoning_models));
@@ -144,6 +155,5 @@ impl Generator<'_> {
                 args: vec![JsValue::String(message).into()],
             });
         }
-        Ok(catalog)
     }
 }

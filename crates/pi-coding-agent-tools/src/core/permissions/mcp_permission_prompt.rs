@@ -211,6 +211,17 @@ fn unblocked_permission_result() -> ToolCallEventResult {
     }
 }
 
+fn close_permission_notification(handle: Option<Box<dyn DesktopNotificationHandle>>) {
+    if let Some(handle) = handle
+        && let Err(error) = handle.close()
+    {
+        crate::core::desktop_notification::report_callback_error(
+            "Failed to close permission prompt desktop notification:",
+            &error,
+        );
+    }
+}
+
 async fn request_tool_permission(
     options: PermissionPromptHandlerOptions,
     event: &mut ToolCallEvent,
@@ -246,14 +257,7 @@ async fn request_tool_permission(
     .await;
 
     // Catch notification close errors even after the tool call fails.
-    if let Some(handle) = notification_handle
-        && let Err(error) = handle.close()
-    {
-        crate::core::desktop_notification::report_callback_error(
-            "Failed to close permission prompt desktop notification:",
-            &error,
-        );
-    }
+    close_permission_notification(notification_handle);
 
     let decision = match response {
         Ok(response) => parse_permission_prompt_decision(&response),

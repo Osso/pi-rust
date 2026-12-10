@@ -621,69 +621,93 @@ impl<'de> Deserialize<'de> for AssistantMessageEvent {
             .get("type")
             .and_then(JsValue::as_string)
             .ok_or_else(|| D::Error::custom("event type must be a string"))?;
-        macro_rules! field {
-            ($key:literal) => {
-                js_json::from_value(value.get($key).ok_or_else(|| D::Error::missing_field($key))?)
-                    .map_err(D::Error::custom)?
-            };
+        let tag = tag.to_utf8().map_err(D::Error::custom)?;
+        match tag.as_str() {
+            "start" => Ok(Self::Start {
+                partial: event_field(&value, "partial")?,
+            }),
+            "done" => Ok(Self::Done {
+                reason: event_field(&value, "reason")?,
+                message: event_field(&value, "message")?,
+            }),
+            "error" => Ok(Self::Error {
+                reason: event_field(&value, "reason")?,
+                error: event_field(&value, "error")?,
+            }),
+            "text_start" | "text_delta" | "text_end" => text_event(&tag, &value),
+            "thinking_start" | "thinking_delta" | "thinking_end" => thinking_event(&tag, &value),
+            "toolcall_start" | "toolcall_delta" | "toolcall_end" => tool_call_event(&tag, &value),
+            other => Err(D::Error::custom(format!("unknown event type: {other}"))),
         }
-        Ok(match tag.to_utf8().map_err(D::Error::custom)?.as_str() {
-            "start" => Self::Start {
-                partial: field!("partial"),
-            },
-            "text_start" => Self::TextStart {
-                content_index: field!("contentIndex"),
-                partial: field!("partial"),
-            },
-            "text_delta" => Self::TextDelta {
-                content_index: field!("contentIndex"),
-                delta: field!("delta"),
-                partial: field!("partial"),
-            },
-            "text_end" => Self::TextEnd {
-                content_index: field!("contentIndex"),
-                content: field!("content"),
-                partial: field!("partial"),
-            },
-            "thinking_start" => Self::ThinkingStart {
-                content_index: field!("contentIndex"),
-                partial: field!("partial"),
-            },
-            "thinking_delta" => Self::ThinkingDelta {
-                content_index: field!("contentIndex"),
-                delta: field!("delta"),
-                partial: field!("partial"),
-            },
-            "thinking_end" => Self::ThinkingEnd {
-                content_index: field!("contentIndex"),
-                content: field!("content"),
-                partial: field!("partial"),
-            },
-            "toolcall_start" => Self::ToolCallStart {
-                content_index: field!("contentIndex"),
-                partial: field!("partial"),
-            },
-            "toolcall_delta" => Self::ToolCallDelta {
-                content_index: field!("contentIndex"),
-                delta: field!("delta"),
-                partial: field!("partial"),
-            },
-            "toolcall_end" => Self::ToolCallEnd {
-                content_index: field!("contentIndex"),
-                tool_call: field!("toolCall"),
-                partial: field!("partial"),
-            },
-            "done" => Self::Done {
-                reason: field!("reason"),
-                message: field!("message"),
-            },
-            "error" => Self::Error {
-                reason: field!("reason"),
-                error: field!("error"),
-            },
-            other => return Err(D::Error::custom(format!("unknown event type: {other}"))),
-        })
     }
+}
+
+/// Required event field; a missing key reports `missing_field`.
+fn event_field<T: serde::de::DeserializeOwned, E: serde::de::Error>(
+    value: &JsValue,
+    key: &'static str,
+) -> Result<T, E> {
+    js_json::from_value(value.get(key).ok_or_else(|| E::missing_field(key))?).map_err(E::custom)
+}
+
+fn text_event<E: serde::de::Error>(tag: &str, value: &JsValue) -> Result<AssistantMessageEvent, E> {
+    let content_index = event_field(value, "contentIndex")?;
+    Ok(match tag {
+        "text_start" => AssistantMessageEvent::TextStart {
+            content_index,
+            partial: event_field(value, "partial")?,
+        },
+        "text_delta" => AssistantMessageEvent::TextDelta {
+            content_index,
+            delta: event_field(value, "delta")?,
+            partial: event_field(value, "partial")?,
+        },
+        _ => AssistantMessageEvent::TextEnd {
+            content_index,
+            content: event_field(value, "content")?,
+            partial: event_field(value, "partial")?,
+        },
+    })
+}
+
+fn thinking_event<E: serde::de::Error>(tag: &str, value: &JsValue) -> Result<AssistantMessageEvent, E> {
+    let content_index = event_field(value, "contentIndex")?;
+    Ok(match tag {
+        "thinking_start" => AssistantMessageEvent::ThinkingStart {
+            content_index,
+            partial: event_field(value, "partial")?,
+        },
+        "thinking_delta" => AssistantMessageEvent::ThinkingDelta {
+            content_index,
+            delta: event_field(value, "delta")?,
+            partial: event_field(value, "partial")?,
+        },
+        _ => AssistantMessageEvent::ThinkingEnd {
+            content_index,
+            content: event_field(value, "content")?,
+            partial: event_field(value, "partial")?,
+        },
+    })
+}
+
+fn tool_call_event<E: serde::de::Error>(tag: &str, value: &JsValue) -> Result<AssistantMessageEvent, E> {
+    let content_index = event_field(value, "contentIndex")?;
+    Ok(match tag {
+        "toolcall_start" => AssistantMessageEvent::ToolCallStart {
+            content_index,
+            partial: event_field(value, "partial")?,
+        },
+        "toolcall_delta" => AssistantMessageEvent::ToolCallDelta {
+            content_index,
+            delta: event_field(value, "delta")?,
+            partial: event_field(value, "partial")?,
+        },
+        _ => AssistantMessageEvent::ToolCallEnd {
+            content_index,
+            tool_call: event_field(value, "toolCall")?,
+            partial: event_field(value, "partial")?,
+        },
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

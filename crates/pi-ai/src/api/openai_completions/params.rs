@@ -213,6 +213,16 @@ fn insert_chat_reasoning_params(
     }
 }
 
+/// Inserts `reasoning: {effort}` when an effort value is mapped.
+fn insert_reasoning_effort_object(params: &mut JsObject, mapped: Option<JsString>) {
+    if let Some(mapped) = mapped {
+        params.insert(
+            "reasoning".into(),
+            lossless_object(vec![("effort", JsValue::String(mapped))]),
+        );
+    }
+}
+
 fn insert_chat_effort_params(
     params: &mut JsObject,
     model: &Model,
@@ -226,25 +236,13 @@ fn insert_chat_effort_params(
         ThinkingFormat::Deepseek => {
             insert_deepseek_effort_params(params, model, effort, compat.supports_reasoning_effort);
         }
-        ThinkingFormat::Openrouter => {
-            if let Some(mapped) = effort_or_none(model, effort) {
-                params.insert(
-                    "reasoning".into(),
-                    lossless_object(vec![("effort", JsValue::String(mapped))]),
-                );
-            }
-        }
+        ThinkingFormat::Openrouter => insert_reasoning_effort_object(params, effort_or_none(model, effort)),
         ThinkingFormat::AntLing if effort.is_some() => {
-            if let Some(mapped) = effort
+            let mapped = effort
                 .and_then(ModelThinkingLevel::parse)
                 .and_then(|level| map_value(model, level))
-                .flatten()
-            {
-                params.insert(
-                    "reasoning".into(),
-                    lossless_object(vec![("effort", JsValue::String(mapped))]),
-                );
-            }
+                .flatten();
+            insert_reasoning_effort_object(params, mapped);
         }
         ThinkingFormat::Together => {
             params.insert(

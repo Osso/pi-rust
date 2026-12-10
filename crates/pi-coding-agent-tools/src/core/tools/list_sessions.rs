@@ -64,12 +64,12 @@ pub fn parameters() -> &'static Value {
     })
 }
 
+fn labelled_field(label: &str, value: Option<&JsString>) -> JsString {
+    value.map(|value| JsString::from(label) + value).unwrap_or_default()
+}
+
 fn format_session_line(session: &SessionDirectoryEntry) -> JsString {
-    let name = session
-        .name
-        .as_ref()
-        .map(|name| js_format!(" name={}", name))
-        .unwrap_or_default();
+    let name = labelled_field(" name=", session.name.as_ref());
     let goal = session
         .goal
         .as_ref()
@@ -78,11 +78,7 @@ fn format_session_line(session: &SessionDirectoryEntry) -> JsString {
             js_format!(" goal={}", encoded)
         })
         .unwrap_or_default();
-    let cwd = session
-        .cwd
-        .as_ref()
-        .map(|cwd| js_format!(" cwd={}", cwd))
-        .unwrap_or_default();
+    let cwd = labelled_field(" cwd=", session.cwd.as_ref());
     let pid = match session.pid {
         Some(pid) => format!("pid={pid}"),
         None => "pid=null".to_owned(),

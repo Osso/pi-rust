@@ -57,6 +57,25 @@ pub struct LoadSkillsOptions {
     pub include_defaults: bool,
 }
 
+fn resolve_skill_path(raw: &JsString, cwd: &JsString) -> Result<JsString, JsString> {
+    let options = PathInputOptions {
+        trim: true,
+        ..Default::default()
+    };
+    resolve_path(raw, cwd, &options).map_err(|error| error.message().clone())
+}
+
+/// Explicit paths inside the default skill roots keep that root's source only when defaults are off.
+fn explicit_skill_source(path: &JsString, include_defaults: bool, user: &JsString, project: &JsString) -> &'static str {
+    if !include_defaults && is_under_path(path, user) {
+        "user"
+    } else if !include_defaults && is_under_path(path, project) {
+        "project"
+    } else {
+        "path"
+    }
+}
+
 pub fn load_skills(options: &LoadSkillsOptions) -> Result<LoadSkillsResult, JsString> {
     let process_cwd = process_cwd().map_err(|error| error.message().clone())?;
     let cwd = resolve_path(&options.cwd, &process_cwd, &Default::default()).map_err(|error| error.message().clone())?;
@@ -76,26 +95,12 @@ pub fn load_skills(options: &LoadSkillsOptions) -> Result<LoadSkillsResult, JsSt
         )?);
     }
     for raw in &options.skill_paths {
-        let path = resolve_path(
-            raw,
-            &cwd,
-            &PathInputOptions {
-                trim: true,
-                ..Default::default()
-            },
-        )
-        .map_err(|error| error.message().clone())?;
+        let path = resolve_skill_path(raw, &cwd)?;
         if !exists_sync(&path) {
             loaded.diagnostics.push(warning("skill path does not exist", &path));
             continue;
         }
-        let source = if !options.include_defaults && is_under_path(&path, &user) {
-            "user"
-        } else if !options.include_defaults && is_under_path(&path, &project) {
-            "project"
-        } else {
-            "path"
-        };
+        let source = explicit_skill_source(&path, options.include_defaults, &user, &project);
         loaded.add(load_explicit_skill_path(&path, &source.into())?);
     }
     loaded.diagnostics.extend(loaded.collisions);
@@ -327,21 +332,13 @@ fn validate_skill(
     let description = frontmatter.get("description").and_then(JsValue::as_string);
     let has_skill_description = description.is_some_and(|description| !description.trim().is_empty());
     if !is_declared_skill && !has_skill_description {
-        return LoadSkillsResult {
-            skills: vec![],
-            diagnostics: Vec::new(),
-        };
+        return LoadSkillsResult::default();
     }
     let mut diagnostics: Vec<_> = validate_description(description)
         .into_iter()
         .map(|message| warning(message, path))
         .collect();
-    let name = frontmatter
-        .get("name")
-        .and_then(JsValue::as_string)
-        .filter(|name| !name.is_empty())
-        .cloned()
-        .unwrap_or_else(|| node_basename(&directory));
+    let name = skill_name(frontmatter, &directory);
     diagnostics.extend(validate_name(&name).into_iter().map(|message| warning(message, path)));
     let Some(description) = description.filter(|description| !description.trim().is_empty()) else {
         return LoadSkillsResult {
@@ -361,6 +358,16 @@ fn validate_skill(
         skills: vec![skill],
         diagnostics,
     }
+}
+
+/// Frontmatter `name`, or the skill directory name when it is missing or empty.
+fn skill_name(frontmatter: &JsValue, directory: &JsString) -> JsString {
+    frontmatter
+        .get("name")
+        .and_then(JsValue::as_string)
+        .filter(|name| !name.is_empty())
+        .cloned()
+        .unwrap_or_else(|| node_basename(directory))
 }
 
 fn create_skill_source_info(path: &JsString, base: &JsString, source: &JsString) -> SourceInfo {

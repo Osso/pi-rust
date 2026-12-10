@@ -155,20 +155,35 @@ impl AgentTool for WriteTool {
     }
 }
 
+fn required_string_param<'a>(params: &'a JsValue, key: &str) -> Result<&'a JsString, ToolError> {
+    params
+        .get(key)
+        .and_then(JsValue::as_string)
+        .ok_or_else(|| ToolError::new(js_format!("write tool requires a string {}", key)))
+}
+
+fn write_success_result(content: &JsString, path: &JsString) -> AgentToolResult {
+    let content_byte_length = node_utf8_len(content.units());
+    AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(js_format!(
+            "Successfully wrote {} bytes to {}",
+            content_byte_length,
+            path
+        )))],
+        details: None,
+        is_error: None,
+        terminate: None,
+    }
+}
+
 async fn execute_write(
     cwd: &JsString,
     operations: Arc<dyn WriteOperations>,
     params: JsValue,
     signal: Option<AbortSignal>,
 ) -> Result<AgentToolResult, ToolError> {
-    let path = params
-        .get("path")
-        .and_then(JsValue::as_string)
-        .ok_or_else(|| ToolError::new("write tool requires a string path"))?;
-    let content = params
-        .get("content")
-        .and_then(JsValue::as_string)
-        .ok_or_else(|| ToolError::new("write tool requires a string content"))?;
+    let path = required_string_param(&params, "path")?;
+    let content = required_string_param(&params, "content")?;
     let absolute_path = resolve_to_cwd(path, cwd).map_err(|error| ToolError::new(error.message().clone()))?;
     let directory = node_dirname(&absolute_path);
     with_file_mutation_queue(&absolute_path, || async {
@@ -183,17 +198,7 @@ async fn execute_write(
             .await
             .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?;
         check_aborted(signal.as_ref())?;
-        let content_byte_length = node_utf8_len(content.units());
-        Ok(AgentToolResult {
-            content: vec![TextOrImageContent::Text(TextContent::new(js_format!(
-                "Successfully wrote {} bytes to {}",
-                content_byte_length,
-                path
-            )))],
-            details: None,
-            is_error: None,
-            terminate: None,
-        })
+        Ok(write_success_result(content, path))
     })
     .await
     .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?

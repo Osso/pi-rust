@@ -104,18 +104,7 @@ impl ContextTool<Option<ExtensionContext>> for AskSupervisorTool {
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         Box::pin(async move {
             let context = context.ok_or_else(|| ToolError::new("ask_supervisor requires a control database path"))?;
-            if context.no_supervisor()? {
-                return Err(ToolError::new(
-                    "Supervisor advisory is unavailable in standalone worker mode",
-                ));
-            }
-            assert_main_session(&context, NAME)?;
-            let control_db_path = require_control_db_path(&context, NAME)?;
-            let session_manager = context.session_manager()?;
-            let sender_session_id = session_manager.get_session_id().clone();
-            if sender_session_id.is_empty() {
-                return Err(ToolError::new("ask_supervisor requires a persisted session id"));
-            }
+            let (control_db_path, sender_session_id) = advisory_sender(&context)?;
             let params: AskSupervisorParams =
                 pi_js_compat::js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
             let cwd = context.cwd()?;
@@ -133,11 +122,7 @@ impl ContextTool<Option<ExtensionContext>> for AskSupervisorTool {
             })
             .await
             .map_err(|error| ToolError::new(error.to_string()))?;
-            let answer = match response {
-                SupervisorResponse::Advisory { answer } => answer,
-                SupervisorResponse::Error { reason } => return Err(ToolError::new(reason)),
-                _ => return Err(ToolError::new("Invalid Supervisor advisory response")),
-            };
+            let answer = advisory_answer(response)?;
             Ok(text_result(
                 answer.clone(),
                 pi_js_compat::js_json!({
@@ -147,6 +132,31 @@ impl ContextTool<Option<ExtensionContext>> for AskSupervisorTool {
                 }),
             ))
         })
+    }
+}
+
+/// Control database path and session id of a main session allowed to ask the Supervisor.
+fn advisory_sender(context: &ExtensionContext) -> Result<(JsString, JsString), ToolError> {
+    if context.no_supervisor()? {
+        return Err(ToolError::new(
+            "Supervisor advisory is unavailable in standalone worker mode",
+        ));
+    }
+    assert_main_session(context, NAME)?;
+    let control_db_path = require_control_db_path(context, NAME)?;
+    let session_manager = context.session_manager()?;
+    let sender_session_id = session_manager.get_session_id().clone();
+    if sender_session_id.is_empty() {
+        return Err(ToolError::new("ask_supervisor requires a persisted session id"));
+    }
+    Ok((control_db_path, sender_session_id))
+}
+
+fn advisory_answer(response: SupervisorResponse) -> Result<JsString, ToolError> {
+    match response {
+        SupervisorResponse::Advisory { answer } => Ok(answer),
+        SupervisorResponse::Error { reason } => Err(ToolError::new(reason)),
+        _ => Err(ToolError::new("Invalid Supervisor advisory response")),
     }
 }
 

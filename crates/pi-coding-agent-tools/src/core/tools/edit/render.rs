@@ -273,6 +273,24 @@ fn apply_edit_preview_completion(
     invalidate();
 }
 
+fn state_flag(state: &Value, key: &str) -> bool {
+    state.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+/// Drops the preview for previous arguments and records the new arguments key.
+fn reset_preview_state(state: &mut Value, args_key: Option<&JsString>) {
+    let Value::Object(state) = state else {
+        return;
+    };
+    state.shift_remove(PREVIEW_KEY);
+    match args_key {
+        Some(key) => state.insert(PREVIEW_ARGS_KEY.to_owned().into(), Value::String(key.clone())),
+        None => state.shift_remove(PREVIEW_ARGS_KEY),
+    };
+    state.insert(PREVIEW_PENDING_KEY.to_owned().into(), Value::Bool(false));
+    state.insert(SETTLED_ERROR_KEY.to_owned().into(), Value::Bool(false));
+}
+
 /// `renderCall` for the edit tool.
 pub fn render_call(args: &JsValue, theme: &Theme, context: &ToolRenderContext) -> Result<ComponentRef, HandlerError> {
     let component = get_edit_call_component(context);
@@ -283,25 +301,14 @@ pub fn render_call(args: &JsValue, theme: &Theme, context: &ToolRenderContext) -
 
     let state_snapshot = context.state.get();
     if preview_args_key_from_state(&state_snapshot) != args_key {
-        context.state.update(|state| {
-            if let Value::Object(state) = state {
-                state.shift_remove(PREVIEW_KEY);
-                match &args_key {
-                    Some(key) => state.insert(PREVIEW_ARGS_KEY.to_owned().into(), Value::String(key.clone())),
-                    None => state.shift_remove(PREVIEW_ARGS_KEY),
-                };
-                state.insert(PREVIEW_PENDING_KEY.to_owned().into(), Value::Bool(false));
-                state.insert(SETTLED_ERROR_KEY.to_owned().into(), Value::Bool(false));
-            }
-        });
+        context
+            .state
+            .update(|state| reset_preview_state(state, args_key.as_ref()));
     }
 
     let state_snapshot = context.state.get();
     let has_preview = state_snapshot.get(PREVIEW_KEY).is_some();
-    let preview_pending = state_snapshot
-        .get(PREVIEW_PENDING_KEY)
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let preview_pending = state_flag(&state_snapshot, PREVIEW_PENDING_KEY);
     if context.args_complete
         && let Some((path, edits, _)) = preview_input
         && !has_preview
@@ -319,10 +326,7 @@ pub fn render_call(args: &JsValue, theme: &Theme, context: &ToolRenderContext) -
 
     let state_snapshot = context.state.get();
     let preview = preview_from_state(&state_snapshot);
-    let settled_error = state_snapshot
-        .get(SETTLED_ERROR_KEY)
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
+    let settled_error = state_flag(&state_snapshot, SETTLED_ERROR_KEY);
     fill_edit_call_component(&component, args, preview.as_ref(), settled_error, theme, &context.cwd)
         .map_err(HandlerError::from)?;
     Ok(component)

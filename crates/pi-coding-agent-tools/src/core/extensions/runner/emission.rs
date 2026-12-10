@@ -4,6 +4,23 @@ use super::*;
 
 mod tool_events;
 
+fn read_shared_prompt(prompt: &Mutex<JsString>) -> JsString {
+    prompt.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+}
+
+fn combine_before_agent_start(
+    messages: Vec<CustomMessagePayload>,
+    system_prompt: Option<JsString>,
+) -> Option<BeforeAgentStartCombinedResult> {
+    if messages.is_empty() && system_prompt.is_none() {
+        return None;
+    }
+    Some(BeforeAgentStartCombinedResult {
+        messages: (!messages.is_empty()).then_some(messages),
+        system_prompt,
+    })
+}
+
 macro_rules! dispatch_void {
     ($runner:expr, $event:expr, $ctx:expr, $field:ident) => {
         $runner
@@ -268,10 +285,7 @@ impl ExtensionRunner {
         true
     }
 
-    async fn emit_void(&self, event: &mut ExtensionEvent, ctx: &ExtensionContext) {
-        if self.emit_session_void(event, ctx).await {
-            return;
-        }
+    async fn emit_agent_void(&self, event: &mut ExtensionEvent, ctx: &ExtensionContext) -> bool {
         match event {
             ExtensionEvent::AfterProviderResponse(event) => {
                 dispatch_void!(self, event, ctx, after_provider_response)
@@ -295,6 +309,16 @@ impl ExtensionRunner {
             ExtensionEvent::TurnEnd(event) => {
                 dispatch_void!(self, event, ctx, turn_end)
             }
+            _ => return false,
+        }
+        true
+    }
+
+    async fn emit_void(&self, event: &mut ExtensionEvent, ctx: &ExtensionContext) {
+        if self.emit_session_void(event, ctx).await || self.emit_agent_void(event, ctx).await {
+            return;
+        }
+        match event {
             ExtensionEvent::MessageStart(event) => {
                 dispatch_void!(self, event, ctx, message_start)
             }
@@ -483,12 +507,7 @@ impl ExtensionRunner {
         let current_system_prompt = Arc::new(Mutex::new(system_prompt.to_owned()));
         let getter = {
             let current_system_prompt = Arc::clone(&current_system_prompt);
-            Arc::new(move || {
-                current_system_prompt
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone()
-            })
+            Arc::new(move || read_shared_prompt(&current_system_prompt))
         };
         let ctx = self.create_context().with_system_prompt_override(getter);
         let mut messages = Vec::new();
@@ -498,17 +517,12 @@ impl ExtensionRunner {
             let event = BeforeAgentStartEvent {
                 prompt: prompt.to_owned(),
                 images: images.clone(),
-                system_prompt: current_system_prompt
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone(),
+                system_prompt: read_shared_prompt(&current_system_prompt),
                 system_prompt_options: system_prompt_options.clone(),
             };
             match handler.call(event, ctx.clone()).await {
                 Ok(Some(handler_result)) => {
-                    if let Some(message) = handler_result.message {
-                        messages.push(message);
-                    }
+                    messages.extend(handler_result.message);
                     if let Some(system_prompt) = handler_result.system_prompt {
                         *current_system_prompt
                             .lock()
@@ -521,22 +535,8 @@ impl ExtensionRunner {
             }
         }
 
-        if messages.is_empty() && !system_prompt_modified {
-            return None;
-        }
-        Some(BeforeAgentStartCombinedResult {
-            messages: if messages.is_empty() { None } else { Some(messages) },
-            system_prompt: if system_prompt_modified {
-                Some(
-                    current_system_prompt
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clone(),
-                )
-            } else {
-                None
-            },
-        })
+        let modified_prompt = system_prompt_modified.then(|| read_shared_prompt(&current_system_prompt));
+        combine_before_agent_start(messages, modified_prompt)
     }
 
     pub async fn emit_resources_discover(

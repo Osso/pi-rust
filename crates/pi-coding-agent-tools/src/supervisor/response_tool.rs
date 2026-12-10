@@ -18,46 +18,47 @@ fn string_property(description: &str) -> Value {
     json!({"type": "string", "description": description})
 }
 
+const RESPONSE_KINDS: [&str; 11] = [
+    "approve", "reject", "complete", "continue", "pause", "wait", "set", "advisory", "answer", "escalate", "error",
+];
+
+fn response_kind_schema() -> Value {
+    let variants: Vec<Value> = RESPONSE_KINDS
+        .iter()
+        .map(|kind| json!({"type": "string", "const": kind}))
+        .collect();
+    json!({ "anyOf": variants })
+}
+
+fn question_answers_schema() -> Value {
+    let answer_entry = json!({
+        "type": "object",
+        "properties": {
+            "answer": string_property("The answer: an option label, comma-separated labels, or free text."),
+            "reason": string_property("Short reason naming the evidence for this answer.")
+        },
+        "required": ["answer", "reason"]
+    });
+    json!({
+        "type": "object",
+        "patternProperties": { "^.*$": answer_entry },
+        "description": "Question answers keyed by exact question text, for kind answer."
+    })
+}
+
 /// TypeBox schema for the response parameters.
 pub fn supervisor_response_parameters() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "kind": {
-                "anyOf": [
-                    {"type": "string", "const": "approve"},
-                    {"type": "string", "const": "reject"},
-                    {"type": "string", "const": "complete"},
-                    {"type": "string", "const": "continue"},
-                    {"type": "string", "const": "pause"},
-                    {"type": "string", "const": "wait"},
-                    {"type": "string", "const": "set"},
-                    {"type": "string", "const": "advisory"},
-                    {"type": "string", "const": "answer"},
-                    {"type": "string", "const": "escalate"},
-                    {"type": "string", "const": "error"}
-                ]
-            },
+            "kind": response_kind_schema(),
             "reason": string_property("Why this decision applies."),
             "instructions": string_property(
                 "Generic active-goal reminder, or the smallest evidence-backed corrective action."
             ),
             "objective": string_property("Additive objective for goal set decisions."),
             "answer": string_property("Text answer for advisory decisions."),
-            "answers": {
-                "type": "object",
-                "patternProperties": {
-                    "^.*$": {
-                        "type": "object",
-                        "properties": {
-                            "answer": string_property("The answer: an option label, comma-separated labels, or free text."),
-                            "reason": string_property("Short reason naming the evidence for this answer.")
-                        },
-                        "required": ["answer", "reason"]
-                    }
-                },
-                "description": "Question answers keyed by exact question text, for kind answer."
-            }
+            "answers": question_answers_schema()
         },
         "required": ["kind"]
     })

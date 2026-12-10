@@ -117,42 +117,15 @@ fn valid_label_context(points: &[u32], index: usize, point: u32) -> bool {
     }
 }
 
+/// Virama code points (Unicode canonical combining class 9).
+const VIRAMAS: [u32; 32] = [
+    0x094d, 0x09cd, 0x0a4d, 0x0acd, 0x0b4d, 0x0bcd, 0x0c4d, 0x0ccd, 0x0d3b, 0x0d3c, 0x0d4d, 0x0dca, 0x1b44, 0x1baa,
+    0x1bab, 0xa9c0, 0x11046, 0x1107f, 0x110b9, 0x11133, 0x11134, 0x111c0, 0x11235, 0x1134d, 0x11442, 0x114c2, 0x115bf,
+    0x1163f, 0x116b6, 0x11c3f, 0x11d44, 0x11d45,
+];
+
 fn is_virama(point: u32) -> bool {
-    matches!(
-        point,
-        0x094d
-            | 0x09cd
-            | 0x0a4d
-            | 0x0acd
-            | 0x0b4d
-            | 0x0bcd
-            | 0x0c4d
-            | 0x0ccd
-            | 0x0d3b
-            | 0x0d3c
-            | 0x0d4d
-            | 0x0dca
-            | 0x1b44
-            | 0x1baa
-            | 0x1bab
-            | 0xa9c0
-            | 0x11046
-            | 0x1107f
-            | 0x110b9
-            | 0x11133
-            | 0x11134
-            | 0x111c0
-            | 0x11235
-            | 0x1134d
-            | 0x11442
-            | 0x114c2
-            | 0x115bf
-            | 0x1163f
-            | 0x116b6
-            | 0x11c3f
-            | 0x11d44
-            | 0x11d45
-    )
+    VIRAMAS.contains(&point)
 }
 
 fn adapt_bias(mut delta: u64, points: u64, first: bool) -> u64 {

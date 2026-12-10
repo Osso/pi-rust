@@ -22,7 +22,7 @@ impl DefaultResourceLoader {
                 diagnostics: result.diagnostics,
             }
         };
-        if let Some(override_fn) = &self.skills_override {
+        if let Some(override_fn) = &self.overrides.skills {
             skills_result = override_fn(skills_result);
         }
         let metadata_by_path = Some(&state.resource_metadata_by_path);
@@ -62,7 +62,7 @@ impl DefaultResourceLoader {
                 diagnostics: loaded.diagnostics.into_iter().chain(deduped.diagnostics).collect(),
             }
         };
-        if let Some(override_fn) = &self.prompts_override {
+        if let Some(override_fn) = &self.overrides.prompts {
             prompts_result = override_fn(prompts_result);
         }
         let metadata_by_path = Some(&state.resource_metadata_by_path);
@@ -93,7 +93,7 @@ impl DefaultResourceLoader {
             themes: deduped.themes,
             diagnostics: diagnostics.into_iter().chain(deduped.diagnostics).collect(),
         };
-        if let Some(override_fn) = &self.themes_override {
+        if let Some(override_fn) = &self.overrides.themes {
             themes_result = override_fn(themes_result);
         }
         let metadata_by_path = Some(&state.resource_metadata_by_path);
@@ -186,28 +186,13 @@ impl DefaultResourceLoader {
         if file_path.starts_with('<') && file_path.ends_with('>') {
             let inner = file_path.slice(1, file_path.len() - 1);
             let source = inner.split(':').next().unwrap_or_default();
-            return Ok(create_synthetic_source_info(
-                file_path,
-                &crate::core::source_info::SyntheticSourceInfoOptions {
-                    source: if source.is_empty() { "temporary".into() } else { source },
-                    scope: Some(SourceScope::Temporary),
-                    origin: Some(SourceOrigin::TopLevel),
-                    base_dir: None,
-                },
-            ));
+            let source = if source.is_empty() { "temporary".into() } else { source };
+            return Ok(top_level_source_info(file_path, source, SourceScope::Temporary, None));
         }
 
         let normalized_path = resolve_from_process_cwd(file_path)?;
         if let Some((root, scope)) = self.find_scoped_resource_root(&normalized_path) {
-            return Ok(create_synthetic_source_info(
-                file_path,
-                &crate::core::source_info::SyntheticSourceInfoOptions {
-                    source: "local".into(),
-                    scope: Some(scope),
-                    origin: Some(SourceOrigin::TopLevel),
-                    base_dir: Some(root),
-                },
-            ));
+            return Ok(top_level_source_info(file_path, "local".into(), scope, Some(root)));
         }
 
         let metadata =
@@ -217,14 +202,11 @@ impl DefaultResourceLoader {
         } else {
             node_dirname(&normalized_path)
         };
-        Ok(create_synthetic_source_info(
+        Ok(top_level_source_info(
             file_path,
-            &crate::core::source_info::SyntheticSourceInfoOptions {
-                source: "local".into(),
-                scope: Some(SourceScope::Temporary),
-                origin: Some(SourceOrigin::TopLevel),
-                base_dir: Some(base_dir),
-            },
+            "local".into(),
+            SourceScope::Temporary,
+            Some(base_dir),
         ))
     }
 
@@ -281,40 +263,29 @@ impl DefaultResourceLoader {
 
         for path in paths {
             let resolved = self.resolve_resource_path(path)?;
-            if !exists_sync(&resolved) {
-                diagnostics.push(ResourceDiagnostic {
-                    diagnostic_type: ResourceDiagnosticType::Warning,
-                    message: "theme path does not exist".into(),
-                    path: Some(resolved),
-                    collision: None,
-                });
-                continue;
-            }
-
-            let Ok(metadata) = fs::metadata(encode_node_utf8(&resolved)) else {
-                diagnostics.push(ResourceDiagnostic {
-                    diagnostic_type: ResourceDiagnosticType::Warning,
-                    message: "failed to read theme path".into(),
-                    path: Some(resolved),
-                    collision: None,
-                });
-                continue;
-            };
-            if metadata.is_dir() {
-                Self::load_themes_from_dir(&resolved, &mut themes, &mut diagnostics);
-            } else if metadata.is_file() && resolved.ends_with(".json") {
-                Self::load_theme_from_file(&resolved, &mut themes, &mut diagnostics);
-            } else {
-                diagnostics.push(ResourceDiagnostic {
-                    diagnostic_type: ResourceDiagnosticType::Warning,
-                    message: "theme path is not a json file".into(),
-                    path: Some(resolved),
-                    collision: None,
-                });
-            }
+            Self::load_theme_path(resolved, &mut themes, &mut diagnostics);
         }
 
         Ok((themes, diagnostics))
+    }
+
+    /// Loads one explicit theme path: a directory of themes or a single JSON file.
+    fn load_theme_path(resolved: JsString, themes: &mut Vec<Theme>, diagnostics: &mut Vec<ResourceDiagnostic>) {
+        if !exists_sync(&resolved) {
+            diagnostics.push(theme_path_warning("theme path does not exist", resolved));
+            return;
+        }
+        let Ok(metadata) = fs::metadata(encode_node_utf8(&resolved)) else {
+            diagnostics.push(theme_path_warning("failed to read theme path", resolved));
+            return;
+        };
+        if metadata.is_dir() {
+            Self::load_themes_from_dir(&resolved, themes, diagnostics);
+        } else if metadata.is_file() && resolved.ends_with(".json") {
+            Self::load_theme_from_file(&resolved, themes, diagnostics);
+        } else {
+            diagnostics.push(theme_path_warning("theme path is not a json file", resolved));
+        }
     }
 
     fn load_themes_from_dir(dir: &JsString, themes: &mut Vec<Theme>, diagnostics: &mut Vec<ResourceDiagnostic>) {
@@ -365,4 +336,30 @@ impl DefaultResourceLoader {
             }),
         }
     }
+}
+
+fn theme_path_warning(message: &str, path: JsString) -> ResourceDiagnostic {
+    ResourceDiagnostic {
+        diagnostic_type: ResourceDiagnosticType::Warning,
+        message: message.into(),
+        path: Some(path),
+        collision: None,
+    }
+}
+
+fn top_level_source_info(
+    file_path: &JsString,
+    source: JsString,
+    scope: SourceScope,
+    base_dir: Option<JsString>,
+) -> SourceInfo {
+    create_synthetic_source_info(
+        file_path,
+        &crate::core::source_info::SyntheticSourceInfoOptions {
+            source,
+            scope: Some(scope),
+            origin: Some(SourceOrigin::TopLevel),
+            base_dir,
+        },
+    )
 }

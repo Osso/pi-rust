@@ -96,27 +96,11 @@ async fn spawn_local_bash_child(
     let spawned = prepare_local_bash_command(command, cwd, &shell_config, env, output_file.as_ref())
         .map(|mut builder| builder.spawn());
     if let Some(file) = output_file {
-        nix::unistd::close(file).map_err(|error| {
-            ToolError::new(pi_js_compat::node_fs::node_fs_error(
-                &std::io::Error::from(error),
-                "close",
-                &JsString::default(),
-            ))
-        })?;
+        close_output_file(file)?;
     }
     let mut child = match spawned? {
         Ok(child) => child,
-        Err(error) => {
-            if pi_js_compat::node_child_process::spawn_error_is_async(&error)
-                && let Some(artifacts) = detach.and_then(|detach| detach.artifacts.as_ref())
-            {
-                remove_bash_artifacts(&artifacts.directory)?;
-            }
-            return Err(ToolError::new(
-                pi_js_compat::node_fs::node_spawn_error_record(&error, &shell_config.shell).message,
-            )
-            .into());
-        }
+        Err(error) => return Err(local_spawn_failure(&error, detach, &shell_config.shell)),
     };
     let child_pid = child.id();
     if let Some(pid) = child_pid {
@@ -127,6 +111,32 @@ async fn spawn_local_bash_child(
     }
 
     Ok((child, child_pid))
+}
+
+fn close_output_file(file: std::fs::File) -> Result<(), BashOperationError> {
+    nix::unistd::close(file).map_err(|error| {
+        ToolError::new(pi_js_compat::node_fs::node_fs_error(
+            &std::io::Error::from(error),
+            "close",
+            &JsString::default(),
+        ))
+        .into()
+    })
+}
+
+/// Spawn failure error; an asynchronous spawn failure also removes the detach artifacts.
+fn local_spawn_failure(
+    error: &std::io::Error,
+    detach: Option<&BashDetachOptions>,
+    shell: &JsString,
+) -> BashOperationError {
+    if pi_js_compat::node_child_process::spawn_error_is_async(error)
+        && let Some(artifacts) = detach.and_then(|detach| detach.artifacts.as_ref())
+        && let Err(cleanup_error) = remove_bash_artifacts(&artifacts.directory)
+    {
+        return cleanup_error.into();
+    }
+    ToolError::new(pi_js_compat::node_fs::node_spawn_error_record(error, shell).message).into()
 }
 
 fn spawn_bash_stdin_write(child: &mut tokio::process::Child, command: &JsString) {

@@ -156,47 +156,62 @@ pub struct RegisteredTool {
     pub source_info: SourceInfo,
 }
 
-#[derive(Clone, Default)]
-pub struct ExtensionHandlers {
-    pub project_trust: Vec<ProjectTrustHandlerHandle>,
-    pub resources_discover: Vec<HandlerHandle<ResourcesDiscoverEvent, ResourcesDiscoverResult>>,
-    pub session_start: Vec<HandlerHandle<SessionStartEvent, ()>>,
-    pub session_info_changed: Vec<HandlerHandle<SessionInfoChangedEvent, ()>>,
-    pub session_before_switch: Vec<HandlerHandle<SessionBeforeSwitchEvent, SessionBeforeSwitchResult>>,
-    pub session_before_fork: Vec<HandlerHandle<SessionBeforeForkEvent, SessionBeforeForkResult>>,
-    pub session_before_compact: Vec<HandlerHandle<SessionBeforeCompactEvent, SessionBeforeCompactResult>>,
-    pub compaction: Vec<HandlerHandle<CompactionEvent, CompactionEventResult>>,
-    pub background_compaction_start: Vec<HandlerHandle<BackgroundCompactionStartEvent, ()>>,
-    pub background_compaction_end: Vec<HandlerHandle<BackgroundCompactionEndEvent, ()>>,
-    pub session_compaction_source: Vec<HandlerHandle<SessionCompactionSourceEvent, SessionCompactionSourceResult>>,
-    pub session_compact: Vec<HandlerHandle<SessionCompactEvent, ()>>,
-    pub session_shutdown: Vec<HandlerHandle<SessionShutdownEvent, ()>>,
-    pub runtime_mailbox: Vec<HandlerHandle<RuntimeMailboxEvent, RuntimeMailboxEventResult>>,
-    pub session_before_tree: Vec<HandlerHandle<SessionBeforeTreeEvent, SessionBeforeTreeResult>>,
-    pub session_tree: Vec<HandlerHandle<SessionTreeEvent, ()>>,
-    pub context: Vec<HandlerHandle<ContextEvent, ContextEventResult>>,
-    pub before_provider_request: Vec<HandlerHandle<BeforeProviderRequestEvent, JsValue>>,
-    pub after_provider_response: Vec<HandlerHandle<AfterProviderResponseEvent, ()>>,
-    pub before_agent_start: Vec<HandlerHandle<BeforeAgentStartEvent, BeforeAgentStartEventResult>>,
-    pub agent_start: Vec<HandlerHandle<AgentStartEvent, ()>>,
-    pub model_request_start: Vec<HandlerHandle<ModelRequestStartEvent, ()>>,
-    pub model_request_end: Vec<HandlerHandle<ModelRequestEndEvent, ()>>,
-    pub agent_end: Vec<HandlerHandle<AgentEndEvent, ()>>,
-    pub agent_settled: Vec<HandlerHandle<AgentSettledEvent, ()>>,
-    pub turn_start: Vec<HandlerHandle<TurnStartEvent, ()>>,
-    pub turn_end: Vec<HandlerHandle<TurnEndEvent, ()>>,
-    pub message_start: Vec<HandlerHandle<MessageStartEvent, ()>>,
-    pub message_update: Vec<HandlerHandle<MessageUpdateEvent, ()>>,
-    pub message_end: Vec<HandlerHandle<MessageEndEvent, MessageEndEventResult>>,
-    pub tool_execution_start: Vec<HandlerHandle<ToolExecutionStartEvent, ()>>,
-    pub tool_execution_update: Vec<HandlerHandle<ToolExecutionUpdateEvent, ()>>,
-    pub tool_execution_end: Vec<HandlerHandle<ToolExecutionEndEvent, ()>>,
-    pub model_select: Vec<HandlerHandle<ModelSelectEvent, ()>>,
-    pub thinking_level_select: Vec<HandlerHandle<ThinkingLevelSelectEvent, ()>>,
-    pub tool_call: Vec<HandlerHandle<ToolCallEvent, ToolCallEventResult>>,
-    pub tool_result: Vec<HandlerHandle<ToolResultEvent, ToolResultEventResult>>,
-    pub user_bash: Vec<HandlerHandle<UserBashEvent, UserBashEventResult>>,
-    pub input: Vec<HandlerHandle<InputEvent, InputEventResult>>,
+/// Declares `ExtensionHandlers` and its per-event emptiness table from one field list.
+macro_rules! extension_handlers {
+    ($($field:ident: $handle:ty,)*) => {
+        #[derive(Clone, Default)]
+        pub struct ExtensionHandlers {
+            $(pub $field: $handle,)*
+        }
+
+        impl ExtensionHandlers {
+            fn event_lists(&self) -> [(&'static str, bool); 39] {
+                [$((stringify!($field), self.$field.is_empty()),)*]
+            }
+        }
+    };
+}
+
+extension_handlers! {
+    project_trust: Vec<ProjectTrustHandlerHandle>,
+    resources_discover: Vec<HandlerHandle<ResourcesDiscoverEvent, ResourcesDiscoverResult>>,
+    session_start: Vec<HandlerHandle<SessionStartEvent, ()>>,
+    session_info_changed: Vec<HandlerHandle<SessionInfoChangedEvent, ()>>,
+    session_before_switch: Vec<HandlerHandle<SessionBeforeSwitchEvent, SessionBeforeSwitchResult>>,
+    session_before_fork: Vec<HandlerHandle<SessionBeforeForkEvent, SessionBeforeForkResult>>,
+    session_before_compact: Vec<HandlerHandle<SessionBeforeCompactEvent, SessionBeforeCompactResult>>,
+    compaction: Vec<HandlerHandle<CompactionEvent, CompactionEventResult>>,
+    background_compaction_start: Vec<HandlerHandle<BackgroundCompactionStartEvent, ()>>,
+    background_compaction_end: Vec<HandlerHandle<BackgroundCompactionEndEvent, ()>>,
+    session_compaction_source: Vec<HandlerHandle<SessionCompactionSourceEvent, SessionCompactionSourceResult>>,
+    session_compact: Vec<HandlerHandle<SessionCompactEvent, ()>>,
+    session_shutdown: Vec<HandlerHandle<SessionShutdownEvent, ()>>,
+    runtime_mailbox: Vec<HandlerHandle<RuntimeMailboxEvent, RuntimeMailboxEventResult>>,
+    session_before_tree: Vec<HandlerHandle<SessionBeforeTreeEvent, SessionBeforeTreeResult>>,
+    session_tree: Vec<HandlerHandle<SessionTreeEvent, ()>>,
+    context: Vec<HandlerHandle<ContextEvent, ContextEventResult>>,
+    before_provider_request: Vec<HandlerHandle<BeforeProviderRequestEvent, JsValue>>,
+    after_provider_response: Vec<HandlerHandle<AfterProviderResponseEvent, ()>>,
+    before_agent_start: Vec<HandlerHandle<BeforeAgentStartEvent, BeforeAgentStartEventResult>>,
+    agent_start: Vec<HandlerHandle<AgentStartEvent, ()>>,
+    model_request_start: Vec<HandlerHandle<ModelRequestStartEvent, ()>>,
+    model_request_end: Vec<HandlerHandle<ModelRequestEndEvent, ()>>,
+    agent_end: Vec<HandlerHandle<AgentEndEvent, ()>>,
+    agent_settled: Vec<HandlerHandle<AgentSettledEvent, ()>>,
+    turn_start: Vec<HandlerHandle<TurnStartEvent, ()>>,
+    turn_end: Vec<HandlerHandle<TurnEndEvent, ()>>,
+    message_start: Vec<HandlerHandle<MessageStartEvent, ()>>,
+    message_update: Vec<HandlerHandle<MessageUpdateEvent, ()>>,
+    message_end: Vec<HandlerHandle<MessageEndEvent, MessageEndEventResult>>,
+    tool_execution_start: Vec<HandlerHandle<ToolExecutionStartEvent, ()>>,
+    tool_execution_update: Vec<HandlerHandle<ToolExecutionUpdateEvent, ()>>,
+    tool_execution_end: Vec<HandlerHandle<ToolExecutionEndEvent, ()>>,
+    model_select: Vec<HandlerHandle<ModelSelectEvent, ()>>,
+    thinking_level_select: Vec<HandlerHandle<ThinkingLevelSelectEvent, ()>>,
+    tool_call: Vec<HandlerHandle<ToolCallEvent, ToolCallEventResult>>,
+    tool_result: Vec<HandlerHandle<ToolResultEvent, ToolResultEventResult>>,
+    user_bash: Vec<HandlerHandle<UserBashEvent, UserBashEventResult>>,
+    input: Vec<HandlerHandle<InputEvent, InputEventResult>>,
 }
 
 impl ExtensionHandlers {
@@ -214,55 +229,6 @@ impl ExtensionHandlers {
         self.event_lists()
             .into_iter()
             .any(|(name, empty)| name == event_type && !empty)
-    }
-
-    fn event_lists(&self) -> [(&'static str, bool); 39] {
-        macro_rules! lists {
-            ($($field:ident),+ $(,)?) => {
-                [$( (stringify!($field), self.$field.is_empty()) ),+]
-            };
-        }
-        lists!(
-            project_trust,
-            resources_discover,
-            session_start,
-            session_info_changed,
-            session_before_switch,
-            session_before_fork,
-            session_before_compact,
-            compaction,
-            background_compaction_start,
-            background_compaction_end,
-            session_compaction_source,
-            session_compact,
-            session_shutdown,
-            runtime_mailbox,
-            session_before_tree,
-            session_tree,
-            context,
-            before_provider_request,
-            after_provider_response,
-            before_agent_start,
-            agent_start,
-            model_request_start,
-            model_request_end,
-            agent_end,
-            agent_settled,
-            turn_start,
-            turn_end,
-            message_start,
-            message_update,
-            message_end,
-            tool_execution_start,
-            tool_execution_update,
-            tool_execution_end,
-            model_select,
-            thinking_level_select,
-            tool_call,
-            tool_result,
-            user_bash,
-            input,
-        )
     }
 }
 

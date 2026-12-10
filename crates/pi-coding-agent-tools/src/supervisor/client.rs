@@ -186,6 +186,16 @@ fn cancel_request(
     Ok(cancelled())
 }
 
+fn timed_out_reply(not_running_reason: Option<JsString>) -> SupervisorResponse {
+    failed_reply(not_running_reason.unwrap_or_else(|| "Supervisor request timed out".into()))
+}
+
+fn restart_grace_expired(not_running_reason: Option<JsString>) -> Result<SupervisorResponse, NativeNodeError> {
+    not_running_reason
+        .map(failed_reply)
+        .ok_or_else(|| NativeNodeError::new("Error", "Supervisor restart grace expired without a not-running reason"))
+}
+
 async fn wait_for_request_reply(
     context: RequestWaitContext<'_>,
     mut watcher: SupervisorReplyWatcher,
@@ -212,28 +222,15 @@ async fn wait_for_request_reply(
             _ = &mut cancellation => {
                 return cancel_request(input, supervisor, route);
             }
-            _ = &mut overall_timeout => {
-                let reason = not_running_reason
-                    .clone()
-                    .unwrap_or_else(|| "Supervisor request timed out".into());
-                return Ok(failed_reply(reason));
-            }
-            _ = wait_for_restart_grace(restart_deadline) => {
-                return not_running_reason.map(failed_reply).ok_or_else(|| NativeNodeError::new(
-                    "Error",
-                    "Supervisor restart grace expired without a not-running reason",
-                ));
-            }
+            _ = &mut overall_timeout => return Ok(timed_out_reply(not_running_reason)),
+            _ = wait_for_restart_grace(restart_deadline) => return restart_grace_expired(not_running_reason),
             reply = watcher.recv() => {
-                let Some(reply) = reply else {
-                    return Err(NativeNodeError::new("Error", "Supervisor reply watcher stopped"));
+                let reply = reply.ok_or_else(|| NativeNodeError::new("Error", "Supervisor reply watcher stopped"))?;
+                let Some(reason) = not_running_reply_reason(&reply) else {
+                    return response_from_reply(&reply);
                 };
-                if let Some(reason) = not_running_reply_reason(&reply) {
-                    not_running_reason = Some(reason);
-                    restart_deadline.get_or_insert_with(|| tokio::time::Instant::now() + restart_grace);
-                    continue;
-                }
-                return response_from_reply(&reply);
+                not_running_reason = Some(reason);
+                restart_deadline.get_or_insert_with(|| tokio::time::Instant::now() + restart_grace);
             }
         }
     }
@@ -243,6 +240,32 @@ pub async fn request_supervisor_decision(
     input: &RequestSupervisorDecisionInput,
 ) -> Result<SupervisorResponse, NativeNodeError> {
     request_supervisor_decision_with_dependencies(input, &SupervisorClientDependencies::default()).await
+}
+
+/// Starts watching for replies, then queues the request; returns the route, watcher and overall deadline.
+fn submit_watched_request(
+    input: &RequestSupervisorDecisionInput,
+    supervisor: &SupervisorAddress,
+) -> Result<(SupervisorReplyRoute, SupervisorReplyWatcher, tokio::time::Instant), NativeNodeError> {
+    let deadline_at = request_deadline(input.timeout_ms)?;
+    let request_id = pi_ai::utils::random_uuid::random_uuid()?;
+    let route = SupervisorReplyRoute {
+        session_id: input.sender_session_id.clone(),
+        agent_id: input.sender_agent_id.clone(),
+        request_id: request_id.into(),
+        host: None,
+    };
+    let overall_deadline = tokio::time::Instant::now() + timeout_duration(input.timeout_ms);
+    let watcher = watch_supervisor_replies(&input.control_db_path, &route).map_err(database_error)?;
+    let request = SupervisorRequestInput {
+        deadline_at,
+        kind: input.kind,
+        payload: input.payload.clone(),
+        project_id: input.project_id.clone(),
+        reply_to: route.clone(),
+    };
+    submit_supervisor_request(&input.control_db_path, supervisor, &request).map_err(database_error)?;
+    Ok((route, watcher, overall_deadline))
 }
 
 /// Optional dependencies; the default resolves the configured Supervisor session.
@@ -261,25 +284,7 @@ pub async fn request_supervisor_decision_with_dependencies(
         return Ok(cancelled());
     }
 
-    let deadline_at = request_deadline(input.timeout_ms)?;
-    let request_id = pi_ai::utils::random_uuid::random_uuid()?;
-    let route = SupervisorReplyRoute {
-        session_id: input.sender_session_id.clone(),
-        agent_id: input.sender_agent_id.clone(),
-        request_id: request_id.into(),
-        host: None,
-    };
-    let overall_deadline = tokio::time::Instant::now() + timeout_duration(input.timeout_ms);
-    let watcher = watch_supervisor_replies(&input.control_db_path, &route).map_err(database_error)?;
-    let request = SupervisorRequestInput {
-        deadline_at,
-        kind: input.kind,
-        payload: input.payload.clone(),
-        project_id: input.project_id.clone(),
-        reply_to: route.clone(),
-    };
-    submit_supervisor_request(&input.control_db_path, &supervisor, &request).map_err(database_error)?;
-
+    let (route, watcher, overall_deadline) = submit_watched_request(input, &supervisor)?;
     wait_for_request_reply(
         RequestWaitContext {
             input,

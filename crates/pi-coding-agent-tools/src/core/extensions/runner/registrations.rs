@@ -66,6 +66,18 @@ fn build_builtin_keybindings(resolved: &KeybindingsConfig) -> IndexMap<KeyId, Bu
     builtin
 }
 
+/// First `name:N` with `N > occurrence` that no earlier command has taken.
+fn next_free_invocation_name(name: &JsString, occurrence: usize, taken: &[JsString]) -> JsString {
+    let mut suffix = occurrence;
+    loop {
+        suffix += 1;
+        let candidate = pi_js_compat::js_format!("{}:{}", name, suffix);
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+    }
+}
+
 impl ExtensionRunner {
     pub fn get_shortcuts(&self, resolved_keybindings: &KeybindingsConfig) -> IndexMap<KeyId, ExtensionShortcut> {
         *self
@@ -78,30 +90,10 @@ impl ExtensionRunner {
         for extension in &self.extensions {
             for (key, shortcut) in &extension.read().shortcuts {
                 let normalized = canonical_key_id(key);
-                if let Some(built_in) = builtin.get(&normalized) {
-                    if built_in.restrict_override {
-                        self.add_shortcut_diagnostic(
-                            JsString::from("Extension shortcut '")
-                                + key
-                                + "' from "
-                                + &shortcut.extension_path
-                                + " conflicts with built-in shortcut. Skipping.",
-                            &shortcut.extension_path,
-                        );
-                        continue;
-                    }
-                    self.add_shortcut_diagnostic(
-                        JsString::from("Extension shortcut conflict: '")
-                            + key
-                            + "' is built-in shortcut for "
-                            + &built_in.keybinding
-                            + " and "
-                            + &shortcut.extension_path
-                            + ". Using "
-                            + &shortcut.extension_path
-                            + ".",
-                        &shortcut.extension_path,
-                    );
+                if let Some(built_in) = builtin.get(&normalized)
+                    && self.report_builtin_shortcut_conflict(key, shortcut, built_in)
+                {
+                    continue;
                 }
 
                 if let Some(existing) = extension_shortcuts.get(&normalized) {
@@ -122,6 +114,39 @@ impl ExtensionRunner {
             }
         }
         extension_shortcuts
+    }
+
+    /// Records a built-in shortcut conflict; returns true when the extension shortcut is skipped.
+    fn report_builtin_shortcut_conflict(
+        &self,
+        key: &KeyId,
+        shortcut: &ExtensionShortcut,
+        built_in: &BuiltInKeyBinding,
+    ) -> bool {
+        if built_in.restrict_override {
+            self.add_shortcut_diagnostic(
+                JsString::from("Extension shortcut '")
+                    + key
+                    + "' from "
+                    + &shortcut.extension_path
+                    + " conflicts with built-in shortcut. Skipping.",
+                &shortcut.extension_path,
+            );
+            return true;
+        }
+        self.add_shortcut_diagnostic(
+            JsString::from("Extension shortcut conflict: '")
+                + key
+                + "' is built-in shortcut for "
+                + &built_in.keybinding
+                + " and "
+                + &shortcut.extension_path
+                + ". Using "
+                + &shortcut.extension_path
+                + ".",
+            &shortcut.extension_path,
+        );
+        false
     }
 
     fn add_shortcut_diagnostic(&self, message: JsString, extension_path: &JsString) {
@@ -173,14 +198,7 @@ impl ExtensionRunner {
                 };
 
                 if taken_invocation_names.contains(&invocation_name) {
-                    let mut suffix = occurrence;
-                    loop {
-                        suffix += 1;
-                        invocation_name = pi_js_compat::js_format!("{}:{}", command.name, suffix);
-                        if !taken_invocation_names.contains(&invocation_name) {
-                            break;
-                        }
-                    }
+                    invocation_name = next_free_invocation_name(&command.name, occurrence, &taken_invocation_names);
                 }
 
                 taken_invocation_names.push(invocation_name.clone());

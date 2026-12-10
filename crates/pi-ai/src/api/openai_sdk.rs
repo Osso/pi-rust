@@ -250,21 +250,8 @@ impl SdkClient {
                 format!("{}", (timeout_ms / 1000.0).trunc()),
             );
         }
-        set_header(&mut headers, "x-stainless-lang", "js");
-        set_header(&mut headers, "x-stainless-package-version", OPENAI_JS_VERSION);
-        set_header(&mut headers, "x-stainless-os", platform_os());
-        set_header(&mut headers, "x-stainless-arch", platform_arch());
-        set_header(&mut headers, "x-stainless-runtime", "node");
-        set_header(&mut headers, "x-stainless-runtime-version", "unknown");
-        // SDK constructor defaults `organization`/`project` from `readEnv` (trimmed process env).
-        for (env_name, header) in [
-            ("OPENAI_ORG_ID", "openai-organization"),
-            ("OPENAI_PROJECT_ID", "openai-project"),
-        ] {
-            if let Some(value) = pi_js_compat::process_env::get_native(env_name) {
-                set_header(&mut headers, header, value.trim());
-            }
-        }
+        set_platform_headers(&mut headers);
+        set_env_account_headers(&mut headers);
         set_header(
             &mut headers,
             "authorization",
@@ -281,6 +268,28 @@ impl SdkClient {
             .into_iter()
             .map(|(name, value)| crate::request::header_value(&value).map(|value| (name, value)))
             .collect()
+    }
+}
+
+/// Stainless SDK platform identification headers.
+fn set_platform_headers(headers: &mut Vec<(String, JsString)>) {
+    set_header(headers, "x-stainless-lang", "js");
+    set_header(headers, "x-stainless-package-version", OPENAI_JS_VERSION);
+    set_header(headers, "x-stainless-os", platform_os());
+    set_header(headers, "x-stainless-arch", platform_arch());
+    set_header(headers, "x-stainless-runtime", "node");
+    set_header(headers, "x-stainless-runtime-version", "unknown");
+}
+
+/// SDK constructor defaults `organization`/`project` from `readEnv` (trimmed process env).
+fn set_env_account_headers(headers: &mut Vec<(String, JsString)>) {
+    for (env_name, header) in [
+        ("OPENAI_ORG_ID", "openai-organization"),
+        ("OPENAI_PROJECT_ID", "openai-project"),
+    ] {
+        if let Some(value) = pi_js_compat::process_env::get_native(env_name) {
+            set_header(headers, header, value.trim());
+        }
     }
 }
 

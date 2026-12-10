@@ -122,17 +122,7 @@ impl ContextTool<Option<ExtensionContext>> for AskArchitectTool {
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         Box::pin(async move {
             let context = context.ok_or_else(|| ToolError::new("ask_architect requires a control database path"))?;
-            if context.is_child_agent_runtime()? {
-                return Err(ToolError::new("ask_architect is only available from main sessions"));
-            }
-            let control_db_path = context
-                .control_db_path()?
-                .ok_or_else(|| ToolError::new("ask_architect requires a control database path"))?;
-            let session_manager = context.session_manager()?;
-            let sender_session_id = session_manager.get_session_id();
-            if sender_session_id.is_empty() {
-                return Err(ToolError::new("ask_architect requires a persisted session id"));
-            }
+            let (control_db_path, sender_session_id) = architect_sender(&context)?;
             let params: AskArchitectToolInput =
                 pi_js_compat::js_json::from_value(&params).map_err(|error| ToolError::new(error.to_string()))?;
             let cwd = context.cwd()?;
@@ -156,6 +146,22 @@ impl ContextTool<Option<ExtensionContext>> for AskArchitectTool {
             ))
         })
     }
+}
+
+/// Control database path and session id of a main session allowed to message the Architect.
+fn architect_sender(context: &ExtensionContext) -> Result<(JsString, JsString), ToolError> {
+    if context.is_child_agent_runtime()? {
+        return Err(ToolError::new("ask_architect is only available from main sessions"));
+    }
+    let control_db_path = context
+        .control_db_path()?
+        .ok_or_else(|| ToolError::new("ask_architect requires a control database path"))?;
+    let session_manager = context.session_manager()?;
+    let sender_session_id = session_manager.get_session_id().to_owned();
+    if sender_session_id.is_empty() {
+        return Err(ToolError::new("ask_architect requires a persisted session id"));
+    }
+    Ok((control_db_path, sender_session_id))
 }
 
 /// `renderCall` for the ask_architect tool.

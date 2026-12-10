@@ -93,19 +93,12 @@ impl SseJsonStream {
     }
 
     async fn fill_events(&mut self) -> Result<(), SdkError> {
-        let Some(body) = self.body.as_mut() else {
-            return Err(SdkError::Message(
-                "Attempted to iterate over a response with no body".into(),
-            ));
-        };
+        if self.body.is_none() {
+            return Err(missing_body_error());
+        }
         let mut search_from = self.frame_start;
         loop {
-            if let Some(separator) = find_sse_separator(&self.buffer[search_from..]) {
-                let end = search_from + separator.end;
-                self.decoder
-                    .decode_segment(&self.buffer[self.frame_start..end], false, &mut self.pending);
-                self.frame_start = end;
-                search_from = end;
+            if self.decode_next_frame(&mut search_from) {
                 if !self.pending.is_empty() {
                     return Ok(());
                 }
@@ -125,21 +118,45 @@ impl SseJsonStream {
                 self.eof = true;
                 continue;
             }
-            match body.next_chunk().await {
-                Some(Ok(chunk)) => self.buffer.extend_from_slice(&chunk),
-                Some(Err(error))
-                    if stainless_fetch::is_stream_abort(&error)
-                        || self.signal.as_ref().is_some_and(AbortSignal::aborted) =>
-                {
-                    self.buffer.clear();
-                    self.decoder.pending_cr = false;
-                    self.eof = true;
-                    return Ok(());
-                }
-                Some(Err(error)) => return Err(SdkError::Message(error.message)),
-                None => self.eof = true,
+            if self.read_chunk().await? {
+                return Ok(());
             }
         }
+    }
+
+    /// Decodes the next complete frame at or after `search_from`; false when none is buffered.
+    fn decode_next_frame(&mut self, search_from: &mut usize) -> bool {
+        let Some(separator) = find_sse_separator(&self.buffer[*search_from..]) else {
+            return false;
+        };
+        let end = *search_from + separator.end;
+        self.decoder
+            .decode_segment(&self.buffer[self.frame_start..end], false, &mut self.pending);
+        self.frame_start = end;
+        *search_from = end;
+        true
+    }
+
+    /// Appends the next body chunk; true when an abort ended the stream and reading must stop.
+    async fn read_chunk(&mut self) -> Result<bool, SdkError> {
+        let Some(body) = self.body.as_mut() else {
+            return Err(missing_body_error());
+        };
+        match body.next_chunk().await {
+            Some(Ok(chunk)) => self.buffer.extend_from_slice(&chunk),
+            Some(Err(error))
+                if stainless_fetch::is_stream_abort(&error)
+                    || self.signal.as_ref().is_some_and(AbortSignal::aborted) =>
+            {
+                self.buffer.clear();
+                self.decoder.pending_cr = false;
+                self.eof = true;
+                return Ok(true);
+            }
+            Some(Err(error)) => return Err(SdkError::Message(error.message)),
+            None => self.eof = true,
+        }
+        Ok(false)
     }
 }
 
@@ -192,4 +209,8 @@ fn write_sse_parse_diagnostics(event: &SseEvent) -> Result<(), SdkError> {
         .lock()
         .write_all(&pi_js_compat::js_json::encode_node_utf8(&message).into_bytes())
         .map_err(|error| SdkError::Message(error.to_string().into()))
+}
+
+fn missing_body_error() -> SdkError {
+    SdkError::Message("Attempted to iterate over a response with no body".into())
 }

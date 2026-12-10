@@ -255,6 +255,22 @@ pub struct AuthorizationInput {
     pub state: Option<pi_js_compat::js_json::JsString>,
 }
 
+/// First `code` and first `state` query parameters, like `URLSearchParams.get`.
+fn first_code_and_state<'a>(
+    pairs: impl Iterator<Item = (std::borrow::Cow<'a, str>, std::borrow::Cow<'a, str>)>,
+) -> AuthorizationInput {
+    let mut code = None;
+    let mut state = None;
+    for (name, value) in pairs {
+        match name.as_ref() {
+            "code" if code.is_none() => code = Some(value.into_owned().into()),
+            "state" if state.is_none() => state = Some(value.into_owned().into()),
+            _ => {}
+        }
+    }
+    AuthorizationInput { code, state }
+}
+
 pub fn parse_authorization_input(input: &pi_js_compat::js_json::JsString) -> AuthorizationInput {
     let value = input.trim();
     if value.is_empty() {
@@ -262,16 +278,7 @@ pub fn parse_authorization_input(input: &pi_js_compat::js_json::JsString) -> Aut
     }
 
     if let Ok(url) = Url::parse(&pi_js_compat::js_json::encode_node_utf8(&value)) {
-        let mut code = None;
-        let mut state = None;
-        for (name, value) in url.query_pairs() {
-            match name.as_ref() {
-                "code" if code.is_none() => code = Some(value.into_owned().into()),
-                "state" if state.is_none() => state = Some(value.into_owned().into()),
-                _ => {}
-            }
-        }
-        return AuthorizationInput { code, state };
+        return first_code_and_state(url.query_pairs());
     }
 
     if let Some(index) = value.find("#") {
@@ -288,19 +295,10 @@ pub fn parse_authorization_input(input: &pi_js_compat::js_json::JsString) -> Aut
     }
 
     if value.contains("code=") {
-        let mut code = None;
-        let mut state = None;
         // `new URLSearchParams(value)` drops one leading `?`.
         let query = pi_js_compat::js_json::encode_node_utf8(&value);
         let query = query.strip_prefix('?').unwrap_or(&query);
-        for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
-            match name.as_ref() {
-                "code" if code.is_none() => code = Some(value.into_owned().into()),
-                "state" if state.is_none() => state = Some(value.into_owned().into()),
-                _ => {}
-            }
-        }
-        return AuthorizationInput { code, state };
+        return first_code_and_state(url::form_urlencoded::parse(query.as_bytes()));
     }
 
     AuthorizationInput {

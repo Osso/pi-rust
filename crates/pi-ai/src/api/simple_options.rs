@@ -32,38 +32,15 @@ pub fn build_base_options(
     options: Option<&SimpleStreamOptions>,
     api_key: Option<&pi_js_compat::js_json::JsString>,
 ) -> StreamOptions {
-    let stream = options.map(|options| &options.stream).cloned().unwrap_or_default();
+    let mut stream = options.map(|options| &options.stream).cloned().unwrap_or_default();
+    if let Some(key) = api_key.filter(|key| !key.is_empty()) {
+        stream.request.api_key = Some(key.clone());
+    }
+    let max_tokens = clamp_max_tokens_to_context(model, context, stream.max_tokens.unwrap_or(model.max_tokens));
     StreamOptions {
-        cwd: stream.cwd.clone(),
-        request: crate::request::ProviderRequestOptions {
-            signal: stream.request.signal.clone(),
-            api_key: api_key
-                .filter(|key| !key.is_empty())
-                .cloned()
-                .or_else(|| stream.request.api_key.clone()),
-            fetch: stream.request.fetch.clone(),
-            env: stream.request.env.clone(),
-            on_payload: stream.request.on_payload.clone(),
-            on_response: stream.request.on_response.clone(),
-            headers: stream.request.headers.clone(),
-            timeout_ms: stream.request.timeout_ms,
-            max_retries: stream.request.max_retries,
-            max_retry_delay_ms: stream.request.max_retry_delay_ms,
-        },
-        temperature: stream.temperature,
-        max_tokens: Some(clamp_max_tokens_to_context(
-            model,
-            context,
-            stream.max_tokens.unwrap_or(model.max_tokens),
-        )),
-        transport: stream.transport,
-        cache_retention: stream.cache_retention,
-        session_id: stream.session_id.clone(),
-        on_retry: stream.on_retry.clone(),
-        on_diagnostic: stream.on_diagnostic.clone(),
-        websocket_connect_timeout_ms: stream.websocket_connect_timeout_ms,
-        metadata: stream.metadata.clone(),
+        max_tokens: Some(max_tokens),
         extra: Default::default(),
+        ..stream
     }
 }
 

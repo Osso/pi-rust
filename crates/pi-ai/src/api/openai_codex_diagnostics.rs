@@ -89,25 +89,7 @@ impl CodexDiagnosticObserver {
         }
         self.emitted = true;
 
-        let timestamp = now_millis() as f64;
-        let elapsed_ms = (timestamp - attempt.started_at).max(0.0);
-        let response = self.response.as_ref();
-        let metadata = extract_metadata(payload, response.and_then(|response| response.request_id.as_ref()));
-        let event = ProviderDiagnosticEvent {
-            phase: ProviderDiagnosticPhase::Error,
-            timestamp,
-            elapsed_ms,
-            transport: attempt.transport,
-            attempt: attempt.number,
-            max_attempts: attempt.max_attempts,
-            failure_kind,
-            http_status: response.map(|response| response.status),
-            retry_after_ms: response
-                .and_then(|response| response.retry_after_ms)
-                .filter(|delay| delay.is_finite()),
-            upstream_error_code: metadata.upstream_error_code,
-            request_id: metadata.request_id,
-        };
+        let event = error_event(attempt, self.response.as_ref(), failure_kind, payload);
         let callback = Arc::clone(&self.callback);
         let model = self.model.clone();
         let future = if let Ok(future) = callback(event, model) {
@@ -122,6 +104,32 @@ impl CodexDiagnosticObserver {
                 warn_observer_failure();
             }
         });
+    }
+}
+
+/// Error-phase diagnostic for `attempt`, enriched with the HTTP response and error payload.
+fn error_event(
+    attempt: &Attempt,
+    response: Option<&Response>,
+    failure_kind: ProviderDiagnosticFailureKind,
+    payload: Option<&JsValue>,
+) -> ProviderDiagnosticEvent {
+    let timestamp = now_millis() as f64;
+    let metadata = extract_metadata(payload, response.and_then(|response| response.request_id.as_ref()));
+    ProviderDiagnosticEvent {
+        phase: ProviderDiagnosticPhase::Error,
+        timestamp,
+        elapsed_ms: (timestamp - attempt.started_at).max(0.0),
+        transport: attempt.transport,
+        attempt: attempt.number,
+        max_attempts: attempt.max_attempts,
+        failure_kind,
+        http_status: response.map(|response| response.status),
+        retry_after_ms: response
+            .and_then(|response| response.retry_after_ms)
+            .filter(|delay| delay.is_finite()),
+        upstream_error_code: metadata.upstream_error_code,
+        request_id: metadata.request_id,
     }
 }
 
