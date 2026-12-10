@@ -272,14 +272,10 @@ impl Minimatch {
         } else {
             brace::brace_expand(&self.pattern, self.options.brace_expand_max)
         };
-        let mut glob_set: Vec<JsString> = Vec::new();
-        for expanded in expanded {
-            if !glob_set.contains(&expanded) {
-                glob_set.push(expanded);
-            }
-        }
-        let glob_parts: Vec<Vec<JsString>> = glob_set
+        let mut seen = std::collections::HashSet::new();
+        let glob_parts: Vec<Vec<JsString>> = expanded
             .iter()
+            .filter(|pattern| seen.insert(*pattern))
             .map(|pattern| slash_split(pattern, self.options.preserve_multiple_slashes))
             .collect();
         let glob_parts = self.preprocess(glob_parts);
@@ -447,53 +443,14 @@ impl Minimatch {
             }
             file_index += head.len();
         }
-        let mut file_tail_match = 0usize;
-        if !tail.is_empty() {
-            if tail.len() + file_index > file.len() {
-                return false;
-            }
-            let mut tail_start = file.len() - tail.len();
-            if match_one_inner(file, tail, partial, tail_start, 0) {
-                file_tail_match = tail.len();
-            } else {
-                if file.last().is_none_or(|segment| !segment.is_empty()) || file_index + tail.len() == file.len() {
-                    return false;
-                }
-                tail_start -= 1;
-                if !match_one_inner(file, tail, partial, tail_start, 0) {
-                    return false;
-                }
-                file_tail_match = tail.len() + 1;
-            }
-        }
+        let Some(file_tail_match) = match_globstar_tail(file, tail, partial, file_index) else {
+            return false;
+        };
         if body.is_empty() {
-            let mut saw_some = file_tail_match != 0;
-            for segment in &file[file_index..file.len() - file_tail_match] {
-                saw_some = true;
-                if is_bad_dot(segment, self.options.dot) {
-                    return false;
-                }
-            }
-            return partial || saw_some;
+            let remaining = &file[file_index..file.len() - file_tail_match];
+            return match_empty_globstar_body(remaining, file_tail_match, partial, self.options.dot);
         }
-        let mut body_segments: Vec<(Vec<Part>, isize)> = vec![(Vec::new(), 0)];
-        let mut non_globstar_parts = 0usize;
-        let mut non_globstar_sums = vec![0usize];
-        for part in body {
-            if matches!(part, Part::GlobStar) {
-                non_globstar_sums.push(non_globstar_parts);
-                body_segments.push((Vec::new(), 0));
-            } else {
-                body_segments.last_mut().unwrap().0.push(part.clone());
-                non_globstar_parts += 1;
-            }
-        }
-        let file_length = file.len() - file_tail_match;
-        let mut sum_index = body_segments.len() - 1;
-        for (parts, after) in &mut body_segments {
-            *after = file_length as isize - (non_globstar_sums[sum_index] + parts.len()) as isize;
-            sum_index = sum_index.saturating_sub(1);
-        }
+        let body_segments = split_globstar_body(body, file.len() - file_tail_match);
         let context = GlobstarContext {
             file,
             body_segments: &body_segments,
@@ -503,6 +460,49 @@ impl Minimatch {
         };
         match_globstar_body_sections(&context, file_index, 0, 0, file_tail_match != 0).unwrap_or(false)
     }
+}
+
+fn match_empty_globstar_body(remaining: &[JsString], file_tail_match: usize, partial: bool, dot: bool) -> bool {
+    let saw_some = file_tail_match != 0 || !remaining.is_empty();
+    remaining.iter().all(|segment| !is_bad_dot(segment, dot)) && (partial || saw_some)
+}
+
+fn match_globstar_tail(file: &[JsString], tail: &[Part], partial: bool, file_index: usize) -> Option<usize> {
+    if tail.is_empty() {
+        return Some(0);
+    }
+    if tail.len() + file_index > file.len() {
+        return None;
+    }
+    let tail_start = file.len() - tail.len();
+    if match_one_inner(file, tail, partial, tail_start, 0) {
+        return Some(tail.len());
+    }
+    if file.last().is_none_or(|segment| !segment.is_empty()) || file_index + tail.len() == file.len() {
+        return None;
+    }
+    match_one_inner(file, tail, partial, tail_start - 1, 0).then_some(tail.len() + 1)
+}
+
+fn split_globstar_body(body: &[Part], file_length: usize) -> Vec<(Vec<Part>, isize)> {
+    let mut body_segments: Vec<(Vec<Part>, isize)> = vec![(Vec::new(), 0)];
+    let mut non_globstar_parts = 0usize;
+    let mut non_globstar_sums = vec![0usize];
+    for part in body {
+        if matches!(part, Part::GlobStar) {
+            non_globstar_sums.push(non_globstar_parts);
+            body_segments.push((Vec::new(), 0));
+        } else {
+            body_segments.last_mut().unwrap().0.push(part.clone());
+            non_globstar_parts += 1;
+        }
+    }
+    let mut sum_index = body_segments.len() - 1;
+    for (parts, after) in &mut body_segments {
+        *after = file_length as isize - (non_globstar_sums[sum_index] + parts.len()) as isize;
+        sum_index = sum_index.saturating_sub(1);
+    }
+    body_segments
 }
 
 struct GlobstarContext<'a> {

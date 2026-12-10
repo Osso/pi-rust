@@ -23,16 +23,14 @@ fn balanced(value: &[u16]) -> Option<Balanced<'_>> {
     for (index, character) in value.iter().enumerate().skip(start) {
         match *character {
             OPEN_BRACE => depth += 1,
-            CLOSE_BRACE => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(Balanced {
-                        pre: &value[..start],
-                        body: &value[start + 1..index],
-                        post: &value[index + 1..],
-                    });
-                }
+            CLOSE_BRACE if depth == 1 => {
+                return Some(Balanced {
+                    pre: &value[..start],
+                    body: &value[start + 1..index],
+                    post: &value[index + 1..],
+                });
             }
+            CLOSE_BRACE => depth -= 1,
             _ => {}
         }
     }
@@ -180,35 +178,7 @@ fn expand_sequence(body: &[u16], is_alpha: bool, max: usize, max_length: usize) 
     let mut length = 0usize;
     let mut value = x;
     while (if reverse { value >= y } else { value <= y }) && values.len() < max {
-        let mut text = if is_alpha {
-            let code = value as i64 as u32 % 65_536;
-            let character = code as u16;
-            if character == BACKSLASH {
-                JsString::default()
-            } else {
-                JsString::from_utf16(vec![character])
-            }
-        } else {
-            format_sequence_number(value)
-        };
-        if !is_alpha && padded {
-            let need = width.saturating_sub(text.units().iter().copied().count());
-            if need > 0 {
-                let zeros = "0".repeat(need);
-                if value < 0.0 {
-                    text = JsString::join(
-                        [
-                            JsString::from("-"),
-                            JsString::from(zeros),
-                            JsString::from(&text.slice(1, text.len())),
-                        ],
-                        "",
-                    );
-                } else {
-                    text = JsString::join([JsString::from(zeros), text], "");
-                }
-            }
-        }
+        let text = sequence_text(value, is_alpha, padded, width);
         if length + text.units().iter().copied().count() > max_length {
             break;
         }
@@ -217,6 +187,29 @@ fn expand_sequence(body: &[u16], is_alpha: bool, max: usize, max_length: usize) 
         value += increment;
     }
     values
+}
+
+fn sequence_text(value: f64, is_alpha: bool, padded: bool, width: usize) -> JsString {
+    if is_alpha {
+        let code = value as i64 as u32 % 65_536;
+        let character = code as u16;
+        return if character == BACKSLASH {
+            JsString::default()
+        } else {
+            JsString::from_utf16(vec![character])
+        };
+    }
+    let text = format_sequence_number(value);
+    let need = width.saturating_sub(text.units().iter().copied().count());
+    if !padded || need == 0 {
+        return text;
+    }
+    let zeros = JsString::from("0".repeat(need));
+    if value < 0.0 {
+        JsString::join([JsString::from("-"), zeros, text.slice(1, text.len())], "")
+    } else {
+        JsString::join([zeros, text], "")
+    }
 }
 
 fn combine(

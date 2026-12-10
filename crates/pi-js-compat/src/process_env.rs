@@ -51,18 +51,15 @@ pub fn get(name: &str) -> Option<String> {
 
 /// `process.env[name] = value`.
 pub fn set(name: &str, value: &str) {
-    let Some(name) = native_environment_name(name) else {
-        return;
-    };
-    let mut overlay = lock();
-    if !overlay.values.contains_key(name) {
-        overlay.order.push(name.to_owned());
-    }
-    overlay.values.insert(name.to_owned(), Some(value.to_owned()));
+    update_overlay(name, Some(value));
 }
 
 /// `delete process.env[name]`.
 pub fn remove(name: &str) {
+    update_overlay(name, None);
+}
+
+fn update_overlay(name: &str, value: Option<&str>) {
     let Some(name) = native_environment_name(name) else {
         return;
     };
@@ -70,7 +67,7 @@ pub fn remove(name: &str) {
     if !overlay.values.contains_key(name) {
         overlay.order.push(name.to_owned());
     }
-    overlay.values.insert(name.to_owned(), None);
+    overlay.values.insert(name.to_owned(), value.map(str::to_owned));
 }
 
 /// Drop every override. Test support only; the source has no equivalent.

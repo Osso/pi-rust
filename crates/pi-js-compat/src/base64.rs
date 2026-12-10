@@ -41,6 +41,10 @@ pub fn atob(input: &JsString) -> Result<Vec<u8>, Base64Error> {
         return Err(Base64Error::InvalidCharacter);
     }
 
+    decode_atob_symbols(&symbols)
+}
+
+fn decode_atob_symbols(symbols: &[u8]) -> Result<Vec<u8>, Base64Error> {
     let mut output = Vec::with_capacity(symbols.len() * 3 / 4);
     for chunk in symbols.chunks(4) {
         let values = chunk

@@ -30,23 +30,15 @@ pub(crate) struct ParsedClass {
 
 pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
     debug_assert_eq!(glob.get(position), Some(&OPEN_BRACKET));
-    let mut ranges: Vec<JsString> = Vec::new();
-    let mut negs: Vec<JsString> = Vec::new();
-    let mut index = position + 1;
+    let mut state = ClassState::default();
+    let negate = matches!(glob.get(position + 1).copied(), Some(BANG | CARET));
+    let mut index = position + 1 + usize::from(negate);
     let mut saw_start = false;
-    let mut uflag = false;
     let mut escaping = false;
-    let mut negate = false;
     let mut end_position = position;
-    let mut range_start: Option<u16> = None;
 
     while index < glob.len() {
         let character = glob[index];
-        if (character == BANG || character == CARET) && index == position + 1 {
-            negate = true;
-            index += 1;
-            continue;
-        }
         if character == CLOSE_BRACKET && saw_start && !escaping {
             end_position = index + 1;
             break;
@@ -57,53 +49,15 @@ pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
             index += 1;
             continue;
         }
-        if character == OPEN_BRACKET
-            && !escaping
-            && let Some(posix) = find_posix_class(&glob[index..])
-        {
-            if range_start.is_some() {
-                return ParsedClass {
-                    source: JsString::from("$."),
-                    needs_uflag: false,
-                    consumed: glob.len() - position,
-                    magic: true,
-                };
+        if let Some(posix) = unescaped_posix_class(glob, index, escaping) {
+            if !state.add_posix(&posix) {
+                return invalid_class(glob.len() - position);
             }
             index += posix.consumed;
-            if posix.negated {
-                negs.push(JsString::from(posix.replacement));
-            } else {
-                ranges.push(JsString::from(posix.replacement));
-            }
-            uflag = uflag || posix.needs_uflag;
             continue;
         }
         escaping = false;
-        if let Some(start) = range_start {
-            if character > start {
-                ranges.push(JsString::join(
-                    [brace_escape(start), JsString::from("-"), brace_escape(character)],
-                    "",
-                ));
-            } else if character == start {
-                ranges.push(brace_escape(character));
-            }
-            range_start = None;
-            index += 1;
-            continue;
-        }
-        if glob.get(index + 1) == Some(&DASH) && glob.get(index + 2) == Some(&CLOSE_BRACKET) {
-            ranges.push(JsString::join([brace_escape(character), JsString::from("-")], ""));
-            index += 2;
-            continue;
-        }
-        if glob.get(index + 1) == Some(&DASH) {
-            range_start = Some(character);
-            index += 2;
-            continue;
-        }
-        ranges.push(brace_escape(character));
-        index += 1;
+        index += state.add_character(glob, index, character);
     }
 
     if end_position < index {
@@ -115,13 +69,71 @@ pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
         };
     }
     render_class(
-        &ranges,
-        &negs,
+        &state.ranges,
+        &state.negs,
         negate,
-        uflag,
+        state.uflag,
         end_position - position,
         glob.len() - position,
     )
+}
+
+#[derive(Default)]
+struct ClassState {
+    ranges: Vec<JsString>,
+    negs: Vec<JsString>,
+    uflag: bool,
+    range_start: Option<u16>,
+}
+
+impl ClassState {
+    fn add_posix(&mut self, posix: &PosixClass) -> bool {
+        if self.range_start.is_some() {
+            return false;
+        }
+        let target = if posix.negated {
+            &mut self.negs
+        } else {
+            &mut self.ranges
+        };
+        target.push(JsString::from(posix.replacement));
+        self.uflag = self.uflag || posix.needs_uflag;
+        true
+    }
+
+    fn add_character(&mut self, glob: &[u16], index: usize, character: u16) -> usize {
+        if let Some(start) = self.range_start.take() {
+            if character > start {
+                self.ranges.push(JsString::join(
+                    [brace_escape(start), JsString::from("-"), brace_escape(character)],
+                    "",
+                ));
+            } else if character == start {
+                self.ranges.push(brace_escape(character));
+            }
+            return 1;
+        }
+        if glob.get(index + 1) == Some(&DASH) {
+            if glob.get(index + 2) == Some(&CLOSE_BRACKET) {
+                self.ranges
+                    .push(JsString::join([brace_escape(character), JsString::from("-")], ""));
+            } else {
+                self.range_start = Some(character);
+            }
+            return 2;
+        }
+        self.ranges.push(brace_escape(character));
+        1
+    }
+}
+
+fn invalid_class(consumed: usize) -> ParsedClass {
+    ParsedClass {
+        source: JsString::from("$."),
+        needs_uflag: false,
+        consumed,
+        magic: true,
+    }
 }
 
 struct PosixClass {
@@ -129,6 +141,13 @@ struct PosixClass {
     replacement: &'static str,
     needs_uflag: bool,
     negated: bool,
+}
+
+fn unescaped_posix_class(glob: &[u16], index: usize, escaping: bool) -> Option<PosixClass> {
+    if escaping || glob[index] != OPEN_BRACKET {
+        return None;
+    }
+    find_posix_class(&glob[index..])
 }
 
 fn find_posix_class(glob: &[u16]) -> Option<PosixClass> {
@@ -154,28 +173,15 @@ fn render_class(
     invalid_consumed: usize,
 ) -> ParsedClass {
     if ranges.is_empty() && negs.is_empty() {
-        return ParsedClass {
-            source: JsString::from("$."),
-            needs_uflag: false,
-            consumed: invalid_consumed,
-            magic: true,
-        };
+        return invalid_class(invalid_consumed);
     }
-    if negs.is_empty() && ranges.len() == 1 && !negate {
-        let range: Vec<u16> = ranges[0].units().to_vec();
-        let single = match range.as_slice() {
-            [single] => Some(*single),
-            [BACKSLASH, single] => Some(*single),
-            _ => None,
+    if let Some(single) = single_class_character(ranges, negs, negate) {
+        return ParsedClass {
+            source: regexp_escape(&JsString::from_utf16(vec![single])),
+            needs_uflag: false,
+            consumed,
+            magic: false,
         };
-        if let Some(single) = single {
-            return ParsedClass {
-                source: regexp_escape(&JsString::from_utf16(vec![single])),
-                needs_uflag: false,
-                consumed,
-                magic: false,
-            };
-        }
     }
 
     let joined_ranges = JsString::join(ranges.iter(), "");
@@ -219,6 +225,16 @@ fn render_class(
         needs_uflag: uflag,
         consumed,
         magic: true,
+    }
+}
+
+fn single_class_character(ranges: &[JsString], negs: &[JsString], negate: bool) -> Option<u16> {
+    if !negs.is_empty() || ranges.len() != 1 || negate {
+        return None;
+    }
+    match ranges[0].units() {
+        [single] | [BACKSLASH, single] => Some(*single),
+        _ => None,
     }
 }
 

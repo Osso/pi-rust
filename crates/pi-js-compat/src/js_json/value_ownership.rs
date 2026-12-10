@@ -119,11 +119,8 @@ impl PartialEq for JsValue {
                     pending.extend(left.iter().zip(right));
                 }
                 (JsValue::Object(left), JsValue::Object(right)) if left.len() == right.len() => {
-                    for (key, left) in left {
-                        let Some(right) = right.get(key) else {
-                            return false;
-                        };
-                        pending.push((left, right));
+                    if !enqueue_object_pairs(left, right, &mut pending) {
+                        return false;
                     }
                 }
                 _ => return false,
@@ -131,6 +128,20 @@ impl PartialEq for JsValue {
         }
         true
     }
+}
+
+fn enqueue_object_pairs<'a>(
+    left: &'a JsObject,
+    right: &'a JsObject,
+    pending: &mut Vec<(&'a JsValue, &'a JsValue)>,
+) -> bool {
+    for (key, value) in left {
+        let Some(other) = right.get(key) else {
+            return false;
+        };
+        pending.push((value, other));
+    }
+    true
 }
 
 /// Shared `null` for index lookups; `JsValue` has a `Drop` impl, so `&JsValue::Null` cannot be

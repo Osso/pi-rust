@@ -253,10 +253,7 @@ impl Ast {
                 continue;
             }
             let child_kind = ExtKind::from_char(character);
-            let recurse = !self.options.noext
-                && child_kind.is_some()
-                && characters.get(index) == Some(&OPEN_PAREN)
-                && (ext_depth <= self.options.max_extglob_recursion || self.can_adopt_type(node, child_kind.unwrap()));
+            let recurse = self.should_parse_child_extglob(node, child_kind, characters.get(index), ext_depth);
             if recurse {
                 let depth_add = usize::from(!self.can_adopt_type(node, child_kind.unwrap()));
                 self.push_str(part, &accumulated);
@@ -274,14 +271,7 @@ impl Ast {
                 continue;
             }
             if character == CLOSE_PAREN {
-                if accumulated.is_empty() && self.nodes[node].parts.is_empty() {
-                    self.nodes[node].empty_ext = true;
-                }
-                self.push_str(part, &accumulated);
-                for alternative in parts {
-                    self.push_node(node, alternative);
-                }
-                self.push_node(node, part);
+                self.close_extglob(node, part, parts, &accumulated);
                 return index;
             }
             accumulated.push_unit(character);
@@ -291,6 +281,30 @@ impl Ast {
         let literal: JsString = characters[position - 1..].iter().collect();
         self.nodes[node].parts = vec![AstPart::Str(literal)];
         index
+    }
+
+    fn close_extglob(&mut self, node: NodeId, part: NodeId, parts: Vec<NodeId>, accumulated: &JsString) {
+        if accumulated.is_empty() && self.nodes[node].parts.is_empty() {
+            self.nodes[node].empty_ext = true;
+        }
+        self.push_str(part, accumulated);
+        for alternative in parts {
+            self.push_node(node, alternative);
+        }
+        self.push_node(node, part);
+    }
+
+    fn should_parse_child_extglob(
+        &self,
+        node: NodeId,
+        kind: Option<ExtKind>,
+        next: Option<&u16>,
+        depth: usize,
+    ) -> bool {
+        !self.options.noext
+            && kind.is_some()
+            && next == Some(&OPEN_PAREN)
+            && (depth <= self.options.max_extglob_recursion || self.can_adopt_type(node, kind.unwrap()))
     }
 
     fn can_adopt_type(&self, node: NodeId, child: ExtKind) -> bool {
@@ -452,27 +466,28 @@ impl Ast {
             while let Some(ancestor_id) = ancestor {
                 if self.nodes[ancestor_id].kind.is_none() {
                     let start = self.nodes[current].parent_index + 1;
-                    for index in start..self.nodes[ancestor_id].parts.len() {
-                        let target = self.nodes[ancestor_id].parts[index].clone();
-                        let alternatives = self.nodes[negative].parts.clone();
-                        for alternative in alternatives {
-                            let AstPart::Node(part) = alternative else {
-                                continue;
-                            };
-                            match &target {
-                                AstPart::Str(value) => {
-                                    self.nodes[part].parts.push(AstPart::Str(value.clone()));
-                                }
-                                AstPart::Node(target_node) => {
-                                    let cloned = self.clone_node(*target_node, part);
-                                    self.nodes[part].parts.push(AstPart::Node(cloned));
-                                }
-                            }
-                        }
-                    }
+                    self.append_negative_suffix(negative, ancestor_id, start);
                 }
                 current = ancestor_id;
                 ancestor = self.nodes[current].parent;
+            }
+        }
+    }
+
+    fn append_negative_suffix(&mut self, negative: NodeId, ancestor: NodeId, start: usize) {
+        let end = self.nodes[ancestor].parts.len();
+        for index in start..end {
+            let target = self.nodes[ancestor].parts[index].clone();
+            let alternatives = self.nodes[negative].parts.clone();
+            for alternative in alternatives {
+                let AstPart::Node(part) = alternative else {
+                    continue;
+                };
+                let cloned = match &target {
+                    AstPart::Str(value) => AstPart::Str(value.clone()),
+                    AstPart::Node(target_node) => AstPart::Node(self.clone_node(*target_node, part)),
+                };
+                self.nodes[part].parts.push(cloned);
             }
         }
     }
@@ -767,26 +782,7 @@ impl Ast {
             self.nodes[node].has_magic = None;
             return (literal.clone(), unescape(&literal), false, false);
         }
-        let mut body_dot_allowed = if !repeated || allow_dot == Some(true) || dot {
-            JsString::default()
-        } else {
-            self.parts_to_regexp(node, true)
-        };
-        if body_dot_allowed == body {
-            body_dot_allowed = JsString::default();
-        }
-        if !body_dot_allowed.is_empty() {
-            body = JsString::join(
-                [
-                    JsString::from("(?:"),
-                    JsString::from(&body),
-                    JsString::from(")(?:"),
-                    JsString::from(&body_dot_allowed),
-                    JsString::from(")*?"),
-                ],
-                "",
-            );
-        }
+        let body_dot_allowed = self.repeat_dot_allowed_body(node, repeated, allow_dot, dot, &mut body);
         let final_source = if kind == ExtKind::Bang && self.nodes[node].empty_ext {
             let prefix = if self.is_start(node) && !dot { START_NO_DOT } else { "" };
             JsString::join([JsString::from(prefix), JsString::from(STAR_NO_EMPTY)], "")
@@ -795,6 +791,37 @@ impl Ast {
             JsString::join([JsString::from(start), JsString::from(&body), close], "")
         };
         (final_source, unescape(&body), true, self.nodes[node].uflag)
+    }
+
+    fn repeat_dot_allowed_body(
+        &mut self,
+        node: NodeId,
+        repeated: bool,
+        allow_dot: Option<bool>,
+        dot: bool,
+        body: &mut JsString,
+    ) -> JsString {
+        let mut body_dot_allowed = if !repeated || allow_dot == Some(true) || dot {
+            JsString::default()
+        } else {
+            self.parts_to_regexp(node, true)
+        };
+        if body_dot_allowed == *body {
+            body_dot_allowed = JsString::default();
+        }
+        if !body_dot_allowed.is_empty() {
+            *body = JsString::join(
+                [
+                    JsString::from("(?:"),
+                    JsString::from(&*body),
+                    JsString::from(")(?:"),
+                    JsString::from(&body_dot_allowed),
+                    JsString::from(")*?"),
+                ],
+                "",
+            );
+        }
+        body_dot_allowed
     }
 
     fn parts_to_regexp(&mut self, node: NodeId, dot: bool) -> JsString {
@@ -817,84 +844,107 @@ impl Ast {
 
 fn parse_glob(glob: &JsString, has_magic: bool, no_empty: bool) -> (JsString, JsString, bool, bool) {
     let characters: Vec<u16> = glob.units().to_vec();
-    let mut escaping = false;
-    let mut regex = JsString::default();
-    let mut uflag = false;
-    let mut has_magic = has_magic;
-    let mut in_star = false;
     let all_stars = !characters.is_empty() && characters.iter().all(|character| *character == STAR);
+    let star_source = if no_empty && all_stars {
+        STAR_NO_EMPTY
+    } else {
+        STAR_SOURCE
+    };
+    let mut state = GlobSource {
+        has_magic,
+        ..GlobSource::default()
+    };
     let mut index = 0;
     while index < characters.len() {
+        index += state.append_character(&characters, index, star_source);
+    }
+    (state.regex, unescape(glob), state.has_magic, state.uflag)
+}
+
+#[derive(Default)]
+struct GlobSource {
+    escaping: bool,
+    regex: JsString,
+    uflag: bool,
+    has_magic: bool,
+    in_star: bool,
+}
+
+impl GlobSource {
+    fn append_character(&mut self, characters: &[u16], index: usize, star_source: &str) -> usize {
         let character = characters[index];
-        if escaping {
-            escaping = false;
-            if RE_SPECIALS.encode_utf16().any(|unit| unit == character)
-                && matches!(
-                    character,
-                    BACKSLASH
-                        | DOT
-                        | PLUS
-                        | STAR
-                        | QUESTION
-                        | OPEN_PAREN
-                        | CLOSE_PAREN
-                        | OPEN_BRACKET
-                        | CLOSE_BRACKET
-                        | OPEN_BRACE
-                        | CLOSE_BRACE
-                        | CARET
-                        | DOLLAR
-                )
-            {
-                regex.push_unit(BACKSLASH);
+        if self.escaping {
+            self.escaping = false;
+            if escaped_glob_character_needs_backslash(character) {
+                self.regex.push_unit(BACKSLASH);
             }
-            regex.push_unit(character);
-            index += 1;
-            continue;
+            self.regex.push_unit(character);
+            return 1;
         }
         if character == STAR {
-            if !in_star {
-                in_star = true;
-                regex.push_str(if no_empty && all_stars {
-                    STAR_NO_EMPTY
-                } else {
-                    STAR_SOURCE
-                });
-                has_magic = true;
+            if !self.in_star {
+                self.in_star = true;
+                self.regex.push_str(star_source);
+                self.has_magic = true;
             }
-            index += 1;
-            continue;
+            return 1;
         }
-        in_star = false;
-        if character == BACKSLASH {
-            if index == characters.len() - 1 {
-                regex.push_str("\\\\");
-            } else {
-                escaping = true;
-            }
-            index += 1;
-            continue;
-        }
-        if character == OPEN_BRACKET {
-            let parsed = parse_class(&characters, index);
-            if parsed.consumed > 0 {
-                regex.push_str(&parsed.source);
-                uflag = uflag || parsed.needs_uflag;
-                index += parsed.consumed;
-                has_magic = has_magic || parsed.magic;
-                continue;
-            }
-        }
-        if character == QUESTION {
-            regex.push_str(QMARK);
-            has_magic = true;
-            index += 1;
-            continue;
-        }
-        regex.push_str(regexp_escape(&JsString::from_utf16(vec![character])));
-        index += 1;
+        self.in_star = false;
+        self.append_nonstar(characters, index, character)
     }
-    (regex, unescape(glob), has_magic, uflag)
+
+    fn append_nonstar(&mut self, characters: &[u16], index: usize, character: u16) -> usize {
+        match character {
+            BACKSLASH => {
+                if index == characters.len() - 1 {
+                    self.regex.push_str("\\\\");
+                } else {
+                    self.escaping = true;
+                }
+            }
+            QUESTION => {
+                self.regex.push_str(QMARK);
+                self.has_magic = true;
+            }
+            OPEN_BRACKET => {
+                let parsed = parse_class(characters, index);
+                if parsed.consumed > 0 {
+                    self.regex.push_str(&parsed.source);
+                    self.uflag = self.uflag || parsed.needs_uflag;
+                    self.has_magic = self.has_magic || parsed.magic;
+                    return parsed.consumed;
+                }
+                self.append_literal(character);
+            }
+            _ => self.append_literal(character),
+        }
+        1
+    }
+
+    fn append_literal(&mut self, character: u16) {
+        self.regex
+            .push_str(regexp_escape(&JsString::from_utf16(vec![character])));
+    }
+}
+
+fn escaped_glob_character_needs_backslash(character: u16) -> bool {
+    RE_SPECIALS.encode_utf16().any(|unit| unit == character)
+        && matches!(
+            character,
+            BACKSLASH
+                | DOT
+                | PLUS
+                | STAR
+                | QUESTION
+                | OPEN_PAREN
+                | CLOSE_PAREN
+                | OPEN_BRACKET
+                | CLOSE_BRACKET
+                | OPEN_BRACE
+                | CLOSE_BRACE
+                | CARET
+                | DOLLAR
+        )
 }
 
 fn has_case_variants(text: &JsString) -> bool {

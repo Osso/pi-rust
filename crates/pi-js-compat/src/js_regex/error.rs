@@ -58,27 +58,33 @@ pub(super) fn validate_flags(flags: &str) -> Result<(), JsRegexError> {
 fn parser_reason<'a>(pattern: &JsString, flags: &str, diagnostic: &'a str) -> &'a str {
     let unicode = flags.contains('u') || flags.contains('v');
     match diagnostic {
-        "Unbalanced bracket" => "Unterminated character class",
         "Unbalanced parenthesis"
             if inspect_regex_structure(pattern) == Some(StructuralRegexError::UnmatchedClosingGroup) =>
         {
             "Unmatched ')'"
         }
-        "Unbalanced parenthesis" => "Unterminated group",
         "Invalid atom character" | "Invalid braced quantifier" if !unicode => "Nothing to repeat",
         "Quantifier not allowed here"
             if inspect_regex_structure(pattern) == Some(StructuralRegexError::QuantifiedAnchor) =>
         {
             "Nothing to repeat"
         }
-        "Quantifier not allowed here" => "Invalid quantifier",
         "Invalid quantifier" if !unicode => "numbers out of order in {} quantifier",
+        "Invalid group modifier" if !has_modifier_group(pattern) => "Invalid group",
+        "Invalid token at named capture group identifier" if pattern.contains("(?<") => "Invalid capture group name",
+        diagnostic => fixed_parser_reason(diagnostic),
+    }
+}
+
+fn fixed_parser_reason(diagnostic: &str) -> &str {
+    match diagnostic {
+        "Unbalanced bracket" => "Unterminated character class",
+        "Unbalanced parenthesis" => "Unterminated group",
+        "Quantifier not allowed here" => "Invalid quantifier",
         "Range values reversed, start char code is greater than end char code." => {
             "Range out of order in character class"
         }
         "Incomplete escape" | "Unterminated escape" => "\\ at end of pattern",
-        "Invalid group modifier" if !has_modifier_group(pattern) => "Invalid group",
-        "Invalid token at named capture group identifier" if pattern.contains("(?<") => "Invalid capture group name",
         "Duplicate capture group name" => "Duplicate capture group name",
         "Invalid named backreference syntax" => "Invalid named reference",
         diagnostic if diagnostic.starts_with("Backreference to invalid named capture group: ") => {
