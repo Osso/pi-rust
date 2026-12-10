@@ -76,6 +76,12 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
     let Some(path) = resolve_export_path(resolved, session_dir.as_ref())? else {
         return Ok(4);
     };
+    install_export_theme_and_keybindings(&settings)?;
+    write_terminal_export(&path, columns)?;
+    Ok(0)
+}
+
+fn install_export_theme_and_keybindings(settings: &SettingsManager) -> Result<(), CallbackError> {
     let env: BTreeMap<String, String> = std::env::vars().collect();
     let theme = resolve_theme_setting(
         settings.get_theme_setting(),
@@ -86,12 +92,15 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
     crate::core::keybindings::KeybindingsManager::create(None)
         .map_err(CallbackError::from)?
         .install();
+    Ok(())
+}
+
+fn write_terminal_export(path: &JsString, columns: u64) -> Result<(), CallbackError> {
     let output: JsString =
-        pi_coding_agent_interactive::export_terminal::export_session_to_terminal(&path, columns as f64)?;
+        pi_coding_agent_interactive::export_terminal::export_session_to_terminal(path, columns as f64)?;
     std::io::stdout()
         .write_all(encode_node_utf8(&output).as_bytes())
-        .map_err(|error| CallbackError::from(error.to_string()))?;
-    Ok(0)
+        .map_err(|error| CallbackError::from(error.to_string()))
 }
 
 fn validate_export_alias(session: &str, cwd: &JsString) -> Result<(), CallbackError> {

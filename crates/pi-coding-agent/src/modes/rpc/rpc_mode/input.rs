@@ -445,18 +445,7 @@ async fn dispatch_transition(
     tag: &str,
 ) -> Result<Option<JsValue>, CallbackError> {
     let data = match tag {
-        "new_session" => {
-            let parent_session = truthy_string(command, "parentSession", "new_session.parentSession")?;
-            let result = state
-                .runtime
-                .new_session(RuntimeNewSessionOptions {
-                    parent_session,
-                    setup: None,
-                    with_session: None,
-                })
-                .await?;
-            pi_js_compat::js_json!({"cancelled":result.cancelled})
-        }
+        "new_session" => dispatch_new_session(state, command).await?,
         "switch_session" => dispatch_switch_session(state, command).await?,
         "fork" => {
             let entry = core_field(command, "entryId", "fork.entryId", "a string")?;
@@ -481,6 +470,19 @@ async fn dispatch_transition(
     Ok(Some(data))
 }
 
+async fn dispatch_new_session(state: &Arc<RpcState>, command: &JsValue) -> Result<JsValue, CallbackError> {
+    let parent_session = truthy_string(command, "parentSession", "new_session.parentSession")?;
+    let result = state
+        .runtime
+        .new_session(RuntimeNewSessionOptions {
+            parent_session,
+            setup: None,
+            with_session: None,
+        })
+        .await?;
+    Ok(pi_js_compat::js_json!({"cancelled":result.cancelled}))
+}
+
 async fn dispatch_switch_session(state: &Arc<RpcState>, command: &JsValue) -> Result<JsValue, CallbackError> {
     let Some(path) = command
         .get("sessionPath")
@@ -503,26 +505,7 @@ async fn dispatch_model(
 ) -> Result<Option<JsValue>, CallbackError> {
     match tag {
         "set_model" => set_model_response(session, command).await,
-        "cycle_model" => {
-            let direction = command
-                .get("direction")
-                .map(|_| {
-                    core_choice_field(
-                        command,
-                        "direction",
-                        "cycle_model.direction",
-                        "forward or backward",
-                        "Invalid direction",
-                    )
-                })
-                .transpose()?
-                .unwrap_or(CycleDirection::Forward);
-            Ok(Some(
-                session.cycle_model(direction).await?.map_or(JsValue::Null, |result| {
-                    js_json::to_value(&result).expect("cycle result must serialize")
-                }),
-            ))
-        }
+        "cycle_model" => cycle_model_response(session, command).await,
         "get_available_models" => {
             let models = session
                 .model_registry()
@@ -547,6 +530,27 @@ async fn dispatch_model(
         )),
         _ => unreachable!("model dispatch is selected above"),
     }
+}
+
+async fn cycle_model_response(session: &AgentSession, command: &JsValue) -> Result<Option<JsValue>, CallbackError> {
+    let direction = command
+        .get("direction")
+        .map(|_| {
+            core_choice_field(
+                command,
+                "direction",
+                "cycle_model.direction",
+                "forward or backward",
+                "Invalid direction",
+            )
+        })
+        .transpose()?
+        .unwrap_or(CycleDirection::Forward);
+    Ok(Some(
+        session.cycle_model(direction).await?.map_or(JsValue::Null, |result| {
+            js_json::to_value(&result).expect("cycle result must serialize")
+        }),
+    ))
 }
 
 async fn set_model_response(session: &AgentSession, command: &JsValue) -> Result<Option<JsValue>, CallbackError> {
@@ -593,21 +597,24 @@ fn dispatch_settings(session: &AgentSession, command: &JsValue, tag: &str) -> Re
             session.set_auto_retry_enabled(core_field(command, "enabled", "set_auto_retry.enabled", "a boolean")?)
         }
         "clear_session_name" => session.clear_session_name()?,
-        "set_session_name" => {
-            let Some(JsValue::String(raw_name)) = command.get("name") else {
-                return Err(type_error("name must be a string"));
-            };
-            let name = raw_name.trim();
-            if name.is_empty() {
-                return Err("Session name cannot be empty".into());
-            }
-            session
-                .set_session_name(Some(&name), None)
-                .map_err(|error| error.message().to_owned())?;
-        }
+        "set_session_name" => set_session_name_from_command(session, command)?,
         _ => unreachable!("settings dispatch is selected above"),
     }
     Ok(None)
+}
+
+fn set_session_name_from_command(session: &AgentSession, command: &JsValue) -> Result<(), CallbackError> {
+    let Some(JsValue::String(raw_name)) = command.get("name") else {
+        return Err(type_error("name must be a string"));
+    };
+    let name = raw_name.trim();
+    if name.is_empty() {
+        return Err("Session name cannot be empty".into());
+    }
+    session
+        .set_session_name(Some(&name), None)
+        .map_err(|error| error.message().to_owned())?;
+    Ok(())
 }
 
 #[cfg(test)]

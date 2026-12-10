@@ -87,16 +87,7 @@ pub async fn create_command_settings_manager(
     mut options: CreateCommandSettingsOptions,
     extensions_loader: &dyn ProjectTrustExtensionsLoader,
 ) -> Result<CommandSettings, CallbackError> {
-    let settings_manager = Arc::new(std::sync::Mutex::new(
-        SettingsManager::create(
-            &options.cwd,
-            Some(&options.agent_dir),
-            SettingsManagerCreateOptions {
-                project_trusted: Some(false),
-            },
-        )
-        .map_err(|error| error.message().clone())?,
-    ));
+    let settings_manager = create_untrusted_command_settings(&options)?;
     let project_trust_warnings: Arc<Mutex<Vec<JsString>>> = Arc::new(Mutex::new(Vec::new()));
     let trust_store = ProjectTrustStore::new(&options.agent_dir).map_err(|error| error.message().clone())?;
 
@@ -107,10 +98,7 @@ pub async fn create_command_settings_manager(
             .lock()
             .unwrap()
             .set_project_trusted(options.project_trust_override.unwrap_or(saved_project_trusted));
-        return Ok(CommandSettings {
-            store: Arc::new(SettingsManagerStore::from_shared(settings_manager)),
-            project_trust_warnings: project_trust_warnings.lock().unwrap().clone(),
-        });
+        return Ok(share_command_settings(settings_manager, &project_trust_warnings));
     }
 
     let app_mode = process_command_app_mode();
@@ -126,10 +114,31 @@ pub async fn create_command_settings_manager(
     )
     .await?;
     settings_manager.lock().unwrap().set_project_trusted(project_trusted);
-    Ok(CommandSettings {
+    Ok(share_command_settings(settings_manager, &project_trust_warnings))
+}
+
+fn create_untrusted_command_settings(
+    options: &CreateCommandSettingsOptions,
+) -> Result<Arc<Mutex<SettingsManager>>, CallbackError> {
+    let settings_manager = SettingsManager::create(
+        &options.cwd,
+        Some(&options.agent_dir),
+        SettingsManagerCreateOptions {
+            project_trusted: Some(false),
+        },
+    )
+    .map_err(|error| error.message().clone())?;
+    Ok(Arc::new(Mutex::new(settings_manager)))
+}
+
+fn share_command_settings(
+    settings_manager: Arc<Mutex<SettingsManager>>,
+    project_trust_warnings: &Mutex<Vec<JsString>>,
+) -> CommandSettings {
+    CommandSettings {
         store: Arc::new(SettingsManagerStore::from_shared(settings_manager)),
         project_trust_warnings: project_trust_warnings.lock().unwrap().clone(),
-    })
+    }
 }
 
 async fn resolve_command_project_trust(

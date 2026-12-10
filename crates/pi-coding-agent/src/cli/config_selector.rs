@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Duration;
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
@@ -49,13 +49,33 @@ pub fn select_config(
         .map_err(pi_ai::request::CallbackError::from)?
         .install();
 
-    let agent_dir = options.agent_dir.clone();
-    let ui = TUI::with_options(terminal, None, Some(PathBuf::from(encode_node_utf8(&agent_dir))));
+    let ui = TUI::with_options(
+        terminal,
+        None,
+        Some(PathBuf::from(encode_node_utf8(&options.agent_dir))),
+    );
     let (sender, receiver) = channel::<SelectConfigOutcome>();
+    let settings_manager = Rc::clone(&options.settings_manager);
+    let selector = create_config_selector_component(&ui, options, sender)?;
+    ui.add_child(Rc::clone(&selector));
+    ui.set_focus(Some(Rc::clone(&selector)));
+    ui.start().map_err(|error| JsString::from(error.to_string()))?;
+
+    let outcome = wait_for_close(&ui, &receiver, &settings_manager);
+    ui.stop()?;
+    stop_theme_watcher();
+    Ok(outcome)
+}
+
+fn create_config_selector_component(
+    ui: &Rc<TUI>,
+    options: ConfigSelectorOptions,
+    sender: Sender<SelectConfigOutcome>,
+) -> Result<ComponentRef, pi_ai::request::CallbackError> {
     let close_sender = sender.clone();
     let exit_sender = sender;
     let request_render = {
-        let ui = Rc::clone(&ui);
+        let ui = Rc::clone(ui);
         Rc::new(move || ui.request_render(false)) as Rc<dyn Fn()>
     };
     let terminal = Rc::clone(&ui.terminal());
@@ -65,7 +85,7 @@ pub fn select_config(
         resolved_paths: options.resolved_paths,
         settings_manager: Rc::clone(&options.settings_manager),
         cwd: options.cwd,
-        agent_dir,
+        agent_dir: options.agent_dir,
         on_close: Rc::new(move || {
             let _ = close_sender.send(SelectConfigOutcome::Closed);
         }),
@@ -75,15 +95,7 @@ pub fn select_config(
         request_render: Rc::clone(&request_render),
         get_terminal_rows,
     })?;
-    let selector: ComponentRef = Rc::new(RefCell::new(selector));
-    ui.add_child(Rc::clone(&selector));
-    ui.set_focus(Some(Rc::clone(&selector)));
-    ui.start().map_err(|error| JsString::from(error.to_string()))?;
-
-    let outcome = wait_for_close(&ui, &receiver, &options.settings_manager);
-    ui.stop()?;
-    stop_theme_watcher();
-    Ok(outcome)
+    Ok(Rc::new(RefCell::new(selector)))
 }
 
 /// `selectConfig` wired to [`crate::package_manager_cli::ConfigSelector`].

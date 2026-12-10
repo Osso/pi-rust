@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::Duration;
 
 use pi_tui::TUI;
@@ -209,10 +209,30 @@ pub async fn show_first_time_setup(
     let detected_theme = detect_terminal_theme_for_auto(&detector, THEME_DETECTION_TIMEOUT, env);
     set_theme(&detected_theme.as_str().into(), false).map_err(CallbackError::from)?;
 
+    let setup = create_first_time_setup_component(&ui, detected_theme, sender);
+    ui.add_child(Rc::clone(&setup));
+    ui.set_focus(Some(setup));
+    ui.request_render(false);
+
+    if let Some(result) = wait_for_selection(&ui, &receiver) {
+        settings_manager.set_theme(&result.theme.as_str().into());
+        settings_manager.set_enable_analytics(result.share_analytics)?;
+        settings_manager.flush();
+    }
+    clear_startup_tui(&ui);
+    ui.stop()?;
+    Ok(())
+}
+
+fn create_first_time_setup_component(
+    ui: &Rc<TUI>,
+    detected_theme: TerminalTheme,
+    sender: Sender<Option<FirstTimeSetupResult>>,
+) -> ComponentRef {
     let submit_sender = sender.clone();
     let cancel_sender = sender;
-    let preview_ui = Rc::clone(&ui);
-    let setup = FirstTimeSetupComponent::new(FirstTimeSetupOptions {
+    let preview_ui = Rc::clone(ui);
+    component(FirstTimeSetupComponent::new(FirstTimeSetupOptions {
         detected_theme,
         on_theme_preview: Rc::new(move |theme| {
             // The source ignores `setTheme`'s result in the preview callback.
@@ -225,30 +245,7 @@ pub async fn show_first_time_setup(
         on_cancel: Rc::new(move || {
             let _ = cancel_sender.send(None);
         }),
-    });
-    let component_ref: ComponentRef = component(setup);
-    ui.add_child(Rc::clone(&component_ref));
-    ui.set_focus(Some(component_ref));
-    ui.request_render(false);
-
-    let result = loop {
-        ui.process_events();
-        ui.flush_pending()
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-        match receiver.try_recv() {
-            Ok(result) => break result,
-            Err(TryRecvError::Empty) => std::thread::sleep(POLL_INTERVAL),
-            Err(TryRecvError::Disconnected) => break None,
-        }
-    };
-    if let Some(result) = result {
-        settings_manager.set_theme(&result.theme.as_str().into());
-        settings_manager.set_enable_analytics(result.share_analytics)?;
-        settings_manager.flush();
-    }
-    clear_startup_tui(&ui);
-    ui.stop()?;
-    Ok(())
+    }))
 }
 
 /// `clearStartupTui`.
@@ -305,28 +302,7 @@ pub async fn show_startup_selector<T: Clone + 'static>(
     let ui = create_startup_tui(settings_manager, terminal, env).await?;
     let labels: Vec<JsString> = options.iter().map(|(label, _)| label.clone()).collect();
     let (sender, receiver) = channel::<Option<JsString>>();
-    let select_sender = sender.clone();
-    let cancel_sender = sender;
-    let request_render = {
-        let ui = Rc::clone(&ui);
-        Rc::new(move || ui.request_render(false)) as Rc<dyn Fn()>
-    };
-    let selector = ExtensionSelectorComponent::new(
-        title,
-        labels,
-        Rc::new(move |selected: JsString| {
-            let _ = select_sender.send(Some(selected));
-        }),
-        Rc::new(move || {
-            let _ = cancel_sender.send(None);
-        }),
-        ExtensionSelectorOptions {
-            request_render: Some(request_render),
-            timeout: None,
-            on_toggle_tools_expanded: None,
-        },
-    );
-    let selector: ComponentRef = component(selector);
+    let selector = create_startup_selector_component(&ui, title, labels, sender);
     ui.add_child(Rc::clone(&selector));
     ui.set_focus(Some(selector));
     start_startup_tui(&ui, settings_manager, env)?;
@@ -341,7 +317,36 @@ pub async fn show_startup_selector<T: Clone + 'static>(
     }))
 }
 
-fn wait_for_selection(ui: &TUI, receiver: &Receiver<Option<JsString>>) -> Option<JsString> {
+fn create_startup_selector_component(
+    ui: &Rc<TUI>,
+    title: &JsString,
+    labels: Vec<JsString>,
+    sender: Sender<Option<JsString>>,
+) -> ComponentRef {
+    let select_sender = sender.clone();
+    let cancel_sender = sender;
+    let request_render = {
+        let ui = Rc::clone(ui);
+        Rc::new(move || ui.request_render(false)) as Rc<dyn Fn()>
+    };
+    component(ExtensionSelectorComponent::new(
+        title,
+        labels,
+        Rc::new(move |selected: JsString| {
+            let _ = select_sender.send(Some(selected));
+        }),
+        Rc::new(move || {
+            let _ = cancel_sender.send(None);
+        }),
+        ExtensionSelectorOptions {
+            request_render: Some(request_render),
+            timeout: None,
+            on_toggle_tools_expanded: None,
+        },
+    ))
+}
+
+fn wait_for_selection<T>(ui: &TUI, receiver: &Receiver<Option<T>>) -> Option<T> {
     loop {
         ui.process_events();
         ui.flush_pending()

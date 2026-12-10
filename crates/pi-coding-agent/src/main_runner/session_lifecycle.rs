@@ -194,6 +194,23 @@ async fn load_main_session(
     )
     .await?;
     refuse_second_session_writer(&session_manager, control_db_path)?;
+    index_session_in_control_db(&mut session_manager, control_db_path)?;
+    if let Some(issue) = get_missing_session_cwd_issue(&session_manager, cwd)? {
+        let replacement_cwd =
+            choose_replacement_session_cwd(&issue, startup_settings_manager, app_mode, handoff.is_some()).await?;
+        session_manager = reopen_session_with_cwd(&issue, session_dir, &replacement_cwd, control_db_path)
+            .map_err(CallbackError::from)?;
+    }
+    if handoff.is_some() {
+        resolve_restart_interrupted_tool_calls(&mut session_manager)?;
+    }
+    append_self_restart_notice(&mut session_manager, handoff, std::process::id()).map_err(CallbackError::from)?;
+    let startup_name = validated_startup_name(parsed.name.as_deref())?.filter(|_| handoff.is_none());
+    time(&"createSessionManager".into(), TimingLabel::Main);
+    Ok((session_manager, startup_name))
+}
+
+fn index_session_in_control_db(session_manager: &mut SessionManager, control_db_path: &JsString) -> MainResult<()> {
     session_manager
         .set_metadata_control_db_path(
             Some(control_db_path),
@@ -203,28 +220,28 @@ async fn load_main_session(
             },
         )
         .map_err(|error| control_db_startup_error(control_db_path, error))?;
-    if let Some(issue) = get_missing_session_cwd_issue(&session_manager, cwd)? {
-        if handoff.is_some() {
-            session_manager = reopen_session_with_cwd(&issue, session_dir, &issue.fallback_cwd, control_db_path)
-                .map_err(CallbackError::from)?;
-        } else if app_mode == AppMode::Interactive {
-            let Some(selected_cwd) = prompt_for_missing_session_cwd(&issue, startup_settings_manager).await? else {
-                return Err(MainExit(0).into());
-            };
-            session_manager = reopen_session_with_cwd(&issue, session_dir, &selected_cwd, control_db_path)
-                .map_err(CallbackError::from)?;
-        } else {
-            console_error(Chalk::stdout().red(MissingSessionCwdError::new(issue).message()));
-            return Err(MainExit(1).into());
-        }
+    Ok(())
+}
+
+/// Cwd to reopen a session whose stored cwd is gone: the fallback after a self-restart, the
+/// user's choice in interactive mode, otherwise a startup error.
+async fn choose_replacement_session_cwd(
+    issue: &crate::core::session_cwd::SessionCwdIssue,
+    startup_settings_manager: &SettingsManager,
+    app_mode: AppMode,
+    is_restart_handoff: bool,
+) -> MainResult<JsString> {
+    if is_restart_handoff {
+        return Ok(issue.fallback_cwd.clone());
     }
-    if handoff.is_some() {
-        resolve_restart_interrupted_tool_calls(&mut session_manager)?;
+    if app_mode != AppMode::Interactive {
+        console_error(Chalk::stdout().red(MissingSessionCwdError::new(issue.clone()).message()));
+        return Err(MainExit(1).into());
     }
-    append_self_restart_notice(&mut session_manager, handoff, std::process::id()).map_err(CallbackError::from)?;
-    let startup_name = validated_startup_name(parsed.name.as_deref())?.filter(|_| handoff.is_none());
-    time(&"createSessionManager".into(), TimingLabel::Main);
-    Ok((session_manager, startup_name))
+    let Some(selected_cwd) = prompt_for_missing_session_cwd(issue, startup_settings_manager).await? else {
+        return Err(MainExit(0).into());
+    };
+    Ok(selected_cwd)
 }
 
 /// The trimmed `--name`; an empty value is a startup error.

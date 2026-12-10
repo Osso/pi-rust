@@ -97,17 +97,8 @@ pub fn create_architect_observation(
     })
 }
 
-/// `readArchitectSnapshot`: bounded live main sessions from `control.sqlite`.
-pub fn read_architect_snapshot(control_db_path: &JsString) -> Result<ArchitectSnapshot, ControlDbError> {
-    let fs_path = encode_node_utf8(control_db_path);
-    if !Path::new(&fs_path).exists() {
-        return Ok(ArchitectSnapshot::default());
-    }
-    let db = create_read_only_sqlite_database(&fs_path)?;
-    configure_read_only_sqlite_database(&db, 5_000)?;
-    let result = (|| {
-        let mut statement = db.prepare(
-            "WITH current_sessions AS (
+/// Bounded live main sessions, newest listener row per pid, excluding the Architect itself.
+const LIVE_MAIN_SESSIONS_SQL: &str = "WITH current_sessions AS (
 				SELECT
 					metadata.id,
 					metadata.cwd,
@@ -137,26 +128,38 @@ pub fn read_architect_snapshot(control_db_path: &JsString) -> Result<ArchitectSn
 			FROM current_sessions
 			WHERE row_number = 1
 			ORDER BY id ASC
-			LIMIT 20",
-        )?;
-        let rows = statement
-            .query_map([ARCHITECT_SESSION_ID], |row| {
-                Ok(ArchitectSessionSnapshot {
-                    cwd: row.get(1)?,
-                    goal_json: row.get(3)?,
-                    id: row.get(0)?,
-                    is_subagent: row.get::<_, i64>(4)? == 1,
-                    name: row.get(2)?,
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(ArchitectSnapshot {
-            requests: Vec::new(),
-            sessions: rows,
-        })
-    })();
+			LIMIT 20";
+
+/// `readArchitectSnapshot`: bounded live main sessions from `control.sqlite`.
+pub fn read_architect_snapshot(control_db_path: &JsString) -> Result<ArchitectSnapshot, ControlDbError> {
+    let fs_path = encode_node_utf8(control_db_path);
+    if !Path::new(&fs_path).exists() {
+        return Ok(ArchitectSnapshot::default());
+    }
+    let db = create_read_only_sqlite_database(&fs_path)?;
+    configure_read_only_sqlite_database(&db, 5_000)?;
+    let result = query_live_main_sessions(&db);
     let _ = db.close();
     result
+}
+
+fn query_live_main_sessions(db: &rusqlite::Connection) -> Result<ArchitectSnapshot, ControlDbError> {
+    let mut statement = db.prepare(LIVE_MAIN_SESSIONS_SQL)?;
+    let sessions = statement
+        .query_map([ARCHITECT_SESSION_ID], |row| {
+            Ok(ArchitectSessionSnapshot {
+                cwd: row.get(1)?,
+                goal_json: row.get(3)?,
+                id: row.get(0)?,
+                is_subagent: row.get::<_, i64>(4)? == 1,
+                name: row.get(2)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(ArchitectSnapshot {
+        requests: Vec::new(),
+        sessions,
+    })
 }
 
 fn read_and_claim_architect_snapshot(

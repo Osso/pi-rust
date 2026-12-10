@@ -203,14 +203,7 @@ async fn dispatch_main_mode(
         started.runtime.clone(),
     );
     if app_mode == AppMode::Rpc {
-        print_timings();
-        let agents = orchestration.as_ref().map(|orchestration| RpcAgentControls {
-            store: Arc::clone(&orchestration.store),
-            child_sessions: Arc::clone(&orchestration.runtime_handles.sessions),
-            steer_multi_agent: Some(Arc::clone(&controls.steer_multi_agent)),
-            wake_wait_agents_after_steering: controls.wake_wait_agents_after_steering.clone(),
-        });
-        run_rpc_mode(started.runtime, agents).await?;
+        dispatch_rpc_mode(started.runtime, orchestration.as_ref(), &controls).await?;
         return Ok(None);
     }
     if app_mode == AppMode::Interactive {
@@ -226,6 +219,22 @@ async fn dispatch_main_mode(
     }
 
     dispatch_print_mode(started.runtime, parsed, app_mode, initial).await
+}
+
+async fn dispatch_rpc_mode(
+    runtime: AgentSessionRuntime,
+    orchestration: Option<&FirstPartyOrchestration>,
+    controls: &InteractiveOrchestrationControls,
+) -> Result<(), CallbackError> {
+    print_timings();
+    let agents = orchestration.map(|orchestration| RpcAgentControls {
+        store: Arc::clone(&orchestration.store),
+        child_sessions: Arc::clone(&orchestration.runtime_handles.sessions),
+        steer_multi_agent: Some(Arc::clone(&controls.steer_multi_agent)),
+        wake_wait_agents_after_steering: controls.wake_wait_agents_after_steering.clone(),
+    });
+    run_rpc_mode(runtime, agents).await?;
+    Ok(())
 }
 
 async fn dispatch_print_mode(
@@ -297,48 +306,58 @@ async fn run_main_interactive(
     let local = tokio::task::LocalSet::new();
     local
         .run_until(async move {
-            use crate::modes::interactive::interactive_mode::{
-                ResolvedMutationTarget, bind_interactive_mode_session_mutation_target_resolver,
-            };
             let mode = InteractiveMode::new(runtime, options, None)?;
             let user_owned_view = orchestration
                 .as_ref()
                 .map(|orchestration| Arc::clone(&orchestration.is_agent_view_user_owned));
-            bind_interactive_mode_session_mutation_target_resolver(
-                &mode,
-                Arc::new(move || match &orchestration {
-                    Some(orchestration) => {
-                        crate::bundled_extensions::agents_core::runtime::resolve_selected_session_mutation_target(
-                            &orchestration.store,
-                            &orchestration.runtime_handles,
-                        )
-                        .map(|target| target.map(ResolvedMutationTarget::Interactive))
-                    }
-                    None => Ok(None),
-                }),
-            );
+            bind_selected_session_mutation_target(&mode, orchestration);
             if let Some(user_owned_view) = user_owned_view {
                 user_owned_view.store(true, Ordering::SeqCst);
             }
             if startup_benchmark {
-                let result = run_interactive_action_or_report_terminal_error(|| mode.init(), None).await?;
-                if !result.ok {
-                    return Ok::<Option<i32>, CallbackError>(Some(result.exit_code.unwrap_or(1)));
-                }
-                time(&"interactiveMode.init".into(), TimingLabel::Main);
-                // Allow terminal query replies before restoring the terminal.
-                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
-                mode.stop()?;
-                stop_theme_watcher();
-                print_timings();
-            } else {
-                print_timings();
-                let result = run_interactive_action_or_report_terminal_error(|| mode.run(), None).await?;
-                if !result.ok {
-                    return Ok(Some(result.exit_code.unwrap_or(1)));
-                }
+                return run_interactive_startup_benchmark(&mode).await;
+            }
+            print_timings();
+            let result = run_interactive_action_or_report_terminal_error(|| mode.run(), None).await?;
+            if !result.ok {
+                return Ok(Some(result.exit_code.unwrap_or(1)));
             }
             Ok(None)
         })
         .await
+}
+
+/// Session mutations target the selected agent view when orchestration is enabled.
+fn bind_selected_session_mutation_target(mode: &InteractiveMode, orchestration: Option<FirstPartyOrchestration>) {
+    use crate::modes::interactive::interactive_mode::{
+        ResolvedMutationTarget, bind_interactive_mode_session_mutation_target_resolver,
+    };
+    bind_interactive_mode_session_mutation_target_resolver(
+        mode,
+        Arc::new(move || match &orchestration {
+            Some(orchestration) => {
+                crate::bundled_extensions::agents_core::runtime::resolve_selected_session_mutation_target(
+                    &orchestration.store,
+                    &orchestration.runtime_handles,
+                )
+                .map(|target| target.map(ResolvedMutationTarget::Interactive))
+            }
+            None => Ok(None),
+        }),
+    );
+}
+
+/// `PI_STARTUP_BENCHMARK`: initialize, record the init timing, and stop without running.
+async fn run_interactive_startup_benchmark(mode: &Rc<InteractiveMode>) -> Result<Option<i32>, CallbackError> {
+    let result = run_interactive_action_or_report_terminal_error(|| mode.init(), None).await?;
+    if !result.ok {
+        return Ok(Some(result.exit_code.unwrap_or(1)));
+    }
+    time(&"interactiveMode.init".into(), TimingLabel::Main);
+    // Allow terminal query replies before restoring the terminal.
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    mode.stop()?;
+    stop_theme_watcher();
+    print_timings();
+    Ok(None)
 }

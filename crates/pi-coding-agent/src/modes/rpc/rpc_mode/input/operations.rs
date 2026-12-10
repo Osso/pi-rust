@@ -15,31 +15,23 @@ async fn run_rpc_bash(
         .emit_user_bash(&event)
         .await
         .map_err(CallbackError::from)?;
-    if let Some(event_result) = event_result {
-        if let Some(result) = event_result.result {
-            let result = js_json::from_value(&result).map_err(|_| type_error("Invalid user_bash result"))?;
-            session.record_bash_result(command, &result, exclude_from_context);
-            return Ok(result);
-        }
-        return session
-            .execute_bash(
-                command,
-                None,
-                ExecuteBashOptions {
-                    exclude_from_context,
-                    operations: event_result.operations,
-                },
-            )
-            .await
-            .map_err(CallbackError::from);
+    // An extension result replaces execution; extension operations replace the local shell.
+    if let Some(result) = event_result
+        .as_ref()
+        .and_then(|event_result| event_result.result.as_ref())
+    {
+        let result = js_json::from_value(result).map_err(|_| type_error("Invalid user_bash result"))?;
+        session.record_bash_result(command, &result, exclude_from_context);
+        return Ok(result);
     }
+    let operations = event_result.and_then(|event_result| event_result.operations);
     session
         .execute_bash(
             command,
             None,
             ExecuteBashOptions {
                 exclude_from_context,
-                ..Default::default()
+                operations,
             },
         )
         .await

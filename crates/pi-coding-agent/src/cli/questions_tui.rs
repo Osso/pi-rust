@@ -98,7 +98,10 @@ pub async fn handle_questions_command(args: &[String]) -> Result<Option<i32>, Ca
         );
         return Ok(Some(1));
     }
+    run_question_center_tui().await.map(Some)
+}
 
+async fn run_question_center_tui() -> Result<i32, CallbackError> {
     let cwd = crate::utils::paths::process_cwd().map_err(CallbackError::from)?;
     let agent_dir = crate::config::get_agent_dir().map_err(CallbackError::from)?;
     let settings = SettingsManager::create(
@@ -122,7 +125,15 @@ pub async fn handle_questions_command(args: &[String]) -> Result<Option<i32>, Ca
     app.run().await;
     ui.stop()
         .map_err(|error| CallbackError::from_error(error.to_string().into(), error))?;
-    Ok(Some(0))
+    Ok(0)
+}
+
+/// List callback that sends one fixed event; a closed receiver means the app already quit.
+fn send_event_callback(sender: &Sender<QuestionsEvent>, make_event: fn() -> QuestionsEvent) -> Rc<dyn Fn()> {
+    let sender = sender.clone();
+    Rc::new(move || {
+        let _ = sender.send(make_event());
+    })
 }
 
 struct ProcessControlCommandDependencies;
@@ -245,27 +256,10 @@ impl QuestionsApp {
                     let _ = sender.send(QuestionsEvent::Entry(Box::new(entry)));
                 }
             }),
-            on_cancel: Rc::new({
-                let sender = sender.clone();
-                move || {
-                    let _ = sender.send(QuestionsEvent::Cancel);
-                }
-            }),
-            on_toggle_all: Rc::new({
-                let sender = sender.clone();
-                move || {
-                    let _ = sender.send(QuestionsEvent::ToggleAll);
-                }
-            }),
-            on_refresh: Rc::new({
-                let sender = sender.clone();
-                move || {
-                    let _ = sender.send(QuestionsEvent::Refresh);
-                }
-            }),
-            on_new_question: Rc::new(move || {
-                let _ = sender.send(QuestionsEvent::NewQuestion);
-            }),
+            on_cancel: send_event_callback(&sender, || QuestionsEvent::Cancel),
+            on_toggle_all: send_event_callback(&sender, || QuestionsEvent::ToggleAll),
+            on_refresh: send_event_callback(&sender, || QuestionsEvent::Refresh),
+            on_new_question: send_event_callback(&sender, || QuestionsEvent::NewQuestion),
         }))
     }
 

@@ -156,8 +156,7 @@ fn bootstrap_main(args: &[String], options: &MainOptions) -> Result<MainBootstra
     let package_command_extension_factories = options.extension_factories.clone();
     let offline_mode = offline_mode_from_env(args);
     if offline_mode {
-        pi_js_compat::process_env::set("PI_OFFLINE", "1");
-        pi_js_compat::process_env::set("PI_SKIP_VERSION_CHECK", "1");
+        export_offline_mode_env();
     }
 
     if cfg!(windows) {
@@ -168,18 +167,51 @@ fn bootstrap_main(args: &[String], options: &MainOptions) -> Result<MainBootstra
 
     let cwd = process_cwd().map_err(CallbackError::from)?;
     let agent_dir = get_agent_dir()?;
-    let bootstrap_settings_manager = SettingsManager::create(
+    apply_settings_http_proxy(&cwd, &agent_dir)?;
+    let fetch = configure_http_dispatcher(crate::core::http_dispatcher::DEFAULT_HTTP_IDLE_TIMEOUT_MS as f64)?;
+    let package_effects = create_package_command_effects(
         &cwd,
-        Some(&agent_dir),
+        &agent_dir,
+        Arc::clone(&fetch),
+        package_command_extension_factories,
+    )?;
+
+    Ok(MainBootstrap {
+        cwd,
+        agent_dir,
+        fetch,
+        offline_mode,
+        package_effects,
+    })
+}
+
+/// Applies the HTTP proxy from settings read without trusting project settings.
+fn apply_settings_http_proxy(cwd: &JsString, agent_dir: &JsString) -> Result<(), CallbackError> {
+    let bootstrap_settings_manager = SettingsManager::create(
+        cwd,
+        Some(agent_dir),
         SettingsManagerCreateOptions {
             project_trusted: Some(false),
         },
     )
     .map_err(CallbackError::from)?;
     apply_global_http_proxy(&bootstrap_settings_manager);
-    let fetch = configure_http_dispatcher(crate::core::http_dispatcher::DEFAULT_HTTP_IDLE_TIMEOUT_MS as f64)?;
+    Ok(())
+}
 
-    let package_effects = DefaultPackageCommandEffects {
+/// Offline mode also skips the version check in this process and its children.
+fn export_offline_mode_env() {
+    pi_js_compat::process_env::set("PI_OFFLINE", "1");
+    pi_js_compat::process_env::set("PI_SKIP_VERSION_CHECK", "1");
+}
+
+fn create_package_command_effects(
+    cwd: &JsString,
+    agent_dir: &JsString,
+    fetch: Arc<dyn pi_ai::request::Fetch>,
+    extension_factories: Vec<InlineExtension>,
+) -> Result<DefaultPackageCommandEffects, CallbackError> {
+    Ok(DefaultPackageCommandEffects {
         cwd: cwd.clone(),
         agent_dir: agent_dir.clone(),
         install_context: InstallContext::for_process()?,
@@ -192,17 +224,25 @@ fn bootstrap_main(args: &[String], options: &MainOptions) -> Result<MainBootstra
         config_selector: Rc::new(TuiConfigSelector {
             terminal: Rc::new(RefCell::new(pi_tui::terminal::ProcessTerminal::new())),
         }),
-        fetch: Arc::clone(&fetch),
-        extension_factories: package_command_extension_factories,
-    };
-
-    Ok(MainBootstrap {
-        cwd,
-        agent_dir,
         fetch,
-        offline_mode,
-        package_effects,
+        extension_factories,
     })
+}
+
+/// `pi login ...`: `Some(exit code)` when the login command handled `args`.
+async fn run_login_command(args: &[String]) -> Result<Option<i32>, CallbackError> {
+    let login_args = parse_args(args).login_args.unwrap_or_default();
+    let login = handle_login_command(
+        &login_args,
+        LoginCommandDependencies {
+            auth_storage: None,
+            io: None,
+            use_browser_cli: None,
+            open_browser_cli_url: None,
+        },
+    )
+    .await?;
+    Ok(login.handled.then(|| login.exit_code.unwrap_or(0)))
 }
 
 async fn handle_main_cli_commands(
@@ -219,19 +259,8 @@ async fn handle_main_cli_commands(
         return Ok(Some(None));
     }
 
-    let login_args = parse_args(args).login_args.unwrap_or_default();
-    let login = handle_login_command(
-        &login_args,
-        LoginCommandDependencies {
-            auth_storage: None,
-            io: None,
-            use_browser_cli: None,
-            open_browser_cli_url: None,
-        },
-    )
-    .await?;
-    if login.handled {
-        return Ok(Some(Some(login.exit_code.unwrap_or(0))));
+    if let Some(exit_code) = run_login_command(args).await? {
+        return Ok(Some(Some(exit_code)));
     }
 
     if let Some(exit_code) = handle_server_command(args, std::env::current_exe).await {

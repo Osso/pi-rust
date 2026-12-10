@@ -4,9 +4,11 @@
 mod agents;
 mod info;
 mod input;
+mod prompt;
 mod selectors;
 mod sessions;
 mod ui;
+use prompt::start_prompt;
 use ui::*;
 
 use std::collections::HashMap;
@@ -136,16 +138,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
 
     set_rebind_session(&state);
 
-    let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let startup_input = Arc::new(input::StartupInput::new(state.dialogs.clone(), sender));
-    let reader_input = Arc::clone(&startup_input);
-    let reader_end = Arc::clone(&startup_input);
-    let reader = attach_jsonl_line_reader_with_end(
-        tokio::io::stdin(),
-        move |line| reader_input.receive_line(line),
-        move || reader_end.end(),
-    );
-    *lock(&state.input) = Some(reader);
+    let (startup_input, mut receiver) = attach_stdin_reader(&state);
 
     rebind_session(&state).await?;
     forward_agent_updates(&state);
@@ -173,6 +166,23 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
         task.abort();
     }
     Ok(())
+}
+
+/// Reads stdin JSONL lines into the returned channel; startup input buffers them until it starts.
+fn attach_stdin_reader(
+    state: &Arc<RpcState>,
+) -> (Arc<input::StartupInput>, tokio::sync::mpsc::UnboundedReceiver<String>) {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let startup_input = Arc::new(input::StartupInput::new(state.dialogs.clone(), sender));
+    let reader_input = Arc::clone(&startup_input);
+    let reader_end = Arc::clone(&startup_input);
+    let reader = attach_jsonl_line_reader_with_end(
+        tokio::io::stdin(),
+        move |line| reader_input.receive_line(line),
+        move || reader_end.end(),
+    );
+    *lock(&state.input) = Some(reader);
+    (startup_input, receiver)
 }
 
 fn create_rpc_state(runtime: AgentSessionRuntime, agents: Option<RpcAgentControls>) -> Arc<RpcState> {
@@ -252,52 +262,47 @@ async fn dispatch_input_line(state: Arc<RpcState>, line: String) {
 }
 
 async fn handle_input_line(state: &Arc<RpcState>, line: String) {
-    let parsed = match js_json::parse_lossless(&line) {
-        Ok(value) => value,
-        Err(error) => {
-            RpcState::output_response(&RpcResponse::error(
-                None,
-                "parse",
-                format!("Failed to parse command: {error}"),
-            ));
-            wait_for_raw_stdout_backpressure().await;
-            return;
-        }
-    };
-
-    if parsed.get("type").and_then(JsValue::as_string).is_none() {
-        RpcState::output_response(&RpcResponse::error(
-            None,
-            "parse",
-            "Failed to parse command: expected JSON object with string type",
-        ));
-        wait_for_raw_stdout_backpressure().await;
+    let Some(parsed) = parse_command_line(&line).await else {
         return;
-    }
-
+    };
     if parsed.get("type").and_then(JsValue::as_string) == Some(&"extension_ui_response".into()) {
         route_extension_ui_response(state, parsed);
         return;
     }
 
     state.commands_in_flight.fetch_add(1, Ordering::SeqCst);
-    match input::handle_command(state, &parsed).await {
-        Ok(Some(response)) => {
-            write_json_line(&response);
-            wait_for_raw_stdout_backpressure().await;
-        }
-        Ok(None) => {}
+    let result = input::handle_command(state, &parsed).await;
+    write_command_result(&parsed, result).await;
+    state.commands_in_flight.fetch_sub(1, Ordering::SeqCst);
+    check_shutdown_requested(state).await;
+}
+
+/// Parses a command object with a string `type`; otherwise writes a parse error response.
+async fn parse_command_line(line: &str) -> Option<JsValue> {
+    let error_message = match js_json::parse_lossless(line) {
+        Ok(value) if value.get("type").and_then(JsValue::as_string).is_some() => return Some(value),
+        Ok(_) => "Failed to parse command: expected JSON object with string type".to_owned(),
+        Err(error) => format!("Failed to parse command: {error}"),
+    };
+    RpcState::output_response(&RpcResponse::error(None, "parse", error_message));
+    wait_for_raw_stdout_backpressure().await;
+    None
+}
+
+/// Writes the command's response, or an error response carrying the caught message.
+async fn write_command_result(parsed: &JsValue, result: Result<Option<JsValue>, CallbackError>) {
+    let response = match result {
+        Ok(Some(response)) => response,
+        Ok(None) => return,
         Err(error) => {
             let message = input::caught_message(&error)
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            let response = input::command_response(&parsed, false, Some(("error", JsValue::String(message))))
-                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            write_json_line(&response);
-            wait_for_raw_stdout_backpressure().await;
+            input::command_response(parsed, false, Some(("error", JsValue::String(message))))
+                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
         }
-    }
-    state.commands_in_flight.fetch_sub(1, Ordering::SeqCst);
-    check_shutdown_requested(state).await;
+    };
+    write_json_line(&response);
+    wait_for_raw_stdout_backpressure().await;
 }
 
 fn route_extension_ui_response(state: &RpcState, parsed: JsValue) {
@@ -363,76 +368,6 @@ fn collect_commands(session: &AgentSession) -> Vec<RpcSlashCommand> {
     commands
 }
 
-fn start_prompt(
-    state: &Arc<RpcState>,
-    id: Option<JsValue>,
-    message: JsString,
-    images: Option<Vec<pi_ai::types::ImageContent>>,
-    streaming_behavior: Option<StreamingBehavior>,
-) {
-    state.commands_in_flight.fetch_add(1, Ordering::SeqCst);
-    let session = state.current_session();
-    let preflight_succeeded = Arc::new(AtomicBool::new(false));
-    let preflight_state = Arc::downgrade(state);
-    let preflight_flag = Arc::clone(&preflight_succeeded);
-    let preflight_id = id.clone();
-    let options = PromptOptions {
-        images,
-        streaming_behavior,
-        source: Some(InputSource::Rpc),
-        preflight_result: Some(Arc::new(move |did_succeed| {
-            if !did_succeed {
-                return;
-            }
-            preflight_flag.store(true, Ordering::SeqCst);
-            if let Some(_state) = preflight_state.upgrade() {
-                write_json_line(&input::response(
-                    preflight_id.clone(),
-                    Some(JsValue::String("prompt".into())),
-                    true,
-                    None,
-                ));
-            }
-        })),
-        ..PromptOptions::default()
-    };
-
-    let task_state = Arc::downgrade(state);
-    let error_state = task_state.clone();
-    let error_flag = Arc::clone(&preflight_succeeded);
-    let error_id = id;
-    tokio::task::spawn_local(async move {
-        if let Err(error) = session.prompt(&message, options).await
-            && !error_flag.load(Ordering::SeqCst)
-            && let Some(_state) = error_state.upgrade()
-        {
-            write_prompt_failure(error_id, CallbackError::from(error));
-        }
-        if let Some(state) = task_state.upgrade() {
-            state.commands_in_flight.fetch_sub(1, Ordering::SeqCst);
-            check_shutdown_requested(&state).await;
-        }
-    });
-}
-
-fn write_prompt_failure(error_id: Option<JsValue>, error: CallbackError) {
-    let thrown = match error.thrown_value() {
-        pi_js_compat::abort::AbortReason::Error(error) | pi_js_compat::abort::AbortReason::DomException(error) => {
-            error.value()
-        }
-        pi_js_compat::abort::AbortReason::Value(value) => value,
-    };
-    let message = input::property(&thrown, "message")
-        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
-        .cloned();
-    write_json_line(&input::response(
-        error_id,
-        Some(JsValue::String("prompt".into())),
-        false,
-        message.map(|value| ("error", value)),
-    ));
-}
-
 fn subscribe_agent_updates(
     store: &MultiAgentStore,
     output: impl Fn(JsValue) + Send + Sync + 'static,
@@ -491,42 +426,56 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
     subscribe_session_events(state, &session);
 
     state.clear_extension_statuses()?;
-    let ui_state = Arc::downgrade(state);
-    let shutdown_state = Arc::downgrade(state);
-    let error_state = Arc::downgrade(state);
     session
         .bind_extensions(ExtensionBindings {
-            ui_context: Some(Arc::new(RpcUiContext { state: ui_state })),
+            ui_context: Some(Arc::new(RpcUiContext {
+                state: Arc::downgrade(state),
+            })),
             mode: Some(ExtensionMode::Rpc),
-            control_db_path: state
-                .agent_dir
-                .as_ref()
-                .map(|_| get_user_state_root().map(|root| get_control_db_path(&root)))
-                .transpose()
-                .map_err(CallbackError::from)?,
+            control_db_path: read_rpc_control_db_path(state)?,
             command_context_actions: Some(rpc_command_context_actions(session.clone(), state.runtime.clone())),
-            shutdown_handler: Some(Arc::new(move || {
-                if let Some(state) = shutdown_state.upgrade() {
-                    state.shutdown_requested.store(true, Ordering::SeqCst);
-                    state.shutdown_wake.notify_one();
-                }
-            })),
-            on_error: Some(Arc::new(move |error: &ExtensionError| {
-                if let Some(_state) = error_state.upgrade() {
-                    write_json_line(&pi_js_compat::js_json!({
-                        "type": "extension_error",
-                        "extensionPath": error.extension_path,
-                        "event": error.event,
-                        "error": error.error,
-                    }));
-                }
-            })),
+            shutdown_handler: Some(request_shutdown_handler(state)),
+            on_error: Some(write_extension_error_listener(state)),
             ..ExtensionBindings::default()
         })
         .await
         .map_err(CallbackError::from)?;
 
     Ok(())
+}
+
+/// Extensions get the control DB path only when the runtime has an agent dir.
+fn read_rpc_control_db_path(state: &RpcState) -> Result<Option<JsString>, CallbackError> {
+    state
+        .agent_dir
+        .as_ref()
+        .map(|_| get_user_state_root().map(|root| get_control_db_path(&root)))
+        .transpose()
+        .map_err(CallbackError::from)
+}
+
+fn request_shutdown_handler(state: &Arc<RpcState>) -> Arc<dyn Fn() + Send + Sync> {
+    let shutdown_state = Arc::downgrade(state);
+    Arc::new(move || {
+        if let Some(state) = shutdown_state.upgrade() {
+            state.shutdown_requested.store(true, Ordering::SeqCst);
+            state.shutdown_wake.notify_one();
+        }
+    })
+}
+
+fn write_extension_error_listener(state: &Arc<RpcState>) -> crate::core::extensions::runner::ExtensionErrorListener {
+    let error_state = Arc::downgrade(state);
+    Arc::new(move |error: &ExtensionError| {
+        if let Some(_state) = error_state.upgrade() {
+            write_json_line(&pi_js_compat::js_json!({
+                "type": "extension_error",
+                "extensionPath": error.extension_path,
+                "event": error.event,
+                "error": error.error,
+            }));
+        }
+    })
 }
 
 fn subscribe_session_events(state: &Arc<RpcState>, session: &AgentSession) {

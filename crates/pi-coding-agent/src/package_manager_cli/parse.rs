@@ -23,11 +23,21 @@ pub fn package_command_usage(command: PackageCommand) -> JsString {
 /// `printPackageCommandHelp` text, including the trailing newline from `console.log`.
 pub fn package_command_help(command: PackageCommand) -> JsString {
     let chalk = Chalk::stdout();
+    let usage = package_command_usage(command);
+    let body = match command {
+        PackageCommand::Install => install_help_body(usage),
+        PackageCommand::Remove => remove_help_body(usage),
+        PackageCommand::Update => update_help_body(usage),
+        PackageCommand::List => list_help_body(usage),
+    };
+    chalk.bold("Usage:") + "\n  " + body
+}
+
+fn install_help_body(usage: JsString) -> JsString {
     let app_name = app_name();
     let config_dir_name = config_dir_name();
-    let body = match command {
-        PackageCommand::Install => pi_js_compat::js_format!(
-            "{}
+    pi_js_compat::js_format!(
+        "{}
 
 Install a package and add it to settings.
 
@@ -44,17 +54,22 @@ Examples:
   {} install ssh://git@github.com/user/repo
   {} install ./local/path
 ",
-            package_command_usage(command),
-            config_dir_name,
-            app_name,
-            app_name,
-            app_name,
-            app_name,
-            app_name,
-            app_name
-        ),
-        PackageCommand::Remove => pi_js_compat::js_format!(
-            "{}
+        usage,
+        config_dir_name,
+        app_name,
+        app_name,
+        app_name,
+        app_name,
+        app_name,
+        app_name
+    )
+}
+
+fn remove_help_body(usage: JsString) -> JsString {
+    let app_name = app_name();
+    let config_dir_name = config_dir_name();
+    pi_js_compat::js_format!(
+        "{}
 
 Remove a package and its source from settings.
 Alias: {} uninstall <source> [-l]
@@ -68,14 +83,18 @@ Examples:
   {} remove npm:@foo/bar
   {} uninstall npm:@foo/bar
 ",
-            package_command_usage(command),
-            app_name,
-            config_dir_name,
-            app_name,
-            app_name
-        ),
-        PackageCommand::Update => pi_js_compat::js_format!(
-            "{}
+        usage,
+        app_name,
+        config_dir_name,
+        app_name,
+        app_name
+    )
+}
+
+fn update_help_body(usage: JsString) -> JsString {
+    let app_name = app_name();
+    pi_js_compat::js_format!(
+        "{}
 
 Update pi and installed packages.
 
@@ -94,14 +113,17 @@ Short forms:
   {} update <source>       Update one package
   {} update pi             Update pi only (self works as alias to pi)
 ",
-            package_command_usage(command),
-            app_name,
-            app_name,
-            app_name,
-            app_name
-        ),
-        PackageCommand::List => pi_js_compat::js_format!(
-            "{}
+        usage,
+        app_name,
+        app_name,
+        app_name,
+        app_name
+    )
+}
+
+fn list_help_body(usage: JsString) -> JsString {
+    pi_js_compat::js_format!(
+        "{}
 
 List installed packages from user and project settings.
 
@@ -109,10 +131,8 @@ Options:
   -a, --approve      Trust project-local files for this command
   -na, --no-approve  Ignore project-local files for this command
 ",
-            package_command_usage(command)
-        ),
-    };
-    chalk.bold("Usage:") + "\n  " + body
+        usage
+    )
 }
 
 /// `parsePackageCommand`.

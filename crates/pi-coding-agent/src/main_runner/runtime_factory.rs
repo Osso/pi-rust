@@ -185,29 +185,20 @@ async fn create_runtime(
     auth_storage: crate::core::auth_storage::AuthStorage,
 ) -> Result<CreateAgentSessionRuntimeResult, CallbackError> {
     let mut session_manager = request.session_manager;
-    let parsed = &options.parsed;
     attach_session_to_control_db(&mut session_manager, options.orchestration.as_ref())?;
 
-    let is_initial_runtime = request
-        .session_start_event
-        .as_ref()
-        .is_none_or(|event| event.reason == crate::core::extensions::types::SessionStartReason::Startup);
-    let project_trust_diagnostics = Arc::new(Mutex::new(Vec::new()));
-    let cwd = request.cwd.clone();
-    let services = load_runtime_services(
+    let is_initial_runtime = is_startup_session_event(request.session_start_event.as_ref());
+    let (services, mut diagnostics) = load_runtime_services(
         options,
         &session_manager,
         auth_storage,
-        &cwd,
+        &request.cwd,
         is_initial_runtime,
         request.project_trust_context,
-        &project_trust_diagnostics,
     )
     .await?;
-
-    let mut diagnostics = collect_runtime_creation_diagnostics(&services, &project_trust_diagnostics);
     let (session_options, cli_thinking_from_model) =
-        resolve_runtime_session_options(parsed, &services, &session_manager, &mut diagnostics)?;
+        resolve_runtime_session_options(&options.parsed, &services, &session_manager, &mut diagnostics)?;
 
     let result = create_agent_session_from_services(build_runtime_session_request(
         options,
@@ -217,26 +208,51 @@ async fn create_runtime(
         request.session_start_event,
     ))
     .await?;
+    finish_created_session(options, &result.session, is_initial_runtime, cli_thinking_from_model)?;
+    Ok(build_runtime_result(result, services, diagnostics, is_initial_runtime))
+}
 
-    if is_initial_runtime {
-        validate_cli_tool_names(parsed, &result.session)?;
-    }
-    bind_main_runtime_mutation_target(&result.session, options.orchestration.clone());
-
-    if parsed.thinking.is_some() || cli_thinking_from_model {
-        persist_started_thinking_level(&result.session)?;
-    }
-
+/// Replacement runtimes report a model fallback as a diagnostic; the first runtime does not.
+fn build_runtime_result(
+    result: crate::core::sdk::CreateAgentSessionResult,
+    services: AgentSessionServices,
+    mut diagnostics: Vec<AgentSessionRuntimeDiagnostic>,
+    is_initial_runtime: bool,
+) -> CreateAgentSessionRuntimeResult {
     let model_fallback_message = result.model_fallback_message;
     if !is_initial_runtime && let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref()) {
         diagnostics.push(diagnostic);
     }
-    Ok(CreateAgentSessionRuntimeResult {
+    CreateAgentSessionRuntimeResult {
         session: result.session,
         services,
         diagnostics,
         model_fallback_message,
-    })
+    }
+}
+
+/// The first runtime has no start event or starts with `Startup`; reloads and session switches do not.
+fn is_startup_session_event(event: Option<&SessionStartEvent>) -> bool {
+    event.is_none_or(|event| event.reason == crate::core::extensions::types::SessionStartReason::Startup)
+}
+
+/// Validates CLI tool names on the first runtime, binds the mutation target, and persists a CLI thinking level.
+fn finish_created_session(
+    options: &RuntimeFactoryOptions,
+    session: &crate::core::agent_session::AgentSession,
+    is_initial_runtime: bool,
+    cli_thinking_from_model: bool,
+) -> Result<(), CallbackError> {
+    let parsed = &options.parsed;
+    if is_initial_runtime {
+        validate_cli_tool_names(parsed, session)?;
+    }
+    bind_main_runtime_mutation_target(session, options.orchestration.clone());
+
+    if parsed.thinking.is_some() || cli_thinking_from_model {
+        persist_started_thinking_level(session)?;
+    }
+    Ok(())
 }
 
 fn build_runtime_session_request(
@@ -249,15 +265,7 @@ fn build_runtime_session_request(
     let parsed = &options.parsed;
     CreateAgentSessionFromServicesOptions {
         no_supervisor: options.parsed.no_supervisor,
-        services: AgentSessionServices {
-            cwd: services.cwd.clone(),
-            agent_dir: services.agent_dir.clone(),
-            model_registry: services.model_registry.clone(),
-            auth_storage: services.auth_storage.clone(),
-            settings_manager: Arc::clone(&services.settings_manager),
-            resource_loader: Arc::clone(&services.resource_loader),
-            diagnostics: services.diagnostics.clone(),
-        },
+        services: share_agent_session_services(services),
         session_manager,
         model: session_options.model,
         thinking_level: session_options.thinking_level,
@@ -281,6 +289,19 @@ fn build_runtime_session_request(
             .map(wake_waiting_agents_on_channel_message),
         session_start_event,
         tool_session: parsed.tool_session,
+    }
+}
+
+/// Copies the services, sharing the settings manager and resource loader.
+fn share_agent_session_services(services: &AgentSessionServices) -> AgentSessionServices {
+    AgentSessionServices {
+        cwd: services.cwd.clone(),
+        agent_dir: services.agent_dir.clone(),
+        model_registry: services.model_registry.clone(),
+        auth_storage: services.auth_storage.clone(),
+        settings_manager: Arc::clone(&services.settings_manager),
+        resource_loader: Arc::clone(&services.resource_loader),
+        diagnostics: services.diagnostics.clone(),
     }
 }
 
@@ -323,6 +344,7 @@ fn bind_main_runtime_mutation_target(
     );
 }
 
+/// Loads the session services and returns them with the diagnostics reported while loading.
 async fn load_runtime_services(
     options: &RuntimeFactoryOptions,
     session_manager: &SessionManager,
@@ -330,36 +352,24 @@ async fn load_runtime_services(
     cwd: &JsString,
     is_initial_runtime: bool,
     project_trust_context: Option<crate::core::extensions::types::ProjectTrustContext>,
-    project_trust_diagnostics: &Arc<Mutex<Vec<AgentSessionRuntimeDiagnostic>>>,
-) -> Result<AgentSessionServices, CallbackError> {
+) -> Result<(AgentSessionServices, Vec<AgentSessionRuntimeDiagnostic>), CallbackError> {
     let parsed = &options.parsed;
     let (project_trusted, should_resolve_project_trust) = read_runtime_project_trust(options, cwd)?;
+    let runtime_settings_manager = create_runtime_settings_manager(options, cwd, project_trusted)?;
 
-    let mut runtime_settings_manager = SettingsManager::create(
-        cwd,
-        Some(&options.agent_dir),
-        SettingsManagerCreateOptions {
-            project_trusted: Some(project_trusted),
-        },
-    )
-    .map_err(CallbackError::from)?;
-    if let Some(preset) = parsed.approval_preset {
-        runtime_settings_manager.override_approval_preset(preset);
-    }
-
+    let project_trust_diagnostics = Arc::new(Mutex::new(Vec::new()));
     let reload_options = make_runtime_trust_resolver(
         options,
         cwd,
         should_resolve_project_trust,
         is_initial_runtime,
         project_trust_context,
-        project_trust_diagnostics,
+        &project_trust_diagnostics,
     );
 
     let resource_loader_options =
         build_runtime_resource_loader_options(options, &runtime_settings_manager, session_manager);
-
-    create_agent_session_services(CreateAgentSessionServicesOptions {
+    let services = create_agent_session_services(CreateAgentSessionServicesOptions {
         cwd: cwd.clone(),
         agent_dir: Some(options.agent_dir.clone()),
         settings_manager: Some(runtime_settings_manager),
@@ -370,7 +380,28 @@ async fn load_runtime_services(
         resource_loader: None,
         resource_loader_reload_options: reload_options,
     })
-    .await
+    .await?;
+    let diagnostics = collect_runtime_creation_diagnostics(&services, &project_trust_diagnostics);
+    Ok((services, diagnostics))
+}
+
+fn create_runtime_settings_manager(
+    options: &RuntimeFactoryOptions,
+    cwd: &JsString,
+    project_trusted: bool,
+) -> Result<SettingsManager, CallbackError> {
+    let mut runtime_settings_manager = SettingsManager::create(
+        cwd,
+        Some(&options.agent_dir),
+        SettingsManagerCreateOptions {
+            project_trusted: Some(project_trusted),
+        },
+    )
+    .map_err(CallbackError::from)?;
+    if let Some(preset) = options.parsed.approval_preset {
+        runtime_settings_manager.override_approval_preset(preset);
+    }
+    Ok(runtime_settings_manager)
 }
 
 fn read_runtime_project_trust(options: &RuntimeFactoryOptions, cwd: &JsString) -> Result<(bool, bool), CallbackError> {
@@ -437,50 +468,74 @@ fn make_runtime_trust_resolver(
     if !should_resolve_project_trust {
         return None;
     }
-    let trust_store = Arc::clone(&options.trust_store);
-    let project_trust_by_cwd = Arc::clone(&options.project_trust_by_cwd);
-    let diagnostics = Arc::clone(project_trust_diagnostics);
-    let trust_override = options.parsed.project_trust_override;
-    let default_project_trust = options.startup_default_project_trust;
-    let startup_ui = options.startup_ui.clone();
     let mode = if is_initial_runtime {
         options.trust_prompt_mode
     } else {
         options.app_mode
     };
-    let has_ui = is_initial_runtime && options.trust_prompt_mode == AppMode::Interactive;
-    let resolver_cwd = cwd.clone();
+    let resolver = RuntimeTrustResolver {
+        trust_store: Arc::clone(&options.trust_store),
+        project_trust_by_cwd: Arc::clone(&options.project_trust_by_cwd),
+        diagnostics: Arc::clone(project_trust_diagnostics),
+        trust_override: options.parsed.project_trust_override,
+        default_project_trust: options.startup_default_project_trust,
+        startup_ui: options.startup_ui.clone(),
+        mode,
+        has_ui: is_initial_runtime && options.trust_prompt_mode == AppMode::Interactive,
+        cwd: cwd.clone(),
+        provided_trust_context,
+    };
     Some(Arc::new(
         move |extensions_result: crate::core::extensions::types::LoadExtensionsResult| {
-            let trust_store = Arc::clone(&trust_store);
-            let project_trust_by_cwd = Arc::clone(&project_trust_by_cwd);
-            let diagnostics = Arc::clone(&diagnostics);
-            let cwd = resolver_cwd.clone();
-            let provided_trust_context = provided_trust_context.clone();
-            let startup_ui = startup_ui.clone();
-            Box::pin(async move {
-                let context =
-                    provided_trust_context.unwrap_or_else(|| project_trust_context(&cwd, mode, has_ui, startup_ui));
-                let on_extension_error = |message: JsString| report_project_trust_warning(&diagnostics, message);
-                let trusted = resolve_project_trusted(ResolveProjectTrustedOptions {
-                    cwd: &cwd,
-                    trust_store: &trust_store,
-                    trust_override,
-                    default_project_trust: Some(default_project_trust),
-                    extensions_result: Some(&extensions_result),
-                    project_trust_context: &context,
-                    on_extension_error: Some(&on_extension_error),
-                })
-                .await
-                .map_err(|error| error.message().clone())?;
-                project_trust_by_cwd
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(cwd, trusted);
-                Ok(trusted)
-            }) as pi_ai::request::BoxFuture<'static, Result<bool, JsString>>
+            Box::pin(resolver.clone().resolve(extensions_result))
+                as pi_ai::request::BoxFuture<'static, Result<bool, JsString>>
         },
     ) as crate::core::resource_loader::ResolveProjectTrust)
+}
+
+/// State captured by the runtime project-trust resolver; each call works on its own copy.
+#[derive(Clone)]
+struct RuntimeTrustResolver {
+    trust_store: Arc<ProjectTrustStore>,
+    project_trust_by_cwd: Arc<Mutex<HashMap<JsString, bool>>>,
+    diagnostics: Arc<Mutex<Vec<AgentSessionRuntimeDiagnostic>>>,
+    trust_override: Option<bool>,
+    default_project_trust: DefaultProjectTrust,
+    startup_ui: Option<Arc<dyn crate::cli::project_trust::ProjectTrustStartupUi>>,
+    mode: AppMode,
+    has_ui: bool,
+    cwd: JsString,
+    provided_trust_context: Option<crate::core::extensions::types::ProjectTrustContext>,
+}
+
+impl RuntimeTrustResolver {
+    /// Resolves trust for `cwd` and caches the decision by cwd.
+    async fn resolve(
+        self,
+        extensions_result: crate::core::extensions::types::LoadExtensionsResult,
+    ) -> Result<bool, JsString> {
+        let context = self
+            .provided_trust_context
+            .unwrap_or_else(|| project_trust_context(&self.cwd, self.mode, self.has_ui, self.startup_ui));
+        let diagnostics = &self.diagnostics;
+        let on_extension_error = |message: JsString| report_project_trust_warning(diagnostics, message);
+        let trusted = resolve_project_trusted(ResolveProjectTrustedOptions {
+            cwd: &self.cwd,
+            trust_store: &self.trust_store,
+            trust_override: self.trust_override,
+            default_project_trust: Some(self.default_project_trust),
+            extensions_result: Some(&extensions_result),
+            project_trust_context: &context,
+            on_extension_error: Some(&on_extension_error),
+        })
+        .await
+        .map_err(|error| error.message().clone())?;
+        self.project_trust_by_cwd
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(self.cwd, trusted);
+        Ok(trusted)
+    }
 }
 
 fn report_project_trust_warning(diagnostics: &Mutex<Vec<AgentSessionRuntimeDiagnostic>>, message: JsString) {

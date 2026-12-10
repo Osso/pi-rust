@@ -147,28 +147,35 @@ impl QuestionListComponent {
             &JsString::from("  "),
         )];
         let end = self.scroll_top.saturating_add(MAX_VISIBLE_ROWS).min(self.rows.len());
-        for index in self.scroll_top..end {
-            let marker = if index == self.selected_index {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
-            } else {
-                JsString::from("  ")
-            };
-            lines.push(table_line(
-                &self.rows[index],
-                &widths,
-                &row_colors(&self.options.entries[index], index == self.selected_index),
-                &marker,
-            ));
-        }
+        lines.extend((self.scroll_top..end).map(|index| self.render_row_line(index, &widths)));
         if self.scroll_top > 0 || end < self.rows.len() {
-            lines.push(with_theme(|theme| {
-                theme.fg(
-                    ThemeColor::Muted,
-                    js_format!("   {}-{} of {}", self.scroll_top + 1, end, self.rows.len()),
-                )
-            }));
+            lines.push(self.render_scroll_position(end));
         }
         lines
+    }
+
+    fn render_row_line(&self, index: usize, widths: &[usize]) -> JsString {
+        let selected = index == self.selected_index;
+        let marker = if selected {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
+        } else {
+            JsString::from("  ")
+        };
+        table_line(
+            &self.rows[index],
+            widths,
+            &row_colors(&self.options.entries[index], selected),
+            &marker,
+        )
+    }
+
+    fn render_scroll_position(&self, end: usize) -> JsString {
+        with_theme(|theme| {
+            theme.fg(
+                ThemeColor::Muted,
+                js_format!("   {}-{} of {}", self.scroll_top + 1, end, self.rows.len()),
+            )
+        })
     }
 
     fn hints(&self, width: usize) -> Vec<JsString> {

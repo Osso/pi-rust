@@ -222,45 +222,56 @@ impl pi_tui::MarkdownTheme for SelfUpdateNoteMarkdownTheme {
 
 /// `runSelfUpdate`: one inherited-stdio child per step, in order.
 pub async fn run_self_update(command: &config::SelfUpdateCommand) -> Result<(), JsString> {
-    let steps: Vec<config::SelfUpdateCommandStep> = command.steps.clone().unwrap_or_else(|| {
+    for step in self_update_steps(command) {
+        let status = run_inherited_stdio_step(&step).await?;
+        if !status.success() {
+            return Err(self_update_step_failure(&step, status));
+        }
+    }
+    Ok(())
+}
+
+/// The command's explicit steps, or the command itself as the only step.
+fn self_update_steps(command: &config::SelfUpdateCommand) -> Vec<config::SelfUpdateCommandStep> {
+    command.steps.clone().unwrap_or_else(|| {
         vec![config::SelfUpdateCommandStep {
             command: command.command.clone(),
             args: command.args.clone(),
             display: command.display.clone(),
         }]
-    });
-    for step in steps {
-        let status = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(
-            pi_js_compat::js_json::encode_node_utf8(&step.command),
-        ))
-        .args(step.args.iter().map(pi_js_compat::js_json::encode_node_utf8))
-        .stdin(std::process::Stdio::inherit())
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
-        .status()
-        .await
-        .map_err(|error| crate::utils::child_process::node_spawn_error_message("spawn", &step.command, &error))?;
-        if status.success() {
-            continue;
+    })
+}
+
+async fn run_inherited_stdio_step(step: &config::SelfUpdateCommandStep) -> Result<std::process::ExitStatus, JsString> {
+    tokio::process::Command::from(pi_js_compat::node_child_process::node_command(
+        pi_js_compat::js_json::encode_node_utf8(&step.command),
+    ))
+    .args(step.args.iter().map(pi_js_compat::js_json::encode_node_utf8))
+    .stdin(std::process::Stdio::inherit())
+    .stdout(std::process::Stdio::inherit())
+    .stderr(std::process::Stdio::inherit())
+    .status()
+    .await
+    .map_err(|error| crate::utils::child_process::node_spawn_error_message("spawn", &step.command, &error))
+}
+
+fn self_update_step_failure(step: &config::SelfUpdateCommandStep, status: std::process::ExitStatus) -> JsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        if let Some(signal) = status.signal() {
+            return pi_js_compat::js_format!(
+                "{} terminated by signal {}",
+                step.display,
+                crate::utils::child_process::signal_name(signal)
+            );
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::ExitStatusExt;
-            if let Some(signal) = status.signal() {
-                return Err(pi_js_compat::js_format!(
-                    "{} terminated by signal {}",
-                    step.display,
-                    crate::utils::child_process::signal_name(signal)
-                ));
-            }
-        }
-        return Err(pi_js_compat::js_format!(
-            "{} exited with code {}",
-            step.display,
-            status
-                .code()
-                .map_or_else(|| JsString::from("unknown"), |code| code.to_string().into())
-        ));
     }
-    Ok(())
+    pi_js_compat::js_format!(
+        "{} exited with code {}",
+        step.display,
+        status
+            .code()
+            .map_or_else(|| JsString::from("unknown"), |code| code.to_string().into())
+    )
 }

@@ -140,7 +140,6 @@ pub async fn select_session<T: 'static>(
         let ui = Rc::clone(&ui);
         Rc::new(move || ui.request_render(false)) as Rc<dyn Fn()>
     };
-
     let control_db_path = options.control_db_path.cloned();
     let selector = SessionSelectorComponent::new(
         session_list_loader(current_sessions_loader, false),
@@ -160,16 +159,21 @@ pub async fn select_session<T: 'static>(
             current_session_file_path: None,
         },
     );
-    let host = Rc::new(RefCell::new(SelectorHost { component: selector }));
-    let host_ref: ComponentRef = Rc::clone(&host) as ComponentRef;
-    ui.add_child(Rc::clone(&host_ref));
-    // The host forwards focus to the list and applies each key's callbacks before the next key.
-    ui.set_focus(Some(host_ref));
+    let host = mount_selector_host(&ui, selector);
     start_startup_tui(&ui, options.settings_manager, options.env)?;
 
     let outcome = wait_for_picker_outcome(&ui, &host, &receiver);
     ui.stop()?;
     Ok(outcome)
+}
+
+fn mount_selector_host(ui: &TUI, selector: SessionSelectorComponent) -> Rc<RefCell<SelectorHost>> {
+    let host = Rc::new(RefCell::new(SelectorHost { component: selector }));
+    let host_ref: ComponentRef = Rc::clone(&host) as ComponentRef;
+    ui.add_child(Rc::clone(&host_ref));
+    // The host forwards focus to the list and applies each key's callbacks before the next key.
+    ui.set_focus(Some(host_ref));
+    host
 }
 
 /// Selector callbacks that report the first selection or cancellation, and every exit, to the picker loop.

@@ -108,25 +108,40 @@ pub async fn run_resident_console_command(command: ResidentConsoleCommand) -> Re
     let agent_dir = get_agent_dir().map_err(CallbackError::from)?;
     let client = connect_resident_console(command.service).await?;
     let cwd = process_cwd().map_err(CallbackError::from)?;
-    let settings_manager = SettingsManager::create(
-        &cwd,
-        Some(&agent_dir),
-        SettingsManagerCreateOptions {
-            project_trusted: Some(false),
-        },
-    )
-    .map_err(CallbackError::from)?;
+    let settings_manager = create_untrusted_settings_manager(&cwd, &agent_dir)?;
     let env: BTreeMap<String, String> = pi_js_compat::process_env::vars().into_iter().collect();
     let terminal = Rc::new(RefCell::new(pi_tui::terminal::ProcessTerminal::new()));
     let ui = create_startup_tui(&settings_manager, terminal, &env).await?;
     let console = ResidentConsoleUi::new(command.service, client.snapshot());
-    let console_component = component(ConsoleComponent {
-        ui: Rc::clone(&console),
-    });
+    mount_console(&ui, &console);
+    start_startup_tui(&ui, &settings_manager, &env)?;
+    run_console_until_closed(&ui, &console, client, command.initial_prompt).await
+}
+
+fn create_untrusted_settings_manager(cwd: &JsString, agent_dir: &JsString) -> Result<SettingsManager, CallbackError> {
+    SettingsManager::create(
+        cwd,
+        Some(agent_dir),
+        SettingsManagerCreateOptions {
+            project_trusted: Some(false),
+        },
+    )
+    .map_err(CallbackError::from)
+}
+
+fn mount_console(ui: &TUI, console: &Rc<ResidentConsoleUi>) {
+    let console_component = component(ConsoleComponent { ui: Rc::clone(console) });
     ui.add_child(Rc::clone(&console_component));
     ui.set_focus(Some(console_component));
-    start_startup_tui(&ui, &settings_manager, &env)?;
+}
 
+/// Pumps events until the console closes, then stops the TUI and closes the client.
+async fn run_console_until_closed(
+    ui: &TUI,
+    console: &ResidentConsoleUi,
+    client: ResidentConsoleClient<SessionEntry, ResidentConsoleEvent>,
+    initial_prompt: Option<String>,
+) -> Result<(), CallbackError> {
     let (event_sender, event_receiver) = channel();
     let _event_subscription = client.on_event(std::sync::Arc::new(move |event| {
         let _ = event_sender.send(event.event.clone());
@@ -141,10 +156,10 @@ pub async fn run_resident_console_command(command: ResidentConsoleCommand) -> Re
     }));
 
     pump_console(
-        &ui,
-        &console,
+        ui,
+        console,
         &client,
-        command.initial_prompt.map(JsString::from).as_ref(),
+        initial_prompt.map(JsString::from).as_ref(),
         &event_receiver,
         &disconnect_receiver,
         &submit_receiver,
@@ -232,6 +247,21 @@ async fn submit(
     ui.request_render(false);
 }
 
+/// Title line and `cwd · pid` line shown above the transcript.
+fn console_header_components(
+    service: ResidentConsoleService,
+    snapshot: &ResidentConsoleSnapshot<SessionEntry>,
+) -> [ComponentRef; 2] {
+    let title = with_theme(|theme| theme.fg(ThemeColor::Accent, js_format!("{} resident console", service.as_str())));
+    let location = with_theme(|theme| {
+        theme.fg(
+            ThemeColor::Dim,
+            js_format!("{} · pid {}", snapshot.cwd, snapshot.generation),
+        )
+    });
+    [component(Text::new(title, 1, 0)), component(Text::new(location, 1, 0))]
+}
+
 /// `ResidentConsoleUi`: chat transcript, status line, and prompt input.
 pub struct ResidentConsoleUi {
     root: Rc<RefCell<Container>>,
@@ -254,21 +284,9 @@ impl ResidentConsoleUi {
 
         {
             let mut root = root.borrow_mut();
-            root.add_child(component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Accent, js_format!("{} resident console", service.as_str()))),
-                1,
-                0,
-            )));
-            root.add_child(component(Text::new(
-                with_theme(|theme| {
-                    theme.fg(
-                        ThemeColor::Dim,
-                        js_format!("{} · pid {}", snapshot.cwd, snapshot.generation),
-                    )
-                }),
-                1,
-                0,
-            )));
+            for header in console_header_components(service, snapshot) {
+                root.add_child(header);
+            }
             root.add_child(component(Spacer::new(1)));
             root.add_child(chat_ref);
             root.add_child(status_ref);

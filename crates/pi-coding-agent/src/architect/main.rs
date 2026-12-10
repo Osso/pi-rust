@@ -446,11 +446,7 @@ pub fn open_architect_session(
 /// `runArchitectService`.
 pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError> {
     let agent_dir = crate::config::get_agent_dir().map_err(pi_ai::request::CallbackError::from)?;
-    // `process.env.HOME ?? process.cwd()`.
-    let cwd = match pi_js_compat::process_env::get("HOME") {
-        Some(home) => JsString::from(home),
-        None => crate::utils::paths::process_cwd().map_err(pi_ai::request::CallbackError::from)?,
-    };
+    let cwd = read_architect_cwd()?;
     let control_db_path = get_control_db_path_default()?;
     let mut session_manager = open_architect_session(&agent_dir, &cwd, &control_db_path)?;
     let (model_registry, model) = load_architect_model(&agent_dir)?;
@@ -469,12 +465,7 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
         extension_factories: architect_extension_factories(&observer, &store),
         model: Some(model),
         model_registry: Some(model_registry),
-        exclude_tools: Some(
-            ARCHITECT_EXCLUDED_TOOL_NAMES
-                .iter()
-                .map(|name| (*name).to_owned())
-                .collect(),
-        ),
+        exclude_tools: Some(architect_excluded_tool_names()),
         multi_agent_runtime_role: Some(MultiAgentRuntimeRole::Observer),
         multi_agent_store: Some(store),
         session_manager: Some(session_manager),
@@ -484,8 +475,22 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
     })
     .await
     .map_err(|error| error.message)?;
-    let session = result.session;
-    run_architect_console(session, control_db_path, cwd, observer).await
+    run_architect_console(result.session, control_db_path, cwd, observer).await
+}
+
+/// `process.env.HOME ?? process.cwd()`.
+fn read_architect_cwd() -> Result<JsString, pi_ai::request::CallbackError> {
+    match pi_js_compat::process_env::get("HOME") {
+        Some(home) => Ok(JsString::from(home)),
+        None => crate::utils::paths::process_cwd().map_err(pi_ai::request::CallbackError::from),
+    }
+}
+
+fn architect_excluded_tool_names() -> Vec<String> {
+    ARCHITECT_EXCLUDED_TOOL_NAMES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 fn load_architect_model(
@@ -517,20 +522,7 @@ async fn run_architect_console(
         prompt_queue: Arc::clone(&prompt_queue),
         session: session.clone(),
     });
-    let stop = create_architect_stop_handler(
-        abort_controller.clone(),
-        Arc::new({
-            let session = session.clone();
-            move || {
-                let session = session.clone();
-                Box::pin(async move {
-                    let _ = session.abort().await;
-                })
-            }
-        }),
-        Arc::new(|code| std::process::exit(code)),
-    );
-    install_architect_stop_signals(stop);
+    install_architect_session_stop_signals(abort_controller.clone(), &session);
     let prompt_session = session.clone();
     let prompt = move |content: JsString| {
         let session = prompt_session.clone();
@@ -552,10 +544,50 @@ async fn run_architect_console(
     .map_err(Into::into)
 }
 
+fn install_architect_session_stop_signals(
+    abort_controller: pi_js_compat::abort::AbortController,
+    session: &crate::core::agent_session::AgentSession,
+) {
+    let session = session.clone();
+    let stop = create_architect_stop_handler(
+        abort_controller,
+        Arc::new(move || {
+            let session = session.clone();
+            Box::pin(async move {
+                let _ = session.abort().await;
+            })
+        }),
+        Arc::new(|code| std::process::exit(code)),
+    );
+    install_architect_stop_signals(stop);
+}
+
 fn architect_extension_factories(
     observer: &Arc<ArchitectObserver>,
     store: &Arc<MultiAgentStore>,
 ) -> Vec<InlineExtension> {
+    let architect_factory: ExtensionFactory = Arc::new(move |api| {
+        let result = register_architect_hooks(api);
+        Box::pin(async move { result })
+    });
+
+    vec![
+        InlineExtension::Factory {
+            extension_path: Some("<first-party:agents-mailbox>".into()),
+            factory: architect_mailbox_factory(observer, store),
+        },
+        InlineExtension::Factory {
+            extension_path: Some("<first-party:bwrap>".into()),
+            factory: bwrap_extension_factory(BwrapExtensionOptions::default()),
+        },
+        InlineExtension::Factory {
+            extension_path: Some("<architect>".into()),
+            factory: architect_factory,
+        },
+    ]
+}
+
+fn architect_mailbox_factory(observer: &Arc<ArchitectObserver>, store: &Arc<MultiAgentStore>) -> ExtensionFactory {
     let mailbox_observer = Arc::clone(observer);
     let mailbox_options = MultiAgentExtensionOptions {
         on_session_message_sent: Some(Arc::new(move |message, to_session_id| {
@@ -572,30 +604,10 @@ fn architect_extension_factories(
         store: Some(Arc::clone(store)),
         ..Default::default()
     };
-    let mailbox_factory: ExtensionFactory = Arc::new(move |api| {
+    Arc::new(move |api| {
         let result = agents_mailbox_extension(api, &mailbox_options);
         Box::pin(async move { result })
-    });
-
-    let architect_factory: ExtensionFactory = Arc::new(move |api| {
-        let result = register_architect_hooks(api);
-        Box::pin(async move { result })
-    });
-
-    vec![
-        InlineExtension::Factory {
-            extension_path: Some("<first-party:agents-mailbox>".into()),
-            factory: mailbox_factory,
-        },
-        InlineExtension::Factory {
-            extension_path: Some("<first-party:bwrap>".into()),
-            factory: bwrap_extension_factory(BwrapExtensionOptions::default()),
-        },
-        InlineExtension::Factory {
-            extension_path: Some("<architect>".into()),
-            factory: architect_factory,
-        },
-    ]
+    })
 }
 
 fn register_architect_hooks(api: &crate::core::extensions::types::ExtensionApi) -> Result<(), HandlerError> {

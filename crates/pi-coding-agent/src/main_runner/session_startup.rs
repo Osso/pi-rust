@@ -378,7 +378,16 @@ pub fn build_session_options(
             })
             .collect();
     }
+    apply_cli_tool_options(parsed, &mut options);
 
+    Ok(SessionOptionsBuild {
+        options,
+        cli_thinking_from_model,
+        diagnostics,
+    })
+}
+
+fn apply_cli_tool_options(parsed: &Args, options: &mut CreateAgentSessionOptions) {
     if parsed.no_tools.is_some_and(|value| value) {
         options.no_tools = Some(NoTools::All);
     } else if parsed.no_builtin_tools.is_some_and(|value| value) {
@@ -393,12 +402,6 @@ pub fn build_session_options(
     if let Some(permission_prompt_tool) = non_empty(parsed.permission_prompt_tool.as_ref()) {
         options.permission_prompt_tool = Some(permission_prompt_tool.to_owned());
     }
-
-    Ok(SessionOptionsBuild {
-        options,
-        cli_thinking_from_model,
-        diagnostics,
-    })
 }
 
 fn apply_cli_model_options(
@@ -407,52 +410,52 @@ fn apply_cli_model_options(
     options: &mut CreateAgentSessionOptions,
     diagnostics: &mut Vec<AgentSessionRuntimeDiagnostic>,
 ) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
-    let mut cli_thinking_from_model = false;
-
-    if let Some(provider) = parsed.provider.as_deref().filter(|provider| !provider.is_empty())
-        && !parsed.model.as_deref().is_some_and(|model| !model.is_empty())
+    diagnostics.extend(provider_without_model_diagnostic(parsed));
+    let Some(cli_model) = parsed.model.as_deref().filter(|model| !model.is_empty()) else {
+        return Ok(false);
+    };
+    let resolved = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_provider: parsed.provider.clone(),
+            cli_model: Some(cli_model.into()),
+            cli_thinking: parsed.thinking,
+            inline_api_key: parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()),
+        },
+        model_registry,
+    )?;
+    diagnostics.extend(resolved.warning.map(|warning| startup_diagnostic("warning", warning)));
+    diagnostics.extend(resolved.error.map(|error| startup_diagnostic("error", error)));
+    let Some(model) = resolved.model else {
+        return Ok(false);
+    };
+    options.model = Some(model);
+    if parsed.thinking.is_none()
+        && let Some(thinking_level) = resolved.thinking_level
     {
-        let example = format!("--provider {provider} --model <pattern>");
-        diagnostics.push(AgentSessionRuntimeDiagnostic {
-            diagnostic_type: "error".to_owned(),
-            message: format!("--provider requires --model (for example: {example})").into(),
-        });
+        options.thinking_level = Some(thinking_level);
+        return Ok(true);
     }
+    Ok(false)
+}
 
-    if let Some(cli_model) = parsed.model.as_deref().filter(|model| !model.is_empty()) {
-        let resolved = resolve_cli_model(
-            &ResolveCliModelOptions {
-                cli_provider: parsed.provider.clone(),
-                cli_model: Some(cli_model.into()),
-                cli_thinking: parsed.thinking,
-                inline_api_key: parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()),
-            },
-            model_registry,
-        )?;
-        if let Some(warning) = resolved.warning {
-            diagnostics.push(AgentSessionRuntimeDiagnostic {
-                diagnostic_type: "warning".to_owned(),
-                message: warning,
-            });
-        }
-        if let Some(error) = resolved.error {
-            diagnostics.push(AgentSessionRuntimeDiagnostic {
-                diagnostic_type: "error".to_owned(),
-                message: error,
-            });
-        }
-        if let Some(model) = resolved.model {
-            options.model = Some(model);
-            if parsed.thinking.is_none()
-                && let Some(thinking_level) = resolved.thinking_level
-            {
-                options.thinking_level = Some(thinking_level);
-                cli_thinking_from_model = true;
-            }
-        }
+fn provider_without_model_diagnostic(parsed: &Args) -> Option<AgentSessionRuntimeDiagnostic> {
+    let provider = parsed.provider.as_deref().filter(|provider| !provider.is_empty())?;
+    let has_model = parsed.model.as_deref().is_some_and(|model| !model.is_empty());
+    if has_model {
+        return None;
     }
+    let example = format!("--provider {provider} --model <pattern>");
+    Some(startup_diagnostic(
+        "error",
+        format!("--provider requires --model (for example: {example})").into(),
+    ))
+}
 
-    Ok(cli_thinking_from_model)
+fn startup_diagnostic(diagnostic_type: &str, message: JsString) -> AgentSessionRuntimeDiagnostic {
+    AgentSessionRuntimeDiagnostic {
+        diagnostic_type: diagnostic_type.to_owned(),
+        message,
+    }
 }
 
 fn apply_scoped_model_defaults(

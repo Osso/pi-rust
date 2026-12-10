@@ -21,33 +21,19 @@ pub async fn execute_package_command(
     let chalk_out = Chalk::stdout();
     let chalk_err = Chalk::stdout();
 
-    let cwd = effects.cwd();
-    let agent_dir = effects.agent_dir();
     let writes_project_package_config = matches!(
         action,
         PackageAction::Install { local: true, .. } | PackageAction::Remove { local: true, .. }
     );
-    let settings = effects
-        .create_settings(CreateCommandSettingsOptions {
-            cwd: cwd.clone(),
-            agent_dir: agent_dir.clone(),
-            project_trust_override: outcome.project_trust_override,
-            use_saved_project_trust_only: matches!(action, PackageAction::Update { .. }),
-            extension_factories: effects.extension_factories(),
-            startup_ui: None,
-        })
-        .await?;
+    let use_saved_project_trust_only = matches!(action, PackageAction::Update { .. });
+    let settings =
+        create_effects_command_settings(effects, outcome.project_trust_override, use_saved_project_trust_only).await?;
     if let Some(exit_code) =
         report_package_settings_issues(output, &settings, writes_project_package_config, &action, &chalk_err)
     {
         return Ok(Some(exit_code));
     }
-    let npm_command: Option<Vec<JsString>> = settings.store.with(|manager| {
-        manager
-            .get_global_settings()
-            .get("npmCommand")
-            .and_then(|value| pi_js_compat::js_json::from_value(value).ok())
-    });
+    let npm_command = read_npm_command(&settings.store);
 
     let exit_code = dispatch_package_action(
         output,
@@ -62,6 +48,33 @@ pub async fn execute_package_command(
     // keep this process alive, so settle the queue before the command returns.
     settings.store.with(SettingsManager::flush);
     Ok(Some(exit_code))
+}
+
+async fn create_effects_command_settings(
+    effects: &dyn PackageCommandEffects,
+    project_trust_override: Option<bool>,
+    use_saved_project_trust_only: bool,
+) -> Result<CommandSettings, CallbackError> {
+    effects
+        .create_settings(CreateCommandSettingsOptions {
+            cwd: effects.cwd(),
+            agent_dir: effects.agent_dir(),
+            project_trust_override,
+            use_saved_project_trust_only,
+            extension_factories: effects.extension_factories(),
+            startup_ui: None,
+        })
+        .await
+}
+
+/// The global `npmCommand` setting; an invalid value is ignored.
+fn read_npm_command(settings: &SettingsManagerStore) -> Option<Vec<JsString>> {
+    settings.with(|manager| {
+        manager
+            .get_global_settings()
+            .get("npmCommand")
+            .and_then(|value| pi_js_compat::js_json::from_value(value).ok())
+    })
 }
 
 fn report_package_settings_issues(
@@ -279,20 +292,10 @@ async fn run_self_update_target(
     if !plan.should_run {
         return Ok(0);
     }
-    let install_context = effects.install_context();
-    let install_method = config::detect_install_method(&install_context);
-    if !check_self_update_platform(output, &install_context, install_method, &chalk_err) {
-        return Ok(1);
-    }
-    let Some(command) = resolve_self_update_command(output, effects, &install_context, npm_command, &plan)? else {
+    let Some((command, install_method)) = prepare_self_update_command(output, effects, npm_command, &plan, &chalk_err)?
+    else {
         return Ok(1);
     };
-    if let Some(note) = &plan.note {
-        output.log_lines(self_update_note_lines(note, effects.stdout_columns()));
-    }
-    if install_method == config::InstallMethod::Npm {
-        prepare_windows_npm_self_update(&install_context).map_err(|error| error.message().clone())?;
-    }
     output.log(chalk_out.dim(&pi_js_compat::js_format!(
         "Updating {} with {}...",
         config::package_config().app_name,
@@ -300,23 +303,67 @@ async fn run_self_update_target(
     )));
     match effects.run_self_update(&command).await {
         Ok(()) => {
-            output.log(chalk_out.green(&pi_js_compat::js_format!(
-                "Updated {} from {} to {}",
-                config::package_config().app_name,
-                current_version,
-                plan.version
-            )));
+            output.log(self_update_success_line(&chalk_out, &current_version, &plan.version));
             Ok(0)
         }
-        Err(message) => {
-            output.error(chalk_err.red(&pi_js_compat::js_format!("Error: {}", message)));
-            if install_method == config::InstallMethod::Pnpm {
-                output.error_lines(pnpm_self_update_metadata_hint_lines());
-            }
-            output.error(self_update_fallback_line(&command));
-            Ok(1)
-        }
+        Err(message) => Ok(report_self_update_failure(
+            output,
+            &chalk_err,
+            &message,
+            install_method,
+            &command,
+        )),
     }
+}
+
+fn self_update_success_line(chalk_out: &Chalk, current_version: &JsString, new_version: &JsString) -> JsString {
+    chalk_out.green(&pi_js_compat::js_format!(
+        "Updated {} from {} to {}",
+        config::package_config().app_name,
+        current_version,
+        new_version
+    ))
+}
+
+/// Reports the failed update with install-method hints and the manual fallback; returns exit code 1.
+fn report_self_update_failure(
+    output: &PackageCommandOutput,
+    chalk_err: &Chalk,
+    message: &JsString,
+    install_method: config::InstallMethod,
+    command: &config::SelfUpdateCommand,
+) -> i32 {
+    output.error(chalk_err.red(&pi_js_compat::js_format!("Error: {}", message)));
+    if install_method == config::InstallMethod::Pnpm {
+        output.error_lines(pnpm_self_update_metadata_hint_lines());
+    }
+    output.error(self_update_fallback_line(command));
+    1
+}
+
+/// The self-update command for this install, or `None` after reporting why it cannot self-update.
+fn prepare_self_update_command(
+    output: &PackageCommandOutput,
+    effects: &dyn PackageCommandEffects,
+    npm_command: Option<&[JsString]>,
+    plan: &SelfUpdatePlan,
+    chalk_err: &Chalk,
+) -> Result<Option<(config::SelfUpdateCommand, config::InstallMethod)>, JsString> {
+    let install_context = effects.install_context();
+    let install_method = config::detect_install_method(&install_context);
+    if !check_self_update_platform(output, &install_context, install_method, chalk_err) {
+        return Ok(None);
+    }
+    let Some(command) = resolve_self_update_command(output, effects, &install_context, npm_command, plan)? else {
+        return Ok(None);
+    };
+    if let Some(note) = &plan.note {
+        output.log_lines(self_update_note_lines(note, effects.stdout_columns()));
+    }
+    if install_method == config::InstallMethod::Npm {
+        prepare_windows_npm_self_update(&install_context).map_err(|error| error.message().clone())?;
+    }
+    Ok(Some((command, install_method)))
 }
 
 fn resolve_self_update_command(
@@ -396,18 +443,7 @@ pub async fn execute_config_command(
     let Some(PackageAction::Config) = action else {
         return Ok(Some(outcome));
     };
-    let cwd = effects.cwd();
-    let agent_dir = effects.agent_dir();
-    let settings = effects
-        .create_settings(CreateCommandSettingsOptions {
-            cwd: cwd.clone(),
-            agent_dir: agent_dir.clone(),
-            project_trust_override: outcome.project_trust_override,
-            use_saved_project_trust_only: false,
-            extension_factories: effects.extension_factories(),
-            startup_ui: None,
-        })
-        .await?;
+    let settings = create_effects_command_settings(effects, outcome.project_trust_override, false).await?;
     outcome
         .stderr
         .extend(report_project_trust_warnings_lines(&settings.project_trust_warnings));
@@ -415,17 +451,9 @@ pub async fn execute_config_command(
         .stderr
         .extend(report_settings_errors(&settings.store, "config command"));
 
-    let package_manager = DefaultPackageManager::new(
-        &cwd,
-        &agent_dir,
-        Arc::clone(&settings.store) as Arc<dyn PackageSettingsStore>,
-    )
-    .map_err(|error| error.message().clone())?;
-    let resolved_paths = package_manager
-        .resolve(None)
-        .await
-        .map_err(|error| error.message().clone())?;
-
+    let cwd = effects.cwd();
+    let agent_dir = effects.agent_dir();
+    let resolved_paths = resolve_config_package_paths(&cwd, &agent_dir, &settings.store).await?;
     effects
         .select_config(SelectConfigRequest {
             resolved_paths,
@@ -436,4 +464,18 @@ pub async fn execute_config_command(
         .await?;
     outcome.exit_code = Some(0);
     Ok(Some(outcome))
+}
+
+async fn resolve_config_package_paths(
+    cwd: &JsString,
+    agent_dir: &JsString,
+    settings: &Arc<SettingsManagerStore>,
+) -> Result<crate::core::package_manager::ResolvedPaths, JsString> {
+    let package_manager =
+        DefaultPackageManager::new(cwd, agent_dir, Arc::clone(settings) as Arc<dyn PackageSettingsStore>)
+            .map_err(|error| error.message().clone())?;
+    package_manager
+        .resolve(None)
+        .await
+        .map_err(|error| error.message().clone())
 }
