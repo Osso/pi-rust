@@ -57,3 +57,32 @@ async fn dispatch_root_is_persisted_across_two_generations_and_legacy_sender() {
     );
     fixture.stop(&mut server).await;
 }
+
+#[tokio::test]
+async fn tool_session_records_the_caller_root() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let started = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({
+                "id":"tool","type":"start_session","cwd":fixture.path("work"),
+                "toolSession":true,"rootRef":"caller-host/caller-root"
+            }),
+        )
+        .await,
+    );
+    let tool = started["session"]["sessionId"].as_str().unwrap();
+    assert_eq!(
+        read_session_root_ref(&fixture.db(), &tool.into()).unwrap().as_deref(),
+        Some("caller-host/caller-root")
+    );
+    let refused = daemon_request(
+        &mut client,
+        json!({"id":"plain","type":"start_session","cwd":fixture.path("work"),"rootRef":"caller-host/caller-root"}),
+    )
+    .await;
+    assert_eq!(refused["success"], false);
+    assert_eq!(refused["error"]["code"], "invalid_request");
+    fixture.stop(&mut server).await;
+}

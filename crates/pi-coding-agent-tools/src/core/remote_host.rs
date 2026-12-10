@@ -396,7 +396,12 @@ async fn start_remote_tool_session(
     host: &JsString,
     cwd: &JsString,
 ) -> Result<RemoteToolSession, JsString> {
-    let mut fields = pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true});
+    let root_ref = ctx
+        .session_manager()
+        .map_err(|error| error.message)?
+        .get_session_root_ref()
+        .map_err(|error| error.message().clone())?;
+    let mut fields = pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true,"rootRef":root_ref});
     if cfg!(target_os = "linux") {
         let process = read_process_identity(std::process::id()).map_err(|error| error.message)?;
         let owner = ToolOwner {

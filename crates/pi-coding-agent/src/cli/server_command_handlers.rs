@@ -273,7 +273,10 @@ struct SessionStartRequest {
     root_ref: Option<String>,
 }
 
-fn validate_session_start(context: &CommandContext<'_>) -> Result<Option<SessionStartRequest>, JsString> {
+fn validate_session_start(
+    context: &CommandContext<'_>,
+    tool_session: bool,
+) -> Result<Option<SessionStartRequest>, JsString> {
     let Some(cwd) = validate_session_cwd(context)? else {
         return Ok(None);
     };
@@ -281,7 +284,7 @@ fn validate_session_start(context: &CommandContext<'_>) -> Result<Option<Session
         Ok(parent) => parent,
         Err(()) => return Ok(None),
     };
-    let root_ref = match requested_root_ref(context, subagent_of.is_some()) {
+    let root_ref = match requested_root_ref(context, subagent_of.is_some() || tool_session) {
         Ok(root) => root,
         Err(()) => return Ok(None),
     };
@@ -310,12 +313,13 @@ fn validate_session_start(context: &CommandContext<'_>) -> Result<Option<Session
     }))
 }
 
-fn requested_root_ref(context: &CommandContext<'_>, has_parent: bool) -> Result<Option<String>, ()> {
+/// A dispatched child or a caller's tool session inherits the caller's root session.
+fn requested_root_ref(context: &CommandContext<'_>, has_caller: bool) -> Result<Option<String>, ()> {
     let Some(value) = context.frame.get("rootRef") else {
         return Ok(None);
     };
     let root = value.as_string().map(encode_node_utf8);
-    if has_parent
+    if has_caller
         && let Some(root) = root
         && let Some((host, session)) = root.split_once('/')
         && !host.is_empty()
@@ -326,7 +330,7 @@ fn requested_root_ref(context: &CommandContext<'_>, has_parent: bool) -> Result<
     }
     context.fail(
         "invalid_request",
-        "rootRef requires a parent and must be <host>/<session>",
+        "rootRef requires a parent or tool session and must be <host>/<session>",
     );
     Err(())
 }
@@ -476,7 +480,7 @@ async fn handle_start_session(context: &CommandContext<'_>) -> Result<(), JsStri
         refuse_remote_execution(context);
         return Ok(());
     };
-    let Some(request) = validate_session_start(context)? else {
+    let Some(request) = validate_session_start(context, tool_session)? else {
         return Ok(());
     };
     let name = context.frame.get("name").and_then(JsValue::as_string).cloned();

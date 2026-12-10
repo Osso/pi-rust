@@ -79,7 +79,7 @@ async fn call_inert_tool(caller: &ExtensionContext, text: &str) {
     assert_eq!(serde_json::to_value(result).unwrap(), tool_result(&json!(text)));
 }
 
-fn assert_connection(frames: &[Value], grant: Option<&str>, texts: &[&str]) {
+fn assert_connection(frames: &[Value], caller_id: &str, grant: Option<&str>, texts: &[&str]) {
     let types: Vec<_> = frames.iter().map(|frame| frame["type"].as_str().unwrap()).collect();
     let mut expected = vec!["hello", "start_session", "attach_session"];
     expected.extend(std::iter::repeat_n("session_rpc", texts.len()));
@@ -88,6 +88,9 @@ fn assert_connection(frames: &[Value], grant: Option<&str>, texts: &[&str]) {
     assert_eq!(frames[1]["hostId"], HOST);
     assert_eq!(frames[1]["cwd"], CWD);
     assert_eq!(frames[1]["toolSession"], true);
+    // The remote tool worker attests as the caller's root session (session-grants spec).
+    let root = format!("{}/{caller_id}", server_host_id().to_utf8_lossy());
+    assert_eq!(frames[1]["rootRef"], root.as_str());
     assert_eq!(frames[1].get("grant"), grant.map(|text| json!(text)).as_ref());
     for (frame, text) in frames[3..3 + texts.len()].iter().zip(texts) {
         assert_eq!(frame["command"]["params"], json!({"text":text}));
@@ -131,7 +134,7 @@ async fn native_gap_remote_tool_sender_grant_only_on_fresh_start() {
         .await
         .unwrap();
     let (fresh, reopened) = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();
-    assert_connection(&fresh, Some("synthetic-held"), &["fresh", "cached"]);
-    assert_connection(&reopened, None, &["no held grant"]);
+    assert_connection(&fresh, &id, Some("synthetic-held"), &["fresh", "cached"]);
+    assert_connection(&reopened, &id, None, &["no held grant"]);
     std::fs::remove_file(socket).unwrap();
 }
