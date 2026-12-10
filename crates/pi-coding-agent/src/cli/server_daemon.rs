@@ -1348,6 +1348,10 @@ fn snapshot_entries(entries: Vec<JsObject>, id_key: &str) -> IndexMap<JsString, 
 async fn update_timer(state: Arc<ServerState>) {
     let first_tick = tokio::time::Instant::now() + UPDATE_INTERVAL;
     let mut interval = tokio::time::interval_at(first_tick, UPDATE_INTERVAL);
+    // A publish runs on the thread that answers clients. When one takes longer than the
+    // interval, catching up on missed ticks would run publishes back to back and starve
+    // every request; wait a full interval after each publish instead.
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
         (state.publish_updates)();
