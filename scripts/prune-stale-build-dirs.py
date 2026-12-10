@@ -25,8 +25,13 @@ HASH = re.compile(r"[0-9a-f]{16}")
 
 
 def newest_mtime(path: Path) -> float:
+    """Latest mtime of the dir, its subdirs and files (an empty new dir counts as new)."""
     newest = 0.0
     for dirpath, _, files in os.walk(path):
+        try:
+            newest = max(newest, os.lstat(dirpath).st_mtime)
+        except FileNotFoundError:
+            pass
         for name in files:
             try:
                 newest = max(newest, os.lstat(os.path.join(dirpath, name)).st_mtime)
@@ -65,10 +70,8 @@ def cargo_locks(profile: Path):
     """Yield True while holding every cargo lock of `profile`, False if a build holds one."""
     with contextlib.ExitStack() as stack:
         for name in (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"):
-            path = profile / name
-            if not path.exists():
-                continue
-            handle = stack.enter_context(open(path, "a"))
+            # Opening creates a missing lock file, so a build starting now waits on it.
+            handle = stack.enter_context(open(profile / name, "a"))
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:

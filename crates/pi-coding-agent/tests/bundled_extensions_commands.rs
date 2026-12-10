@@ -253,6 +253,7 @@ fn assert_small_extension_tools_and_commands(extensions: &[pi_coding_agent::core
     assert_eq!(
         command_names,
         vec![
+            "grants",
             "approvals",
             "sandbox",
             "daybreak",
