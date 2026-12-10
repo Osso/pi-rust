@@ -244,16 +244,10 @@ impl Markdown {
     }
 
     fn render_content(&mut self, width: usize) -> Vec<JsString> {
-        let text = self.text.clone();
-
-        if text.trim().is_empty() {
+        if self.text.trim().is_empty() {
             return Vec::new();
         }
-
-        let normalized = strip_terminal_controls(&text).replace('\t', "   ");
-        let mut tokens = lexer::lex(&normalized);
-        trim_partial_closing_fences(&mut tokens);
-
+        let tokens = lex_display_tokens(&self.text);
         let padded = render_padded_lines(width, self.padding_x, |columns| {
             self.render_cached_tokens(&tokens, columns)
         });
@@ -261,33 +255,21 @@ impl Markdown {
             .default_text_style
             .as_ref()
             .and_then(|style| style.bg_color.as_ref());
-        let mut content_lines: Vec<JsString> = Vec::new();
-
-        for line in padded.lines {
-            if has_image_sequence(line.units()) {
-                content_lines.push(line);
-                continue;
-            }
-            let line_with_margins = padded.left_margin.clone() + line + &padded.right_margin;
-            if let Some(background) = background {
-                content_lines.push(apply_background_to_line(&line_with_margins, width, |text| {
-                    background(text)
-                }));
-            } else {
-                let visible_len = visible_width(&line_with_margins);
-                let padding = width.saturating_sub(visible_len);
-                content_lines.push(line_with_margins + JsString::from(" ".repeat(padding)));
-            }
-        }
-
+        let content_lines: Vec<JsString> = padded
+            .lines
+            .into_iter()
+            .map(|line| {
+                if has_image_sequence(line.units()) {
+                    return line;
+                }
+                let line_with_margins = padded.left_margin.clone() + line + &padded.right_margin;
+                fill_line(&line_with_margins, width, background)
+            })
+            .collect();
         let empty_line = JsString::from(" ".repeat(width));
-        let mut empty_lines: Vec<JsString> = Vec::new();
-        for _ in 0..self.padding_y {
-            empty_lines.push(match background {
-                Some(background) => apply_background_to_line(&empty_line, width, |text| background(text)),
-                None => empty_line.clone(),
-            });
-        }
+        let empty_lines: Vec<JsString> = std::iter::repeat_with(|| fill_line(&empty_line, width, background))
+            .take(self.padding_y)
+            .collect();
 
         let mut result = empty_lines.clone();
         result.extend(content_lines);
@@ -486,40 +468,15 @@ impl Markdown {
     ) {
         let quote_style = |text: &JsString| self.theme.quote(&self.theme.italic(text));
         let quote_style_prefix = Self::style_prefix(&quote_style);
-        let apply_quote_style = |line: &JsString| {
-            if quote_style_prefix.is_empty() {
-                quote_style(line)
-            } else {
-                let reapplied = line.replace("\u{1b}[0m", JsString::from("\x1b[0m") + &quote_style_prefix);
-                quote_style(&reapplied)
-            }
-        };
         let has_border = width >= 3;
         let quote_content_width = if has_border { width - 2 } else { width };
-        let plain = |text: &JsString| text.clone();
-        let quote_context = InlineStyleContext {
-            apply_text: &plain,
-            style_prefix: quote_style_prefix.clone(),
-        };
-        let mut rendered_quote_lines: Vec<JsString> = Vec::new();
-        for (index, quote_token) in tokens.iter().enumerate() {
-            let next = tokens.get(index + 1).map(lexer::type_name);
-            rendered_quote_lines.extend(self.render_token(
-                quote_token,
-                quote_content_width,
-                next,
-                Some(&quote_context),
-            ));
-        }
-        while rendered_quote_lines.last().is_some_and(JsString::is_empty) {
-            rendered_quote_lines.pop();
-        }
+        let rendered_quote_lines = self.render_quote_body(tokens, quote_content_width, &quote_style_prefix);
         if !has_border {
             lines.extend(rendered_quote_lines);
             return;
         }
         for quote_line in rendered_quote_lines {
-            let styled = apply_quote_style(&quote_line);
+            let styled = apply_quote_style(&quote_line, &quote_style_prefix, quote_style);
             lines.extend(
                 wrap_text_with_ansi(&styled, quote_content_width)
                     .into_iter()
@@ -529,6 +486,24 @@ impl Markdown {
         if next_token_type.is_some_and(|next| next != "space") {
             lines.push(JsString::default());
         }
+    }
+
+    /// Renders blockquote children unstyled, dropping trailing empty lines.
+    fn render_quote_body(&self, tokens: &[Token], width: usize, style_prefix: &JsString) -> Vec<JsString> {
+        let plain = |text: &JsString| text.clone();
+        let quote_context = InlineStyleContext {
+            apply_text: &plain,
+            style_prefix: style_prefix.clone(),
+        };
+        let mut rendered: Vec<JsString> = Vec::new();
+        for (index, quote_token) in tokens.iter().enumerate() {
+            let next = tokens.get(index + 1).map(lexer::type_name);
+            rendered.extend(self.render_token(quote_token, width, next, Some(&quote_context)));
+        }
+        while rendered.last().is_some_and(JsString::is_empty) {
+            rendered.pop();
+        }
+        rendered
     }
 
     /// A terminal hyperlink when supported; otherwise the styled text followed by ` (url)` unless
@@ -579,11 +554,8 @@ impl Markdown {
 
         match token {
             Token::Escape { raw, text } => {
-                result.push_str(apply_text_with_newlines(if self.options.preserve_backslash_escapes {
-                    raw
-                } else {
-                    text
-                }));
+                let preserve = self.options.preserve_backslash_escapes;
+                result.push_str(apply_text_with_newlines(if preserve { raw } else { text }));
             }
             Token::Text { text, tokens, .. } => {
                 if let Some(nested) = tokens.as_ref().filter(|nested| !nested.is_empty()) {
@@ -663,6 +635,34 @@ impl Component for Markdown {
     }
 }
 
+/// Lexes text with terminal controls stripped, tabs expanded and partial closing fences trimmed.
+fn lex_display_tokens(text: &JsString) -> Vec<Token> {
+    let normalized = strip_terminal_controls(text).replace('\t', "   ");
+    let mut tokens = lexer::lex(&normalized);
+    trim_partial_closing_fences(&mut tokens);
+    tokens
+}
+
+/// Pads `line` to `width`, or fills it with the default background when one is set.
+fn fill_line(line: &JsString, width: usize, background: Option<&StyleFn>) -> JsString {
+    if let Some(background) = background {
+        return apply_background_to_line(line, width, |text| background(text));
+    }
+    let padding = width.saturating_sub(visible_width(line));
+    line.clone() + JsString::from(" ".repeat(padding))
+}
+
+fn apply_quote_style(
+    line: &JsString,
+    style_prefix: &JsString,
+    quote_style: impl Fn(&JsString) -> JsString,
+) -> JsString {
+    if style_prefix.is_empty() {
+        return quote_style(line);
+    }
+    quote_style(&line.replace("\u{1b}[0m", JsString::from("\x1b[0m") + style_prefix))
+}
+
 fn strip_html_comments(html: &JsString) -> JsString {
     let mut output = Vec::new();
     let mut start = 0;
@@ -681,39 +681,39 @@ fn contains_wide_grapheme(text: &JsString) -> bool {
     grapheme_ranges(text.units()).any(|(start, end)| visible_width(text.slice(start, end)) == 2)
 }
 
-fn has_partial_closing_fence(raw: &JsString) -> bool {
-    let units = raw.units();
-    let opening_indent = units
+fn fence_indent(units: &[u16]) -> usize {
+    units
         .iter()
         .take(MAX_FENCE_INDENT)
         .take_while(|unit| **unit == b' ' as u16)
-        .count();
-    let Some(marker) = units
+        .count()
+}
+
+/// The marker unit and run length of an opening code fence.
+fn opening_fence(units: &[u16]) -> Option<(u16, usize)> {
+    let opening_indent = fence_indent(units);
+    let marker = units
         .get(opening_indent)
         .copied()
-        .filter(|unit| *unit == b'`' as u16 || *unit == b'~' as u16)
-    else {
-        return false;
-    };
+        .filter(|unit| *unit == b'`' as u16 || *unit == b'~' as u16)?;
     let marker_length = units[opening_indent..]
         .iter()
         .take_while(|unit| **unit == marker)
         .count();
-    if marker_length < MIN_FENCE_MARKER_LENGTH {
-        return false;
-    }
+    (marker_length >= MIN_FENCE_MARKER_LENGTH).then_some((marker, marker_length))
+}
 
+fn has_partial_closing_fence(raw: &JsString) -> bool {
+    let units = raw.units();
+    let Some((marker, marker_length)) = opening_fence(units) else {
+        return false;
+    };
     let line_start = units
         .iter()
         .rposition(|&unit| unit == u16::from(b'\n'))
         .map_or(0, |lf| lf + 1);
     let last_units = &units[line_start..];
-    let closing_indent = last_units
-        .iter()
-        .take(MAX_FENCE_INDENT)
-        .take_while(|unit| **unit == b' ' as u16)
-        .count();
-    let closing_marker = &last_units[closing_indent..];
+    let closing_marker = &last_units[fence_indent(last_units)..];
     !closing_marker.is_empty()
         && closing_marker.len() < marker_length
         && closing_marker.iter().all(|unit| *unit == marker)

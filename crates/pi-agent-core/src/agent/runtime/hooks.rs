@@ -108,32 +108,22 @@ impl Agent {
     }
 
     pub fn set_on_payload(&self, callback: Option<OnPayload>) {
-        self.inner
-            .stream_options
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .stream
-            .request
-            .on_payload = callback;
+        self.stream_options_lock().stream.request.on_payload = callback;
     }
 
     pub fn set_on_response(&self, callback: Option<OnResponse>) {
-        self.inner
-            .stream_options
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .stream
-            .request
-            .on_response = callback;
+        self.stream_options_lock().stream.request.on_response = callback;
     }
 
     pub fn set_on_retry(&self, callback: Option<OnRetry>) {
+        self.stream_options_lock().stream.on_retry = callback;
+    }
+
+    fn stream_options_lock(&self) -> std::sync::MutexGuard<'_, SimpleStreamOptions> {
         self.inner
             .stream_options
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .stream
-            .on_retry = callback;
     }
 
     pub fn set_thinking_budgets(&self, budgets: Option<ThinkingBudgets>) {

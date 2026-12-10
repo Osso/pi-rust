@@ -238,13 +238,26 @@ async fn resume_pending_tool_batch(
         let messages = finish_agent(new_messages.clone(), emit).await?;
         return Ok(ResumeOutcome::Stop(messages));
     }
-
     let next_turn_context = ShouldStopAfterTurnContext {
         message: pending_tool_message,
         tool_results: batch.messages,
         context: current_context.clone(),
         new_messages: new_messages.clone(),
     };
+    if should_stop_after_resumed_batch(current_context, config, next_turn_context).await? {
+        let messages = finish_agent(new_messages.clone(), emit).await?;
+        return Ok(ResumeOutcome::Stop(messages));
+    }
+    emit_event(emit, AgentEvent::TurnStart).await?;
+    Ok(ResumeOutcome::Continue)
+}
+
+/// Applies the next-turn update for a resumed batch, then asks whether the loop should stop.
+async fn should_stop_after_resumed_batch(
+    current_context: &mut AgentContext,
+    config: &mut AgentLoopConfig,
+    next_turn_context: ShouldStopAfterTurnContext,
+) -> Result<bool, AgentError> {
     if let Some(update) = prepare_next_turn(config, next_turn_context.clone()).await? {
         if let Some(context) = update.context.clone() {
             *current_context = context;
@@ -255,12 +268,7 @@ async fn resume_pending_tool_batch(
         context: current_context.clone(),
         ..next_turn_context
     };
-    if should_stop_after_turn(config, stop_context).await? {
-        let messages = finish_agent(new_messages.clone(), emit).await?;
-        return Ok(ResumeOutcome::Stop(messages));
-    }
-    emit_event(emit, AgentEvent::TurnStart).await?;
-    Ok(ResumeOutcome::Continue)
+    should_stop_after_turn(config, stop_context).await
 }
 
 fn resolve_stream_fn(stream_fn: Option<StreamFn>) -> StreamFn {
@@ -318,6 +326,18 @@ struct LoopState {
     new_messages: Vec<AgentMessage>,
 }
 
+impl LoopState {
+    fn new(current_context: AgentContext, config: AgentLoopConfig, new_messages: Vec<AgentMessage>) -> Self {
+        Self {
+            current_context,
+            config,
+            first_turn: true,
+            continuation_instruction_pending: false,
+            new_messages,
+        }
+    }
+}
+
 struct TurnToolOutcome {
     results: Vec<ToolResultMessage>,
     has_more: bool,
@@ -332,51 +352,30 @@ async fn run_loop(
     emit: &FinalizingEventSink,
     stream_fn: StreamFn,
 ) -> Result<Vec<AgentMessage>, AgentError> {
-    let mut state = LoopState {
-        current_context: initial_context,
-        config: initial_config,
-        first_turn: true,
-        continuation_instruction_pending: false,
-        new_messages,
-    };
+    let mut state = LoopState::new(initial_context, initial_config, new_messages);
     throw_if_aborted(signal.as_ref())?;
     let mut pending_messages = poll_steering(&state.config).await?;
-
     loop {
         let mut has_more_tool_calls = true;
-
         while has_more_tool_calls || !pending_messages.is_empty() {
             throw_if_aborted(signal.as_ref())?;
             start_turn(&mut state, emit).await?;
             inject_pending_messages(&mut state, &mut pending_messages, emit).await?;
-
             let message = request_assistant_message(&mut state, signal.as_ref(), emit, &stream_fn).await?;
             state.new_messages.push(message.clone().into());
-
             if is_terminal_stop(&message) {
-                emit_event(
-                    emit,
-                    AgentEvent::TurnEnd {
-                        message: message.into(),
-                        tool_results: Vec::new(),
-                    },
-                )
-                .await?;
-                return finish_agent(state.new_messages, emit).await;
+                return finish_terminal_turn(state.new_messages, message, emit).await;
             }
-
             let turn_tools =
                 run_turn_tools(&state.current_context, &message, &state.config, signal.as_ref(), emit).await?;
             has_more_tool_calls = turn_tools.has_more;
             state.continuation_instruction_pending = turn_tools.continuation_pending;
             append_tool_results(&mut state, &turn_tools.results);
-
             if let Some(messages) =
                 finish_turn(&mut state, &message, &turn_tools.results, signal.as_ref(), emit).await?
             {
                 return Ok(messages);
             }
-
             throw_if_aborted(signal.as_ref())?;
             pending_messages = poll_steering(&state.config).await?;
         }
@@ -389,6 +388,23 @@ async fn run_loop(
     }
 
     finish_agent(state.new_messages, emit).await
+}
+
+/// Ends a turn whose assistant message stopped the loop without tool calls.
+async fn finish_terminal_turn(
+    new_messages: Vec<AgentMessage>,
+    message: AssistantMessage,
+    emit: &FinalizingEventSink,
+) -> Result<Vec<AgentMessage>, AgentError> {
+    emit_event(
+        emit,
+        AgentEvent::TurnEnd {
+            message: message.into(),
+            tool_results: Vec::new(),
+        },
+    )
+    .await?;
+    finish_agent(new_messages, emit).await
 }
 
 async fn finish_agent(

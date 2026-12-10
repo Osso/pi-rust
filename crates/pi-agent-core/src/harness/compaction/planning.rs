@@ -216,6 +216,72 @@ pub(super) fn extract_file_operations(
     }
     Ok(file_ops)
 }
+/// The previous compaction's summary and boundary, or no summary and the path start.
+fn history_boundary(
+    path_entries: &[Entry],
+    previous: Option<usize>,
+) -> Result<(Option<JsString>, usize), CompactionError> {
+    match previous {
+        Some(index) => previous_compaction_boundary(path_entries, index),
+        None => Ok((None, 0)),
+    }
+}
+
+/// The cut point after `boundary_start` and the id of the first kept entry.
+fn compaction_cut(
+    path_entries: &[Entry],
+    boundary_start: usize,
+    settings: &CompactionSettings,
+) -> Result<(CutPointResult, JsString), CompactionError> {
+    let cut = find_cut_point(
+        path_entries,
+        boundary_start as f64,
+        path_entries.len() as f64,
+        settings.keep_recent_messages,
+    )
+    .expect("compaction bounds are derived from the entry slice");
+    let first_kept_entry_id = path_entries
+        .get(cut.first_kept_entry_index as usize)
+        .map(Entry::id)
+        .filter(|id| !id.is_empty())
+        .cloned()
+        .ok_or_else(missing_kept_entry)?;
+    Ok((cut, first_kept_entry_id))
+}
+
+/// Messages to summarize before the kept entries and, for a split turn, the kept turn's prefix.
+fn split_compaction_messages(
+    entries_before_kept: &[Entry],
+    boundary_start: usize,
+    split_turn_start: Option<usize>,
+) -> (Vec<AgentMessage>, Vec<AgentMessage>) {
+    let history_end = split_turn_start.unwrap_or(entries_before_kept.len());
+    let messages_to_summarize = collect_compaction_messages(&entries_before_kept[boundary_start..history_end]);
+    let turn_prefix_messages = if split_turn_start.is_some() {
+        collect_compaction_messages(&entries_before_kept[history_end..])
+    } else {
+        Vec::new()
+    };
+    (messages_to_summarize, turn_prefix_messages)
+}
+
+/// File operations from the summarized messages, the previous compaction, branch summaries in
+/// `summarized_range` and the split turn's prefix.
+fn compaction_file_ops(
+    path_entries: &[Entry],
+    previous: Option<usize>,
+    summarized_range: std::ops::Range<usize>,
+    messages_to_summarize: &[AgentMessage],
+    turn_prefix_messages: &[AgentMessage],
+) -> Result<FileOperations, CompactionError> {
+    let mut file_ops = extract_file_operations(messages_to_summarize, path_entries, previous)?;
+    add_branch_summary_file_ops(&path_entries[summarized_range], &mut file_ops)?;
+    for message in turn_prefix_messages {
+        extract_file_ops_from_message(message, &mut file_ops);
+    }
+    Ok(file_ops)
+}
+
 pub fn prepare_compaction(
     path_entries: &[Entry],
     settings: &CompactionSettings,
@@ -224,44 +290,23 @@ pub fn prepare_compaction(
         return Ok(None);
     }
     let previous = path_entries.iter().rposition(|entry| entry.kind() == "compaction");
-    let (previous_summary, boundary_start) = match previous {
-        Some(index) => previous_compaction_boundary(path_entries, index)?,
-        None => (None, 0),
-    };
+    let (previous_summary, boundary_start) = history_boundary(path_entries, previous)?;
     let tokens_before = context_tokens_before_compaction(path_entries, previous)?;
-    let cut = find_cut_point(
-        path_entries,
-        boundary_start as f64,
-        path_entries.len() as f64,
-        settings.keep_recent_messages,
-    )
-    .expect("compaction bounds are derived from the entry slice");
+    let (cut, first_kept_entry_id) = compaction_cut(path_entries, boundary_start, settings)?;
     let kept_index = cut.first_kept_entry_index as usize;
-    let first_kept_entry_id = path_entries
-        .get(kept_index)
-        .map(Entry::id)
-        .filter(|id| !id.is_empty())
-        .cloned()
-        .ok_or_else(missing_kept_entry)?;
-    let history_end = if cut.is_split_turn {
-        cut.turn_start_index as usize
-    } else {
-        kept_index
-    };
-    let messages_to_summarize = collect_compaction_messages(&path_entries[boundary_start..history_end]);
-    let turn_prefix_messages = if cut.is_split_turn {
-        collect_compaction_messages(&path_entries[history_end..kept_index])
-    } else {
-        Vec::new()
-    };
+    let split_turn_start = cut.is_split_turn.then_some(cut.turn_start_index as usize);
+    let (messages_to_summarize, turn_prefix_messages) =
+        split_compaction_messages(&path_entries[..kept_index], boundary_start, split_turn_start);
     if messages_to_summarize.is_empty() && turn_prefix_messages.is_empty() {
         return Ok(None);
     }
-    let mut file_ops = extract_file_operations(&messages_to_summarize, path_entries, previous)?;
-    add_branch_summary_file_ops(&path_entries[boundary_start..kept_index], &mut file_ops)?;
-    for message in &turn_prefix_messages {
-        extract_file_ops_from_message(message, &mut file_ops);
-    }
+    let file_ops = compaction_file_ops(
+        path_entries,
+        previous,
+        boundary_start..kept_index,
+        &messages_to_summarize,
+        &turn_prefix_messages,
+    )?;
     Ok(Some(CompactionPreparation {
         first_kept_entry_id,
         messages_to_summarize,

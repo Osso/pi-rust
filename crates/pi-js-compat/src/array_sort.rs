@@ -206,21 +206,15 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
         }
     }
 
-    fn merge_low(&mut self, base_a: usize, length_a: usize, base_b: usize, mut length_b: usize) {
+    fn merge_low(&mut self, base_a: usize, length_a: usize, base_b: usize, length_b: usize) {
         let temp = self.work[base_a..base_a + length_a].to_vec();
-        let mut destination = base_a;
-        let cursor_temp = 0;
-        let mut cursor_b = base_b;
-        self.work[destination] = self.work[cursor_b];
-        destination += 1;
-        cursor_b += 1;
-        length_b -= 1;
+        self.work[base_a] = self.work[base_b];
         let mut cursor = MergeCursor {
-            destination,
-            cursor_temp,
-            cursor_other: cursor_b,
+            destination: base_a + 1,
+            cursor_temp: 0,
+            cursor_other: base_b + 1,
             length_a,
-            length_b,
+            length_b: length_b - 1,
         };
         let copy_b = if cursor.length_b == 0 {
             false
@@ -233,6 +227,10 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
                 |state, cursor| state.gallop_low_once(&temp, cursor),
             )
         };
+        self.finish_merge_low(&temp, &cursor, copy_b);
+    }
+
+    fn finish_merge_low(&mut self, temp: &[usize], cursor: &MergeCursor<usize>, copy_b: bool) {
         if copy_b {
             self.work.copy_within(
                 cursor.cursor_other..cursor.cursor_other + cursor.length_b,
@@ -278,6 +276,14 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
         temp: &[usize],
         cursor: &mut MergeCursor<usize>,
     ) -> ControlFlow<bool, (usize, usize)> {
+        let wins_a = self.gallop_low_temp_run(temp, cursor)?;
+        self.take_low_other(cursor)?;
+        let wins_b = self.gallop_low_other_run(temp, cursor)?;
+        self.take_low_temp(temp, cursor)?;
+        ControlFlow::Continue((wins_a, wins_b))
+    }
+
+    fn gallop_low_temp_run(&mut self, temp: &[usize], cursor: &mut MergeCursor<usize>) -> ControlFlow<bool, usize> {
         let wins_a = gallop_right(
             temp,
             self.work[cursor.cursor_other],
@@ -299,6 +305,10 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
                 return ControlFlow::Break(false);
             }
         }
+        ControlFlow::Continue(wins_a)
+    }
+
+    fn take_low_other(&mut self, cursor: &mut MergeCursor<usize>) -> ControlFlow<bool> {
         self.work[cursor.destination] = self.work[cursor.cursor_other];
         cursor.destination += 1;
         cursor.cursor_other += 1;
@@ -306,6 +316,10 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
         if cursor.length_b == 0 {
             return ControlFlow::Break(false);
         }
+        ControlFlow::Continue(())
+    }
+
+    fn gallop_low_other_run(&mut self, temp: &[usize], cursor: &mut MergeCursor<usize>) -> ControlFlow<bool, usize> {
         let wins_b = gallop_left(
             &self.work,
             temp[cursor.cursor_temp],
@@ -324,6 +338,10 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
                 return ControlFlow::Break(false);
             }
         }
+        ControlFlow::Continue(wins_b)
+    }
+
+    fn take_low_temp(&mut self, temp: &[usize], cursor: &mut MergeCursor<usize>) -> ControlFlow<bool> {
         self.work[cursor.destination] = temp[cursor.cursor_temp];
         cursor.destination += 1;
         cursor.cursor_temp += 1;
@@ -331,23 +349,19 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
         if cursor.length_a == 1 {
             return ControlFlow::Break(true);
         }
-        ControlFlow::Continue((wins_a, wins_b))
+        ControlFlow::Continue(())
     }
 
-    fn merge_high(&mut self, base_a: usize, mut length_a: usize, base_b: usize, length_b: usize) {
+    fn merge_high(&mut self, base_a: usize, length_a: usize, base_b: usize, length_b: usize) {
         let temp = self.work[base_b..base_b + length_b].to_vec();
-        let mut destination = (base_b + length_b - 1) as isize;
-        let cursor_temp = (length_b - 1) as isize;
-        let mut cursor_a = (base_a + length_a - 1) as isize;
-        self.work[destination as usize] = self.work[cursor_a as usize];
-        destination -= 1;
-        cursor_a -= 1;
-        length_a -= 1;
+        let destination = base_b + length_b - 1;
+        let cursor_a = base_a + length_a - 1;
+        self.work[destination] = self.work[cursor_a];
         let mut cursor = MergeCursor {
-            destination,
-            cursor_temp,
-            cursor_other: cursor_a,
-            length_a,
+            destination: destination as isize - 1,
+            cursor_temp: (length_b - 1) as isize,
+            cursor_other: cursor_a as isize - 1,
+            length_a: length_a - 1,
             length_b,
         };
         let copy_a = if cursor.length_a == 0 {
@@ -361,9 +375,13 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
                 |state, cursor| state.gallop_high_once(&temp, base_a, cursor),
             )
         };
+        self.finish_merge_high(&temp, &cursor, copy_a);
+    }
+
+    fn finish_merge_high(&mut self, temp: &[usize], cursor: &MergeCursor<isize>, copy_a: bool) {
         if copy_a {
             self.copy_remaining_high_a(
-                &temp,
+                temp,
                 cursor.destination,
                 cursor.cursor_other,
                 cursor.cursor_temp,
@@ -381,6 +399,19 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
         base_a: usize,
         cursor: &mut MergeCursor<isize>,
     ) -> ControlFlow<bool, (usize, usize)> {
+        let wins_a = self.gallop_high_other_run(temp, base_a, cursor)?;
+        self.take_high_temp(temp, cursor)?;
+        let wins_b = self.gallop_high_temp_run(temp, cursor)?;
+        self.take_high_other(cursor)?;
+        ControlFlow::Continue((wins_a, wins_b))
+    }
+
+    fn gallop_high_other_run(
+        &mut self,
+        temp: &[usize],
+        base_a: usize,
+        cursor: &mut MergeCursor<isize>,
+    ) -> ControlFlow<bool, usize> {
         let position = gallop_right(
             &self.work,
             temp[cursor.cursor_temp as usize],
@@ -401,6 +432,10 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
                 return ControlFlow::Break(false);
             }
         }
+        ControlFlow::Continue(wins_a)
+    }
+
+    fn take_high_temp(&mut self, temp: &[usize], cursor: &mut MergeCursor<isize>) -> ControlFlow<bool> {
         self.work[cursor.destination as usize] = temp[cursor.cursor_temp as usize];
         cursor.destination -= 1;
         cursor.cursor_temp -= 1;
@@ -408,6 +443,10 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
         if cursor.length_b == 1 {
             return ControlFlow::Break(true);
         }
+        ControlFlow::Continue(())
+    }
+
+    fn gallop_high_temp_run(&mut self, temp: &[usize], cursor: &mut MergeCursor<isize>) -> ControlFlow<bool, usize> {
         let position = gallop_left(
             temp,
             self.work[cursor.cursor_other as usize],
@@ -431,6 +470,10 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
                 return ControlFlow::Break(false);
             }
         }
+        ControlFlow::Continue(wins_b)
+    }
+
+    fn take_high_other(&mut self, cursor: &mut MergeCursor<isize>) -> ControlFlow<bool> {
         self.work[cursor.destination as usize] = self.work[cursor.cursor_other as usize];
         cursor.destination -= 1;
         cursor.cursor_other -= 1;
@@ -438,7 +481,7 @@ impl<C: FnMut(usize, usize) -> f64> SortState<C> {
         if cursor.length_a == 0 {
             return ControlFlow::Break(false);
         }
-        ControlFlow::Continue((wins_a, wins_b))
+        ControlFlow::Continue(())
     }
 
     fn merge_low_until_gallop(&mut self, temp: &[usize], cursor: &mut MergeCursor<usize>) -> ControlFlow<bool> {

@@ -13,6 +13,21 @@ impl TuiBase {
         let mut result = lines;
         let mut rendered: Vec<(Vec<JsString>, i64, i64, usize)> = Vec::new();
         let mut min_lines_needed = result.len();
+        for entry in self.visible_overlays_by_focus() {
+            let overlay = Self::render_overlay(&entry, term_width, term_height);
+            min_lines_needed = min_lines_needed.max((overlay.1 as usize) + overlay.0.len());
+            rendered.push(overlay);
+        }
+        let working_height = result.len().max(term_height).max(min_lines_needed);
+        result.resize(working_height, JsString::default());
+        let viewport_start = working_height.saturating_sub(term_height);
+        for overlay in rendered {
+            Self::composite_overlay_rows(&mut result, overlay, viewport_start, term_width);
+        }
+        result
+    }
+
+    fn visible_overlays_by_focus(&self) -> Vec<OverlayEntryRef> {
         let mut visible_entries: Vec<OverlayEntryRef> = self
             .inner
             .overlay_stack
@@ -22,27 +37,27 @@ impl TuiBase {
             .cloned()
             .collect();
         visible_entries.sort_by_key(|entry| entry.borrow().focus_order);
-        for entry in visible_entries {
-            let (component, options) = {
-                let entry = entry.borrow();
-                (entry.component.clone(), entry.options.clone())
-            };
-            let first = Self::resolve_overlay_layout(options.as_ref(), 0, term_width, term_height);
-            let mut overlay_lines = component.borrow_mut().render(first.width);
-            if overlay_lines.len() > first.max_height {
-                overlay_lines.truncate(first.max_height);
-            }
-            let layout = Self::resolve_overlay_layout(options.as_ref(), overlay_lines.len(), term_width, term_height);
-            min_lines_needed = min_lines_needed.max((layout.row as usize) + overlay_lines.len());
-            rendered.push((overlay_lines, layout.row, layout.col, first.width));
+        visible_entries
+    }
+
+    /// Renders an overlay at its layout width, capped at its max height; returns its lines, row,
+    /// column and render width.
+    fn render_overlay(
+        entry: &OverlayEntryRef,
+        term_width: usize,
+        term_height: usize,
+    ) -> (Vec<JsString>, i64, i64, usize) {
+        let (component, options) = {
+            let entry = entry.borrow();
+            (entry.component.clone(), entry.options.clone())
+        };
+        let first = Self::resolve_overlay_layout(options.as_ref(), 0, term_width, term_height);
+        let mut overlay_lines = component.borrow_mut().render(first.width);
+        if overlay_lines.len() > first.max_height {
+            overlay_lines.truncate(first.max_height);
         }
-        let working_height = result.len().max(term_height).max(min_lines_needed);
-        result.resize(working_height, JsString::default());
-        let viewport_start = working_height.saturating_sub(term_height);
-        for overlay in rendered {
-            Self::composite_overlay_rows(&mut result, overlay, viewport_start, term_width);
-        }
-        result
+        let layout = Self::resolve_overlay_layout(options.as_ref(), overlay_lines.len(), term_width, term_height);
+        (overlay_lines, layout.row, layout.col, first.width)
     }
 
     fn composite_overlay_rows(

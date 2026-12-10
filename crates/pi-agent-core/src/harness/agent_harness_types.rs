@@ -75,6 +75,12 @@ fn project_native_error(error: &AgentHarnessError) -> pi_js_compat::node_error::
 fn project_subsystem_error(
     error: &(dyn std::error::Error + 'static),
 ) -> Option<pi_js_compat::node_error::NativeNodeError> {
+    project_session_error(error).or_else(|| project_tool_error(error))
+}
+/// Session, compaction and branch-summary errors keep their name, code and cause.
+fn project_session_error(
+    error: &(dyn std::error::Error + 'static),
+) -> Option<pi_js_compat::node_error::NativeNodeError> {
     if let Some(error) = error.downcast_ref::<super::session::SessionError>() {
         return Some(coded_native_error(
             "SessionError",
@@ -91,14 +97,16 @@ fn project_subsystem_error(
             error.source(),
         ));
     }
-    if let Some(error) = error.downcast_ref::<super::BranchSummaryError>() {
-        return Some(coded_native_error(
-            error.name.as_str(),
-            &error.message,
-            error.code.as_str(),
-            error.source(),
-        ));
-    }
+    let error = error.downcast_ref::<super::BranchSummaryError>()?;
+    Some(coded_native_error(
+        error.name.as_str(),
+        &error.message,
+        error.code.as_str(),
+        error.source(),
+    ))
+}
+/// Execution and file errors keep their name, code and cause; file errors also keep their path.
+fn project_tool_error(error: &(dyn std::error::Error + 'static)) -> Option<pi_js_compat::node_error::NativeNodeError> {
     if let Some(error) = error.downcast_ref::<super::types::ExecutionError>() {
         return Some(coded_native_error(
             error.name.as_str(),
@@ -115,6 +123,19 @@ fn project_subsystem_error(
         });
     }
     None
+}
+fn aggregate_error_value(error: &HarnessAggregateError) -> JsValue {
+    let errors = error
+        .errors
+        .iter()
+        .map(|error| project_error_value(error.as_ref()))
+        .collect();
+    pi_js_compat::node_error::NativeNodeError::from_constructor(
+        pi_js_compat::node_error::NativeErrorClass::AggregateError,
+        error.message.clone(),
+    )
+    .with_property("errors", JsValue::Array(errors))
+    .value()
 }
 fn project_error_value(error: &(dyn std::error::Error + 'static)) -> JsValue {
     use pi_js_compat::node_error::NativeNodeError;
@@ -138,17 +159,7 @@ fn project_error_value(error: &(dyn std::error::Error + 'static)) -> JsValue {
         return project_native_error(error).value();
     }
     if let Some(error) = error.downcast_ref::<HarnessAggregateError>() {
-        let errors = error
-            .errors
-            .iter()
-            .map(|error| project_error_value(error.as_ref()))
-            .collect();
-        return NativeNodeError::from_constructor(
-            pi_js_compat::node_error::NativeErrorClass::AggregateError,
-            error.message.clone(),
-        )
-        .with_property("errors", JsValue::Array(errors))
-        .value();
+        return aggregate_error_value(error);
     }
     if let Some(error) = error.downcast_ref::<AgentError>() {
         return match error.source() {
@@ -481,7 +492,12 @@ pub enum HarnessEvent {
 }
 impl HarnessEvent {
     pub fn kind(&self) -> &'static str {
-        match self {
+        self.run_kind().unwrap_or_else(|| self.state_kind())
+    }
+
+    /// Kinds of agent, queue and hook events; `None` for session and state updates.
+    fn run_kind(&self) -> Option<&'static str> {
+        Some(match self {
             Self::Agent(event) => event.kind(),
             Self::QueueUpdate { .. } => "queue_update",
             Self::SavePoint { .. } => "save_point",
@@ -494,6 +510,13 @@ impl HarnessEvent {
             Self::AfterProviderResponse { .. } => "after_provider_response",
             Self::ToolCall { .. } => "tool_call",
             Self::ToolResult { .. } => "tool_result",
+            _ => return None,
+        })
+    }
+
+    /// Kinds of session and state update events.
+    fn state_kind(&self) -> &'static str {
+        match self {
             Self::SessionBeforeCompact { .. } => "session_before_compact",
             Self::SessionCompact { .. } => "session_compact",
             Self::SessionBeforeTree { .. } => "session_before_tree",
@@ -502,6 +525,7 @@ impl HarnessEvent {
             Self::ThinkingLevelUpdate { .. } => "thinking_level_update",
             Self::ToolsUpdate { .. } => "tools_update",
             Self::ResourcesUpdate { .. } => "resources_update",
+            _ => unreachable!("run_kind covers every other event"),
         }
     }
 }

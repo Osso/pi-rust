@@ -108,20 +108,7 @@ fn parse_transition(st: &str, graph: &mut Graph) -> Option<()> {
     while let Some((lhs, rhs)) = rest.split_once("-->") {
         let from_id = lhs.trim_end().trim_end_matches('-').trim();
         let from = transition_source(graph, from_id, prev)?;
-        let (to_part, tail) = match rhs.split_once("-->") {
-            Some((t, _)) => (t, &rhs[t.len()..]),
-            None => (rhs, ""),
-        };
-        let (to_part, label) = match to_part.split_once(':') {
-            Some((t, l)) => (t, non_empty(decode_html_entities(l.trim()))),
-            None => (to_part, None),
-        };
-        let to_id = to_part
-            .trim_start()
-            .trim_start_matches('>')
-            .trim_end()
-            .trim_end_matches('-')
-            .trim();
+        let (to_id, label, tail) = split_transition_target(rhs);
         if to_id.is_empty() {
             return None;
         }
@@ -143,6 +130,26 @@ fn parse_transition(st: &str, graph: &mut Graph) -> Option<()> {
         rest = tail;
     }
     Some(())
+}
+
+/// Splits the text after `-->` into the target id, its optional `: label` and the remaining
+/// chained transitions (starting at the next `-->`).
+fn split_transition_target(rhs: &str) -> (&str, Option<String>, &str) {
+    let (to_part, tail) = match rhs.split_once("-->") {
+        Some((t, _)) => (t, &rhs[t.len()..]),
+        None => (rhs, ""),
+    };
+    let (to_part, label) = match to_part.split_once(':') {
+        Some((t, l)) => (t, non_empty(decode_html_entities(l.trim()))),
+        None => (to_part, None),
+    };
+    let to_id = to_part
+        .trim_start()
+        .trim_start_matches('>')
+        .trim_end()
+        .trim_end_matches('-')
+        .trim();
+    (to_id, label, tail)
 }
 
 fn transition_source(graph: &mut Graph, from_id: &str, previous: Option<usize>) -> Option<usize> {

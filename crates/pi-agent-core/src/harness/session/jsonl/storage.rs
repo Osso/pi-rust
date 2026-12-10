@@ -26,6 +26,32 @@ fn invalid_entry(path: &JsString, line: usize, message: &str) -> SessionError {
     )
 }
 
+/// The first version or required-field problem in a `session` header object.
+fn header_field_error(header: &pi_js_compat::js_json::JsObject) -> Option<&'static str> {
+    if header.get("version").and_then(JsValue::as_f64) != Some(3.0) {
+        return Some("unsupported session version");
+    }
+    let missing = [
+        ("id", "session header is missing id"),
+        ("timestamp", "session header is missing timestamp"),
+        ("cwd", "session header is missing cwd"),
+    ]
+    .into_iter()
+    .find(|(key, _)| {
+        header
+            .get(*key)
+            .and_then(JsValue::as_string)
+            .is_none_or(JsString::is_empty)
+    });
+    if let Some((_, message)) = missing {
+        return Some(message);
+    }
+    header
+        .get("parentSession")
+        .is_some_and(|parent| parent.as_string().is_none())
+        .then_some("session header parentSession must be a string")
+}
+
 fn parse_header_line(line: &JsString, path: &JsString) -> Result<SessionHeader, SessionError> {
     let value = parse_lossless(line).map_err(|cause| {
         let mut error = invalid_session(path, "first line is not a valid session header");
@@ -42,27 +68,8 @@ fn parse_header_line(line: &JsString, path: &JsString) -> Result<SessionHeader, 
     {
         return Err(invalid_session(path, "first line is not a valid session header"));
     }
-    if header.get("version").and_then(JsValue::as_f64) != Some(3.0) {
-        return Err(invalid_session(path, "unsupported session version"));
-    }
-    for (key, message) in [
-        ("id", "session header is missing id"),
-        ("timestamp", "session header is missing timestamp"),
-        ("cwd", "session header is missing cwd"),
-    ] {
-        if header
-            .get(key)
-            .and_then(JsValue::as_string)
-            .is_none_or(JsString::is_empty)
-        {
-            return Err(invalid_session(path, message));
-        }
-    }
-    if header
-        .get("parentSession")
-        .is_some_and(|parent| parent.as_string().is_none())
-    {
-        return Err(invalid_session(path, "session header parentSession must be a string"));
+    if let Some(message) = header_field_error(header) {
+        return Err(invalid_session(path, message));
     }
     from_value(&value).map_err(|error| {
         SessionError::with_cause(SessionErrorCode::InvalidSession, "Invalid native session header", error)

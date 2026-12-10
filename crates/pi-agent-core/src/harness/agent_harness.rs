@@ -57,25 +57,26 @@ enum PendingWrite {
     Thinking(ThinkingLevel),
     Tools(Vec<String>),
 }
+type ToolIndex = IndexMap<String, Arc<dyn AgentTool>>;
+
+/// Indexes tools by unique name; active tools default to every tool and must all exist.
+fn select_tools(
+    tools: Vec<Arc<dyn AgentTool>>,
+    active_tool_names: Option<Vec<String>>,
+) -> Result<(ToolIndex, Vec<String>), AgentHarnessError> {
+    validate_unique(
+        &tools.iter().map(|tool| tool.name().to_owned()).collect::<Vec<_>>(),
+        "Duplicate tool name(s)",
+    )?;
+    let tools: IndexMap<_, _> = tools.into_iter().map(|tool| (tool.name().to_owned(), tool)).collect();
+    let active_tool_names = active_tool_names.unwrap_or_else(|| tools.keys().cloned().collect());
+    validate_tools(&active_tool_names, &tools)?;
+    Ok((tools, active_tool_names))
+}
+
 impl<M: SessionMetadataValue> AgentHarness<M> {
     pub fn new(options: AgentHarnessOptions<M>) -> Result<Self, AgentHarnessError> {
-        validate_unique(
-            &options
-                .tools
-                .iter()
-                .map(|tool| tool.name().to_owned())
-                .collect::<Vec<_>>(),
-            "Duplicate tool name(s)",
-        )?;
-        let tools: IndexMap<_, _> = options
-            .tools
-            .into_iter()
-            .map(|tool| (tool.name().to_owned(), tool))
-            .collect();
-        let active_tool_names = options
-            .active_tool_names
-            .unwrap_or_else(|| tools.keys().cloned().collect());
-        validate_tools(&active_tool_names, &tools)?;
+        let (tools, active_tool_names) = select_tools(options.tools, options.active_tool_names)?;
         let state = State {
             phase: AgentHarnessPhase::Idle,
             completion: None,

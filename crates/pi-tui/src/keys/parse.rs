@@ -16,6 +16,26 @@ fn format_function_key_name(codepoint: i64) -> Option<String> {
         .then(|| format!("f{function_number}"))
 }
 
+/// Kitty codepoints of keys with a fixed name.
+const NAMED_KEY_CODEPOINTS: &[(i64, &str)] = &[
+    (CP_ESCAPE, "escape"),
+    (CP_TAB, "tab"),
+    (CP_ENTER, "enter"),
+    (CP_KP_ENTER, "enter"),
+    (CP_SPACE, "space"),
+    (CP_BACKSPACE, "backspace"),
+    (CP_DELETE, "delete"),
+    (CP_INSERT, "insert"),
+    (CP_HOME, "home"),
+    (CP_END, "end"),
+    (CP_PAGE_UP, "pageUp"),
+    (CP_PAGE_DOWN, "pageDown"),
+    (CP_UP, "up"),
+    (CP_DOWN, "down"),
+    (CP_LEFT, "left"),
+    (CP_RIGHT, "right"),
+];
+
 fn format_parsed_key(codepoint: i64, modifier: i64, base_layout_key: Option<u32>) -> Option<String> {
     let normalized_codepoint = normalize_kitty_functional_codepoint(codepoint);
     let identity_codepoint = normalize_shifted_letter_identity_codepoint(normalized_codepoint, modifier);
@@ -33,25 +53,10 @@ fn format_parsed_key(codepoint: i64, modifier: i64, base_layout_key: Option<u32>
         return format_key_name_with_modifiers(&function_key, modifier);
     }
 
-    const NAMES: &[(i64, &str)] = &[
-        (CP_ESCAPE, "escape"),
-        (CP_TAB, "tab"),
-        (CP_ENTER, "enter"),
-        (CP_KP_ENTER, "enter"),
-        (CP_SPACE, "space"),
-        (CP_BACKSPACE, "backspace"),
-        (CP_DELETE, "delete"),
-        (CP_INSERT, "insert"),
-        (CP_HOME, "home"),
-        (CP_END, "end"),
-        (CP_PAGE_UP, "pageUp"),
-        (CP_PAGE_DOWN, "pageDown"),
-        (CP_UP, "up"),
-        (CP_DOWN, "down"),
-        (CP_LEFT, "left"),
-        (CP_RIGHT, "right"),
-    ];
-    if let Some((_, name)) = NAMES.iter().find(|(code, _)| *code == effective_codepoint) {
+    if let Some((_, name)) = NAMED_KEY_CODEPOINTS
+        .iter()
+        .find(|(code, _)| *code == effective_codepoint)
+    {
         return format_key_name_with_modifiers(name, modifier);
     }
     if (48..=57).contains(&effective_codepoint) || (97..=122).contains(&effective_codepoint) {
@@ -113,39 +118,41 @@ fn parse_ascii_key(data: &str) -> Option<String> {
     }
 }
 
+/// Byte sequences that always map to one key id.
+const FIXED_SEQUENCE_KEYS: &[(&str, &str)] = &[
+    ("\x1b", "escape"),
+    ("\x1c", "ctrl+\\"),
+    ("\x1d", "ctrl+]"),
+    ("\x1f", "ctrl+-"),
+    ("\x1b\x1b", "ctrl+alt+["),
+    ("\x1b\x1c", "ctrl+alt+\\"),
+    ("\x1b\x1d", "ctrl+alt+]"),
+    ("\x1b\x1f", "ctrl+alt+-"),
+    ("\t", "tab"),
+    ("\r", "enter"),
+    ("\x00", "ctrl+space"),
+    (" ", "space"),
+    ("\x7f", "backspace"),
+    ("\x1b[Z", "shift+tab"),
+    ("\x1b\x7f", "alt+backspace"),
+    ("\x1b\x08", "alt+backspace"),
+    ("\x1b[A", "up"),
+    ("\x1b[B", "down"),
+    ("\x1b[C", "right"),
+    ("\x1b[D", "left"),
+    ("\x1b[H", "home"),
+    ("\x1bOH", "home"),
+    ("\x1b[F", "end"),
+    ("\x1bOF", "end"),
+    ("\x1b[3~", "delete"),
+    ("\x1b[5~", "pageUp"),
+    ("\x1b[6~", "pageDown"),
+    ("\x1bOM", "enter"),
+];
+
 /// Byte sequences with one fixed key id (some depend on the Kitty protocol or Windows Terminal).
 fn fixed_sequence_key(data: &str) -> Option<&'static str> {
-    const FIXED: &[(&str, &str)] = &[
-        ("\x1b", "escape"),
-        ("\x1c", "ctrl+\\"),
-        ("\x1d", "ctrl+]"),
-        ("\x1f", "ctrl+-"),
-        ("\x1b\x1b", "ctrl+alt+["),
-        ("\x1b\x1c", "ctrl+alt+\\"),
-        ("\x1b\x1d", "ctrl+alt+]"),
-        ("\x1b\x1f", "ctrl+alt+-"),
-        ("\t", "tab"),
-        ("\r", "enter"),
-        ("\x00", "ctrl+space"),
-        (" ", "space"),
-        ("\x7f", "backspace"),
-        ("\x1b[Z", "shift+tab"),
-        ("\x1b\x7f", "alt+backspace"),
-        ("\x1b\x08", "alt+backspace"),
-        ("\x1b[A", "up"),
-        ("\x1b[B", "down"),
-        ("\x1b[C", "right"),
-        ("\x1b[D", "left"),
-        ("\x1b[H", "home"),
-        ("\x1bOH", "home"),
-        ("\x1b[F", "end"),
-        ("\x1bOF", "end"),
-        ("\x1b[3~", "delete"),
-        ("\x1b[5~", "pageUp"),
-        ("\x1b[6~", "pageDown"),
-        ("\x1bOM", "enter"),
-    ];
-    if let Some((_, key)) = FIXED.iter().find(|(sequence, _)| *sequence == data) {
+    if let Some((_, key)) = FIXED_SEQUENCE_KEYS.iter().find(|(sequence, _)| *sequence == data) {
         return Some(key);
     }
     match data {

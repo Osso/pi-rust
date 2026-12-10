@@ -32,34 +32,9 @@ pub(crate) fn parse_class(glob: &[u16], position: usize) -> ParsedClass {
     debug_assert_eq!(glob.get(position), Some(&OPEN_BRACKET));
     let mut state = ClassState::default();
     let negate = matches!(glob.get(position + 1).copied(), Some(BANG | CARET));
-    let mut index = position + 1 + usize::from(negate);
-    let mut saw_start = false;
-    let mut escaping = false;
-    let mut end_position = position;
-
-    while index < glob.len() {
-        let character = glob[index];
-        if character == CLOSE_BRACKET && saw_start && !escaping {
-            end_position = index + 1;
-            break;
-        }
-        saw_start = true;
-        if character == BACKSLASH && !escaping {
-            escaping = true;
-            index += 1;
-            continue;
-        }
-        if let Some(posix) = unescaped_posix_class(glob, index, escaping) {
-            if !state.add_posix(&posix) {
-                return invalid_class(glob.len() - position);
-            }
-            index += posix.consumed;
-            continue;
-        }
-        escaping = false;
-        index += state.add_character(glob, index, character);
-    }
-
+    let Some((index, end_position)) = state.scan(glob, position + 1 + usize::from(negate), position) else {
+        return invalid_class(glob.len() - position);
+    };
     if end_position < index {
         return ParsedClass {
             source: JsString::default(),
@@ -87,6 +62,35 @@ struct ClassState {
 }
 
 impl ClassState {
+    /// Scans class members from `index`; returns the stop index and the end position
+    /// (`position` when unterminated), or `None` when a POSIX class ends a range.
+    fn scan(&mut self, glob: &[u16], mut index: usize, position: usize) -> Option<(usize, usize)> {
+        let mut saw_start = false;
+        let mut escaping = false;
+        while index < glob.len() {
+            let character = glob[index];
+            if character == CLOSE_BRACKET && saw_start && !escaping {
+                return Some((index, index + 1));
+            }
+            saw_start = true;
+            if character == BACKSLASH && !escaping {
+                escaping = true;
+                index += 1;
+                continue;
+            }
+            if let Some(posix) = unescaped_posix_class(glob, index, escaping) {
+                if !self.add_posix(&posix) {
+                    return None;
+                }
+                index += posix.consumed;
+                continue;
+            }
+            escaping = false;
+            index += self.add_character(glob, index, character);
+        }
+        Some((index, position))
+    }
+
     fn add_posix(&mut self, posix: &PosixClass) -> bool {
         if self.range_start.is_some() {
             return false;
@@ -184,27 +188,30 @@ fn render_class(
         };
     }
 
-    let joined_ranges = JsString::join(ranges.iter(), "");
-    let joined_negs = JsString::join(negs.iter(), "");
-    let sranges = JsString::join(
+    ParsedClass {
+        source: combine_class_sources(ranges, negs, negate),
+        needs_uflag: uflag,
+        consumed,
+        magic: true,
+    }
+}
+
+fn bracket_class(negated: bool, members: &[JsString]) -> JsString {
+    JsString::join(
         [
             JsString::from("["),
-            JsString::from(if negate { "^" } else { "" }),
-            joined_ranges,
+            JsString::from(if negated { "^" } else { "" }),
+            JsString::join(members.iter(), ""),
             JsString::from("]"),
         ],
         "",
-    );
-    let snegs = JsString::join(
-        [
-            JsString::from("["),
-            JsString::from(if negate { "" } else { "^" }),
-            joined_negs,
-            JsString::from("]"),
-        ],
-        "",
-    );
-    let combined = if !ranges.is_empty() && !negs.is_empty() {
+    )
+}
+
+fn combine_class_sources(ranges: &[JsString], negs: &[JsString], negate: bool) -> JsString {
+    let sranges = bracket_class(negate, ranges);
+    let snegs = bracket_class(!negate, negs);
+    if !ranges.is_empty() && !negs.is_empty() {
         JsString::join(
             [
                 JsString::from("("),
@@ -219,12 +226,6 @@ fn render_class(
         sranges
     } else {
         snegs
-    };
-    ParsedClass {
-        source: combined,
-        needs_uflag: uflag,
-        consumed,
-        magic: true,
     }
 }
 

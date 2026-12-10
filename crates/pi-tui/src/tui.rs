@@ -558,6 +558,22 @@ pub struct TuiRenderer {
     scrollback_update_requested: Cell<bool>,
 }
 
+/// Renders children with fixed cells and overlays; extracts the cursor marker and applies
+/// line resets.
+fn compose_frame(base: &TuiBase, width: usize, height: usize) -> (Vec<JsString>, Option<CursorPosition>) {
+    base.advance_render_generation();
+    base.set_rendering(true);
+    let mut new_lines = base.render_children(width);
+    base.set_rendering(false);
+    new_lines = base.apply_fixed_cells(new_lines);
+    if base.has_overlay_entries() {
+        new_lines = base.composite_overlays(new_lines, width, height);
+    }
+    let cursor_pos = TuiBase::extract_cursor_position(&mut new_lines, height);
+    TuiBase::apply_line_resets(&mut new_lines);
+    (new_lines, cursor_pos)
+}
+
 impl RendererApi for TuiRenderer {
     fn mark_viewport_repaint_if_same_size(&self) {
         let terminal = self.base.terminal();
@@ -578,16 +594,7 @@ impl RendererApi for TuiRenderer {
         let repaint_viewport = self.viewport_render_requested.replace(false);
         let width = self.base.terminal().borrow().columns();
         let height = self.base.terminal().borrow().rows();
-        self.base.advance_render_generation();
-        self.base.set_rendering(true);
-        let mut new_lines = self.base.render_children(width);
-        self.base.set_rendering(false);
-        new_lines = self.base.apply_fixed_cells(new_lines);
-        if self.base.has_overlay_entries() {
-            new_lines = self.base.composite_overlays(new_lines, width, height);
-        }
-        let cursor_pos = TuiBase::extract_cursor_position(&mut new_lines, height);
-        TuiBase::apply_line_resets(&mut new_lines);
+        let (new_lines, cursor_pos) = compose_frame(&self.base, width, height);
         if commit_rendered_frame(
             &self.base,
             &self.frame,

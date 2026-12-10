@@ -461,6 +461,34 @@ impl Editor {
     fn segment_graphemes(&self, text: &JsString) -> Vec<TextSegment> {
         merge_paste_markers(text, split_text_segments(text), &self.pastes)
     }
+}
+
+/// Lines truncated to `width` columns without an ellipsis.
+fn truncate_lines(lines: &[JsString], width: usize) -> Vec<JsString> {
+    lines
+        .iter()
+        .map(|line| truncate_to_width_with(line, width, "", false))
+        .collect()
+}
+
+impl Editor {
+    /// Width of the idle prompt and its separating space, capped at `max_width`.
+    fn prompt_prefix_width(&self, max_width: usize) -> usize {
+        let idle_prompt = self.idle_prompt_text();
+        let prompt_width = visible_width(&idle_prompt) + usize::from(!idle_prompt.is_empty());
+        prompt_width.min(max_width)
+    }
+
+    /// The reverse history search header in the border color; empty when search is closed.
+    fn bordered_history_search_lines(&self, width: usize) -> Vec<JsString> {
+        if self.history_search_draft.is_none() {
+            return Vec::new();
+        }
+        self.render_history_search_lines(width)
+            .iter()
+            .map(|line| (self.border_color)(line))
+            .collect()
+    }
 
     fn word_segments(&self, text: &JsString) -> Vec<WordSegment> {
         let base = crate::word_navigation::word_segments(text);
@@ -474,29 +502,16 @@ impl Component for Editor {
         let padding_x = self.padding_x.min(max_padding);
         let content_width = 1.max(width.saturating_sub(padding_x * 2));
         let min_text_width = if padding_x > 0 { 2 } else { 3 };
-        let idle_prompt = self.idle_prompt_text();
-        let prompt_width = visible_width(&idle_prompt) + usize::from(!idle_prompt.is_empty());
-        let prompt_prefix_width = prompt_width.min(content_width.saturating_sub(min_text_width));
+        let prompt_prefix_width = self.prompt_prefix_width(content_width.saturating_sub(min_text_width));
         let editor_content_width = content_width - prompt_prefix_width;
         let layout_width = 1.max(editor_content_width - usize::from(padding_x == 0));
         self.last_width = layout_width;
-
         let horizontal = (self.border_color)(&JsString::from("─"));
         let layout_lines = self.layout_text(layout_width);
-
         let visible_end = self.scroll_layout_to_cursor(&layout_lines);
         let visible_lines = &layout_lines[self.scroll_offset..visible_end];
-
-        let mut result = Vec::new();
-
-        if self.history_search_draft.is_some() {
-            for line in self.render_history_search_lines(width) {
-                result.push((self.border_color)(&line));
-            }
-        }
-
+        let mut result = self.bordered_history_search_lines(width);
         result.push(self.scroll_border(&horizontal, "↑", self.scroll_offset, width));
-
         let prompt_position = self.append_layout_rows(
             &mut result,
             visible_lines,
@@ -504,20 +519,14 @@ impl Component for Editor {
             prompt_prefix_width,
             padding_x,
         );
-
         result.push(self.scroll_border(&horizontal, "↓", layout_lines.len() - visible_end, width));
         result.extend(self.render_autocomplete_rows(editor_content_width, prompt_prefix_width, padding_x));
-
         self.prompt_position = prompt_position;
         self.update_prompt_cell_placement();
         if content_width < min_text_width {
-            result
-                .iter()
-                .map(|line| truncate_to_width_with(line, width, "", false))
-                .collect()
-        } else {
-            result
+            return truncate_lines(&result, width);
         }
+        result
     }
 
     fn handle_input(&mut self, data: &JsString) {

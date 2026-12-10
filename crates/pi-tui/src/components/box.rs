@@ -70,6 +70,16 @@ impl BoxComponent {
         self.bg_fn = bg_fn;
     }
 
+    /// Child lines indented by `padding_x` between `padding_y` blank rows, all background-filled.
+    fn frame_lines(&self, child_lines: &[JsString], padding_x: usize, width: usize) -> Vec<JsString> {
+        let blank_rows = || std::iter::repeat_with(|| self.apply_bg(&JsString::default(), width)).take(self.padding_y);
+        let left_pad = JsString::from(" ".repeat(padding_x));
+        let content = child_lines
+            .iter()
+            .map(|line| self.apply_bg(&(left_pad.clone() + line), width));
+        blank_rows().chain(content).chain(blank_rows()).collect()
+    }
+
     fn apply_bg(&self, line: &JsString, width: usize) -> JsString {
         let padding_needed = width.saturating_sub(visible_width(line));
         let padded = line.clone() + " ".repeat(padding_needed);
@@ -105,19 +115,7 @@ impl Component for BoxComponent {
             return cache.lines.clone();
         }
 
-        let mut result = Vec::new();
-        for _ in 0..self.padding_y {
-            result.push(self.apply_bg(&JsString::default(), width));
-        }
-        let left_pad = JsString::from(" ".repeat(padding_x));
-        for line in &child_lines {
-            let padded = left_pad.clone() + line;
-            result.push(self.apply_bg(&padded, width));
-        }
-        for _ in 0..self.padding_y {
-            result.push(self.apply_bg(&JsString::default(), width));
-        }
-
+        let result = self.frame_lines(&child_lines, padding_x, width);
         self.cache = Some(RenderCache {
             child_lines,
             width,

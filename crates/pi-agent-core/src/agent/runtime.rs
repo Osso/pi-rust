@@ -191,12 +191,32 @@ fn create_initial_state(initial: Option<AgentInitialState>) -> AgentState {
     }
 }
 
+fn initial_stream_options(
+    on_payload: Option<OnPayload>,
+    on_response: Option<OnResponse>,
+    on_retry: Option<OnRetry>,
+) -> SimpleStreamOptions {
+    let mut stream_options = SimpleStreamOptions::default();
+    stream_options.stream.request.on_payload = on_payload;
+    stream_options.stream.request.on_response = on_response;
+    stream_options.stream.on_retry = on_retry;
+    stream_options
+}
+
+/// A pending-message queue in `mode`, one message at a time by default.
+fn message_queue(mode: Option<QueueMode>) -> Arc<Mutex<PendingMessageQueue>> {
+    Arc::new(Mutex::new(PendingMessageQueue::new(
+        mode.unwrap_or(QueueMode::OneAtATime),
+    )))
+}
+
+fn default_convert_to_llm_fn() -> ConvertToLlm {
+    Arc::new(default_convert_to_llm)
+}
+
 impl Agent {
     pub fn new(options: AgentOptions) -> Result<Self, AgentError> {
-        let mut stream_options = SimpleStreamOptions::default();
-        stream_options.stream.request.on_payload = options.on_payload;
-        stream_options.stream.request.on_response = options.on_response;
-        stream_options.stream.on_retry = options.on_retry;
+        let stream_options = initial_stream_options(options.on_payload, options.on_response, options.on_retry);
         let stream_function = options.stream_fn.unwrap_or_else(default_stream_fn);
         let state = create_initial_state(options.initial_state);
         Ok(Self {
@@ -204,18 +224,10 @@ impl Agent {
                 state: Mutex::new(AgentStorage::new(state)),
                 listeners: Mutex::new(Vec::new()),
                 next_listener_id: AtomicU64::new(1),
-                steering_queue: Arc::new(Mutex::new(PendingMessageQueue::new(
-                    options.steering_mode.unwrap_or(QueueMode::OneAtATime),
-                ))),
-                follow_up_queue: Arc::new(Mutex::new(PendingMessageQueue::new(
-                    options.follow_up_mode.unwrap_or(QueueMode::OneAtATime),
-                ))),
+                steering_queue: message_queue(options.steering_mode),
+                follow_up_queue: message_queue(options.follow_up_mode),
                 active_run: Mutex::new(None),
-                convert_to_llm: Mutex::new(
-                    options
-                        .convert_to_llm
-                        .unwrap_or_else(|| Arc::new(default_convert_to_llm) as ConvertToLlm),
-                ),
+                convert_to_llm: Mutex::new(options.convert_to_llm.unwrap_or_else(default_convert_to_llm_fn)),
                 transform_context: Mutex::new(options.transform_context),
                 stream_function: Mutex::new(stream_function),
                 get_api_key: Mutex::new(options.get_api_key),

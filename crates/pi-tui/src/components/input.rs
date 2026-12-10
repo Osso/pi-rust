@@ -437,15 +437,10 @@ impl Component for Input {
 
 impl Input {
     fn visible_input(&self, available_width: usize) -> (JsString, usize) {
-        let display_value = if self.mask {
-            self.get_masked_value()
+        let (display_value, initial_cursor) = if self.mask {
+            (self.get_masked_value(), self.get_masked_cursor())
         } else {
-            self.value.clone()
-        };
-        let initial_cursor = if self.mask {
-            self.get_masked_cursor()
-        } else {
-            self.cursor
+            (self.value.clone(), self.cursor)
         };
         let total_width = visible_width(&display_value);
 
@@ -461,26 +456,32 @@ impl Input {
         if scroll_width == 0 {
             return (JsString::default(), 0);
         }
-        let half_width = scroll_width / 2;
-        let start_col = if cursor_col < half_width {
-            0
-        } else if cursor_col > total_width.saturating_sub(half_width) {
-            total_width.saturating_sub(scroll_width)
-        } else {
-            cursor_col.saturating_sub(half_width)
-        };
         let cursor_tail = display_value.slice(initial_cursor, display_value.len());
-        let cursor_grapheme_width = graphemes(&cursor_tail)
-            .next()
-            .map_or(0, |grapheme| visible_width(&grapheme));
-        let minimum_start_col = cursor_col
-            .saturating_add(cursor_grapheme_width)
-            .saturating_sub(scroll_width);
-        let start_col = start_col.max(minimum_start_col);
+        let start_col = scroll_start_col(&cursor_tail, cursor_col, total_width, scroll_width);
         let before_cursor = slice_by_column(&display_value, start_col, cursor_col.saturating_sub(start_col), true);
         let visible_text = slice_by_column(&display_value, start_col, scroll_width, true);
         (visible_text, before_cursor.len())
     }
+}
+
+/// First visible column: centers the cursor, clamps to the text end and keeps the grapheme under
+/// the cursor fully visible.
+fn scroll_start_col(cursor_tail: &JsString, cursor_col: usize, total_width: usize, scroll_width: usize) -> usize {
+    let half_width = scroll_width / 2;
+    let start_col = if cursor_col < half_width {
+        0
+    } else if cursor_col > total_width.saturating_sub(half_width) {
+        total_width.saturating_sub(scroll_width)
+    } else {
+        cursor_col.saturating_sub(half_width)
+    };
+    let cursor_grapheme_width = graphemes(cursor_tail)
+        .next()
+        .map_or(0, |grapheme| visible_width(&grapheme));
+    let minimum_start_col = cursor_col
+        .saturating_add(cursor_grapheme_width)
+        .saturating_sub(scroll_width);
+    start_col.max(minimum_start_col)
 }
 
 impl Focusable for Input {

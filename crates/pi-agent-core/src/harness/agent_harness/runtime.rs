@@ -6,7 +6,8 @@ use super::*;
 mod provider_callbacks;
 use crate::agent::types::reasoning_for;
 use crate::agent::{
-    AgentContext, AgentError, AgentEvent, AgentLoopConfig, AgentLoopTurnUpdate, StreamFn, run_agent_loop,
+    AgentContext, AgentError, AgentEvent, AgentEventSink, AgentLoopConfig, AgentLoopTurnUpdate, StreamFn,
+    run_agent_loop,
 };
 use pi_ai::request::SimpleStreamOptions;
 use pi_ai::types::{
@@ -14,6 +15,56 @@ use pi_ai::types::{
 };
 use pi_js_compat::{js_format, js_json::JsValue};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The prompt text for a plain, skill or prompt-template invocation.
+fn invocation_text(
+    resources: &AgentHarnessResources,
+    invocation: PromptInvocation,
+) -> Result<JsString, AgentHarnessError> {
+    match invocation {
+        PromptInvocation::Text(text) => Ok(text),
+        PromptInvocation::Skill(name, instructions) => {
+            let skill = resources
+                .skills
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .find(|skill| skill.name == name)
+                .ok_or_else(|| invalid_argument(js_format!("Unknown skill: {}", name)))?;
+            Ok(format_skill_invocation(skill, instructions.as_ref()))
+        }
+        PromptInvocation::Template(name, args) => {
+            let template = resources
+                .prompt_templates
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .find(|template| template.name == name)
+                .ok_or_else(|| invalid_argument(js_format!("Unknown prompt template: {}", name)))?;
+            Ok(format_prompt_template_invocation(template, &args))
+        }
+    }
+}
+
+fn invalid_argument(message: JsString) -> AgentHarnessError {
+    AgentHarnessError::new(AgentHarnessErrorCode::InvalidArgument, message)
+}
+
+fn last_assistant_message(messages: Vec<AgentMessage>) -> Result<AssistantMessage, AgentHarnessError> {
+    messages
+        .into_iter()
+        .rev()
+        .find_map(|message| match message {
+            AgentMessage::Assistant(message) => Some(*message),
+            _ => None,
+        })
+        .ok_or_else(|| {
+            AgentHarnessError::new(
+                AgentHarnessErrorCode::InvalidState,
+                "AgentHarness prompt completed without an assistant message",
+            )
+        })
+}
 
 #[derive(Clone)]
 struct TurnState {
@@ -41,25 +92,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
         let resources = self.get_resources();
         let metadata = self.inner.session.get_metadata().await?;
         let active_tools = self.get_active_tools();
-        let (model, thinking_level, system_prompt) = {
-            let state = self.state();
-            (state.model.clone(), state.thinking_level, state.system_prompt.clone())
-        };
-        let system_prompt = match system_prompt {
-            None => "You are a helpful assistant.".into(),
-            Some(HarnessSystemPrompt::Text(text)) => text,
-            Some(HarnessSystemPrompt::Callback(callback)) => {
-                callback(SystemPromptContext {
-                    env: self.env(),
-                    session: self.session(),
-                    model: model.clone(),
-                    thinking_level,
-                    active_tools: active_tools.clone(),
-                    resources: resources.clone(),
-                })
-                .await?
-            }
-        };
+        let system_prompt = self.resolve_system_prompt(&active_tools, &resources).await?;
         // Read the current model and options after the asynchronous system prompt callback.
         let state = self.state();
         Ok(TurnState {
@@ -71,6 +104,31 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             model: state.model.clone(),
             thinking_level: state.thinking_level,
             active_tools,
+        })
+    }
+    async fn resolve_system_prompt(
+        &self,
+        active_tools: &[Arc<dyn AgentTool>],
+        resources: &AgentHarnessResources,
+    ) -> Result<JsString, AgentHarnessError> {
+        let (model, thinking_level, system_prompt) = {
+            let state = self.state();
+            (state.model.clone(), state.thinking_level, state.system_prompt.clone())
+        };
+        Ok(match system_prompt {
+            None => "You are a helpful assistant.".into(),
+            Some(HarnessSystemPrompt::Text(text)) => text,
+            Some(HarnessSystemPrompt::Callback(callback)) => {
+                callback(SystemPromptContext {
+                    env: self.env(),
+                    session: self.session(),
+                    model,
+                    thinking_level,
+                    active_tools: active_tools.to_vec(),
+                    resources: resources.clone(),
+                })
+                .await?
+            }
         })
     }
     pub(super) async fn run_prompt(
@@ -93,41 +151,7 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
         options: Option<AgentHarnessPromptOptions>,
     ) -> Result<AssistantMessage, AgentHarnessError> {
         let turn = self.create_turn_state().await?;
-        let text = match invocation {
-            PromptInvocation::Text(text) => text,
-            PromptInvocation::Skill(name, instructions) => {
-                let skill = turn
-                    .resources
-                    .skills
-                    .as_deref()
-                    .unwrap_or_default()
-                    .iter()
-                    .find(|skill| skill.name == name)
-                    .ok_or_else(|| {
-                        AgentHarnessError::new(
-                            AgentHarnessErrorCode::InvalidArgument,
-                            js_format!("Unknown skill: {}", name),
-                        )
-                    })?;
-                format_skill_invocation(skill, instructions.as_ref())
-            }
-            PromptInvocation::Template(name, args) => {
-                let template = turn
-                    .resources
-                    .prompt_templates
-                    .as_deref()
-                    .unwrap_or_default()
-                    .iter()
-                    .find(|template| template.name == name)
-                    .ok_or_else(|| {
-                        AgentHarnessError::new(
-                            AgentHarnessErrorCode::InvalidArgument,
-                            js_format!("Unknown prompt template: {}", name),
-                        )
-                    })?;
-                format_prompt_template_invocation(template, &args)
-            }
-        };
+        let text = invocation_text(&turn.resources, invocation)?;
         self.execute_turn(turn, text, options).await
     }
     async fn execute_turn(
@@ -153,23 +177,11 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
         let abort = AbortController::new();
         self.state().abort = Some(abort.clone());
         let active = Arc::new(Mutex::new(turn.clone()));
-        let harness = self.clone();
-        let signal = abort.signal();
-        let emit = Arc::new(move |event| {
-            let harness = harness.clone();
-            let signal = signal.clone();
-            Box::pin(async move {
-                harness
-                    .handle_agent_event(event, Some(signal))
-                    .await
-                    .map_err(Into::into)
-            }) as pi_ai::request::BoxFuture<'static, Result<(), AgentError>>
-        });
         let result = run_agent_loop(
             messages,
             turn.context(system_prompt),
             self.loop_config(active.clone()),
-            emit,
+            self.agent_event_sink(abort.signal()),
             Some(abort.signal()),
             Some(self.stream_fn(active.clone())),
         )
@@ -181,20 +193,21 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
                 self.emit_failure(model, error, abort.signal()).await
             }
         };
-        result.and_then(|messages| {
-            messages
-                .into_iter()
-                .rev()
-                .find_map(|message| match message {
-                    AgentMessage::Assistant(message) => Some(*message),
-                    _ => None,
-                })
-                .ok_or_else(|| {
-                    AgentHarnessError::new(
-                        AgentHarnessErrorCode::InvalidState,
-                        "AgentHarness prompt completed without an assistant message",
-                    )
-                })
+        result.and_then(last_assistant_message)
+    }
+
+    /// Forwards loop events to the harness handlers with the turn's abort signal.
+    fn agent_event_sink(&self, signal: AbortSignal) -> AgentEventSink {
+        let harness = self.clone();
+        Arc::new(move |event| {
+            let harness = harness.clone();
+            let signal = signal.clone();
+            Box::pin(async move {
+                harness
+                    .handle_agent_event(event, Some(signal))
+                    .await
+                    .map_err(Into::into)
+            }) as pi_ai::request::BoxFuture<'static, Result<(), AgentError>>
         })
     }
     async fn prepare_turn_messages(

@@ -5,6 +5,56 @@ use super::*;
 use pi_ai::types::UserContent;
 use pi_js_compat::js_format;
 
+/// Summary text and details for a tree navigation.
+type NavigationSummary = (Option<JsString>, Option<pi_js_compat::js_json::JsValue>);
+
+/// A compaction supplied by a `session_before_compact` hook; a cancelling hook is an error.
+fn hook_provided_compaction(
+    hook: Option<HarnessHookResult>,
+) -> Result<Option<HarnessCompactResult>, AgentHarnessError> {
+    match hook {
+        Some(HarnessHookResult::SessionBeforeCompact { cancel: true, .. }) => Err(AgentHarnessError::new(
+            AgentHarnessErrorCode::Compaction,
+            "Compaction cancelled",
+        )),
+        Some(HarnessHookResult::SessionBeforeCompact { compaction, .. }) => Ok(compaction),
+        _ => Ok(None),
+    }
+}
+
+/// A non-empty summary to record when moving the leaf.
+fn move_summary(
+    summary: Option<JsString>,
+    details: Option<pi_js_compat::js_json::JsValue>,
+    from_hook: bool,
+) -> Option<MoveSummary> {
+    summary
+        .filter(|summary| !summary.is_empty())
+        .map(|summary| MoveSummary {
+            summary,
+            details,
+            from_hook: Some(from_hook),
+        })
+}
+
+fn tree_preparation(
+    target_id: &JsString,
+    old_leaf_id: Option<&JsString>,
+    collected: &compaction::CollectEntriesResult,
+    options: &NavigateTreeOptions,
+) -> TreePreparation {
+    TreePreparation {
+        target_id: target_id.clone(),
+        old_leaf_id: old_leaf_id.cloned(),
+        common_ancestor_id: collected.common_ancestor_id.clone(),
+        entries_to_summarize: collected.entries.clone(),
+        user_wants_summary: options.summarize,
+        custom_instructions: options.custom_instructions.clone(),
+        replace_instructions: options.replace_instructions,
+        label: options.label.clone(),
+    }
+}
+
 impl<M: SessionMetadataValue> AgentHarness<M> {
     async fn settle_structural_operation(&self) -> Result<(), AgentHarnessError> {
         let result = self.flush_pending().await;
@@ -45,35 +95,36 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
                 },
             )
             .await?;
-        let provided = match hook {
-            Some(HarnessHookResult::SessionBeforeCompact { cancel: true, .. }) => {
-                return Err(AgentHarnessError::new(
-                    AgentHarnessErrorCode::Compaction,
-                    "Compaction cancelled",
-                ));
-            }
-            Some(HarnessHookResult::SessionBeforeCompact { compaction, .. }) => compaction,
-            _ => None,
-        };
+        let provided = hook_provided_compaction(hook)?;
         let from_hook = provided.is_some();
-        let result = if let Some(result) = provided {
-            result
-        } else {
-            let result = compaction::compact(
-                &preparation,
-                self.inner.models.as_ref(),
-                &model,
-                &CompactOptions {
-                    custom_instructions: custom_instructions.as_ref(),
-                    thinking_level: Some(self.get_thinking_level()),
-                    signal: None,
-                },
-            )
-            .await?;
-            HarnessCompactResult { summary: result.summary, first_kept_entry_id: result.first_kept_entry_id, tokens_before: result.tokens_before, duration_ms: result.duration_ms, details: result.details.map(|details| pi_js_compat::js_json!({"readFiles":details.read_files,"modifiedFiles":details.modified_files})) }
+        let result = match provided {
+            Some(result) => result,
+            None => {
+                self.generate_compaction(&preparation, &model, custom_instructions.as_ref())
+                    .await?
+            }
         };
         self.append_and_emit_compaction(&result, from_hook).await?;
         Ok(result)
+    }
+    async fn generate_compaction(
+        &self,
+        preparation: &compaction::CompactionPreparation,
+        model: &Model,
+        custom_instructions: Option<&JsString>,
+    ) -> Result<HarnessCompactResult, AgentHarnessError> {
+        let result = compaction::compact(
+            preparation,
+            self.inner.models.as_ref(),
+            model,
+            &CompactOptions {
+                custom_instructions,
+                thinking_level: Some(self.get_thinking_level()),
+                signal: None,
+            },
+        )
+        .await?;
+        Ok(HarnessCompactResult { summary: result.summary, first_kept_entry_id: result.first_kept_entry_id, tokens_before: result.tokens_before, duration_ms: result.duration_ms, details: result.details.map(|details| pi_js_compat::js_json!({"readFiles":details.read_files,"modifiedFiles":details.modified_files})) })
     }
     async fn append_and_emit_compaction(
         &self,
@@ -133,54 +184,21 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
         if old_leaf_id.as_ref() == Some(&target_id) {
             return Ok(navigation_result(false));
         }
-        let target = self.inner.session.get_entry(&target_id).await?.ok_or_else(|| {
-            AgentHarnessError::new(
-                AgentHarnessErrorCode::InvalidArgument,
-                js_format!("Entry {} not found", target_id),
-            )
-        })?;
+        let target = self.navigation_target_entry(&target_id).await?;
         let collected =
             compaction::collect_entries_for_branch_summary(&self.inner.session, old_leaf_id.as_ref(), &target_id)
                 .await?;
-        let preparation = TreePreparation {
-            target_id: target_id.clone(),
-            old_leaf_id: old_leaf_id.clone(),
-            common_ancestor_id: collected.common_ancestor_id,
-            entries_to_summarize: collected.entries.clone(),
-            user_wants_summary: options.summarize,
-            custom_instructions: options.custom_instructions.clone(),
-            replace_instructions: options.replace_instructions,
-            label: options.label.clone(),
-        };
+        let preparation = tree_preparation(&target_id, old_leaf_id.as_ref(), &collected, &options);
         let hook = self.request_tree_navigation_hook(preparation).await?;
         if hook.cancel {
             return Ok(navigation_result(true));
         }
         let from_hook = hook.summary.is_some();
-        let (mut summary, mut details) = hook
-            .summary
-            .map(|(text, details)| (Some(text), details))
-            .unwrap_or_default();
-        if summary.as_ref().is_none_or(JsString::is_empty) && options.summarize && !collected.entries.is_empty() {
-            let instructions = hook.custom_instructions.or(options.custom_instructions);
-            let replace_instructions = hook.replace_instructions.unwrap_or(options.replace_instructions);
-            let Some((generated, generated_details)) = self
-                .summarize_abandoned_branch(&collected.entries, instructions.as_ref(), replace_instructions)
-                .await?
-            else {
-                return Ok(navigation_result(true));
-            };
-            summary = Some(generated);
-            details = Some(generated_details);
-        }
+        let Some((summary, details)) = self.navigation_summary(hook, &options, &collected.entries).await? else {
+            return Ok(navigation_result(true));
+        };
         let (new_leaf, editor_text) = navigation_target(&target, &target_id);
-        let summary = summary
-            .filter(|summary| !summary.is_empty())
-            .map(|summary| MoveSummary {
-                summary,
-                details,
-                from_hook: Some(from_hook),
-            });
+        let summary = move_summary(summary, details, from_hook);
         let summary_entry = self
             .move_and_emit_navigation(
                 new_leaf.as_ref(),
@@ -196,6 +214,41 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
             editor_text,
             summary_entry,
         })
+    }
+
+    async fn navigation_target_entry(
+        &self,
+        target_id: &JsString,
+    ) -> Result<super::super::session::SessionTreeEntry, AgentHarnessError> {
+        self.inner.session.get_entry(target_id).await?.ok_or_else(|| {
+            AgentHarnessError::new(
+                AgentHarnessErrorCode::InvalidArgument,
+                js_format!("Entry {} not found", target_id),
+            )
+        })
+    }
+
+    /// The hook's summary, or a generated one when the user wants a summary, the hook gave none
+    /// (or an empty one) and there are entries to summarize. `None` when generation was aborted.
+    async fn navigation_summary(
+        &self,
+        hook: SessionBeforeTreeResult,
+        options: &NavigateTreeOptions,
+        entries: &[super::super::session::SessionTreeEntry],
+    ) -> Result<Option<NavigationSummary>, AgentHarnessError> {
+        let (summary, details) = hook
+            .summary
+            .map(|(text, details)| (Some(text), details))
+            .unwrap_or_default();
+        if !(summary.as_ref().is_none_or(JsString::is_empty) && options.summarize && !entries.is_empty()) {
+            return Ok(Some((summary, details)));
+        }
+        let instructions = hook.custom_instructions.or_else(|| options.custom_instructions.clone());
+        let replace_instructions = hook.replace_instructions.unwrap_or(options.replace_instructions);
+        let generated = self
+            .summarize_abandoned_branch(entries, instructions.as_ref(), replace_instructions)
+            .await?;
+        Ok(generated.map(|(summary, details)| (Some(summary), Some(details))))
     }
 
     async fn request_tree_navigation_hook(

@@ -305,34 +305,17 @@ fn expand_escaped(mut remaining: Vec<u16>, max: usize, max_length: usize, is_top
     let mut first_group = true;
     loop {
         let Some(matched) = balanced(&remaining) else {
-            let rest: JsString = remaining.iter().collect();
-            return combine(
-                &accumulated,
-                &rest,
-                &[JsString::default()],
-                max,
-                max_length,
-                drop_empties,
-            );
+            return combine_unbalanced_rest(&accumulated, &remaining, max, max_length, drop_empties);
         };
         let pre: JsString = matched.pre.iter().collect();
         let body: Vec<u16> = matched.body.to_vec();
         let post: Vec<u16> = matched.post.to_vec();
         let input = group_input(&accumulated, &pre, &body, &post, max, max_length, drop_empties);
+        let (is_sequence, is_alpha_sequence) = classify_sequence(&body);
         if pre.ends_with('$') {
             accumulated = expand_dollar_group(&input);
             first_group = false;
-            if post.is_empty() {
-                break;
-            }
-            remaining = post;
-            continue;
-        }
-        let body_text: JsString = body.iter().collect();
-        let is_alpha_sequence = is_alpha_sequence(&body_text);
-        let is_sequence = is_numeric_sequence(&body_text) || is_alpha_sequence;
-        let is_options = body.contains(&COMMA);
-        if !is_sequence && !is_options {
+        } else if !is_sequence && !body.contains(&COMMA) {
             match expand_plain_group(&input) {
                 GroupAction::Continue(next) => {
                     remaining = next;
@@ -340,19 +323,46 @@ fn expand_escaped(mut remaining: Vec<u16>, max: usize, max_length: usize, is_top
                 }
                 GroupAction::Return(values) => return values,
             }
+        } else {
+            if first_group {
+                drop_empties = is_top && !is_sequence;
+                first_group = false;
+            }
+            let input = group_input(&accumulated, &pre, &body, &post, max, max_length, drop_empties);
+            accumulated = expand_group_values(&input, is_sequence, is_alpha_sequence);
         }
-        if first_group {
-            drop_empties = is_top && !is_sequence;
-            first_group = false;
-        }
-        let input = group_input(&accumulated, &pre, &body, &post, max, max_length, drop_empties);
-        accumulated = expand_group_values(&input, is_sequence, is_alpha_sequence);
         if post.is_empty() {
             break;
         }
         remaining = post;
     }
     accumulated
+}
+
+/// Appends text without a balanced brace group to every accumulated expansion.
+fn combine_unbalanced_rest(
+    accumulated: &[JsString],
+    remaining: &[u16],
+    max: usize,
+    max_length: usize,
+    drop_empties: bool,
+) -> Vec<JsString> {
+    let rest: JsString = remaining.iter().collect();
+    combine(
+        accumulated,
+        &rest,
+        &[JsString::default()],
+        max,
+        max_length,
+        drop_empties,
+    )
+}
+
+/// Returns `(is_sequence, is_alpha_sequence)` for a brace group body.
+fn classify_sequence(body: &[u16]) -> (bool, bool) {
+    let body_text: JsString = body.iter().collect();
+    let is_alpha_sequence = is_alpha_sequence(&body_text);
+    (is_numeric_sequence(&body_text) || is_alpha_sequence, is_alpha_sequence)
 }
 
 fn group_input<'a>(

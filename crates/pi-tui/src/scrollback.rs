@@ -22,6 +22,24 @@ pub(crate) fn viewport_top_after_offscreen_change(
         return shifted_top;
     }
 
+    let (best_top, best_matches) =
+        best_matching_top(previous_viewport, next, &text_rows, viewport_top, length_shifted_top);
+    if best_matches * 2 > text_rows.len() {
+        best_top
+    } else {
+        viewport_top
+    }
+}
+
+/// The next-frame top row matching the most previous text rows, preferring the top closest to
+/// the length shift on ties; returns the top and its match count.
+fn best_matching_top(
+    previous_viewport: &[JsString],
+    next: &[JsString],
+    text_rows: &[usize],
+    viewport_top: usize,
+    length_shifted_top: i128,
+) -> (usize, usize) {
     let matches_at = |top: usize| {
         text_rows
             .iter()
@@ -34,7 +52,7 @@ pub(crate) fn viewport_top_after_offscreen_change(
     let distance_from_length_shift = |top: usize| (top as i128 - length_shifted_top).abs();
     let mut best_top = viewport_top;
     let mut best_matches = 0;
-    for top in 0..next.len() {
+    for (top, _) in next.iter().enumerate() {
         let matches = matches_at(top);
         let closer = distance_from_length_shift(top) < distance_from_length_shift(best_top);
         if matches > best_matches || (matches == best_matches && closer) {
@@ -42,12 +60,7 @@ pub(crate) fn viewport_top_after_offscreen_change(
             best_matches = matches;
         }
     }
-
-    if best_matches * 2 > text_rows.len() {
-        best_top
-    } else {
-        viewport_top
-    }
+    (best_top, best_matches)
 }
 
 #[cfg(test)]

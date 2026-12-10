@@ -39,101 +39,78 @@ pub struct KeybindingConflict {
     pub keybindings: Vec<JsString>,
 }
 
-fn definition(default_keys: &[&str], description: &str) -> KeybindingDefinition {
-    KeybindingDefinition {
-        default_keys: default_keys.iter().map(|key| JsString::from(*key)).collect(),
-        description: Some(description.into()),
-    }
-}
+/// The built-in `TUI_KEYBINDINGS` table: id, default keys and description.
+const TUI_KEYBINDINGS: &[(&str, &[&str], &str)] = &[
+    ("tui.editor.cursorUp", &["up"], "Move cursor up"),
+    ("tui.editor.cursorDown", &["down"], "Move cursor down"),
+    ("tui.editor.cursorLeft", &["left", "ctrl+b"], "Move cursor left"),
+    ("tui.editor.cursorRight", &["right", "ctrl+f"], "Move cursor right"),
+    (
+        "tui.editor.cursorWordLeft",
+        &["alt+left", "ctrl+left", "alt+b"],
+        "Move cursor word left",
+    ),
+    (
+        "tui.editor.cursorWordRight",
+        &["alt+right", "ctrl+right", "alt+f"],
+        "Move cursor word right",
+    ),
+    ("tui.editor.cursorLineStart", &["home", "ctrl+a"], "Move to line start"),
+    ("tui.editor.cursorLineEnd", &["end", "ctrl+e"], "Move to line end"),
+    ("tui.editor.jumpForward", &["ctrl+]"], "Jump forward to character"),
+    ("tui.editor.jumpBackward", &["ctrl+alt+]"], "Jump backward to character"),
+    ("tui.editor.pageUp", &["pageUp"], "Page up"),
+    ("tui.editor.pageDown", &["pageDown"], "Page down"),
+    (
+        "tui.editor.deleteCharBackward",
+        &["backspace", "shift+backspace"],
+        "Delete character backward",
+    ),
+    (
+        "tui.editor.deleteCharForward",
+        &["delete", "shift+delete", "ctrl+d"],
+        "Delete character forward",
+    ),
+    (
+        "tui.editor.deleteWordBackward",
+        &["ctrl+w", "alt+backspace"],
+        "Delete word backward",
+    ),
+    (
+        "tui.editor.deleteWordForward",
+        &["alt+d", "alt+delete"],
+        "Delete word forward",
+    ),
+    ("tui.editor.deleteToLineStart", &["ctrl+u"], "Delete to line start"),
+    ("tui.editor.deleteToLineEnd", &["ctrl+k"], "Delete to line end"),
+    ("tui.editor.yank", &["ctrl+y"], "Yank"),
+    ("tui.editor.yankPop", &["alt+y"], "Yank pop"),
+    ("tui.editor.undo", &["ctrl+-"], "Undo"),
+    ("tui.editor.historySearch", &["ctrl+r"], "Reverse search prompt history"),
+    ("tui.input.newLine", &["shift+enter", "ctrl+j"], "Insert newline"),
+    ("tui.input.submit", &["enter"], "Submit input"),
+    ("tui.input.tab", &["tab"], "Tab / autocomplete"),
+    ("tui.input.copy", &["ctrl+c"], "Copy selection"),
+    ("tui.select.up", &["up"], "Move selection up"),
+    ("tui.select.down", &["down"], "Move selection down"),
+    ("tui.select.pageUp", &["pageUp"], "Selection page up"),
+    ("tui.select.pageDown", &["pageDown"], "Selection page down"),
+    ("tui.select.confirm", &["enter"], "Confirm selection"),
+    ("tui.select.cancel", &["escape", "ctrl+c"], "Cancel selection"),
+];
 
 /// The built-in `TUI_KEYBINDINGS` table.
 pub fn tui_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
-    let entries: Vec<(&str, KeybindingDefinition)> = vec![
-        ("tui.editor.cursorUp", definition(&["up"], "Move cursor up")),
-        ("tui.editor.cursorDown", definition(&["down"], "Move cursor down")),
-        (
-            "tui.editor.cursorLeft",
-            definition(&["left", "ctrl+b"], "Move cursor left"),
-        ),
-        (
-            "tui.editor.cursorRight",
-            definition(&["right", "ctrl+f"], "Move cursor right"),
-        ),
-        (
-            "tui.editor.cursorWordLeft",
-            definition(&["alt+left", "ctrl+left", "alt+b"], "Move cursor word left"),
-        ),
-        (
-            "tui.editor.cursorWordRight",
-            definition(&["alt+right", "ctrl+right", "alt+f"], "Move cursor word right"),
-        ),
-        (
-            "tui.editor.cursorLineStart",
-            definition(&["home", "ctrl+a"], "Move to line start"),
-        ),
-        (
-            "tui.editor.cursorLineEnd",
-            definition(&["end", "ctrl+e"], "Move to line end"),
-        ),
-        (
-            "tui.editor.jumpForward",
-            definition(&["ctrl+]"], "Jump forward to character"),
-        ),
-        (
-            "tui.editor.jumpBackward",
-            definition(&["ctrl+alt+]"], "Jump backward to character"),
-        ),
-        ("tui.editor.pageUp", definition(&["pageUp"], "Page up")),
-        ("tui.editor.pageDown", definition(&["pageDown"], "Page down")),
-        (
-            "tui.editor.deleteCharBackward",
-            definition(&["backspace", "shift+backspace"], "Delete character backward"),
-        ),
-        (
-            "tui.editor.deleteCharForward",
-            definition(&["delete", "shift+delete", "ctrl+d"], "Delete character forward"),
-        ),
-        (
-            "tui.editor.deleteWordBackward",
-            definition(&["ctrl+w", "alt+backspace"], "Delete word backward"),
-        ),
-        (
-            "tui.editor.deleteWordForward",
-            definition(&["alt+d", "alt+delete"], "Delete word forward"),
-        ),
-        (
-            "tui.editor.deleteToLineStart",
-            definition(&["ctrl+u"], "Delete to line start"),
-        ),
-        (
-            "tui.editor.deleteToLineEnd",
-            definition(&["ctrl+k"], "Delete to line end"),
-        ),
-        ("tui.editor.yank", definition(&["ctrl+y"], "Yank")),
-        ("tui.editor.yankPop", definition(&["alt+y"], "Yank pop")),
-        ("tui.editor.undo", definition(&["ctrl+-"], "Undo")),
-        (
-            "tui.editor.historySearch",
-            definition(&["ctrl+r"], "Reverse search prompt history"),
-        ),
-        (
-            "tui.input.newLine",
-            definition(&["shift+enter", "ctrl+j"], "Insert newline"),
-        ),
-        ("tui.input.submit", definition(&["enter"], "Submit input")),
-        ("tui.input.tab", definition(&["tab"], "Tab / autocomplete")),
-        ("tui.input.copy", definition(&["ctrl+c"], "Copy selection")),
-        ("tui.select.up", definition(&["up"], "Move selection up")),
-        ("tui.select.down", definition(&["down"], "Move selection down")),
-        ("tui.select.pageUp", definition(&["pageUp"], "Selection page up")),
-        ("tui.select.pageDown", definition(&["pageDown"], "Selection page down")),
-        ("tui.select.confirm", definition(&["enter"], "Confirm selection")),
-        (
-            "tui.select.cancel",
-            definition(&["escape", "ctrl+c"], "Cancel selection"),
-        ),
-    ];
-    entries.into_iter().map(|(id, value)| (id.into(), value)).collect()
+    TUI_KEYBINDINGS
+        .iter()
+        .map(|(id, default_keys, description)| {
+            let definition = KeybindingDefinition {
+                default_keys: default_keys.iter().map(|key| JsString::from(*key)).collect(),
+                description: Some((*description).into()),
+            };
+            (JsString::from(*id), definition)
+        })
+        .collect()
 }
 
 /// User keys without duplicates or names that no input can match.

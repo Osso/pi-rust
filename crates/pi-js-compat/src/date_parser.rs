@@ -167,37 +167,38 @@ impl<'a> Scanner<'a> {
 fn white_space(c: u16) -> bool {
     crate::string::is_js_whitespace_unit(c) && !matches!(c, 10 | 13 | 0x2028 | 0x2029)
 }
+const KEYWORDS: &[(&[u8], Kind, i64)] = &[
+    (b"jan", Kind::Month, 1),
+    (b"feb", Kind::Month, 2),
+    (b"mar", Kind::Month, 3),
+    (b"apr", Kind::Month, 4),
+    (b"may", Kind::Month, 5),
+    (b"jun", Kind::Month, 6),
+    (b"jul", Kind::Month, 7),
+    (b"aug", Kind::Month, 8),
+    (b"sep", Kind::Month, 9),
+    (b"oct", Kind::Month, 10),
+    (b"nov", Kind::Month, 11),
+    (b"dec", Kind::Month, 12),
+    (b"am", Kind::AmPm, 0),
+    (b"pm", Kind::AmPm, 12),
+    (b"ut", Kind::Zone, 0),
+    (b"utc", Kind::Zone, 0),
+    (b"z", Kind::Zone, 0),
+    (b"gmt", Kind::Zone, 0),
+    (b"cdt", Kind::Zone, -5),
+    (b"cst", Kind::Zone, -6),
+    (b"edt", Kind::Zone, -4),
+    (b"est", Kind::Zone, -5),
+    (b"mdt", Kind::Zone, -6),
+    (b"mst", Kind::Zone, -7),
+    (b"pdt", Kind::Zone, -7),
+    (b"pst", Kind::Zone, -8),
+    (b"t", Kind::Separator, 0),
+];
+
 fn keyword(prefix: [u16; 3], length: usize) -> (Kind, i64) {
-    const WORDS: &[(&[u8], Kind, i64)] = &[
-        (b"jan", Kind::Month, 1),
-        (b"feb", Kind::Month, 2),
-        (b"mar", Kind::Month, 3),
-        (b"apr", Kind::Month, 4),
-        (b"may", Kind::Month, 5),
-        (b"jun", Kind::Month, 6),
-        (b"jul", Kind::Month, 7),
-        (b"aug", Kind::Month, 8),
-        (b"sep", Kind::Month, 9),
-        (b"oct", Kind::Month, 10),
-        (b"nov", Kind::Month, 11),
-        (b"dec", Kind::Month, 12),
-        (b"am", Kind::AmPm, 0),
-        (b"pm", Kind::AmPm, 12),
-        (b"ut", Kind::Zone, 0),
-        (b"utc", Kind::Zone, 0),
-        (b"z", Kind::Zone, 0),
-        (b"gmt", Kind::Zone, 0),
-        (b"cdt", Kind::Zone, -5),
-        (b"cst", Kind::Zone, -6),
-        (b"edt", Kind::Zone, -4),
-        (b"est", Kind::Zone, -5),
-        (b"mdt", Kind::Zone, -6),
-        (b"mst", Kind::Zone, -7),
-        (b"pdt", Kind::Zone, -7),
-        (b"pst", Kind::Zone, -8),
-        (b"t", Kind::Separator, 0),
-    ];
-    for &(word, kind, value) in WORDS {
+    for &(word, kind, value) in KEYWORDS {
         let mut padded = [0; 3];
         for (i, &c) in word.iter().enumerate() {
             padded[i] = u16::from(c);

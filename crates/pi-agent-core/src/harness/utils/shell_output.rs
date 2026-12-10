@@ -119,18 +119,20 @@ pub async fn execute_shell_with_capture(
         });
     let (output, truncated, capture_error) = finalize_capture(&state, &sender);
     drop(sender);
-    let path = writer.await.map_err(|error| {
-        ExecutionError::new(
-            ExecutionErrorCode::Unknown,
-            format!("Full output writer failed: {error}"),
-            None,
-        )
-    })??;
+    let path = writer.await.map_err(full_output_writer_error)??;
     if let Some(error) = capture_error {
         return Err(error);
     }
     let aborted = options.abort.as_ref().is_some_and(AbortSignal::aborted);
     capture_result(result, output, truncated, path, aborted)
+}
+
+fn full_output_writer_error(error: tokio::task::JoinError) -> ExecutionError {
+    ExecutionError::new(
+        ExecutionErrorCode::Unknown,
+        format!("Full output writer failed: {error}"),
+        None,
+    )
 }
 
 fn capture_result(

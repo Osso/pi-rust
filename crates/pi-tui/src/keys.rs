@@ -97,36 +97,38 @@ struct ParsedKeyId {
     super_modifier: bool,
 }
 
+/// Kitty keypad codepoints and the key they normalize to.
+const KEYPAD_CODES: &[(i64, i64)] = &[
+    (57399, 48),
+    (57400, 49),
+    (57401, 50),
+    (57402, 51),
+    (57403, 52),
+    (57404, 53),
+    (57405, 54),
+    (57406, 55),
+    (57407, 56),
+    (57408, 57),
+    (57409, 46),
+    (57410, 47),
+    (57411, 42),
+    (57412, 45),
+    (57413, 43),
+    (57415, 61),
+    (57416, 44),
+    (57417, CP_LEFT),
+    (57418, CP_RIGHT),
+    (57419, CP_UP),
+    (57420, CP_DOWN),
+    (57421, CP_PAGE_UP),
+    (57422, CP_PAGE_DOWN),
+    (57423, CP_HOME),
+    (57424, CP_END),
+    (57425, CP_INSERT),
+    (57426, CP_DELETE),
+];
+
 fn normalize_kitty_functional_codepoint(codepoint: i64) -> i64 {
-    const KEYPAD_CODES: &[(i64, i64)] = &[
-        (57399, 48),
-        (57400, 49),
-        (57401, 50),
-        (57402, 51),
-        (57403, 52),
-        (57404, 53),
-        (57405, 54),
-        (57406, 55),
-        (57407, 56),
-        (57408, 57),
-        (57409, 46),
-        (57410, 47),
-        (57411, 42),
-        (57412, 45),
-        (57413, 43),
-        (57415, 61),
-        (57416, 44),
-        (57417, CP_LEFT),
-        (57418, CP_RIGHT),
-        (57419, CP_UP),
-        (57420, CP_DOWN),
-        (57421, CP_PAGE_UP),
-        (57422, CP_PAGE_DOWN),
-        (57423, CP_HOME),
-        (57424, CP_END),
-        (57425, CP_INSERT),
-        (57426, CP_DELETE),
-    ];
     KEYPAD_CODES
         .iter()
         .find(|(key, _)| *key == codepoint)
@@ -163,6 +165,27 @@ fn parse_digits(bytes: &[u8], index: &mut usize) -> Option<u32> {
     std::str::from_utf8(&bytes[start..*index]).ok()?.parse().ok()
 }
 
+/// Parses the optional `:shifted[:base-layout]` alternate key codes after the codepoint.
+fn parse_alternate_keys(bytes: &[u8], index: &mut usize) -> Option<(Option<u32>, Option<u32>)> {
+    let mut shifted_key = None;
+    let mut base_layout_key = None;
+    if bytes.get(*index) == Some(&b':') {
+        *index += 1;
+        let shifted_start = *index;
+        while *index < bytes.len() && bytes[*index].is_ascii_digit() {
+            *index += 1;
+        }
+        if *index > shifted_start {
+            shifted_key = Some(std::str::from_utf8(&bytes[shifted_start..*index]).ok()?.parse().ok()?);
+        }
+        if bytes.get(*index) == Some(&b':') {
+            *index += 1;
+            base_layout_key = Some(parse_digits(bytes, index)?);
+        }
+    }
+    Some((shifted_key, base_layout_key))
+}
+
 fn parse_kitty_csi_u(data: &str) -> Option<ParsedKittySequence> {
     let bytes = data.as_bytes();
     if !data.starts_with("\x1b[") || !data.ends_with('u') {
@@ -171,23 +194,7 @@ fn parse_kitty_csi_u(data: &str) -> Option<ParsedKittySequence> {
     let mut index = 2;
     let codepoint = i64::from(parse_digits(bytes, &mut index)?);
 
-    let mut shifted_key = None;
-    let mut base_layout_key = None;
-    if bytes.get(index) == Some(&b':') {
-        index += 1;
-        let shifted_start = index;
-        while index < bytes.len() && bytes[index].is_ascii_digit() {
-            index += 1;
-        }
-        if index > shifted_start {
-            shifted_key = Some(std::str::from_utf8(&bytes[shifted_start..index]).ok()?.parse().ok()?);
-        }
-        if bytes.get(index) == Some(&b':') {
-            index += 1;
-            base_layout_key = Some(parse_digits(bytes, &mut index)?);
-        }
-    }
-
+    let (shifted_key, base_layout_key) = parse_alternate_keys(bytes, &mut index)?;
     let mut mod_value = 1;
     if bytes.get(index) == Some(&b';') {
         index += 1;

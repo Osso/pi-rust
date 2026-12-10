@@ -154,6 +154,30 @@ fn assistant_event_partial(event: &AssistantMessageEvent) -> Option<&AssistantMe
     }
 }
 
+/// The next provider event, or `None` at the end of the stream. Records whether the stream
+/// still needs closing: not after a clean end, only after an aborted failure.
+async fn next_stream_event(
+    response: &mut AssistantMessageEventStream,
+    signal: Option<&AbortSignal>,
+    should_close: &mut bool,
+) -> Result<Option<AssistantMessageEvent>, AgentError> {
+    match await_with_abort(response.next(), signal).await {
+        Ok(Some(Ok(event))) => Ok(Some(event)),
+        Ok(None) => {
+            *should_close = false;
+            Ok(None)
+        }
+        failed => {
+            *should_close = signal.is_some_and(AbortSignal::aborted);
+            Err(match failed {
+                Err(error) => error,
+                Ok(Some(Err(error))) => AgentError::new(error.message()),
+                _ => unreachable!("handled successful next result"),
+            })
+        }
+    }
+}
+
 async fn consume_assistant_stream(
     response: &mut AssistantMessageEventStream,
     context: &mut AgentContext,
@@ -164,25 +188,8 @@ async fn consume_assistant_stream(
     should_close: &mut bool,
 ) -> Result<StreamedAssistant, AgentError> {
     let mut added_partial = false;
-
     loop {
-        let next = await_with_abort(response.next(), signal).await;
-        let next = match next {
-            Ok(Some(Ok(event))) => Some(event),
-            Ok(None) => {
-                *should_close = false;
-                None
-            }
-            failed => {
-                *should_close = signal.is_some_and(AbortSignal::aborted);
-                return Err(match failed {
-                    Err(error) => error,
-                    Ok(Some(Err(error))) => AgentError::new(error.message()),
-                    _ => unreachable!("handled successful next result"),
-                });
-            }
-        };
-        let Some(event) = next else {
+        let Some(event) = next_stream_event(response, signal, should_close).await? else {
             break;
         };
         match &event {

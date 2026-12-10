@@ -168,18 +168,11 @@ fn commit_incremental_frame(
     prev_viewport_top: i64,
     hardware_cursor_row: i64,
 ) -> Result<bool, CallbackError> {
-    let CommitFrame {
-        new_lines,
-        cursor_pos,
-        height,
-        ..
-    } = *frame;
+    let new_lines = frame.new_lines;
     let changes = find_changed_frame_lines(&state.previous_lines, new_lines);
     let (first_changed, last_changed, _) = changes;
     if first_changed == -1 {
-        position_hardware_cursor(base, &mut state, cursor_pos, new_lines.len());
-        state.previous_viewport_top = prev_viewport_top;
-        state.previous_height = height as i64;
+        commit_unchanged_frame(base, &mut state, frame, prev_viewport_top);
         return Ok(true);
     }
 
@@ -204,6 +197,18 @@ fn commit_incremental_frame(
         ));
     }
     commit_changed_lines(base, state, frame, changes, prev_viewport_top, hardware_cursor_row)
+}
+
+/// No line changed: only the hardware cursor and viewport bookkeeping move.
+fn commit_unchanged_frame(
+    base: &TuiBase,
+    state: &mut RenderFrameState,
+    frame: &CommitFrame<'_>,
+    prev_viewport_top: i64,
+) {
+    position_hardware_cursor(base, state, frame.cursor_pos, frame.new_lines.len());
+    state.previous_viewport_top = prev_viewport_top;
+    state.previous_height = frame.height as i64;
 }
 
 fn previous_viewport_top(state: &RenderFrameState, height: usize, height_changed: bool) -> i64 {

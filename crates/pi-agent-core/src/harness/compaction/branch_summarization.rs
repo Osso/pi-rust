@@ -110,10 +110,23 @@ pub async fn collect_entries_for_branch_summary<M: SessionMetadataValue>(
         .rev()
         .find(|entry| old_path.contains(entry.id()))
         .map(|entry| entry.id().clone());
+    let entries = entries_after_ancestor(session, old_leaf_id, common_ancestor_id.as_ref()).await?;
+    Ok(CollectEntriesResult {
+        entries,
+        common_ancestor_id,
+    })
+}
+
+/// Entries from just below `ancestor_id` down to `leaf_id`, in root-to-leaf order.
+async fn entries_after_ancestor<M: SessionMetadataValue>(
+    session: &Session<M>,
+    leaf_id: &JsString,
+    ancestor_id: Option<&JsString>,
+) -> Result<Vec<SessionTreeEntry>, SessionError> {
     let mut entries = Vec::new();
-    let mut current = Some(old_leaf_id.clone());
+    let mut current = Some(leaf_id.clone());
     while let Some(id) = current.filter(|id| !id.is_empty()) {
-        if Some(&id) == common_ancestor_id.as_ref() {
+        if Some(&id) == ancestor_id {
             break;
         }
         let entry = session
@@ -124,10 +137,7 @@ pub async fn collect_entries_for_branch_summary<M: SessionMetadataValue>(
         entries.push(entry);
     }
     entries.reverse();
-    Ok(CollectEntriesResult {
-        entries,
-        common_ancestor_id,
-    })
+    Ok(entries)
 }
 
 fn summary_file_operation_error(error: NativeNodeError) -> BranchSummaryError {
@@ -206,15 +216,7 @@ pub async fn generate_branch_summary(
     entries: &[SessionTreeEntry],
     options: &GenerateBranchSummaryOptions<'_>,
 ) -> Result<BranchSummaryResult, BranchSummaryError> {
-    let context_window = if options.model.context_window == 0.0 || options.model.context_window.is_nan() {
-        128000.0
-    } else {
-        options.model.context_window
-    };
-    let preparation = prepare_branch_entries(
-        entries,
-        Some(context_window - options.reserve_tokens.unwrap_or(16384.0)),
-    )?;
+    let preparation = prepare_branch_entries(entries, Some(branch_summary_token_budget(options)))?;
     if preparation.messages.is_empty() {
         return Ok(BranchSummaryResult {
             summary: "No content to summarize".into(),
@@ -223,11 +225,7 @@ pub async fn generate_branch_summary(
         });
     }
     let prompt = build_branch_summary_prompt(&preparation.messages, options)?;
-    let max_tokens = if options.model.max_tokens > 0.0 {
-        MAX_BRANCH_SUMMARY_OUTPUT_TOKENS.min(options.model.max_tokens)
-    } else {
-        MAX_BRANCH_SUMMARY_OUTPUT_TOKENS
-    };
+    let max_tokens = branch_summary_max_tokens(options);
     let response = complete_summary(options.models, options.model, prompt, max_tokens, options.signal)
         .await
         .map_err(|error| {
@@ -247,6 +245,24 @@ pub async fn generate_branch_summary(
         read_files: lists.read_files,
         modified_files: lists.modified_files,
     })
+}
+
+/// The model context window (128000 when unknown) minus the reserved tokens (16384 by default).
+fn branch_summary_token_budget(options: &GenerateBranchSummaryOptions<'_>) -> f64 {
+    let context_window = if options.model.context_window == 0.0 || options.model.context_window.is_nan() {
+        128000.0
+    } else {
+        options.model.context_window
+    };
+    context_window - options.reserve_tokens.unwrap_or(16384.0)
+}
+
+fn branch_summary_max_tokens(options: &GenerateBranchSummaryOptions<'_>) -> f64 {
+    if options.model.max_tokens > 0.0 {
+        MAX_BRANCH_SUMMARY_OUTPUT_TOKENS.min(options.model.max_tokens)
+    } else {
+        MAX_BRANCH_SUMMARY_OUTPUT_TOKENS
+    }
 }
 
 fn build_branch_summary_prompt(

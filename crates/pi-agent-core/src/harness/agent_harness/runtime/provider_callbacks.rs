@@ -176,6 +176,11 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
     }
 
     fn bind_tool_hooks(&self, config: &mut AgentLoopConfig) {
+        self.bind_before_tool_call_hook(config);
+        self.bind_after_tool_call_hook(config);
+    }
+
+    fn bind_before_tool_call_hook(&self, config: &mut AgentLoopConfig) {
         let harness = self.clone();
         config.before_tool_call = Some(Arc::new(move |ctx, _| {
             let harness = harness.clone();
@@ -196,6 +201,9 @@ impl<M: SessionMetadataValue> AgentHarness<M> {
                 }
             })
         }));
+    }
+
+    fn bind_after_tool_call_hook(&self, config: &mut AgentLoopConfig) {
         let harness = self.clone();
         config.after_tool_call = Some(Arc::new(move |ctx, _| {
             let harness = harness.clone();

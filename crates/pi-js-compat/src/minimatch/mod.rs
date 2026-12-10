@@ -176,47 +176,50 @@ fn dot_star_matches(value: &JsString) -> bool {
 }
 
 fn fast_test(pattern: &JsString, options: &MinimatchOptions) -> Option<FastTest> {
-    let stars = pattern.units().iter().copied().take_while(|byte| *byte == STAR).count();
+    let stars = leading_run(pattern, STAR);
     if stars > 0 && stars == pattern.len() {
         return Some(FastTest::Star { dot: options.dot });
     }
-    if stars > 0 {
-        let suffix = pattern.slice(stars, pattern.len());
-        if !suffix.units().iter().copied().any(|character| {
-            matches!(
-                character,
-                PLUS | AT | BANG | QUESTION | STAR | OPEN_BRACKET | OPEN_PAREN
-            )
-        }) {
-            return Some(FastTest::StarDotExt {
-                ext: suffix,
-                dot: options.dot,
-                nocase: options.nocase,
-            });
-        }
+    if stars > 0
+        && let Some(ext) = plain_suffix(pattern, stars)
+    {
+        return Some(FastTest::StarDotExt {
+            ext,
+            dot: options.dot,
+            nocase: options.nocase,
+        });
     }
-    let questions = pattern
-        .units()
-        .iter()
-        .copied()
-        .take_while(|byte| *byte == QUESTION)
-        .count();
-    if questions > 0 {
-        let suffix = pattern.slice(questions, pattern.len());
-        if !suffix.units().iter().copied().any(|character| {
-            matches!(
-                character,
-                PLUS | AT | BANG | QUESTION | STAR | OPEN_BRACKET | OPEN_PAREN
-            )
-        }) {
-            return Some(FastTest::Qmarks {
-                length: pattern.len(),
-                ext: suffix,
-                dot: options.dot,
-                nocase: options.nocase,
-            });
-        }
+    let questions = leading_run(pattern, QUESTION);
+    if questions > 0
+        && let Some(ext) = plain_suffix(pattern, questions)
+    {
+        return Some(FastTest::Qmarks {
+            length: pattern.len(),
+            ext,
+            dot: options.dot,
+            nocase: options.nocase,
+        });
     }
+    dot_star_fast_test(pattern, options)
+}
+
+fn leading_run(pattern: &JsString, unit: u16) -> usize {
+    pattern.units().iter().take_while(|byte| **byte == unit).count()
+}
+
+/// The pattern text after `start` when it has no glob magic left.
+fn plain_suffix(pattern: &JsString, start: usize) -> Option<JsString> {
+    let suffix = pattern.slice(start, pattern.len());
+    let has_magic = suffix.units().iter().copied().any(|character| {
+        matches!(
+            character,
+            PLUS | AT | BANG | QUESTION | STAR | OPEN_BRACKET | OPEN_PAREN
+        )
+    });
+    (!has_magic).then_some(suffix)
+}
+
+fn dot_star_fast_test(pattern: &JsString, options: &MinimatchOptions) -> Option<FastTest> {
     if let Some(rest) = pattern.strip_prefix('*')
         && let Some(rest) = rest.strip_prefix(".*")
         && rest.units().iter().copied().all(|byte| byte == STAR)
@@ -417,32 +420,10 @@ impl Minimatch {
         let Some(first_globstar) = first_globstar else {
             return false;
         };
-        let last_globstar = pattern.iter().rposition(|part| matches!(part, Part::GlobStar)).unwrap();
-        let (head, body, tail) = if partial {
-            (
-                &pattern[pattern_index..first_globstar],
-                &pattern[first_globstar + 1..],
-                &pattern[pattern.len()..],
-            )
-        } else {
-            (
-                &pattern[pattern_index..first_globstar],
-                if first_globstar < last_globstar {
-                    &pattern[first_globstar + 1..last_globstar]
-                } else {
-                    &[]
-                },
-                &pattern[last_globstar + 1..],
-            )
+        let (head, body, tail) = split_globstar_pattern(pattern, pattern_index, first_globstar, partial);
+        let Some(file_index) = match_globstar_head(file, head, partial) else {
+            return false;
         };
-        let mut file_index = 0usize;
-        if !head.is_empty() {
-            let file_head = &file[file_index..(file_index + head.len()).min(file.len())];
-            if !match_one_inner(file_head, head, partial, 0, 0) {
-                return false;
-            }
-            file_index += head.len();
-        }
         let Some(file_tail_match) = match_globstar_tail(file, tail, partial, file_index) else {
             return false;
         };
@@ -460,6 +441,35 @@ impl Minimatch {
         };
         match_globstar_body_sections(&context, file_index, 0, 0, file_tail_match != 0).unwrap_or(false)
     }
+}
+
+/// Splits a pattern into the parts before the first globstar, between globstars, and after the last.
+fn split_globstar_pattern(
+    pattern: &[Part],
+    pattern_index: usize,
+    first_globstar: usize,
+    partial: bool,
+) -> (&[Part], &[Part], &[Part]) {
+    let head = &pattern[pattern_index..first_globstar];
+    if partial {
+        return (head, &pattern[first_globstar + 1..], &pattern[pattern.len()..]);
+    }
+    let last_globstar = pattern.iter().rposition(|part| matches!(part, Part::GlobStar)).unwrap();
+    let body = if first_globstar < last_globstar {
+        &pattern[first_globstar + 1..last_globstar]
+    } else {
+        &[]
+    };
+    (head, body, &pattern[last_globstar + 1..])
+}
+
+/// Matches the pattern head against the start of `file`; returns the file index after it.
+fn match_globstar_head(file: &[JsString], head: &[Part], partial: bool) -> Option<usize> {
+    if head.is_empty() {
+        return Some(0);
+    }
+    let file_head = &file[..head.len().min(file.len())];
+    match_one_inner(file_head, head, partial, 0, 0).then_some(head.len())
 }
 
 fn match_empty_globstar_body(remaining: &[JsString], file_tail_match: usize, partial: bool, dot: bool) -> bool {

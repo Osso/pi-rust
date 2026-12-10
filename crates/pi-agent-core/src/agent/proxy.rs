@@ -90,14 +90,12 @@ async fn run_proxy(sender: AssistantMessageEventSender, model: Model, context: C
     }
 }
 
-async fn proxy_events(
-    sender: &AssistantMessageEventSender,
+/// The `POST {proxy_url}/api/stream` request carrying the model, context and stream options.
+fn build_proxy_request(
     model: &Model,
     context: &Context,
     options: &ProxyStreamOptions,
-    state: &mut PartialState,
-) -> Result<(), JsString> {
-    let fetch = options.fetch.clone().unwrap_or_else(default_fetch);
+) -> Result<HttpRequest, JsString> {
     let request_options = build_proxy_request_options(&options.stream_options)?;
     let body = serde_json::to_vec(&pi_js_compat::js_json!({
         "model": model,
@@ -105,8 +103,7 @@ async fn proxy_events(
         "options": request_options,
     }))
     .map_err(|error| JsString::from(error.to_string()))?;
-
-    let request = HttpRequest {
+    Ok(HttpRequest {
         method: "POST".to_owned(),
         url: pi_ai::request::request_url(&(options.proxy_url.clone() + "/api/stream"))
             .map_err(|error| error.message)?,
@@ -115,8 +112,18 @@ async fn proxy_events(
             ("Content-Type".to_owned(), "application/json".to_owned()),
         ],
         body: Some(body),
-    };
+    })
+}
 
+async fn proxy_events(
+    sender: &AssistantMessageEventSender,
+    model: &Model,
+    context: &Context,
+    options: &ProxyStreamOptions,
+    state: &mut PartialState,
+) -> Result<(), JsString> {
+    let fetch = options.fetch.clone().unwrap_or_else(default_fetch);
+    let request = build_proxy_request(model, context, options)?;
     // Use the error message or convert the rejection to a string.
     let mut response = fetch
         .fetch(request, options.signal.clone())
@@ -315,6 +322,29 @@ fn process_proxy_event(
         ProxyAssistantMessageEvent::Start => Ok(Some(AssistantMessageEvent::Start {
             partial: state.message.clone(),
         })),
+        ProxyAssistantMessageEvent::Done { reason, usage } => Ok(Some(process_done(state, reason, usage))),
+        ProxyAssistantMessageEvent::Error {
+            reason,
+            error_message,
+            usage,
+        } => Ok(Some(process_error(state, reason, error_message, usage))),
+        ProxyAssistantMessageEvent::Unknown { kind } => {
+            eprintln!(
+                "Unhandled proxy event type: {}",
+                pi_js_compat::js_json::encode_node_utf8(&kind)
+            );
+            Ok(None)
+        }
+        content_event => process_content_event(content_event, state),
+    }
+}
+
+/// Text, thinking and tool-call block events.
+fn process_content_event(
+    proxy_event: ProxyAssistantMessageEvent,
+    state: &mut PartialState,
+) -> Result<Option<AssistantMessageEvent>, String> {
+    match proxy_event {
         ProxyAssistantMessageEvent::TextStart { content_index } => Ok(Some(process_text_start(state, content_index))),
         ProxyAssistantMessageEvent::TextDelta { content_index, delta } => {
             process_text_delta(state, content_index, delta).map(Some)
@@ -342,18 +372,11 @@ fn process_proxy_event(
             process_toolcall_delta(state, content_index, delta).map(Some)
         }
         ProxyAssistantMessageEvent::ToolcallEnd { content_index } => Ok(process_toolcall_end(state, content_index)),
-        ProxyAssistantMessageEvent::Done { reason, usage } => Ok(Some(process_done(state, reason, usage))),
-        ProxyAssistantMessageEvent::Error {
-            reason,
-            error_message,
-            usage,
-        } => Ok(Some(process_error(state, reason, error_message, usage))),
-        ProxyAssistantMessageEvent::Unknown { kind } => {
-            eprintln!(
-                "Unhandled proxy event type: {}",
-                pi_js_compat::js_json::encode_node_utf8(&kind)
-            );
-            Ok(None)
+        ProxyAssistantMessageEvent::Start
+        | ProxyAssistantMessageEvent::Done { .. }
+        | ProxyAssistantMessageEvent::Error { .. }
+        | ProxyAssistantMessageEvent::Unknown { .. } => {
+            unreachable!("process_proxy_event handles lifecycle events")
         }
     }
 }

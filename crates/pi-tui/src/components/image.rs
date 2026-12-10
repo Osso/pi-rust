@@ -8,8 +8,8 @@ use std::rc::Rc;
 
 use super::text::StyleFn;
 use crate::terminal_image::{
-    ImageDimensions, ImageProtocol, ImageRenderOptions, allocate_image_id, get_capabilities, get_cell_dimensions,
-    get_image_dimensions, image_fallback, render_image,
+    ImageDimensions, ImageProtocol, ImageRenderOptions, RenderedImage, allocate_image_id, get_capabilities,
+    get_cell_dimensions, get_image_dimensions, image_fallback, render_image,
 };
 use crate::tui::Component;
 use crate::utils::truncate_to_width;
@@ -78,7 +78,8 @@ impl Image {
         (self.theme.fallback_color)(&fallback)
     }
 
-    fn render_uncached(&mut self, width: usize) -> Vec<JsString> {
+    /// Maximum image width and height in cells for a render `width`.
+    fn max_cells(&self, width: usize) -> (f64, f64) {
         let max_width = js_math_max(
             1.0,
             js_math_min(
@@ -91,8 +92,11 @@ impl Image {
             1.0,
             ((max_width * cell_dimensions.width_px as f64) / cell_dimensions.height_px as f64).ceil(),
         );
-        let max_height = self.options.max_height_cells.unwrap_or(default_max_height);
+        (max_width, self.options.max_height_cells.unwrap_or(default_max_height))
+    }
 
+    fn render_uncached(&mut self, width: usize) -> Vec<JsString> {
+        let (max_width, max_height) = self.max_cells(width);
         let Some(protocol) = get_capabilities().images else {
             return vec![self.fallback_line(width)];
         };
@@ -116,22 +120,27 @@ impl Image {
         if result.image_id.is_some_and(|id| id != 0) {
             self.image_id = result.image_id;
         }
-        let blank_count = (result.rows - 1.0).ceil() as usize;
-        if protocol == ImageProtocol::Kitty {
-            let mut lines = vec![result.sequence];
-            lines.extend(std::iter::repeat_n(JsString::default(), blank_count));
-            return lines;
-        }
-        let row_offset = result.rows - 1.0;
-        let move_up = if row_offset > 0.0 {
-            JsString::from(format!("\x1b[{}A", js_number_to_string(row_offset)))
-        } else {
-            JsString::default()
-        };
-        let mut lines = vec![JsString::default(); blank_count];
-        lines.push(move_up + result.sequence);
-        lines
+        image_lines(protocol, result)
     }
+}
+
+/// Kitty draws from the first row; other protocols draw from the last row after moving up.
+fn image_lines(protocol: ImageProtocol, result: RenderedImage) -> Vec<JsString> {
+    let blank_count = (result.rows - 1.0).ceil() as usize;
+    if protocol == ImageProtocol::Kitty {
+        let mut lines = vec![result.sequence];
+        lines.extend(std::iter::repeat_n(JsString::default(), blank_count));
+        return lines;
+    }
+    let row_offset = result.rows - 1.0;
+    let move_up = if row_offset > 0.0 {
+        JsString::from(format!("\x1b[{}A", js_number_to_string(row_offset)))
+    } else {
+        JsString::default()
+    };
+    let mut lines = vec![JsString::default(); blank_count];
+    lines.push(move_up + result.sequence);
+    lines
 }
 
 impl Component for Image {

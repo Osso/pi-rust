@@ -25,42 +25,53 @@ impl Agent {
         }
         let ContinueOptions {
             process_queued_messages_first,
-            start_messages,
+            mut start_messages,
         } = options;
-        let (has_messages, last_is_assistant, has_pending_tool_calls) = {
-            let state = self.state_lock();
-            (
-                !state.messages.is_empty(),
-                state
-                    .messages
-                    .last()
-                    .is_some_and(|message| message.has_role("assistant")),
-                has_restored_pending_tool_calls(&state.messages),
-            )
-        };
-
+        let (has_messages, last_is_assistant, has_pending_tool_calls) = self.continuation_snapshot();
         let process_queued_first = process_queued_messages_first || last_is_assistant;
-        if !has_pending_tool_calls && process_queued_first {
-            let queued_steering = Self::queue_lock(&self.inner.steering_queue).drain();
-            let skip_initial_steering_poll = !queued_steering.is_empty();
-            let mut queued_messages = if skip_initial_steering_poll {
-                queued_steering
-            } else {
-                Self::queue_lock(&self.inner.follow_up_queue).drain()
-            };
-            if !queued_messages.is_empty() || !start_messages.is_empty() {
-                queued_messages.extend(start_messages);
-                return self
-                    .run_prompt_messages(queued_messages, skip_initial_steering_poll)
-                    .await;
-            }
+        if !has_pending_tool_calls
+            && process_queued_first
+            && let Some((messages, skip_initial_steering_poll)) = self.take_queued_prompt(&mut start_messages)
+        {
+            return self.run_prompt_messages(messages, skip_initial_steering_poll).await;
         }
-
         let start_batch = Self::queue_lock(&self.inner.steering_queue).enqueue_batch(start_messages);
         if !has_messages {
             return Err(AgentError::no_messages_to_continue());
         }
         self.run_continuation(start_batch).await
+    }
+
+    /// Whether the transcript has messages, ends with an assistant message, and has restored
+    /// tool calls still awaiting results.
+    fn continuation_snapshot(&self) -> (bool, bool, bool) {
+        let state = self.state_lock();
+        (
+            !state.messages.is_empty(),
+            state
+                .messages
+                .last()
+                .is_some_and(|message| message.has_role("assistant")),
+            has_restored_pending_tool_calls(&state.messages),
+        )
+    }
+
+    /// Drains queued steering messages, or follow-ups when no steering is queued, ahead of
+    /// `start_messages`. Returns the batch and whether to skip the initial steering poll, or
+    /// `None` when there is nothing to send.
+    fn take_queued_prompt(&self, start_messages: &mut Vec<AgentMessage>) -> Option<(Vec<AgentMessage>, bool)> {
+        let queued_steering = Self::queue_lock(&self.inner.steering_queue).drain();
+        let skip_initial_steering_poll = !queued_steering.is_empty();
+        let mut queued_messages = if skip_initial_steering_poll {
+            queued_steering
+        } else {
+            Self::queue_lock(&self.inner.follow_up_queue).drain()
+        };
+        if queued_messages.is_empty() && start_messages.is_empty() {
+            return None;
+        }
+        queued_messages.append(start_messages);
+        Some((queued_messages, skip_initial_steering_poll))
     }
 
     async fn run_prompt_messages(

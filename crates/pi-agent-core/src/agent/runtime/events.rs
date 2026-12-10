@@ -73,13 +73,7 @@ impl Agent {
                 state.streaming_message = Some(message.clone());
                 state.block_open = update_block_open(state.block_open, assistant_message_event);
             }
-            AgentEvent::MessageEnd { message } => {
-                state.streaming_message = None;
-                message_identity = Some(state.append_message(message.clone()));
-                if message.as_assistant().is_some() {
-                    state.response_ended = true;
-                }
-            }
+            AgentEvent::MessageEnd { message } => message_identity = Some(finish_message(&mut state, message)),
             AgentEvent::ToolExecutionStart { tool_call_id, .. } => {
                 state.pending_tool_calls.insert(tool_call_id.clone());
             }
@@ -87,21 +81,37 @@ impl Agent {
                 state.pending_tool_calls.shift_remove(tool_call_id);
             }
             AgentEvent::TurnStart => state.turn_open = true,
-            AgentEvent::TurnEnd { message, .. } => {
-                state.turn_open = false;
-                if let Some(assistant) = message.as_assistant()
-                    && let Some(error_message) = &assistant.error_message
-                    && !error_message.is_empty()
-                {
-                    state.error_message = Some(error_message.clone());
-                }
-            }
+            AgentEvent::TurnEnd { message, .. } => end_turn(&mut state, message),
             AgentEvent::AgentEnd { .. } => state.streaming_message = None,
             _ => {}
         }
         message_identity
     }
+}
 
+/// Clears the streaming message and appends the finished one; an assistant message ends the
+/// response.
+fn finish_message(state: &mut AgentStorage, message: &AgentMessage) -> AgentMessageIdentity {
+    state.streaming_message = None;
+    let identity = state.append_message(message.clone());
+    if message.as_assistant().is_some() {
+        state.response_ended = true;
+    }
+    identity
+}
+
+/// Closes the turn and records a non-empty assistant error message.
+fn end_turn(state: &mut AgentStorage, message: &AgentMessage) {
+    state.turn_open = false;
+    if let Some(assistant) = message.as_assistant()
+        && let Some(error_message) = &assistant.error_message
+        && !error_message.is_empty()
+    {
+        state.error_message = Some(error_message.clone());
+    }
+}
+
+impl Agent {
     async fn notify_listeners(&self, mut event: AgentEvent, signal: AbortSignal) -> Option<AgentMessage> {
         let mut last_id = 0;
         loop {

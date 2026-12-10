@@ -196,57 +196,62 @@ async fn load_template_from_file(
     file_path: &JsString,
     file_name: &JsString,
 ) -> Result<(Option<PromptTemplate>, Vec<PromptTemplateDiagnostic>), NodeRejection> {
-    Ok({
-        let mut diagnostics = Vec::new();
-        let content = match separate_rejection(env.read_text_file(file_path, None).await)? {
-            Ok(content) => content,
-            Err(error) => {
-                diagnostics.push(PromptTemplateDiagnostic {
-                    r#type: PromptTemplateDiagnosticType::Warning,
-                    code: PromptTemplateDiagnosticCode::ReadFailed,
-                    message: error.message,
-                    path: file_path.to_owned(),
-                });
-                return Ok((None, diagnostics));
-            }
-        };
-        let parsed = match parse_frontmatter(&content) {
-            Ok(parsed) => parsed,
-            Err(error) => {
-                diagnostics.push(PromptTemplateDiagnostic {
-                    r#type: PromptTemplateDiagnosticType::Warning,
-                    code: PromptTemplateDiagnosticCode::ParseFailed,
-                    message: error.message().into(),
-                    path: file_path.to_owned(),
-                });
-                return Ok((None, diagnostics));
-            }
-        };
-
-        let frontmatter = &parsed.frontmatter;
-        let first_line = parsed.body.split('\n').find(|line| !js_trim(line).is_empty());
-        let mut description = frontmatter
-            .get("description")
-            .and_then(|value| value.as_str())
-            .map(JsString::from)
-            .unwrap_or_default();
-        if description.is_empty()
-            && let Some(first_line) = first_line
-        {
-            description = JsString::from(first_line).slice(0, 60);
-            if first_line.encode_utf16().count() > 60 {
-                description.push_str("...");
-            }
+    let content = match separate_rejection(env.read_text_file(file_path, None).await)? {
+        Ok(content) => content,
+        Err(error) => {
+            let diagnostic = template_warning(PromptTemplateDiagnosticCode::ReadFailed, error.message, file_path);
+            return Ok((None, vec![diagnostic]));
         }
-        (
-            Some(PromptTemplate {
-                name: strip_markdown_extension(file_name),
-                description: Some(description),
-                content: parsed.body.into(),
-            }),
-            diagnostics,
-        )
-    })
+    };
+    let parsed = match parse_frontmatter(&content) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            let message = error.message().into();
+            let diagnostic = template_warning(PromptTemplateDiagnosticCode::ParseFailed, message, file_path);
+            return Ok((None, vec![diagnostic]));
+        }
+    };
+    let description = template_description(&parsed.frontmatter, &parsed.body);
+    let template = PromptTemplate {
+        name: strip_markdown_extension(file_name),
+        description: Some(description),
+        content: parsed.body.into(),
+    };
+    Ok((Some(template), Vec::new()))
+}
+
+fn template_warning(
+    code: PromptTemplateDiagnosticCode,
+    message: JsString,
+    path: &JsString,
+) -> PromptTemplateDiagnostic {
+    PromptTemplateDiagnostic {
+        r#type: PromptTemplateDiagnosticType::Warning,
+        code,
+        message,
+        path: path.to_owned(),
+    }
+}
+
+/// The frontmatter description, else the first non-blank body line cut to 60 UTF-16 units
+/// with `...` appended when longer.
+fn template_description(frontmatter: &serde_json::Value, body: &str) -> JsString {
+    let description = frontmatter
+        .get("description")
+        .and_then(|value| value.as_str())
+        .map(JsString::from)
+        .unwrap_or_default();
+    if !description.is_empty() {
+        return description;
+    }
+    let Some(first_line) = body.split('\n').find(|line| !js_trim(line).is_empty()) else {
+        return description;
+    };
+    let mut description = JsString::from(first_line).slice(0, 60);
+    if first_line.encode_utf16().count() > 60 {
+        description.push_str("...");
+    }
+    description
 }
 
 fn strip_markdown_extension(file_name: &JsString) -> JsString {
@@ -284,57 +289,69 @@ fn push_file_info_diagnostic(diagnostics: &mut Vec<PromptTemplateDiagnostic>, er
 
 /// Parses ASCII-space/tab-delimited arguments, removing quotes and preserving empty tokens.
 pub fn parse_command_args(input: impl Into<JsString>) -> Vec<JsString> {
-    const BACKSLASH: u16 = 0x5c;
-    const DOUBLE_QUOTE: u16 = 0x22;
-    const SINGLE_QUOTE: u16 = 0x27;
-    const SPACE: u16 = 0x20;
-    const TAB: u16 = 0x09;
-
     let input = input.into();
     let units = input.units();
-    let mut args = Vec::new();
-    let mut current = JsString::default();
-    let mut in_arg = false;
-    let mut quote = None;
-    let mut quote_start = 0;
+    let mut scanner = ArgScanner::default();
     let mut index = 0;
-
     while index < units.len() {
-        let unit = units[index];
-        match quote {
-            Some(active) if unit == BACKSLASH && units.get(index + 1) == Some(&active) => {
-                current.push_unit(active);
-                index += 1;
-            }
-            Some(active) if unit == active => quote = None,
-            Some(_) => current.push_unit(unit),
-            None if !in_arg && matches!(unit, DOUBLE_QUOTE | SINGLE_QUOTE) => {
-                quote = Some(unit);
-                quote_start = index;
-                in_arg = true;
-            }
-            None if matches!(unit, SPACE | TAB) => {
-                if in_arg {
-                    args.push(std::mem::take(&mut current));
-                    in_arg = false;
-                }
-            }
-            None => {
-                current.push_unit(unit);
-                in_arg = true;
-            }
-        }
-        if quote.is_some() && index == units.len() - 1 {
-            quote = None;
-            current = JsString::from_utf16(vec![units[quote_start]]);
-            index = quote_start;
+        index = scanner.consume(units, index);
+        // An unterminated quote is literal: restart after it with just the quote character.
+        if scanner.quote.is_some() && index == units.len() - 1 {
+            scanner.quote = None;
+            scanner.current = JsString::from_utf16(vec![units[scanner.quote_start]]);
+            index = scanner.quote_start;
         }
         index += 1;
     }
-    if in_arg {
-        args.push(current);
+    if scanner.in_arg {
+        scanner.args.push(scanner.current);
     }
-    args
+    scanner.args
+}
+
+#[derive(Default)]
+struct ArgScanner {
+    args: Vec<JsString>,
+    current: JsString,
+    in_arg: bool,
+    quote: Option<u16>,
+    quote_start: usize,
+}
+
+impl ArgScanner {
+    /// Consumes the unit at `index`; returns the index of the last unit consumed.
+    fn consume(&mut self, units: &[u16], index: usize) -> usize {
+        const BACKSLASH: u16 = 0x5c;
+        const DOUBLE_QUOTE: u16 = 0x22;
+        const SINGLE_QUOTE: u16 = 0x27;
+        const SPACE: u16 = 0x20;
+        const TAB: u16 = 0x09;
+        let unit = units[index];
+        match self.quote {
+            Some(active) if unit == BACKSLASH && units.get(index + 1) == Some(&active) => {
+                self.current.push_unit(active);
+                return index + 1;
+            }
+            Some(active) if unit == active => self.quote = None,
+            Some(_) => self.current.push_unit(unit),
+            None if !self.in_arg && matches!(unit, DOUBLE_QUOTE | SINGLE_QUOTE) => {
+                self.quote = Some(unit);
+                self.quote_start = index;
+                self.in_arg = true;
+            }
+            None if matches!(unit, SPACE | TAB) => {
+                if self.in_arg {
+                    self.args.push(std::mem::take(&mut self.current));
+                    self.in_arg = false;
+                }
+            }
+            None => {
+                self.current.push_unit(unit);
+                self.in_arg = true;
+            }
+        }
+        index
+    }
 }
 
 /// Substitutes all placeholders in one pass; placeholder text inside arguments stays literal.

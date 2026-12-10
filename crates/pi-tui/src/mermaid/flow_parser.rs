@@ -156,29 +156,43 @@ fn parse_statement(st: &str, graph: &mut Graph) {
             break;
         };
         i = ni;
-        for &f in &prev {
-            for &t in &next {
-                if graph.edges.len() >= MAX_EDGES {
-                    graph.over_cap = true;
-                    return;
-                }
-                let (from, to, head_to, head_from) = if left == Head::Arrow && right != Head::Arrow {
-                    (t, f, Head::Arrow, right)
-                } else {
-                    (f, t, right, left)
-                };
-                graph.edges.push(Edge {
-                    from,
-                    to,
-                    label: label.clone(),
-                    head_to,
-                    head_from,
-                    line,
-                });
-            }
+        if !push_link_edges(graph, &prev, &next, (left, right, line, &label)) {
+            return;
         }
         prev = next;
     }
+}
+
+/// Adds an edge for every source/target pair; returns false once the edge cap is reached.
+/// A link with only a left arrow is stored reversed with its arrow at the target.
+fn push_link_edges(
+    graph: &mut Graph,
+    prev: &[usize],
+    next: &[usize],
+    (left, right, line, label): (Head, Head, LineKind, &Option<String>),
+) -> bool {
+    for &f in prev {
+        for &t in next {
+            if graph.edges.len() >= MAX_EDGES {
+                graph.over_cap = true;
+                return false;
+            }
+            let (from, to, head_to, head_from) = if left == Head::Arrow && right != Head::Arrow {
+                (t, f, Head::Arrow, right)
+            } else {
+                (f, t, right, left)
+            };
+            graph.edges.push(Edge {
+                from,
+                to,
+                label: label.clone(),
+                head_to,
+                head_from,
+                line,
+            });
+        }
+    }
+    true
 }
 
 fn parse_node_group(chars: &[char], start: usize, graph: &mut Graph) -> Option<(Vec<usize>, usize)> {

@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// UTF-16 index of the first non-space unit, or -1 when the text is all spaces.
+fn first_non_space(text: &JsString) -> isize {
+    text.units().iter().position(|ch| *ch != 32).map_or(-1, |i| i as isize)
+}
+
 struct ListInterruptions {
     next_bullet: Regex,
     hr_regex: Regex,
@@ -159,7 +164,7 @@ impl Lexer {
         if blank_line {
             return (bullet_width as isize + 1, JsString::default());
         }
-        let search = line.units().iter().position(|ch| *ch != 32).map_or(-1, |i| i as isize);
+        let search = first_non_space(line);
         let indent = if search > 4 { 1 } else { search };
         let content_start = usize::try_from(indent).unwrap_or(0);
         let item_contents = slice_utf16(line, content_start as isize, None);
@@ -178,43 +183,34 @@ impl Lexer {
         let interruptions = ListInterruptions::new(indent);
         while !source.is_empty() {
             let raw_line = source.split('\n').next().unwrap_or_default();
-            let mut next = raw_line.clone();
-            let next_without_tabs = self.rules.tab_char_global.replace_all(&next, "    ");
-            next = raw_line.clone();
-            if interruptions.matches_next(&next) {
+            let next_without_tabs = self.rules.tab_char_global.replace_all(&raw_line, "    ");
+            if interruptions.matches_next(&raw_line) {
                 break;
             }
-            let search = next_without_tabs
-                .units()
-                .iter()
-                .position(|ch| *ch != 32)
-                .map_or(-1, |i| i as isize);
-            if search >= indent || trim(&next).is_empty() {
+            if first_non_space(&next_without_tabs) >= indent || trim(&raw_line).is_empty() {
                 item_contents.push_str("\n");
                 item_contents.push_str(slice_utf16(&next_without_tabs, indent, None));
             } else {
-                if blank_line {
-                    break;
-                }
-                let line_with_tabs = self.rules.tab_char_global.replace_all(&line, "    ");
-                let line_search = line_with_tabs
-                    .units()
-                    .iter()
-                    .position(|ch| *ch != 32)
-                    .map_or(-1, |i| i as isize);
-                if line_search >= 4 || interruptions.matches_lazy(&line) {
+                if blank_line || self.ends_lazy_continuation(&line, &interruptions) {
                     break;
                 }
                 item_contents.push_str("\n");
-                item_contents.push_str(&next);
+                item_contents.push_str(&raw_line);
             }
-            blank_line = trim(&next).is_empty();
+            blank_line = trim(&raw_line).is_empty();
             raw.push_str(&raw_line);
             raw.push_str("\n");
             let consumed = (raw_line.len() + 1).min(source.len());
             *source = source.slice(consumed, source.len());
             line = slice_utf16(&next_without_tabs, indent, None);
         }
+    }
+
+    /// Whether the previous `line` stops a lazy continuation: it is indented four or more columns
+    /// after tab expansion, or it matches a lazy-continuation interruption.
+    fn ends_lazy_continuation(&self, line: &JsString, interruptions: &ListInterruptions) -> bool {
+        let line_with_tabs = self.rules.tab_char_global.replace_all(line, "    ");
+        first_non_space(&line_with_tabs) >= 4 || interruptions.matches_lazy(line)
     }
 
     fn lex_list_items(&mut self, items: &mut [ListItem], mut loose: bool) -> bool {

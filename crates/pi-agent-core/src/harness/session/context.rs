@@ -30,30 +30,10 @@ pub fn build_session_context(path_entries: &[SessionTreeEntry]) -> Result<Sessio
     };
     let mut compaction = None;
     for entry in path_entries {
-        match entry.known() {
-            Some(KnownSessionEntry::ThinkingLevelChange { thinking_level, .. }) => {
-                context.thinking_level = thinking_level.clone()
-            }
-            Some(KnownSessionEntry::ModelChange { provider, model_id, .. }) => {
-                context.model = Some(SessionModel {
-                    provider: provider.clone(),
-                    model_id: model_id.clone(),
-                })
-            }
-            Some(KnownSessionEntry::Message {
-                message: AgentMessage::Assistant(message),
-                ..
-            }) => {
-                context.model = Some(SessionModel {
-                    provider: message.provider.clone().into(),
-                    model_id: message.model.clone().into(),
-                })
-            }
-            Some(KnownSessionEntry::ActiveToolsChange { active_tool_names, .. }) => {
-                context.active_tool_names = Some(active_tool_names.clone())
-            }
-            Some(KnownSessionEntry::Compaction { .. }) => compaction = Some(entry),
-            _ => {}
+        if matches!(entry.known(), Some(KnownSessionEntry::Compaction { .. })) {
+            compaction = Some(entry);
+        } else {
+            apply_settings_entry(&mut context, entry);
         }
     }
     if let Some(compaction) = compaction {
@@ -64,6 +44,34 @@ pub fn build_session_context(path_entries: &[SessionTreeEntry]) -> Result<Sessio
         }
     }
     Ok(context)
+}
+
+/// Applies thinking-level, model and active-tool changes; assistant messages set the model.
+fn apply_settings_entry(context: &mut SessionContext, entry: &SessionTreeEntry) {
+    match entry.known() {
+        Some(KnownSessionEntry::ThinkingLevelChange { thinking_level, .. }) => {
+            context.thinking_level = thinking_level.clone()
+        }
+        Some(KnownSessionEntry::ModelChange { provider, model_id, .. }) => {
+            context.model = Some(SessionModel {
+                provider: provider.clone(),
+                model_id: model_id.clone(),
+            })
+        }
+        Some(KnownSessionEntry::Message {
+            message: AgentMessage::Assistant(message),
+            ..
+        }) => {
+            context.model = Some(SessionModel {
+                provider: message.provider.clone().into(),
+                model_id: message.model.clone().into(),
+            })
+        }
+        Some(KnownSessionEntry::ActiveToolsChange { active_tool_names, .. }) => {
+            context.active_tool_names = Some(active_tool_names.clone())
+        }
+        _ => {}
+    }
 }
 
 fn append_compacted_context(

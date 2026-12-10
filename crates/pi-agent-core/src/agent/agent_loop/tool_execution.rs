@@ -216,16 +216,14 @@ async fn build_parallel_entry(
     let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
     let started_at = now_ms_f64();
     emit_tool_execution_start(tool_call, &preparation, started_at, emit).await?;
-
     match preparation {
         Preparation::Immediate { result, is_error, .. } => {
-            let finalized = cap_finalized_tool_call_outcome(FinalizedToolCallOutcome {
+            let outcome = FinalizedToolCallOutcome {
                 tool_call: tool_call.clone(),
                 result,
                 is_error,
-            });
-            emit_tool_execution_end(&finalized, started_at, emit).await?;
-            Ok(FinalizedEntry::Done(Box::new(finalized)))
+            };
+            finish_immediate_entry(outcome, started_at, emit).await
         }
         Preparation::Prepared(prepared) => {
             let current_context = current_context.clone();
@@ -250,6 +248,16 @@ async fn build_parallel_entry(
             })))
         }
     }
+}
+
+async fn finish_immediate_entry(
+    outcome: FinalizedToolCallOutcome,
+    started_at: f64,
+    emit: &FinalizingEventSink,
+) -> Result<FinalizedEntry, AgentError> {
+    let finalized = cap_finalized_tool_call_outcome(outcome);
+    emit_tool_execution_end(&finalized, started_at, emit).await?;
+    Ok(FinalizedEntry::Done(Box::new(finalized)))
 }
 
 async fn execute_and_finalize_prepared(
@@ -418,17 +426,19 @@ async fn apply_before_tool_call(
     if before_result.block != Some(true) {
         return Ok(validated_args);
     }
-    let tool_result = create_error_tool_result(
-        before_result
-            .reason
-            .filter(|reason| !reason.is_empty())
-            .unwrap_or_else(|| "Tool execution was blocked".to_owned().into()),
-    );
-    Err(Box::new(Preparation::Immediate {
-        result: tool_result,
+    Err(Box::new(blocked_tool_call(before_result.reason, validated_args)))
+}
+
+/// A tool call blocked by `before_tool_call`, failing with its reason or the default message.
+fn blocked_tool_call(reason: Option<JsString>, args: Value) -> Preparation {
+    let reason = reason
+        .filter(|reason| !reason.is_empty())
+        .unwrap_or_else(|| "Tool execution was blocked".to_owned().into());
+    Preparation::Immediate {
+        result: create_error_tool_result(reason),
         is_error: true,
-        args: validated_args,
-    }))
+        args,
+    }
 }
 
 type UpdateTask = JoinHandle<Result<Option<AgentMessage>, AgentError>>;

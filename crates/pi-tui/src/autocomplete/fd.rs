@@ -23,6 +23,23 @@ pub(super) async fn walk_directory_with_fd(
     parse_fd_output(&stdout, &scope, in_project)
 }
 
+const FD_FIXED_ARGS: &[&str] = &[
+    "--type",
+    "f",
+    "--type",
+    "d",
+    "--follow",
+    "--hidden",
+    "--ignore-case",
+    "--no-ignore-vcs",
+    "--exclude",
+    ".git",
+    "--exclude",
+    ".git/*",
+    "--exclude",
+    ".git/**",
+];
+
 fn build_fd_args(
     fd_root: &JsString,
     scope: &JsString,
@@ -35,21 +52,8 @@ fn build_fd_args(
         fd_root.clone(),
         JsString::from("--max-results"),
         JsString::from(max_results.to_string()),
-        JsString::from("--type"),
-        JsString::from("f"),
-        JsString::from("--type"),
-        JsString::from("d"),
-        JsString::from("--follow"),
-        JsString::from("--hidden"),
-        JsString::from("--ignore-case"),
-        JsString::from("--no-ignore-vcs"),
-        JsString::from("--exclude"),
-        JsString::from(".git"),
-        JsString::from("--exclude"),
-        JsString::from(".git/*"),
-        JsString::from("--exclude"),
-        JsString::from(".git/**"),
     ];
+    args.extend(FD_FIXED_ARGS.iter().map(|arg| JsString::from(*arg)));
 
     let project_ignore_file = posix_join(&[fd_root.clone(), JsString::from(".gitignore")]);
     if exists_sync(&project_ignore_file) {

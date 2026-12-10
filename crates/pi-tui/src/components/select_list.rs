@@ -210,24 +210,8 @@ impl SelectList {
         if let Some(description) = description_single_line.filter(|text| !text.is_empty())
             && width > 40
         {
-            let effective_primary_column_width =
-                primary_column_width.min(width.saturating_sub(prefix_width + 4)).max(1);
-            let max_primary_width = effective_primary_column_width.saturating_sub(PRIMARY_COLUMN_GAP).max(1);
-            let truncated_value = self.truncate_primary(
-                item,
-                is_selected,
-                max_primary_width as i64,
-                effective_primary_column_width as i64,
-            );
-            let truncated_value_width = visible_width(&truncated_value);
-            let spacing = " ".repeat(
-                effective_primary_column_width
-                    .saturating_sub(truncated_value_width)
-                    .max(1),
-            );
-            let description_start = prefix_width + truncated_value_width + spacing.len();
-            let remaining_width = width.saturating_sub(description_start + 2);
-
+            let (truncated_value, spacing, remaining_width) =
+                self.primary_column(item, is_selected, width, primary_column_width);
             if remaining_width > MIN_DESCRIPTION_WIDTH {
                 let truncated_desc = truncate_to_width_with(description, remaining_width, "", false);
                 if is_selected {
@@ -248,6 +232,51 @@ impl SelectList {
         }
 
         JsString::from(prefix) + &truncated_value
+    }
+
+    /// The truncated primary value, the spacing after it and the width left for a description.
+    fn primary_column(
+        &self,
+        item: &SelectItem,
+        is_selected: bool,
+        width: usize,
+        primary_column_width: usize,
+    ) -> (JsString, String, usize) {
+        let prefix_width = visible_width(if is_selected { "→ " } else { "  " });
+        let effective_primary_column_width = primary_column_width.min(width.saturating_sub(prefix_width + 4)).max(1);
+        let max_primary_width = effective_primary_column_width.saturating_sub(PRIMARY_COLUMN_GAP).max(1);
+        let truncated_value = self.truncate_primary(
+            item,
+            is_selected,
+            max_primary_width as i64,
+            effective_primary_column_width as i64,
+        );
+        let truncated_value_width = visible_width(&truncated_value);
+        let spacing = " ".repeat(
+            effective_primary_column_width
+                .saturating_sub(truncated_value_width)
+                .max(1),
+        );
+        let description_start = prefix_width + truncated_value_width + spacing.len();
+        let remaining_width = width.saturating_sub(description_start + 2);
+        (truncated_value, spacing, remaining_width)
+    }
+
+    fn render_visible_item(&self, index: usize, width: usize, primary_column_width: usize) -> JsString {
+        let item = &self.items[self.filtered_indices[index]];
+        let description_single_line = item
+            .description
+            .as_ref()
+            .map(normalize_to_single_line)
+            .map(|description| description.trim());
+        let line = self.render_item(
+            item,
+            index == self.selected_index,
+            width,
+            description_single_line.as_ref(),
+            primary_column_width,
+        );
+        truncate_to_width_with(line, width, "", false)
     }
 
     fn notify_selection_change(&self) {
@@ -274,23 +303,8 @@ impl Component for SelectList {
             .min(self.filtered_indices.len().saturating_sub(self.max_visible));
         let end_index = (start_index + self.max_visible).min(self.filtered_indices.len());
 
-        for index in start_index..end_index {
-            let item = &self.items[self.filtered_indices[index]];
-            let is_selected = index == self.selected_index;
-            let description_single_line = item
-                .description
-                .as_ref()
-                .map(normalize_to_single_line)
-                .map(|description| description.trim());
-            let line = self.render_item(
-                item,
-                is_selected,
-                width,
-                description_single_line.as_ref(),
-                primary_column_width,
-            );
-            lines.push(truncate_to_width_with(line, width, "", false));
-        }
+        lines
+            .extend((start_index..end_index).map(|index| self.render_visible_item(index, width, primary_column_width)));
 
         if start_index > 0 || end_index < self.filtered_indices.len() {
             let scroll_text = format!("  ({}/{})", self.selected_index + 1, self.filtered_indices.len());

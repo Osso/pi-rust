@@ -325,15 +325,7 @@ fn build_scope(
     keep: &[bool],
     max_width: Option<usize>,
 ) -> Result<Canvas, Oversize> {
-    let mut items: Vec<Item> = Vec::new();
-    if let Some(nodes) = direct_nodes.get(&scope) {
-        items.extend(nodes.iter().map(|&n| Item::Node(n)));
-    }
-    let child_groups: Vec<usize> = (0..graph.groups.len())
-        .filter(|&gi| graph.groups[gi].parent == scope && keep[gi])
-        .collect();
-    items.extend(child_groups.iter().map(|&gi| Item::Group(gi)));
-
+    let items = scope_items(graph, scope, direct_nodes, keep);
     if items.is_empty() {
         return Ok(Canvas::new(1, 1));
     }
@@ -363,8 +355,31 @@ fn build_scope(
     }
 
     let edges = scope_local_edges(graph, scope_edges.get(&scope), &index_of);
+    layout_canvas(&scope_graph(graph.dir, nodes, edges), &extras, max_width)
+}
 
-    let synth = Graph {
+/// The scope's direct nodes followed by its kept child groups.
+fn scope_items(
+    graph: &Graph,
+    scope: Option<usize>,
+    direct_nodes: &HashMap<Option<usize>, Vec<usize>>,
+    keep: &[bool],
+) -> Vec<Item> {
+    let mut items: Vec<Item> = Vec::new();
+    if let Some(nodes) = direct_nodes.get(&scope) {
+        items.extend(nodes.iter().map(|&n| Item::Node(n)));
+    }
+    items.extend(
+        (0..graph.groups.len())
+            .filter(|&gi| graph.groups[gi].parent == scope && keep[gi])
+            .map(Item::Group),
+    );
+    items
+}
+
+/// A flat graph laying out one scope: its nodes and groups become plain nodes.
+fn scope_graph(dir: Dir, nodes: Vec<Node>, edges: Vec<Edge>) -> Graph {
+    Graph {
         nodes,
         edges,
         index: HashMap::new(),
@@ -374,9 +389,8 @@ fn build_scope(
         over_cap: false,
         exceeded: std::rc::Rc::new(std::cell::Cell::new(false)),
         warnings: Vec::new(),
-        dir: graph.dir,
-    };
-    layout_canvas(&synth, &extras, max_width)
+        dir,
+    }
 }
 
 fn scope_local_edges(

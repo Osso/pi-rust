@@ -242,18 +242,10 @@ pub fn detect_capabilities_in(
     let has_true_color_hint = color_term == "truecolor" || color_term == "24bit";
 
     if environment.tmux || term.starts_with("tmux") {
-        return TerminalCapabilities {
-            images: None,
-            true_color: has_true_color_hint,
-            hyperlinks: tmux_forwards_hyperlink(),
-        };
+        return imageless_terminal(has_true_color_hint, tmux_forwards_hyperlink());
     }
     if term.starts_with("screen") {
-        return TerminalCapabilities {
-            images: None,
-            true_color: has_true_color_hint,
-            hyperlinks: false,
-        };
+        return imageless_terminal(has_true_color_hint, false);
     }
     let kitty_graphics = supports_kitty_graphics(environment, term_program, term);
     if kitty_graphics {
@@ -273,10 +265,14 @@ pub fn detect_capabilities_in(
     if terminal_emulator == "jetbrains-jediterm" {
         return true_color_terminal(None, false);
     }
+    imageless_terminal(has_true_color_hint, false)
+}
+
+fn imageless_terminal(true_color: bool, hyperlinks: bool) -> TerminalCapabilities {
     TerminalCapabilities {
         images: None,
-        true_color: has_true_color_hint,
-        hyperlinks: false,
+        true_color,
+        hyperlinks,
     }
 }
 
@@ -649,41 +645,45 @@ pub fn render_image(
         protocol == ImageProtocol::Kitty,
     );
 
-    match protocol {
-        ImageProtocol::Kitty => {
-            let sequence = encode_kitty(
-                base64_data,
-                &KittyEncodeOptions {
-                    columns: Some(size.columns),
-                    rows: Some(size.rows),
-                    image_id: options.image_id,
-                    move_cursor: options.move_cursor,
-                },
-            );
-            Some(RenderedImage {
-                sequence,
-                columns: size.columns,
-                rows: size.rows,
-                image_id: options.image_id,
-            })
-        }
-        ImageProtocol::Iterm2 => {
-            let sequence = encode_iterm2(
-                base64_data,
-                &Iterm2Options {
-                    width: Some(Iterm2Size::Number(size.columns)),
-                    height: Some(Iterm2Size::Number(size.rows)),
-                    preserve_aspect_ratio: Some(options.preserve_aspect_ratio.unwrap_or(true)),
-                    ..Iterm2Options::default()
-                },
-            );
-            Some(RenderedImage {
-                sequence,
-                columns: size.columns,
-                rows: size.rows,
-                image_id: None,
-            })
-        }
+    Some(match protocol {
+        ImageProtocol::Kitty => render_kitty_image(base64_data, &size, options),
+        ImageProtocol::Iterm2 => render_iterm2_image(base64_data, &size, options),
+    })
+}
+
+fn render_kitty_image(base64_data: &JsString, size: &ImageCellSize, options: &ImageRenderOptions) -> RenderedImage {
+    let sequence = encode_kitty(
+        base64_data,
+        &KittyEncodeOptions {
+            columns: Some(size.columns),
+            rows: Some(size.rows),
+            image_id: options.image_id,
+            move_cursor: options.move_cursor,
+        },
+    );
+    RenderedImage {
+        sequence,
+        columns: size.columns,
+        rows: size.rows,
+        image_id: options.image_id,
+    }
+}
+
+fn render_iterm2_image(base64_data: &JsString, size: &ImageCellSize, options: &ImageRenderOptions) -> RenderedImage {
+    let sequence = encode_iterm2(
+        base64_data,
+        &Iterm2Options {
+            width: Some(Iterm2Size::Number(size.columns)),
+            height: Some(Iterm2Size::Number(size.rows)),
+            preserve_aspect_ratio: Some(options.preserve_aspect_ratio.unwrap_or(true)),
+            ..Iterm2Options::default()
+        },
+    );
+    RenderedImage {
+        sequence,
+        columns: size.columns,
+        rows: size.rows,
+        image_id: None,
     }
 }
 

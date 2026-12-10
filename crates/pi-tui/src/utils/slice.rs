@@ -21,49 +21,59 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
         };
     }
     let end_col = start_col + length;
-    let mut result = Vec::new();
-    let mut result_width = 0;
-    let mut current_col = 0;
+    let mut state = SliceState::default();
     let mut index = 0;
-    let mut pending_ansi = Vec::new();
-
     while index < line.len() {
         if let Some(ansi) = ansi_code_at(line, index) {
             append_slice_ansi(
-                &mut result,
-                &mut pending_ansi,
+                &mut state.result,
+                &mut state.pending_ansi,
                 &ansi.code,
-                current_col,
+                state.current_col,
                 start_col..end_col,
             );
             index += ansi.length;
             continue;
         }
-
         let text_end = text_run_end(line.units(), index);
-
-        for (segment, width) in measured_graphemes(&line.units()[index..text_end]) {
-            let in_range = (start_col..end_col).contains(&current_col);
-            let fits = grapheme_fits_slice(strict, current_col, width, end_col);
-            if in_range && fits {
-                result.append(&mut pending_ansi);
-                result.extend_from_slice(segment);
-                result_width += width;
-            }
-            current_col += width;
-            if current_col >= end_col {
-                break;
-            }
-        }
+        state.append_text_run(&line.units()[index..text_end], start_col..end_col, strict);
         index = text_end;
-        if current_col >= end_col {
+        if state.current_col >= end_col {
             break;
         }
     }
-
     SliceWithWidth {
-        text: JsString::from_utf16(result),
-        width: result_width,
+        text: JsString::from_utf16(state.result),
+        width: state.result_width,
+    }
+}
+
+/// Accumulated slice output while scanning a line.
+#[derive(Default)]
+struct SliceState {
+    result: Vec<u16>,
+    pending_ansi: Vec<u16>,
+    result_width: usize,
+    current_col: usize,
+}
+
+impl SliceState {
+    /// Appends the graphemes of an ANSI-free text run that fall in `range`, flushing pending ANSI
+    /// codes before the first appended grapheme.
+    fn append_text_run(&mut self, run: &[u16], range: std::ops::Range<usize>, strict: bool) {
+        for (segment, width) in measured_graphemes(run) {
+            let in_range = range.contains(&self.current_col);
+            let fits = grapheme_fits_slice(strict, self.current_col, width, range.end);
+            if in_range && fits {
+                self.result.append(&mut self.pending_ansi);
+                self.result.extend_from_slice(segment);
+                self.result_width += width;
+            }
+            self.current_col += width;
+            if self.current_col >= range.end {
+                break;
+            }
+        }
     }
 }
 

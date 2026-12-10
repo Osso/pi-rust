@@ -93,31 +93,39 @@ fn parse_class_statement(
         _ => {}
     }
     if let Some(ann) = st.strip_prefix("<<") {
-        let (ann, rest) = ann.split_once(">>")?;
-        let name = rest.trim();
-        if name.is_empty() || name.contains(char::is_whitespace) {
-            return None;
-        }
-        let idx = graph.node_index(name, None, Shape::Rect)?;
-        sync_infos(graph, infos);
-        infos[idx].annotation = Some(ann.trim().to_string());
-        return Some(());
+        return push_class_annotation(graph, infos, ann);
     }
     if let Some(relation) = parse_class_relation(st) {
         return push_class_relation(graph, infos, relation);
     }
     if let Some((id, member)) = st.split_once(':') {
-        let id = id.trim();
-        let member = member.trim();
-        if id.is_empty() || id.contains(char::is_whitespace) || member.is_empty() {
-            return None;
-        }
-        let idx = graph.node_index(id, None, Shape::Rect)?;
-        sync_infos(graph, infos);
-        push_member(&mut infos[idx], member);
-        return Some(());
+        return push_class_member(graph, infos, id.trim(), member.trim());
     }
     None
+}
+
+/// `<<annotation>> Name`; `ann` is the text after `<<`.
+fn push_class_annotation(graph: &mut Graph, infos: &mut Vec<ClassInfo>, ann: &str) -> Option<()> {
+    let (ann, rest) = ann.split_once(">>")?;
+    let name = rest.trim();
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let idx = graph.node_index(name, None, Shape::Rect)?;
+    sync_infos(graph, infos);
+    infos[idx].annotation = Some(ann.trim().to_string());
+    Some(())
+}
+
+/// `Name : member`.
+fn push_class_member(graph: &mut Graph, infos: &mut Vec<ClassInfo>, id: &str, member: &str) -> Option<()> {
+    if id.is_empty() || id.contains(char::is_whitespace) || member.is_empty() {
+        return None;
+    }
+    let idx = graph.node_index(id, None, Shape::Rect)?;
+    sync_infos(graph, infos);
+    push_member(&mut infos[idx], member);
+    Some(())
 }
 
 fn push_class_relation(graph: &mut Graph, infos: &mut Vec<ClassInfo>, relation: ClassRelation) -> Option<()> {

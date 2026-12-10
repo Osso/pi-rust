@@ -197,17 +197,7 @@ impl CombinedAutocompleteProvider {
         let text_before_cursor = current_line.slice(0, cursor);
 
         if let Some(at_prefix) = extract_at_prefix(&text_before_cursor) {
-            let parsed = parse_path_prefix(&at_prefix);
-            let suggestions = self
-                .get_fuzzy_file_suggestions(&parsed.raw_prefix, parsed.is_quoted_prefix, options.signal)
-                .await;
-            if suggestions.is_empty() {
-                return None;
-            }
-            return Some(AutocompleteSuggestions {
-                items: suggestions,
-                prefix: at_prefix,
-            });
+            return self.at_file_suggestions(at_prefix, options.signal).await;
         }
 
         let command_text = text_before_cursor.trim_start();
@@ -232,6 +222,24 @@ impl CombinedAutocompleteProvider {
         Some(AutocompleteSuggestions {
             items: suggestions,
             prefix: path_match,
+        })
+    }
+
+    async fn at_file_suggestions(
+        &self,
+        at_prefix: JsString,
+        signal: Option<&AbortSignal>,
+    ) -> Option<AutocompleteSuggestions> {
+        let parsed = parse_path_prefix(&at_prefix);
+        let suggestions = self
+            .get_fuzzy_file_suggestions(&parsed.raw_prefix, parsed.is_quoted_prefix, signal)
+            .await;
+        if suggestions.is_empty() {
+            return None;
+        }
+        Some(AutocompleteSuggestions {
+            items: suggestions,
+            prefix: at_prefix,
         })
     }
 
@@ -261,34 +269,7 @@ impl CombinedAutocompleteProvider {
 
     fn command_name_suggestions(&self, text_before_cursor: &JsString) -> Option<AutocompleteSuggestions> {
         let prefix = text_before_cursor.slice(1, text_before_cursor.len());
-        let command_items: Vec<CommandItem> = self
-            .commands
-            .iter()
-            .map(|command| {
-                let (description, hint) = match command {
-                    CommandEntry::Command(command) => (
-                        command.description.as_ref(),
-                        command.argument_hint.as_ref().and_then(display_hint),
-                    ),
-                    CommandEntry::Item(item) => (item.description.as_ref(), None),
-                };
-                let description = description.cloned().unwrap_or_default();
-                let full_description = match hint {
-                    Some(hint) if description.is_empty() => hint,
-                    Some(hint) => hint + " — " + &description,
-                    None => description,
-                };
-                CommandItem {
-                    name: command.name().clone(),
-                    description: if full_description.is_empty() {
-                        None
-                    } else {
-                        Some(full_description)
-                    },
-                }
-            })
-            .collect();
-
+        let command_items: Vec<CommandItem> = self.commands.iter().map(command_item).collect();
         let filtered = fuzzy_filter(&command_items, prefix, |item| vec![item.name.clone()]);
         if filtered.is_empty() {
             return None;
@@ -347,18 +328,8 @@ impl CombinedAutocompleteProvider {
             };
         }
 
-        let text_before_cursor = current_line.slice(0, clamp_boundary(&current_line, cursor_col));
         let new_line = before_prefix.clone() + &item.value + &adjusted_after_cursor;
         let new_lines = replace_completion_line(lines, cursor_line, new_line);
-
-        if text_before_cursor.contains("/") && text_before_cursor.contains(" ") {
-            return CompletionResult {
-                lines: new_lines,
-                cursor_line,
-                cursor_col: before_prefix.len() + cursor_offset,
-            };
-        }
-
         CompletionResult {
             lines: new_lines,
             cursor_line,
@@ -414,6 +385,27 @@ fn replace_completion_line(lines: &[JsString], cursor_line: usize, new_line: JsS
 struct CommandItem {
     name: JsString,
     description: Option<JsString>,
+}
+
+/// A command's name with its description prefixed by the display argument hint.
+fn command_item(command: &CommandEntry) -> CommandItem {
+    let (description, hint) = match command {
+        CommandEntry::Command(command) => (
+            command.description.as_ref(),
+            command.argument_hint.as_ref().and_then(display_hint),
+        ),
+        CommandEntry::Item(item) => (item.description.as_ref(), None),
+    };
+    let description = description.cloned().unwrap_or_default();
+    let full_description = match hint {
+        Some(hint) if description.is_empty() => hint,
+        Some(hint) => hint + " — " + &description,
+        None => description,
+    };
+    CommandItem {
+        name: command.name().clone(),
+        description: (!full_description.is_empty()).then_some(full_description),
+    }
 }
 
 struct ScopedQuery {

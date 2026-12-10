@@ -105,12 +105,7 @@ impl Lexer {
 
         let trimmed_url = trim(&href);
         if is_match(&self.rules.start_angle_bracket, &trimmed_url) {
-            if !is_match(&self.rules.end_angle_bracket, &trimmed_url) {
-                return None;
-            }
-            let without_close = slice_utf16(&trimmed_url, 0, Some(-1));
-            let rtrim_slash = rtrim(without_close, '\\');
-            if (trimmed_url.len() - rtrim_slash.len()).is_multiple_of(2) {
+            if !self.angle_destination_closed(&trimmed_url) {
                 return None;
             }
         } else {
@@ -137,6 +132,16 @@ impl Lexer {
             self.rules.any_punctuation.replace_all(unquoted, "$1")
         });
         Some(self.output_link(&raw, &label, href, title))
+    }
+
+    /// An `<...>` destination must end with a `>` that is not backslash-escaped.
+    fn angle_destination_closed(&self, trimmed_url: &JsString) -> bool {
+        if !is_match(&self.rules.end_angle_bracket, trimmed_url) {
+            return false;
+        }
+        let without_close = slice_utf16(trimmed_url, 0, Some(-1));
+        let rtrim_slash = rtrim(without_close, '\\');
+        !(trimmed_url.len() - rtrim_slash.len()).is_multiple_of(2)
     }
 
     fn reflink(&mut self, source: &JsString) -> Option<Token> {
@@ -198,55 +203,42 @@ impl Lexer {
         let l_length = char::decode_utf16(matched.units().iter().copied()).count() - 1;
         let mut delim_total = l_length as isize;
         let mut mid_delim_total = 0isize;
-        let end_regex = if matched.starts_with('*') {
-            &self.rules.em_strong_r_delim_ast
-        } else {
-            &self.rules.em_strong_r_delim_und
-        };
-
+        let end_regex = self.emphasis_closing_rule(&matched);
         let sliced = slice_utf16(masked, -(source.len() as isize) + l_length as isize, None);
         let mut cursor = 0usize;
         loop {
-            let start_unit = cursor;
-            let caps = end_regex.captures_from(&sliced, start_unit)?;
+            let caps = end_regex.captures_from(&sliced, cursor)?;
             let matched = caps.get(0)?;
-            let match_index = matched.start();
-            let match_end = matched.end();
-            let r_delim = (1..=6).find_map(|index| caps.get(index).map(|m| m.text()));
-            let Some(r_delim) = r_delim else {
-                cursor = match_end;
+            cursor = matched.end();
+            let Some(r_delim) = (1..=6).find_map(|index| caps.get(index).map(|m| m.text())) else {
                 continue;
             };
-            let mut r_length = r_delim.len();
-
+            let r_length = r_delim.len();
             if caps.get(3).is_some() || caps.get(4).is_some() {
                 delim_total += r_length as isize;
-                cursor = match_end;
                 continue;
             } else if (caps.get(5).is_some() || caps.get(6).is_some())
                 && l_length % 3 != 0
                 && (l_length + r_length) % 3 == 0
             {
                 mid_delim_total += r_length as isize;
-                cursor = match_end;
                 continue;
             }
-
             delim_total -= r_length as isize;
             if delim_total > 0 {
-                cursor = match_end;
                 continue;
             }
-
-            r_length = (r_length as isize).min(r_length as isize + delim_total + mid_delim_total) as usize;
-            let matched_text = matched.text();
-            let last_char_length = char::decode_utf16(matched_text.units().iter().copied())
-                .next()?
-                .map_or(1, char::len_utf16);
-            let raw_end = l_length as isize + match_index as isize + last_char_length as isize + r_length as isize;
-            let raw = slice_utf16(source, 0, Some(raw_end));
-
+            let r_length = (r_length as isize).min(r_length as isize + delim_total + mid_delim_total) as usize;
+            let raw = emphasis_raw(source, &matched.text(), l_length + matched.start(), r_length)?;
             return Some(self.emphasis_token(raw, l_length, r_length));
+        }
+    }
+
+    fn emphasis_closing_rule(&self, opening: &JsString) -> &Regex {
+        if opening.starts_with('*') {
+            &self.rules.em_strong_r_delim_ast
+        } else {
+            &self.rules.em_strong_r_delim_und
         }
     }
 
@@ -318,65 +310,44 @@ impl Lexer {
     fn autolink(&self, source: &JsString) -> Option<Token> {
         let caps = self.rules.autolink.captures(source)?;
         let value = caps.get(1)?.text();
-        let (text, href) = if caps.get(2).map(|m| m.text()) == Some(JsString::from("@")) {
-            (value.clone(), (JsString::from("mailto:") + &value))
+        let href = if caps.get(2).map(|m| m.text()) == Some(JsString::from("@")) {
+            JsString::from("mailto:") + &value
         } else {
-            (value.clone(), value)
+            value.clone()
         };
-        Some(Token::Link {
-            raw: caps.get(0)?.text(),
-            href,
-            title: None,
-            text: text.clone(),
-            tokens: vec![Token::Text {
-                raw: text.clone(),
-                text,
-                escaped: None,
-                tokens: None,
-                inline_source: None,
-            }],
-        })
+        Some(plain_link(caps.get(0)?.text(), href, value))
     }
 
     fn url(&self, source: &JsString) -> Option<Token> {
         let caps = self.rules.url.captures(source)?;
-        let mut value = caps.get(0)?.text();
-        let (text, href) = if caps.get(2).map(|m| m.text()) == Some(JsString::from("@")) {
-            (value.clone(), (JsString::from("mailto:") + &value))
+        let raw = caps.get(0)?.text();
+        if caps.get(2).map(|m| m.text()) == Some(JsString::from("@")) {
+            return Some(plain_link(raw.clone(), JsString::from("mailto:") + &raw, raw));
+        }
+        let value = self.backpedal_url(raw);
+        let prefix = caps.get(1).map(|m| m.text()).unwrap_or_default();
+        let href = if prefix == "www." {
+            JsString::from("http://") + &value
         } else {
-            loop {
-                let previous = value.clone();
-                value = self
-                    .rules
-                    .backpedal
-                    .captures(&value)
-                    .and_then(|caps| caps.get(0).map(|m| m.text()))
-                    .unwrap_or_default();
-                if previous == value {
-                    break;
-                }
-            }
-            let prefix = caps.get(1).map(|m| m.text()).unwrap_or_default();
-            let href = if prefix == "www." {
-                JsString::from("http://") + &value
-            } else {
-                value.clone()
-            };
-            (value.clone(), href)
+            value.clone()
         };
-        Some(Token::Link {
-            raw: value,
-            href,
-            title: None,
-            text: text.clone(),
-            tokens: vec![Token::Text {
-                raw: text.clone(),
-                text,
-                escaped: None,
-                tokens: None,
-                inline_source: None,
-            }],
-        })
+        Some(plain_link(value.clone(), href, value))
+    }
+
+    /// Repeatedly trims trailing punctuation with the `backpedal` rule until stable.
+    fn backpedal_url(&self, mut value: JsString) -> JsString {
+        loop {
+            let previous = value.clone();
+            value = self
+                .rules
+                .backpedal
+                .captures(&value)
+                .and_then(|caps| caps.get(0).map(|m| m.text()))
+                .unwrap_or_default();
+            if previous == value {
+                return value;
+            }
+        }
     }
 
     fn inline_text(&self, source: &JsString) -> Option<Token> {
@@ -390,6 +361,33 @@ impl Lexer {
             inline_source: None,
         })
     }
+}
+
+/// A link whose single text child shows `text` (autolinks and bare URLs).
+fn plain_link(raw: JsString, href: JsString, text: JsString) -> Token {
+    Token::Link {
+        raw,
+        href,
+        title: None,
+        text: text.clone(),
+        tokens: vec![Token::Text {
+            raw: text.clone(),
+            text,
+            escaped: None,
+            tokens: None,
+            inline_source: None,
+        }],
+    }
+}
+
+/// The emphasis source up to and including the closing delimiter run found at `start` in the
+/// masked tail.
+fn emphasis_raw(source: &JsString, matched_text: &JsString, start: usize, r_length: usize) -> Option<JsString> {
+    let last_char_length = char::decode_utf16(matched_text.units().iter().copied())
+        .next()?
+        .map_or(1, char::len_utf16);
+    let raw_end = start as isize + last_char_length as isize + r_length as isize;
+    Some(slice_utf16(source, 0, Some(raw_end)))
 }
 
 fn push_inline_token(tokens: &mut Vec<Token>, token: Token) {
