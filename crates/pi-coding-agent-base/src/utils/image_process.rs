@@ -57,24 +57,7 @@ pub fn process_image_blocking(bytes: &[u8], mime_type: &str, options: ProcessIma
     };
 
     if options.auto_resize_images.unwrap_or(true) {
-        let resized = match resize_image_or_explain(&normalized.bytes, &normalized.mime_type, options.resize_options) {
-            Ok(resized) => resized,
-            Err(failure) => return omitted(failure),
-        };
-
-        let mut hints = Vec::new();
-        if let Some(hint) = conversion_hint(normalized.converted_from.as_deref(), &resized.mime_type) {
-            hints.push(hint);
-        }
-        if let Some(note) = format_dimension_note(&resized) {
-            hints.push(note);
-        }
-
-        return ProcessImageResult::Processed {
-            data: resized.data,
-            mime_type: resized.mime_type,
-            hints,
-        };
+        return resize_normalized_image(normalized, options.resize_options);
     }
 
     let hints = conversion_hint(normalized.converted_from.as_deref(), &normalized.mime_type)
@@ -84,6 +67,22 @@ pub fn process_image_blocking(bytes: &[u8], mime_type: &str, options: ProcessIma
         data: buffer_to_base64(&normalized.bytes),
         mime_type: normalized.mime_type,
         hints,
+    }
+}
+
+fn resize_normalized_image(image: NormalizedImage, options: Option<ImageResizeOptions>) -> ProcessImageResult {
+    let resized = match resize_image_or_explain(&image.bytes, &image.mime_type, options) {
+        Ok(resized) => resized,
+        Err(failure) => return omitted(failure),
+    };
+    let hints = [
+        conversion_hint(image.converted_from.as_deref(), &resized.mime_type),
+        format_dimension_note(&resized),
+    ];
+    ProcessImageResult::Processed {
+        data: resized.data,
+        mime_type: resized.mime_type,
+        hints: hints.into_iter().flatten().collect(),
     }
 }
 

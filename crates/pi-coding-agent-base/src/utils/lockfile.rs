@@ -424,56 +424,18 @@ fn refresh_once(state: &Arc<Mutex<LockState>>, on_compromised: Option<&Compromis
             state.mtime,
             state.precision,
             state.stale.as_millis() as i64,
-            state
-                .last_update
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .map_or(0, |elapsed| elapsed.as_millis() as i64),
+            system_time_millis(state.last_update),
         )
     };
     let over_threshold = last_update_ms + stale_ms < now_millis();
-    match fs::metadata(&path) {
-        Ok(metadata) if mtime_millis(&metadata) == system_time_millis(expected_mtime) => {}
-        Ok(_) => {
-            compromise(
-                state,
-                on_compromised,
-                LockError::new(
-                    LockErrorCode::Compromised,
-                    "Unable to update lock within the stale threshold",
-                )
-                .for_file(&path),
-            );
+    let mtime = match refresh_owned_mtime(&path, expected_mtime, precision, over_threshold) {
+        Ok(mtime) => mtime,
+        Err(RefreshFailure::Retry) => return RefreshOutcome::Retry,
+        Err(RefreshFailure::Compromised(error)) => {
+            compromise(state, on_compromised, error);
             return RefreshOutcome::Finished;
         }
-        Err(error) if error.kind() == ErrorKind::NotFound || over_threshold => {
-            compromise(
-                state,
-                on_compromised,
-                LockError {
-                    code: LockErrorCode::Compromised,
-                    ..io_error(&error, "stat", &path)
-                },
-            );
-            return RefreshOutcome::Finished;
-        }
-        Err(_) => return RefreshOutcome::Retry,
-    }
-
-    let mtime = refreshed_mtime(precision);
-    if let Err(error) = set_mtime(&path, mtime) {
-        if error.message.contains("ENOENT") || over_threshold {
-            compromise(
-                state,
-                on_compromised,
-                LockError {
-                    code: LockErrorCode::Compromised,
-                    ..error
-                },
-            );
-            return RefreshOutcome::Finished;
-        }
-        return RefreshOutcome::Retry;
-    }
+    };
     let mut state = lock(state);
     if state.released {
         return RefreshOutcome::Finished;
@@ -483,7 +445,43 @@ fn refresh_once(state: &Arc<Mutex<LockState>>, on_compromised: Option<&Compromis
     RefreshOutcome::Updated
 }
 
-fn compromise(state: &Arc<Mutex<LockState>>, on_compromised: Option<&CompromisedCallback>, error: LockError) {
+enum RefreshFailure {
+    Retry,
+    Compromised(LockError),
+}
+
+fn refresh_owned_mtime(
+    path: &Path,
+    expected_mtime: SystemTime,
+    precision: MtimePrecision,
+    over_threshold: bool,
+) -> Result<i64, RefreshFailure> {
+    match fs::metadata(path) {
+        Ok(metadata) if mtime_millis(&metadata) == system_time_millis(expected_mtime) => {}
+        Ok(_) => {
+            let error = LockError::new(
+                LockErrorCode::Compromised,
+                "Unable to update lock within the stale threshold",
+            )
+            .for_file(path);
+            return Err(RefreshFailure::Compromised(error));
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound || over_threshold => {
+            return Err(RefreshFailure::Compromised(io_error(&error, "stat", path)));
+        }
+        Err(_) => return Err(RefreshFailure::Retry),
+    }
+
+    let mtime = refreshed_mtime(precision);
+    match set_mtime(path, mtime) {
+        Ok(()) => Ok(mtime),
+        Err(error) if error.message.contains("ENOENT") || over_threshold => Err(RefreshFailure::Compromised(error)),
+        Err(_) => Err(RefreshFailure::Retry),
+    }
+}
+
+fn compromise(state: &Arc<Mutex<LockState>>, on_compromised: Option<&CompromisedCallback>, mut error: LockError) {
+    error.code = LockErrorCode::Compromised;
     {
         let mut state = lock(state);
         if state.released {

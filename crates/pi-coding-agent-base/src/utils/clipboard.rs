@@ -52,28 +52,16 @@ pub async fn copy_to_clipboard(
     let text = encode_node_utf8(text);
     let text = text.as_str();
     let platform = environment.platform();
-    let mut copied = false;
-    if platform != "linux"
-        && let Some(native) = native
-    {
-        copied = native.set_text(text).is_ok();
-    }
+    let native_copied = platform != "linux" && native.is_some_and(|native| native.set_text(text).is_ok());
     let remote = is_remote_session(environment);
-    if copied && !remote {
-        return Ok(());
-    }
-    if !copied {
-        copied = match platform {
+    let local_copied = native_copied
+        || match platform {
             "darwin" => run_shell_with_input("pbcopy", text),
             "win32" => run_shell_with_input("clip", text),
             _ => copy_on_linux(text, environment).await,
         };
-    }
-    if remote || !copied {
-        let osc52_copied = emit_osc52(text);
-        copied = copied || osc52_copied;
-    }
-    if copied {
+    let osc52_copied = (remote || !local_copied) && emit_osc52(text);
+    if local_copied || osc52_copied {
         Ok(())
     } else {
         Err(ClipboardError::new("Failed to copy to clipboard"))

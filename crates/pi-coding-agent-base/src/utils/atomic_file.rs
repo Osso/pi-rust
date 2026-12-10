@@ -84,11 +84,12 @@ fn remove_abandoned_temps(target: &Path) -> io::Result<()> {
         let Some(writer) = name.to_string_lossy().strip_prefix(&prefix).and_then(temp_writer_pid) else {
             continue;
         };
-        if !is_process_present(writer) {
-            match fs::remove_file(entry.path()) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
+        if is_process_present(writer) {
+            continue;
+        }
+        match fs::remove_file(entry.path()) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
         }
     }
     Ok(())

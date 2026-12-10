@@ -89,18 +89,14 @@ fn read_orientation_from_tiff(bytes: &[u8], tiff_start: i64) -> u8 {
     }
 
     let entry_count = read16(bytes, ifd_start, little_endian);
-    for entry in 0..entry_count {
-        let entry_position = ifd_start + 2 + entry * 12;
-        if entry_position + 12 > length {
-            return 1;
-        }
-        if read16(bytes, entry_position, little_endian) == ORIENTATION_TAG {
-            let value = read16(bytes, entry_position + 8, little_endian);
-            return if (1..=8).contains(&value) { value as u8 } else { 1 };
-        }
-    }
-
-    1
+    let positions = (0..entry_count).map(|entry| ifd_start + 2 + entry * 12);
+    let orientation_entry = positions
+        .take_while(|position| position + 12 <= length)
+        .find(|position| read16(bytes, *position, little_endian) == ORIENTATION_TAG);
+    orientation_entry
+        .map(|position| read16(bytes, position + 8, little_endian))
+        .filter(|value| (1..=8).contains(value))
+        .map_or(1, |value| value as u8)
 }
 
 /// One step of the JPEG marker walk.
@@ -168,18 +164,8 @@ fn find_webp_tiff_offset(bytes: &[u8]) -> Option<i64> {
     let mut offset: i64 = 12;
 
     while offset + 8 <= length {
-        let chunk_id = [
-            byte_at(bytes, offset) as u8,
-            byte_at(bytes, offset + 1) as u8,
-            byte_at(bytes, offset + 2) as u8,
-            byte_at(bytes, offset + 3) as u8,
-        ];
-        let chunk_size = i64::from(
-            byte_at(bytes, offset + 4)
-                | byte_at(bytes, offset + 5) << 8
-                | byte_at(bytes, offset + 6) << 16
-                | byte_at(bytes, offset + 7) << 24,
-        );
+        let chunk_id = bytes.get(offset as usize..(offset + 4) as usize)?;
+        let chunk_size = read32(bytes, offset + 4, true);
         let data_start = offset + 8;
         // RIFF chunks are padded to an even size.
         let next_offset = data_start + chunk_size + chunk_size % 2;
@@ -187,19 +173,22 @@ fn find_webp_tiff_offset(bytes: &[u8]) -> Option<i64> {
             return None;
         }
 
-        if &chunk_id == b"EXIF" {
-            let tiff_start = if chunk_size >= 6 && has_exif_header(bytes, data_start) {
-                data_start + 6
-            } else {
-                data_start
-            };
-            return Some(tiff_start);
+        if chunk_id == b"EXIF" {
+            return Some(webp_exif_tiff_offset(bytes, data_start, chunk_size));
         }
 
         offset = next_offset;
     }
 
     None
+}
+
+fn webp_exif_tiff_offset(bytes: &[u8], data_start: i64, chunk_size: i64) -> i64 {
+    if chunk_size >= 6 && has_exif_header(bytes, data_start) {
+        data_start + 6
+    } else {
+        data_start
+    }
 }
 
 fn has_exif_header(bytes: &[u8], offset: i64) -> bool {

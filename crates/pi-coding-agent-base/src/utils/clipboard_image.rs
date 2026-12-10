@@ -145,26 +145,26 @@ fn read_linux_clipboard_image(
 ) -> Result<Option<ClipboardImage>, CallbackError> {
     let wsl = is_wsl(environment);
     let wayland = is_wayland_session(environment);
-    let mut image = None;
-    if wayland || wsl {
-        image = match read_clipboard_image_via_wl_paste()? {
-            ClipboardReadOutcome::Image(image) => Some(image),
-            ClipboardReadOutcome::Empty => None,
-            ClipboardReadOutcome::Failed => read_clipboard_image_via_xclip()?,
-        };
-    } else if !environment.has("DISPLAY") {
-        image = match read_clipboard_image_via_wl_paste()? {
-            ClipboardReadOutcome::Image(image) => Some(image),
-            ClipboardReadOutcome::Failed | ClipboardReadOutcome::Empty => None,
-        };
+    let use_xclip = wayland || wsl;
+    let use_wl_paste = use_xclip || !environment.has("DISPLAY");
+    if use_wl_paste && let Some(image) = read_linux_command_image(use_xclip)? {
+        return Ok(Some(image));
     }
-    if image.is_none() && wsl {
-        image = read_clipboard_image_via_powershell()?;
+    if wsl && let Some(image) = read_clipboard_image_via_powershell()? {
+        return Ok(Some(image));
     }
-    if image.is_none() && !wayland {
-        image = read_native_clipboard_image(native)?;
+    if wayland {
+        return Ok(None);
     }
-    Ok(image)
+    read_native_clipboard_image(native)
+}
+
+fn read_linux_command_image(use_xclip: bool) -> Result<Option<ClipboardImage>, CallbackError> {
+    match read_clipboard_image_via_wl_paste()? {
+        ClipboardReadOutcome::Image(image) => Ok(Some(image)),
+        ClipboardReadOutcome::Failed if use_xclip => read_clipboard_image_via_xclip(),
+        ClipboardReadOutcome::Failed | ClipboardReadOutcome::Empty => Ok(None),
+    }
 }
 
 fn read_native_clipboard_image(native: Option<&dyn ClipboardModule>) -> Result<Option<ClipboardImage>, CallbackError> {

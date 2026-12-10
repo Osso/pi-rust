@@ -121,38 +121,39 @@ pub fn resize_image_or_explain(
         });
     }
 
-    let (mut width, mut height) = target_dimensions(original_width, original_height, limits);
+    let dimensions = target_dimensions(original_width, original_height, limits);
+    let (candidate, width, height) = find_fitting_encoding(&image, dimensions, limits)?;
+    Ok(ResizedImage {
+        data: candidate.data,
+        mime_type: candidate.mime_type.to_owned(),
+        original_width,
+        original_height,
+        width,
+        height,
+        was_resized: true,
+    })
+}
+
+fn find_fitting_encoding(
+    image: &PhotonImage,
+    (mut width, mut height): (u32, u32),
+    limits: Limits,
+) -> Result<(Candidate, u32, u32), ImageResizeFailure> {
     let qualities = quality_steps(limits.jpeg_quality);
-
     loop {
-        for candidate in encode_candidates(&image, width, height, &qualities).ok_or(ImageResizeFailure::TooLarge)? {
-            if candidate.encoded_size < limits.max_bytes {
-                return Ok(ResizedImage {
-                    data: candidate.data,
-                    mime_type: candidate.mime_type.to_owned(),
-                    original_width,
-                    original_height,
-                    width,
-                    height,
-                    was_resized: true,
-                });
-            }
+        let candidates = encode_candidates(image, width, height, &qualities).ok_or(ImageResizeFailure::TooLarge)?;
+        if let Some(candidate) = candidates
+            .into_iter()
+            .find(|candidate| candidate.encoded_size < limits.max_bytes)
+        {
+            return Ok((candidate, width, height));
         }
-
-        if width == 1 && height == 1 {
-            break;
+        let next = (next_dimension(width), next_dimension(height));
+        if next == (width, height) {
+            return Err(ImageResizeFailure::TooLarge);
         }
-
-        let next_width = next_dimension(width);
-        let next_height = next_dimension(height);
-        if next_width == width && next_height == height {
-            break;
-        }
-        width = next_width;
-        height = next_height;
+        (width, height) = next;
     }
-
-    Err(ImageResizeFailure::TooLarge)
 }
 
 fn target_dimensions(width: u32, height: u32, limits: Limits) -> (u32, u32) {
