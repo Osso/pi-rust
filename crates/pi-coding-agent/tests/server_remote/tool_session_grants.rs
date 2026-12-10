@@ -18,6 +18,8 @@ use super::TIMEOUT;
 const HOST: &str = "inert-target";
 const CWD: &str = "/inert/work";
 const TOOL: &str = "inert_fixture";
+/// Both tests serve the one `server.sock` of this process; `cargo test` runs them on parallel threads.
+static SERVER_SOCKET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn caller() -> (ExtensionContext, String) {
     let manager = SessionManager::in_memory(Some(&CWD.into()), None).unwrap();
@@ -108,6 +110,7 @@ fn assert_connection(frames: &[Value], caller_id: &str, grant: Option<&str>, tex
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn native_gap_remote_tool_sender_grant_only_on_fresh_start() {
+    let _socket = SERVER_SOCKET.lock().await;
     let dir = std::path::PathBuf::from(std::env::var_os("PI_CODING_AGENT_DIR").unwrap());
     let socket = socket_path().unwrap();
     assert_eq!(socket, dir.parent().unwrap().join("run/pi/server.sock"));
@@ -178,6 +181,7 @@ fn frame_types(frames: &[Value]) -> Vec<&str> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_tool_call_after_the_host_lost_its_worker_runs_once_on_a_new_worker() {
+    let _socket = SERVER_SOCKET.lock().await;
     let socket = socket_path().unwrap();
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
     let listener = UnixListener::bind(&socket).unwrap();
