@@ -361,61 +361,71 @@ async fn poll_device_auth(
             });
             let request = json_request(DEVICE_TOKEN_URL, &body, false);
             let response = fetch_with_login_cancellation(&runtime, request, Some(signal)).await?;
-            let status = response.status;
-            if (200..300).contains(&status) {
-                let json = crate::auth::oauth::support::parse_response_json(&read_body_text(response.body).await?)?;
-                let authorization_code = json
-                    .get("authorization_code")
-                    .and_then(pi_js_compat::js_json::JsValue::as_string)
-                    .filter(|code| !code.is_empty());
-                let code_verifier = json
-                    .get("code_verifier")
-                    .and_then(pi_js_compat::js_json::JsValue::as_string)
-                    .filter(|verifier| !verifier.is_empty());
-                let (Some(authorization_code), Some(code_verifier)) = (authorization_code, code_verifier) else {
-                    return Ok(OAuthDeviceCodePollResult::Failed {
-                        message: format!(
-                            "Invalid OpenAI Codex device auth token response: {}",
-                            pi_js_compat::js_json::stringify_lossless(&json)
-                        )
-                        .into(),
-                    });
-                };
-                return Ok(OAuthDeviceCodePollResult::Complete(DeviceTokenSuccess {
-                    authorization_code: authorization_code.to_owned(),
-                    code_verifier: code_verifier.to_owned(),
-                }));
-            }
-            if status == 403 || status == 404 {
-                return Ok(OAuthDeviceCodePollResult::Pending);
-            }
-            let body = read_body_text(response.body).await.unwrap_or_default();
-            let json = serde_json::from_str::<Value>(&body).ok();
-            let error_code = json
-                .as_ref()
-                .and_then(|json| json.get("error"))
-                .and_then(|error| match error {
-                    Value::Object(object) => object.get("code").and_then(Value::as_str),
-                    Value::String(code) => Some(code.as_str()),
-                    _ => None,
-                });
-            Ok(match error_code {
-                Some("deviceauth_authorization_pending") => OAuthDeviceCodePollResult::Pending,
-                Some("slow_down") => OAuthDeviceCodePollResult::SlowDown { interval_seconds: None },
-                _ => {
-                    let suffix = if body.is_empty() {
-                        String::new()
-                    } else {
-                        format!(": {body}")
-                    };
-                    OAuthDeviceCodePollResult::Failed {
-                        message: format!("OpenAI Codex device auth failed with status {}{suffix}", status).into(),
-                    }
-                }
-            })
+            read_device_poll_response(response).await
         }
     })
     .await
+}
+
+async fn read_device_poll_response(
+    response: HttpResponse,
+) -> Result<OAuthDeviceCodePollResult<DeviceTokenSuccess>, CallbackError> {
+    let status = response.status;
+    if (200..300).contains(&status) {
+        let json = crate::auth::oauth::support::parse_response_json(&read_body_text(response.body).await?)?;
+        return Ok(parse_device_token(json));
+    }
+    if status == 403 || status == 404 {
+        return Ok(OAuthDeviceCodePollResult::Pending);
+    }
+    let body = read_body_text(response.body).await.unwrap_or_default();
+    let json = serde_json::from_str::<Value>(&body).ok();
+    let error_code = json
+        .as_ref()
+        .and_then(|json| json.get("error"))
+        .and_then(|error| match error {
+            Value::Object(object) => object.get("code").and_then(Value::as_str),
+            Value::String(code) => Some(code.as_str()),
+            _ => None,
+        });
+    Ok(match error_code {
+        Some("deviceauth_authorization_pending") => OAuthDeviceCodePollResult::Pending,
+        Some("slow_down") => OAuthDeviceCodePollResult::SlowDown { interval_seconds: None },
+        _ => {
+            let suffix = if body.is_empty() {
+                String::new()
+            } else {
+                format!(": {body}")
+            };
+            OAuthDeviceCodePollResult::Failed {
+                message: format!("OpenAI Codex device auth failed with status {}{suffix}", status).into(),
+            }
+        }
+    })
+}
+
+fn parse_device_token(json: pi_js_compat::js_json::JsValue) -> OAuthDeviceCodePollResult<DeviceTokenSuccess> {
+    let authorization_code = json
+        .get("authorization_code")
+        .and_then(pi_js_compat::js_json::JsValue::as_string)
+        .filter(|code| !code.is_empty());
+    let code_verifier = json
+        .get("code_verifier")
+        .and_then(pi_js_compat::js_json::JsValue::as_string)
+        .filter(|verifier| !verifier.is_empty());
+    let (Some(authorization_code), Some(code_verifier)) = (authorization_code, code_verifier) else {
+        return OAuthDeviceCodePollResult::Failed {
+            message: format!(
+                "Invalid OpenAI Codex device auth token response: {}",
+                pi_js_compat::js_json::stringify_lossless(&json)
+            )
+            .into(),
+        };
+    };
+    OAuthDeviceCodePollResult::Complete(DeviceTokenSuccess {
+        authorization_code: authorization_code.to_owned(),
+        code_verifier: code_verifier.to_owned(),
+    })
 }
 
 pub(crate) async fn login_device_code(

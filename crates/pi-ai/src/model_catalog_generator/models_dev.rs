@@ -240,9 +240,7 @@ fn append_primary(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gener
                 continue;
             }
             if provider == "cloudflare-ai-gateway" {
-                if let Some(model) = gateway_model(id, original)? {
-                    models.push(model);
-                }
+                models.extend(gateway_model(id, original)?);
                 continue;
             }
             let source = google_alias_source(data, provider, id, original);
@@ -252,32 +250,27 @@ fn append_primary(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), Gener
                 "name",
                 fallback(field(original, "name"), JsValue::String(id.clone())),
             );
-            if matches!(provider, "google" | "google-vertex") && id.to_lowercase() == "gemini-3.7-flash" {
-                insert_before(
-                    &mut model,
-                    "input",
-                    literal(&json!({"thinkingLevelMap":{"minimal":null}})),
-                );
-            }
-            if provider == "google-vertex" {
-                let mut cost = field(&model, "cost").clone();
-                if id == "gemini-2.5-flash" {
-                    set(&mut cost, "cacheRead", JsValue::Number(0.03));
-                }
-                set(&mut cost, "cacheWrite", number(0));
-                set(&mut model, "cost", cost);
-            }
-            if provider == "cloudflare-workers-ai" {
-                set(
-                    &mut model,
-                    "compat",
-                    literal(&json!({"sendSessionAffinityHeaders":true})),
-                );
-            }
+            apply_primary_overrides(&mut model, provider, id);
             models.push(model);
         }
     }
     Ok(())
+}
+fn apply_primary_overrides(model: &mut JsValue, provider: &str, id: &JsString) {
+    if matches!(provider, "google" | "google-vertex") && id.to_lowercase() == "gemini-3.7-flash" {
+        insert_before(model, "input", literal(&json!({"thinkingLevelMap":{"minimal":null}})));
+    }
+    if provider == "google-vertex" {
+        let mut cost = field(model, "cost").clone();
+        if id == "gemini-2.5-flash" {
+            set(&mut cost, "cacheRead", JsValue::Number(0.03));
+        }
+        set(&mut cost, "cacheWrite", number(0));
+        set(model, "cost", cost);
+    }
+    if provider == "cloudflare-workers-ai" {
+        set(model, "compat", literal(&json!({"sendSessionAffinityHeaders":true})));
+    }
 }
 fn google_alias_source<'a>(data: &'a JsValue, provider: &str, id: &JsString, original: &'a JsValue) -> &'a JsValue {
     if !matches!(provider, "google" | "google-vertex") {

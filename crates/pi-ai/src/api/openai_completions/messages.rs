@@ -193,42 +193,42 @@ fn insert_assistant_text_and_thinking(
             _ => None,
         })
         .collect::<Vec<_>>();
-    if !non_empty_thinking.is_empty() {
-        if compat.requires_thinking_as_text {
-            let thinking_text = non_empty_thinking
-                .iter()
-                .map(|block| sanitize_surrogates(&block.thinking))
-                .collect::<Vec<_>>()
-                .join("\n\n");
-            let mut content = vec![lossless_object(vec![
-                ("type", JsValue::String("text".into())),
-                ("text", JsValue::String(thinking_text.into())),
-            ])];
-            content.extend(assistant_text_parts.iter().cloned());
-            assistant_message.insert("content".into(), JsValue::Array(content));
-        } else {
-            if !assistant_text.is_empty() {
-                assistant_message.insert("content".into(), JsValue::String(assistant_text));
-            }
-            let mut signature = non_empty_thinking
-                .first()
-                .and_then(|block| block.thinking_signature.clone());
-            if model.provider == "opencode-go" && signature.as_deref() == Some("reasoning") {
-                signature = Some("reasoning_content".into());
-            }
-            if let Some(signature) = signature.filter(|signature| !signature.is_empty()) {
-                assistant_message.insert(
-                    signature.into(),
-                    JsValue::String(pi_js_compat::js_json::JsString::join(
-                        non_empty_thinking.iter().map(|block| &block.thinking),
-                        "\n",
-                    )),
-                );
-            }
-        }
-    } else if !assistant_text.is_empty() {
+    if compat.requires_thinking_as_text && !non_empty_thinking.is_empty() {
+        let thinking_text = non_empty_thinking
+            .iter()
+            .map(|block| sanitize_surrogates(&block.thinking))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let mut content = vec![lossless_object(vec![
+            ("type", JsValue::String("text".into())),
+            ("text", JsValue::String(thinking_text.into())),
+        ])];
+        content.extend(assistant_text_parts);
+        assistant_message.insert("content".into(), JsValue::Array(content));
+        return;
+    }
+    if !assistant_text.is_empty() {
         assistant_message.insert("content".into(), JsValue::String(assistant_text));
     }
+    insert_signed_thinking(assistant_message, model, &non_empty_thinking);
+}
+
+fn insert_signed_thinking(assistant_message: &mut JsObject, model: &Model, thinking: &[&ThinkingContent]) {
+    let Some(signature) = thinking.first().and_then(|block| block.thinking_signature.as_ref()) else {
+        return;
+    };
+    if signature.is_empty() {
+        return;
+    }
+    let signature = if model.provider == "opencode-go" && signature == "reasoning" {
+        "reasoning_content".into()
+    } else {
+        signature.clone().into()
+    };
+    assistant_message.insert(
+        signature,
+        JsValue::String(JsString::join(thinking.iter().map(|block| &block.thinking), "\n")),
+    );
 }
 
 fn insert_assistant_tool_calls(assistant: &AssistantMessage, assistant_message: &mut JsObject) {

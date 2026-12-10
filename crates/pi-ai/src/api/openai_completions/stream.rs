@@ -393,31 +393,7 @@ fn append_chat_tool_deltas(
                     partial: output.clone(),
                 });
             }
-            if let Some(name) = tool_call
-                .get("function")
-                .and_then(|function| function.get("name"))
-                .and_then(ingress_metadata_text)
-                .as_deref()
-                && let AssistantContent::ToolCall(block) = &mut output.content[index]
-                && block.name.is_empty()
-            {
-                block.name = name.to_owned();
-            }
-
-            let mut delta_text = pi_js_compat::js_json::JsString::default();
-            if let Some(arguments) = tool_call
-                .get("function")
-                .and_then(|function| function.get("arguments"))
-                .and_then(JsValue::as_string)
-                .filter(|arguments| !arguments.is_empty())
-            {
-                delta_text = arguments.to_owned();
-                if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-                    let partial = block.partial_args.get_or_insert_default();
-                    partial.push_str(arguments);
-                    block.arguments = parse_streaming_tool_arguments(Some(partial.as_ref()));
-                }
-            }
+            let delta_text = append_tool_function_delta(tool_call, &mut output.content[index]);
             sender.push(AssistantMessageEvent::ToolCallDelta {
                 content_index: index,
                 delta: delta_text,
@@ -428,18 +404,53 @@ fn append_chat_tool_deltas(
 
     if let Some(reasoning_details) = delta.get("reasoning_details").and_then(JsValue::as_array) {
         for detail in reasoning_details {
-            if is_encrypted_ingress_detail(detail) {
-                let serialized = pi_js_compat::js_json::stringify_lossless(detail);
-                let id = detail.get("id").and_then(ingress_metadata_text).unwrap_or_default();
-                if let Some(index) = tool_by_id.get(&id).copied() {
-                    if let AssistantContent::ToolCall(block) = &mut output.content[index] {
-                        block.thought_signature = Some(serialized);
-                    }
-                } else {
-                    pending_reasoning_details.insert(id, serialized);
-                }
-            }
+            attach_encrypted_tool_detail(detail, &mut output.content, tool_by_id, pending_reasoning_details);
         }
+    }
+}
+
+fn append_tool_function_delta(tool_call: &JsValue, content: &mut AssistantContent) -> JsString {
+    let function = tool_call.get("function");
+    if let AssistantContent::ToolCall(block) = content
+        && block.name.is_empty()
+        && let Some(name) = function
+            .and_then(|function| function.get("name"))
+            .and_then(ingress_metadata_text)
+    {
+        block.name = name;
+    }
+    let Some(arguments) = function
+        .and_then(|function| function.get("arguments"))
+        .and_then(JsValue::as_string)
+        .filter(|arguments| !arguments.is_empty())
+    else {
+        return JsString::default();
+    };
+    if let AssistantContent::ToolCall(block) = content {
+        let partial = block.partial_args.get_or_insert_default();
+        partial.push_str(arguments);
+        block.arguments = parse_streaming_tool_arguments(Some(partial.as_ref()));
+    }
+    arguments.clone()
+}
+
+fn attach_encrypted_tool_detail(
+    detail: &JsValue,
+    content: &mut [AssistantContent],
+    tool_by_id: &BTreeMap<String, usize>,
+    pending_reasoning_details: &mut BTreeMap<String, String>,
+) {
+    if !is_encrypted_ingress_detail(detail) {
+        return;
+    }
+    let serialized = pi_js_compat::js_json::stringify_lossless(detail);
+    let id = detail.get("id").and_then(ingress_metadata_text).unwrap_or_default();
+    if let Some(index) = tool_by_id.get(&id).copied() {
+        if let AssistantContent::ToolCall(block) = &mut content[index] {
+            block.thought_signature = Some(serialized);
+        }
+    } else {
+        pending_reasoning_details.insert(id, serialized);
     }
 }
 

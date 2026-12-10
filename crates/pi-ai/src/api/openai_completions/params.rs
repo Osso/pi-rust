@@ -209,74 +209,82 @@ fn insert_chat_effort_params(
     effort: Option<&str>,
     compat: &ResolvedOpenAICompletionsCompat,
 ) {
-    if compat.thinking_format == ThinkingFormat::Deepseek && model.reasoning {
-        if effort.is_some() {
-            params.insert(
-                "thinking".into(),
-                lossless_object(vec![("type", JsValue::String("enabled".into()))]),
-            );
-        } else if off_value(model) != Some(None) {
-            params.insert(
-                "thinking".into(),
-                lossless_object(vec![("type", JsValue::String("disabled".into()))]),
-            );
+    if !model.reasoning {
+        return;
+    }
+    match compat.thinking_format {
+        ThinkingFormat::Deepseek => {
+            insert_deepseek_effort_params(params, model, effort, compat.supports_reasoning_effort);
         }
-        insert_nullish_reasoning_effort(params, model, effort, compat.supports_reasoning_effort);
-    } else if compat.thinking_format == ThinkingFormat::Openrouter && model.reasoning {
-        if let Some(effort) = effort {
+        ThinkingFormat::Openrouter => {
+            if let Some(mapped) = effort_or_none(model, effort) {
+                params.insert(
+                    "reasoning".into(),
+                    lossless_object(vec![("effort", JsValue::String(mapped))]),
+                );
+            }
+        }
+        ThinkingFormat::AntLing if effort.is_some() => {
+            if let Some(mapped) = effort
+                .and_then(ModelThinkingLevel::parse)
+                .and_then(|level| map_value(model, level))
+                .flatten()
+            {
+                params.insert(
+                    "reasoning".into(),
+                    lossless_object(vec![("effort", JsValue::String(mapped))]),
+                );
+            }
+        }
+        ThinkingFormat::Together => {
             params.insert(
                 "reasoning".into(),
-                lossless_object(vec![("effort", JsValue::String(nullish_effort(model, effort)))]),
+                lossless_object(vec![("enabled", JsValue::Bool(effort.is_some()))]),
             );
-        } else if off_value(model) != Some(None) {
-            params.insert(
-                "reasoning".into(),
-                lossless_object(vec![(
-                    "effort",
-                    JsValue::String(off_value(model).flatten().unwrap_or_else(|| "none".into())),
-                )]),
-            );
+            insert_nullish_reasoning_effort(params, model, effort, compat.supports_reasoning_effort);
         }
-    } else if compat.thinking_format == ThinkingFormat::AntLing && model.reasoning && effort.is_some() {
-        if let Some(mapped) = effort
-            .and_then(ModelThinkingLevel::parse)
-            .and_then(|level| map_value(model, level))
-            .flatten()
-        {
-            params.insert(
-                "reasoning".into(),
-                lossless_object(vec![("effort", JsValue::String(mapped))]),
-            );
+        ThinkingFormat::StringThinking => {
+            if let Some(mapped) = effort_or_none(model, effort) {
+                params.insert("thinking".into(), JsValue::String(mapped));
+            }
         }
-    } else if compat.thinking_format == ThinkingFormat::Together && model.reasoning {
+        _ if compat.supports_reasoning_effort => {
+            let mapped = match effort {
+                Some(effort) => Some(nullish_effort(model, effort)),
+                None => off_value(model).flatten(),
+            };
+            if let Some(mapped) = mapped {
+                params.insert("reasoning_effort".into(), JsValue::String(mapped));
+            }
+        }
+        _ => {}
+    }
+}
+
+fn insert_deepseek_effort_params(
+    params: &mut JsObject,
+    model: &Model,
+    effort: Option<&str>,
+    supports_reasoning_effort: bool,
+) {
+    let thinking_type = match effort {
+        Some(_) => Some("enabled"),
+        None if off_value(model) != Some(None) => Some("disabled"),
+        None => None,
+    };
+    if let Some(thinking_type) = thinking_type {
         params.insert(
-            "reasoning".into(),
-            lossless_object(vec![("enabled", JsValue::Bool(effort.is_some()))]),
+            "thinking".into(),
+            lossless_object(vec![("type", JsValue::String(thinking_type.into()))]),
         );
-        insert_nullish_reasoning_effort(params, model, effort, compat.supports_reasoning_effort);
-    } else if compat.thinking_format == ThinkingFormat::StringThinking && model.reasoning {
-        if let Some(effort) = effort {
-            params.insert("thinking".into(), JsValue::String(nullish_effort(model, effort)));
-        } else if off_value(model) != Some(None) {
-            params.insert(
-                "thinking".into(),
-                JsValue::String(off_value(model).flatten().unwrap_or_else(|| "none".into())),
-            );
-        }
-    } else if let Some(effort) = effort
-        && model.reasoning
-        && compat.supports_reasoning_effort
-    {
-        params.insert(
-            "reasoning_effort".into(),
-            JsValue::String(nullish_effort(model, effort)),
-        );
-    } else if effort.is_none()
-        && model.reasoning
-        && compat.supports_reasoning_effort
-        && let Some(off_value) = off_value(model).flatten()
-    {
-        params.insert("reasoning_effort".into(), JsValue::String(off_value));
+    }
+    insert_nullish_reasoning_effort(params, model, effort, supports_reasoning_effort);
+}
+
+fn effort_or_none(model: &Model, effort: Option<&str>) -> Option<JsString> {
+    match effort {
+        Some(effort) => Some(nullish_effort(model, effort)),
+        None => off_value(model).unwrap_or_else(|| Some("none".into())),
     }
 }
 

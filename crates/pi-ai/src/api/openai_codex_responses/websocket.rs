@@ -206,61 +206,56 @@ pub(super) async fn execute_websocket(
         .await;
         start_emitted = start_emitted_flag.load(Ordering::SeqCst);
 
-        match result {
-            Ok(()) => {
-                if is_aborted(execution.options.stream.request.signal.as_ref()) {
-                    return Err(CodexStreamError::Transport("Request was aborted".to_owned().into()));
-                }
-                return Ok(());
+        let signal = execution.options.stream.request.signal.as_ref();
+        let Err(error) = result else {
+            if is_aborted(signal) {
+                return Err(CodexStreamError::Transport("Request was aborted".to_owned().into()));
             }
-            Err(error) => {
-                if let Some(diagnostic) = diagnostic.as_deref_mut() {
-                    diagnostic.fail(
-                        error.diagnostic_failure_kind(execution.options.stream.request.signal.as_ref()),
-                        error.diagnostic_payload(),
-                    );
-                }
-                let aborted = is_aborted(execution.options.stream.request.signal.as_ref());
-                let started = websocket_started.load(Ordering::SeqCst);
-                let missing_continuation = matches!(
-                    &error,
-                    CodexStreamError::Api { code: Some(code), .. }
-                        if code == PREVIOUS_RESPONSE_NOT_FOUND_CODE
-                );
-                if !aborted && missing_continuation && !retried_missing_continuation {
-                    retried_missing_continuation = true;
-                    continue;
-                }
-                let connection_limit_before_start = !started && error.is_websocket_connection_limit_reached();
-                if !aborted && connection_limit_before_start && !retried_connection_limit {
-                    retried_connection_limit = true;
-                    if let Some(on_retry) = &execution.options.stream.on_retry {
-                        on_retry(
-                            ProviderRetryEvent {
-                                attempt: 2.0,
-                                max_attempts: None,
-                                delay_ms: None,
-                                reason: "WebSocket connection limit reached, reconnecting".into(),
-                                fallback_transport: None,
-                            },
-                            execution.model,
-                        )
-                        .map_err(format_codex_callback_error)?;
-                    }
-                    continue;
-                }
-                if aborted || (error.is_non_transport() && !connection_limit_before_start) {
-                    return Err(if aborted {
-                        CodexStreamError::Transport("Request was aborted".to_owned().into())
-                    } else {
-                        error
-                    });
-                }
-                record_failed_websocket_attempt(execution, output, transport, started, &error);
-                return Err(error);
-            }
+            return Ok(());
+        };
+        if let Some(diagnostic) = diagnostic.as_deref_mut() {
+            diagnostic.fail(error.diagnostic_failure_kind(signal), error.diagnostic_payload());
         }
+        if is_aborted(signal) {
+            return Err(CodexStreamError::Transport("Request was aborted".to_owned().into()));
+        }
+        let started = websocket_started.load(Ordering::SeqCst);
+        let missing_continuation = matches!(
+            &error,
+            CodexStreamError::Api { code: Some(code), .. } if code == PREVIOUS_RESPONSE_NOT_FOUND_CODE
+        );
+        if missing_continuation && !retried_missing_continuation {
+            retried_missing_continuation = true;
+            continue;
+        }
+        let connection_limit_before_start = !started && error.is_websocket_connection_limit_reached();
+        if connection_limit_before_start && !retried_connection_limit {
+            retried_connection_limit = true;
+            notify_websocket_connection_limit_retry(execution)?;
+            continue;
+        }
+        if !error.is_non_transport() || connection_limit_before_start {
+            record_failed_websocket_attempt(execution, output, transport, started, &error);
+        }
+        return Err(error);
     }
+}
+
+fn notify_websocket_connection_limit_retry(execution: &WebSocketExecution<'_>) -> Result<(), CodexStreamError> {
+    if let Some(on_retry) = &execution.options.stream.on_retry {
+        on_retry(
+            ProviderRetryEvent {
+                attempt: 2.0,
+                max_attempts: None,
+                delay_ms: None,
+                reason: "WebSocket connection limit reached, reconnecting".into(),
+                fallback_transport: None,
+            },
+            execution.model,
+        )
+        .map_err(format_codex_callback_error)?;
+    }
+    Ok(())
 }
 
 fn record_failed_websocket_attempt(

@@ -90,66 +90,75 @@ pub struct ResolvedOpenAICompletionsCompat {
 }
 
 fn detect_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
-    let provider = model.provider.as_str();
-    let base_url = &model.base_url;
+    detect_chat_compat(
+        |name| model.provider.as_str() == name,
+        |host| model.base_url.contains(host),
+        |prefix| model.id.starts_with(prefix),
+        false,
+    )
+}
 
-    let is_zai = provider == "zai"
-        || provider == "zai-coding-cn"
-        || base_url.contains("api.z.ai")
-        || base_url.contains("open.bigmodel.cn");
-    let is_together =
-        provider == "together" || base_url.contains("api.together.ai") || base_url.contains("api.together.xyz");
-    let is_moonshot = provider == "moonshotai" || provider == "moonshotai-cn" || base_url.contains("api.moonshot.");
-    let is_open_router = provider == "openrouter" || base_url.contains("openrouter.ai");
-    let is_cloudflare_workers_ai = provider == "cloudflare-workers-ai" || base_url.contains("api.cloudflare.com");
-    let is_cloudflare_ai_gateway =
-        provider == "cloudflare-ai-gateway" || base_url.contains("gateway.ai.cloudflare.com");
-    let is_nvidia = provider == "nvidia" || base_url.contains("integrate.api.nvidia.com");
-    let is_ant_ling = provider == "ant-ling" || base_url.contains("api.ant-ling.com");
-    let is_deep_seek = provider == "deepseek" || base_url.contains("deepseek.com");
-
-    let is_non_standard = is_nvidia
-        || provider == "cerebras"
-        || base_url.contains("cerebras.ai")
-        || provider == "xai"
-        || base_url.contains("api.x.ai")
-        || is_together
-        || base_url.contains("chutes.ai")
-        // Only the URL marks DeepSeek non-standard; `isDeepSeek` also matches the provider name.
-        || base_url.contains("deepseek.com")
-        || is_zai
-        || is_moonshot
-        || provider == "opencode"
-        || base_url.contains("opencode.ai")
-        || is_cloudflare_workers_ai
-        || is_cloudflare_ai_gateway
-        || is_ant_ling;
-
-    let use_max_tokens = base_url.contains("chutes.ai")
-        || is_moonshot
-        || is_cloudflare_ai_gateway
-        || is_together
-        || is_nvidia
-        || is_ant_ling;
-
-    let is_grok = provider == "xai" || base_url.contains("api.x.ai");
-    let is_open_router_developer_role_model =
-        is_open_router && (model.id.starts_with("anthropic/") || model.id.starts_with("openai/"));
+// Provider and host checks are shared with the lossless catalog generator.
+// A provider name and URL can match different providers at the same time.
+pub(crate) fn detect_chat_compat(
+    provider_is: impl Fn(&str) -> bool,
+    host_contains: impl Fn(&str) -> bool,
+    id_starts_with: impl Fn(&str) -> bool,
+    together_reasoning_only: bool,
+) -> ResolvedOpenAICompletionsCompat {
+    let matches_provider = |names: &[&str], hosts: &[&str]| {
+        names.iter().any(|name| provider_is(name)) || hosts.iter().any(|host| host_contains(host))
+    };
+    let zai = matches_provider(&["zai", "zai-coding-cn"], &["api.z.ai", "open.bigmodel.cn"]);
+    let together = matches_provider(&["together"], &["api.together.ai", "api.together.xyz"]);
+    let moonshot = matches_provider(&["moonshotai", "moonshotai-cn"], &["api.moonshot."]);
+    let router = matches_provider(&["openrouter"], &["openrouter.ai"]);
+    let workers = matches_provider(&["cloudflare-workers-ai"], &["api.cloudflare.com"]);
+    let gateway = matches_provider(&["cloudflare-ai-gateway"], &["gateway.ai.cloudflare.com"]);
+    let nvidia = matches_provider(&["nvidia"], &["integrate.api.nvidia.com"]);
+    let ant = matches_provider(&["ant-ling"], &["api.ant-ling.com"]);
+    let deepseek = matches_provider(&["deepseek"], &["deepseek.com"]);
+    let grok = matches_provider(&["xai"], &["api.x.ai"]);
+    let chutes = host_contains("chutes.ai");
+    // Only the URL marks DeepSeek non-standard; the provider name alone does not.
+    let other_nonstandard = matches_provider(
+        &["cerebras", "opencode"],
+        &["cerebras.ai", "opencode.ai", "deepseek.com"],
+    );
+    let nonstandard = [
+        other_nonstandard,
+        chutes,
+        grok,
+        together,
+        zai,
+        moonshot,
+        workers,
+        gateway,
+        nvidia,
+        ant,
+    ]
+    .contains(&true);
+    let max_tokens = [chutes, moonshot, gateway, together, nvidia, ant].contains(&true);
+    let router_developer_role = router && (id_starts_with("anthropic/") || id_starts_with("openai/"));
     let cache_control_format =
-        (provider == "openrouter" && model.id.starts_with("anthropic/")).then_some(CacheControlFormat::Anthropic);
+        (provider_is("openrouter") && id_starts_with("anthropic/")).then_some(CacheControlFormat::Anthropic);
+    let thinking_format = [
+        (deepseek, ThinkingFormat::Deepseek),
+        (zai, ThinkingFormat::Zai),
+        (together && !together_reasoning_only, ThinkingFormat::Together),
+        (ant, ThinkingFormat::AntLing),
+        (router, ThinkingFormat::Openrouter),
+    ]
+    .into_iter()
+    .find_map(|(matches, format)| matches.then_some(format))
+    .unwrap_or(ThinkingFormat::Openai);
 
     ResolvedOpenAICompletionsCompat {
-        supports_store: !is_non_standard,
-        supports_developer_role: is_open_router_developer_role_model || (!is_non_standard && !is_open_router),
-        supports_reasoning_effort: !is_grok
-            && !is_zai
-            && !is_moonshot
-            && !is_together
-            && !is_cloudflare_ai_gateway
-            && !is_nvidia
-            && !is_ant_ling,
+        supports_store: !nonstandard,
+        supports_developer_role: router_developer_role || (!nonstandard && !router),
+        supports_reasoning_effort: ![grok, zai, moonshot, together, gateway, nvidia, ant].contains(&true),
         supports_usage_in_streaming: true,
-        max_tokens_field: if use_max_tokens {
+        max_tokens_field: if max_tokens {
             MaxTokensField::MaxTokens
         } else {
             MaxTokensField::MaxCompletionTokens
@@ -157,30 +166,14 @@ fn detect_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
         requires_tool_result_name: false,
         requires_assistant_after_tool_result: false,
         requires_thinking_as_text: false,
-        requires_reasoning_content_on_assistant_messages: is_deep_seek,
-        thinking_format: if is_deep_seek {
-            ThinkingFormat::Deepseek
-        } else if is_zai {
-            ThinkingFormat::Zai
-        } else if is_together {
-            ThinkingFormat::Together
-        } else if is_ant_ling {
-            ThinkingFormat::AntLing
-        } else if is_open_router {
-            ThinkingFormat::Openrouter
-        } else {
-            ThinkingFormat::Openai
-        },
+        requires_reasoning_content_on_assistant_messages: deepseek,
+        thinking_format,
         chat_template_kwargs: JsValue::Object(JsObject::new()),
         zai_tool_stream: false,
-        supports_strict_mode: !is_moonshot && !is_together && !is_cloudflare_ai_gateway && !is_nvidia,
+        supports_strict_mode: ![moonshot, together, gateway, nvidia].contains(&true),
         cache_control_format,
         send_session_affinity_headers: false,
-        supports_long_cache_retention: !(is_together
-            || is_cloudflare_workers_ai
-            || is_cloudflare_ai_gateway
-            || is_nvidia
-            || is_ant_ling),
+        supports_long_cache_retention: ![together, workers, gateway, nvidia, ant].contains(&true),
     }
 }
 
