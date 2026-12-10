@@ -1,5 +1,22 @@
 use super::*;
 
+fn assistant_precedes_compaction(
+    branch: &[SessionEntry],
+    compaction_entry: &SessionEntry,
+    assistant_entry_id: Option<&JsString>,
+    assistant_timestamp: f64,
+) -> bool {
+    let assistant_index = assistant_entry_id.and_then(|id| branch.iter().rposition(|entry| entry.id() == Some(id)));
+    if let Some(assistant_index) = assistant_index {
+        return branch
+            .iter()
+            .rposition(|candidate| candidate.id() == compaction_entry.id())
+            .is_some_and(|compaction_index| assistant_index < compaction_index);
+    }
+    let compaction_timestamp = compaction_entry.timestamp().and_then(parse_timestamp_millis);
+    compaction_timestamp.is_some_and(|timestamp| assistant_timestamp <= timestamp as f64)
+}
+
 impl AgentSession {
     /// Manually compacts the session context.
     pub async fn compact(
@@ -73,29 +90,31 @@ impl AgentSession {
                 Ok(compaction_result)
             }
             Err(error) => {
-                let aborted = controller_abort.signal().aborted();
-                if !aborted {
-                    self.record_compaction_failure(error.message());
-                }
-                self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
-                    event_type: "compaction_end",
-                    reason: "manual".to_owned(),
-                    result: None,
-                    aborted,
-                    will_retry: false,
-                    error_message: (!aborted).then(|| JsString::from("Compaction failed: ") + error.message()),
-                })));
-                {
-                    let mut controller = lock(&self.inner.compaction_abort_controller);
-                    if controller.as_ref() == Some(&controller_abort) {
-                        *controller = None;
-                    }
-                }
+                self.emit_manual_compaction_failure(&controller_abort, &error);
                 if interrupts_turn {
                     self.release_agent_events(true).await?;
                 }
                 Err(error)
             }
+        }
+    }
+
+    fn emit_manual_compaction_failure(&self, controller_abort: &AbortController, error: &AgentSessionError) {
+        let aborted = controller_abort.signal().aborted();
+        if !aborted {
+            self.record_compaction_failure(error.message());
+        }
+        self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+            event_type: "compaction_end",
+            reason: "manual".to_owned(),
+            result: None,
+            aborted,
+            will_retry: false,
+            error_message: (!aborted).then(|| JsString::from("Compaction failed: ") + error.message()),
+        })));
+        let mut controller = lock(&self.inner.compaction_abort_controller);
+        if controller.as_ref() == Some(controller_abort) {
+            *controller = None;
         }
     }
 
@@ -577,17 +596,8 @@ impl AgentSession {
         let compaction_entry = get_latest_compaction_entry(&branch).cloned();
         let assistant_entry_id =
             identity.and_then(|identity| lock(&self.inner.session_manager).message_entry_id(identity).cloned());
-        let assistant_index =
-            assistant_entry_id.and_then(|id| branch.iter().rposition(|entry| entry.id() == Some(&id)));
         let assistant_is_before_compaction = compaction_entry.as_ref().is_some_and(|entry| {
-            if let Some(assistant_index) = assistant_index {
-                return branch
-                    .iter()
-                    .rposition(|candidate| candidate.id() == entry.id())
-                    .is_some_and(|compaction_index| assistant_index < compaction_index);
-            }
-            let compaction_timestamp = entry.timestamp().and_then(parse_timestamp_millis);
-            compaction_timestamp.is_some_and(|timestamp| assistant_message.timestamp <= timestamp as f64)
+            assistant_precedes_compaction(&branch, entry, assistant_entry_id.as_ref(), assistant_message.timestamp)
         });
         if assistant_is_before_compaction {
             return Ok(false);
@@ -617,12 +627,7 @@ impl AgentSession {
         )
         .map_err(|failure| error(failure.message().clone()))?
         {
-            let turn_was_truncated = assistant_message.stop_reason == StopReason::Length;
-            let will_retry =
-                post_run_check && turn_was_truncated && !self.inner.length_recovery_attempted.load(Ordering::SeqCst);
-            if will_retry {
-                self.inner.length_recovery_attempted.store(true, Ordering::SeqCst);
-            }
+            let will_retry = self.record_length_recovery_attempt(assistant_message, post_run_check);
             return self.run_auto_compaction("threshold", will_retry, will_retry).await;
         }
         if self.has_ready_background_compaction()? {
@@ -630,6 +635,16 @@ impl AgentSession {
         }
         self.start_background_compaction(context_tokens, context_window).await?;
         Ok(false)
+    }
+
+    fn record_length_recovery_attempt(&self, assistant_message: &AssistantMessage, post_run_check: bool) -> bool {
+        let turn_was_truncated = assistant_message.stop_reason == StopReason::Length;
+        let will_retry =
+            post_run_check && turn_was_truncated && !self.inner.length_recovery_attempted.load(Ordering::SeqCst);
+        if will_retry {
+            self.inner.length_recovery_attempted.store(true, Ordering::SeqCst);
+        }
+        will_retry
     }
 
     /// Context size to compare with the threshold: the turn's provider usage, or a message-size

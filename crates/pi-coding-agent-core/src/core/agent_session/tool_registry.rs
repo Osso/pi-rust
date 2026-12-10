@@ -84,12 +84,8 @@ impl AgentSession {
         }
 
         let custom_tools = self.collect_sdk_tool_entries(&is_allowed);
-        for entry in &custom_tools {
-            merge_tool_definition_entry(&mut definition_registry, entry.definition.name.clone(), entry.clone());
-        }
-
         let custom_definition_tools = self.collect_sdk_definition_entries(&runner, &is_allowed);
-        for entry in &custom_definition_tools {
+        for entry in custom_tools.iter().chain(&custom_definition_tools) {
             merge_tool_definition_entry(&mut definition_registry, entry.definition.name.clone(), entry.clone());
         }
 
@@ -108,25 +104,22 @@ impl AgentSession {
             .collect::<Vec<_>>();
 
         if let Some(allowed) = &allowed {
-            for name in tool_registry.keys() {
-                if allowed.contains(name) {
-                    next_active_tool_names.push(name.clone());
-                }
-            }
+            next_active_tool_names.extend(tool_registry.keys().filter(|name| allowed.contains(*name)).cloned());
         } else if include_all_extension_tools {
             next_active_tool_names.extend(extension_tool_names);
-            for entry in &custom_tools {
-                next_active_tool_names.push(entry.definition.name.clone());
-            }
-            for entry in &custom_definition_tools {
-                next_active_tool_names.push(entry.definition.name.clone());
-            }
+            next_active_tool_names.extend(
+                custom_tools
+                    .iter()
+                    .chain(&custom_definition_tools)
+                    .map(|entry| entry.definition.name.clone()),
+            );
         } else if active_tool_names.is_none() {
-            for name in tool_registry.keys() {
-                if !previous_registry_names.contains(name) {
-                    next_active_tool_names.push(name.clone());
-                }
-            }
+            next_active_tool_names.extend(
+                tool_registry
+                    .keys()
+                    .filter(|name| !previous_registry_names.contains(*name))
+                    .cloned(),
+            );
         }
 
         next_active_tool_names.push("end_turn".to_owned());

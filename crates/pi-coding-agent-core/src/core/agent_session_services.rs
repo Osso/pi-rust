@@ -119,28 +119,12 @@ fn apply_extension_flag_values(
             unknown_flags.push(name.clone());
             continue;
         };
-        match flag_type {
-            FlagType::Boolean => {
-                // Bare CLI flags are true; SDK callers may pass an explicit false.
-                let value = match value {
-                    UnknownFlagValue::Boolean(value) => *value,
-                    UnknownFlagValue::String(_) => true,
-                };
-                extensions_result
-                    .runtime
-                    .set_flag_value(name, FlagValue::Boolean(value));
-            }
-            FlagType::String => match value {
-                UnknownFlagValue::String(value) => {
-                    extensions_result
-                        .runtime
-                        .set_flag_value(name, FlagValue::String(value.clone()));
-                }
-                UnknownFlagValue::Boolean(_) => diagnostics.push(AgentSessionRuntimeDiagnostic {
-                    diagnostic_type: "error".to_owned(),
-                    message: format!("Extension flag \"--{name}\" requires a value").into(),
-                }),
-            },
+        match convert_extension_flag(*flag_type, value) {
+            Some(value) => extensions_result.runtime.set_flag_value(name, value),
+            None => diagnostics.push(AgentSessionRuntimeDiagnostic {
+                diagnostic_type: "error".to_owned(),
+                message: format!("Extension flag \"--{name}\" requires a value").into(),
+            }),
         }
     }
 
@@ -160,6 +144,15 @@ fn apply_extension_flag_values(
         });
     }
     diagnostics
+}
+
+fn convert_extension_flag(flag_type: FlagType, value: &UnknownFlagValue) -> Option<FlagValue> {
+    match (flag_type, value) {
+        (FlagType::Boolean, UnknownFlagValue::Boolean(value)) => Some(FlagValue::Boolean(*value)),
+        (FlagType::Boolean, UnknownFlagValue::String(_)) => Some(FlagValue::Boolean(true)),
+        (FlagType::String, UnknownFlagValue::String(value)) => Some(FlagValue::String(value.clone())),
+        (FlagType::String, UnknownFlagValue::Boolean(_)) => None,
+    }
 }
 
 fn register_pending_providers(

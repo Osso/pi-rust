@@ -700,12 +700,8 @@ fn is_completed_end_turn_batch(messages: &[AgentMessage], tool_calls: &[&AgentTo
 
 /// `shouldContinueInterruptedSession`.
 pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
-    let mut last_message_index = messages.len() as isize - 1;
-    while last_message_index >= 0 {
-        let message = &messages[last_message_index as usize];
-        let AgentMessage::Custom(object) = message else {
-            break;
-        };
+    let mut relevant = messages;
+    while let Some((AgentMessage::Custom(object), preceding)) = relevant.split_last() {
         if object.get("customType").and_then(JsValue::as_string) != Some(&JsString::from("self_restart")) {
             break;
         }
@@ -713,37 +709,31 @@ pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
             .get("details")
             .and_then(JsValue::as_object)
             .and_then(|details| details.get("interruptedRun"))
-            .and_then(JsValue::as_bool)
-            == Some(true);
-        if interrupted_run {
+            .and_then(JsValue::as_bool);
+        if interrupted_run == Some(true) {
             return true;
         }
-        last_message_index -= 1;
+        relevant = preceding;
     }
-    let relevant = &messages[..(last_message_index + 1).max(0) as usize];
     let Some(last) = relevant.last() else {
         return false;
     };
-    if matches!(last, AgentMessage::User(_)) {
-        return true;
-    }
-    if !matches!(last, AgentMessage::Assistant(_) | AgentMessage::ToolResult(_)) {
-        return false;
-    }
     let assistant = match last {
-        AgentMessage::Assistant(assistant) => Some(assistant.as_ref()),
-        AgentMessage::ToolResult(_) => find_trailing_assistant_tool_batch(&relevant[..relevant.len() - 1]),
-        _ => None,
+        AgentMessage::User(_) => return true,
+        AgentMessage::Assistant(assistant) => assistant.as_ref(),
+        AgentMessage::ToolResult(_) => {
+            let Some(assistant) = find_trailing_assistant_tool_batch(&relevant[..relevant.len() - 1]) else {
+                return true;
+            };
+            assistant
+        }
+        _ => return false,
     };
-    let Some(assistant) = assistant else {
-        return matches!(last, AgentMessage::ToolResult(_));
-    };
-    if assistant.stop_reason == StopReason::Aborted {
-        return true;
-    }
-    // A length stop is terminal: its tool calls did not run.
-    if assistant.stop_reason == StopReason::Length {
-        return false;
+    match assistant.stop_reason {
+        StopReason::Aborted => return true,
+        // A length stop is terminal: its tool calls did not run.
+        StopReason::Length => return false,
+        _ => {}
     }
     let tool_calls = assistant_tool_calls(assistant);
     if is_completed_end_turn_batch(relevant, &tool_calls) {
@@ -1979,35 +1969,18 @@ fn create_compaction_summary_probe(summary: &JsString, tokens_before: f64) -> Ag
 }
 
 fn should_continue_after_manual_compaction(messages: &[AgentMessage]) -> bool {
-    let mut latest_user_index: isize = -1;
-    let mut latest_assistant_index: isize = -1;
-    let mut latest_completed_assistant_index: isize = -1;
-    for index in (0..messages.len()).rev() {
-        let message = &messages[index];
-        let index = index as isize;
-        if latest_user_index == -1 && matches!(message, AgentMessage::User(_)) {
-            latest_user_index = index;
-        }
-        if latest_assistant_index == -1
-            && let AgentMessage::Assistant(assistant) = message
-        {
-            latest_assistant_index = index;
-            if assistant.stop_reason == StopReason::Aborted || assistant.stop_reason == StopReason::Error {
-                return true;
+    let mut has_later_user_message = false;
+    for message in messages.iter().rev() {
+        match message {
+            AgentMessage::User(_) => has_later_user_message = true,
+            AgentMessage::Assistant(assistant) => {
+                let interrupted = matches!(assistant.stop_reason, StopReason::Aborted | StopReason::Error);
+                return interrupted || has_later_user_message;
             }
-        }
-        if latest_completed_assistant_index == -1
-            && let AgentMessage::Assistant(assistant) = message
-            && assistant.stop_reason != StopReason::Aborted
-            && assistant.stop_reason != StopReason::Error
-        {
-            latest_completed_assistant_index = index;
-        }
-        if latest_user_index != -1 && latest_assistant_index != -1 && latest_completed_assistant_index != -1 {
-            break;
+            _ => {}
         }
     }
-    latest_user_index != -1 && latest_completed_assistant_index < latest_user_index
+    has_later_user_message
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

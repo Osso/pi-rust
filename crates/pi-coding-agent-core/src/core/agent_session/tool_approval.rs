@@ -340,28 +340,7 @@ impl AgentSession {
             let current_user_request = current_user_request.clone();
             Box::pin(async move {
                 let request_decision = session.supervisor_approval_call(&event, current_user_request, approval_preset);
-                let human_session = session.clone();
-                let human_event = event.clone();
-                let ask_human: Option<crate::supervisor::approval_reviewer::SupervisorHumanReviewer> =
-                    if human_session.extension_runner().has_ui() {
-                        Some(Arc::new(move |reason: JsString| {
-                            let human_session = human_session.clone();
-                            let human_event = human_event.clone();
-                            Box::pin(async move {
-                                let Some(reviewer) = human_session.create_tool_approval_human_reviewer(
-                                    &human_event,
-                                    &human_session.extension_runner(),
-                                    Some(reason),
-                                    true,
-                                ) else {
-                                    return Ok(None);
-                                };
-                                (reviewer)().await.map_err(|error| error.message)
-                            })
-                        }))
-                    } else {
-                        None
-                    };
+                let ask_human = session.create_supervisor_human_reviewer(&event);
                 crate::supervisor::approval_reviewer::review_tool_call_with_supervisor(
                     request_decision,
                     ask_human,
@@ -369,6 +348,32 @@ impl AgentSession {
                 )
                 .await
                 .map_err(crate::core::extensions::types::HandlerError::new)
+            })
+        }))
+    }
+
+    fn create_supervisor_human_reviewer(
+        &self,
+        event: &ToolCallEvent,
+    ) -> Option<crate::supervisor::approval_reviewer::SupervisorHumanReviewer> {
+        let session = self.clone();
+        let event = event.clone();
+        if !session.extension_runner().has_ui() {
+            return None;
+        }
+        Some(Arc::new(move |reason: JsString| {
+            let session = session.clone();
+            let event = event.clone();
+            Box::pin(async move {
+                let Some(reviewer) = session.create_tool_approval_human_reviewer(
+                    &event,
+                    &session.extension_runner(),
+                    Some(reason),
+                    true,
+                ) else {
+                    return Ok(None);
+                };
+                reviewer().await.map_err(|error| error.message)
             })
         }))
     }

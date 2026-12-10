@@ -163,44 +163,35 @@ impl AgentSession {
         preparation: &mut crate::core::extensions::types::TreePreparation,
         abort: &AbortSignal,
     ) -> Result<Option<crate::core::extensions::types::SessionTreeSummary>, Option<bool>> {
-        let mut extension_summary = None;
-        if runner.has_handlers("session_before_tree") {
-            let mut event = crate::core::extensions::types::ExtensionEvent::SessionBeforeTree(
-                crate::core::extensions::types::SessionBeforeTreeEvent {
-                    preparation: preparation.clone(),
-                    signal: Some(abort.clone()),
-                },
-            );
-            let emitted = runner.emit(&mut event).await;
-            let result = match emitted {
-                crate::core::extensions::runner::EmitResult::SessionBeforeTree(result) => Some(result),
-                _ => None,
-            };
-            if result.as_ref().is_some_and(|result| result.cancel == Some(true)) {
-                return Err(None);
-            }
-            // A cancel during a side-effect-only hook (no result) still aborts navigation.
-            if abort.aborted() {
-                return Err(Some(true));
-            }
-            if let Some(result) = result {
-                if let Some(summary) = result.summary
-                    && preparation.user_wants_summary
-                {
-                    extension_summary = Some(summary);
-                }
-                if let Some(instructions) = result.custom_instructions {
-                    preparation.custom_instructions = Some(instructions);
-                }
-                if let Some(replace) = result.replace_instructions {
-                    preparation.replace_instructions = Some(replace);
-                }
-                if let Some(next_label) = result.label {
-                    preparation.label = Some(next_label);
-                }
-            }
+        if !runner.has_handlers("session_before_tree") {
+            return Ok(None);
         }
-        Ok(extension_summary)
+        let mut event = crate::core::extensions::types::ExtensionEvent::SessionBeforeTree(
+            crate::core::extensions::types::SessionBeforeTreeEvent {
+                preparation: preparation.clone(),
+                signal: Some(abort.clone()),
+            },
+        );
+        let result = match runner.emit(&mut event).await {
+            crate::core::extensions::runner::EmitResult::SessionBeforeTree(result) => Some(result),
+            _ => None,
+        };
+        if result.as_ref().is_some_and(|result| result.cancel == Some(true)) {
+            return Err(None);
+        }
+        // A cancel during a side-effect-only hook (no result) still aborts navigation.
+        if abort.aborted() {
+            return Err(Some(true));
+        }
+        let Some(result) = result else {
+            return Ok(None);
+        };
+        preparation.custom_instructions = result
+            .custom_instructions
+            .or_else(|| preparation.custom_instructions.take());
+        preparation.replace_instructions = result.replace_instructions.or(preparation.replace_instructions);
+        preparation.label = result.label.or_else(|| preparation.label.take());
+        Ok(result.summary.filter(|_| preparation.user_wants_summary))
     }
 
     pub(super) async fn generate_tree_summary(
@@ -247,61 +238,64 @@ impl AgentSession {
         from_extension: bool,
         label: Option<JsString>,
     ) -> Result<(Option<JsString>, Option<SessionEntry>, bool), AgentSessionError> {
-        let (new_leaf_id, editor_text) = match target_entry.known().as_deref() {
-            Some(crate::core::session_manager::KnownSessionEntry::Message(message))
-                if message.message.role() == "user" =>
-            {
-                let text = match message.message.as_ref() {
-                    AgentMessage::User(user) => user_message_text(&user.content),
-                    _ => JsString::default(),
-                };
-                (message.parent_id.clone(), Some(text))
-            }
-            Some(crate::core::session_manager::KnownSessionEntry::CustomMessage(message)) => {
-                let text = match &message.content {
-                    CustomMessageContent::Text(text) => text.clone(),
-                    CustomMessageContent::Blocks(blocks) => JsString::join(
-                        blocks.iter().filter_map(|block| match block {
-                            TextOrImageContent::Text(text) => Some(&text.text),
-                            TextOrImageContent::Image(_) => None,
-                        }),
-                        "",
-                    ),
-                };
-                (message.parent_id.clone(), Some(text))
-            }
-            _ => (Some(target_id.to_owned()), None),
-        };
-
+        let (new_leaf_id, editor_text) = tree_navigation_destination(target_entry, target_id);
         let summary_text = summary_text.filter(|text| !text.is_empty());
         let label = label.filter(|label| !label.is_empty());
-        let mut summary_entry = None;
         let had_summary = summary_text.is_some();
-        {
+        let summary_entry = {
             let mut manager = lock(&self.inner.session_manager);
-            if let Some(text) = summary_text {
+            let (label_target, summary_entry) = if let Some(text) = summary_text {
                 let summary_id =
                     manager.branch_with_summary(new_leaf_id.as_ref(), &text, summary_details, Some(from_extension))?;
-                summary_entry = manager.get_entry(&summary_id).cloned();
-                if let Some(label) = &label {
-                    manager.append_label_change(&summary_id, Some(label))?;
-                }
+                let entry = manager.get_entry(&summary_id).cloned();
+                (summary_id, entry)
             } else {
                 if let Some(new_leaf_id) = &new_leaf_id {
                     manager.branch(new_leaf_id)?;
                 } else {
                     manager.reset_leaf();
                 }
-                if let Some(label) = &label {
-                    manager.append_label_change(target_id, Some(label))?;
-                }
+                (target_id.to_owned(), None)
+            };
+            if let Some(label) = &label {
+                manager.append_label_change(&label_target, Some(label))?;
             }
-        }
+            summary_entry
+        };
         let (session_context, identities) = lock(&self.inner.session_manager).build_session_context_with_identities();
         self.inner
             .agent
             .set_messages_with_identities(session_context.messages, identities)?;
         self.schedule_idle_compaction();
         Ok((editor_text, summary_entry, had_summary))
+    }
+}
+
+fn tree_navigation_destination(
+    target_entry: &SessionEntry,
+    target_id: &JsString,
+) -> (Option<JsString>, Option<JsString>) {
+    match target_entry.known().as_deref() {
+        Some(crate::core::session_manager::KnownSessionEntry::Message(message)) if message.message.role() == "user" => {
+            let text = match message.message.as_ref() {
+                AgentMessage::User(user) => user_message_text(&user.content),
+                _ => JsString::default(),
+            };
+            (message.parent_id.clone(), Some(text))
+        }
+        Some(crate::core::session_manager::KnownSessionEntry::CustomMessage(message)) => {
+            let text = match &message.content {
+                CustomMessageContent::Text(text) => text.clone(),
+                CustomMessageContent::Blocks(blocks) => JsString::join(
+                    blocks.iter().filter_map(|block| match block {
+                        TextOrImageContent::Text(text) => Some(&text.text),
+                        TextOrImageContent::Image(_) => None,
+                    }),
+                    "",
+                ),
+            };
+            (message.parent_id.clone(), Some(text))
+        }
+        _ => (Some(target_id.to_owned()), None),
     }
 }

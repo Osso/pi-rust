@@ -105,20 +105,19 @@ impl AgentSession {
         options: DrainCoordinationOptions,
     ) -> Result<bool, AgentSessionError> {
         let can_steer_active_turn = self.is_streaming() && options.checkpoint.is_some();
-        if self.is_streaming() {
-            if !can_steer_active_turn {
+        match self.is_streaming() {
+            true if !can_steer_active_turn => {
                 if !self.read_blocked_turn_mailbox_action()? {
                     return Ok(false);
                 }
                 self.stop_agent_run().await;
                 return Box::pin(self.drain_runtime_mailbox_messages(options)).await;
             }
-        } else if !options.trigger_if_idle {
-            return Ok(false);
+            false if !options.trigger_if_idle => return Ok(false),
+            _ => {}
         }
-        let control_db_path = match self.runtime_mailbox_control_db_path() {
-            Some(path) => path,
-            None => return Ok(false),
+        let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
+            return Ok(false);
         };
         let drain_guard = self.inner.runtime_mailbox.drain_lock.lock().await;
         if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
