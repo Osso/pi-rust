@@ -1579,12 +1579,23 @@ async fn hosted_search_blocks_survive_stream_storage_and_replay() {
     )
     .await;
     let body: Value = serde_json::from_str(requests[0]["body"].as_str().unwrap()).unwrap();
-    let blocks = &body["messages"][1]["content"];
-    assert_eq!(blocks[1], search);
-    assert_eq!(blocks[2], result_block);
+    assert_hosted_search_replayed_as_text(&body["messages"][1]["content"]);
+}
+
+/// Encrypted search fields only work on the account that produced them, so the replay
+/// carries the readable summary and the answer text without citations.
+fn assert_hosted_search_replayed_as_text(blocks: &Value) {
+    let replayed = blocks.to_string();
+    assert!(
+        !replayed.contains("opaque") && !replayed.contains("srvtoolu_search"),
+        "{replayed}"
+    );
+    let text = |index: usize| blocks[index]["text"].as_str().unwrap_or_default().to_owned();
+    assert!(text(1).contains("public garden hours"), "{replayed}");
+    assert!(text(2).contains("https://example.org/garden"), "{replayed}");
     assert_eq!(
         blocks[3],
-        json!({"type":"text","text":"The garden is open daily. Admission is free.","citations":[citation]})
+        json!({"type":"text","text":"The garden is open daily. Admission is free."})
     );
 }
 

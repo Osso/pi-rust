@@ -190,18 +190,11 @@ fn convert_assistant_content(
                 if js_trimmed_is_empty(&text.text) {
                     return None;
                 }
-                let mut block = assistant_text_block(&text.text);
-                if let Some(citations) = &text.citations {
-                    block
-                        .as_object_mut()
-                        .expect("text block is an object")
-                        .insert("citations".into(), citations.clone());
-                }
-                Some(block)
+                Some(assistant_text_block(&text.text))
             }
             AssistantContent::Thinking(thinking) => convert_assistant_thinking(thinking, allow_empty_signature),
             AssistantContent::ToolCall(call) => Some(convert_assistant_tool_call(call, is_oauth)),
-            AssistantContent::HostedTool(block) => Some(block.raw.clone()),
+            AssistantContent::HostedTool(_) => unreachable!("hosted blocks must be transformed for Anthropic"),
         })
         .collect();
     (!blocks.is_empty()).then(|| JsValue::Array(blocks))

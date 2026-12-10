@@ -153,9 +153,11 @@ fn hosted_search_projects_to_text_in_responses_payload() {
     }
     assert!(!wire.contains("opaque"));
     assert!(!wire.contains("srvtoolu_1"));
+    // Anthropic gets the same summaries: the encrypted fields only work on the account
+    // that produced them, and a proxy may route the replay through another account.
     let anthropic = anthropic_model();
     let same_api = transform_messages(&context.messages, &anthropic, NOW);
-    assert_eq!(same_api[1], source);
+    assert_eq!(assistant_content(&same_api[1]), content);
 }
 
 #[test]

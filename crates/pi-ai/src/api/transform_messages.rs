@@ -110,19 +110,14 @@ where
                 } else {
                     TextContent::new(&text.text)
                 };
-                if model.api == "anthropic-messages" {
-                    transformed.citations.clone_from(&text.citations);
-                } else {
-                    transformed.citations = None;
-                }
+                // Hosted search citations and results carry encrypted fields that only the
+                // account which produced them accepts; a proxy may route the next request
+                // through another account, so they are never replayed.
+                transformed.citations = None;
                 content.push(AssistantContent::Text(transformed));
             }
             AssistantContent::HostedTool(block) => {
-                if model.api == "anthropic-messages" {
-                    content.push(AssistantContent::HostedTool(block.clone()));
-                } else {
-                    content.push(AssistantContent::Text(TextContent::new(block.summary())));
-                }
+                content.push(AssistantContent::Text(TextContent::new(block.summary())));
             }
             AssistantContent::ToolCall(tool_call) => {
                 content.push(AssistantContent::ToolCall(transform_tool_call(
