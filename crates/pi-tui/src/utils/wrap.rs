@@ -143,69 +143,95 @@ fn wrap_single_line(line: &JsString, width: i128) -> Vec<JsString> {
         return vec![line.clone()];
     }
 
-    let mut wrapped = Vec::new();
-    let mut tracker = AnsiCodeTracker::default();
-    let tokens = split_into_tokens_with_ansi(line);
-    let mut current_line = JsString::default();
-    let mut current_visible_length = 0;
+    let mut wrapper = LineWrapper {
+        width,
+        ..LineWrapper::default()
+    };
+    for token in split_into_tokens_with_ansi(line) {
+        wrapper.push_token(&token);
+    }
+    wrapper.into_lines()
+}
 
-    for token in tokens {
-        let token_visible_length = visible_width(&token);
-        let is_whitespace = is_whitespace_token(&token);
+#[derive(Default)]
+struct LineWrapper {
+    width: i128,
+    wrapped: Vec<JsString>,
+    tracker: AnsiCodeTracker,
+    current_line: JsString,
+    current_width: usize,
+}
 
-        if token_visible_length as i128 > width && !is_whitespace {
-            // Leading indentation stays in front of the broken word instead of becoming a blank row.
-            let indentation_only = is_whitespace_token(&current_line) && (current_visible_length as i128) < width;
-            if current_visible_length > 0 && !indentation_only {
-                let line_to_wrap = current_line.trim_end() + tracker.get_line_end_reset();
-                wrapped.push(line_to_wrap);
-                current_line = tracker.get_active_codes();
-            }
-
-            let mut broken = break_long_word(&token, width, &mut tracker, &std::mem::take(&mut current_line));
-            current_line = broken.pop().unwrap_or_default();
-            wrapped.extend(broken);
-            current_visible_length = visible_width(&current_line);
-            continue;
+impl LineWrapper {
+    fn push_token(&mut self, token: &JsString) {
+        let token_width = visible_width(token);
+        let is_whitespace = is_whitespace_token(token);
+        if token_width as i128 > self.width && !is_whitespace {
+            self.push_long_word(token);
+            return;
         }
-
-        let total_needed = current_visible_length + token_visible_length;
-        if total_needed as i128 > width && current_visible_length > 0 {
-            let dropped_codes = if is_whitespace {
-                extract_ansi_codes(&token)
-            } else {
-                JsString::default()
-            };
-            if is_whitespace {
-                update_tracker_from_text(&token, &mut tracker);
-            }
-            let line_to_wrap = current_line.trim_end() + dropped_codes + tracker.get_line_end_reset();
-            wrapped.push(line_to_wrap);
-            if is_whitespace {
-                current_line = tracker.get_active_codes();
-                current_visible_length = 0;
-                continue;
-            }
-            current_line = tracker.get_active_codes() + &token;
-            current_visible_length = token_visible_length;
-        } else if is_whitespace && total_needed as i128 > width && token.contains("\x1b") {
-            current_line.push_str(extract_ansi_codes(&token));
+        let total_needed = self.current_width + token_width;
+        let overflows = total_needed as i128 > self.width;
+        if overflows && self.current_width > 0 {
+            self.wrap_before_token(token, token_width, is_whitespace);
+            return;
+        }
+        if is_whitespace && overflows && token.contains("\x1b") {
+            self.current_line.push_str(extract_ansi_codes(token));
         } else {
-            current_line.push_str(&token);
-            current_visible_length += token_visible_length;
+            self.current_line.push_str(token);
+            self.current_width += token_width;
         }
-
-        update_tracker_from_text(&token, &mut tracker);
+        update_tracker_from_text(token, &mut self.tracker);
     }
 
-    if !current_line.is_empty() {
-        wrapped.push(current_line);
+    fn push_long_word(&mut self, word: &JsString) {
+        // Keep leading indentation in front of the broken word instead of emitting a blank row.
+        let indentation_only = is_whitespace_token(&self.current_line) && (self.current_width as i128) < self.width;
+        if self.current_width > 0 && !indentation_only {
+            self.wrapped
+                .push(self.current_line.trim_end() + self.tracker.get_line_end_reset());
+            self.current_line = self.tracker.get_active_codes();
+        }
+        let mut broken = break_long_word(
+            word,
+            self.width,
+            &mut self.tracker,
+            &std::mem::take(&mut self.current_line),
+        );
+        self.current_line = broken.pop().unwrap_or_default();
+        self.wrapped.extend(broken);
+        self.current_width = visible_width(&self.current_line);
     }
 
-    if wrapped.is_empty() {
-        vec![JsString::default()]
-    } else {
-        wrapped.iter().map(JsString::trim_end).collect()
+    fn wrap_before_token(&mut self, token: &JsString, token_width: usize, is_whitespace: bool) {
+        let dropped_codes = if is_whitespace {
+            let codes = extract_ansi_codes(token);
+            update_tracker_from_text(token, &mut self.tracker);
+            codes
+        } else {
+            JsString::default()
+        };
+        self.wrapped
+            .push(self.current_line.trim_end() + dropped_codes + self.tracker.get_line_end_reset());
+        self.current_line = self.tracker.get_active_codes();
+        self.current_width = 0;
+        if !is_whitespace {
+            self.current_line.push_str(token);
+            self.current_width = token_width;
+            update_tracker_from_text(token, &mut self.tracker);
+        }
+    }
+
+    fn into_lines(mut self) -> Vec<JsString> {
+        if !self.current_line.is_empty() {
+            self.wrapped.push(self.current_line);
+        }
+        if self.wrapped.is_empty() {
+            vec![JsString::default()]
+        } else {
+            self.wrapped.iter().map(JsString::trim_end).collect()
+        }
     }
 }
 

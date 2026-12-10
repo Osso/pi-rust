@@ -30,46 +30,52 @@ impl Markdown {
         for (index, item) in items.iter().enumerate() {
             let is_last_item = index + 1 == items.len();
             let marker = self.list_item_marker(item, *ordered, start_number, index);
-            let mut first_prefix = JsString::from(indent.clone()) + self.theme.list_bullet(&marker);
-            if let Some(context) = style_context {
-                first_prefix.push_str(&context.style_prefix);
-            }
-            let continuation_prefix =
-                JsString::from(indent.clone()) + JsString::from(" ".repeat(visible_width(&marker)));
-            let item_width = width.saturating_sub(visible_width(&first_prefix)).max(1);
-            let mut rendered_any_line = false;
-
-            for item_token in &item.tokens {
-                if matches!(item_token, Token::List { .. }) {
-                    if !rendered_any_line {
-                        lines.push(first_prefix.clone());
-                    }
-                    lines.extend(self.render_list(item_token, depth + 1, width, style_context));
-                    rendered_any_line = true;
-                    continue;
-                }
-                let item_lines = self.render_token(item_token, item_width, None, style_context);
-                for line in item_lines {
-                    for wrapped in wrap_text_with_ansi(&line, item_width) {
-                        let prefix = if rendered_any_line {
-                            &continuation_prefix
-                        } else {
-                            &first_prefix
-                        };
-                        lines.push(JsString::from(prefix) + wrapped);
-                        rendered_any_line = true;
-                    }
-                }
-            }
-
-            if !rendered_any_line {
-                lines.push(first_prefix);
-            }
+            lines.extend(self.render_list_item(item, &marker, &indent, depth, width, style_context));
             if *loose && !is_last_item {
                 lines.push(JsString::default());
             }
         }
 
+        lines
+    }
+
+    fn render_list_item(
+        &self,
+        item: &ListItem,
+        marker: &JsString,
+        indent: &str,
+        depth: usize,
+        width: usize,
+        style_context: Option<&InlineStyleContext>,
+    ) -> Vec<JsString> {
+        let mut first_prefix = JsString::from(indent) + self.theme.list_bullet(marker);
+        if let Some(context) = style_context {
+            first_prefix.push_str(&context.style_prefix);
+        }
+        let continuation_prefix = JsString::from(indent) + JsString::from(" ".repeat(visible_width(marker)));
+        let item_width = width.saturating_sub(visible_width(&first_prefix)).max(1);
+        let mut lines = Vec::new();
+        for token in &item.tokens {
+            if matches!(token, Token::List { .. }) {
+                if lines.is_empty() {
+                    lines.push(first_prefix.clone());
+                }
+                lines.extend(self.render_list(token, depth + 1, width, style_context));
+                continue;
+            }
+            let item_lines = self.render_token(token, item_width, None, style_context);
+            for wrapped in item_lines.iter().flat_map(|line| wrap_text_with_ansi(line, item_width)) {
+                let prefix = if lines.is_empty() {
+                    &first_prefix
+                } else {
+                    &continuation_prefix
+                };
+                lines.push(JsString::from(prefix) + wrapped);
+            }
+        }
+        if lines.is_empty() {
+            lines.push(first_prefix);
+        }
         lines
     }
 

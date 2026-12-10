@@ -79,29 +79,20 @@ pub fn extract_segments(
     strict_after: bool,
 ) -> Segments {
     let line = &line.into();
-    let mut before = Vec::new();
-    let mut before_width = 0;
-    let mut after = Vec::new();
-    let mut after_width = 0;
-    let mut current_col = 0;
-    let mut index = 0;
-    let mut pending_ansi_before = Vec::new();
-    let mut after_started = false;
     let after_end = after_start + after_len;
     let stop_col = if after_len == 0 { before_end } else { after_end };
-    let mut tracker = AnsiCodeTracker::default();
+    let mut collector = SegmentCollector {
+        before_end,
+        after_range: after_start..after_end,
+        strict_after,
+        ..SegmentCollector::default()
+    };
+    let mut current_col = 0;
+    let mut index = 0;
 
     while index < line.len() {
         if let Some(ansi) = ansi_code_at(line, index) {
-            tracker.process(&ansi.code);
-            if current_col < before_end {
-                pending_ansi_before.extend_from_slice(ansi.code.units());
-            } else if current_col >= after_start
-                && current_col < after_end
-                && (after_started || is_apc_sequence(&ansi.code))
-            {
-                after.extend_from_slice(ansi.code.units());
-            }
+            collector.push_ansi(current_col, &ansi.code);
             index += ansi.length;
             continue;
         }
@@ -109,26 +100,7 @@ pub fn extract_segments(
         let text_end = text_run_end(line.units(), index);
 
         for (segment, width) in measured_graphemes(&line.units()[index..text_end]) {
-            if current_col < before_end && current_col + width <= before_end {
-                before.append(&mut pending_ansi_before);
-                before.extend_from_slice(segment);
-                before_width += width;
-            } else if current_col < after_start && current_col + width > after_start && after_len > 0 {
-                let overlap_width = current_col + width - after_start;
-                after.extend(std::iter::repeat_n(u16::from(b' '), overlap_width));
-                after_width += overlap_width;
-            } else if current_col >= after_start && current_col < after_end {
-                let fits = !strict_after || current_col + width <= after_end;
-                if fits {
-                    if !after_started {
-                        after.extend_from_slice(tracker.get_active_codes().units());
-                        after_started = true;
-                    }
-                    after.extend_from_slice(segment);
-                    after_width += width;
-                }
-            }
-
+            collector.push_grapheme(current_col, segment, width);
             current_col += width;
             if current_col >= stop_col {
                 break;
@@ -140,11 +112,67 @@ pub fn extract_segments(
         }
     }
 
-    Segments {
-        before: JsString::from_utf16(before),
-        before_width,
-        after: JsString::from_utf16(after),
-        after_width,
+    collector.into_segments()
+}
+
+#[derive(Default)]
+struct SegmentCollector {
+    before_end: usize,
+    after_range: std::ops::Range<usize>,
+    strict_after: bool,
+    before: Vec<u16>,
+    before_width: usize,
+    after: Vec<u16>,
+    after_width: usize,
+    pending_ansi_before: Vec<u16>,
+    after_started: bool,
+    tracker: AnsiCodeTracker,
+}
+
+impl SegmentCollector {
+    fn push_ansi(&mut self, col: usize, code: &JsString) {
+        self.tracker.process(code);
+        if col < self.before_end {
+            self.pending_ansi_before.extend_from_slice(code.units());
+        } else if self.after_range.contains(&col) && (self.after_started || is_apc_sequence(code)) {
+            self.after.extend_from_slice(code.units());
+        }
+    }
+
+    fn push_grapheme(&mut self, col: usize, segment: &[u16], width: usize) {
+        let end = col + width;
+        if col < self.before_end && end <= self.before_end {
+            self.before.append(&mut self.pending_ansi_before);
+            self.before.extend_from_slice(segment);
+            self.before_width += width;
+            return;
+        }
+        let crosses_after_start = col < self.after_range.start && end > self.after_range.start;
+        let has_after = self.after_range.start != self.after_range.end;
+        if crosses_after_start && has_after {
+            let overlap_width = end - self.after_range.start;
+            self.after.extend(std::iter::repeat_n(u16::from(b' '), overlap_width));
+            self.after_width += overlap_width;
+            return;
+        }
+        let fits = !self.strict_after || end <= self.after_range.end;
+        if self.after_range.contains(&col) && fits {
+            if !self.after_started {
+                self.after.extend_from_slice(self.tracker.get_active_codes().units());
+                self.after_started = true;
+            }
+            self.after.extend_from_slice(segment);
+            self.after_width += width;
+        }
+    }
+
+    fn into_segments(self) -> Segments {
+        Segments {
+            before: JsString::from_utf16(self.before),
+            before_width: self.before_width,
+            after: JsString::from_utf16(self.after),
+            after_width: self.after_width,
+        }
     }
 }
 

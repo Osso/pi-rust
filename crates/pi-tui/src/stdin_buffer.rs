@@ -502,52 +502,10 @@ fn extract_complete_sequences(buffer: &JsString) -> (Vec<JsString>, JsString) {
     while pos < buffer.len() {
         let remaining = buffer.slice(pos, buffer.len());
         if remaining.starts_with(ESC) {
-            let terminal_reply = is_control_string(&remaining) && is_terminal_reply_header(&remaining);
-            let mut seq_end = 1;
-            let mut emitted = false;
-
-            while seq_end <= remaining.len() {
-                if terminal_reply && let Some(discarded) = terminal_reply_discard_length(&remaining, seq_end) {
-                    pos += discarded;
-                    emitted = true;
-                    break;
-                }
-                let candidate = remaining.slice(0, seq_end);
-                match is_complete_sequence(&candidate) {
-                    SequenceStatus::Complete => {
-                        if candidate == "\x1b\x1b" {
-                            let next = remaining.units().get(seq_end).copied();
-                            if matches!(next, Some(91 | 93 | 79 | 80 | 95)) {
-                                sequences.push(JsString::from(ESC));
-                                pos += 1;
-                                emitted = true;
-                                break;
-                            }
-                        }
-                        let end = extend_over_adjacent_color_scheme_reports(&remaining, seq_end);
-                        sequences.push(remaining.slice(0, end));
-                        pos += end;
-                        emitted = true;
-                        break;
-                    }
-                    SequenceStatus::Incomplete => {
-                        if seq_end == remaining.len() {
-                            break;
-                        }
-                        seq_end += 1;
-                    }
-                    SequenceStatus::NotEscape => {
-                        sequences.push(candidate.clone());
-                        pos += seq_end;
-                        emitted = true;
-                        break;
-                    }
-                }
-            }
-
-            if !emitted {
+            let Some(consumed) = extract_escape_prefix(&remaining, &mut sequences) else {
                 return (sequences, remaining);
-            }
+            };
+            pos += consumed;
         } else {
             let length = first_code_point_length(&remaining);
             sequences.push(remaining.slice(0, length));
@@ -556,4 +514,31 @@ fn extract_complete_sequences(buffer: &JsString) -> (Vec<JsString>, JsString) {
     }
 
     (sequences, JsString::default())
+}
+
+/// Consume a complete escape sequence or discard a terminal reply; leave incomplete input buffered.
+fn extract_escape_prefix(remaining: &JsString, sequences: &mut Vec<JsString>) -> Option<usize> {
+    let terminal_reply = is_control_string(remaining) && is_terminal_reply_header(remaining);
+    for seq_end in 1..=remaining.len() {
+        if terminal_reply && let Some(discarded) = terminal_reply_discard_length(remaining, seq_end) {
+            return Some(discarded);
+        }
+        let candidate = remaining.slice(0, seq_end);
+        let end = match is_complete_sequence(&candidate) {
+            SequenceStatus::Incomplete => continue,
+            SequenceStatus::NotEscape => seq_end,
+            SequenceStatus::Complete => complete_escape_end(remaining, &candidate, seq_end),
+        };
+        sequences.push(remaining.slice(0, end));
+        return Some(end);
+    }
+    None
+}
+
+fn complete_escape_end(remaining: &JsString, candidate: &JsString, seq_end: usize) -> usize {
+    let next = remaining.units().get(seq_end).copied();
+    if candidate == "\x1b\x1b" && matches!(next, Some(91 | 93 | 79 | 80 | 95)) {
+        return 1;
+    }
+    extend_over_adjacent_color_scheme_reports(remaining, seq_end)
 }

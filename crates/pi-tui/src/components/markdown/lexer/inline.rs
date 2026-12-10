@@ -4,87 +4,65 @@ use super::*;
 
 impl Lexer {
     pub(super) fn inline_tokens(&mut self, source: &JsString) -> Vec<Token> {
-        let mut masked = source.clone();
-        if !self.links.is_empty() {
-            masked = mask_reflinks(masked, &self.rules.reflink_search, &self.links);
-        }
-        masked = mask_global(masked, &self.rules.any_punctuation, |_| Some(JsString::from("++")));
-        masked = mask_global(masked, &self.rules.block_skip, |caps| {
-            let length = caps.get(0).map_or(0, |m| m.range().len());
-            let offset = caps.get(2).map_or(0, |m| m.range().len());
-            let repeated = length.saturating_sub(offset + 2);
-            Some(JsString::from("[") + JsString::from("a".repeat(repeated)) + JsString::from("]"))
-        });
-
+        let masked = self.mask_inline_source(source);
         let mut source = source.clone();
-        let mut tokens: Vec<Token> = Vec::new();
+        let mut tokens = Vec::new();
         let mut prev_char = JsString::default();
-        let mut keep_prev_char = false;
 
         while !source.is_empty() {
-            if !keep_prev_char {
+            let token = if let Some(markup) = self.next_inline_markup(&source, &masked, &prev_char) {
                 prev_char = JsString::default();
-            }
-            keep_prev_char = false;
-
-            if let Some(token) = self
-                .escape(&source)
-                .or_else(|| self.tag(&source))
-                .or_else(|| self.link(&source))
-            {
-                source = source.slice(token.raw().len(), source.len());
-                tokens.push(token);
-                continue;
-            }
-
-            if let Some(token) = self.reflink(&source) {
-                source = source.slice(token.raw().len(), source.len());
-                match tokens.last_mut() {
-                    Some(last @ Token::Text { .. }) if matches!(token, Token::Text { .. }) => {
-                        last.merge_inline_text(token.raw(), &token.text());
-                    }
-                    _ => tokens.push(token),
-                }
-                continue;
-            }
-
-            if let Some(token) = self
-                .em_strong(&source, &masked, &prev_char)
-                .or_else(|| self.codespan(&source))
-                .or_else(|| self.br(&source))
-                .or_else(|| self.del(&source))
-                .or_else(|| self.autolink(&source))
-                .or_else(|| if self.in_link { None } else { self.url(&source) })
-            {
-                source = source.slice(token.raw().len(), source.len());
-                tokens.push(token);
-                continue;
-            }
-
-            let text_token = match next_inline_math_start(&source) {
-                Some(end) => self.inline_text(&source.slice(0, end)),
-                None => self.inline_text(&source),
-            };
-            if let Some(token) = text_token {
-                source = source.slice(token.raw().len(), source.len());
-                let raw = token.raw().clone();
+                markup
+            } else {
+                let text = self
+                    .next_inline_text(&source)
+                    .unwrap_or_else(|| panic!("Infinite loop on byte: {}", source.units()[0]));
+                let raw = text.raw();
                 if !raw.ends_with('_')
                     && let Some(last) = raw.units().last().copied()
                 {
                     prev_char = JsString::from_utf16(vec![last]);
                 }
-                keep_prev_char = true;
-                match tokens.last_mut() {
-                    Some(last @ Token::Text { .. }) => last.merge_inline_text(&raw, &token.text()),
-                    _ => tokens.push(token),
-                }
-                continue;
-            }
-
-            panic!("Infinite loop on byte: {}", source.units()[0]);
+                text
+            };
+            source = source.slice(token.raw().len(), source.len());
+            push_inline_token(&mut tokens, token);
         }
-
         tokens
+    }
+
+    fn mask_inline_source(&self, source: &JsString) -> JsString {
+        let mut masked = source.clone();
+        if !self.links.is_empty() {
+            masked = mask_reflinks(masked, &self.rules.reflink_search, &self.links);
+        }
+        masked = mask_global(masked, &self.rules.any_punctuation, |_| Some(JsString::from("++")));
+        mask_global(masked, &self.rules.block_skip, |caps| {
+            let length = caps.get(0).map_or(0, |m| m.range().len());
+            let offset = caps.get(2).map_or(0, |m| m.range().len());
+            let repeated = length.saturating_sub(offset + 2);
+            Some(JsString::from("[") + JsString::from("a".repeat(repeated)) + JsString::from("]"))
+        })
+    }
+
+    fn next_inline_markup(&mut self, source: &JsString, masked: &JsString, prev_char: &JsString) -> Option<Token> {
+        self.escape(source)
+            .or_else(|| self.tag(source))
+            .or_else(|| self.link(source))
+            .or_else(|| self.reflink(source))
+            .or_else(|| self.em_strong(source, masked, prev_char))
+            .or_else(|| self.codespan(source))
+            .or_else(|| self.br(source))
+            .or_else(|| self.del(source))
+            .or_else(|| self.autolink(source))
+            .or_else(|| if self.in_link { None } else { self.url(source) })
+    }
+
+    fn next_inline_text(&self, source: &JsString) -> Option<Token> {
+        match next_inline_math_start(source) {
+            Some(end) => self.inline_text(&source.slice(0, end)),
+            None => self.inline_text(source),
+        }
     }
 
     fn escape(&self, source: &JsString) -> Option<Token> {
@@ -403,6 +381,15 @@ impl Lexer {
             tokens: None,
             inline_source: None,
         })
+    }
+}
+
+fn push_inline_token(tokens: &mut Vec<Token>, token: Token) {
+    match tokens.last_mut() {
+        Some(last @ Token::Text { .. }) if matches!(token, Token::Text { .. }) => {
+            last.merge_inline_text(token.raw(), &token.text());
+        }
+        _ => tokens.push(token),
     }
 }
 

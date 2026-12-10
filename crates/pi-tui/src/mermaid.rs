@@ -2539,24 +2539,11 @@ fn order_ranks(by_rank: &mut [Vec<usize>], edges: &[Edge], ranks: &[usize]) {
     if by_rank.len() < 2 || n < 3 {
         return;
     }
-    let mut parents: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for e in edges {
-        if e.from != e.to && ranks[e.to] > ranks[e.from] {
-            parents[e.to].push(e.from);
-            children[e.from].push(e.to);
-        }
-    }
-
+    let (parents, children) = forward_neighbors(n, edges, ranks);
     let mut pos = vec![0usize; n];
-    let set_pos = |by_rank: &[Vec<usize>], pos: &mut Vec<usize>| {
-        for row in by_rank {
-            for (i, &v) in row.iter().enumerate() {
-                pos[v] = i;
-            }
-        }
-    };
-    set_pos(by_rank, &mut pos);
+    for row in by_rank.iter() {
+        update_rank_positions(row, &mut pos);
+    }
 
     let mut best: Vec<Vec<usize>> = by_rank.to_vec();
     let mut best_crossings = count_crossings(edges, ranks, &pos);
@@ -2564,22 +2551,12 @@ fn order_ranks(by_rank: &mut [Vec<usize>], edges: &[Edge], ranks: &[usize]) {
         return;
     }
 
-    for it in 0..8 {
-        if it % 2 == 0 {
-            for row in by_rank.iter_mut().skip(1) {
-                sort_by_barycenter(row, &parents, &pos);
-                for (i, &v) in row.iter().enumerate() {
-                    pos[v] = i;
-                }
-            }
+    for forward in [true, false].into_iter().cycle().take(8) {
+        if forward {
+            sweep_ranks(by_rank.iter_mut().skip(1), &parents, &mut pos);
         } else {
             let last = by_rank.len() - 1;
-            for row in by_rank[..last].iter_mut().rev() {
-                sort_by_barycenter(row, &children, &pos);
-                for (i, &v) in row.iter().enumerate() {
-                    pos[v] = i;
-                }
-            }
+            sweep_ranks(by_rank[..last].iter_mut().rev(), &children, &mut pos);
         }
         let crossings = count_crossings(edges, ranks, &pos);
         if crossings < best_crossings {
@@ -2591,8 +2568,21 @@ fn order_ranks(by_rank: &mut [Vec<usize>], edges: &[Edge], ranks: &[usize]) {
         }
     }
 
-    for (row, b) in by_rank.iter_mut().zip(best) {
-        *row = b;
+    for (row, best_row) in by_rank.iter_mut().zip(best) {
+        *row = best_row;
+    }
+}
+
+fn sweep_ranks<'a>(rows: impl Iterator<Item = &'a mut Vec<usize>>, neighbors: &[Vec<usize>], pos: &mut [usize]) {
+    for row in rows {
+        sort_by_barycenter(row, neighbors, pos);
+        update_rank_positions(row, pos);
+    }
+}
+
+fn update_rank_positions(row: &[usize], pos: &mut [usize]) {
+    for (index, &node) in row.iter().enumerate() {
+        pos[node] = index;
     }
 }
 
@@ -2637,15 +2627,7 @@ fn count_crossings(edges: &[Edge], ranks: &[usize], pos: &[usize]) -> usize {
 /// minimum `sep` between boxes, which straightens chains and centers branches.
 fn assign_positions(by_rank: &[Vec<usize>], size: &[usize], sep: usize, edges: &[Edge], ranks: &[usize]) -> Vec<usize> {
     let n = size.len();
-    let mut parents: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for e in edges {
-        if e.from != e.to && ranks[e.to] > ranks[e.from] {
-            parents[e.to].push(e.from);
-            children[e.from].push(e.to);
-        }
-    }
-
+    let (parents, children) = forward_neighbors(n, edges, ranks);
     let mut pos = vec![0f64; n];
     for row in by_rank {
         let mut x = 0f64;
@@ -2657,8 +2639,8 @@ fn assign_positions(by_rank: &[Vec<usize>], size: &[usize], sep: usize, edges: &
         }
     }
 
-    for it in 0..10 {
-        if it % 2 == 0 {
+    for forward in [true, false].into_iter().cycle().take(10) {
+        if forward {
             for row in by_rank.iter() {
                 relax_rank(row, &parents, &mut pos, size, sep);
             }
@@ -2674,6 +2656,18 @@ fn assign_positions(by_rank: &[Vec<usize>], size: &[usize], sep: usize, edges: &
         .fold(f64::INFINITY, f64::min);
     let min_left = if min_left.is_finite() { min_left } else { 0.0 };
     (0..n).map(|v| (pos[v] - min_left).round().max(0.0) as usize).collect()
+}
+
+fn forward_neighbors(n: usize, edges: &[Edge], ranks: &[usize]) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+    let mut parents = vec![Vec::new(); n];
+    let mut children = vec![Vec::new(); n];
+    for edge in edges {
+        if edge.from != edge.to && ranks[edge.to] > ranks[edge.from] {
+            parents[edge.to].push(edge.from);
+            children[edge.from].push(edge.to);
+        }
+    }
+    (parents, children)
 }
 
 fn relax_rank(nodes: &[usize], neigh: &[Vec<usize>], pos: &mut [f64], size: &[usize], sep: usize) {
@@ -2731,26 +2725,7 @@ fn wrap_label(label: &str, width: usize, max_lines: usize) -> Vec<String> {
             if !cur.is_empty() {
                 lines.push(std::mem::take(&mut cur));
             }
-            let mut chunk = String::new();
-            let mut chunk_w = 0usize;
-            for grapheme in word.graphemes(true) {
-                let cw = grapheme.width();
-                if chunk_w + cw > width && !chunk.is_empty() {
-                    // Prefer breaking after the last identifier boundary so a long
-                    // token is not sliced mid-segment; fall back to a per-char break.
-                    let carry = match chunk.rfind(LABEL_BREAK_CHARS) {
-                        Some(p) => chunk.split_off(p + 1),
-                        None => String::new(),
-                    };
-                    lines.push(std::mem::take(&mut chunk));
-                    chunk_w = carry.width();
-                    chunk = carry;
-                }
-                chunk.push_str(grapheme);
-                chunk_w += cw;
-            }
-            cur = chunk;
-            cur_w = chunk_w;
+            (cur, cur_w) = wrap_long_label_word(word, width, &mut lines);
         } else if cur.is_empty() {
             cur.push_str(word);
             cur_w = ww;
@@ -2770,25 +2745,49 @@ fn wrap_label(label: &str, width: usize, max_lines: usize) -> Vec<String> {
     if lines.is_empty() {
         lines.push(String::new());
     }
-    if lines.len() > max_lines {
-        lines.truncate(max_lines);
-        if let Some(last) = lines.last_mut() {
-            let target = width.saturating_sub(1).max(1);
-            let mut s = String::new();
-            let mut sw = 0usize;
-            for grapheme in last.graphemes(true) {
-                let cw = grapheme.width();
-                if sw + cw > target {
-                    break;
-                }
-                s.push_str(grapheme);
-                sw += cw;
-            }
-            s.push('…');
-            *last = s;
-        }
-    }
+    truncate_label_lines(&mut lines, width, max_lines);
     lines
+}
+
+fn wrap_long_label_word(word: &str, width: usize, lines: &mut Vec<String>) -> (String, usize) {
+    let mut chunk = String::new();
+    let mut chunk_width = 0;
+    for grapheme in word.graphemes(true) {
+        let grapheme_width = grapheme.width();
+        if chunk_width + grapheme_width > width && !chunk.is_empty() {
+            // Prefer an identifier boundary to a grapheme-by-grapheme break.
+            let carry = match chunk.rfind(LABEL_BREAK_CHARS) {
+                Some(boundary) => chunk.split_off(boundary + 1),
+                None => String::new(),
+            };
+            chunk_width = carry.width();
+            lines.push(std::mem::replace(&mut chunk, carry));
+        }
+        chunk.push_str(grapheme);
+        chunk_width += grapheme_width;
+    }
+    (chunk, chunk_width)
+}
+
+fn truncate_label_lines(lines: &mut Vec<String>, width: usize, max_lines: usize) {
+    if lines.len() <= max_lines {
+        return;
+    }
+    lines.truncate(max_lines);
+    let Some(last) = lines.last_mut() else { return };
+    let target = width.saturating_sub(1).max(1);
+    let mut used = 0;
+    let mut prefix = String::new();
+    for grapheme in last.graphemes(true) {
+        let grapheme_width = grapheme.width();
+        if used + grapheme_width > target {
+            break;
+        }
+        prefix.push_str(grapheme);
+        used += grapheme_width;
+    }
+    prefix.push('…');
+    *last = prefix;
 }
 
 fn fit_label(label: &str, inner: usize) -> String {
@@ -3562,51 +3561,71 @@ fn draw_sequence_items(canvas: &mut Canvas, seq: &Sequence, xs: &[usize], rows: 
             } => {
                 let line_ch = if *dashed { '╌' } else { '─' };
                 if from == to {
-                    let x = xs[*from];
-                    canvas.junction(x, r, R);
-                    canvas.set(x + 1, r, line_ch, Cls::Edge);
-                    canvas.set(x + 2, r, line_ch, Cls::Edge);
-                    canvas.set(x + 3, r, '╮', Cls::Edge);
-                    canvas.set(x + 3, r + 1, '│', Cls::Edge);
-                    canvas.set(x + 1, r + 2, if *head == SeqHead::Cross { '×' } else { '◄' }, Cls::Edge);
-                    canvas.set(x + 2, r + 2, line_ch, Cls::Edge);
-                    canvas.set(x + 3, r + 2, '╯', Cls::Edge);
-                    if let Some(t) = text {
-                        draw_seq_text(canvas, t, x + 5, r + 1, Cls::Text);
-                    }
+                    draw_sequence_self_message(canvas, xs[*from], r, line_ch, head, text.as_deref());
                 } else {
-                    let (x0, x1) = (xs[*from], xs[*to]);
-                    let rightward = x1 > x0;
-                    let arrow_row = if text.is_some() { r + 1 } else { r };
-                    let (lo, hi) = (x0.min(x1), x0.max(x1));
-                    canvas.junction(x0, arrow_row, if rightward { R } else { L });
-                    for x in (lo + 1)..hi {
-                        canvas.set(x, arrow_row, line_ch, Cls::Edge);
-                    }
-                    let head_ch = match (head, rightward) {
-                        (SeqHead::Cross, _) => '×',
-                        (SeqHead::Arrow, true) => '▶',
-                        (SeqHead::Arrow, false) => '◄',
-                    };
-                    let head_x = if rightward { x1 - 1 } else { x1 + 1 };
-                    canvas.set(head_x, arrow_row, head_ch, Cls::Edge);
-                    if let Some(t) = text {
-                        let span = hi - lo - 1;
-                        let t = fit_label(t, span.max(1));
-                        let tx = lo + 1 + span.saturating_sub(t.width()) / 2;
-                        draw_seq_text(canvas, &t, tx, r, Cls::Text);
-                    }
+                    draw_sequence_arrow(canvas, xs[*from], xs[*to], r, line_ch, head, text.as_deref());
                 }
             }
             SeqItem::Note { .. } => {}
             SeqItem::Divider { text } => {
-                for x in 0..canvas.w {
-                    canvas.set(x, r, '─', Cls::Edge);
-                }
-                let t = fit_label(text, canvas.w.saturating_sub(4));
-                draw_seq_text(canvas, &format!(" {t} "), 2, r, Cls::EdgeLabel);
+                (0..canvas.w).for_each(|x| canvas.set(x, r, '─', Cls::Edge));
+                let label = fit_label(text, canvas.w.saturating_sub(4));
+                draw_seq_text(canvas, format!(" {label} ").as_str(), 2, r, Cls::EdgeLabel);
             }
         }
+    }
+}
+
+fn draw_sequence_self_message(
+    canvas: &mut Canvas,
+    x: usize,
+    row: usize,
+    line_ch: char,
+    head: &SeqHead,
+    text: Option<&str>,
+) {
+    canvas.junction(x, row, R);
+    canvas.set(x + 1, row, line_ch, Cls::Edge);
+    canvas.set(x + 2, row, line_ch, Cls::Edge);
+    canvas.set(x + 3, row, '╮', Cls::Edge);
+    canvas.set(x + 3, row + 1, '│', Cls::Edge);
+    let head_ch = if *head == SeqHead::Cross { '×' } else { '◄' };
+    canvas.set(x + 1, row + 2, head_ch, Cls::Edge);
+    canvas.set(x + 2, row + 2, line_ch, Cls::Edge);
+    canvas.set(x + 3, row + 2, '╯', Cls::Edge);
+    if let Some(text) = text {
+        draw_seq_text(canvas, text, x + 5, row + 1, Cls::Text);
+    }
+}
+
+fn draw_sequence_arrow(
+    canvas: &mut Canvas,
+    from: usize,
+    to: usize,
+    row: usize,
+    line_ch: char,
+    head: &SeqHead,
+    text: Option<&str>,
+) {
+    let rightward = to > from;
+    let arrow_row = if text.is_some() { row + 1 } else { row };
+    let (lo, hi) = (from.min(to), from.max(to));
+    canvas.junction(from, arrow_row, if rightward { R } else { L });
+    for x in (lo + 1)..hi {
+        canvas.set(x, arrow_row, line_ch, Cls::Edge);
+    }
+    let head_ch = match (head, rightward) {
+        (SeqHead::Cross, _) => '×',
+        (SeqHead::Arrow, true) => '▶',
+        (SeqHead::Arrow, false) => '◄',
+    };
+    let head_x = if rightward { to - 1 } else { to + 1 };
+    canvas.set(head_x, arrow_row, head_ch, Cls::Edge);
+    if let Some(text) = text {
+        let span = hi - lo - 1;
+        let label = fit_label(text, span.max(1));
+        let text_x = lo + 1 + span.saturating_sub(label.width()) / 2;
+        draw_seq_text(canvas, &label, text_x, row, Cls::Text);
     }
 }
 

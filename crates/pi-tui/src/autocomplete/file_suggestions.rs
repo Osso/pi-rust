@@ -5,35 +5,8 @@ use super::*;
 impl CombinedAutocompleteProvider {
     pub(super) fn get_file_suggestions(&self, prefix: &JsString, target: CompletionTarget) -> Vec<AutocompleteItem> {
         let parsed = parse_path_prefix(prefix);
-        let mut expanded_prefix = parsed.raw_prefix.clone();
-        if expanded_prefix.starts_with("~") {
-            expanded_prefix = match Self::expand_home_path(&expanded_prefix) {
-                Ok(path) => path,
-                Err(_) => return Vec::new(),
-            };
-        }
-
-        let is_root_prefix = ["", "./", "../", "~", "~/", "/"]
-            .iter()
-            .any(|prefix| parsed.raw_prefix == *prefix)
-            || (parsed.is_at_prefix && parsed.raw_prefix.is_empty());
-
-        let (search_dir, search_prefix) = if is_root_prefix || parsed.raw_prefix.ends_with("/") {
-            let dir = if parsed.raw_prefix.starts_with("~") || expanded_prefix.starts_with("/") {
-                expanded_prefix
-            } else {
-                posix_join(&[self.base_path.clone(), expanded_prefix])
-            };
-            (dir, JsString::default())
-        } else {
-            let dir = posix_dirname(&expanded_prefix);
-            let file = posix_basename(&expanded_prefix);
-            let search_dir = if parsed.raw_prefix.starts_with("~") || expanded_prefix.starts_with("/") {
-                dir
-            } else {
-                posix_join(&[self.base_path.clone(), dir])
-            };
-            (search_dir, file)
+        let Some((search_dir, search_prefix)) = self.resolve_file_search(&parsed.raw_prefix) else {
+            return Vec::new();
         };
 
         let Ok(entries) = fs::read_dir(encode_node_utf8(&search_dir)) else {
@@ -48,11 +21,7 @@ impl CombinedAutocompleteProvider {
                 continue;
             }
 
-            let file_type = entry.file_type().ok();
-            let mut is_directory = file_type.is_some_and(|file_type| file_type.is_dir());
-            if !is_directory && file_type.is_some_and(|file_type| file_type.is_symlink()) {
-                is_directory = fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir());
-            }
+            let is_directory = entry_is_directory(&entry);
 
             let relative_path = relative_completion_path(&parsed.raw_prefix, &name);
             let relative_path = to_display_path(&relative_path);
@@ -72,6 +41,30 @@ impl CombinedAutocompleteProvider {
 
         suggestions.sort_by(compare_suggestions);
         suggestions
+    }
+
+    fn resolve_file_search(&self, raw_prefix: &JsString) -> Option<(JsString, JsString)> {
+        let home_relative = raw_prefix.starts_with("~");
+        let expanded = if home_relative {
+            Self::expand_home_path(raw_prefix).ok()?
+        } else {
+            raw_prefix.clone()
+        };
+        let absolute = home_relative || expanded.starts_with("/");
+        let is_root_prefix = ["", "./", "../", "~", "~/", "/"]
+            .iter()
+            .any(|prefix| raw_prefix == *prefix);
+        let (dir, name) = if is_root_prefix || raw_prefix.ends_with("/") {
+            (expanded, JsString::default())
+        } else {
+            (posix_dirname(&expanded), posix_basename(&expanded))
+        };
+        let search_dir = if absolute {
+            dir
+        } else {
+            posix_join(&[self.base_path.clone(), dir])
+        };
+        Some((search_dir, name))
     }
 
     fn score_entry(file_path: &JsString, query: &JsString, is_directory: bool) -> i64 {
@@ -232,4 +225,11 @@ impl CombinedAutocompleteProvider {
         }
         to_display_path(display_base) + normalized_relative_path
     }
+}
+
+fn entry_is_directory(entry: &fs::DirEntry) -> bool {
+    let Ok(file_type) = entry.file_type() else {
+        return false;
+    };
+    file_type.is_dir() || (file_type.is_symlink() && fs::metadata(entry.path()).is_ok_and(|metadata| metadata.is_dir()))
 }
