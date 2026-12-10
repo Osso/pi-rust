@@ -262,6 +262,9 @@ impl ModelRegistry {
     pub fn get_all(&self) -> Vec<Model> {
         lock(&self.state).models.clone()
     }
+    pub fn is_provider_disabled(&self, provider: &str) -> bool {
+        lock(&self.state).disabled_providers.contains(provider)
+    }
     pub fn is_model_disabled(&self, provider: &str, id: &str) -> bool {
         let state = lock(&self.state);
         is_model_disabled_in(&state.disabled_models, provider, id)

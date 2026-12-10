@@ -67,6 +67,7 @@ fn server_state() -> ServerState {
         devices: None,
         crashed_sessions: None,
         restoring: Default::default(),
+        logins: Default::default(),
     }
 }
 

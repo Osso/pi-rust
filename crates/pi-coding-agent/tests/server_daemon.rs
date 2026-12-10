@@ -15,6 +15,8 @@ mod control_db_writer;
 mod device_listener;
 #[path = "server_daemon/device_push.rs"]
 mod device_push;
+#[path = "server_daemon/logins.rs"]
+mod logins;
 #[path = "server_daemon/restore_attach.rs"]
 mod restore_attach;
 #[path = "server_daemon/session_attestation.rs"]

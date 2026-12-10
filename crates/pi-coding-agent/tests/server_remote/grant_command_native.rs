@@ -41,6 +41,7 @@ impl Fixture {
             hub_request: Mutex::new(hub_request),
             crashed_sessions: None,
             restoring: Default::default(),
+            logins: Default::default(),
             devices: None,
         });
         Self {

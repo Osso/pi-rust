@@ -364,6 +364,12 @@ impl CallbackServer {
     }
 
     pub fn close(self) {
+        drop(self);
+    }
+}
+
+impl Drop for CallbackServer {
+    fn drop(&mut self) {
         drop(self.listener.lock().expect("callback listener mutex").take());
         self.shutdown.abort(None);
         self.task.abort();

@@ -20,6 +20,17 @@ pub const DEFAULT_ACCOUNT: &str = "default";
 /// renew the token it was given.
 pub const REFRESH_AHEAD_MS: f64 = 60.0 * 60.0 * 1000.0;
 
+/// Accounts configured in the user's agent directory, independent of any project.
+pub fn configured_accounts(agent_dir: &std::path::Path) -> Result<Vec<String>, CallbackError> {
+    let config = super::config::read_config(&agent_dir.join("claude-bridge.json"));
+    let provider = config.get("provider").unwrap_or(&pi_js_compat::js_json::JsValue::Null);
+    let names = super::account_profiles::configured_names(provider)?;
+    Ok(names.map_or_else(
+        || vec![DEFAULT_ACCOUNT.to_owned()],
+        |names| names.into_iter().map(|name| name.to_utf8_lossy()).collect(),
+    ))
+}
+
 /// The auth.json key holding `account`'s login.
 pub fn auth_key(account: &str) -> String {
     format!("claude-bridge:{account}")

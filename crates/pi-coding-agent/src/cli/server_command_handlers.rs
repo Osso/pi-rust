@@ -130,6 +130,9 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         .map_or_else(|| "undefined".to_owned(), JsString::to_utf8_lossy);
     match command.as_str() {
         "hello" => handle_hello(context),
+        "list_logins" | "start_login" | "finish_login" | "cancel_login" | "logout" => {
+            super::server_logins::dispatch(&command, context).await
+        }
         "list_sessions" => handle_list_sessions(context),
         "start_session" => handle_start_session(context).await,
         "fork_session" => handle_branch_session(context, true).await,

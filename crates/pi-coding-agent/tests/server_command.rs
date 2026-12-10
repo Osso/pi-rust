@@ -64,6 +64,7 @@ async fn restore_keeps_a_session_already_reserved_by_a_client() {
         hub_request: Mutex::new(None),
         crashed_sessions: None,
         restoring: Default::default(),
+        logins: Default::default(),
         devices: None,
     };
     restore_owned_sessions(&state).await.unwrap();
@@ -204,6 +205,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         hub_request: Mutex::new(None),
         crashed_sessions: None,
         restoring: Default::default(),
+        logins: Default::default(),
         devices: None,
     };
 
@@ -566,6 +568,7 @@ async fn run_move_command(frame: Value, worker: Option<Worker>, hub_request: Hub
         hub_request: Mutex::new(Some(hub_request)),
         crashed_sessions: None,
         restoring: Default::default(),
+        logins: Default::default(),
         devices: None,
     };
     handle_command(parse_frame(frame), client, &state).await;
@@ -889,6 +892,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
         hub_request: Mutex::new(None),
         crashed_sessions: None,
         restoring: Default::default(),
+        logins: Default::default(),
         devices: None,
     };
     handle_command(frame, client, &state).await;
@@ -1015,6 +1019,7 @@ async fn native_hub_link_response(frame: &Value) -> Value {
         hub_request: Mutex::new(None),
         crashed_sessions: None,
         restoring: Default::default(),
+        logins: Default::default(),
         devices: None,
     };
     handle_command(parse_frame(frame.clone()), client, &state).await;

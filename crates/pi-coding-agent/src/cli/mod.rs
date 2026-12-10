@@ -33,6 +33,7 @@ pub mod server_hub_requests;
 pub mod server_launch;
 pub mod server_list_directory;
 pub mod server_load;
+pub mod server_logins;
 pub mod server_move_folder;
 pub mod server_move_source;
 pub mod server_move_tail;

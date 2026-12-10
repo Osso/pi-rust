@@ -33,7 +33,7 @@ pub fn load_config(agent_dir: &Path, cwd: &Path, config_dir_name: &str) -> JsVal
     )
 }
 
-fn read_config(path: &Path) -> JsValue {
+pub(super) fn read_config(path: &Path) -> JsValue {
     let result = match std::fs::read(path) {
         Ok(bytes) => {
             js_json::parse_lossless(String::from_utf8_lossy(&bytes).as_ref()).map_err(|error| error.to_string())

@@ -419,6 +419,7 @@ fn initialize_server_state(
         hub_request: Mutex::new(None),
         crashed_sessions: Some(crashed_sessions),
         restoring: Default::default(),
+        logins: Default::default(),
         devices: load_device_registry(settings, clients)?,
     });
     let local_request = create_local_hub_request(&state);

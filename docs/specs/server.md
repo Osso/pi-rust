@@ -85,6 +85,16 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Keep last-known spoke snapshots while offline, mark their entries stale, and request a refresh after reconnection.
 - [x] Reject invalid and duplicate live host links, retry outbound links, and fail forwarded requests when a spoke disconnects.
 
+### Subscription logins
+
+All five commands accept optional `hostId` and use the ordinary hub routing and response envelope. No open session is required. `provider` names a login; the outer frame `id` remains the request correlation ID.
+
+- [x] `list_logins` returns `{logins:[{id,name,loggedIn,expires}]}`. List configured Claude bridge accounts first (agent-directory `claude-bridge.json`, `provider.accountProfiles`, or `default`), then OAuth providers in registry order. Omit bridge accounts when `claude-bridge` is disabled in global settings or models.json. Omit OAuth providers disabled in models.json. `loggedIn` reflects an OAuth entry in the user's auth.json; `expires` is the stored millisecond expiry, or null. Never return tokens.
+- [x] `start_login {provider}` starts an asynchronous OAuth flow and returns `{loginId,url,instructions}` (instructions may be null) or `{loginId,userCode,verificationUri}`. An unknown or disabled provider returns `unknown_login`. Starting another login for that provider cancels the first. Pending logins expire and stop after ten minutes.
+- [x] `finish_login {loginId,code}` submits a pasted code or redirect URL and awaits the flow. If the browser callback already completed, use that result instead. On success persist the credential and return `{id,loggedIn:true,expires}`. Return `login_failed` with the flow error on failure or `unknown_login` for an unknown or expired login.
+- [x] `cancel_login {loginId}` stops the pending flow and returns success.
+- [x] `logout {provider}` removes the provider's credential from auth.json and returns `{id,loggedIn:false}`. Only providers visible in `list_logins` are valid.
+
 ### Local grant administration
 - [x] `list_remote_grants` returns `{ grants: [{ hostId, sessionId, createdAt }] }` from the grantor's [issued store](server-remote-grant-storage.md). Include duplicate entries and return an empty array when there are no records. Do not return tokens, hashes, or extra record fields.
 - [x] `revoke_remote_execution` requires nonempty string `hostId` and `sessionId` without trimming either. Reject invalid input with `invalid_request` and `revoke_remote_execution needs hostId and sessionId`. Remove all grants for that exact pair and return `{}` even when the pair does not exist.

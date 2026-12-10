@@ -103,6 +103,7 @@ pub struct ServerState {
     pub crashed_sessions: Option<tokio::sync::mpsc::UnboundedSender<CrashedSession>>,
     /// Owned sessions not reopened yet after startup.
     pub restoring: super::server_restore::RestoringSessions,
+    pub logins: super::server_logins::PendingLogins,
 }
 
 /// An owned session whose worker exited with a failure status while the server still owned it.
