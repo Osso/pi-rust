@@ -283,14 +283,11 @@ pub fn filter_and_sort_sessions(
     sort_mode: SortMode,
     name_filter: NameFilter,
 ) -> Vec<SessionInfo> {
-    let name_filtered: Vec<SessionInfo> = sessions
+    let name_filtered = sessions
         .iter()
-        .filter(|session| matches_name_filter(session, name_filter))
-        .cloned()
-        .collect();
-    let trimmed = query.trim();
-    if trimmed.is_empty() {
-        return name_filtered;
+        .filter(|session| matches_name_filter(session, name_filter));
+    if query.trim().is_empty() {
+        return name_filtered.cloned().collect();
     }
 
     let parsed = parse_search_query(query);
@@ -298,42 +295,30 @@ pub fn filter_and_sort_sessions(
         return Vec::new();
     }
 
-    if sort_mode == SortMode::Recent {
-        let mut literal_matches = Vec::new();
-        let mut fuzzy_matches = Vec::new();
-        for session in name_filtered {
-            let result = match_session(&session, &parsed);
-            if !result.matches {
-                continue;
-            }
-            if result.literal {
-                literal_matches.push(session);
-            } else {
-                fuzzy_matches.push(session);
-            }
-        }
-        literal_matches.extend(fuzzy_matches);
-        return literal_matches;
-    }
-
-    let mut scored: Vec<(SessionInfo, bool, f64)> = Vec::new();
-    for session in name_filtered {
-        let result = match_session(&session, &parsed);
-        if !result.matches {
-            continue;
-        }
-        scored.push((session, result.literal, result.score));
-    }
-
-    pi_js_compat::array_sort::js_array_sort(&mut scored, |left, right| {
-        if left.1 != right.1 {
-            return if left.1 { -1.0 } else { 1.0 };
-        }
-        if left.2 != right.2 {
-            return left.2 - right.2;
-        }
-        right.0.modified - left.0.modified
+    let matched = name_filtered.filter_map(|session| {
+        let result = match_session(session, &parsed);
+        result.matches.then_some((session, result))
     });
+    if sort_mode == SortMode::Recent {
+        let (literal, fuzzy): (Vec<_>, Vec<_>) = matched.partition(|(_, result)| result.literal);
+        return literal
+            .into_iter()
+            .chain(fuzzy)
+            .map(|(session, _)| session.clone())
+            .collect();
+    }
 
-    scored.into_iter().map(|(session, _, _)| session).collect()
+    let mut scored: Vec<_> = matched.collect();
+    pi_js_compat::array_sort::js_array_sort(&mut scored, compare_session_matches);
+    scored.into_iter().map(|(session, _)| session.clone()).collect()
+}
+
+fn compare_session_matches(left: &(&SessionInfo, MatchResult), right: &(&SessionInfo, MatchResult)) -> f64 {
+    if left.1.literal != right.1.literal {
+        return if left.1.literal { -1.0 } else { 1.0 };
+    }
+    if left.1.score != right.1.score {
+        return left.1.score - right.1.score;
+    }
+    right.0.modified - left.0.modified
 }

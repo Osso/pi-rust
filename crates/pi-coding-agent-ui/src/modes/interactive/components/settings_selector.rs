@@ -400,77 +400,78 @@ fn build_change_handler(
 }
 
 fn apply_row_change(callbacks: &SettingsCallbacks, id: &JsString, new_value: &JsString) {
-    let boolean = new_value == "true";
     let Ok(id) = id.to_utf8() else {
         return;
     };
+    if let Some(callback) = boolean_row_callback(callbacks, id.as_str()) {
+        callback(new_value == "true");
+        return;
+    }
     match id.as_str() {
-        "autocompact" => (callbacks.on_auto_compact_change)(boolean),
-        "show-images" => (callbacks.on_show_images_change)(boolean),
         "image-width-cells" => (callbacks.on_image_width_cells_change)(parse_int(new_value.units(), 10)),
-        "auto-resize-images" => (callbacks.on_auto_resize_images_change)(boolean),
-        "block-images" => (callbacks.on_block_images_change)(boolean),
-        "skill-commands" => (callbacks.on_enable_skill_commands_change)(boolean),
-        "steering-mode" => {
-            if let Some(mode) = SteeringMode::parse(new_value) {
-                (callbacks.on_steering_mode_change)(mode);
-            }
-        }
-        "follow-up-mode" => {
-            if let Some(mode) = SteeringMode::parse(new_value) {
-                (callbacks.on_follow_up_mode_change)(mode);
-            }
-        }
-        "transport" => {
-            if let Some(transport) = parse_transport(new_value) {
-                (callbacks.on_transport_change)(transport);
-            }
-        }
+        "steering-mode" => apply_parsed(SteeringMode::parse(new_value), &callbacks.on_steering_mode_change),
+        "follow-up-mode" => apply_parsed(SteeringMode::parse(new_value), &callbacks.on_follow_up_mode_change),
+        "transport" => apply_parsed(parse_transport(new_value), &callbacks.on_transport_change),
         "http-idle-timeout" => {
-            if let Some((_, timeout_ms)) = HTTP_IDLE_TIMEOUT_CHOICES.iter().find(|(label, _)| new_value == *label) {
-                (callbacks.on_http_idle_timeout_ms_change)(*timeout_ms as f64);
-            }
+            let timeout = HTTP_IDLE_TIMEOUT_CHOICES.iter().find(|(label, _)| new_value == *label);
+            apply_parsed(
+                timeout.map(|(_, ms)| *ms as f64),
+                &callbacks.on_http_idle_timeout_ms_change,
+            );
         }
-        "hide-thinking" => (callbacks.on_hide_thinking_block_change)(boolean),
-        "mermaid-rendering" => {
-            let mode = if new_value == "off" {
-                MermaidRenderingMode::Off
-            } else if new_value == "final" {
-                MermaidRenderingMode::Final
-            } else {
-                MermaidRenderingMode::Streaming
-            };
-            (callbacks.on_mermaid_rendering_mode_change)(mode);
-        }
-        "hide-tool-output" => (callbacks.on_hide_tool_output_change)(boolean),
-        "hide-coordination-messages" => (callbacks.on_hide_coordination_messages_change)(boolean),
-        "collapse-changelog" => (callbacks.on_collapse_changelog_change)(boolean),
-        "quiet-startup" => (callbacks.on_quiet_startup_change)(boolean),
-        "install-telemetry" => (callbacks.on_enable_install_telemetry_change)(boolean),
-        "default-project-trust" => {
-            if let Some(trust) = default_project_trust_from_label(new_value) {
-                (callbacks.on_default_project_trust_change)(trust);
-            }
-        }
-        "double-escape-action" => {
-            if let Some(action) = parse_double_escape(new_value) {
-                (callbacks.on_double_escape_action_change)(action);
-            }
-        }
-        "tree-filter-mode" => {
-            if let Some(mode) = parse_tree_filter(new_value) {
-                (callbacks.on_tree_filter_mode_change)(mode);
-            }
-        }
-        "show-hardware-cursor" => (callbacks.on_show_hardware_cursor_change)(boolean),
+        "mermaid-rendering" => (callbacks.on_mermaid_rendering_mode_change)(mermaid_mode(new_value)),
+        "default-project-trust" => apply_parsed(
+            default_project_trust_from_label(new_value),
+            &callbacks.on_default_project_trust_change,
+        ),
+        "double-escape-action" => apply_parsed(
+            parse_double_escape(new_value),
+            &callbacks.on_double_escape_action_change,
+        ),
+        "tree-filter-mode" => apply_parsed(parse_tree_filter(new_value), &callbacks.on_tree_filter_mode_change),
         "editor-padding" => (callbacks.on_editor_padding_x_change)(parse_int(new_value.units(), 10)),
         "output-padding" => (callbacks.on_output_pad_change)(if new_value == "0" { 0 } else { 1 }),
         "autocomplete-max-visible" => {
             (callbacks.on_autocomplete_max_visible_change)(parse_int(new_value.units(), 10));
         }
-        "clear-on-shrink" => (callbacks.on_clear_on_shrink_change)(boolean),
-        "terminal-progress" => (callbacks.on_show_terminal_progress_change)(boolean),
         "theme" => (callbacks.on_theme_change)(new_value),
         _ => {}
+    }
+}
+
+fn apply_parsed<T>(value: Option<T>, callback: &Rc<dyn Fn(T)>) {
+    if let Some(value) = value {
+        callback(value);
+    }
+}
+
+fn boolean_row_callback<'a>(callbacks: &'a SettingsCallbacks, id: &str) -> Option<&'a dyn Fn(bool)> {
+    let callback = match id {
+        "autocompact" => &callbacks.on_auto_compact_change,
+        "show-images" => &callbacks.on_show_images_change,
+        "auto-resize-images" => &callbacks.on_auto_resize_images_change,
+        "block-images" => &callbacks.on_block_images_change,
+        "skill-commands" => &callbacks.on_enable_skill_commands_change,
+        "hide-thinking" => &callbacks.on_hide_thinking_block_change,
+        "hide-tool-output" => &callbacks.on_hide_tool_output_change,
+        "hide-coordination-messages" => &callbacks.on_hide_coordination_messages_change,
+        "collapse-changelog" => &callbacks.on_collapse_changelog_change,
+        "quiet-startup" => &callbacks.on_quiet_startup_change,
+        "install-telemetry" => &callbacks.on_enable_install_telemetry_change,
+        "show-hardware-cursor" => &callbacks.on_show_hardware_cursor_change,
+        "clear-on-shrink" => &callbacks.on_clear_on_shrink_change,
+        "terminal-progress" => &callbacks.on_show_terminal_progress_change,
+        _ => return None,
+    };
+    Some(callback.as_ref())
+}
+
+fn mermaid_mode(value: &JsString) -> MermaidRenderingMode {
+    if value == "off" {
+        MermaidRenderingMode::Off
+    } else if value == "final" {
+        MermaidRenderingMode::Final
+    } else {
+        MermaidRenderingMode::Streaming
     }
 }

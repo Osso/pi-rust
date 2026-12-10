@@ -72,6 +72,14 @@ struct ResourceItem {
     display_name: JsString,
 }
 
+impl ResourceItem {
+    fn matches_query(&self, lower_query: &JsString) -> bool {
+        self.display_name.to_lowercase().contains(lower_query)
+            || JsString::from(self.resource_type.as_str()).contains(lower_query)
+            || self.path.to_lowercase().contains(lower_query)
+    }
+}
+
 #[derive(Clone)]
 struct ResourceSubgroup {
     resource_type: ResourceType,
@@ -88,7 +96,7 @@ struct ResourceGroup {
     subgroups: Vec<ResourceSubgroup>,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum FlatEntry {
     Group(usize),
     Subgroup(usize, usize),
@@ -222,47 +230,22 @@ impl ResourceList {
             return;
         }
         let lower_query = query.to_lowercase();
-        let groups = self.groups().to_vec();
-        let mut matching_items: HashSet<(usize, usize, usize)> = HashSet::new();
-        for (group_index, group) in groups.iter().enumerate() {
-            for (subgroup_index, subgroup) in group.subgroups.iter().enumerate() {
-                for (item_index, item) in subgroup.items.iter().enumerate() {
-                    if item.display_name.to_lowercase().contains(&lower_query)
-                        || JsString::from(item.resource_type.as_str()).contains(&lower_query)
-                        || item.path.to_lowercase().contains(&lower_query)
-                    {
-                        matching_items.insert((group_index, subgroup_index, item_index));
-                    }
-                }
-            }
-        }
-        let mut matching_subgroups: HashSet<(usize, usize)> = HashSet::new();
-        let mut matching_groups: HashSet<usize> = HashSet::new();
-        for (group_index, group) in groups.iter().enumerate() {
-            for (subgroup_index, subgroup) in group.subgroups.iter().enumerate() {
-                for item_index in 0..subgroup.items.len() {
-                    if matching_items.contains(&(group_index, subgroup_index, item_index)) {
-                        matching_subgroups.insert((group_index, subgroup_index));
-                        matching_groups.insert(group_index);
-                    }
-                }
-            }
-        }
-        self.filtered_items = Vec::new();
+        let mut matching_entries = HashSet::new();
         for entry in &self.flat_items {
-            match *entry {
-                FlatEntry::Group(index) if matching_groups.contains(&index) => {
-                    self.filtered_items.push(*entry);
-                }
-                FlatEntry::Subgroup(group, subgroup) if matching_subgroups.contains(&(group, subgroup)) => {
-                    self.filtered_items.push(*entry);
-                }
-                FlatEntry::Item(group, subgroup, item) if matching_items.contains(&(group, subgroup, item)) => {
-                    self.filtered_items.push(*entry);
-                }
-                _ => {}
+            let FlatEntry::Item(group, subgroup, item) = *entry else {
+                continue;
+            };
+            let resource = &self.groups[group].subgroups[subgroup].items[item];
+            if resource.matches_query(&lower_query) {
+                matching_entries.extend([*entry, FlatEntry::Subgroup(group, subgroup), FlatEntry::Group(group)]);
             }
         }
+        self.filtered_items = self
+            .flat_items
+            .iter()
+            .copied()
+            .filter(|entry| matching_entries.contains(entry))
+            .collect();
         self.select_first_item();
     }
 

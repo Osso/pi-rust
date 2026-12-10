@@ -424,17 +424,9 @@ impl TreeList {
     pub fn handle_input(&mut self, key_data: &JsString) {
         let keybindings = get_keybindings();
         if keybindings.matches(key_data, "tui.select.up") {
-            self.selected_index = if self.selected_index == 0.0 {
-                self.filtered_indices.len() as f64 - 1.0
-            } else {
-                self.selected_index - 1.0
-            };
+            self.move_selection(true);
         } else if keybindings.matches(key_data, "tui.select.down") {
-            self.selected_index = if self.selected_index == self.filtered_indices.len() as f64 - 1.0 {
-                0.0
-            } else {
-                self.selected_index + 1.0
-            };
+            self.move_selection(false);
         } else if keybindings.matches(key_data, "app.tree.foldOrUp") {
             self.fold_or_move_up();
         } else if keybindings.matches(key_data, "app.tree.unfoldOrDown") {
@@ -451,21 +443,39 @@ impl TreeList {
                 self.selected_index + self.max_visible_lines,
             );
         } else if keybindings.matches(key_data, "tui.select.confirm") {
-            if let Some(entry_id) = self.selected_entry_id().cloned()
-                && let Some(on_select) = &self.on_select
-            {
-                on_select(entry_id, self.filter_mode);
-            }
+            self.confirm_selection();
         } else if keybindings.matches(key_data, "tui.select.cancel") {
-            if !self.search_query.is_empty() {
-                self.search_query = JsString::default();
-                self.folded_nodes.clear();
-                self.apply_filter();
-            } else if let Some(on_cancel) = &self.on_cancel {
-                on_cancel();
-            }
+            self.cancel_or_clear_search();
         } else if !self.handle_filter_key(key_data, &keybindings) {
             self.handle_search_and_label_key(key_data, &keybindings);
+        }
+    }
+
+    fn move_selection(&mut self, up: bool) {
+        let last = self.filtered_indices.len() as f64 - 1.0;
+        self.selected_index = match (up, self.selected_index) {
+            (true, 0.0) => last,
+            (true, index) => index - 1.0,
+            (false, index) if index == last => 0.0,
+            (false, index) => index + 1.0,
+        };
+    }
+
+    fn confirm_selection(&self) {
+        if let Some(entry_id) = self.selected_entry_id().cloned()
+            && let Some(on_select) = &self.on_select
+        {
+            on_select(entry_id, self.filter_mode);
+        }
+    }
+
+    fn cancel_or_clear_search(&mut self) {
+        if !self.search_query.is_empty() {
+            self.search_query = JsString::default();
+            self.folded_nodes.clear();
+            self.apply_filter();
+        } else if let Some(on_cancel) = &self.on_cancel {
+            on_cancel();
         }
     }
 
@@ -503,48 +513,29 @@ impl TreeList {
         } else {
             flat_node.indent
         };
-        let connector = if flat_node.show_connector && !flat_node.is_virtual_root_child {
-            if flat_node.is_last { "└─ " } else { "├─ " }
-        } else {
-            ""
-        };
-        let connector_position = if connector.is_empty() {
-            None
-        } else {
-            Some(display_indent.saturating_sub(1))
-        };
-        let total_chars = display_indent * 3;
-        let mut prefix_chars = JsString::default();
-        for character_index in 0..total_chars {
-            let level = character_index / 3;
-            let position_in_level = character_index % 3;
-            let gutter = flat_node.gutters.iter().find(|gutter| gutter.position == level);
-            if let Some(gutter) = gutter {
-                if position_in_level == 0 {
-                    prefix_chars.push_str(if gutter.show { '│' } else { ' ' });
-                } else {
-                    prefix_chars.push_str(' ');
-                }
-            } else if connector_position == Some(level) {
-                if position_in_level == 0 {
-                    prefix_chars.push_str(if flat_node.is_last { '└' } else { '├' });
-                } else if position_in_level == 1 {
-                    let foldable = self.is_foldable(entry_id);
-                    prefix_chars.push_str(if is_folded {
-                        '⊞'
-                    } else if foldable {
-                        '⊟'
-                    } else {
-                        '─'
-                    });
-                } else {
-                    prefix_chars.push_str(' ');
-                }
-            } else {
-                prefix_chars.push_str(' ');
+        let show_connector = flat_node.show_connector && !flat_node.is_virtual_root_child;
+        let connector_position = show_connector.then(|| display_indent.saturating_sub(1));
+        let levels = (0..display_indent).map(|level| {
+            if let Some(gutter) = flat_node.gutters.iter().find(|gutter| gutter.position == level) {
+                return if gutter.show { "│  " } else { "   " };
             }
+            if connector_position == Some(level) {
+                return self.tree_connector(flat_node, entry_id, is_folded);
+            }
+            "   "
+        });
+        JsString::join(levels, "")
+    }
+
+    fn tree_connector(&self, flat_node: &FlatNode, entry_id: &JsString, is_folded: bool) -> &'static str {
+        match (flat_node.is_last, is_folded, self.is_foldable(entry_id)) {
+            (true, true, _) => "└⊞ ",
+            (false, true, _) => "├⊞ ",
+            (true, false, true) => "└⊟ ",
+            (false, false, true) => "├⊟ ",
+            (true, false, false) => "└─ ",
+            (false, false, false) => "├─ ",
         }
-        prefix_chars
     }
 
     fn render_tree_row(&self, i: usize) -> HorizontalViewportRow {

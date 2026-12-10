@@ -368,6 +368,46 @@ impl ModelSelectorComponent {
     pub fn scope(&self) -> &'static str {
         if self.scope == ModelScope::All { "all" } else { "scoped" }
     }
+
+    fn toggle_scope(&mut self) {
+        if self.scope_text.is_none() {
+            return;
+        }
+        self.set_scope(if self.scope == ModelScope::All {
+            ModelScope::Scoped
+        } else {
+            ModelScope::All
+        });
+        if let Some(text) = &self.scope_hint_text {
+            text.borrow_mut().set_text(Self::get_scope_hint_text());
+        }
+    }
+
+    fn move_selection(&mut self, up: bool) {
+        {
+            let mut selection = self.selection.borrow_mut();
+            let length = selection.models.len();
+            if length == 0 {
+                return;
+            }
+            selection.index = match (up, selection.index) {
+                (true, 0) => length - 1,
+                (true, index) => index - 1,
+                (false, index) if index == length - 1 => 0,
+                (false, index) => index + 1,
+            };
+        }
+        self.update_list();
+    }
+
+    fn update_search(&mut self, data: &JsString) {
+        let previous_query = self.search_input.borrow().get_value().clone();
+        self.search_input.borrow_mut().handle_input(data);
+        let query = self.search_input.borrow().get_value().clone();
+        if query != previous_query {
+            self.filter_models(&query);
+        }
+    }
 }
 
 impl Deref for ModelSelectorComponent {
@@ -397,40 +437,11 @@ impl Component for ModelSelectorComponent {
     fn handle_input(&mut self, data: &JsString) {
         let kb = pi_tui::get_keybindings();
         if kb.matches(data, "tui.input.tab") {
-            if self.scope_text.is_some() {
-                self.set_scope(if self.scope == ModelScope::All {
-                    ModelScope::Scoped
-                } else {
-                    ModelScope::All
-                });
-                if let Some(text) = &self.scope_hint_text {
-                    text.borrow_mut().set_text(Self::get_scope_hint_text());
-                }
-            }
-            return;
-        }
-        if kb.matches(data, "tui.select.up") || kb.matches(data, "tui.select.down") {
-            {
-                let mut selection = self.selection.borrow_mut();
-                let length = selection.models.len();
-                if length == 0 {
-                    return;
-                }
-                selection.index = if kb.matches(data, "tui.select.up") {
-                    if selection.index == 0 {
-                        length - 1
-                    } else {
-                        selection.index - 1
-                    }
-                } else {
-                    if selection.index == length - 1 {
-                        0
-                    } else {
-                        selection.index + 1
-                    }
-                };
-            }
-            self.update_list();
+            self.toggle_scope();
+        } else if kb.matches(data, "tui.select.up") {
+            self.move_selection(true);
+        } else if kb.matches(data, "tui.select.down") {
+            self.move_selection(false);
         } else if kb.matches(data, "tui.select.confirm") {
             let model = self.selection.borrow().selected_model();
             if let Some(model) = model {
@@ -439,12 +450,7 @@ impl Component for ModelSelectorComponent {
         } else if kb.matches(data, "tui.select.cancel") {
             (self.on_cancel)();
         } else {
-            let previous_query = self.search_input.borrow().get_value().clone();
-            self.search_input.borrow_mut().handle_input(data);
-            let query = self.search_input.borrow().get_value().clone();
-            if query != previous_query {
-                self.filter_models(&query);
-            }
+            self.update_search(data);
         }
     }
     fn invalidate(&mut self) {

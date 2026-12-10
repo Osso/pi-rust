@@ -176,7 +176,6 @@ pub struct ToolExecutionComponent {
     args_complete: bool,
     result: Option<ToolExecutionResult>,
     converted_images: HashMap<usize, CachedConvertedImage>,
-    hide_component: bool,
     invalidate_requested: Arc<AtomicBool>,
 }
 
@@ -235,7 +234,6 @@ impl ToolExecutionComponent {
             args_complete: false,
             result: None,
             converted_images: HashMap::new(),
-            hide_component: false,
             invalidate_requested: Arc::new(AtomicBool::new(false)),
         };
 
@@ -659,67 +657,54 @@ impl ToolExecutionComponent {
             ThemeBg::ToolSuccessBg
         };
         let bg_fn = background_fn(background);
-
-        // Both renderer and fallback paths always produce content (source sets it in every branch).
-        let has_content = true;
-        self.hide_component = false;
         if self.has_renderer_definition() {
-            let shell = self.get_render_shell();
-            if shell != RenderShell::SelfRender {
-                self.content_box.borrow_mut().set_bg_fn(Some(Rc::clone(&bg_fn)));
-            }
-            if shell == RenderShell::SelfRender {
-                self.self_render_container.borrow_mut().clear();
-            } else {
-                self.content_box.borrow_mut().clear();
-            }
-
-            let call_renderer = if self.should_hide_call_details() {
-                None
-            } else {
-                self.get_call_renderer()
-            };
-            match call_renderer {
-                None => {
-                    self.add_render_child(self.create_call_fallback());
-                }
-                Some(call_renderer) => {
-                    let context = self.get_render_context(self.call_renderer_component.clone());
-                    if let Ok(component) = call_renderer(&self.args, &with_theme(Clone::clone), &context) {
-                        self.call_renderer_component = Some(Rc::clone(&component));
-                        self.add_render_child(component);
-                    } else {
-                        self.call_renderer_component = None;
-                        self.add_render_child(self.create_call_fallback());
-                    }
-                }
-            }
-
-            if shell != RenderShell::SelfRender
-                && let Some(timer_component) = self.create_timer_component()
-            {
-                self.add_render_child(timer_component);
-            }
-
-            if self.result.is_some() {
-                // Hidden renderers still own and update their live renderer state.
-                if let Some(component) = self.render_result_component()
-                    && !self.hide_output
-                {
-                    self.add_render_child(component);
-                }
-            }
+            self.update_renderer_children(bg_fn);
         } else {
             self.content_text.borrow_mut().set_custom_bg_fn(Some(bg_fn));
             self.content_text.borrow_mut().set_text(self.format_tool_execution());
             self.result_renderer_component = self.create_result_fallback();
         }
-
         self.refresh_image_children();
+    }
 
-        if self.has_renderer_definition() && !has_content && self.image_components.is_empty() {
-            self.hide_component = true;
+    fn update_renderer_children(&mut self, bg_fn: pi_tui::components::text::StyleFn) {
+        let shell = self.get_render_shell();
+        if shell == RenderShell::SelfRender {
+            self.self_render_container.borrow_mut().clear();
+        } else {
+            self.content_box.borrow_mut().set_bg_fn(Some(bg_fn));
+            self.content_box.borrow_mut().clear();
         }
+
+        let call = self.render_call_component();
+        self.add_render_child(call);
+        if shell != RenderShell::SelfRender
+            && let Some(timer_component) = self.create_timer_component()
+        {
+            self.add_render_child(timer_component);
+        }
+
+        // Hidden renderers still own and update their live renderer state.
+        if self.result.is_some()
+            && let Some(component) = self.render_result_component()
+            && !self.hide_output
+        {
+            self.add_render_child(component);
+        }
+    }
+
+    fn render_call_component(&mut self) -> ComponentRef {
+        if self.should_hide_call_details() {
+            return self.create_call_fallback();
+        }
+        let Some(call_renderer) = self.get_call_renderer() else {
+            return self.create_call_fallback();
+        };
+        let context = self.get_render_context(self.call_renderer_component.clone());
+        self.call_renderer_component = call_renderer(&self.args, &with_theme(Clone::clone), &context).ok();
+        self.call_renderer_component
+            .clone()
+            .unwrap_or_else(|| self.create_call_fallback())
     }
 
     fn refresh_image_children(&mut self) {
@@ -836,7 +821,7 @@ impl Component for ToolExecutionComponent {
         if self.invalidate_requested.swap(false, Ordering::SeqCst) {
             self.update_display();
         }
-        if self.hide_component || self.is_settled_wait() {
+        if self.is_settled_wait() {
             return Vec::new();
         }
         match self.render_mode() {

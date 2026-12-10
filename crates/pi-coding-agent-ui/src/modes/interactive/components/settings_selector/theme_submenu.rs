@@ -99,6 +99,57 @@ fn active_automatic_theme(state: &ThemeState, terminal_theme: TerminalTheme) -> 
     }
 }
 
+fn automatic_theme_submenu(
+    light: bool,
+    state: &Rc<RefCell<ThemeState>>,
+    callbacks: &Rc<SettingsCallbacks>,
+    themes: &[JsString],
+    current: &JsString,
+    done: SubmenuDone,
+) -> ComponentRef {
+    let (title, description) = if light {
+        ("Light Theme", "Select the theme to use for light terminal appearance")
+    } else {
+        ("Dark Theme", "Select the theme to use for dark terminal appearance")
+    };
+    let preview = callbacks.on_theme_preview.clone();
+    let select_state = state.clone();
+    let select_preview = preview.clone();
+    let selected = done.clone();
+    let cancel_state = state.clone();
+    let cancel_preview = preview.clone();
+    component(SelectSubmenu::new(
+        title,
+        description,
+        theme_items(themes),
+        current,
+        Rc::new(move |value| {
+            let mut state = select_state.borrow_mut();
+            let theme = if light {
+                &mut state.light_theme
+            } else {
+                &mut state.dark_theme
+            };
+            *theme = value.clone();
+            drop(state);
+            preview_current_theme(&select_state, &select_preview);
+            selected(Some(value.clone()));
+        }),
+        Rc::new(move || {
+            preview_current_theme(&cancel_state, &cancel_preview);
+            done(None);
+        }),
+        preview,
+    ))
+}
+
+fn preview_current_theme(state: &RefCell<ThemeState>, preview: &Option<ThemePreviewFn>) {
+    let setting = theme_setting(&state.borrow());
+    if let Some(preview) = preview {
+        preview(&setting);
+    }
+}
+
 impl ThemeSubmenu {
     pub fn new(
         current_theme_setting: &JsString,
@@ -215,67 +266,29 @@ impl ThemeSubmenu {
         let state = self.state.clone();
         let callbacks = self.callbacks.clone();
         let themes = self.available_themes.clone();
+        let (id, label, description, current_value) = if light {
+            (
+                "light-theme",
+                "Light theme",
+                "Theme to use in automatic mode when the terminal is light",
+                self.state.borrow().light_theme.clone(),
+            )
+        } else {
+            (
+                "dark-theme",
+                "Dark theme",
+                "Theme to use in automatic mode when the terminal is dark",
+                self.state.borrow().dark_theme.clone(),
+            )
+        };
         SettingItem {
-            id: if light { "light-theme" } else { "dark-theme" }.into(),
-            label: if light { "Light theme" } else { "Dark theme" }.into(),
-            description: Some(
-                if light {
-                    "Theme to use in automatic mode when the terminal is light"
-                } else {
-                    "Theme to use in automatic mode when the terminal is dark"
-                }
-                .into(),
-            ),
-            current_value: if light {
-                self.state.borrow().light_theme.clone()
-            } else {
-                self.state.borrow().dark_theme.clone()
-            },
+            id: id.into(),
+            label: label.into(),
+            description: Some(description.into()),
+            current_value,
             values: None,
             submenu: Some(Rc::new(move |current, done| {
-                let select_state = state.clone();
-                let select_callbacks = callbacks.clone();
-                let selected = done.clone();
-                let cancel_state = state.clone();
-                let cancel_callbacks = callbacks.clone();
-                let preview_callbacks = callbacks.clone();
-                component(SelectSubmenu::new(
-                    if light { "Light Theme" } else { "Dark Theme" },
-                    if light {
-                        "Select the theme to use for light terminal appearance"
-                    } else {
-                        "Select the theme to use for dark terminal appearance"
-                    },
-                    theme_items(&themes),
-                    current,
-                    Rc::new(move |value| {
-                        {
-                            let mut state = select_state.borrow_mut();
-                            if light {
-                                state.light_theme = value.clone();
-                            } else {
-                                state.dark_theme = value.clone();
-                            }
-                        }
-                        let setting = theme_setting(&select_state.borrow());
-                        if let Some(preview) = &select_callbacks.on_theme_preview {
-                            preview(&setting);
-                        }
-                        selected(Some(value.clone()));
-                    }),
-                    Rc::new(move || {
-                        let setting = theme_setting(&cancel_state.borrow());
-                        if let Some(preview) = &cancel_callbacks.on_theme_preview {
-                            preview(&setting);
-                        }
-                        done(None);
-                    }),
-                    Some(Rc::new(move |value| {
-                        if let Some(preview) = &preview_callbacks.on_theme_preview {
-                            preview(value);
-                        }
-                    })),
-                ))
+                automatic_theme_submenu(light, &state, &callbacks, &themes, current, done)
             })),
         }
     }

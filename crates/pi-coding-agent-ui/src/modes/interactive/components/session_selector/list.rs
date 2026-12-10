@@ -349,33 +349,17 @@ impl SessionList {
         keybindings: &pi_tui::keybindings::KeybindingsManager,
         key_data: &JsString,
     ) -> bool {
-        if keybindings.matches(key_data, "tui.input.tab") {
-            if let Some(callback) = &self.callbacks.on_toggle_scope {
-                callback();
-            }
-        } else if keybindings.matches(key_data, "app.session.toggleSort") {
-            if let Some(callback) = &self.callbacks.on_toggle_sort {
-                callback();
-            }
-        } else if self.keybindings.matches(key_data, "app.session.toggleNamedFilter") {
-            if let Some(callback) = &self.callbacks.on_toggle_name_filter {
-                callback();
-            }
-        } else if keybindings.matches(key_data, "app.session.togglePath") {
-            self.show_path = !self.show_path;
-            if let Some(callback) = &self.callbacks.on_toggle_path {
-                callback(self.show_path);
-            }
+        if self.handle_view_toggle(keybindings, key_data) {
+            return true;
+        }
+        if keybindings.matches(key_data, "app.session.togglePath") {
+            self.toggle_path();
         } else if keybindings.matches(key_data, "app.session.archive") {
             self.request_archive_for_selected_session();
         } else if keybindings.matches(key_data, "app.session.delete") {
             self.start_delete_confirmation_for_selected_session();
         } else if keybindings.matches(key_data, "app.session.rename") {
-            if let Some(selected) = self.selected_node()
-                && let Some(callback) = &self.callbacks.on_rename_session
-            {
-                callback(selected.session.path.clone());
-            }
+            self.request_rename_for_selected_session();
         } else if keybindings.matches(key_data, "app.session.deleteNoninvasive") {
             if self.search_input.get_value().is_empty() {
                 self.start_delete_confirmation_for_selected_session();
@@ -386,6 +370,37 @@ impl SessionList {
             return false;
         }
         true
+    }
+
+    fn handle_view_toggle(&self, keybindings: &pi_tui::keybindings::KeybindingsManager, key_data: &JsString) -> bool {
+        let callback = if keybindings.matches(key_data, "tui.input.tab") {
+            &self.callbacks.on_toggle_scope
+        } else if keybindings.matches(key_data, "app.session.toggleSort") {
+            &self.callbacks.on_toggle_sort
+        } else if self.keybindings.matches(key_data, "app.session.toggleNamedFilter") {
+            &self.callbacks.on_toggle_name_filter
+        } else {
+            return false;
+        };
+        if let Some(callback) = callback {
+            callback();
+        }
+        true
+    }
+
+    fn toggle_path(&mut self) {
+        self.show_path = !self.show_path;
+        if let Some(callback) = &self.callbacks.on_toggle_path {
+            callback(self.show_path);
+        }
+    }
+
+    fn request_rename_for_selected_session(&self) {
+        if let Some(selected) = self.selected_node()
+            && let Some(callback) = &self.callbacks.on_rename_session
+        {
+            callback(selected.session.path.clone());
+        }
     }
 
     /// Selection movement, confirm/cancel, and search typing.

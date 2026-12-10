@@ -406,6 +406,39 @@ impl ScopedModelsSelectorComponent {
         self.refresh();
         self.notify_change();
     }
+
+    fn move_selection(&mut self, up: bool) {
+        if self.filtered_items.is_empty() {
+            return;
+        }
+        let last = self.filtered_items.len() as isize - 1;
+        self.selected_index = match (up, self.selected_index) {
+            (true, 0) => last,
+            (true, index) => index - 1,
+            (false, index) if index == last => 0,
+            (false, index) => index + 1,
+        };
+        self.update_list();
+    }
+
+    fn set_target_models_enabled(&mut self, enabled: bool) {
+        let target_ids = self.target_ids();
+        let targets = target_ids.as_deref();
+        self.enabled_ids = if enabled {
+            enable_all(&self.enabled_ids, &self.all_ids, targets)
+        } else {
+            Some(clear_all(&self.enabled_ids, &self.all_ids, targets))
+        };
+        self.is_dirty = true;
+        self.refresh();
+        self.notify_change();
+    }
+
+    fn persist_selection(&mut self) {
+        (self.callbacks.on_persist)(self.enabled_ids.clone());
+        self.is_dirty = false;
+        self.set_footer_text(self.get_footer_text());
+    }
 }
 
 impl Deref for ScopedModelsSelectorComponent {
@@ -434,27 +467,11 @@ impl Component for ScopedModelsSelectorComponent {
         let keybindings = get_keybindings();
 
         if keybindings.matches(data, "tui.select.up") {
-            if self.filtered_items.is_empty() {
-                return;
-            }
-            self.selected_index = if self.selected_index == 0 {
-                self.filtered_items.len() as isize - 1
-            } else {
-                self.selected_index - 1
-            };
-            self.update_list();
+            self.move_selection(true);
             return;
         }
         if keybindings.matches(data, "tui.select.down") {
-            if self.filtered_items.is_empty() {
-                return;
-            }
-            self.selected_index = if self.selected_index == self.filtered_items.len() as isize - 1 {
-                0
-            } else {
-                self.selected_index + 1
-            };
-            self.update_list();
+            self.move_selection(false);
             return;
         }
 
@@ -471,20 +488,12 @@ impl Component for ScopedModelsSelectorComponent {
         }
 
         if keybindings.matches(data, "app.models.enableAll") {
-            let target_ids = self.target_ids();
-            self.enabled_ids = enable_all(&self.enabled_ids, &self.all_ids, target_ids.as_deref());
-            self.is_dirty = true;
-            self.refresh();
-            self.notify_change();
+            self.set_target_models_enabled(true);
             return;
         }
 
         if keybindings.matches(data, "app.models.clearAll") {
-            let target_ids = self.target_ids();
-            self.enabled_ids = Some(clear_all(&self.enabled_ids, &self.all_ids, target_ids.as_deref()));
-            self.is_dirty = true;
-            self.refresh();
-            self.notify_change();
+            self.set_target_models_enabled(false);
             return;
         }
 
@@ -494,9 +503,7 @@ impl Component for ScopedModelsSelectorComponent {
         }
 
         if keybindings.matches(data, "app.models.save") {
-            (self.callbacks.on_persist)(self.enabled_ids.clone());
-            self.is_dirty = false;
-            self.set_footer_text(self.get_footer_text());
+            self.persist_selection();
             return;
         }
 
