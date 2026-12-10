@@ -1,0 +1,592 @@
+use super::*;
+
+#[tokio::test]
+async fn steer_without_runtime_identity_reports_unavailable_identity() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, true).await;
+    let handles = create_multi_agent_runtime_handles();
+    let result = steer_agent(
+        &store,
+        &handles,
+        &pi_coding_agent::bundled_extensions::agents_core::control_runtime::SteerAgentParams {
+            agent_id: "missing".to_owned().into(),
+            message: "hello".to_owned().into(),
+            ..Default::default()
+        },
+        Some(&ctx),
+    )
+    .expect("steer");
+    assert_eq!(
+        text(&result),
+        "Could not steer agent: subagent runtime identity is unavailable."
+    );
+    // Frozen runtime.ts:2801 uses errorResult (402-412), without an isError flag.
+    assert_eq!(result.is_error, None);
+}
+
+#[tokio::test]
+async fn steering_requests_reject_unknown_agents() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let result = request_agent_steering(
+        &store,
+        &AgentSteeringRequest {
+            agent_id: "missing".to_owned().into(),
+            message: "hello".to_owned().into(),
+            file_refs: None,
+            from_user: None,
+            target_checkpoint: None,
+        },
+        &AgentSteeringRuntimeBinding {
+            actor_agent_id: None,
+            control_db_path: test.control_db_path.clone().into(),
+            session_id: test.session_path,
+        },
+        None,
+    )
+    .expect("steering");
+    match result {
+        pi_coding_agent::bundled_extensions::agents_core::control_runtime::AgentSteeringRequestResult::Err {
+            error,
+            ..
+        } => assert_eq!(error, "Could not steer missing: not_found"),
+        other => panic!("unexpected steering result: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn federation_tool_rejects_unlisted_and_malformed_addresses_without_queueing() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    for host in ["unlisted-federation-user@remote", "@remote", "user@@remote", "user@"] {
+        let result = send_agent_message(
+            &store,
+            &SendAgentMessageParams {
+                message: "private message".into(),
+                to_agent_id: "main".into(),
+                to_session_id: Some("remote-session".into()),
+                to_host: Some(host.into()),
+                ..Default::default()
+            },
+            Some(&ctx),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.is_error, Some(true), "{host}: {:?}", text(&result));
+        assert!(store.list_mailbox_messages().unwrap().is_empty());
+        assert!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
+    use pi_coding_agent::core::federation::{federated_identity, local_federation_user};
+    use pi_coding_agent::core::host_relay_store::{MailboxLinkKind, next_relay_mailbox_for_link};
+    use pi_coding_agent::core::settings_manager::{
+        InMemorySettingsStorage, SettingsManager, SettingsManagerCreateOptions, SettingsScope,
+    };
+
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let user = local_federation_user();
+    let peer = if user == "allison" { "osso" } else { "allison" };
+    let peer = federated_identity(&peer.into(), &"remote".into());
+    // A peer user's daemon on this host relays to that user's other hosts.
+    let local_host = JsString::from(gethostname::gethostname().to_str().unwrap());
+    let local_peer = federated_identity(&"relaying-peer".into(), &local_host);
+    let settings = json!({"server":{"federation":{"allow":[peer, local_peer]}}});
+    let mut settings_storage = InMemorySettingsStorage::new();
+    settings_storage.set(SettingsScope::Global, Some(json::stringify_lossless(&settings)));
+    settings_storage.set(
+        SettingsScope::Project,
+        Some(json::stringify_lossless(&json!({"server":{"federation":{"allow":[]}}}))),
+    );
+    let settings = SettingsManager::from_storage(Box::new(settings_storage), SettingsManagerCreateOptions::default());
+    let session_manager = Arc::new(Mutex::new(
+        SessionManager::in_memory(Some(&JsString::from(&test.cwd)), None).unwrap(),
+    ));
+    let auth = pi_coding_agent::core::auth_storage::AuthStorage::in_memory(json::JsObject::new());
+    let registry = Arc::new(pi_coding_agent::core::model_registry::ModelRegistry::in_memory(auth).unwrap());
+    let mut runner = ExtensionRunner::new(
+        Vec::new(),
+        create_extension_runtime(),
+        &test.cwd,
+        session_manager,
+        registry,
+        Some(Arc::new(Mutex::new(settings))),
+    );
+    runner
+        .bind_core(
+            actions(),
+            context_actions(test.control_db_path.clone(), None, false, None),
+            None,
+        )
+        .unwrap();
+    let ctx = runner.create_context();
+    let path = JsString::from(&test.control_db_path);
+    let empty = send_agent_message(
+        &store,
+        &SendAgentMessageParams {
+            to_agent_id: "main".into(),
+            to_session_id: Some("remote-session".into()),
+            to_host: Some(peer.clone()),
+            ..Default::default()
+        },
+        Some(&ctx),
+        None,
+    )
+    .unwrap();
+    assert_eq!(empty.is_error, Some(true));
+    assert!(list_runtime_mailbox_messages(&path).unwrap().is_empty());
+    let peer_elsewhere = federated_identity(&"relaying-peer".into(), &"elsewhere".into());
+    for (target, expected, link_peer) in [
+        (peer.clone(), peer.clone(), peer),
+        (
+            federated_identity(&user, &"own-remote".into()),
+            "own-remote".into(),
+            "own-remote".into(),
+        ),
+        (peer_elsewhere.clone(), peer_elsewhere, local_peer),
+    ] {
+        let result = send_agent_message(
+            &store,
+            &SendAgentMessageParams {
+                message: "approved message".into(),
+                to_agent_id: "main".into(),
+                to_session_id: Some("remote-session".into()),
+                to_host: Some(target),
+                ..Default::default()
+            },
+            Some(&ctx),
+            None,
+        )
+        .unwrap();
+        assert_eq!(result.is_error, None);
+        let link = if expected == "own-remote" {
+            MailboxLinkKind::Host
+        } else {
+            MailboxLinkKind::Federation
+        };
+        let mailbox = next_relay_mailbox_for_link(&path, &link_peer, None, link)
+            .unwrap()
+            .unwrap();
+        assert_eq!(mailbox.data.get("recipientHost"), Some(&Value::String(expected)));
+        pi_coding_agent::core::host_relay_store::ack_relay_mailbox(&path, &mailbox).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn mailbox_delivers_to_child_session_and_records_outbound_message() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+
+    pi_coding_agent::core::session_control_db::write_session_metadata(&test.control_db_path, &pi_js_compat::js_json::from_value(&json!({"sessionPath":format!("{}/child.jsonl",test.cwd),"id":"child-session","cwd":test.cwd,"createdAt":pi_coding_agent::utils::iso_time::now_iso_string(),"modifiedAt":pi_coding_agent::utils::iso_time::now_iso_string(),"messageCount":0,"firstMessage":""})).unwrap()).unwrap();
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let result = send_agent_message(
+        &store,
+        &SendAgentMessageParams {
+            file_refs: None,
+            message: "hello".to_owned().into(),
+            thread_id: None,
+            to_agent_id: "child".to_owned().into(),
+            to_session_id: Some("child-session".to_owned().into()),
+            to_host: None,
+        },
+        Some(&ctx),
+        None,
+    )
+    .expect("send");
+    assert_eq!(text(&result), "Sent message to child in session child-session.");
+    let details = result.details.expect("details");
+    assert_eq!(details["message"]["fromAgentId"], json!("main"));
+    assert_eq!(details["message"]["toAgentId"], json!("child"));
+
+    let runtime_rows = list_runtime_mailbox_messages(&test.control_db_path).expect("runtime mailbox");
+    assert_eq!(runtime_rows.len(), 1);
+    assert_eq!(runtime_rows[0].recipient.session_id, "child-session");
+    assert_eq!(
+        runtime_rows[0].recipient.agent_id.clone(),
+        Some(JsString::from("child"))
+    );
+    assert_eq!(runtime_rows[0].sender.agent_id, None);
+}
+
+#[tokio::test]
+async fn send_agent_message_rejects_completed_direct_child_without_queueing() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let mut child = seed_child(&store, &test, "child", "child-session");
+    child.lifecycle = AgentLifecycle::Completed;
+    child.revision += 1;
+    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+
+    let timestamp = pi_coding_agent::utils::iso_time::now_iso_string();
+    let session_metadata = json!({
+        "sessionPath": format!("{}/child.jsonl", test.cwd),
+        "id": "child-session",
+        "cwd": test.cwd,
+        "createdAt": timestamp,
+        "modifiedAt": pi_coding_agent::utils::iso_time::now_iso_string(),
+        "messageCount": 0,
+        "firstMessage": "",
+    });
+    let session_metadata = pi_js_compat::js_json::from_value(&session_metadata).unwrap();
+    write_session_metadata(&test.control_db_path, &session_metadata).unwrap();
+
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    for (to_session_id, target) in [
+        (None, "child"),
+        (Some(JsString::from("child-session")), "child in session child-session"),
+    ] {
+        let result = send_agent_message(
+            &store,
+            &SendAgentMessageParams {
+                file_refs: None,
+                message: "do not queue".into(),
+                thread_id: None,
+                to_agent_id: "child".into(),
+                to_session_id,
+                to_host: None,
+            },
+            Some(&ctx),
+            None,
+        )
+        .expect("send result");
+
+        assert_eq!(
+            text(&result),
+            format!("Could not send agent message to {target}: agent is closed; use attach_session_agent.")
+        );
+        assert_eq!(result.is_error, Some(true));
+        let details = result.details.expect("result details");
+        assert_eq!(details["message"]["status"], json!("failed"));
+        assert_eq!(details["message"]["body"], json!("do not queue"));
+        assert!(store.list_mailbox_messages().unwrap().is_empty());
+        assert!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delivery() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let child = seed_child(&store, &test, "child", "saved-session");
+    let session_path = JsString::from("/tmp/saved-session.jsonl");
+    let created_at = pi_coding_agent::utils::iso_time::now_iso_string();
+    let session_metadata = json!({
+        "sessionPath": session_path,
+        "id": "saved-session",
+        "cwd": test.cwd,
+        "createdAt": created_at,
+        "modifiedAt": pi_coding_agent::utils::iso_time::now_iso_string(),
+        "messageCount": 0,
+        "firstMessage": "",
+    });
+    let session_metadata = pi_js_compat::js_json::from_value(&session_metadata).unwrap();
+    write_session_metadata(&test.control_db_path, &session_metadata).unwrap();
+
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let offline_body = JsString::from("Queue for offline main thread");
+    let offline_result = send_agent_message(
+        &store,
+        &SendAgentMessageParams {
+            file_refs: None,
+            message: offline_body.clone(),
+            thread_id: None,
+            to_agent_id: "main".into(),
+            to_session_id: Some("saved-session".into()),
+            to_host: None,
+        },
+        Some(&ctx),
+        None,
+    )
+    .expect("offline main message");
+    assert_eq!(text(&offline_result), "Sent message to session saved-session.");
+    assert_eq!(offline_result.is_error, None);
+
+    let identity = pi_coding_agent::core::runtime_process::read_process_identity(std::process::id()).unwrap();
+    pi_coding_agent::core::session_control_db::register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &pi_coding_agent::core::session_control_db::RuntimeMailboxAddress {
+            session_id: "saved-session".into(),
+            agent_id: Some(child.id.clone()),
+        },
+        identity.pid,
+        Some(&session_path),
+        pi_coding_agent::core::session_control_db::RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some(pi_coding_agent::core::session_control_db::serialize_process_identity(
+                &identity,
+            )),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    assert_attached_child_rejects_main_routes(&store, &test, &ctx);
+
+    let child_body = JsString::from("Approval delivered through child ID");
+    let child_result = send_agent_message(
+        &store,
+        &SendAgentMessageParams {
+            file_refs: None,
+            message: child_body.clone(),
+            thread_id: None,
+            to_agent_id: child.id.clone(),
+            to_session_id: None,
+            to_host: None,
+        },
+        Some(&ctx),
+        None,
+    )
+    .expect("child-addressed message");
+    assert_eq!(text(&child_result), "Sent message to child.");
+    assert_eq!(child_result.is_error, None);
+
+    let messages = store.list_mailbox_messages().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.body.as_ref() == Some(&offline_body))
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.body.as_ref() == Some(&child_body))
+    );
+    let runtime_rows = list_runtime_mailbox_messages(&test.control_db_path).unwrap();
+    assert_eq!(runtime_rows.len(), 2);
+    let offline_route = runtime_rows
+        .iter()
+        .find(|row| row.recipient.agent_id.is_none())
+        .expect("offline main-session route remains queued");
+    assert_eq!(offline_route.recipient.session_id, "saved-session");
+    let child_route = runtime_rows
+        .iter()
+        .find(|row| row.recipient.agent_id.as_ref() == Some(&child.id))
+        .expect("correct child-ID route");
+    assert_eq!(child_route.recipient.session_id, "saved-session");
+}
+
+#[tokio::test]
+async fn detached_terminal_lifecycle_mirror_does_not_create_redundant_transport() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let mut agent = seed_child(&store, &test, "detached", "detached-transcript");
+    let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+        store: Some(Arc::clone(&store)),
+        ..Default::default()
+    });
+    handler
+        .handle(&json!({"method":"agents.list"}), &ctx, None, None)
+        .await
+        .unwrap();
+    agent.detached = Some(true);
+    agent.lifecycle = AgentLifecycle::Completed;
+    agent.revision += 1;
+    store.publish_terminal_outbox_snapshot(&agent).unwrap();
+    assert!(
+        list_runtime_mailbox_messages(&test.control_db_path).unwrap().is_empty(),
+        "detached terminal delivery has its own transport authority"
+    );
+}
+
+#[tokio::test]
+async fn attached_parent_contact_uses_runtime_parent_identity_not_legacy_header() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let mut agent = seed_child(&store, &test, "child", "child-transcript");
+    agent.parent_id = None;
+    agent.origin = Some(pi_coding_agent::core::multi_agent_store::AgentOrigin::Attached);
+    store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
+    let manager = SessionManager::create(
+        &test.cwd.clone().into(),
+        None,
+        Some(pi_coding_agent::core::session_manager::NewSessionOptions {
+            parent_session: Some("/tmp/legacy-parent.jsonl".into()),
+            is_subagent: true,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    let expected = manager.get_session_id().clone();
+    let (_runner, ctx) = test_context_with(
+        &test,
+        Arc::new(Mutex::new(manager)),
+        None,
+        Some(agent.id.to_utf8().unwrap()),
+        true,
+    )
+    .await;
+    let result = contact_parent(
+        &store,
+        &ContactParentParams {
+            message: "request".into(),
+            file_refs: None,
+            thread_id: None,
+        },
+        Some(&ctx),
+    )
+    .unwrap();
+    assert!(text(&result).starts_with("Contacted parent"));
+    let rows = list_runtime_mailbox_messages(&test.control_db_path).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].recipient.session_id, expected);
+    assert_eq!(store.list_mailbox_messages().unwrap()[0].to_agent_id, "main");
+}
+
+#[tokio::test]
+async fn contact_parent_delivers_to_parent_session() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+
+    let (_runner, ctx) = test_context(&test, None, Some("child".to_owned()), false).await;
+    let result = contact_parent(
+        &store,
+        &ContactParentParams {
+            file_refs: None,
+            message: "need input".to_owned().into(),
+            thread_id: None,
+        },
+        Some(&ctx),
+    )
+    .expect("contact");
+    assert_eq!(text(&result), "Contacted parent for Child.");
+    let runtime_rows = list_runtime_mailbox_messages(&test.control_db_path).expect("runtime mailbox");
+    assert_eq!(runtime_rows.len(), 1);
+    assert_eq!(runtime_rows[0].recipient.agent_id, None);
+    assert_eq!(
+        runtime_rows[0].recipient.session_id,
+        ctx.session_manager().expect("session").get_session_id()
+    );
+    assert_eq!(runtime_rows[0].sender.agent_id.clone(), Some(JsString::from("child")));
+}
+
+#[tokio::test]
+async fn wait_coordination_wake_returns_the_supplied_prompt() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "active", "active-transcript");
+    let handles = create_multi_agent_runtime_handles();
+    let waiting_store = Arc::clone(&store);
+    let waiting_handles = handles.clone();
+    let waiting = tokio::spawn(async move { wait_agents(&waiting_store, &waiting_handles, None, None).await });
+    tokio::task::yield_now().await;
+    pi_coding_agent::bundled_extensions::agents_core::runtime::wake_wait_agents_after_coordination(
+        &handles,
+        &"Coordination marker 🦀".into(),
+    );
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(text(&result), "Coordination marker 🦀");
+    assert_eq!(result.details, Some(json!({})));
+}
+
+#[tokio::test]
+async fn wait_tool_claims_coordination_but_bridge_wait_leaves_mail_for_session_delivery() {
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
+        RuntimeMailboxMessageStatus, RuntimeMailboxStoreRef, enqueue_runtime_mailbox_message,
+        read_runtime_mailbox_message, register_runtime_mailbox_listener, release_runtime_mailbox_message_claim,
+    };
+    for bridge in [false, true] {
+        let test = test_dir();
+        let store = store_with_persistence(&test);
+        let (_runner, ctx) = test_context(&test, None, None, false).await;
+        let recipient = RuntimeMailboxAddress {
+            session_id: ctx.session_manager().unwrap().get_session_id(),
+            agent_id: None,
+        };
+        register_runtime_mailbox_listener(
+            &test.control_db_path,
+            &recipient,
+            std::process::id(),
+            Some(&test.session_path),
+            Default::default(),
+        )
+        .unwrap();
+        let message = store
+            .record_outbound_session_message(
+                &pi_coding_agent::core::multi_agent_store::RecordOutboundSessionMessageInput {
+                    from_agent_id: "sender".into(),
+                    to_agent_id: "main".into(),
+                    body: "Receive this once persisted".into(),
+                    thread_id: None,
+                    file_refs: None,
+                },
+            )
+            .unwrap();
+        let id = enqueue_runtime_mailbox_message(
+            &test.control_db_path,
+            &EnqueueRuntimeMailboxMessageInput {
+                recipient_host: None,
+                recipient: recipient.clone(),
+                sender: RuntimeMailboxAddress {
+                    session_id: "sender-session".into(),
+                    agent_id: None,
+                },
+                kind: RuntimeMailboxMessageKind::Message,
+                store_ref: RuntimeMailboxStoreRef {
+                    session_path: test.session_path.clone(),
+                    message_id: message.id.clone(),
+                },
+            },
+        )
+        .unwrap();
+        let handles = create_multi_agent_runtime_handles();
+        if bridge {
+            let handler = create_multi_agent_pi_request_handler(&MultiAgentExtensionOptions {
+                store: Some(Arc::clone(&store)),
+                runtime_handles: Some(handles),
+                ..Default::default()
+            });
+            assert_eq!(
+                handler
+                    .handle(&json!({"method":"agents.wait"}), &ctx, None, None)
+                    .await
+                    .unwrap(),
+                Value::Null
+            );
+            assert_eq!(
+                read_runtime_mailbox_message(&test.control_db_path, id)
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                RuntimeMailboxMessageStatus::Pending
+            );
+        } else {
+            let result = wait_agents(&store, &handles, None, Some(&ctx)).await.unwrap();
+            assert!(text(&result).contains("Receive this once persisted"));
+            assert_eq!(
+                result.details.unwrap()["runtimeMailboxDelivery"],
+                json!({"controlDbPath":test.control_db_path,"messages":[{"id":id,"storeRef":{"sessionPath":test.session_path,"messageId":message.id}}]})
+            );
+            assert_eq!(
+                read_runtime_mailbox_message(&test.control_db_path, id)
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                RuntimeMailboxMessageStatus::Claimed
+            );
+            release_runtime_mailbox_message_claim(&test.control_db_path, id).unwrap();
+        }
+        assert_eq!(
+            store
+                .list_mailbox_messages()
+                .unwrap()
+                .into_iter()
+                .find(|row| row.id == message.id)
+                .unwrap()
+                .status,
+            pi_coding_agent::core::multi_agent_store::MailboxMessageStatus::Pending
+        );
+    }
+}

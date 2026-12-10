@@ -106,90 +106,22 @@ fn native(request: &Value, uncaught: bool) -> Value {
     let _lock = NATIVE_TEST_LOCK.lock().unwrap();
     initialize(request);
     let events = Rc::new(RefCell::new(Vec::<Value>::new()));
-    let change = events.clone();
-    let persist = events.clone();
-    let cancel = events.clone();
-    let mutate = request["mutateCallbacks"].as_bool().unwrap_or(false);
-    let fail_change = request["callbackError"] == "change";
-    let fail_persist = request["callbackError"] == "persist";
-    let fail_cancel = request["callbackError"] == "cancel";
     let mut selector = ScopedModelsSelectorComponent::new(
         ModelsConfig {
             all_models: request["models"].as_array().unwrap().iter().map(model).collect(),
             enabled_model_ids: request["enabled"].as_array().map(|ids| ids.iter().map(units).collect()),
         },
-        ModelsCallbacks {
-            on_change: Rc::new(move |ids| {
-                if uncaught {
-                    println!("change");
-                }
-                emit(&change, "change", ids, mutate, fail_change);
-            }),
-            on_persist: Rc::new(move |ids| {
-                if uncaught {
-                    println!("persist");
-                }
-                emit(&persist, "persist", ids, mutate, fail_persist);
-            }),
-            on_cancel: Rc::new(move || {
-                cancel.borrow_mut().push(json!({"kind":"cancel"}));
-                if fail_cancel {
-                    pi_coding_agent::utils::uncaught::throw_uncaught("Error", "callback cancel");
-                }
-            }),
-        },
+        scoped_models_callbacks(&events, request, uncaught),
     );
     let width = request["width"].as_u64().unwrap() as usize;
+    let children = request["children"].as_bool().unwrap_or(false);
     let snapshot = |selector: &mut ScopedModelsSelectorComponent, error: Option<JsString>| {
-        let lines: Vec<_> = selector
-            .render(width)
-            .iter()
-            .map(|line| line.units().to_vec())
-            .collect();
-        let search = selector.get_search_input();
-        let (search_value, focused) = {
-            let input = search.borrow();
-            (input.get_value().units().to_vec(), pi_tui::Focusable::focused(&*input))
-        };
-        let mut snapshot =
-            json!({"lines":lines,"search":search_value,"focused":focused,"events":events.borrow().clone()});
-        if request["children"].as_bool().unwrap_or(false) {
-            let children: Vec<_> = selector.as_container().map_or_else(Vec::new, |container| {
-                container
-                    .children()
-                    .iter()
-                    .flat_map(|child| child.borrow_mut().render(width))
-                    .map(|line| line.units().to_vec())
-                    .collect()
-            });
-            snapshot["children"] = json!(children);
-        }
-        if let Some(error) = error {
-            snapshot["error"] = json!(error.to_utf8().unwrap());
-        }
-        snapshot
+        selector_snapshot(selector, width, children, &events.borrow(), error)
     };
     let mut snapshots = vec![snapshot(&mut selector, None)];
     let extra = pi_tui::tui::component(InvalidatingChild::default());
     for step in request["steps"].as_array().unwrap() {
-        let mut apply = || match step["op"].as_str().unwrap() {
-            "key" => selector.handle_input(&units(&step["units"])),
-            "search" => {
-                selector
-                    .get_search_input()
-                    .borrow_mut()
-                    .set_value(units(&step["units"]));
-            }
-            "focus" => selector
-                .as_focusable_mut()
-                .unwrap()
-                .set_focused(step["value"].as_bool().unwrap()),
-            "invalidate" => selector.invalidate(),
-            "add" => selector.add_child(extra.clone()),
-            "remove" => selector.remove_child(&extra),
-            "clear" => selector.clear(),
-            value => panic!("unknown step {value}"),
-        };
+        let mut apply = || apply_selector_step(&mut selector, step, &extra);
         let result = if uncaught {
             apply();
             Ok(())
@@ -202,6 +134,95 @@ fn native(request: &Value, uncaught: bool) -> Value {
         ));
     }
     json!(snapshots)
+}
+
+fn scoped_models_callbacks(events: &Rc<RefCell<Vec<Value>>>, request: &Value, uncaught: bool) -> ModelsCallbacks {
+    let change = events.clone();
+    let persist = events.clone();
+    let cancel = events.clone();
+    let mutate = request["mutateCallbacks"].as_bool().unwrap_or(false);
+    let fail_change = request["callbackError"] == "change";
+    let fail_persist = request["callbackError"] == "persist";
+    let fail_cancel = request["callbackError"] == "cancel";
+    ModelsCallbacks {
+        on_change: Rc::new(move |ids| {
+            if uncaught {
+                println!("change");
+            }
+            emit(&change, "change", ids, mutate, fail_change);
+        }),
+        on_persist: Rc::new(move |ids| {
+            if uncaught {
+                println!("persist");
+            }
+            emit(&persist, "persist", ids, mutate, fail_persist);
+        }),
+        on_cancel: Rc::new(move || {
+            cancel.borrow_mut().push(json!({"kind":"cancel"}));
+            if fail_cancel {
+                pi_coding_agent::utils::uncaught::throw_uncaught("Error", "callback cancel");
+            }
+        }),
+    }
+}
+
+fn selector_snapshot(
+    selector: &mut ScopedModelsSelectorComponent,
+    width: usize,
+    children: bool,
+    events: &[Value],
+    error: Option<JsString>,
+) -> Value {
+    let lines: Vec<_> = selector
+        .render(width)
+        .iter()
+        .map(|line| line.units().to_vec())
+        .collect();
+    let search = selector.get_search_input();
+    let (search_value, focused) = {
+        let input = search.borrow();
+        (input.get_value().units().to_vec(), pi_tui::Focusable::focused(&*input))
+    };
+    let mut snapshot = json!({"lines":lines,"search":search_value,"focused":focused,"events":events.to_vec()});
+    if children {
+        snapshot["children"] = json!(render_children(selector, width));
+    }
+    if let Some(error) = error {
+        snapshot["error"] = json!(error.to_utf8().unwrap());
+    }
+    snapshot
+}
+
+fn render_children(selector: &mut ScopedModelsSelectorComponent, width: usize) -> Vec<Vec<u16>> {
+    selector.as_container().map_or_else(Vec::new, |container| {
+        container
+            .children()
+            .iter()
+            .flat_map(|child| child.borrow_mut().render(width))
+            .map(|line| line.units().to_vec())
+            .collect()
+    })
+}
+
+fn apply_selector_step(selector: &mut ScopedModelsSelectorComponent, step: &Value, extra: &pi_tui::tui::ComponentRef) {
+    match step["op"].as_str().unwrap() {
+        "key" => selector.handle_input(&units(&step["units"])),
+        "search" => {
+            selector
+                .get_search_input()
+                .borrow_mut()
+                .set_value(units(&step["units"]));
+        }
+        "focus" => selector
+            .as_focusable_mut()
+            .unwrap()
+            .set_focused(step["value"].as_bool().unwrap()),
+        "invalidate" => selector.invalidate(),
+        "add" => selector.add_child(extra.clone()),
+        "remove" => selector.remove_child(extra),
+        "clear" => selector.clear(),
+        value => panic!("unknown step {value}"),
+    }
 }
 fn key(data: &str) -> Value {
     json!({"op":"key","units":data.encode_utf16().collect::<Vec<_>>()})

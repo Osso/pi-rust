@@ -159,8 +159,27 @@ fn theme() -> Arc<Theme> {
         .unwrap(),
     )
 }
+fn insert_present<T: serde::Serialize>(object: &mut Value, key: &str, value: Option<T>) {
+    if let Some(value) = value {
+        object[key] = json!(value);
+    }
+}
+fn anchor_name(anchor: pi_tui::tui::OverlayAnchor) -> &'static str {
+    use pi_tui::tui::OverlayAnchor;
+    match anchor {
+        OverlayAnchor::Center => "center",
+        OverlayAnchor::TopLeft => "top-left",
+        OverlayAnchor::TopCenter => "top-center",
+        OverlayAnchor::TopRight => "top-right",
+        OverlayAnchor::LeftCenter => "left-center",
+        OverlayAnchor::RightCenter => "right-center",
+        OverlayAnchor::BottomLeft => "bottom-left",
+        OverlayAnchor::BottomCenter => "bottom-center",
+        OverlayAnchor::BottomRight => "bottom-right",
+    }
+}
 fn options(o: ExtensionUiOverlayOptions) -> Value {
-    use pi_tui::tui::{OverlayAnchor, SizeValue};
+    use pi_tui::tui::SizeValue;
     fn size(v: SizeValue) -> Value {
         match v {
             SizeValue::Absolute(n) => json!(n as i64),
@@ -183,22 +202,10 @@ fn options(o: ExtensionUiOverlayOptions) -> Value {
         ("offsetX", o.offset_x),
         ("offsetY", o.offset_y),
     ] {
-        if let Some(v) = v {
-            value[key] = json!(v);
-        }
+        insert_present(&mut value, key, v);
     }
     if let Some(anchor) = o.anchor {
-        value["anchor"] = json!(match anchor {
-            OverlayAnchor::Center => "center",
-            OverlayAnchor::TopLeft => "top-left",
-            OverlayAnchor::TopCenter => "top-center",
-            OverlayAnchor::TopRight => "top-right",
-            OverlayAnchor::LeftCenter => "left-center",
-            OverlayAnchor::RightCenter => "right-center",
-            OverlayAnchor::BottomLeft => "bottom-left",
-            OverlayAnchor::BottomCenter => "bottom-center",
-            OverlayAnchor::BottomRight => "bottom-right",
-        });
+        value["anchor"] = json!(anchor_name(anchor));
     }
     if let Some(m) = o.margin {
         let mut margin = json!({});
@@ -208,9 +215,7 @@ fn options(o: ExtensionUiOverlayOptions) -> Value {
             ("bottom", m.bottom),
             ("left", m.left),
         ] {
-            if let Some(v) = v {
-                margin[key] = json!(v);
-            }
+            insert_present(&mut margin, key, v);
         }
         value["margin"] = margin;
     }
@@ -402,42 +407,9 @@ async fn drive_overlay_script(
     calls: &Arc<Mutex<Vec<Value>>>,
 ) {
     for step in script["steps"].as_array().into_iter().flatten() {
-        if step["ready"] == true {
-            wait_for_process_ready().await;
-        }
-        if let Some(event) = step.get("proc") {
-            use std::io::Write;
-            let path = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL").unwrap();
-            let mut control = std::fs::OpenOptions::new().append(true).open(path).unwrap();
-            writeln!(control, "{event}").unwrap();
-        }
-        if step["exited"] == true {
-            wait_for_process_exit().await;
-            tokio::task::yield_now().await;
-        }
-        if step["running"] == true {
-            let frame = JsString::join(component.render(width), "\n");
-            assert!(
-                frame.contains("● Running"),
-                "exit must not finish before stdio closes: {frame:?}"
-            );
-            assert!(!frame.contains("✓ Done"));
-        }
-        if step["releaseTail"] == true {
-            let path = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL").unwrap();
-            std::fs::write(format!("{path}.release"), "release").unwrap();
-        }
+        apply_process_step(component, step, width).await;
         if let Some(text) = step["waitFor"].as_str() {
-            let mut ready = false;
-            for _ in 0..2000 {
-                if JsString::join(component.render(width), "\n").contains(text) {
-                    ready = true;
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(1));
-                tokio::task::yield_now().await;
-            }
-            assert!(ready, "process frame never contained {text}");
+            wait_for_frame_text(component, width, text).await;
         }
         if step["dispose"] == true {
             component.dispose();
@@ -447,23 +419,10 @@ async fn drive_overlay_script(
         }
 
         if let Some(ms) = step["ms"].as_u64() {
-            for _ in 0..ms {
-                tokio::time::advance(std::time::Duration::from_millis(1)).await;
-                tokio::task::yield_now().await;
-            }
+            advance_clock_ms(ms).await;
         }
-        let input = step["key"].as_str().map(JsString::from).or_else(|| {
-            step["units"]
-                .as_array()
-                .map(|units| JsString::from_utf16(units.iter().map(|u| u.as_u64().unwrap() as u16).collect::<Vec<_>>()))
-        });
-        if let Some(key) = input {
-            if let Some(index) = step["panel"].as_u64() {
-                let p = PANELS.with(|ps| ps.borrow()[index as usize].clone());
-                p.component.handle_input(&key);
-            } else {
-                component.handle_input(&key);
-            }
+        if let Some(key) = step_input(step) {
+            deliver_step_input(component, step, &key);
         }
         tokio::task::yield_now().await;
         calls.lock().unwrap().push(frames(
@@ -471,6 +430,71 @@ async fn drive_overlay_script(
             step["width"].as_u64().unwrap_or(width as u64) as usize,
             script["rawUnitArrays"] == true,
         ));
+    }
+}
+
+async fn apply_process_step(component: &dyn ExtensionUiComponent, step: &Value, width: usize) {
+    if step["ready"] == true {
+        wait_for_process_ready().await;
+    }
+    if let Some(event) = step.get("proc") {
+        use std::io::Write;
+        let path = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL").unwrap();
+        let mut control = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        writeln!(control, "{event}").unwrap();
+    }
+    if step["exited"] == true {
+        wait_for_process_exit().await;
+        tokio::task::yield_now().await;
+    }
+    if step["running"] == true {
+        let frame = JsString::join(component.render(width), "\n");
+        assert!(
+            frame.contains("● Running"),
+            "exit must not finish before stdio closes: {frame:?}"
+        );
+        assert!(!frame.contains("✓ Done"));
+    }
+    if step["releaseTail"] == true {
+        let path = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL").unwrap();
+        std::fs::write(format!("{path}.release"), "release").unwrap();
+    }
+}
+
+async fn wait_for_frame_text(component: &dyn ExtensionUiComponent, width: usize, text: &str) {
+    let mut ready = false;
+    for _ in 0..2000 {
+        if JsString::join(component.render(width), "\n").contains(text) {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        tokio::task::yield_now().await;
+    }
+    assert!(ready, "process frame never contained {text}");
+}
+
+async fn advance_clock_ms(ms: u64) {
+    for _ in 0..ms {
+        tokio::time::advance(std::time::Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+    }
+}
+
+fn step_input(step: &Value) -> Option<JsString> {
+    step["key"].as_str().map(JsString::from).or_else(|| {
+        step["units"]
+            .as_array()
+            .map(|units| JsString::from_utf16(units.iter().map(|u| u.as_u64().unwrap() as u16).collect::<Vec<_>>()))
+    })
+}
+
+fn deliver_step_input(component: &dyn ExtensionUiComponent, step: &Value, key: &JsString) {
+    if let Some(index) = step["panel"].as_u64() {
+        let p = PANELS.with(|ps| ps.borrow()[index as usize].clone());
+        p.component.handle_input(key);
+    } else {
+        component.handle_input(key);
     }
 }
 
@@ -528,42 +552,6 @@ async fn native(request: &Value) -> Value {
         .unwrap();
     json!({"commands":commands,"calls":ui.calls.lock().unwrap().clone()})
 }
-#[tokio::test]
-async fn streaming_panel_retains_raw_typed_units_until_backspace() {
-    native(&json!({"command":"overlay-streaming","scripts":[{"rawPanelProbe":true}]})).await;
-}
-
-#[test]
-fn timestamp_normalization_preserves_exact_padding_and_hour_width() {
-    let border = "\x1b[38;2;59;32;32m│\x1b[39m";
-    for hour in 1..=12 {
-        let mut short = json!(format!("[{hour}:02:03 AM]   {border}"));
-        let mut padded = json!(format!(
-            "[{hour:02}:59:58 PM]{}{}",
-            " ".repeat(if hour < 10 { 2 } else { 3 }),
-            border
-        ));
-        normalize_timestamps(&mut short);
-        normalize_timestamps(&mut padded);
-        assert_eq!(short, padded, "hour {hour}");
-        assert_eq!(
-            short,
-            json!(format!(
-                "[<local-time>]{}{border}",
-                " ".repeat(if hour < 10 { 2 } else { 3 })
-            ))
-        );
-        let mut wrong = json!(format!("[{hour:02}:59:58 PM]         {border}"));
-        normalize_timestamps(&mut wrong);
-        assert_ne!(short, wrong, "extra padding must remain observable");
-    }
-}
-
-#[test]
-#[should_panic(expected = "one-digit timestamp needs one padding space")]
-fn timestamp_normalization_rejects_missing_padding() {
-    normalize_timestamps(&mut json!("[1:02:03 AM]\x1b[38;2;59;32;32m│\x1b[39m"));
-}
 
 async fn wait_for_process_ready() {
     let control = pi_js_compat::process_env::get("OVERLAY_QA_CONTROL").unwrap();
@@ -615,55 +603,6 @@ fn normalize_timestamps(value: &mut Value) {
         }
         _ => {}
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn stack_mounts_later_layers_at_absolute_four_hundred_ms_deadlines() {
-    let request = json!({"command":"overlay-stack","mountClock":true,"scripts":[{"delay":200},{"delay":100},{}]});
-    let result = native(&request).await;
-    let mounts = result["calls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|call| call[0] == "mount")
-        .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(
-        mounts,
-        vec![json!(["mount", 0]), json!(["mount", 400]), json!(["mount", 800])]
-    );
-    assert_eq!(
-        result["calls"].as_array().unwrap().last().unwrap(),
-        &json!(["notify", "Closed in order: Overlay 1, Overlay 2, Overlay 3", "info"])
-    );
-}
-
-// Post-pin TS 4f9e6f8a4; pinned TS throws RangeError for the negative fill repeat at widths <= 3.
-#[tokio::test]
-async fn stack_renders_clamped_fill_rows_at_width_three() {
-    let script = json!({"width":3,"steps":[{"key":"\r"}]});
-    let request = json!({"command":"overlay-stack","scripts":[script, script, script]});
-    let result = native(&request).await;
-    let sgr = regex::Regex::new("\x1b\\[[0-9;]*m").unwrap();
-    let frames = result["calls"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|call| call[0] == "frames")
-        .map(|call| {
-            call[1]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|line| sgr.replace_all(line.as_str().unwrap(), "").into_owned())
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    let (truncated, empty) = ("│.│", "│ │");
-    let mut frame = vec!["╭─╮", truncated, truncated, empty];
-    frame.extend([truncated; 5]);
-    frame.extend([empty, truncated, "╰─╯"]);
-    assert_eq!(frames, vec![frame; 6]);
 }
 
 // Shared support is compiled once per integration target.
@@ -767,11 +706,5 @@ fn assert_example_renderer_dates(runner: &ExtensionRunner) {
     }
 }
 
-#[tokio::test]
-async fn overlay_streaming_renders_local_twelve_hour_timestamp() {
-    let result = native(&json!({"command":"overlay-streaming","scripts":[{"width":80,"steps":[{"ms":2000}]}]})).await;
-    let compact = serde_json::to_string(&result).unwrap();
-    let pattern =
-        regex::Regex::new(r"\[(?:[1-9]|1[0-2]):[0-5][0-9]:[0-5][0-9] [AP]M\] Streaming line 1\.\.\.").unwrap();
-    assert!(pattern.is_match(&compact), "{compact}");
-}
+#[path = "example_overlay_qa_tests/part_1.rs"]
+mod part_1;

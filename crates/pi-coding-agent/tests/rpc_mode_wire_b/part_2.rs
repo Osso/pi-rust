@@ -1,0 +1,453 @@
+use super::*;
+
+#[test]
+fn thinking_timeout_recovery_retries_and_persists() {
+    let mut s = Session::start_with_responses(
+        &[
+            ("PI_HARNESS_THINKING_TIMEOUT_MS", "1000"),
+            ("PI_HARNESS_IMMUTABLE_PARTIALS", "1"),
+        ],
+        r#"[{"pending":true},{"text":"Recovered","endTurn":"done","toolId":"recovered"}]"#,
+    );
+    for command in [
+        json!({"id":"retry-off","type":"set_auto_retry","enabled":false}),
+        json!({"id":"compact-off","type":"set_auto_compaction","enabled":false}),
+    ] {
+        assert_eq!(s.command(command)["success"], true);
+    }
+    assert_eq!(s.prompt("prompt", "Original input")["success"], true);
+    let retry = s.event("auto_retry_start");
+    assert!(retry.to_string().contains("thinking phase exceeded 20 minutes"));
+    assert_eq!(s.event("auto_retry_end")["success"], true);
+    s.settled();
+    let messages = s.command(json!({"id":"messages","type":"get_messages"}));
+    assert_eq!(
+        messages["data"]["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["role"] == "user")
+            .count(),
+        1
+    );
+    assert!(messages.to_string().contains("Recovered"));
+    let record = read_aborted_session_line(s.root.path());
+    let parsed = pi_coding_agent::core::session_manager::parse_session_entries(record.as_str());
+    assert_eq!(parsed.len(), 1);
+    let serialized =
+        pi_coding_agent::core::session_tool_output::serialize_session_entry_for_persistence(&parsed[0]).unwrap();
+    assert_eq!(serialized, record);
+    let round_trip = s.root.path().join("aborted-roundtrip.jsonl");
+    std::fs::write(&round_trip, serialized + "\n").unwrap();
+    assert_eq!(std::fs::read_to_string(round_trip).unwrap(), record + "\n");
+    s.finish("thinking_timeout_recovery_retries_and_persists");
+}
+
+#[test]
+fn rpc_mode_reports_manual_compaction_failures() {
+    let mut s = Session::start_with_responses(
+        &[],
+        r#"[{"text":"Hello there","endTurn":"greeted","toolId":"call-1"},{"text":"Summary of the conversation."}]"#,
+    );
+    assert_eq!(s.prompt("p1", "hello")["success"], true);
+    s.event("agent_end");
+    s.settled();
+    let compact = s.command(json!({"id":"c1","type":"compact"}));
+    assert_eq!(compact["success"], false);
+    assert_eq!(compact["error"], "Nothing to compact (session too small)");
+    let state = s.command(json!({"id":"s1","type":"get_state"}));
+    assert_eq!(state["data"]["isStreaming"], false);
+    s.finish("rpc_mode_reports_manual_compaction_failures");
+}
+
+#[test]
+fn rpc_mode_routes_extension_ui_dialogs() {
+    let mut s = Session::start_with_settings(
+        &[("PI_HARNESS_APPROVAL", "1")],
+        RESPONSES,
+        Some(r#"{"approvalPreset":"ask-me"}"#),
+    );
+    assert_eq!(s.prompt("p1", "hello")["success"], true);
+    let request = decode(&s.rpc.wait_for(|line| line.contains("\"method\":\"select\"")));
+    s.send(&json!({"type":"extension_ui_response","id":request["id"],"value":"Allow once"}).to_string());
+    let end = s.event("agent_end");
+    assert!(end.to_string().contains("Hello there"));
+    s.settled();
+    let state = s.command(json!({"id":"s1","type":"get_state"}));
+    assert_eq!(state["data"]["isStreaming"], false);
+    s.finish("rpc_mode_routes_extension_ui_dialogs");
+}
+
+#[test]
+fn rpc_startup_input_routes_dialog_replies_and_queues_commands_until_binding_finishes() {
+    let mut s = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"startupDialog":true}"#)]);
+    let request = s.event("extension_ui_request");
+    s.send(r#"{"id":"queued-state","type":"get_state"}"#);
+    s.send(&json!({"type":"extension_ui_response","id":request["id"],"value":"two"}).to_string());
+    assert_eq!(s.response("queued-state")["success"], true);
+    assert_eq!(s.report("startup-dialog.json"), r#"{"value":"two"}"#);
+    s.finish("rpc_startup_input_routes_dialog_replies_and_queues_commands_until_binding_finishes");
+}
+
+#[test]
+fn rpc_startup_eof_cancels_pending_dialogs_and_shuts_down() {
+    let mut s = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"startupDialog":true}"#)]);
+    let request = s.event("extension_ui_request");
+    assert_eq!(request["method"], "select");
+    let (lines, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    assert!(error.is_empty(), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(s.root.path().join("state/startup-dialog.json")).unwrap(),
+        r#"{"value":null}"#
+    );
+    golden(
+        "rpc_startup_eof_cancels_pending_dialogs_and_shuts_down",
+        &s.normalizer,
+        &lines,
+    );
+}
+
+#[test]
+fn rpc_mode_continues_an_interrupted_restored_session() {
+    let mut s = Session::start_with(&[("PI_HARNESS_RESUME", "1")]);
+    s.event("agent_end");
+    s.settled();
+    let state = s.command(json!({"id":"s1","type":"get_state"}));
+    assert_eq!(state["data"]["isStreaming"], false);
+    let messages = s.command(json!({"id":"m1","type":"get_messages"}));
+    assert!(messages.to_string().contains("Hello there"));
+    assert_eq!(s.command(json!({"id":"c1","type":"continue"}))["success"], true);
+    s.settled();
+    s.finish("rpc_mode_continues_an_interrupted_restored_session");
+}
+
+#[test]
+fn rpc_call_tool_returns_success_and_inactive_responses() {
+    let mut s = Session::start();
+    let response = s.command(
+        json!({"id":"remote-1","type":"call_tool","toolName":"end_turn","params":{"reason":"Fixture complete"}}),
+    );
+    assert_eq!(response["success"], true);
+    assert_eq!(response["data"]["result"]["details"]["reason"], "Fixture complete");
+    let response = s.command(json!({"id":"remote-2","type":"call_tool","toolName":"not-active","params":{}}));
+    assert_eq!(response["success"], false);
+    assert_eq!(response["error"], "Tool is not active: not-active");
+    s.finish("rpc_call_tool_returns_success_and_inactive_responses");
+}
+
+#[test]
+fn rpc_cycle_model_backward_selects_previous_scoped_model() {
+    let config = tempfile::tempdir().unwrap();
+    let models_json = config.path().join("models.json");
+    std::fs::write(
+        &models_json,
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","apiKey":"fixture-key","models":[{"id":"first","name":"First"},{"id":"middle","name":"Middle"},{"id":"last","name":"Last"}]}}}"#,
+    )
+    .unwrap();
+    let mut s = Session::start_with(&[("PI_HARNESS_MODELS_JSON", models_json.to_str().unwrap())]);
+    let scope = s
+        .command(json!({"id":"scope","type":"set_scoped_models","models":["local/first","local/middle","local/last"]}));
+    assert_eq!(scope["success"], true, "{scope}");
+    let selected = s.command(json!({"id":"set","type":"set_model","provider":"local","modelId":"middle"}));
+    assert_eq!(selected["success"], true, "{selected}");
+    for (direction, expected) in [
+        (Some("backward"), "first"),
+        (Some("backward"), "last"),
+        (Some("forward"), "first"),
+        (None, "middle"),
+    ] {
+        let mut command = json!({"id":"cycle","type":"cycle_model"});
+        if let Some(direction) = direction {
+            command["direction"] = json!(direction);
+        }
+        let result = s.command(command);
+        assert_eq!(result["success"], true, "{result}");
+        assert_eq!(result["data"]["model"]["id"], expected);
+        assert_eq!(result["data"]["isScoped"], true);
+        let state = s.command(json!({"id":"state","type":"get_state"}));
+        assert_eq!(state["data"]["model"]["id"], expected);
+    }
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
+fn rpc_cycle_model_rejects_invalid_direction() {
+    let mut s = Session::start();
+    for direction in [json!("sideways"), json!(17), Value::Null] {
+        let response = s.command(json!({"id":"cycle","type":"cycle_model","direction":direction}));
+        assert_eq!(response["success"], false, "{response}");
+        assert!(response["error"].as_str().unwrap().contains("direction"), "{response}");
+    }
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
+fn rpc_model_commands_return_registry_models_unchanged() {
+    const KEPT_COMPAT: &str = r#""compat":{"zeta":"z","supportsStore":false,"alpha":[1]}"#;
+    let config = tempfile::tempdir().expect("models.json dir");
+    let models_json = config.path().join("models.json");
+    std::fs::write(
+        &models_json,
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","apiKey":"fixture-key","models":[{"unknownBefore":{"b":1},"id":"kept","name":"Kept","contextWindow":32,"compat":{"zeta":"z","supportsStore":false,"alpha":[1]},"unknownAfter":"after"}]}}}"#,
+    )
+    .expect("write models.json");
+    let mut session = Session::start_with(&[("PI_HARNESS_MODELS_JSON", models_json.to_str().unwrap())]);
+
+    for command in [
+        json!({"id":"available","type":"get_available_models"}),
+        json!({"id":"select","type":"set_model","provider":"local","modelId":"kept"}),
+        json!({"id":"state","type":"get_state"}),
+    ] {
+        session.send(&command.to_string());
+        let native = session.rpc.wait_for_id(command["id"].as_str().unwrap());
+        assert!(native.contains(KEPT_COMPAT), "{native}");
+        assert!(!native.contains("unknownAfter"), "{native}");
+    }
+    session.finish("rpc_model_commands_return_registry_models_unchanged");
+}
+
+#[cfg(unix)]
+#[test]
+fn rpc_share_session_uses_gh_flow_and_viewer_url() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = tempfile::tempdir().expect("fake gh directory");
+    let gh = bin.path().join("gh");
+    let fake_gh = r#"#!/usr/bin/python3
+import sys
+
+args = sys.argv[1:]
+if args == ["auth", "status"]:
+    raise SystemExit(0)
+if args[:3] == ["gist", "create", "--public=false"]:
+    print("https://gist.github.com/fixture-id")
+    raise SystemExit(0)
+raise SystemExit(64)
+"#;
+    std::fs::write(&gh, fake_gh).expect("fake gh script");
+    let mut permissions = std::fs::metadata(&gh).unwrap().permissions();
+    permissions.set_mode(0o755);
+    std::fs::set_permissions(&gh, permissions).expect("make fake gh executable");
+    let path = format!("{}:{}", bin.path().display(), std::env::var("PATH").expect("PATH"));
+    let mut session = Session::start_with(&[("PATH", &path)]);
+    assert_eq!(session.prompt("prompt", "share this")["success"], true);
+    session.settled();
+    let response = session.command(json!({"id":"share","type":"share_session"}));
+    assert_eq!(response["success"], true, "{response}");
+    assert!(response["data"]["url"].as_str().unwrap().ends_with("#fixture-id"));
+    session.finish("rpc_share_session_uses_gh_flow_and_viewer_url");
+}
+#[test]
+fn rpc_agent_commands_without_controls_return_errors() {
+    let mut session = Session::start();
+    for command in [
+        json!({"id":"agents","type":"get_agents"}),
+        json!({"id":"messages","type":"get_agent_messages","agentId":"agent-missing"}),
+        json!({"id":"steer","type":"steer_agent","agentId":"agent-missing","message":"hello"}),
+    ] {
+        let response = session.command(command);
+        assert_eq!(response["success"], false);
+        assert_eq!(
+            response["error"],
+            "Agents are unavailable in this session (started with --no-supervisor)"
+        );
+    }
+    session.finish("rpc_agent_commands_without_controls_return_errors");
+}
+
+#[test]
+fn rpc_info_commands_return_wire_data() {
+    let mut s = Session::start();
+    for command in [
+        json!({"id":"tools","type":"get_tools"}),
+        json!({"id":"extensions","type":"get_extensions"}),
+        json!({"id":"keybindings","type":"get_keybindings"}),
+        json!({"id":"scoped-empty","type":"get_scoped_models"}),
+    ] {
+        let response = s.command(command);
+        assert_eq!(response["success"], true, "{response}");
+    }
+    let available = s.command(json!({"id":"available","type":"get_available_models"}));
+    let model = &available["data"]["models"][0];
+    let pattern = format!(
+        "{}/{}",
+        model["provider"].as_str().unwrap(),
+        model["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        s.command(json!({"id":"scoped-set","type":"set_scoped_models","models":[pattern]}))["success"],
+        true
+    );
+    assert_eq!(
+        s.command(json!({"id":"scoped-read","type":"get_scoped_models"}))["success"],
+        true
+    );
+    for command in [
+        json!({"id":"sessions","type":"list_sessions"}),
+        json!({"id":"sessions-all","type":"list_sessions","scope":"all"}),
+    ] {
+        let response = s.command(command);
+        let sessions = response["data"]["sessions"].as_array().unwrap();
+        assert_eq!(sessions.len(), 1);
+        assert!(sessions[0]["modified"].is_string());
+        assert!(sessions[0]["path"].is_string());
+    }
+    for command in [
+        json!({"id":"trust-read","type":"get_project_trust"}),
+        json!({"id":"trust-set","type":"set_project_trust","trusted":true}),
+        json!({"id":"trust-read-after","type":"get_project_trust"}),
+        json!({"id":"continue-empty","type":"continue"}),
+        json!({"id":"reload","type":"reload"}),
+    ] {
+        let response = s.command(command);
+        assert_eq!(response["success"], true, "{response}");
+    }
+    std::fs::create_dir_all(s.root.path().join("cwd/other")).unwrap();
+    assert_eq!(
+        s.command(json!({"id":"set-cwd","type":"set_cwd","cwd":"other"}))["success"],
+        true
+    );
+    let import_path = s.root.path().join("import.jsonl");
+    let header = json!({"type":"session","version":3,"id":"rpc-imported-session","timestamp":"2026-11-27T00:00:00.000Z","cwd":s.root.path().join("cwd/other")});
+    let message = json!({"type":"message","id":"rpc-imported-message","parentId":null,"timestamp":"2026-11-27T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"imported"}],"timestamp":1795737601000.0}});
+    std::fs::write(&import_path, format!("{header}\n{message}\n")).unwrap();
+    let imported = s.command(json!({"id":"import","type":"import_session","path":import_path}));
+    assert_eq!(imported["data"]["cancelled"], false);
+    let response = s.command(json!({"id":"changelog","type":"get_changelog"}));
+    assert!(response["data"]["changelog"].as_str().is_some());
+    s.finish("rpc_info_commands_return_wire_data");
+}
+
+/// The saved history is over `thresholdTokens`, so the prompt starts a threshold compaction
+/// whose summarization request never answers; only `abort` can end it.
+#[test]
+fn rpc_abort_cancels_a_running_threshold_compaction() {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+    std::fs::write(
+        s.root.path().join("agent/settings.json"),
+        r#"{"compaction":{"enabled":true,"thresholdTokens":50}}"#,
+    )
+    .unwrap();
+    assert_eq!(s.command(json!({"id":"reload","type":"reload"}))["success"], true);
+    let path = write_long_session_fixture(&s);
+    let switched = s.command(json!({"id":"switch","type":"switch_session","sessionPath":path}));
+    assert_eq!(switched["success"], true, "{switched}");
+
+    s.send(r#"{"id":"prompt","type":"prompt","message":"one more question"}"#);
+    s.event("compaction_start");
+    let abort = s.command(json!({"id":"abort","type":"abort"}));
+    assert_eq!(abort["success"], true, "{abort}");
+    let end = s.event("compaction_end");
+
+    assert_eq!(end["aborted"], true, "{end}");
+    let stats = s.command(json!({"id":"state","type":"get_state"}));
+    assert_eq!(stats["data"]["isCompacting"], false, "{stats}");
+    let transcript = std::fs::read_to_string(&path).unwrap();
+    assert!(!transcript.contains("\"type\":\"compaction\""), "{transcript}");
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+/// `reload` reports a settings file that loads with an error on stderr, like startup does
+/// (settings-manager.md: the removed `thresholdPercent` names `thresholdTokens` on reload).
+#[test]
+fn rpc_reload_reports_settings_file_errors_on_stderr() {
+    let mut s = Session::start();
+    std::fs::write(
+        s.root.path().join("agent/settings.json"),
+        r#"{"compaction":{"thresholdPercent":64}}"#,
+    )
+    .unwrap();
+    assert_eq!(s.command(json!({"id":"reload","type":"reload"}))["success"], true);
+    let (_lines, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    assert!(
+        error.contains(
+            "Warning: (reload, global settings) compaction.thresholdPercent was removed and is ignored; set compaction.thresholdTokens"
+        ),
+        "{error}"
+    );
+}
+
+#[test]
+fn rpc_compaction_summary_edit_persists_and_rebuilds_context() {
+    let mut s = Session::start();
+    let path = open_compaction_fixture(&mut s, false);
+    let updated =
+        s.command(json!({"id":"edit","type":"update_compaction_summary","entryId":"compact","summary":"new summary"}));
+    assert_eq!(
+        updated,
+        json!({"id":"edit","type":"response","command":"update_compaction_summary","success":true})
+    );
+    for (id, error) in [("absent", "not found"), ("kept", "not a compaction")] {
+        let result = s.command(json!({"id":"invalid","type":"update_compaction_summary","entryId":id,"summary":"bad"}));
+        assert_eq!(result["success"], false);
+        assert!(result["error"].as_str().unwrap().contains(error), "{result}");
+    }
+    for command in ["get_entries", "get_tree", "get_messages"] {
+        let result = s.command(json!({"id":command,"type":command}));
+        assert_eq!(result["success"], true);
+        assert!(result["data"].to_string().contains("new summary"), "{result}");
+        assert!(!result["data"].to_string().contains("old summary"), "{result}");
+    }
+    let persisted = std::fs::read_to_string(path).unwrap();
+    assert!(persisted.contains("new summary"));
+    assert!(!persisted.contains("old summary"));
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
+fn rpc_compaction_summary_materializes_and_aborts_without_persisting() {
+    let mut s = Session::start_with_responses(&[], r#"[{"text":"materialized text"},{"pending":true}]"#);
+    let path = open_compaction_fixture(&mut s, true);
+    let before = std::fs::read_to_string(&path).unwrap();
+    let tree = s.command(json!({"id":"tree","type":"get_tree"}));
+    assert!(tree["data"].to_string().contains("providerNative"), "{tree}");
+    let result = s.command(json!({"id":"load","type":"materialize_compaction_summary","entryId":"compact"}));
+    assert_eq!(result["data"], json!({"summary":"materialized text"}), "{result}");
+    s.send(r#"{"id":"pending","type":"materialize_compaction_summary","entryId":"compact"}"#);
+    let abort = s.command(json!({"id":"abort","type":"abort_compaction_summary_materialization"}));
+    assert_eq!(abort["success"], true, "{abort}");
+    let result = s
+        .rpc
+        .collected
+        .iter()
+        .map(|line| decode(line))
+        .find(|line| line["id"] == "pending")
+        .unwrap_or_else(|| s.response("pending"));
+    assert_eq!(result["data"], json!({"aborted":true}), "{result}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
+fn rpc_abort_cancels_a_running_manual_compaction() {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+    let path = write_long_session_fixture(&s);
+    let switched = s.command(json!({"id":"switch","type":"switch_session","sessionPath":path}));
+    assert_eq!(switched["success"], true, "{switched}");
+    let before = std::fs::read_to_string(&path).unwrap();
+
+    s.send(r#"{"id":"compact","type":"compact"}"#);
+    s.event("compaction_start");
+    let abort = s.command(json!({"id":"abort","type":"abort"}));
+    assert_eq!(abort["success"], true, "{abort}");
+    let compact = s
+        .rpc
+        .collected
+        .iter()
+        .map(|line| decode(line))
+        .find(|line| line["id"] == "compact")
+        .unwrap_or_else(|| s.response("compact"));
+
+    assert_eq!(compact["success"], false, "{compact}");
+    assert_eq!(compact["error"], "Compaction cancelled", "{compact}");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}

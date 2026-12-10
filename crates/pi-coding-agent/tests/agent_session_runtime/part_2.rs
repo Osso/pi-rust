@@ -1,0 +1,529 @@
+use super::*;
+
+#[tokio::test]
+async fn fork_keeps_the_live_cwd_after_relocation() {
+    let harness = build_harness(false, false).await;
+    let original_cwd = harness.runtime.cwd().to_owned();
+    let session = harness.runtime.session();
+    session
+        .session_manager()
+        .persist_for_recovery()
+        .expect("persist before relocation");
+    let target = harness._temp.path().join("fork-target");
+    std::fs::create_dir(&target).expect("target directory");
+    let target_cwd = JsString::from(target.to_str().expect("target path"));
+    harness.runtime.relocate(&target_cwd, None).await.expect("relocate");
+
+    let relocated_session = harness.runtime.session();
+    let session_file = relocated_session.session_file().expect("relocated session file");
+    let transcript = std::fs::read_to_string(encode_node_utf8(&session_file)).expect("transcript");
+    let header_line = transcript.lines().next().expect("session header");
+    let header: serde_json::Value = serde_json::from_str(header_line).expect("parse session header");
+    let original_cwd_string = encode_node_utf8(&original_cwd);
+    assert_eq!(header["cwd"].as_str(), Some(original_cwd_string.as_str()));
+
+    harness.faux.set_responses(vec![
+        pi_ai::providers::faux::faux_assistant_message("done", Default::default()).into(),
+    ]);
+    relocated_session
+        .prompt("Work in the changed directory", PromptOptions::default())
+        .await
+        .expect("prompt");
+    let leaf_id = lock_session_manager(&relocated_session.session_manager_handle())
+        .get_leaf_id()
+        .expect("leaf")
+        .to_owned();
+
+    harness
+        .runtime
+        .fork(&leaf_id, ForkPosition::At, None)
+        .await
+        .expect("fork");
+
+    assert_eq!(harness.runtime.cwd(), target_cwd);
+    assert_eq!(*harness.runtime.session().cwd(), target_cwd);
+}
+
+#[tokio::test]
+async fn in_memory_fork_tears_down_before_mutating_the_shared_session_manager() {
+    for position in [ForkPosition::Before, ForkPosition::At] {
+        let harness = build_in_memory_harness().await;
+        let manager_handle = harness.runtime.session().session_manager_handle();
+        let user_message = |text: &str, timestamp: f64| {
+            AgentMessage::User(pi_ai::types::UserMessage {
+                role: pi_ai::types::UserRole::Tag,
+                content: pi_ai::types::UserContent::Text(JsString::from(text)),
+                input_source: None,
+                provider_native: None,
+                timestamp,
+            })
+        };
+        let (first_entry_id, previous_leaf_id) = {
+            let mut manager = lock_session_manager(&manager_handle);
+            let first_entry_id = manager
+                .append_message(user_message("fork point", 1.0))
+                .expect("first entry");
+            manager
+                .append_message(user_message("current tail", 2.0))
+                .expect("tail entry");
+            let previous_leaf_id = manager.get_leaf_id().cloned().expect("current leaf");
+            (first_entry_id, previous_leaf_id)
+        };
+        assert_ne!(first_entry_id, previous_leaf_id);
+
+        let result = harness
+            .runtime
+            .fork(&first_entry_id, position, None)
+            .await
+            .expect("fork");
+        assert!(!result.cancelled);
+
+        let logs = harness.logs.lock().unwrap().clone();
+        let expected_shutdown_leaf = format!("shutdown-fork-leaf:{}", encode_node_utf8(&previous_leaf_id));
+        assert!(logs.contains(&expected_shutdown_leaf), "logs: {logs:?}");
+        if position == ForkPosition::At {
+            assert_eq!(
+                lock_session_manager(&harness.runtime.session().session_manager_handle())
+                    .get_leaf_id()
+                    .cloned(),
+                Some(first_entry_id)
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn before_switch_and_before_fork_cancellation_keep_the_current_session() {
+    let harness = build_harness(true, true).await;
+    let session_id = harness.runtime.session().session_id();
+    let target = tempfile::NamedTempFile::new().expect("target transcript");
+
+    let switched = harness
+        .runtime
+        .switch_session(&JsString::from(target.path().to_str().unwrap()), Default::default())
+        .await
+        .expect("switch");
+    assert!(switched.cancelled);
+    let created = harness
+        .runtime
+        .new_session(NewSessionOptions {
+            parent_session: None,
+            setup: None,
+            with_session: None,
+        })
+        .await
+        .expect("new");
+    assert!(created.cancelled);
+    let forked = harness
+        .runtime
+        .fork(&JsString::from("missing"), ForkPosition::Before, None)
+        .await
+        .expect("fork");
+    assert!(forked.cancelled);
+    assert_eq!(harness.runtime.session().session_id(), session_id);
+    let logs = harness.logs.lock().unwrap().clone();
+    assert!(logs.contains(&"before_switch:resume".to_owned()), "logs: {logs:?}");
+    assert!(logs.contains(&"before_fork:missing".to_owned()), "logs: {logs:?}");
+}
+
+/// `/resume` of an indexed session whose transcript is gone must fail without switching: opening
+/// the path would create an empty session and rebind the index entry to it.
+#[tokio::test]
+async fn switch_session_rejects_a_missing_transcript_and_keeps_the_current_session() {
+    // The handlers would cancel the switch; a missing transcript must be rejected before they run.
+    let harness = build_harness(true, true).await;
+    let session_id = harness.runtime.session().session_id();
+    let missing = std::env::temp_dir().join(format!("pi-missing-{}.jsonl", session_id.to_utf8_lossy()));
+    let missing = JsString::from(missing.to_str().unwrap());
+
+    let error = harness
+        .runtime
+        .switch_session(&missing, Default::default())
+        .await
+        .expect_err("a missing transcript is rejected");
+
+    assert_eq!(error.message, JsString::from("Session not found: ") + &missing);
+    assert_eq!(harness.runtime.session().session_id(), session_id);
+    assert!(!std::path::Path::new(&missing.to_utf8_lossy()).exists());
+    let logs = harness.logs.lock().unwrap().clone();
+    assert!(!logs.contains(&"before_switch:resume".to_owned()), "logs: {logs:?}");
+}
+
+#[tokio::test]
+async fn fork_rejects_an_unknown_entry() {
+    let harness = build_harness(false, false).await;
+    let error = harness
+        .runtime
+        .fork(&JsString::from("missing"), ForkPosition::Before, None)
+        .await
+        .expect_err("invalid entry");
+    assert_eq!(error.message, "Invalid entry ID for forking");
+}
+
+#[tokio::test]
+async fn relocate_updates_cwd_and_appends_a_context_note() {
+    let harness = build_harness(false, false).await;
+    let target = tempfile::tempdir().expect("target dir");
+    let target_cwd = target.path().display().to_string();
+    harness
+        .runtime
+        .relocate(&JsString::from(&target_cwd), None)
+        .await
+        .expect("relocate");
+    assert_eq!(*harness.runtime.session().cwd(), target_cwd);
+    let entries = harness.runtime.session().session_manager().get_entries();
+    let has_note = entries.iter().any(|entry| {
+        matches!(
+            entry,
+            pi_coding_agent::core::session_manager::SessionEntry::Known(
+                pi_coding_agent::core::session_manager::KnownSessionEntry::CustomMessage(custom)
+            ) if custom.custom_type == "cwd_changed"
+        )
+    });
+    assert!(has_note, "expected a cwd_changed entry");
+}
+
+#[tokio::test]
+async fn import_does_not_inherit_stale_metadata_or_historical_jsonl_names() {
+    let harness = build_harness(false, false).await;
+    let control_db_path = attach_control_db(&harness);
+    let temp_dir = harness._temp.path().to_path_buf();
+    let source_dir = temp_dir.join("import-source");
+    std::fs::create_dir_all(&source_dir).expect("source dir");
+    let source_path = source_dir.join("imported.jsonl");
+    let session_dir = lock_session_manager(&harness.runtime.session().session_manager_handle())
+        .get_session_dir()
+        .to_owned();
+    let destination_path = std::path::Path::new(&encode_node_utf8(&session_dir))
+        .join("imported.jsonl")
+        .display()
+        .to_string();
+    std::fs::write(
+        &source_path,
+        [
+            json!({
+                "type": "session",
+                "version": 3,
+                "id": "imported-session",
+                "timestamp": "2026-08-23T00:00:00.000Z",
+                "cwd": temp_dir.display().to_string(),
+            })
+            .to_string(),
+            json!({
+                "type": "session_info",
+                "id": "historical-name",
+                "parentId": null,
+                "timestamp": "2026-08-23T00:00:01.000Z",
+                "name": "Historical Import Name",
+            })
+            .to_string(),
+            String::new(),
+        ]
+        .join("\n"),
+    )
+    .expect("source file");
+    write_session_metadata(
+        &control_db_path,
+        &session_metadata_row(
+            &destination_path,
+            "stale-session",
+            &temp_dir.display().to_string(),
+            Some("Stale Destination Name"),
+        ),
+    )
+    .expect("stale metadata");
+
+    harness
+        .runtime
+        .import_from_jsonl(&JsString::from(&source_path.display().to_string()), None)
+        .await
+        .expect("import");
+
+    let session = harness.runtime.session();
+    assert_eq!(
+        session.session_file().as_ref(),
+        Some(JsString::from(destination_path.as_str())).as_ref()
+    );
+    assert_eq!(session.session_name(), None);
+    assert!(
+        !lock_session_manager(&session.session_manager_handle()).has_session_name_state(),
+        "a copied import starts with no stored name state"
+    );
+    assert_eq!(
+        read_session_metadata(&control_db_path, &destination_path)
+            .expect("metadata")
+            .and_then(|metadata| metadata.name),
+        None
+    );
+    assert!(
+        !read_session_name_state(&control_db_path, &destination_path)
+            .expect("state")
+            .has_stored_value
+    );
+}
+
+#[tokio::test]
+async fn importing_a_session_with_a_colliding_name_preserves_the_existing_session() {
+    let harness = build_harness(false, false).await;
+    let session_dir = lock_session_manager(&harness.runtime.session().session_manager_handle())
+        .get_session_dir()
+        .to_owned();
+    let session_dir = encode_node_utf8(&session_dir);
+    let session_dir = std::path::Path::new(&session_dir);
+    let import_dir = harness._temp.path().join("import");
+    let stored_path = session_dir.join("collision.jsonl");
+    let import_path = import_dir.join("collision.jsonl");
+    std::fs::create_dir_all(&import_dir).expect("import dir");
+    let header = |id: &str| {
+        json!({
+            "type": "session",
+            "version": 3,
+            "id": id,
+            "timestamp": "2026-08-23T00:00:00.000Z",
+            "cwd": harness._temp.path().display().to_string(),
+        })
+        .to_string()
+            + "\n"
+    };
+    let stored_session = header("stored");
+    std::fs::write(&stored_path, &stored_session).expect("stored session");
+    std::fs::write(&import_path, header("imported")).expect("import source");
+
+    harness
+        .runtime
+        .import_from_jsonl(&JsString::from(&import_path.display().to_string()), None)
+        .await
+        .expect("import");
+
+    assert_eq!(
+        std::fs::read_to_string(&stored_path).expect("stored transcript"),
+        stored_session
+    );
+    let imported_path = session_dir.join("collision-1.jsonl");
+    assert_eq!(
+        harness.runtime.session().session_file(),
+        Some(JsString::from(&imported_path.display().to_string()))
+    );
+    assert!(
+        std::fs::read_to_string(imported_path)
+            .expect("imported transcript")
+            .contains("\"id\":\"imported\"")
+    );
+}
+
+#[tokio::test]
+async fn failed_import_with_missing_cwd_removes_copy_and_allows_retry() {
+    let harness = build_harness(false, false).await;
+    let manager_handle = harness.runtime.session().session_manager_handle();
+    let session_dir = lock_session_manager(&manager_handle).get_session_dir().to_owned();
+    let session_dir = std::path::PathBuf::from(encode_node_utf8(&session_dir));
+    let import_path = harness._temp.path().join("import").join("moved.jsonl");
+    std::fs::create_dir_all(import_path.parent().unwrap()).expect("import directory");
+    let missing_cwd = harness._temp.path().join("gone").display().to_string();
+    let header = json!({
+        "type": "session",
+        "version": 3,
+        "id": "moved",
+        "timestamp": "2026-11-26T00:00:00.000Z",
+        "cwd": missing_cwd,
+    });
+    std::fs::write(&import_path, format!("{header}\n")).expect("import session");
+    let source_path = JsString::from(import_path.display().to_string());
+    let destination_path = session_dir.join("moved.jsonl");
+    let original_session_file = harness.runtime.session().session_file();
+
+    let error = match harness.runtime.import_from_jsonl(&source_path, None).await {
+        Ok(_) => panic!("missing imported cwd must reject"),
+        Err(error) => error,
+    };
+    let error_message = encode_node_utf8(&error.message);
+    assert!(error_message.contains("does not exist"), "{error_message}");
+    assert!(import_path.exists(), "the source transcript must remain");
+    assert!(!destination_path.exists(), "the failed copy must be removed");
+    assert_eq!(harness.runtime.session().session_file(), original_session_file);
+
+    let cwd_override = JsString::from(harness._temp.path().display().to_string());
+    let result = harness
+        .runtime
+        .import_from_jsonl(&source_path, Some(&cwd_override))
+        .await
+        .expect("retry with an existing cwd");
+    assert!(!result.cancelled);
+    assert_eq!(
+        harness.runtime.session().session_file(),
+        Some(JsString::from(destination_path.display().to_string()))
+    );
+    let copied_sessions = std::fs::read_dir(&session_dir)
+        .expect("session directory")
+        .map(|entry| {
+            entry
+                .expect("session entry")
+                .file_name()
+                .into_string()
+                .expect("UTF-8 name")
+        })
+        .filter(|name| name.starts_with("moved") && name.ends_with(".jsonl"))
+        .collect::<Vec<_>>();
+    assert_eq!(copied_sessions, vec!["moved.jsonl".to_owned()]);
+}
+
+#[tokio::test]
+async fn fork_does_not_inherit_the_parent_session_name() {
+    let harness = build_harness(false, false).await;
+    let control_db_path = attach_control_db(&harness);
+    let session = harness.runtime.session().clone();
+    session.prompt("hello", PromptOptions::default()).await.expect("prompt");
+    session.prompt("again", PromptOptions::default()).await.expect("prompt");
+    session
+        .set_session_name(Some(&JsString::from("Parent Session Name")), None)
+        .expect("set name");
+    let previous_session_file = session.session_file();
+    let leaf_id = lock_session_manager(&session.session_manager_handle())
+        .get_leaf_id()
+        .expect("leaf")
+        .to_owned();
+
+    let result = harness
+        .runtime
+        .fork(&leaf_id, ForkPosition::At, None)
+        .await
+        .expect("fork");
+    assert!(!result.cancelled);
+    let forked_session_file = harness.runtime.session().session_file().expect("forked file");
+    assert_ne!(Some(&forked_session_file), previous_session_file.as_ref());
+    let forked = harness.runtime.session();
+    assert_eq!(forked.session_name(), None);
+    assert!(!lock_session_manager(&forked.session_manager_handle()).has_session_name_state());
+    assert_eq!(
+        read_session_metadata(&control_db_path, &forked_session_file)
+            .expect("metadata")
+            .and_then(|metadata| metadata.name),
+        None
+    );
+}
+
+#[tokio::test]
+async fn import_from_jsonl_switches_to_the_imported_session() {
+    let harness = build_harness(false, false).await;
+    let source = tempfile::tempdir().expect("source dir");
+    let source_cwd = source.path().display().to_string();
+    let source_sessions = source.path().join("sessions").display().to_string();
+    let mut source_manager = SessionManager::create(
+        &JsString::from(&source_cwd),
+        Some(&JsString::from(&source_sessions)),
+        None,
+    )
+    .expect("source manager");
+    source_manager
+        .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+            role: pi_ai::types::UserRole::Tag,
+            content: pi_ai::types::UserContent::Text(JsString::from("imported")),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1_700_000_000_000.0,
+        }))
+        .expect("append");
+    source_manager.persist_for_recovery().expect("persist");
+    let source_file = source_manager.get_session_file().expect("source file").to_owned();
+
+    let result = harness
+        .runtime
+        .import_from_jsonl(&source_file, Some(&JsString::from(&source_cwd)))
+        .await
+        .expect("import");
+    assert!(!result.cancelled);
+    assert_eq!(*harness.runtime.session().cwd(), source_cwd);
+    let logs = harness.logs.lock().unwrap().clone();
+    assert!(logs.contains(&"before_switch:resume".to_owned()), "logs: {logs:?}");
+}
+
+#[tokio::test]
+async fn session_replacement_rebinds_the_shared_extension_handle() {
+    let harness = build_harness(false, false).await;
+    let original_handle = harness.runtime.session().session_manager_handle();
+
+    let source = tempfile::tempdir().expect("source dir");
+    let source_cwd = source.path().display().to_string();
+    let source_sessions = source.path().join("sessions").display().to_string();
+    let mut source_manager = SessionManager::create(
+        &JsString::from(&source_cwd),
+        Some(&JsString::from(&source_sessions)),
+        None,
+    )
+    .expect("source manager");
+    source_manager.persist_for_recovery().expect("persist source");
+    let source_file = source_manager.get_session_file().expect("source file").to_owned();
+
+    harness
+        .runtime
+        .switch_session(
+            &source_file,
+            pi_coding_agent::core::agent_session_runtime::SwitchSessionOptions {
+                cwd_override: Some(JsString::from(&source_cwd)),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("switch");
+
+    let session = harness.runtime.session();
+    let live_handle = session.session_manager_handle();
+    assert!(!Arc::ptr_eq(&original_handle, &live_handle));
+    let context = session.extension_runner().create_context();
+    let extension_handle = context.session_manager().expect("session manager");
+    assert_eq!(
+        extension_handle.get_session_file(),
+        lock_session_manager(&live_handle).get_session_file().cloned()
+    );
+    let extension_session_id = extension_handle.get_session_id();
+    assert_eq!(extension_session_id, session.session_id());
+
+    session
+        .set_session_name(Some(&JsString::from("renamed-by-extension")), None)
+        .expect("set session name through the API action");
+    assert_eq!(extension_handle.get_session_name(), Some("renamed-by-extension".into()));
+    assert_eq!(
+        session.session_manager().get_session_name().as_ref(),
+        Some(&JsString::from("renamed-by-extension"))
+    );
+}
+
+/// A model-requested `resume_session` tears the outgoing session down before its tool call can
+/// return through the agent loop. The committed switch still records exactly one tool result in
+/// the outgoing transcript (Supervisor answer to an ask_questions request, 2026-12-07).
+#[tokio::test]
+async fn resume_session_tool_records_its_result_in_the_outgoing_transcript() {
+    let (source_file, target_file, results) = run_model_requested_resume(false, false).await;
+    assert_eq!(results.len(), 1, "{results:?}");
+    let message = &results[0]["message"];
+    assert_eq!(message["toolCallId"], "resume-call");
+    assert_eq!(message["toolName"], "resume_session");
+    assert_eq!(message["isError"], false);
+    assert_eq!(
+        message["content"][0]["text"],
+        format!("Resumed session: {}", encode_node_utf8(&target_file))
+    );
+    assert_eq!(message["details"]["resumed"], true);
+    assert_ne!(source_file, target_file);
+}
+
+/// A switch cancelled by an extension records only the ordinary cancelled result.
+#[tokio::test]
+async fn cancelled_resume_session_tool_records_only_the_cancelled_result() {
+    let (_source_file, target_file, results) = run_model_requested_resume(true, false).await;
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(
+        results[0]["message"]["content"][0]["text"],
+        format!("Resume cancelled: {}", encode_node_utf8(&target_file))
+    );
+    assert_eq!(results[0]["message"]["details"]["resumed"], false);
+}
+
+/// A switch that fails during teardown records only the failure, never a success result.
+#[tokio::test]
+async fn resume_session_failing_in_teardown_records_only_the_error() {
+    let (_source_file, _target_file, results) = run_model_requested_resume(false, true).await;
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(results[0]["message"]["isError"], true);
+    assert_eq!(results[0]["message"]["content"][0]["text"], "fixture teardown failure");
+}

@@ -1,0 +1,507 @@
+use super::*;
+
+#[tokio::test]
+async fn nonblocking_supervisor_answer_uses_inbox_title_and_is_not_cancelled_by_turn_signal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_str().expect("utf-8 test path");
+    let kb = dir.path().join("private-kb");
+    std::fs::create_dir_all(&kb).unwrap();
+    let _private_kb = PrivateKbEnv::set(&JsString::from(kb.to_str().expect("utf-8 test path"))).await;
+    let db = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dir.path().as_os_str()));
+    let session = JsString::from("main-session");
+    register_supervisor_mailbox(&db, &session);
+    let ui = Arc::new(PendingUi::default());
+    let context = tool_context::TestContextBuilder::new(root, tool_context::persisted_session(root, root, &session))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .control_db_path(db.clone())
+        .settings_manager(supervisor_settings())
+        .build()
+        .await
+        .1;
+    let controller = AbortController::new();
+    controller.abort(None);
+    let result = AskQuestionsTool::new()
+        .execute(
+            "queued-supervisor".into(),
+            json!({"blocking":false,"questions":[{"question":"Question?"}]}),
+            Some(controller.signal()),
+            None,
+            Some(context),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.details.unwrap()["queued"], json!(true));
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.entered.notified())
+        .await
+        .expect("queued local panel opened");
+
+    let request = wait_for_question_request(&db).await;
+    assert_eq!(request.payload["blocking"], json!(false));
+    let response = json!({"kind":"answer","answers":{"Question?":{"answer":"blue","reason":"evidence"}}});
+    answer_supervisor_question(&db, &request, &response);
+    tokio::time::timeout(std::time::Duration::from_secs(5), ui.dismissed.notified())
+        .await
+        .expect("Supervisor reply dismissed the panel");
+
+    let message = wait_for_queued_reply(&db, "ask_questions:queued-supervisor").await;
+    assert_eq!(
+        message.body,
+        "Supervisor answered questions (request queued-supervisor):\n- Question? → blue (Supervisor: evidence)"
+    );
+    assert_eq!(
+        read_queued_question_request_id(&message, &session),
+        Some("queued-supervisor".into())
+    );
+    assert_eq!(read_queued_question_answers(&message, &session), None);
+    assert_eq!(
+        read_supervisor_request(&db, request.id).unwrap().unwrap().status,
+        SupervisorRequestStatus::Completed
+    );
+}
+
+#[tokio::test]
+async fn waiting_notification_session_uses_the_live_session_name() {
+    let session = tool_context::in_memory_session("/repo", "session");
+    let context = tool_context::TestContextBuilder::new("/repo", session.clone())
+        .build()
+        .await
+        .1;
+    let initial = desktop_notification_session(&context).unwrap();
+    assert_eq!(initial.session_name, None);
+    assert_eq!(initial.cwd, "/repo");
+    assert_eq!(initial.session_id, "session");
+
+    let renamed = JsString::from("Named SDK Session");
+    session.lock().unwrap().set_session_name(Some(&renamed), None).unwrap();
+    let notification_session = desktop_notification_session(&context).unwrap();
+    assert_eq!(notification_session.session_name, Some(renamed));
+
+    let notifier = CapturedNotification::default();
+    assert!(notify_ask_questions_waiting(&notifier, 1).is_none());
+    assert_eq!(*notifier.0.lock().unwrap(), Some("Pi question needs input".into()));
+}
+
+#[tokio::test]
+async fn ask_questions_in_ui_returns_an_aborted_panel_result_without_opening_ui() {
+    let ui = Ui::new(Vec::new());
+    let context = ctx(ui).await;
+    let controller = AbortController::new();
+    controller.abort(None);
+    let result = ask_questions_in_ui(
+        context,
+        vec![Question {
+            question: "Question?".into(),
+            header: None,
+            options: None,
+            multi_select: None,
+        }],
+        Some(controller.signal()),
+    )
+    .await
+    .unwrap();
+    assert!(result.cancelled);
+    assert_eq!(result.answers, json!({}));
+}
+
+#[tokio::test]
+async fn failed_panel_does_not_strand_later_requests() {
+    let ui = Ui::new(vec![Err("panel failed".into()), keys(&["next", "\r"])]);
+    let context = ctx(ui).await;
+    let params = json!({"blocking":true,"questions":[{"question":"Free?"}]});
+    let (first, second) = tokio::join!(
+        AskQuestionsTool::new().execute(
+            "one".into(),
+            json!(params.clone()),
+            None,
+            None,
+            Some(context.clone()),
+            None
+        ),
+        AskQuestionsTool::new().execute("two".into(), json!(params), None, None, Some(context), None)
+    );
+    assert_eq!(first.unwrap_err().message, "panel failed");
+    assert_eq!(second.unwrap().details.unwrap()["answers"]["Free?"], json!("next"));
+}
+
+#[tokio::test]
+async fn queued_abort_settles_before_an_earlier_panel() {
+    let ui = Arc::new(PendingUi::default());
+    let context = tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .build()
+        .await
+        .1;
+    let params = json!({"blocking":true,"questions":[{"question":"Question?"}]});
+    let first = tokio::spawn(AskQuestionsTool::new().execute(
+        "first".into(),
+        json!(params.clone()),
+        None,
+        None,
+        Some(context.clone()),
+        None,
+    ));
+    ui.entered.notified().await;
+
+    let controller = AbortController::new();
+    controller.abort(None);
+    let queued = AskQuestionsTool::new().execute(
+        "queued".into(),
+        json!(params),
+        Some(controller.signal()),
+        None,
+        Some(context),
+        None,
+    );
+    let result = tokio::time::timeout(std::time::Duration::from_millis(100), queued)
+        .await
+        .expect("an aborted queued question must settle before the active panel")
+        .unwrap();
+    assert_eq!(result.details.unwrap()["cancelled"], json!(true));
+    assert_eq!(ui.panels.lock().unwrap().len(), 1);
+
+    ui.settle();
+    tokio::time::timeout(std::time::Duration::from_secs(2), first)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn agent_abort_keeps_pending_panel_fifo_until_settlement() {
+    use pi_agent_core::agent::{Agent, AgentInitialState, AgentOptions};
+    use pi_ai::providers::faux::{
+        FauxAssistantMessageOptions, create_faux_core, faux_assistant_message, faux_tool_call,
+    };
+    use pi_ai::types::{AssistantMessageEvent, DoneReason, StopReason};
+    use pi_ai::utils::event_stream::create_assistant_message_event_stream;
+    use pi_coding_agent::core::tools::{
+        ask_questions::create_ask_questions_tool_definition, tool_definition_wrapper::wrap_definition,
+    };
+    let ui = Arc::new(PendingUi {
+        // Hold the first dismissal until the UI owner drains its queued action.
+        dismissal_gate: Some(tokio::sync::Semaphore::new(0)),
+        ..Default::default()
+    });
+    let context = tool_context::TestContextBuilder::new("/repo", tool_context::in_memory_session("/repo", "session"))
+        .mode(ExtensionMode::Tui)
+        .ui(ui.clone())
+        .build()
+        .await
+        .1;
+    let params = json!({"blocking":true,"questions":[{"question":"Question?"}]});
+    let model = create_faux_core(Default::default()).get_model(None).unwrap();
+    let call_params = params.clone();
+    let agent_context = context.clone();
+    let agent = Agent::new(AgentOptions {
+        initial_state: Some(AgentInitialState {
+            model: Some(model),
+            tools: Some(vec![wrap_definition(
+                create_ask_questions_tool_definition(),
+                Some(Arc::new(move || agent_context.clone())),
+            )]),
+            ..Default::default()
+        }),
+        stream_fn: Some(Arc::new(move |_, _, _| {
+            let message = faux_assistant_message(
+                faux_tool_call(
+                    "ask_questions",
+                    call_params.as_object().unwrap().clone(),
+                    Some("first".into()),
+                ),
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(StopReason::ToolUse),
+                    ..Default::default()
+                },
+            );
+            Box::pin(async move {
+                let (sender, stream) = create_assistant_message_event_stream();
+                sender.push(AssistantMessageEvent::Done {
+                    reason: DoneReason::ToolUse,
+                    message,
+                });
+                Ok(stream)
+            })
+        })),
+        ..Default::default()
+    })
+    .unwrap();
+    let running = agent.clone();
+    let first = tokio::spawn(async move { running.prompt("ask").await });
+    ui.entered.notified().await;
+    agent.abort();
+    tokio::time::timeout(std::time::Duration::from_secs(2), first)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(!agent.is_streaming());
+    let mut second =
+        tokio::spawn(AskQuestionsTool::new().execute("second".into(), json!(params), None, None, Some(context), None));
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        ui.panels.lock().unwrap().len(),
+        1,
+        "aborting the tool waiter must not start a simultaneous panel"
+    );
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(20), &mut second)
+            .await
+            .is_err()
+    );
+    ui.dismissal_gate.as_ref().unwrap().add_permits(1);
+    ui.dismissed.notified().await;
+    ui.entered.notified().await;
+    assert_eq!(ui.panels.lock().unwrap().len(), 1);
+    ui.settle();
+    assert_eq!(
+        second.await.unwrap().unwrap().details.unwrap()["answers"]["Question?"],
+        json!("settled")
+    );
+}
+
+#[tokio::test]
+async fn gap_ask_questions_single_line_fields_and_proto_answer() {
+    let ui = Ui::new(vec![keys(&["\r", "custom", "\r", "\r"])]);
+    let result = AskQuestionsTool::new().execute("fixture".into(),json!({"blocking":true,"questions":[{"question":"First?","options":[{"label":"One \t\r\n  option","description":"Some \n detail"},{"label":"Two"}]},{"question":"__proto__"}]}),None,None,Some(ctx(ui.clone()).await),None).await.unwrap();
+    let seen = ui.seen.lock().unwrap();
+    let frame = pi_coding_agent::utils::ansi::strip_ansi(&seen[0]);
+    assert!(frame.contains("One option"), "{frame:?}");
+    assert!(frame.contains("Some detail"), "{frame:?}");
+    assert_eq!(
+        result.details.unwrap()["answers"],
+        json!({"First?":"One \t\r\n  option"})
+    );
+}
+
+/// Model-written question text cannot emit terminal sequences: the panel shows control
+/// characters (except line feed in the question body) as spaces, and the answer keeps the raw label.
+#[test]
+fn panel_blanks_control_characters_in_question_text() {
+    use pi_coding_agent::core::tools::ask_questions_panel::QuestionPanel;
+
+    let completions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let output = completions.clone();
+    let panel = QuestionPanel::new(
+        js_json::from_value(
+            &json!([{"question":"Pick\u{1b}]2;Q\u{7}one?\nsecond line","header":"H\u{1b}[2J","multiSelect":true,
+            "options":[{"label":"L\u{1b}]0;X\u{7}","description":"D\u{9b}31m"}]}]),
+        )
+        .unwrap(),
+        ExtensionUiFactoryContext {
+            tui: ExtensionUiTui::new(Arc::new(Backend::default())),
+            theme: Ui::new(Vec::new()).theme().unwrap().into(),
+            keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None),
+        },
+        ExtensionUiDone::new(Rc::new(move |value| output.borrow_mut().push(value.unwrap()))),
+    );
+    let frame = pi_coding_agent::utils::ansi::strip_ansi(&JsString::join(panel.render(80), "\n"));
+    for visible in ["H [2J", "Pick ]2;Q one?", "second line", "L ]0;X ", "D 31m"] {
+        assert!(frame.contains(visible), "{visible}: {frame:?}");
+    }
+    panel.handle_input(&"\r".into());
+    panel.handle_input(&"\x1b[C".into());
+    let summary = JsString::join(panel.render(80), "\n");
+    assert!(!summary.contains("\u{1b}]"), "{summary:?}");
+    assert!(
+        pi_coding_agent::utils::ansi::strip_ansi(&summary).contains("→ L ]0;X "),
+        "{summary:?}"
+    );
+    panel.handle_input(&"\r".into());
+    assert_eq!(
+        completions.borrow()[0]["answers"],
+        json!({"Pick\u{1b}]2;Q\u{7}one?\nsecond line":"L\u{1b}]0;X\u{7}"})
+    );
+}
+
+#[test]
+fn gap_panel_history_preserves_raw_units_colors_focus_and_completion() {
+    use pi_coding_agent::core::tools::ask_questions_panel::QuestionPanel;
+    use std::sync::atomic::Ordering;
+
+    let question = JsString::from("Pick 界 ") + JsString::from_utf16(vec![0xd800]);
+    let header = JsString::from("Tab-") + JsString::from_utf16(vec![0xdc00]);
+    let label = JsString::from("B-") + JsString::from_utf16(vec![0xdfff]);
+    let description = JsString::from("description-") + JsString::from_utf16(vec![0xd801]);
+    let backend = Arc::new(Backend::default());
+    let completions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let output = completions.clone();
+    let panel = QuestionPanel::new(
+        js_json::from_value(&json!([{"question":question,"header":header,"multiSelect":true,
+            "options":[{"label":"A"},{"label":label,"description":description}]}]))
+        .unwrap(),
+        ExtensionUiFactoryContext {
+            tui: ExtensionUiTui::new(backend.clone()),
+            theme: Ui::new(Vec::new()).theme().unwrap().into(),
+            keybindings: pi_coding_agent::core::keybindings::KeybindingsManager::new(Vec::new(), None),
+        },
+        ExtensionUiDone::new(Rc::new(move |value| output.borrow_mut().push(value.unwrap()))),
+    );
+    let count = || backend.0.load(Ordering::SeqCst);
+    let render = || panel.render(80);
+    let initial = render();
+    assert_eq!(panel.focused(), Some(false));
+    assert_eq!(count(), 0);
+    assert_eq!(
+        initial[0],
+        JsString::from("\x1b[38;2;138;190;183m") + "─".repeat(80) + "\x1b[39m"
+    );
+    assert_eq!(
+        initial[1],
+        JsString::from(" \x1b[48;2;58;58;74m\x1b[38;2;212;212;212m □ ")
+            + &header
+            + " \x1b[39m\x1b[49m \x1b[38;2;181;189;104m ✓ Submit \x1b[39m"
+    );
+    assert_eq!(
+        initial[3],
+        JsString::from(" \x1b[38;2;212;212;212m") + &question + "\x1b[39m"
+    );
+    assert_eq!(
+        initial[5],
+        " \x1b[38;2;138;190;183m> \x1b[39m\x1b[38;2;138;190;183m[ ] 1. A\x1b[39m"
+    );
+    let row = JsString::from("[ ] 2. ") + &label + "\x1b[38;2;128;128;128m — " + &description + "\x1b[39m";
+    assert_eq!(initial[6], JsString::from("   ") + &row);
+
+    panel.set_focused(true);
+    assert_eq!(panel.focused(), Some(true));
+    assert_eq!(render(), initial);
+    assert_eq!(count(), 0);
+    panel.handle_input(&"\x1b[B".into());
+    assert_eq!(count(), 1);
+    assert_eq!(
+        render()[6],
+        JsString::from(" \x1b[38;2;138;190;183m> \x1b[39m\x1b[38;2;138;190;183m") + &row + "\x1b[39m"
+    );
+    panel.handle_input(&"\r".into());
+    assert_eq!(count(), 2);
+    assert_eq!(
+        pi_coding_agent::utils::ansi::strip_ansi(&render()[6]),
+        JsString::from(" > [x] 2. ") + &label + " — " + &description
+    );
+    assert!(completions.borrow().is_empty());
+    panel.handle_input(&"\x1b[C".into());
+    assert_eq!(count(), 3);
+    let summary = render();
+    assert_eq!(
+        summary[3],
+        JsString::from("   \x1b[38;2;128;128;128m") + &question + " \x1b[39m→ " + &label
+    );
+    assert_eq!(summary[5], "   \x1b[38;2;181;189;104mEnter to submit\x1b[39m");
+    assert!(completions.borrow().is_empty());
+    panel.handle_input(&"\r".into());
+    assert_eq!(count(), 4);
+    let expected = json!({"answers":{(question):label},"cancelled":false});
+    assert_eq!(completions.borrow().as_slice(), std::slice::from_ref(&expected));
+
+    panel.handle_input(&"\x1b".into());
+    panel.handle_input(&"\r".into());
+    panel.set_focused(false);
+    panel.invalidate();
+    assert_eq!(panel.focused(), Some(false));
+    assert_eq!(count(), 6);
+    assert_eq!(render(), summary);
+    assert_eq!(*completions.borrow(), [expected]);
+}
+
+#[tokio::test]
+async fn gap_ask_questions_editor_label_fits_narrow_panel() {
+    let mut ui = Ui::new(vec![keys(&["reply", "\r"])]);
+    Arc::get_mut(&mut ui).unwrap().width = 9;
+    let result = AskQuestionsTool::new()
+        .execute(
+            "fixture".into(),
+            json!({"blocking":true,"questions":[{"question":"Free?"}]}),
+            None,
+            None,
+            Some(ctx(ui.clone()).await),
+            None,
+        )
+        .await
+        .unwrap();
+    let frame = pi_coding_agent::utils::ansi::strip_ansi(&ui.seen.lock().unwrap()[0]);
+    assert!(
+        frame.to_utf8_lossy().lines().any(|line| line == " Your ..."),
+        "{frame:?}"
+    );
+    assert_eq!(result.details.unwrap()["answers"], json!({"Free?":"reply"}));
+}
+
+#[test]
+fn gap_ask_questions_result_updates_call_and_retains_result() {
+    use pi_coding_agent::core::tools::ask_questions::{render_call, render_result};
+    use pi_coding_agent::utils::ansi::strip_ansi;
+    use pi_tui::{
+        Text,
+        tui::{Component, ComponentRef},
+    };
+    use std::{cell::RefCell, error::Error};
+    struct Foreign;
+    impl Component for Foreign {
+        fn render(&mut self, _: usize) -> Vec<JsString> {
+            vec!["foreign".into()]
+        }
+    }
+    let theme = Ui::new(vec![]).theme().unwrap();
+    let mut context = ToolRenderContext {
+        args: json!({"questions":[{"question":"First?"},{"question":"Second?"}]}),
+        tool_call_id: "fixture".into(),
+        invalidate: Arc::new(|| {}),
+        last_component: None,
+        call_component: None,
+        state: ToolRenderState::new(),
+        cwd: "/repo".into(),
+        execution_started: true,
+        args_complete: true,
+        is_partial: false,
+        expanded: true,
+        show_images: false,
+        is_error: false,
+    };
+    let call = render_call(&context.args, &theme, &context).unwrap();
+    let render = |component: &ComponentRef| {
+        JsString::join(
+            component
+                .borrow_mut()
+                .render(80)
+                .iter()
+                .map(|line| strip_ansi(line).trim_end()),
+            "\n",
+        )
+    };
+    assert_eq!(render(&call), "ask_questions 2 questions\n  First?\n  Second?");
+    let retained: ComponentRef = Rc::new(RefCell::new(Text::new("retained", 0, 0)));
+    context.last_component = Some(retained.clone());
+    context.call_component = Some(call.clone());
+    let result = js_json::from_value(
+        &json!({"content":[],"details":{"answers":{"First?":"yes","Second?":""},"cancelled":false}}),
+    )
+    .unwrap();
+    let options = ToolRenderResultOptions {
+        expanded: true,
+        is_partial: false,
+    };
+    let returned = render_result(&result, &options, &theme, &context).unwrap();
+    assert!(Rc::ptr_eq(&returned, &retained));
+    assert_eq!(render(&returned), "retained");
+    assert_eq!(
+        render(&call),
+        "ask_questions 2 questions\n  First? → yes\n  Second? → (no selection)"
+    );
+    context.last_component = Some(Rc::new(RefCell::new(Foreign)));
+    let error = render_call(&context.args, &theme, &context)
+        .err()
+        .expect("foreign call rejected");
+    let native = error
+        .source()
+        .unwrap()
+        .downcast_ref::<pi_js_compat::node_error::NativeNodeError>()
+        .unwrap();
+    assert_eq!(native.name, "TypeError");
+    assert_eq!(native.message, "text.setText is not a function");
+}

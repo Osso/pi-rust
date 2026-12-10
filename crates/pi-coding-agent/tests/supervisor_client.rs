@@ -42,46 +42,38 @@ fn input(path: &JsString, timeout_ms: f64) -> RequestSupervisorDecisionInput {
     }
 }
 
-fn available_dependencies() -> SupervisorClientDependencies {
-    let address = SupervisorAddress {
+fn supervisor_address(host: Option<&str>) -> SupervisorAddress {
+    SupervisorAddress {
         session_id: "supervisor-session".into(),
-        host: None,
-    };
+        host: host.map(Into::into),
+    }
+}
+
+fn dependencies_resolving(
+    address: SupervisorAddress,
+    outcome: fn(SupervisorAddress) -> Result<SupervisorAddress, EnsureSupervisorAvailabilityError>,
+) -> SupervisorClientDependencies {
     SupervisorClientDependencies {
         ensure_running: Some(Arc::new(move |_| {
-            let address = address.clone();
-            Box::pin(async move { Ok(address) })
+            let result = outcome(address.clone());
+            Box::pin(async move { result })
         })),
         restart_grace_ms: Some(5_000.0),
     }
+}
+
+fn available_dependencies() -> SupervisorClientDependencies {
+    dependencies_resolving(supervisor_address(None), Ok)
 }
 
 fn remote_dependencies() -> SupervisorClientDependencies {
-    let address = SupervisorAddress {
-        session_id: "supervisor-session".into(),
-        host: Some("remote-supervisor.test".into()),
-    };
-    SupervisorClientDependencies {
-        ensure_running: Some(Arc::new(move |_| {
-            let address = address.clone();
-            Box::pin(async move { Ok(address) })
-        })),
-        restart_grace_ms: Some(5_000.0),
-    }
+    dependencies_resolving(supervisor_address(Some("remote-supervisor.test")), Ok)
 }
 
 fn stopped_dependencies() -> SupervisorClientDependencies {
-    let address = SupervisorAddress {
-        session_id: "supervisor-session".into(),
-        host: None,
-    };
-    SupervisorClientDependencies {
-        ensure_running: Some(Arc::new(move |_| {
-            let address = address.clone();
-            Box::pin(async move { Err(EnsureSupervisorAvailabilityError::NotRunning(address)) })
-        })),
-        restart_grace_ms: Some(5_000.0),
-    }
+    dependencies_resolving(supervisor_address(None), |address| {
+        Err(EnsureSupervisorAvailabilityError::NotRunning(address))
+    })
 }
 
 fn ensure_error_dependencies(message: &'static str) -> SupervisorClientDependencies {

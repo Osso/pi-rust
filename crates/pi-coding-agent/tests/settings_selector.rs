@@ -52,6 +52,10 @@ fn noop<T: 'static>(_: T) -> Rc<dyn Fn()> {
     Rc::new(|| {})
 }
 
+fn ignore<T: 'static>() -> Rc<dyn Fn(T)> {
+    Rc::new(|_| {})
+}
+
 fn callbacks(recorder: Rc<Recorder>) -> Rc<SettingsCallbacks> {
     let theme_recorder = recorder.clone();
     let preview_recorder = recorder.clone();
@@ -63,37 +67,37 @@ fn callbacks(recorder: Rc<Recorder>) -> Rc<SettingsCallbacks> {
         Rc::new(move |value| recorder.numeric.borrow_mut().push((name, value))) as Rc<dyn Fn(f64)>
     };
     Rc::new(SettingsCallbacks {
-        on_auto_compact_change: Rc::new(|_| {}),
-        on_show_images_change: Rc::new(|_| {}),
+        on_auto_compact_change: ignore(),
+        on_show_images_change: ignore(),
         on_image_width_cells_change: numeric("image_width_cells"),
-        on_auto_resize_images_change: Rc::new(|_| {}),
-        on_block_images_change: Rc::new(|_| {}),
-        on_enable_skill_commands_change: Rc::new(|_| {}),
-        on_steering_mode_change: Rc::new(|_| {}),
-        on_follow_up_mode_change: Rc::new(|_| {}),
-        on_transport_change: Rc::new(|_| {}),
+        on_auto_resize_images_change: ignore(),
+        on_block_images_change: ignore(),
+        on_enable_skill_commands_change: ignore(),
+        on_steering_mode_change: ignore(),
+        on_follow_up_mode_change: ignore(),
+        on_transport_change: ignore(),
         on_http_idle_timeout_ms_change: numeric("http_idle_timeout_ms"),
         on_thinking_level_change: Rc::new(move |level| thinking_recorder.thinking.borrow_mut().push(level)),
         on_theme_change: Rc::new(move |theme| theme_recorder.themes.borrow_mut().push(theme.clone())),
         on_theme_preview: Some(Rc::new(move |theme| {
             preview_recorder.previews.borrow_mut().push(theme.clone());
         })),
-        on_hide_thinking_block_change: Rc::new(|_| {}),
+        on_hide_thinking_block_change: ignore(),
         on_mermaid_rendering_mode_change: Rc::new(move |mode| mermaid_recorder.mermaid.borrow_mut().push(mode)),
-        on_hide_tool_output_change: Rc::new(|_| {}),
-        on_hide_coordination_messages_change: Rc::new(|_| {}),
-        on_collapse_changelog_change: Rc::new(|_| {}),
-        on_enable_install_telemetry_change: Rc::new(|_| {}),
-        on_double_escape_action_change: Rc::new(|_| {}),
-        on_tree_filter_mode_change: Rc::new(|_| {}),
-        on_show_hardware_cursor_change: Rc::new(|_| {}),
+        on_hide_tool_output_change: ignore(),
+        on_hide_coordination_messages_change: ignore(),
+        on_collapse_changelog_change: ignore(),
+        on_enable_install_telemetry_change: ignore(),
+        on_double_escape_action_change: ignore(),
+        on_tree_filter_mode_change: ignore(),
+        on_show_hardware_cursor_change: ignore(),
         on_editor_padding_x_change: numeric("editor_padding_x"),
-        on_output_pad_change: Rc::new(|_| {}),
+        on_output_pad_change: ignore(),
         on_autocomplete_max_visible_change: numeric("autocomplete_max_visible"),
-        on_quiet_startup_change: Rc::new(|_| {}),
-        on_default_project_trust_change: Rc::new(|_| {}),
-        on_clear_on_shrink_change: Rc::new(|_| {}),
-        on_show_terminal_progress_change: Rc::new(|_| {}),
+        on_quiet_startup_change: ignore(),
+        on_default_project_trust_change: ignore(),
+        on_clear_on_shrink_change: ignore(),
+        on_show_terminal_progress_change: ignore(),
         on_warnings_change: Rc::new(move |warnings| warnings_recorder.warnings.borrow_mut().push(warnings)),
         after_row_change: Rc::new(|_| false),
         on_cancel: noop(()),

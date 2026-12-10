@@ -307,6 +307,74 @@ fn gap_interactive_image_width_options_reach_kitty_protocol() {
     }
 }
 
+async fn run_kitty_async_replacement_case(replace: bool, remove: bool, data: &str, expected: usize) {
+    let requests = Arc::new(AtomicUsize::new(0));
+    let results = Arc::new(AtomicUsize::new(0));
+    let counts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut definition = erring_definition();
+    let result_count = results.clone();
+    definition.render_result = Some(Arc::new(move |_, _, _, _| {
+        result_count.fetch_add(1, Ordering::SeqCst);
+        Ok(Rc::new(RefCell::new(Text::new("rendered", 0, 0))))
+    }));
+    let observed = requests.clone();
+    let observed_results = results.clone();
+    let observed_counts = counts.clone();
+    let component = ToolExecutionComponent::new(
+        "erring_tool",
+        "gif",
+        JsValue::from(json!({})),
+        ToolExecutionOptions {
+            show_images: Some(true),
+            ..Default::default()
+        },
+        Some(definition),
+        Arc::new(move || {
+            observed_counts
+                .lock()
+                .unwrap()
+                .push(observed_results.load(Ordering::SeqCst));
+            observed.fetch_add(1, Ordering::SeqCst);
+        }),
+        "/repo",
+    );
+    let weak = Rc::downgrade(&component);
+    component
+        .borrow_mut()
+        .update_result(image_result(data, "image/gif"), true, None);
+    assert!(kitty_row(&mut component.borrow_mut(), 30).is_none());
+    let second = if replace {
+        image_result(PNG, "image/png")
+    } else {
+        image_result(data, "image/gif")
+    };
+    component.borrow_mut().update_result(second, true, None);
+    assert_eq!(requests.load(Ordering::SeqCst), 0);
+    assert_eq!(results.load(Ordering::SeqCst), 2);
+    let mut component = Some(component);
+    if remove {
+        component.take();
+        assert!(weak.upgrade().is_some());
+    }
+    for _ in 0..5 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(requests.load(Ordering::SeqCst), expected);
+    if expected == 2 {
+        assert_eq!(*counts.lock().unwrap(), vec![3, 4]);
+    }
+    if remove {
+        assert!(weak.upgrade().is_none());
+    }
+    if let Some(component) = component {
+        let image = kitty_row(&mut component.borrow_mut(), 30);
+        assert_eq!(image.is_some(), expected > 0 || replace);
+        if replace {
+            assert!(image.unwrap().contains(PNG));
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn gap_interactive_kitty_async_replacement_duplicate_and_removed_row() {
     let _theme = install_theme();
@@ -319,71 +387,7 @@ async fn gap_interactive_kitty_async_replacement_duplicate_and_removed_row() {
                 (true, false, GIF, 0),
                 (false, false, "AAAA", 0),
             ] {
-                let requests = Arc::new(AtomicUsize::new(0));
-                let results = Arc::new(AtomicUsize::new(0));
-                let counts = Arc::new(std::sync::Mutex::new(Vec::new()));
-                let mut definition = erring_definition();
-                let result_count = results.clone();
-                definition.render_result = Some(Arc::new(move |_, _, _, _| {
-                    result_count.fetch_add(1, Ordering::SeqCst);
-                    Ok(Rc::new(RefCell::new(Text::new("rendered", 0, 0))))
-                }));
-                let observed = requests.clone();
-                let observed_results = results.clone();
-                let observed_counts = counts.clone();
-                let component = ToolExecutionComponent::new(
-                    "erring_tool",
-                    "gif",
-                    JsValue::from(json!({})),
-                    ToolExecutionOptions {
-                        show_images: Some(true),
-                        ..Default::default()
-                    },
-                    Some(definition),
-                    Arc::new(move || {
-                        observed_counts
-                            .lock()
-                            .unwrap()
-                            .push(observed_results.load(Ordering::SeqCst));
-                        observed.fetch_add(1, Ordering::SeqCst);
-                    }),
-                    "/repo",
-                );
-                let weak = Rc::downgrade(&component);
-                component
-                    .borrow_mut()
-                    .update_result(image_result(data, "image/gif"), true, None);
-                assert!(kitty_row(&mut component.borrow_mut(), 30).is_none());
-                let second = if replace {
-                    image_result(PNG, "image/png")
-                } else {
-                    image_result(data, "image/gif")
-                };
-                component.borrow_mut().update_result(second, true, None);
-                assert_eq!(requests.load(Ordering::SeqCst), 0);
-                assert_eq!(results.load(Ordering::SeqCst), 2);
-                let mut component = Some(component);
-                if remove {
-                    component.take();
-                    assert!(weak.upgrade().is_some());
-                }
-                for _ in 0..5 {
-                    tokio::task::yield_now().await;
-                }
-                assert_eq!(requests.load(Ordering::SeqCst), expected);
-                if expected == 2 {
-                    assert_eq!(*counts.lock().unwrap(), vec![3, 4]);
-                }
-                if remove {
-                    assert!(weak.upgrade().is_none());
-                }
-                if let Some(component) = component {
-                    let image = kitty_row(&mut component.borrow_mut(), 30);
-                    assert_eq!(image.is_some(), expected > 0 || replace);
-                    if replace {
-                        assert!(image.unwrap().contains(PNG));
-                    }
-                }
+                run_kitty_async_replacement_case(replace, remove, data, expected).await;
             }
         })
         .await;

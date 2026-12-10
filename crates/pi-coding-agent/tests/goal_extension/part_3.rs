@@ -1,0 +1,534 @@
+use super::*;
+
+#[tokio::test]
+async fn completion_pause_does_not_suppress_review_for_a_replacement_goal() {
+    let harness = harness(
+        "completion-pause-replacement",
+        GoalSupervisorResponse::Pause {
+            display_id: None,
+            reason: "The user must approve deployment.".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Deploy the release").await;
+    harness.run_agent_start().await;
+    harness
+        .run_tool(json!({"action": "complete", "completionReport": "Ready to deploy."}))
+        .await;
+    harness.run_command("set Run the standalone tests").await;
+    harness.idle.store(true, Ordering::SeqCst);
+
+    harness
+        .run_agent_end(vec![assistant_message("tests finished", "stop")])
+        .await;
+
+    let payloads = harness.review_payloads.lock().unwrap();
+    assert_eq!(payloads.len(), 2);
+    assert_eq!(payloads[0].0, "goal_completion_review");
+    assert_eq!(payloads[0].1["objective"], json!("Deploy the release"));
+    assert_eq!(payloads[1].0, "goal_idle_review");
+    assert_eq!(payloads[1].1["objective"], json!("Run the standalone tests"));
+}
+
+#[tokio::test]
+async fn review_evidence_accumulates_and_is_sent_to_completion_review() {
+    let harness = harness(
+        "evidence",
+        GoalSupervisorResponse::Complete {
+            display_id: None,
+            reason: "verified".to_owned().into(),
+        },
+    )
+    .await;
+    *harness.listed_agents.lock().unwrap() = vec![json!({
+        "id": "agent_7",
+        "displayName": "fix-footer",
+        "agentType": "implement",
+        "lifecycle": "running"
+    })];
+    harness.run_command("set Ship it").await;
+    harness.run_input("hello").await;
+    harness.run_end_turn("step done", false).await;
+    harness.run_end_turn("failed", true).await;
+
+    let goal = harness.stored_goal().unwrap();
+    let evidence = goal.review_evidence.unwrap();
+    assert_eq!(evidence.len(), 2);
+    assert_eq!(
+        evidence[0],
+        pi_coding_agent::bundled_extensions::goal::goal_types::GoalReviewEvidenceEvent::User {
+            text: "hello".to_owned().into()
+        }
+    );
+    assert_eq!(
+        evidence[1],
+        pi_coding_agent::bundled_extensions::goal::goal_types::GoalReviewEvidenceEvent::EndTurn {
+            reason: "step done".to_owned().into()
+        }
+    );
+
+    let result = harness
+        .run_tool(json!({"action": "complete", "completionReport": "done"}))
+        .await;
+    assert_eq!(text_of(&result), "Goal marked complete: done");
+    let payloads = harness.review_payloads.lock().unwrap();
+    let (kind, payload) = payloads.last().unwrap();
+    assert_eq!(kind, "goal_completion_review");
+    assert_eq!(payload["objective"], pi_js_compat::js_json!("Ship it"));
+    assert_eq!(payload["completionReport"], pi_js_compat::js_json!("done"));
+    assert_eq!(
+        payload["conversationEvents"][0]["text"],
+        pi_js_compat::js_json!("hello")
+    );
+    assert_eq!(
+        payload["conversationEvents"][1]["reason"],
+        pi_js_compat::js_json!("step done")
+    );
+    let keys: Vec<String> = payload
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(pi_js_compat::js_json::JsString::to_utf8_lossy)
+        .collect();
+    assert_eq!(
+        keys[keys.len() - 3..],
+        ["userMessages", "activeAgents", "conversationEvents"],
+        "frozen spread order"
+    );
+    drop(payloads);
+
+    let goal = harness.stored_goal().unwrap();
+    assert!(goal.review_evidence.is_none());
+}
+
+#[tokio::test]
+async fn status_and_clear_report_and_remove_the_goal() {
+    let harness = harness(
+        "status-clear",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship it").await;
+    harness.run_command("").await;
+    assert_eq!(
+        harness.records.lock().unwrap().notifications.last().unwrap(),
+        &("Goal: Ship it".into(), Some(NotifyType::Info))
+    );
+    harness.run_command("clear").await;
+    assert!(harness.stored_goal().is_none());
+    assert_eq!(
+        harness.records.lock().unwrap().notifications.last().unwrap(),
+        &("Goal cleared".into(), Some(NotifyType::Info))
+    );
+    harness.run_command("clear").await;
+    assert_eq!(
+        harness.records.lock().unwrap().notifications.last().unwrap(),
+        &("No active goal".into(), Some(NotifyType::Info))
+    );
+}
+
+#[tokio::test]
+async fn session_start_restores_running_goal_and_requests_continuation() {
+    let harness = harness(
+        "session-start",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship it").await;
+    let mut event = ExtensionEvent::SessionStart(SessionStartEvent {
+        reason: SessionStartReason::Resume,
+        previous_session_file: None,
+    });
+    harness.runner.emit(&mut event).await;
+    assert_eq!(
+        harness.records.lock().unwrap().notifications.last().unwrap(),
+        &("Active goal: Ship it".into(), Some(NotifyType::Info))
+    );
+    let _ = (&harness.idle, &harness.pending, &harness.active_agents);
+}
+
+#[tokio::test]
+async fn goal_reviews_include_active_agents_and_report_listing_errors() {
+    let harness = harness(
+        "active-agent-evidence",
+        GoalSupervisorResponse::Pause {
+            display_id: None,
+            reason: "checked".into(),
+        },
+    )
+    .await;
+    *harness.listed_agents.lock().unwrap() = vec![
+        json!({
+            "id": "agent_7",
+            "displayName": "fix-footer",
+            "agentType": "implement",
+            "lifecycle": "running"
+        }),
+        json!({
+            "id": "agent_3",
+            "displayName": "old-probe",
+            "agentType": "implement",
+            "lifecycle": "completed"
+        }),
+    ];
+    harness.run_command("set wait for footer fix").await;
+    harness.run_agent_end(vec![assistant_message("waiting", "stop")]).await;
+
+    let active_agents = harness.review_payloads.lock().unwrap().last().unwrap().1["activeAgents"].clone();
+    assert_eq!(
+        active_agents,
+        json!([{
+            "id": "agent_7",
+            "name": "fix-footer",
+            "type": "implement",
+            "lifecycle": "running"
+        }])
+    );
+
+    *harness.list_agents_error.lock().unwrap() = Some("store locked".to_owned());
+    harness.run_command("resume").await;
+    harness.run_agent_end(vec![assistant_message("waiting", "stop")]).await;
+
+    let payloads = harness.review_payloads.lock().unwrap();
+    let failed_payload = &payloads.last().unwrap().1;
+    assert_eq!(failed_payload["activeAgentsError"], json!("store locked"));
+    assert!(failed_payload.get("activeAgents").is_none());
+}
+
+#[tokio::test]
+async fn idle_review_with_wait_schedules_a_fifty_five_minute_review_status() {
+    let harness = harness(
+        "wait",
+        GoalSupervisorResponse::Wait {
+            display_id: None,
+            reason: "agents running".to_owned().into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship it").await;
+    *harness.active_agents.lock().unwrap() = 0.0;
+    harness
+        .run_agent_end(vec![assistant_message("still working", "stop")])
+        .await;
+    let records = harness.records.lock().unwrap();
+    assert_eq!(
+        records.call_tools,
+        vec![
+            ("list_agents".to_owned(), json!({"parentId": "main"})),
+            ("list_agents".to_owned(), json!({"parentId": "main"})),
+        ]
+    );
+    let statuses: Vec<_> = records
+        .entries
+        .iter()
+        .filter(|(custom_type, _)| custom_type == "supervisor-status")
+        .collect();
+    assert!(!statuses.is_empty());
+    let (_, data) = statuses.last().unwrap();
+    assert_eq!(
+        data.as_ref().unwrap()["message"],
+        pi_js_compat::js_json!("Waiting: agents running")
+    );
+    assert!(data.as_ref().unwrap()["reviewAt"].is_string());
+}
+
+#[tokio::test]
+async fn emits_abort_and_error_skips_without_reviewing() {
+    let harness = harness(
+        "abort",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship it").await;
+    let before = harness.review_payloads.lock().unwrap().len();
+    harness.run_agent_end(vec![assistant_message("", "aborted")]).await;
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), before);
+    let records = harness.records.lock().unwrap();
+    assert!(records.entries.iter().any(|(custom_type, data)| {
+        custom_type == "supervisor-status"
+            && data.as_ref().unwrap()["message"]
+                == pi_js_compat::js_json!("Goal continuation skipped: the model turn was aborted.")
+    }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_waits_for_reported_delay_then_continues() {
+    let harness = retry_harness("provider-retry-delay").await;
+    harness
+        .run_agent_end(vec![provider_error("429 rate_limit_error", Some(240_000.0))])
+        .await;
+    assert_retry_status(
+        &harness,
+        "Goal continuation paused: provider rate limited; retrying in 4m 0s",
+    );
+    advance_retry_seconds(239).await;
+    assert_retry_count(&harness, 0);
+    advance_retry_seconds(1).await;
+    assert_retry_count(&harness, 1);
+    assert_eq!(
+        harness.records.lock().unwrap().user_messages[0],
+        UserMessageContent::Text(GENERIC_GOAL_CONTINUATION.into())
+    );
+    assert!(harness.review_payloads.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_doubles_to_cap_across_continuation_turns() {
+    let harness = retry_harness("provider-retry-backoff").await;
+    for (index, delay) in [30, 60, 120, 240, 480, 960, 1800, 1800].into_iter().enumerate() {
+        harness
+            .run_agent_end(vec![provider_error("503 overloaded_error", None)])
+            .await;
+        advance_retry_seconds(delay - 1).await;
+        assert_retry_count(&harness, index);
+        advance_retry_seconds(1).await;
+        assert_retry_count(&harness, index + 1);
+        harness
+            .runner
+            .emit_input(&GENERIC_GOAL_CONTINUATION.into(), None, InputSource::Extension, None)
+            .await;
+        harness
+            .runner
+            .emit_before_agent_start(
+                &GENERIC_GOAL_CONTINUATION.into(),
+                None,
+                &"system".into(),
+                pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
+            )
+            .await;
+        harness.run_agent_start().await;
+        harness.idle.store(true, Ordering::SeqCst);
+    }
+    harness.run_agent_end(vec![assistant_message("worked", "stop")]).await;
+    // A successful turn clears the backoff without replacing the active goal.
+    harness.run_agent_start().await;
+    harness.idle.store(true, Ordering::SeqCst);
+    harness.records.lock().unwrap().user_messages.clear();
+    harness
+        .run_agent_end(vec![provider_error("503 overloaded_error", None)])
+        .await;
+    advance_retry_seconds(29).await;
+    assert_retry_count(&harness, 0);
+    advance_retry_seconds(1).await;
+    assert_retry_count(&harness, 1);
+}
+
+#[tokio::test]
+async fn session_goal_reports_permanent_provider_error_when_retry_disabled() {
+    use pi_ai::providers::faux::{
+        FauxAssistantMessageOptions, RegisterFauxProviderOptions, faux_assistant_message, faux_provider,
+    };
+    use pi_coding_agent::bundled_extensions::goal::goal_extension_factory;
+    use pi_coding_agent::bundled_extensions::goal::goal_state::{create_goal, save_goal};
+    use pi_coding_agent::core::agent_session::PromptOptions;
+    use pi_coding_agent::core::resource_loader::InlineExtension;
+    use pi_coding_agent::core::sdk::{CreateAgentSessionOptions, create_agent_session};
+    use pi_coding_agent::core::session_manager::KnownSessionEntry;
+    use pi_coding_agent::core::settings_manager::SettingsManager;
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let cwd: JsString = directory.path().to_str().unwrap().into();
+    let faux = faux_provider(RegisterFauxProviderOptions::default());
+    let registry = ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory([(
+        "faux",
+        serde_json::json!({"type":"api_key","key":"test-key"}),
+    )]))
+    .unwrap();
+    crate::shared_scripted_registry::register_scripted_provider(&registry, Arc::clone(&faux.provider));
+    let settings = SettingsManager::in_memory(
+        serde_json::from_value(serde_json::json!({"retry":{"enabled":false}})).unwrap(),
+        Default::default(),
+    );
+    let session = create_agent_session(CreateAgentSessionOptions {
+        cwd: Some(cwd.clone()),
+        agent_dir: Some(cwd.clone()),
+        model_registry: Some(registry),
+        model: faux.get_model(None),
+        settings_manager: Some(Arc::new(Mutex::new(settings))),
+        session_manager: Some(SessionManager::in_memory(Some(&cwd), None).unwrap()),
+        extension_factories: vec![InlineExtension::Factory {
+            extension_path: Some("<inline:goal-error-status>".into()),
+            factory: goal_extension_factory(GoalExtensionOptions::default()),
+        }],
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .session;
+    session.bind_extensions(Default::default()).await.unwrap();
+    let context = session.extension_runner().create_context();
+    save_goal(
+        &context.session_manager().unwrap(),
+        &create_goal("Ship it".into(), &cwd),
+    )
+    .unwrap();
+    let error = "400: invalid request";
+    faux.set_responses(vec![
+        faux_assistant_message(
+            "",
+            FauxAssistantMessageOptions {
+                stop_reason: Some(pi_ai::types::StopReason::Error),
+                error_message: Some(error.into()),
+                ..Default::default()
+            },
+        )
+        .into(),
+    ]);
+    session
+        .prompt("Work on the goal", PromptOptions::default())
+        .await
+        .unwrap();
+    let messages = session.messages();
+    let Some(pi_agent_core::agent::AgentMessage::Assistant(reply)) = messages.last() else {
+        panic!("expected the provider error assistant message");
+    };
+    assert_eq!(reply.stop_reason, pi_ai::types::StopReason::Error);
+    assert_eq!(reply.error_message.as_ref(), Some(&error.into()));
+    let expected = json!("Goal continuation skipped: the model turn ended with an error.");
+    let has_skip_status = || {
+        session.session_manager().get_entries().iter().any(|entry| {
+            let known = entry.known();
+            let Some(KnownSessionEntry::Custom(custom)) = known.as_deref() else {
+                return false;
+            };
+            custom.custom_type == "supervisor-status"
+                && custom.data.as_ref().is_some_and(|data| data["message"] == expected)
+        })
+    };
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while !has_skip_status() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("goal skip status appears after permanent provider error with retry disabled");
+    session.dispose();
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_non_capacity_error_still_skips() {
+    let harness = retry_harness("provider-retry-permanent").await;
+    harness
+        .run_agent_end(vec![provider_error("401 invalid_api_key", None)])
+        .await;
+    advance_retry_seconds(1).await;
+    assert_retry_status(
+        &harness,
+        "Goal continuation skipped: the model turn ended with an error.",
+    );
+    advance_retry_seconds(1800).await;
+    assert_retry_count(&harness, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_user_input_cancels_wait() {
+    let harness = retry_harness("provider-retry-input").await;
+    harness
+        .run_agent_end(vec![provider_error("429 rate_limit_error", None)])
+        .await;
+    advance_retry_seconds(1).await;
+    assert_retry_status(
+        &harness,
+        "Goal continuation paused: provider rate limited; retrying in 0m 30s",
+    );
+    harness.run_input("Change of plan").await;
+    advance_retry_seconds(60).await;
+    assert_retry_count(&harness, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_cooldown_text_and_escape() {
+    let harness = retry_harness("provider-retry-cooldown").await;
+    harness
+        .run_agent_end(vec![provider_error(
+            "auth_unavailable: no account available (reset after 5m)",
+            None,
+        )])
+        .await;
+    assert_retry_status(
+        &harness,
+        "Goal continuation paused: provider rate limited; retrying in 5m 0s",
+    );
+    advance_retry_seconds(299).await;
+    assert_retry_count(&harness, 0);
+    let cancel = harness
+        .retry_cancellation
+        .lock()
+        .unwrap()
+        .take()
+        .expect("Escape cancellation registered");
+    cancel();
+    advance_retry_seconds(1).await;
+    assert_retry_count(&harness, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn goal_provider_retry_pending_messages_cancel_wait() {
+    let harness = retry_harness("provider-retry-pending").await;
+    harness
+        .run_agent_end(vec![provider_error("429 rate_limit_error", None)])
+        .await;
+    advance_retry_seconds(1).await;
+    harness.pending.store(true, Ordering::SeqCst);
+    advance_retry_seconds(29).await;
+    harness.pending.store(false, Ordering::SeqCst);
+    advance_retry_seconds(1800).await;
+    assert_retry_count(&harness, 0);
+}
+
+#[tokio::test]
+async fn does_not_continue_when_session_continuation_is_set() {
+    let harness = harness(
+        "continuation",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".to_owned().into(),
+            reason: "work remains".to_owned().into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship it").await;
+    harness.records.lock().unwrap().messages.clear();
+    let mut event = ExtensionEvent::AgentEnd(AgentEndEvent {
+        messages: vec![assistant_message("still working", "stop")],
+        session_continuation: Some(
+            pi_coding_agent::core::extensions::types::AgentEndSessionContinuation::CwdRelocation,
+        ),
+    });
+    harness.runner.emit(&mut event).await;
+    assert!(harness.records.lock().unwrap().messages.is_empty());
+    assert_eq!(harness.stored_goal().unwrap().continuation_turns, Some(0.0));
+}
+
+#[tokio::test]
+async fn goal_commands_propagate_notification_errors() {
+    for args in ["", "pause", "resume", "clear", "set Ship it", "--invalid"] {
+        let harness = harness(
+            "command-errors",
+            GoalSupervisorResponse::Complete {
+                reason: "ok".into(),
+                display_id: None,
+            },
+        )
+        .await;
+        harness.records.lock().unwrap().fail_notification = true;
+        let command = harness.runner.get_command("goal").unwrap();
+        let error = (command.handler)(args.into(), harness.runner.create_command_context())
+            .await
+            .expect_err(args);
+        assert_eq!(error.message, "notification failed");
+    }
+}
