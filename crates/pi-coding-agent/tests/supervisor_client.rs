@@ -296,13 +296,14 @@ async fn routes_remote_request_and_returns_the_relayed_reply() {
     assert!(read_supervisor_request(&path, 1).unwrap().is_none());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn remote_not_running_notice_starts_restart_grace() {
     let _watcher_lock = SUPERVISOR_CLIENT_TEST_LOCK.lock().await;
     let temp = TempDir::new().unwrap();
     let path = control_db(&temp);
     register_asker(&path, None);
     let decision = input(&path, 1_000.0);
+    let started = tokio::time::Instant::now();
     let client = tokio::spawn(async move {
         let mut dependencies = remote_dependencies();
         dependencies.restart_grace_ms = Some(20.0);
@@ -324,6 +325,7 @@ async fn remote_not_running_notice_starts_restart_grace() {
     .expect("remote request is queued for the relay");
     let envelope = pi_js_compat::js_json::parse_lossless(message.body).unwrap();
     let route = route_from_value(envelope.get("replyTo").expect("remote request has a reply route"));
+    let notice_at = tokio::time::Instant::now();
     assert!(deliver_supervisor_mail(&not_running_notice(&route)).unwrap());
 
     assert_eq!(
@@ -332,6 +334,8 @@ async fn remote_not_running_notice_starts_restart_grace() {
             reason: "The Supervisor session is not running: Not delivered yet".into(),
         }
     );
+    assert!(notice_at.elapsed() >= Duration::from_millis(20));
+    assert!(started.elapsed() < Duration::from_secs(1));
 }
 
 #[tokio::test]
