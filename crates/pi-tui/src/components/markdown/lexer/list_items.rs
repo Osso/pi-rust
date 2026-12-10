@@ -3,6 +3,51 @@
 
 use super::*;
 
+struct ListInterruptions {
+    next_bullet: Regex,
+    hr_regex: Regex,
+    fences_begin: Regex,
+    heading_begin: Regex,
+    html_begin: Regex,
+    blockquote_begin: Regex,
+}
+
+impl ListInterruptions {
+    fn new(indent: isize) -> Self {
+        let indent_usize = usize::try_from(indent).unwrap_or(0);
+        let indent_regex = indent_usize.saturating_sub(1).min(3);
+        let next_bullet = rx(&"^ {0,{indent}}(?:[*+-]|\\d{1,9}[.)])((?:[ \\t][^\\n]*)?(?:\\n|$))"
+            .replace("{indent}", &indent_regex.to_string()));
+        let hr_regex = rx(&"^ {0,{indent}}((?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})(?:\\n+|$)"
+            .replace("{indent}", &indent_regex.to_string()));
+        let fences_begin = rx(&"^ {0,{indent}}(?:```|~~~)".replace("{indent}", &indent_regex.to_string()));
+        let heading_begin = rx(&"^ {0,{indent}}#".replace("{indent}", &indent_regex.to_string()));
+        let html_begin = rx(&"(?i)^ {0,{indent}}<(?:[a-z].*>|!--)".replace("{indent}", &indent_regex.to_string()));
+        let blockquote_begin = rx(&"^ {0,{indent}}>".replace("{indent}", &indent_regex.to_string()));
+        Self {
+            next_bullet,
+            hr_regex,
+            fences_begin,
+            heading_begin,
+            html_begin,
+            blockquote_begin,
+        }
+    }
+
+    fn matches_next(&self, line: &JsString) -> bool {
+        is_match(&self.fences_begin, line)
+            || is_match(&self.heading_begin, line)
+            || is_match(&self.html_begin, line)
+            || is_match(&self.blockquote_begin, line)
+            || is_match(&self.next_bullet, line)
+            || is_match(&self.hr_regex, line)
+    }
+
+    fn matches_lazy(&self, line: &JsString) -> bool {
+        is_match(&self.fences_begin, line) || is_match(&self.heading_begin, line) || is_match(&self.hr_regex, line)
+    }
+}
+
 impl Lexer {
     pub(super) fn list(&mut self, source: &JsString) -> Option<Token> {
         let (is_ordered, start, bull) = self.list_marker(source)?;
@@ -130,28 +175,13 @@ impl Lexer {
         mut blank_line: bool,
         indent: isize,
     ) {
-        let indent_usize = usize::try_from(indent).unwrap_or(0);
-        let indent_regex = indent_usize.saturating_sub(1).min(3);
-        let next_bullet = rx(&"^ {0,{indent}}(?:[*+-]|\\d{1,9}[.)])((?:[ \\t][^\\n]*)?(?:\\n|$))"
-            .replace("{indent}", &indent_regex.to_string()));
-        let hr_regex = rx(&"^ {0,{indent}}((?:- *){3,}|(?:_ *){3,}|(?:\\* *){3,})(?:\\n+|$)"
-            .replace("{indent}", &indent_regex.to_string()));
-        let fences_begin = rx(&"^ {0,{indent}}(?:```|~~~)".replace("{indent}", &indent_regex.to_string()));
-        let heading_begin = rx(&"^ {0,{indent}}#".replace("{indent}", &indent_regex.to_string()));
-        let html_begin = rx(&"(?i)^ {0,{indent}}<(?:[a-z].*>|!--)".replace("{indent}", &indent_regex.to_string()));
-        let blockquote_begin = rx(&"^ {0,{indent}}>".replace("{indent}", &indent_regex.to_string()));
+        let interruptions = ListInterruptions::new(indent);
         while !source.is_empty() {
             let raw_line = source.split('\n').next().unwrap_or_default();
             let mut next = raw_line.clone();
             let next_without_tabs = self.rules.tab_char_global.replace_all(&next, "    ");
             next = raw_line.clone();
-            if is_match(&fences_begin, &next)
-                || is_match(&heading_begin, &next)
-                || is_match(&html_begin, &next)
-                || is_match(&blockquote_begin, &next)
-                || is_match(&next_bullet, &next)
-                || is_match(&hr_regex, &next)
-            {
+            if interruptions.matches_next(&next) {
                 break;
             }
             let search = next_without_tabs
@@ -172,11 +202,7 @@ impl Lexer {
                     .iter()
                     .position(|ch| *ch != 32)
                     .map_or(-1, |i| i as isize);
-                if line_search >= 4
-                    || is_match(&fences_begin, &line)
-                    || is_match(&heading_begin, &line)
-                    || is_match(&hr_regex, &line)
-                {
+                if line_search >= 4 || interruptions.matches_lazy(&line) {
                     break;
                 }
                 item_contents.push_str("\n");

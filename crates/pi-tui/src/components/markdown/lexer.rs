@@ -596,8 +596,24 @@ impl Lexer {
             return None;
         }
 
+        let align = self.table_alignments(&aligns);
+        let header = Self::table_cells(headers, &align, true);
+        let table_rows = rows
+            .into_iter()
+            .map(|row| Self::table_cells(split_cells(row, Some(header.len())), &align, false))
+            .collect();
+
+        Some(Token::Table {
+            raw: rtrim(caps.get(0)?.text(), '\n'),
+            header,
+            align,
+            rows: table_rows,
+        })
+    }
+
+    fn table_alignments(&self, aligns: &[JsString]) -> Vec<Option<Align>> {
         let mut align = Vec::with_capacity(aligns.len());
-        for value in &aligns {
+        for value in aligns {
             if is_match(&self.rules.table_align_right, value) {
                 align.push(Some(Align::Right));
             } else if is_match(&self.rules.table_align_center, value) {
@@ -609,41 +625,21 @@ impl Lexer {
             }
         }
 
-        let header: Vec<TableCell> = headers
+        align
+    }
+
+    fn table_cells(texts: Vec<JsString>, align: &[Option<Align>], header: bool) -> Vec<TableCell> {
+        texts
             .into_iter()
             .enumerate()
             .map(|(index, text)| TableCell {
                 text: text.clone(),
                 tokens: Vec::new(),
-                header: true,
+                header,
                 align: align[index],
                 inline_source: Some(text),
             })
-            .collect();
-
-        let table_rows: Vec<Vec<TableCell>> = rows
-            .into_iter()
-            .map(|row| {
-                split_cells(row, Some(header.len()))
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, text)| TableCell {
-                        text: text.clone(),
-                        tokens: Vec::new(),
-                        header: false,
-                        align: align[index],
-                        inline_source: Some(text),
-                    })
-                    .collect()
-            })
-            .collect();
-
-        Some(Token::Table {
-            raw: rtrim(caps.get(0)?.text(), '\n'),
-            header,
-            align,
-            rows: table_rows,
-        })
+            .collect()
     }
 
     fn lheading(&self, source: &JsString) -> Option<Token> {

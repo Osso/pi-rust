@@ -246,15 +246,19 @@ impl Lexer {
             let raw_end = l_length as isize + match_index as isize + last_char_length as isize + r_length as isize;
             let raw = slice_utf16(source, 0, Some(raw_end));
 
-            if l_length.min(r_length) % 2 == 1 {
-                let text = slice_utf16(&raw, 1, Some(-1));
-                let tokens = self.inline_tokens(&text);
-                return Some(Token::Em { raw, text, tokens });
-            }
-            let text = slice_utf16(&raw, 2, Some(-2));
-            let tokens = self.inline_tokens(&text);
-            return Some(Token::Strong { raw, text, tokens });
+            return Some(self.emphasis_token(raw, l_length, r_length));
         }
+    }
+
+    fn emphasis_token(&mut self, raw: JsString, l_length: usize, r_length: usize) -> Token {
+        if l_length.min(r_length) % 2 == 1 {
+            let text = slice_utf16(&raw, 1, Some(-1));
+            let tokens = self.inline_tokens(&text);
+            return Token::Em { raw, text, tokens };
+        }
+        let text = slice_utf16(&raw, 2, Some(-2));
+        let tokens = self.inline_tokens(&text);
+        Token::Strong { raw, text, tokens }
     }
 
     fn find_emphasis_opening(&self, source: &JsString, prev_char: &JsString) -> Option<JsString> {

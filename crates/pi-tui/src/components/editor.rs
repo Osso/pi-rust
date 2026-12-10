@@ -7,6 +7,10 @@
 //! and [`Editor::poll_autocomplete_request`] to advance requests without
 //! holding an editor borrow across an await.
 
+mod prompt;
+
+mod layout;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::Future;
@@ -454,140 +458,6 @@ impl Editor {
         self.history_search_draft.is_some()
     }
 
-    pub fn set_working(&mut self, working: bool) {
-        if self.working == working {
-            return;
-        }
-        self.working = working;
-        self.working_frame = 0;
-        self.restart_working_animation();
-        self.update_prompt_cell();
-    }
-
-    pub fn set_working_indicator(&mut self, options: Option<LoaderIndicatorOptions>) -> Result<(), EditorError> {
-        let frames = options.as_ref().and_then(|options| options.frames.clone());
-        if frames
-            .as_ref()
-            .is_some_and(|frames| frames.iter().any(|frame| visible_width(frame) != 1))
-        {
-            return Err(EditorError(
-                "Editor working indicator frames must occupy exactly one terminal cell".to_owned(),
-            ));
-        }
-        self.working_frames = match frames {
-            Some(frames) => frames,
-            None => DEFAULT_PROMPT_FRAMES
-                .iter()
-                .map(|frame| (self.prompt_prefix_fn)(&JsString::from(*frame)))
-                .collect(),
-        };
-        self.working_interval_ms = options
-            .as_ref()
-            .and_then(|options| options.interval_ms)
-            .filter(|interval| *interval > 0)
-            .unwrap_or(DEFAULT_PROMPT_INTERVAL_MS);
-        self.working_frame = 0;
-        self.restart_working_animation();
-        self.update_prompt_cell();
-        Ok(())
-    }
-
-    pub fn get_prompt_position(&self) -> Option<(i64, i64)> {
-        self.prompt_position
-    }
-
-    pub fn set_screen_origin(&mut self, row: i64, col: i64) {
-        self.screen_origin = Some((row, col));
-        self.update_prompt_cell_placement();
-    }
-
-    pub fn clear_screen_origin(&mut self) {
-        self.screen_origin = None;
-        self.prompt_cell.clear();
-    }
-
-    /// Advance the working animation when `now` reached the next frame deadline.
-    pub fn poll_working(&mut self, now: Instant) -> bool {
-        let Some(deadline) = self.working_next_frame_at else {
-            return false;
-        };
-        if !self.working || now < deadline {
-            return false;
-        }
-        if self.working_frames.is_empty() {
-            self.working_next_frame_at = Some(now + Duration::from_millis(self.working_interval_ms));
-            return false;
-        }
-        self.working_frame = (self.working_frame + 1) % self.working_frames.len();
-        self.working_next_frame_at = Some(now + Duration::from_millis(self.working_interval_ms));
-        self.update_prompt_cell();
-        true
-    }
-
-    pub fn working_next_deadline(&self) -> Option<Instant> {
-        self.working_next_frame_at
-    }
-
-    fn restart_working_animation(&mut self) {
-        self.working_next_frame_at = None;
-        if !self.working || self.working_frames.len() <= 1 {
-            return;
-        }
-        self.working_next_frame_at = Some(Instant::now() + Duration::from_millis(self.working_interval_ms));
-    }
-
-    fn get_working_prompt_frame(&self) -> JsString {
-        self.working_frames
-            .get(self.working_frame)
-            .cloned()
-            .unwrap_or_else(|| JsString::from(" "))
-    }
-
-    /// The idle `›` prompt, styled on each call so a live theme change recolors it.
-    fn idle_prompt_text(&self) -> JsString {
-        (self.prompt_prefix_fn)(&JsString::from("›"))
-    }
-
-    fn get_prompt_text(&self) -> JsString {
-        if self.working {
-            self.get_working_prompt_frame()
-        } else {
-            self.idle_prompt_text()
-        }
-    }
-
-    fn render_prompt_for_line(
-        &self,
-        prompt_prefix_width: usize,
-        padding_x: usize,
-        visible_line_index: usize,
-        row: usize,
-    ) -> (JsString, Option<(i64, i64)>) {
-        let has_prompt = prompt_prefix_width > 0 && self.scroll_offset + visible_line_index == 0;
-        if !has_prompt {
-            return (JsString::from(" ".repeat(prompt_prefix_width)), None);
-        }
-        let prompt_text = self.get_prompt_text();
-        let text = prompt_text.clone() + &" ".repeat(prompt_prefix_width.saturating_sub(visible_width(&prompt_text)));
-        (text, Some((row as i64, padding_x as i64)))
-    }
-
-    fn update_prompt_cell_placement(&self) {
-        let (Some(position), Some(origin)) = (self.prompt_position, self.screen_origin) else {
-            self.prompt_cell.clear();
-            return;
-        };
-        self.prompt_cell.place(origin.0 + position.0, origin.1 + position.1);
-    }
-
-    fn update_prompt_cell(&self) {
-        self.update_prompt_cell_placement();
-        if self.prompt_position.is_none() || self.screen_origin.is_none() {
-            return;
-        }
-        self.prompt_cell.update(&self.get_prompt_text());
-    }
-
     fn segment_graphemes(&self, text: &JsString) -> Vec<TextSegment> {
         merge_paste_markers(text, split_text_segments(text), &self.pastes)
     }
@@ -596,121 +466,6 @@ impl Editor {
         let base = crate::word_navigation::word_segments(text);
         merge_word_paste_markers(text, base, &self.pastes)
     }
-
-    fn layout_text(&self, content_width: usize) -> Vec<LayoutLine> {
-        let mut layout_lines = Vec::new();
-        if self.state.lines.is_empty() || (self.state.lines.len() == 1 && self.state.lines[0].is_empty()) {
-            layout_lines.push(LayoutLine {
-                text: JsString::default(),
-                cursor_pos: Some(0),
-            });
-            return layout_lines;
-        }
-        for (index, line) in self.state.lines.iter().enumerate() {
-            let is_current_line = index == self.state.cursor_line;
-            if visible_width(line) <= content_width {
-                layout_lines.push(LayoutLine {
-                    text: line.clone(),
-                    cursor_pos: is_current_line.then_some(self.state.cursor_col),
-                });
-                continue;
-            }
-            let segments = self.segment_graphemes(line);
-            let chunks = wrap_overflowing_line(line, content_width, Some(&segments));
-            let chunk_count = chunks.len();
-            for (index, chunk) in chunks.into_iter().enumerate() {
-                let cursor_pos = if is_current_line {
-                    chunk.cursor_offset(self.state.cursor_col, index + 1 == chunk_count)
-                } else {
-                    None
-                };
-                layout_lines.push(LayoutLine {
-                    text: chunk.text,
-                    cursor_pos,
-                });
-            }
-        }
-        layout_lines
-    }
-
-    fn render_layout_line(
-        &self,
-        layout_line: &LayoutLine,
-        editor_content_width: usize,
-        padding_x: usize,
-        emit_cursor_marker: bool,
-    ) -> (JsString, usize, bool) {
-        let mut display_text = layout_line.text.clone();
-        let mut line_visible_width = visible_width(&layout_line.text);
-        let mut cursor_in_padding = false;
-        if let Some(cursor_pos) = layout_line.cursor_pos {
-            let before = display_text.slice(0, cursor_pos);
-            let after = display_text.slice(cursor_pos, display_text.len());
-            let marker = if emit_cursor_marker { CURSOR_MARKER } else { "" };
-            if !after.is_empty() {
-                let graphemes = self.segment_graphemes(&after);
-                let first = graphemes
-                    .first()
-                    .map(|segment| segment.text.clone())
-                    .unwrap_or_default();
-                let rest = after.slice(first.len(), after.len());
-                let cursor = JsString::from("\x1b[7m") + &first + "\x1b[0m";
-                display_text = before + marker + cursor + &rest;
-            } else {
-                let cursor = "\x1b[7m \x1b[0m";
-                display_text = before + marker + cursor;
-                line_visible_width += 1;
-                if line_visible_width > editor_content_width && padding_x > 0 {
-                    cursor_in_padding = true;
-                }
-            }
-        }
-        (display_text, line_visible_width, cursor_in_padding)
-    }
-}
-
-impl Editor {
-    /// Top or bottom border; it names the number of hidden lines when some are scrolled off.
-    fn scroll_border(&self, horizontal: &JsString, arrow: &str, hidden_lines: usize, width: usize) -> JsString {
-        if hidden_lines > 0 {
-            (self.border_color)(&create_scroll_border(arrow, hidden_lines, width))
-        } else {
-            repeat(horizontal, width)
-        }
-    }
-
-    /// The open autocomplete list, aligned under the text column.
-    fn render_autocomplete_rows(
-        &mut self,
-        editor_content_width: usize,
-        prompt_prefix_width: usize,
-        padding_x: usize,
-    ) -> Vec<JsString> {
-        let (Some(_), Some(list)) = (self.autocomplete_state, self.autocomplete_list.as_mut()) else {
-            return Vec::new();
-        };
-        let padding = " ".repeat(padding_x);
-        let prompt_prefix_padding = " ".repeat(prompt_prefix_width);
-        list.render(editor_content_width)
-            .into_iter()
-            .map(|line| {
-                let line_padding = " ".repeat(editor_content_width.saturating_sub(visible_width(&line)));
-                JsString::from(&padding) + &prompt_prefix_padding + line + &line_padding + &padding
-            })
-            .collect()
-    }
-}
-
-/// Scrolls just enough to keep `cursor_line` visible, never past the last full page.
-fn scroll_to_show_line(offset: usize, cursor_line: usize, visible_lines: usize, total_lines: usize) -> usize {
-    let offset = if cursor_line < offset {
-        cursor_line
-    } else if cursor_line >= offset + visible_lines {
-        cursor_line + 1 - visible_lines
-    } else {
-        offset
-    };
-    offset.min(total_lines.saturating_sub(visible_lines))
 }
 
 impl Component for Editor {
@@ -729,26 +484,10 @@ impl Component for Editor {
         let horizontal = (self.border_color)(&JsString::from("─"));
         let layout_lines = self.layout_text(layout_width);
 
-        let terminal_rows = self.tui.terminal_rows();
-        let max_visible_lines = 5.max(terminal_rows * 3 / 10);
-        let cursor_line_index = layout_lines
-            .iter()
-            .position(|line| line.cursor_pos.is_some())
-            .unwrap_or(0);
-        self.scroll_offset = scroll_to_show_line(
-            self.scroll_offset,
-            cursor_line_index,
-            max_visible_lines,
-            layout_lines.len(),
-        );
-
-        let visible_end = (self.scroll_offset + max_visible_lines).min(layout_lines.len());
+        let visible_end = self.scroll_layout_to_cursor(&layout_lines);
         let visible_lines = &layout_lines[self.scroll_offset..visible_end];
 
         let mut result = Vec::new();
-        let mut prompt_position = None;
-        let left_padding = " ".repeat(padding_x);
-        let right_padding = left_padding.clone();
 
         if self.history_search_draft.is_some() {
             for line in self.render_history_search_lines(width) {
@@ -758,23 +497,13 @@ impl Component for Editor {
 
         result.push(self.scroll_border(&horizontal, "↑", self.scroll_offset, width));
 
-        let emit_cursor_marker = self.focused;
-        for (index, layout_line) in visible_lines.iter().enumerate() {
-            let (display_text, line_visible_width, cursor_in_padding) =
-                self.render_layout_line(layout_line, editor_content_width, padding_x, emit_cursor_marker);
-            let padding = " ".repeat(editor_content_width.saturating_sub(line_visible_width));
-            let line_right_padding = if cursor_in_padding {
-                &right_padding[1..]
-            } else {
-                &right_padding
-            };
-            let (prompt_text, position) =
-                self.render_prompt_for_line(prompt_prefix_width, padding_x, index, result.len());
-            if position.is_some() {
-                prompt_position = position;
-            }
-            result.push(JsString::from(&left_padding) + prompt_text + display_text + &padding + line_right_padding);
-        }
+        let prompt_position = self.append_layout_rows(
+            &mut result,
+            visible_lines,
+            editor_content_width,
+            prompt_prefix_width,
+            padding_x,
+        );
 
         result.push(self.scroll_border(&horizontal, "↓", layout_lines.len() - visible_end, width));
         result.extend(self.render_autocomplete_rows(editor_content_width, prompt_prefix_width, padding_x));
@@ -931,15 +660,6 @@ fn is_word_character(character: &JsString) -> bool {
         .units()
         .iter()
         .any(|unit| matches!(unit,48..=57|65..=90|97..=122|46|45|95))
-}
-
-fn create_scroll_border(direction: &str, hidden_line_count: usize, width: usize) -> JsString {
-    let indicator = JsString::from("─── ") + direction + " " + hidden_line_count.to_string() + " more ";
-    let indicator_width = visible_width(&indicator);
-    if indicator_width > width {
-        return truncate_to_width(&indicator, width);
-    }
-    indicator + &"─".repeat(width.saturating_sub(indicator_width))
 }
 
 impl Default for EditorState {

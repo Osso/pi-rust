@@ -201,6 +201,20 @@ impl SettingsList {
             return lines;
         }
 
+        self.append_setting_rows(&mut lines, &state, &display_indices, width);
+        drop(state);
+
+        self.add_hint_line(&mut lines, width);
+        lines
+    }
+
+    fn append_setting_rows(
+        &self,
+        lines: &mut Vec<JsString>,
+        state: &SettingsListState,
+        display_indices: &[usize],
+        width: usize,
+    ) {
         let start_index = state
             .selected_index
             .saturating_sub(self.max_visible / 2)
@@ -238,10 +252,6 @@ impl SettingsList {
             lines.push(JsString::default());
             lines.extend(self.render_description(description, width));
         }
-        drop(state);
-
-        self.add_hint_line(&mut lines, width);
-        lines
     }
 
     fn handle_key_input(&mut self, data: &JsString) {
