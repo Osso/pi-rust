@@ -5,12 +5,15 @@ Cargo keeps one `<profile>/build/<crate>/<hash>` dir per feature/flag set and
 never deletes old ones, so the shared target dirs grow by tens of GiB a day.
 A hash dir is removed when another hash of the same crate is newer and the dir
 was not touched for `--idle-minutes` (default 60). A build that still needs a
-removed dir rebuilds it.
+removed dir rebuilds it. A profile whose cargo lock is held (a build is
+running) is skipped; the lock is held while pruning so no build starts.
 
 Usage: scripts/prune-stale-build-dirs.py [--idle-minutes N] [target dirs...]
 Default target dirs: target/refactor, target/verify, target.
 """
 import argparse
+import contextlib
+import fcntl
 import os
 import re
 import shutil
@@ -57,6 +60,23 @@ def prune_build_dir(build: Path, cutoff: float) -> int:
     return freed
 
 
+@contextlib.contextmanager
+def cargo_locks(profile: Path):
+    """Yield True while holding every cargo lock of `profile`, False if a build holds one."""
+    with contextlib.ExitStack() as stack:
+        for name in (".cargo-lock", ".cargo-build-lock", ".cargo-artifact-lock"):
+            path = profile / name
+            if not path.exists():
+                continue
+            handle = stack.enter_context(open(path, "a"))
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+                return
+        yield True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--idle-minutes", type=int, default=60)
@@ -68,8 +88,13 @@ def main() -> None:
     for target in targets:
         for profile in ("debug", "release"):
             build = target / profile / "build"
-            if build.is_dir():
-                freed += prune_build_dir(build, cutoff)
+            if not build.is_dir():
+                continue
+            with cargo_locks(target / profile) as idle:
+                if idle:
+                    freed += prune_build_dir(build, cutoff)
+                else:
+                    print(f"skipped {target / profile}: a cargo build is running")
     print(f"freed {freed / 2**30:.1f} GiB; / has {shutil.disk_usage('/').free / 2**30:.1f} GiB free")
 
 
