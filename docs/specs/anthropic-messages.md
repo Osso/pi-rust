@@ -11,7 +11,8 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 
 ### Streaming and errors
 - [x] Retain `server_tool_use` (including streamed JSON input) and `*_tool_result` blocks as additive lossless `anthropicHostedTool` session records. They are provider-owned and never dispatched as local tool calls. Retain initial text citations and `citations_delta` records without losing subsequent text or changing block order.
-- [x] Display hosted searches in the interactive assistant message with the query, result count and result titles; do not display opaque result tokens.- [x] At a blank line, an empty SSE event name with no `data:` lines does not dispatch. Keep the raw lines so they can appear in a later event’s parse error. A `data:` line with an empty value counts as one line: dispatch the SSE frame and clear its raw context.
+- [x] Display hosted searches in the interactive assistant message with the query, result count and result titles; do not display opaque result tokens.
+- [x] At a blank line, an empty SSE event name with no `data:` lines does not dispatch. Keep the raw lines so they can appear in a later event’s parse error. A `data:` line with an empty value counts as one line: dispatch the SSE frame and clear its raw context.
 - [x] Remove one leading UTF-8 byte order mark from a completed HTTP error body before parsing JSON or reporting plain text. Preserve byte order marks inside the error message.
 - [x] Report an event reader error once. Later reads return `Ok(None)`, even if the reader buffered another event before the error.
 - [x] Keep message-start usage when a `message_delta` event omits usage.
@@ -33,7 +34,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - `crates/pi-ai/tests/anthropic_messages.rs`
 - `crates/pi-ai/src/api/openai_sdk/tests.rs` — tests for Anthropic error-body read rejection and raw string/object formatting.
 
-- `crates/pi-ai/tests/anthropic_messages.rs::hosted_search_blocks_survive_stream_storage_and_replay` — ordered SSE blocks, citation-bearing text, serialization and native replay.
+- `crates/pi-ai/tests/anthropic_messages.rs::hosted_search_blocks_survive_stream_storage_and_replay` — ordered SSE blocks, citation-bearing text, serialization, and replay as summary text without hosted blocks, citations or opaque tokens.
 - `crates/pi-coding-agent/tests/interactive_components_c.rs::assistant_renders_hosted_search_card_without_opaque_payload` — visible result summary and answer order.
 - `crates/pi-ai/tests/anthropic_messages.rs::root_tool_schema_keyword_reaches_anthropic_request` — checks the root `$schema` value on the wire.
 - `crates/pi-ai/tests/anthropic_messages.rs::errored_tool_images_follow_grouped_results_in_order` — checks the relocation and grouped wire content.
