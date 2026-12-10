@@ -44,6 +44,16 @@ struct NumericFields {
     optional: Option<f64>,
 }
 
+/// A finite value keeps its binary64 bits (negative zero becomes zero); a non-finite value is null.
+fn assert_json_number(actual: &serde_json::Value, value: f64, context: &str) {
+    if value.is_finite() {
+        let expected = if value == 0.0 { 0.0 } else { value };
+        assert_eq!(actual.as_f64().unwrap().to_bits(), expected.to_bits(), "{context}");
+    } else {
+        assert!(actual.is_null(), "{context}");
+    }
+}
+
 #[test]
 fn generic_serde_preserves_finite_numeric_meaning_without_range_errors() {
     for bits in number_bits() {
@@ -54,28 +64,9 @@ fn generic_serde_preserves_finite_numeric_meaning_without_range_errors() {
         };
         let encoded = serde_json::to_value(&fields).unwrap_or_else(|error| panic!("bits={bits:016x}: {error}"));
         for field in ["scalar", "optional"] {
-            if value.is_finite() {
-                let expected = if value == 0.0 { 0.0 } else { value };
-                assert_eq!(
-                    encoded[field].as_f64().unwrap().to_bits(),
-                    expected.to_bits(),
-                    "{field} bits={bits:016x}"
-                );
-            } else {
-                assert!(encoded[field].is_null(), "{field} bits={bits:016x}");
-            }
+            assert_json_number(&encoded[field], value, &format!("{field} bits={bits:016x}"));
         }
-        let stored = js_number_value(value);
-        if value.is_finite() {
-            let expected = if value == 0.0 { 0.0 } else { value };
-            assert_eq!(
-                stored.as_f64().unwrap().to_bits(),
-                expected.to_bits(),
-                "stored bits={bits:016x}"
-            );
-        } else {
-            assert!(stored.is_null());
-        }
+        assert_json_number(&js_number_value(value), value, &format!("stored bits={bits:016x}"));
     }
     // Keep the exact integer storage value, not the shortest decimal spelling
     // (1000000000000000100), which only round-trips to the same binary64.

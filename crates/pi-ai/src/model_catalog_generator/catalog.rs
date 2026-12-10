@@ -21,16 +21,7 @@ fn rates(values: [f64; 4]) -> JsValue {
 }
 impl Generator<'_> {
     pub fn generate_catalog(&mut self) -> Result<JsValue, GeneratorError> {
-        let mut models = Vec::new();
-        for fetched in [
-            self.load_models_dev_data()?,
-            self.fetch_open_router_models()?,
-            self.fetch_ai_gateway_models()?,
-        ] {
-            if let JsValueParts::Array(fetched) = fetched.into_parts() {
-                models.extend(fetched);
-            }
-        }
+        let mut models = self.fetch_all_models()?;
         models.retain(|model| {
             !(is_provider(model, &["opencode", "opencode-go"]) && same(model, "id", "gpt-5.3-codex-spark"))
         });
@@ -39,14 +30,7 @@ impl Generator<'_> {
         }
         add_direct_supplements(&mut models);
         for model in &mut models {
-            if same(model, "api", "openai-completions") && includes(field(model, "id"), "deepseek-v4") {
-                let patch = if is_provider(model, &["openrouter", "opencode"]) {
-                    json!({"requiresReasoningContentOnAssistantMessages":true})
-                } else {
-                    json!({"requiresReasoningContentOnAssistantMessages":true,"thinkingFormat":"deepseek"})
-                };
-                metadata::merge(model, "compat", literal(&patch));
-            }
+            apply_deepseek_v4_compat(model);
         }
         models.retain(|model| {
             !is_provider(model, &["minimax", "minimax-cn"])
@@ -63,6 +47,19 @@ impl Generator<'_> {
             .filter(|model| is_truthy(field(model, "reasoning")))
             .count();
         self.group_catalog(models)
+    }
+    fn fetch_all_models(&mut self) -> Result<Vec<JsValue>, GeneratorError> {
+        let mut models = Vec::new();
+        for fetched in [
+            self.load_models_dev_data()?,
+            self.fetch_open_router_models()?,
+            self.fetch_ai_gateway_models()?,
+        ] {
+            if let JsValueParts::Array(fetched) = fetched.into_parts() {
+                models.extend(fetched);
+            }
+        }
+        Ok(models)
     }
     fn group_catalog(&mut self, models: Vec<JsValue>) -> Result<JsValue, GeneratorError> {
         let mut providers: IndexMap<JsString, IndexMap<JsString, JsValue>> = IndexMap::new();
@@ -90,6 +87,16 @@ impl Generator<'_> {
             result.insert(provider, JsValue::Object(models.into_iter().collect()));
         }
         Ok(JsValue::Object(result))
+    }
+}
+fn apply_deepseek_v4_compat(model: &mut JsValue) {
+    if same(model, "api", "openai-completions") && includes(field(model, "id"), "deepseek-v4") {
+        let patch = if is_provider(model, &["openrouter", "opencode"]) {
+            json!({"requiresReasoningContentOnAssistantMessages":true})
+        } else {
+            json!({"requiresReasoningContentOnAssistantMessages":true,"thinkingFormat":"deepseek"})
+        };
+        metadata::merge(model, "compat", literal(&patch));
     }
 }
 fn apply_overrides(model: &mut JsValue) -> Result<(), GeneratorError> {
@@ -245,55 +252,50 @@ fn add_ant_ling_supplements(models: &mut Vec<JsValue>) {
         ]));
     }
 }
-fn add_codex(models: &mut Vec<JsValue>) {
-    let mut codex = Vec::new();
-    for (id, name, cost, context, image) in [
-        (
-            "gpt-5.3-codex-spark",
-            "GPT-5.3 Codex Spark",
-            [1.75, 14.0, 0.175, 0.0],
-            128000,
-            false,
-        ),
-        ("gpt-5.4", "GPT-5.4", [2.5, 15.0, 0.25, 0.0], 272000, true),
-        ("gpt-5.4-mini", "GPT-5.4 mini", [0.75, 4.5, 0.075, 0.0], 272000, true),
-        ("gpt-5.5", "GPT-5.5", [5.0, 30.0, 0.5, 0.0], 272000, true),
-        ("gpt-5.6-terra", "GPT-5.6 Terra", [2.5, 15.0, 0.25, 0.0], 372000, true),
-        ("gpt-5.6-luna", "GPT-5.6 Luna", [1.0, 6.0, 0.1, 1.25], 372000, true),
-        ("gpt-5.6-sol", "GPT-5.6 Sol", [5.0, 30.0, 0.5, 0.0], 372000, true),
-        ("gpt-6-sol", "GPT-6 Sol", [2.0, 10.0, 0.2, 2.5], 922000, true),
-        ("gpt-6-luna", "GPT-6 Luna", [0.1, 0.5, 0.01, 0.125], 922000, true),
-        ("gpt-6.1-terra", "GPT-6.1 Terra", [1.0, 5.0, 0.05, 1.25], 922000, true),
-        ("gpt-6-astra", "GPT-6 Astra", [10.0, 50.0, 1.0, 12.5], 922000, true),
-    ] {
-        let mut model = object([
-            ("id", text(id)),
-            ("name", text(name)),
-            ("api", text("openai-codex-responses")),
-            ("provider", text("openai-codex")),
-            ("baseUrl", text("https://chatgpt.com/backend-api")),
-            ("reasoning", JsValue::Bool(true)),
-        ]);
-        if matches!(id, "gpt-6-sol" | "gpt-6-luna" | "gpt-6.1-terra") {
-            set(&mut model, "thinkingLevelMap", literal(&json!({"max":"max"})));
-        }
-        set(
-            &mut model,
-            "input",
-            literal(&if image {
-                json!(["text", "image"])
-            } else {
-                json!(["text"])
-            }),
-        );
-        set(&mut model, "cost", rates(cost));
-        set(&mut model, "contextWindow", number(context));
-        if id == "gpt-5.6-sol" {
-            set(&mut model, "autoCompactionThreshold", number(272000));
-        }
-        set(&mut model, "maxTokens", number(128000));
-        codex.push(model);
+/// `(id, name, cost rates, context window, image input)` for each Codex model.
+type CodexModelRow = (&'static str, &'static str, [f64; 4], u64, bool);
+const CODEX_MODELS: &[CodexModelRow] = &[
+    (
+        "gpt-5.3-codex-spark",
+        "GPT-5.3 Codex Spark",
+        [1.75, 14.0, 0.175, 0.0],
+        128000,
+        false,
+    ),
+    ("gpt-5.4", "GPT-5.4", [2.5, 15.0, 0.25, 0.0], 272000, true),
+    ("gpt-5.4-mini", "GPT-5.4 mini", [0.75, 4.5, 0.075, 0.0], 272000, true),
+    ("gpt-5.5", "GPT-5.5", [5.0, 30.0, 0.5, 0.0], 272000, true),
+    ("gpt-5.6-terra", "GPT-5.6 Terra", [2.5, 15.0, 0.25, 0.0], 372000, true),
+    ("gpt-5.6-luna", "GPT-5.6 Luna", [1.0, 6.0, 0.1, 1.25], 372000, true),
+    ("gpt-5.6-sol", "GPT-5.6 Sol", [5.0, 30.0, 0.5, 0.0], 372000, true),
+    ("gpt-6-sol", "GPT-6 Sol", [2.0, 10.0, 0.2, 2.5], 922000, true),
+    ("gpt-6-luna", "GPT-6 Luna", [0.1, 0.5, 0.01, 0.125], 922000, true),
+    ("gpt-6.1-terra", "GPT-6.1 Terra", [1.0, 5.0, 0.05, 1.25], 922000, true),
+    ("gpt-6-astra", "GPT-6 Astra", [10.0, 50.0, 1.0, 12.5], 922000, true),
+];
+fn codex_model(&(id, name, cost, context, image): &CodexModelRow) -> JsValue {
+    let mut model = object([
+        ("id", text(id)),
+        ("name", text(name)),
+        ("api", text("openai-codex-responses")),
+        ("provider", text("openai-codex")),
+        ("baseUrl", text("https://chatgpt.com/backend-api")),
+        ("reasoning", JsValue::Bool(true)),
+    ]);
+    if matches!(id, "gpt-6-sol" | "gpt-6-luna" | "gpt-6.1-terra") {
+        set(&mut model, "thinkingLevelMap", literal(&json!({"max":"max"})));
     }
+    set(&mut model, "input", input_modalities(image));
+    set(&mut model, "cost", rates(cost));
+    set(&mut model, "contextWindow", number(context));
+    if id == "gpt-5.6-sol" {
+        set(&mut model, "autoCompactionThreshold", number(272000));
+    }
+    set(&mut model, "maxTokens", number(128000));
+    model
+}
+fn add_codex(models: &mut Vec<JsValue>) {
+    let codex = CODEX_MODELS.iter().map(codex_model).collect::<Vec<_>>();
     for provider in ["openai-codex", "openai-codex-gc", "openai-codex-team"] {
         models.extend(codex.iter().map(|model| {
             let mut model = model.clone();
@@ -303,6 +305,10 @@ fn add_codex(models: &mut Vec<JsValue>) {
     }
 }
 fn add_missing_models(models: &mut Vec<JsValue>) {
+    add_missing_xai_models(models);
+    add_missing_openrouter_models(models);
+}
+fn add_missing_xai_models(models: &mut Vec<JsValue>) {
     for (id, name, cost, context) in [
         ("grok-3", "Grok 3", [3.0, 15.0, 0.75, 0.0], 131072),
         ("grok-3-fast", "Grok 3 Fast", [5.0, 25.0, 1.25, 0.0], 131072),
@@ -326,6 +332,8 @@ fn add_missing_models(models: &mut Vec<JsValue>) {
             ]));
         }
     }
+}
+fn add_missing_openrouter_models(models: &mut Vec<JsValue>) {
     for (id, name, input, context) in [
         ("auto", "Auto", json!(["text", "image"]), 2000000),
         ("openrouter/fusion", "OpenRouter: Fusion", json!(["text"]), 1000000),

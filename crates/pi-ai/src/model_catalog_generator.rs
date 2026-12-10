@@ -89,6 +89,13 @@ fn object(entries: impl IntoIterator<Item = (&'static str, JsValue)>) -> JsValue
 fn literal(value: &serde_json::Value) -> JsValue {
     JsValue::from(value)
 }
+fn input_modalities(image: bool) -> JsValue {
+    literal(&if image {
+        json!(["text", "image"])
+    } else {
+        json!(["text"])
+    })
+}
 fn set(value: &mut JsValue, key: &str, item: JsValue) {
     if let JsValue::Object(map) = value {
         map.insert(JsString::from(key), item);
@@ -314,25 +321,27 @@ fn transform_http_model(model: &JsValue, gateway: bool) -> Result<Option<JsValue
     set(&mut result, "baseUrl", text(source.base_url));
     set(&mut result, "provider", text(source.provider));
     set(&mut result, "reasoning", JsValue::Bool(includes(tags, "reasoning")));
-    let input = if image {
-        json!(["text", "image"])
-    } else {
-        json!(["text"])
-    };
-    set(&mut result, "input", literal(&input));
+    set(&mut result, "input", input_modalities(image));
     set(&mut result, "cost", cost);
     set(
         &mut result,
         "contextWindow",
         fallback(field(model, source.context_key), number(4096)),
     );
-    let max_tokens = if gateway {
+    set(
+        &mut result,
+        "maxTokens",
+        fallback(http_model_max_tokens(model, gateway), number(4096)),
+    );
+    Ok(Some(result))
+}
+
+fn http_model_max_tokens(model: &JsValue, gateway: bool) -> &JsValue {
+    if gateway {
         field(model, "max_tokens")
     } else {
         field(field(model, "top_provider"), "max_completion_tokens")
-    };
-    set(&mut result, "maxTokens", fallback(max_tokens, number(4096)));
-    Ok(Some(result))
+    }
 }
 
 fn http_model_modalities<'a>(

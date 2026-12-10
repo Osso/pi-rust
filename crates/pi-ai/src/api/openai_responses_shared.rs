@@ -316,14 +316,7 @@ fn convert_tool_result_output(model: &Model, content: &[crate::types::TextOrImag
     let has_text = !pi_js_compat::string::js_trim(&text_result).is_empty();
 
     if images.is_empty() || !model.input.contains(&crate::types::Modality::Image) {
-        let text = if has_text {
-            text_result
-        } else if images.is_empty() {
-            "(no output)".into()
-        } else {
-            "(see attached image)".into()
-        };
-        return JsValue::String(sanitize_surrogates(&text).into());
+        return tool_result_text_output(text_result, has_text, images.is_empty());
     }
 
     let mut output = Vec::new();
@@ -333,17 +326,31 @@ fn convert_tool_result_output(model: &Model, content: &[crate::types::TextOrImag
             ("text", JsValue::String(sanitize_surrogates(&text_result).into())),
         ]));
     }
-    for image in images {
-        output.push(JsValue::object(vec![
-            ("type", JsValue::String("input_image".into())),
-            ("detail", JsValue::String("auto".into())),
-            (
-                "image_url",
-                JsValue::String(format!("data:{};base64,{}", image.mime_type, image.data).into()),
-            ),
-        ]));
-    }
+    output.extend(images.into_iter().map(messages::responses_input_image));
     JsValue::Array(output)
+}
+
+fn tool_result_text_output(text_result: String, has_text: bool, no_images: bool) -> JsValue {
+    let text = if has_text {
+        text_result
+    } else if no_images {
+        "(no output)".into()
+    } else {
+        "(see attached image)".into()
+    };
+    JsValue::String(sanitize_surrogates(&text).into())
+}
+
+/// Scales every cost component by a service-tier multiplier and recomputes the total.
+pub(crate) fn scale_usage_cost(usage: &mut Usage, multiplier: f64) {
+    if multiplier == 1.0 {
+        return;
+    }
+    usage.cost.input *= multiplier;
+    usage.cost.output *= multiplier;
+    usage.cost.cache_read *= multiplier;
+    usage.cost.cache_write *= multiplier;
+    usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cache_read + usage.cost.cache_write;
 }
 
 #[cfg(test)]

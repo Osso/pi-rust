@@ -64,12 +64,7 @@ fn source_model(
     api: &str,
     url: &str,
 ) -> Result<JsValue, GeneratorError> {
-    let expression = if matches!(provider, "google" | "google-vertex") {
-        "source.modalities?.input?.includes"
-    } else {
-        "m.modalities?.input?.includes"
-    };
-    let image = values::image_input(source, expression)?;
+    let image = values::image_input(source, image_input_expression(provider))?;
     let id = JsValue::String(id.clone());
     Ok(object([
         ("id", id.clone()),
@@ -81,24 +76,21 @@ fn source_model(
             "reasoning",
             JsValue::Bool(field(source, "reasoning") == &JsValue::Bool(true)),
         ),
-        (
-            "input",
-            literal(&if image {
-                json!(["text", "image"])
-            } else {
-                json!(["text"])
-            }),
-        ),
+        ("input", input_modalities(image)),
         ("cost", plain_cost(field(source, "cost"))),
-        (
-            "contextWindow",
-            fallback(field(field(source, "limit"), "context"), number(4096)),
-        ),
-        (
-            "maxTokens",
-            fallback(field(field(source, "limit"), "output"), number(4096)),
-        ),
+        ("contextWindow", limit_or_default(source, "context")),
+        ("maxTokens", limit_or_default(source, "output")),
     ]))
+}
+fn image_input_expression(provider: &str) -> &'static str {
+    if matches!(provider, "google" | "google-vertex") {
+        "source.modalities?.input?.includes"
+    } else {
+        "m.modalities?.input?.includes"
+    }
+}
+fn limit_or_default(source: &JsValue, key: &str) -> JsValue {
+    fallback(field(field(source, "limit"), key), number(4096))
 }
 fn base_openai_compat() -> JsValue {
     literal(
@@ -123,39 +115,8 @@ impl Generator<'_> {
         let result = self
             .fetch_json("https://integrate.api.nvidia.com/v1/models", "NVIDIA NIM")
             .and_then(|data| {
-                if matches!(data, JsValue::Null) {
-                    return Err(type_error("Cannot read properties of null (reading 'data')"));
-                }
-                let items = match field(&data, "data") {
-                    JsValue::Null => &[][..],
-                    JsValue::Array(items) => items.as_slice(),
-                    JsValue::String(value) if value.is_empty() => &[][..],
-                    // Every iterated string element has no `id`; normalization
-                    // fails on the first element, before the next iteration.
-                    JsValue::String(_) => {
-                        return Err(type_error(
-                            "Cannot read properties of undefined (reading 'toLowerCase')",
-                        ));
-                    }
-                    value => return Err(non_iterable_models(value)),
-                };
-                let mut ids = IndexMap::new();
-                for model in items {
-                    let id = match values::property(Some(model), "id")?.map(JsValue::into_parts) {
-                        Some(JsValueParts::String(id)) => id,
-                        None => {
-                            return Err(type_error(
-                                "Cannot read properties of undefined (reading 'toLowerCase')",
-                            ));
-                        }
-                        Some(JsValueParts::Null) => {
-                            return Err(type_error("Cannot read properties of null (reading 'toLowerCase')"));
-                        }
-                        _ => return Err(type_error("modelId.toLowerCase is not a function")),
-                    };
-                    ids.insert(id.clone(), id.clone());
-                    ids.insert(normalized_nvidia(&id), id);
-                }
+                let items = nvidia_model_items(&data)?;
+                let ids = index_nvidia_model_ids(items)?;
                 self.log("log", &format!("Fetched {} model IDs from NVIDIA NIM", items.len()));
                 Ok(ids)
             });
@@ -197,6 +158,42 @@ impl Generator<'_> {
     }
 }
 
+fn nvidia_model_items(data: &JsValue) -> Result<&[JsValue], GeneratorError> {
+    if matches!(data, JsValue::Null) {
+        return Err(type_error("Cannot read properties of null (reading 'data')"));
+    }
+    match field(data, "data") {
+        JsValue::Null => Ok(&[][..]),
+        JsValue::Array(items) => Ok(items.as_slice()),
+        JsValue::String(value) if value.is_empty() => Ok(&[][..]),
+        // Every iterated string element has no `id`; normalization
+        // fails on the first element, before the next iteration.
+        JsValue::String(_) => Err(type_error(
+            "Cannot read properties of undefined (reading 'toLowerCase')",
+        )),
+        value => Err(non_iterable_models(value)),
+    }
+}
+fn nvidia_model_id(model: &JsValue) -> Result<JsString, GeneratorError> {
+    match values::property(Some(model), "id")?.map(JsValue::into_parts) {
+        Some(JsValueParts::String(id)) => Ok(id),
+        None => Err(type_error(
+            "Cannot read properties of undefined (reading 'toLowerCase')",
+        )),
+        Some(JsValueParts::Null) => Err(type_error("Cannot read properties of null (reading 'toLowerCase')")),
+        _ => Err(type_error("modelId.toLowerCase is not a function")),
+    }
+}
+fn index_nvidia_model_ids(items: &[JsValue]) -> Result<IndexMap<JsString, JsString>, GeneratorError> {
+    let mut ids = IndexMap::new();
+    for model in items {
+        let id = nvidia_model_id(model)?;
+        ids.insert(id.clone(), id.clone());
+        ids.insert(normalized_nvidia(&id), id);
+    }
+    Ok(ids)
+}
+
 fn transform_models_dev(data: &JsValue, nvidia: &IndexMap<JsString, JsString>) -> Result<Vec<JsValue>, GeneratorError> {
     let mut models = Vec::new();
     append_primary(data, &mut models)?;
@@ -209,51 +206,61 @@ fn transform_models_dev(data: &JsValue, nvidia: &IndexMap<JsString, JsString>) -
     append_moonshot_xiaomi(data, &mut models)?;
     Ok(models)
 }
+const PRIMARY_PROVIDERS: [(&str, &str, &str); 9] = [
+    ("anthropic", "anthropic-messages", "https://api.anthropic.com"),
+    (
+        "google",
+        "google-generative-ai",
+        "https://generativelanguage.googleapis.com/v1beta",
+    ),
+    (
+        "google-vertex",
+        "google-vertex",
+        "https://{location}-aiplatform.googleapis.com",
+    ),
+    ("openai", "openai-responses", "https://api.openai.com/v1"),
+    ("groq", "openai-completions", "https://api.groq.com/openai/v1"),
+    ("cerebras", "openai-completions", "https://api.cerebras.ai/v1"),
+    (
+        "cloudflare-workers-ai",
+        "openai-completions",
+        crate::api::cloudflare::CLOUDFLARE_WORKERS_AI_BASE_URL,
+    ),
+    ("cloudflare-ai-gateway", "", ""),
+    ("xai", "openai-completions", "https://api.x.ai/v1"),
+];
 fn append_primary(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
-    for (provider, api, url) in [
-        ("anthropic", "anthropic-messages", "https://api.anthropic.com"),
-        (
-            "google",
-            "google-generative-ai",
-            "https://generativelanguage.googleapis.com/v1beta",
-        ),
-        (
-            "google-vertex",
-            "google-vertex",
-            "https://{location}-aiplatform.googleapis.com",
-        ),
-        ("openai", "openai-responses", "https://api.openai.com/v1"),
-        ("groq", "openai-completions", "https://api.groq.com/openai/v1"),
-        ("cerebras", "openai-completions", "https://api.cerebras.ai/v1"),
-        (
-            "cloudflare-workers-ai",
-            "openai-completions",
-            crate::api::cloudflare::CLOUDFLARE_WORKERS_AI_BASE_URL,
-        ),
-        ("cloudflare-ai-gateway", "", ""),
-        ("xai", "openai-completions", "https://api.x.ai/v1"),
-    ] {
+    for (provider, api, url) in PRIMARY_PROVIDERS {
         for entry in values::tool_models(data, provider)? {
-            let (owned_id, owned_model) = entry?;
-            let (id, original) = (&owned_id, &owned_model);
-            if provider == "google-vertex" && (!starts(id, "gemini-") || id == "gemini-3.1-flash-lite-preview") {
-                continue;
-            }
-            if provider == "cloudflare-ai-gateway" {
-                models.extend(gateway_model(id, original)?);
-                continue;
-            }
-            let source = google_alias_source(data, provider, id, original);
-            let mut model = source_model(id, source, provider, api, url)?;
-            set(
-                &mut model,
-                "name",
-                fallback(field(original, "name"), JsValue::String(id.clone())),
-            );
-            apply_primary_overrides(&mut model, provider, id);
-            models.push(model);
+            let (id, original) = entry?;
+            append_primary_model(data, (provider, api, url), &id, &original, models)?;
         }
     }
+    Ok(())
+}
+fn append_primary_model(
+    data: &JsValue,
+    (provider, api, url): (&str, &str, &str),
+    id: &JsString,
+    original: &JsValue,
+    models: &mut Vec<JsValue>,
+) -> Result<(), GeneratorError> {
+    if provider == "google-vertex" && (!starts(id, "gemini-") || id == "gemini-3.1-flash-lite-preview") {
+        return Ok(());
+    }
+    if provider == "cloudflare-ai-gateway" {
+        models.extend(gateway_model(id, original)?);
+        return Ok(());
+    }
+    let source = google_alias_source(data, provider, id, original);
+    let mut model = source_model(id, source, provider, api, url)?;
+    set(
+        &mut model,
+        "name",
+        fallback(field(original, "name"), JsValue::String(id.clone())),
+    );
+    apply_primary_overrides(&mut model, provider, id);
+    models.push(model);
     Ok(())
 }
 fn apply_primary_overrides(model: &mut JsValue, provider: &str, id: &JsString) {
@@ -519,6 +526,9 @@ fn append_minimax_kimi(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), 
             models.push(source_model(&id, &source, provider, "anthropic-messages", url)?);
         }
     }
+    append_kimi(data, models)
+}
+fn append_kimi(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
     let kimi = field(field(data, "kimi-for-coding"), "models");
     let canonical = matches!(kimi,JsValue::Object(map) if map.contains_key(&JsString::from("kimi-for-coding")));
     for entry in values::tool_models(data, "kimi-for-coding")? {
@@ -571,6 +581,9 @@ fn append_moonshot_xiaomi(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(
             models.push(model);
         }
     }
+    append_xiaomi(data, models)
+}
+fn append_xiaomi(data: &JsValue, models: &mut Vec<JsValue>) -> Result<(), GeneratorError> {
     for (provider, url) in [
         ("xiaomi", "https://api.xiaomimimo.com/v1"),
         ("xiaomi-token-plan-cn", "https://token-plan-cn.xiaomimimo.com/v1"),

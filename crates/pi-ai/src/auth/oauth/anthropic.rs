@@ -125,38 +125,54 @@ async fn start_anthropic_callback_server(
         let expected_state = expected_state.clone();
         let settle_sender = Arc::clone(&handler_settle);
         Box::pin(async move {
-            if request.path != CALLBACK_PATH {
-                return CallbackReply::html(404, oauth_error_html("Callback route not found.", None));
+            match anthropic_callback_code(&request, &expected_state) {
+                Ok(code) => {
+                    settle_wait(&settle_sender, Some(code));
+                    CallbackReply::html(
+                        200,
+                        oauth_success_html("Anthropic authentication completed. You can close this window."),
+                    )
+                }
+                Err(reply) => reply,
             }
-            if let Some(error) = request.query_param("error").filter(|error| !error.is_empty()) {
-                return CallbackReply::html(
-                    400,
-                    oauth_error_html(
-                        "Anthropic authentication did not complete.",
-                        Some(&format!("Error: {error}")),
-                    ),
-                );
-            }
-            let Some(code) = request.query_param("code").filter(|code| !code.is_empty()) else {
-                return CallbackReply::html(400, oauth_error_html("Missing code or state parameter.", None));
-            };
-            let Some(state) = request.query_param("state").filter(|state| !state.is_empty()) else {
-                return CallbackReply::html(400, oauth_error_html("Missing code or state parameter.", None));
-            };
-            if state != expected_state {
-                return CallbackReply::html(400, oauth_error_html("State mismatch.", None));
-            }
-            settle_wait(&settle_sender, Some(CallbackCode { code, state }));
-            CallbackReply::html(
-                200,
-                oauth_success_html("Anthropic authentication completed. You can close this window."),
-            )
         }) as crate::request::BoxFuture<'static, CallbackReply>
     });
     let server = start_callback_server(host, CALLBACK_PORT, handler)
         .await
         .map_err(|error| crate::auth::oauth::support::callback_listen_error(&error, host, CALLBACK_PORT))?;
     Ok((server, CallbackWait { receiver, settle }))
+}
+
+/// Validates one callback request; the error is the reply for a rejected request.
+fn anthropic_callback_code(request: &CallbackRequest, expected_state: &str) -> Result<CallbackCode, CallbackReply> {
+    if request.path != CALLBACK_PATH {
+        return Err(CallbackReply::html(
+            404,
+            oauth_error_html("Callback route not found.", None),
+        ));
+    }
+    if let Some(error) = request.query_param("error").filter(|error| !error.is_empty()) {
+        return Err(CallbackReply::html(
+            400,
+            oauth_error_html(
+                "Anthropic authentication did not complete.",
+                Some(&format!("Error: {error}")),
+            ),
+        ));
+    }
+    let missing = || CallbackReply::html(400, oauth_error_html("Missing code or state parameter.", None));
+    let code = request
+        .query_param("code")
+        .filter(|code| !code.is_empty())
+        .ok_or_else(missing)?;
+    let state = request
+        .query_param("state")
+        .filter(|state| !state.is_empty())
+        .ok_or_else(missing)?;
+    if state != expected_state {
+        return Err(CallbackReply::html(400, oauth_error_html("State mismatch.", None)));
+    }
+    Ok(CallbackCode { code, state })
 }
 
 async fn post_json(
@@ -253,25 +269,27 @@ async fn exchange_authorization_code(
             &error,
         )
     })?;
-    credential_from_token(&token_data, runtime.now())
+    credential_from_token(&token_data, runtime.now(), "Token exchange response")
 }
 
+/// Reads the token response; `label` prefixes each missing-field error.
 fn credential_from_token(
     token_data: &pi_js_compat::js_json::JsValue,
     now: f64,
+    label: &str,
 ) -> Result<OAuthCredential, CallbackError> {
     let access = token_data
         .get("access_token")
         .and_then(pi_js_compat::js_json::JsValue::as_string)
-        .ok_or_else(|| CallbackError::new("Token exchange response missing access_token"))?;
+        .ok_or_else(|| CallbackError::new(format!("{label} missing access_token")))?;
     let refresh = token_data
         .get("refresh_token")
         .and_then(pi_js_compat::js_json::JsValue::as_string)
-        .ok_or_else(|| CallbackError::new("Token exchange response missing refresh_token"))?;
+        .ok_or_else(|| CallbackError::new(format!("{label} missing refresh_token")))?;
     let expires_in = token_data
         .get("expires_in")
         .and_then(pi_js_compat::js_json::JsValue::as_f64)
-        .ok_or_else(|| CallbackError::new("Token exchange response missing expires_in"))?;
+        .ok_or_else(|| CallbackError::new(format!("{label} missing expires_in")))?;
     Ok(OAuthCredential::new(
         refresh,
         access,
@@ -294,21 +312,7 @@ async fn login_anthropic(
         return Err(abandon_login(server, &manual_abort, AuthError::from(error)));
     }
 
-    let (has_manual_input, prompt) =
-        crate::auth::oauth::support::browser_manual_input(interaction.as_ref(), &manual_abort, REDIRECT_URI);
-    let mut prompt = Box::pin(prompt);
-    let CallbackWait {
-        receiver,
-        settle: wait_settle,
-    } = wait;
-    let mut receiver = Box::pin(receiver);
-    let (result, manual) = crate::auth::oauth::support::wait_for_browser_callback(
-        receiver.as_mut(),
-        prompt.as_mut(),
-        || settle_wait(&wait_settle, None),
-        has_manual_input,
-    )
-    .await;
+    let (result, manual) = wait_for_anthropic_callback(interaction.as_ref(), &manual_abort, wait).await;
     if let Some(Err(error)) = &manual {
         return Err(abandon_login(server, &manual_abort, AuthError::from(error.clone())));
     }
@@ -333,6 +337,29 @@ async fn login_anthropic(
     let credential = exchange_authorization_code(runtime, &code, &state, &pkce.verifier, REDIRECT_URI).await;
     manual_abort.abort(None);
     credential.map_err(AuthError::from)
+}
+
+/// Races the browser callback against the optional manual-input prompt.
+async fn wait_for_anthropic_callback(
+    interaction: &dyn AuthInteraction,
+    manual_abort: &AbortController,
+    wait: CallbackWait,
+) -> (Option<CallbackCode>, Option<Result<JsString, CallbackError>>) {
+    let (has_manual_input, prompt) =
+        crate::auth::oauth::support::browser_manual_input(interaction, manual_abort, REDIRECT_URI);
+    let mut prompt = Box::pin(prompt);
+    let CallbackWait {
+        receiver,
+        settle: wait_settle,
+    } = wait;
+    let mut receiver = Box::pin(receiver);
+    crate::auth::oauth::support::wait_for_browser_callback(
+        receiver.as_mut(),
+        prompt.as_mut(),
+        || settle_wait(&wait_settle, None),
+        has_manual_input,
+    )
+    .await
 }
 
 fn notify_anthropic_auth_url(interaction: &dyn AuthInteraction, pkce: &Pkce) -> Result<(), CallbackError> {
@@ -373,55 +400,66 @@ async fn resolve_anthropic_callback_code(
     server: CallbackServer,
     manual_abort: &AbortController,
 ) -> Result<(JsString, JsString, CallbackServer), AuthError> {
-    let (mut code, mut state) = match result {
-        Some(CallbackCode { code, state }) => (Some(code.into()), Some(state.into())),
-        None => match manual.and_then(Result::ok).filter(|input| !input.is_empty()) {
-            Some(input) => match resolve_manual_input(&input, verifier) {
-                Ok(resolved) => resolved,
-                Err(error) => {
-                    return Err(abandon_login(server, manual_abort, error));
-                }
-            },
-            None => (None, None),
-        },
+    let (mut code, mut state) = match initial_callback_code(result, manual, verifier) {
+        Ok(resolved) => resolved,
+        Err(error) => return Err(abandon_login(server, manual_abort, error)),
     };
-
     if code.as_ref().is_none_or(JsString::is_empty) {
-        let input = interaction
-            .prompt(AuthPrompt {
-                signal: None,
-                kind: AuthPromptKind::Text {
-                    message: "Paste the authorization code or full redirect URL:".into(),
-                    placeholder: Some(REDIRECT_URI.into()),
-                },
-            })
-            .await;
-        let resolved = match input {
-            Ok(input) => resolve_manual_input(&input, verifier),
-            Err(error) => Err(error.into()),
-        };
-        match resolved {
+        match prompt_callback_code(interaction, verifier).await {
             Ok(resolved) => (code, state) = resolved,
-            Err(error) => {
-                return Err(abandon_login(server, manual_abort, error));
-            }
+            Err(error) => return Err(abandon_login(server, manual_abort, error)),
         }
     }
+    match require_code_and_state(code, state) {
+        Ok((code, state)) => Ok((code, state, server)),
+        Err(error) => Err(abandon_login(server, manual_abort, error)),
+    }
+}
+
+type MaybeCodeAndState = (Option<JsString>, Option<JsString>);
+
+/// Uses the browser callback, else non-empty manual input pasted while waiting.
+fn initial_callback_code(
+    result: Option<CallbackCode>,
+    manual: Option<Result<JsString, CallbackError>>,
+    verifier: &str,
+) -> Result<MaybeCodeAndState, AuthError> {
+    match result {
+        Some(CallbackCode { code, state }) => Ok((Some(code.into()), Some(state.into()))),
+        None => match manual.and_then(Result::ok).filter(|input| !input.is_empty()) {
+            Some(input) => resolve_manual_input(&input, verifier),
+            None => Ok((None, None)),
+        },
+    }
+}
+
+async fn prompt_callback_code(
+    interaction: &dyn AuthInteraction,
+    verifier: &str,
+) -> Result<MaybeCodeAndState, AuthError> {
+    let input = interaction
+        .prompt(AuthPrompt {
+            signal: None,
+            kind: AuthPromptKind::Text {
+                message: "Paste the authorization code or full redirect URL:".into(),
+                placeholder: Some(REDIRECT_URI.into()),
+            },
+        })
+        .await;
+    match input {
+        Ok(input) => resolve_manual_input(&input, verifier),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn require_code_and_state(code: Option<JsString>, state: Option<JsString>) -> Result<(JsString, JsString), AuthError> {
     let Some(code) = code.filter(|code| !code.is_empty()) else {
-        return Err(abandon_login(
-            server,
-            manual_abort,
-            AuthError::failed("Missing authorization code"),
-        ));
+        return Err(AuthError::failed("Missing authorization code"));
     };
     let Some(state) = state.filter(|state| !state.is_empty()) else {
-        return Err(abandon_login(
-            server,
-            manual_abort,
-            AuthError::failed("Missing OAuth state"),
-        ));
+        return Err(AuthError::failed("Missing OAuth state"));
     };
-    Ok((code, state, server))
+    Ok((code, state))
 }
 
 fn resolve_manual_input(input: &JsString, verifier: &str) -> Result<(Option<JsString>, Option<JsString>), AuthError> {
@@ -457,21 +495,5 @@ async fn refresh_anthropic(
             &error,
         )
     })?;
-    let access = data
-        .get("access_token")
-        .and_then(pi_js_compat::js_json::JsValue::as_string)
-        .ok_or_else(|| CallbackError::new("Anthropic token refresh response missing access_token"))?;
-    let refresh = data
-        .get("refresh_token")
-        .and_then(pi_js_compat::js_json::JsValue::as_string)
-        .ok_or_else(|| CallbackError::new("Anthropic token refresh response missing refresh_token"))?;
-    let expires_in = data
-        .get("expires_in")
-        .and_then(pi_js_compat::js_json::JsValue::as_f64)
-        .ok_or_else(|| CallbackError::new("Anthropic token refresh response missing expires_in"))?;
-    Ok(OAuthCredential::new(
-        refresh,
-        access,
-        runtime.now() + expires_in * 1000.0 - EXPIRY_SKEW_MS,
-    ))
+    credential_from_token(&data, runtime.now(), "Anthropic token refresh response")
 }

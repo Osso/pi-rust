@@ -74,15 +74,10 @@ async fn close_websocket(mut connection: WsConnection, code: u16, reason: &str) 
     let _ = stream.close(Some(frame)).await;
 }
 
-async fn connect_websocket(
+fn build_websocket_request(
     url: &JsString,
     headers: &IndexMap<String, JsString>,
-    signal: Option<AbortSignal>,
-    connect_timeout_ms: Option<f64>,
-) -> Result<WsConnection, CodexStreamError> {
-    if is_aborted(signal.as_ref()) {
-        return Err(CodexStreamError::Transport("Request was aborted".to_owned().into()));
-    }
+) -> Result<tokio_tungstenite::tungstenite::handshake::client::Request, CodexStreamError> {
     let url = crate::request::request_url(url).map_err(|error| CodexStreamError::Transport(error.message))?;
     let mut request = url
         .into_client_request()
@@ -95,7 +90,19 @@ async fn connect_websocket(
             HeaderValue::from_bytes(&value).map_err(|error| CodexStreamError::Transport(error.to_string().into()))?;
         request.headers_mut().insert(name, value);
     }
+    Ok(request)
+}
 
+async fn connect_websocket(
+    url: &JsString,
+    headers: &IndexMap<String, JsString>,
+    signal: Option<AbortSignal>,
+    connect_timeout_ms: Option<f64>,
+) -> Result<WsConnection, CodexStreamError> {
+    if is_aborted(signal.as_ref()) {
+        return Err(CodexStreamError::Transport("Request was aborted".to_owned().into()));
+    }
+    let request = build_websocket_request(url, headers)?;
     let connect = tokio_tungstenite::connect_async(request);
     tokio::pin!(connect);
     let abort = async {
@@ -129,13 +136,10 @@ async fn connect_websocket(
 
     match result {
         Some(Ok((stream, _response))) => Ok(WsConnection::new(stream)),
-        Some(Err(error)) => {
-            if is_aborted(signal.as_ref()) {
-                Err(CodexStreamError::Transport("Request was aborted".to_owned().into()))
-            } else {
-                Err(CodexStreamError::Transport(websocket_error_message(&error).into()))
-            }
+        Some(Err(_)) if is_aborted(signal.as_ref()) => {
+            Err(CodexStreamError::Transport("Request was aborted".to_owned().into()))
         }
+        Some(Err(error)) => Err(CodexStreamError::Transport(websocket_error_message(&error).into())),
         None => Err(CodexStreamError::Transport("WebSocket error".to_owned().into())),
     }
 }
@@ -268,7 +272,7 @@ fn record_failed_websocket_attempt(
     let mut details = Map::new();
     details.insert(
         "configuredTransport".to_owned(),
-        Value::String(transport_name(transport).to_owned()),
+        Value::String(transport.as_str().to_owned()),
     );
     details.insert("eventsEmitted".to_owned(), Value::Bool(started));
     details.insert(
@@ -297,15 +301,6 @@ fn retain_busy_websocket_setup_error(mut lease: WsLease, error: CallbackError) -
         cache_entry_mutex(&entry).socket = lease.take_connection();
     }
     CodexStreamError::Native(Box::new(error))
-}
-
-fn transport_name(transport: Transport) -> &'static str {
-    match transport {
-        Transport::Sse => "sse",
-        Transport::Websocket => "websocket",
-        Transport::WebsocketCached => "websocket-cached",
-        Transport::Auto => "auto",
-    }
 }
 
 struct PreparedWebSocketRequest {
@@ -477,16 +472,7 @@ fn record_websocket_request_stats(
     use_cached_context: bool,
 ) -> bool {
     let null_body = matches!(request_body, JsValue::Null);
-    let request_items = request_body
-        .get("input")
-        .and_then(payload_length)
-        .filter(|length| !matches!(length, JsValue::Null))
-        .unwrap_or(JsValue::Number(0.0));
-    let previous_response_id = request_body
-        .get("previous_response_id")
-        .filter(|value| js_json::is_truthy(value))
-        .cloned();
-    let store_true = request_body.get("store").and_then(JsValue::as_bool) == Some(true);
+    let body_stats = (!null_body).then(|| RequestBodyStats::read(request_body));
     update_websocket_debug_stats(session_id, |stats| {
         stats.requests += 1;
         if reused {
@@ -497,24 +483,51 @@ fn record_websocket_request_stats(
         if use_cached_context {
             stats.cached_context_requests += 1;
         }
-        if null_body {
-            return;
+        if let Some(body_stats) = body_stats {
+            body_stats.record(stats);
         }
-        if store_true {
+    });
+    null_body
+}
+
+/// Debug-stat inputs read from a non-null websocket request body.
+struct RequestBodyStats {
+    request_items: JsValue,
+    previous_response_id: Option<JsValue>,
+    store_true: bool,
+}
+
+impl RequestBodyStats {
+    fn read(request_body: &JsValue) -> Self {
+        Self {
+            request_items: request_body
+                .get("input")
+                .and_then(payload_length)
+                .filter(|length| !matches!(length, JsValue::Null))
+                .unwrap_or(JsValue::Number(0.0)),
+            previous_response_id: request_body
+                .get("previous_response_id")
+                .filter(|value| js_json::is_truthy(value))
+                .cloned(),
+            store_true: request_body.get("store").and_then(JsValue::as_bool) == Some(true),
+        }
+    }
+
+    fn record(self, stats: &mut OpenAICodexWebSocketDebugStats) {
+        if self.store_true {
             stats.store_true_requests += 1;
         }
-        stats.last_input_items = request_items.clone();
-        if let Some(previous_response_id) = previous_response_id {
+        stats.last_input_items = self.request_items.clone();
+        if let Some(previous_response_id) = self.previous_response_id {
             stats.delta_requests += 1;
-            stats.last_delta_input_items = Some(request_items);
+            stats.last_delta_input_items = Some(self.request_items);
             stats.last_previous_response_id = Some(previous_response_id);
         } else {
             stats.full_context_requests += 1;
             stats.last_delta_input_items = None;
             stats.last_previous_response_id = None;
         }
-    });
-    null_body
+    }
 }
 
 fn append_websocket_liveness_diagnostic(

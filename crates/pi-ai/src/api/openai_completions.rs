@@ -36,11 +36,13 @@ use serde_json::{Map, Value};
 
 mod messages;
 mod params;
+mod provider_flags;
 mod stream;
 
 pub use messages::convert_messages;
 use messages::{convert_tools, lossless_object};
 pub use params::build_params;
+use provider_flags::ChatProviderFlags;
 pub use stream::{CompletionsFailure, process_completions_stream};
 
 /// `OpenAICompletionsOptions`.
@@ -99,81 +101,33 @@ fn detect_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
 }
 
 // Provider and host checks are shared with the lossless catalog generator.
-// A provider name and URL can match different providers at the same time.
 pub(crate) fn detect_chat_compat(
     provider_is: impl Fn(&str) -> bool,
     host_contains: impl Fn(&str) -> bool,
     id_starts_with: impl Fn(&str) -> bool,
     together_reasoning_only: bool,
 ) -> ResolvedOpenAICompletionsCompat {
-    let matches_provider = |names: &[&str], hosts: &[&str]| {
-        names.iter().any(|name| provider_is(name)) || hosts.iter().any(|host| host_contains(host))
-    };
-    let zai = matches_provider(&["zai", "zai-coding-cn"], &["api.z.ai", "open.bigmodel.cn"]);
-    let together = matches_provider(&["together"], &["api.together.ai", "api.together.xyz"]);
-    let moonshot = matches_provider(&["moonshotai", "moonshotai-cn"], &["api.moonshot."]);
-    let router = matches_provider(&["openrouter"], &["openrouter.ai"]);
-    let workers = matches_provider(&["cloudflare-workers-ai"], &["api.cloudflare.com"]);
-    let gateway = matches_provider(&["cloudflare-ai-gateway"], &["gateway.ai.cloudflare.com"]);
-    let nvidia = matches_provider(&["nvidia"], &["integrate.api.nvidia.com"]);
-    let ant = matches_provider(&["ant-ling"], &["api.ant-ling.com"]);
-    let deepseek = matches_provider(&["deepseek"], &["deepseek.com"]);
-    let grok = matches_provider(&["xai"], &["api.x.ai"]);
-    let chutes = host_contains("chutes.ai");
-    // Only the URL marks DeepSeek non-standard; the provider name alone does not.
-    let other_nonstandard = matches_provider(
-        &["cerebras", "opencode"],
-        &["cerebras.ai", "opencode.ai", "deepseek.com"],
-    );
-    let nonstandard = [
-        other_nonstandard,
-        chutes,
-        grok,
-        together,
-        zai,
-        moonshot,
-        workers,
-        gateway,
-        nvidia,
-        ant,
-    ]
-    .contains(&true);
-    let max_tokens = [chutes, moonshot, gateway, together, nvidia, ant].contains(&true);
-    let router_developer_role = router && (id_starts_with("anthropic/") || id_starts_with("openai/"));
-    let cache_control_format =
-        (provider_is("openrouter") && id_starts_with("anthropic/")).then_some(CacheControlFormat::Anthropic);
-    let thinking_format = [
-        (deepseek, ThinkingFormat::Deepseek),
-        (zai, ThinkingFormat::Zai),
-        (together && !together_reasoning_only, ThinkingFormat::Together),
-        (ant, ThinkingFormat::AntLing),
-        (router, ThinkingFormat::Openrouter),
-    ]
-    .into_iter()
-    .find_map(|(matches, format)| matches.then_some(format))
-    .unwrap_or(ThinkingFormat::Openai);
-
+    let flags = ChatProviderFlags::detect(&provider_is, &host_contains);
+    let nonstandard = flags.nonstandard();
+    let router_developer_role = flags.router && (id_starts_with("anthropic/") || id_starts_with("openai/"));
     ResolvedOpenAICompletionsCompat {
         supports_store: !nonstandard,
-        supports_developer_role: router_developer_role || (!nonstandard && !router),
-        supports_reasoning_effort: ![grok, zai, moonshot, together, gateway, nvidia, ant].contains(&true),
+        supports_developer_role: router_developer_role || (!nonstandard && !flags.router),
+        supports_reasoning_effort: flags.supports_reasoning_effort(),
         supports_usage_in_streaming: true,
-        max_tokens_field: if max_tokens {
-            MaxTokensField::MaxTokens
-        } else {
-            MaxTokensField::MaxCompletionTokens
-        },
+        max_tokens_field: flags.max_tokens_field(),
         requires_tool_result_name: false,
         requires_assistant_after_tool_result: false,
         requires_thinking_as_text: false,
-        requires_reasoning_content_on_assistant_messages: deepseek,
-        thinking_format,
+        requires_reasoning_content_on_assistant_messages: flags.deepseek,
+        thinking_format: flags.thinking_format(together_reasoning_only),
         chat_template_kwargs: JsValue::Object(JsObject::new()),
         zai_tool_stream: false,
-        supports_strict_mode: ![moonshot, together, gateway, nvidia].contains(&true),
-        cache_control_format,
+        supports_strict_mode: flags.supports_strict_mode(),
+        cache_control_format: (provider_is("openrouter") && id_starts_with("anthropic/"))
+            .then_some(CacheControlFormat::Anthropic),
         send_session_affinity_headers: false,
-        supports_long_cache_retention: ![together, workers, gateway, nvidia, ant].contains(&true),
+        supports_long_cache_retention: flags.supports_long_cache_retention(),
     }
 }
 
@@ -189,18 +143,7 @@ pub fn get_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
         supports_developer_role: compat.truthy("supportsDeveloperRole", detected.supports_developer_role), // :873
         supports_reasoning_effort: compat.truthy("supportsReasoningEffort", detected.supports_reasoning_effort), // :606/666
         supports_usage_in_streaming: compat.not_false("supportsUsageInStreaming", detected.supports_usage_in_streaming), // :562
-        max_tokens_field: if compat.string_is(
-            "maxTokensField",
-            "max_tokens",
-            Some(match detected.max_tokens_field {
-                MaxTokensField::MaxTokens => "max_tokens",
-                MaxTokensField::MaxCompletionTokens => "max_completion_tokens",
-            }),
-        ) {
-            MaxTokensField::MaxTokens
-        } else {
-            MaxTokensField::MaxCompletionTokens
-        }, // :571-575
+        max_tokens_field: select_max_tokens_field(compat, detected.max_tokens_field), // :571-575
         requires_tool_result_name: compat.truthy("requiresToolResultName", detected.requires_tool_result_name), // :1042
         requires_assistant_after_tool_result: compat.truthy(
             "requiresAssistantAfterToolResult",
@@ -215,18 +158,33 @@ pub fn get_compat(model: &Model) -> ResolvedOpenAICompletionsCompat {
         chat_template_kwargs: compat.nullish_default("chatTemplateKwargs", detected.chat_template_kwargs), // :1286/702
         zai_tool_stream: compat.truthy("zaiToolStream", detected.zai_tool_stream),                         // :584
         supports_strict_mode: compat.not_false("supportsStrictMode", detected.supports_strict_mode),       // :1105
-        cache_control_format: compat
-            .string_is(
-                "cacheControlFormat",
-                "anthropic",
-                detected.cache_control_format.map(|_| "anthropic"),
-            )
-            .then_some(CacheControlFormat::Anthropic), // :737
+        cache_control_format: select_cache_control_format(compat, detected.cache_control_format),          // :737
         send_session_affinity_headers: compat
             .truthy("sendSessionAffinityHeaders", detected.send_session_affinity_headers), // :521
         supports_long_cache_retention: compat
             .truthy("supportsLongCacheRetention", detected.supports_long_cache_retention), // :556/559/741
     }
+}
+
+fn select_max_tokens_field(compat: &OpenAICompletionsCompat, detected: MaxTokensField) -> MaxTokensField {
+    let detected = match detected {
+        MaxTokensField::MaxTokens => "max_tokens",
+        MaxTokensField::MaxCompletionTokens => "max_completion_tokens",
+    };
+    if compat.string_is("maxTokensField", "max_tokens", Some(detected)) {
+        MaxTokensField::MaxTokens
+    } else {
+        MaxTokensField::MaxCompletionTokens
+    }
+}
+
+fn select_cache_control_format(
+    compat: &OpenAICompletionsCompat,
+    detected: Option<CacheControlFormat>,
+) -> Option<CacheControlFormat> {
+    compat
+        .string_is("cacheControlFormat", "anthropic", detected.map(|_| "anthropic"))
+        .then_some(CacheControlFormat::Anthropic)
 }
 
 fn select_thinking_format(compat: &OpenAICompletionsCompat, detected: ThinkingFormat) -> ThinkingFormat {
@@ -548,35 +506,45 @@ fn run_and_emit(
         let mut output = AssistantMessage::empty(&model.api, &model.provider, &model.id, now_millis() as f64);
         let result = run_stream(&model, &context, &stream_options, &options, &mut output, &sender).await;
         if let Err(failure) = result {
-            clear_failed_content(&mut output);
-            output.stop_reason = if stream_options.request.signal.as_ref().is_some_and(AbortSignal::aborted) {
-                StopReason::Aborted
-            } else {
-                StopReason::Error
-            };
-            let raw_metadata = failure.raw_metadata();
-            let retry_after_ms = failure.retry_after_ms();
-            let mut message = failure.format();
-            output.retry_after_ms = retry_after_ms.or_else(|| get_retry_after_ms_from_text(Some(&message)));
-            if let Some(raw) = raw_metadata
-                && !message.contains(&raw)
-            {
-                message.push_str("\n");
-                message.push_str(&raw);
-            }
-            output.error_message = Some(message);
-            sender.push(AssistantMessageEvent::Error {
-                reason: if output.stop_reason == StopReason::Aborted {
-                    ErrorReason::Aborted
-                } else {
-                    ErrorReason::Error
-                },
-                error: output.clone(),
-            });
-            sender.end(Some(output));
+            let aborted = stream_options.request.signal.as_ref().is_some_and(AbortSignal::aborted);
+            emit_stream_failure(failure, output, &sender, aborted);
         }
     });
     stream
+}
+
+fn emit_stream_failure(
+    failure: CompletionsFailure,
+    mut output: AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    aborted: bool,
+) {
+    clear_failed_content(&mut output);
+    output.stop_reason = if aborted {
+        StopReason::Aborted
+    } else {
+        StopReason::Error
+    };
+    let raw_metadata = failure.raw_metadata();
+    let retry_after_ms = failure.retry_after_ms();
+    let mut message = failure.format();
+    output.retry_after_ms = retry_after_ms.or_else(|| get_retry_after_ms_from_text(Some(&message)));
+    if let Some(raw) = raw_metadata
+        && !message.contains(&raw)
+    {
+        message.push_str("\n");
+        message.push_str(&raw);
+    }
+    output.error_message = Some(message);
+    sender.push(AssistantMessageEvent::Error {
+        reason: if aborted {
+            ErrorReason::Aborted
+        } else {
+            ErrorReason::Error
+        },
+        error: output.clone(),
+    });
+    sender.end(Some(output));
 }
 
 fn clear_failed_content(output: &mut AssistantMessage) {

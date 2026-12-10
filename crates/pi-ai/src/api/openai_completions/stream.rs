@@ -113,62 +113,102 @@ fn stream_index_key(index: f64) -> u64 {
     if index == 0.0 { 0 } else { index.to_bits() }
 }
 
-fn ensure_tool_call_block(
-    blocks: &mut Vec<AssistantContent>,
-    by_index: &mut BTreeMap<u64, usize>,
-    by_id: &mut BTreeMap<String, usize>,
-    tool_call: &JsValue,
-    pending: &mut BTreeMap<String, String>,
-) -> (usize, bool) {
-    let stream_index = tool_call.get("index").and_then(JsValue::as_f64);
-    let name = tool_call
-        .get("function")
-        .and_then(|function| function.get("name"))
-        .and_then(ingress_metadata_text)
-        .unwrap_or_default();
-    let id = tool_call.get("id").and_then(ingress_metadata_text).unwrap_or_default();
+/// Identity fields carried by one streamed tool-call delta.
+struct ToolCallDeltaMeta {
+    stream_index: Option<f64>,
+    id: String,
+    name: String,
+}
 
-    let mut block_index = stream_index.and_then(|index| by_index.get(&stream_index_key(index)).copied());
-    if block_index.is_none() && !id.is_empty() {
-        block_index = by_id.get(&id).copied();
+impl ToolCallDeltaMeta {
+    fn parse(tool_call: &JsValue) -> Self {
+        Self {
+            stream_index: tool_call.get("index").and_then(JsValue::as_f64),
+            id: tool_call.get("id").and_then(ingress_metadata_text).unwrap_or_default(),
+            name: tool_call
+                .get("function")
+                .and_then(|function| function.get("name"))
+                .and_then(ingress_metadata_text)
+                .unwrap_or_default(),
+        }
     }
-    let mut created = false;
-    if block_index.is_none() {
-        let mut block = ToolCall::new(id.to_owned(), &name, JsObject::new());
+}
+
+/// Maps streamed tool-call indexes and ids to content blocks.
+#[derive(Default)]
+struct ToolCallSlots {
+    by_index: BTreeMap<u64, usize>,
+    by_id: BTreeMap<String, usize>,
+    pending_reasoning_details: BTreeMap<String, String>,
+}
+
+impl ToolCallSlots {
+    fn find(&self, meta: &ToolCallDeltaMeta) -> Option<usize> {
+        let by_index = meta
+            .stream_index
+            .and_then(|index| self.by_index.get(&stream_index_key(index)).copied());
+        if by_index.is_none() && !meta.id.is_empty() {
+            return self.by_id.get(&meta.id).copied();
+        }
+        by_index
+    }
+
+    fn create(&mut self, blocks: &mut Vec<AssistantContent>, meta: &ToolCallDeltaMeta) -> usize {
+        let mut block = ToolCall::new(meta.id.clone(), &meta.name, JsObject::new());
         block.partial_args = Some(Default::default());
-        block.stream_index = stream_index;
+        block.stream_index = meta.stream_index;
         blocks.push(AssistantContent::ToolCall(block));
         let index = blocks.len() - 1;
-        if let Some(stream_index) = stream_index {
-            by_index.insert(stream_index_key(stream_index), index);
+        if let Some(stream_index) = meta.stream_index {
+            self.by_index.insert(stream_index_key(stream_index), index);
         }
-        if !id.is_empty() {
-            by_id.insert(id.to_owned(), index);
+        if !meta.id.is_empty() {
+            self.by_id.insert(meta.id.clone(), index);
         }
-        created = true;
-        block_index = Some(index);
+        index
     }
-    let index = block_index.expect("tool call block");
+
+    fn merge(&mut self, block: &mut ToolCall, index: usize, meta: ToolCallDeltaMeta) {
+        if let Some(stream_index) = meta.stream_index
+            && block.stream_index.is_none()
+        {
+            block.stream_index = Some(stream_index);
+            self.by_index.insert(stream_index_key(stream_index), index);
+        }
+        if !meta.id.is_empty() {
+            if block.id.is_empty() {
+                block.id = meta.id.clone();
+            }
+            self.by_id.insert(meta.id.clone(), index);
+            apply_pending_reasoning_detail(block, &meta.id, &mut self.pending_reasoning_details);
+        }
+        if block.name.is_empty() && !meta.name.is_empty() {
+            block.name = meta.name;
+        }
+    }
+}
+
+fn ensure_tool_call_block(
+    blocks: &mut Vec<AssistantContent>,
+    slots: &mut ToolCallSlots,
+    tool_call: &JsValue,
+) -> (usize, bool) {
+    let meta = ToolCallDeltaMeta::parse(tool_call);
+    let existing = slots.find(&meta);
+    let index = existing.unwrap_or_else(|| slots.create(blocks, &meta));
     let AssistantContent::ToolCall(tool_call_block) = &mut blocks[index] else {
         unreachable!("tool call index");
     };
-    if let Some(stream_index) = stream_index
-        && tool_call_block.stream_index.is_none()
-    {
-        tool_call_block.stream_index = Some(stream_index);
-        by_index.insert(stream_index_key(stream_index), index);
-    }
-    if !id.is_empty() {
-        if tool_call_block.id.is_empty() {
-            tool_call_block.id = id.to_owned();
-        }
-        by_id.insert(id.to_owned(), index);
-        apply_pending_reasoning_detail(tool_call_block, &id, pending);
-    }
-    if tool_call_block.name.is_empty() && !name.is_empty() {
-        tool_call_block.name = name;
-    }
-    (index, created)
+    slots.merge(tool_call_block, index, meta);
+    (index, existing.is_none())
+}
+
+/// Open text, thinking and tool-call blocks while one completions stream runs.
+#[derive(Default)]
+struct ChatStreamState {
+    text_block: Option<usize>,
+    thinking_block: Option<usize>,
+    tool_calls: ToolCallSlots,
 }
 
 pub async fn process_completions_stream(
@@ -177,51 +217,46 @@ pub async fn process_completions_stream(
     sender: &AssistantMessageEventSender,
     model: &Model,
 ) -> Result<bool, CompletionsFailure> {
-    let mut text_block: Option<usize> = None;
-    let mut thinking_block: Option<usize> = None;
+    let mut state = ChatStreamState::default();
     let mut has_finish_reason = false;
-    let mut tool_by_index: BTreeMap<u64, usize> = BTreeMap::new();
-    let mut tool_by_id: BTreeMap<String, usize> = BTreeMap::new();
-    let mut pending_reasoning_details: BTreeMap<String, String> = BTreeMap::new();
-
     loop {
         let chunk = match stream.next_event().await {
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,
             Err(error) => return Err(CompletionsFailure::Sdk(error)),
         };
-        if !chunk.is_object() {
-            continue;
-        }
-        record_chat_response_metadata(&chunk, output, model)?;
-        let choice = chunk
-            .get("choices")
-            .and_then(JsValue::as_array)
-            .and_then(|choices| choices.first());
-        record_chat_usage(&chunk, choice, output, model);
-
-        let Some(choice) = choice else {
-            continue;
-        };
-        has_finish_reason |= record_chat_finish_reason(choice, output);
-
-        let Some(delta) = choice.get("delta").filter(|delta| delta.is_object()) else {
-            continue;
-        };
-
-        append_chat_text_deltas(delta, output, sender, model, &mut text_block, &mut thinking_block);
-
-        append_chat_tool_deltas(
-            delta,
-            output,
-            sender,
-            &mut tool_by_index,
-            &mut tool_by_id,
-            &mut pending_reasoning_details,
-        );
+        has_finish_reason |= process_chat_chunk(&chunk, output, sender, model, &mut state)?;
     }
-
     finish_chat_blocks(output, sender);
+    Ok(has_finish_reason)
+}
+
+/// Applies one SSE chunk; returns whether it carried a finish reason.
+fn process_chat_chunk(
+    chunk: &JsValue,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    model: &Model,
+    state: &mut ChatStreamState,
+) -> Result<bool, CompletionsFailure> {
+    if !chunk.is_object() {
+        return Ok(false);
+    }
+    record_chat_response_metadata(chunk, output, model)?;
+    let choice = chunk
+        .get("choices")
+        .and_then(JsValue::as_array)
+        .and_then(|choices| choices.first());
+    record_chat_usage(chunk, choice, output, model);
+    let Some(choice) = choice else {
+        return Ok(false);
+    };
+    let has_finish_reason = record_chat_finish_reason(choice, output);
+    let Some(delta) = choice.get("delta").filter(|delta| delta.is_object()) else {
+        return Ok(has_finish_reason);
+    };
+    append_chat_text_deltas(delta, output, sender, model, state);
+    append_chat_tool_deltas(delta, output, sender, &mut state.tool_calls);
     Ok(has_finish_reason)
 }
 
@@ -291,21 +326,10 @@ fn append_chat_text_deltas(
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
     model: &Model,
-    text_block: &mut Option<usize>,
-    thinking_block: &mut Option<usize>,
+    state: &mut ChatStreamState,
 ) {
     // Reasoning precedes content: some proxies (e.g. LiteLLM) send both in one delta.
-    let reasoning_fields = ["reasoning_content", "reasoning", "reasoning_text"];
-    let found_reasoning = reasoning_fields
-        .iter()
-        .find(|field| {
-            delta
-                .get(field)
-                .and_then(JsValue::as_string)
-                .is_some_and(|value| !value.is_empty())
-        })
-        .copied();
-    if let Some(field) = found_reasoning {
+    if let Some(field) = find_reasoning_field(delta) {
         let delta_text = delta
             .get(field)
             .and_then(JsValue::as_string)
@@ -316,24 +340,7 @@ fn append_chat_text_deltas(
         } else {
             field
         };
-        let index = if let Some(index) = *thinking_block {
-            index
-        } else {
-            output.content.push(AssistantContent::Thinking(ThinkingContent {
-                r#type: crate::types::ThinkingTag::Tag,
-                thinking: String::new().into(),
-                thinking_signature: Some(signature.to_owned()),
-                redacted: None,
-                index: None,
-            }));
-            let index = output.content.len() - 1;
-            *thinking_block = Some(index);
-            sender.push(AssistantMessageEvent::ThinkingStart {
-                content_index: index,
-                partial: output.clone(),
-            });
-            index
-        };
+        let index = ensure_thinking_block(output, sender, &mut state.thinking_block, signature);
         if let AssistantContent::Thinking(block) = &mut output.content[index] {
             block.thinking.push_str(&delta_text);
         }
@@ -344,7 +351,43 @@ fn append_chat_text_deltas(
         });
     }
 
-    append_chat_content(sender, output, delta, text_block);
+    append_chat_content(sender, output, delta, &mut state.text_block);
+}
+
+fn find_reasoning_field(delta: &JsValue) -> Option<&'static str> {
+    ["reasoning_content", "reasoning", "reasoning_text"]
+        .into_iter()
+        .find(|field| {
+            delta
+                .get(field)
+                .and_then(JsValue::as_string)
+                .is_some_and(|value| !value.is_empty())
+        })
+}
+
+fn ensure_thinking_block(
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    thinking_block: &mut Option<usize>,
+    signature: &str,
+) -> usize {
+    if let Some(index) = *thinking_block {
+        return index;
+    }
+    output.content.push(AssistantContent::Thinking(ThinkingContent {
+        r#type: crate::types::ThinkingTag::Tag,
+        thinking: String::new().into(),
+        thinking_signature: Some(signature.to_owned()),
+        redacted: None,
+        index: None,
+    }));
+    let index = output.content.len() - 1;
+    *thinking_block = Some(index);
+    sender.push(AssistantMessageEvent::ThinkingStart {
+        content_index: index,
+        partial: output.clone(),
+    });
+    index
 }
 
 fn append_chat_content(
@@ -383,19 +426,11 @@ fn append_chat_tool_deltas(
     delta: &JsValue,
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
-    tool_by_index: &mut BTreeMap<u64, usize>,
-    tool_by_id: &mut BTreeMap<String, usize>,
-    pending_reasoning_details: &mut BTreeMap<String, String>,
+    slots: &mut ToolCallSlots,
 ) {
     if let Some(tool_calls) = delta.get("tool_calls").and_then(JsValue::as_array) {
         for tool_call in tool_calls {
-            let (index, created) = ensure_tool_call_block(
-                &mut output.content,
-                tool_by_index,
-                tool_by_id,
-                tool_call,
-                pending_reasoning_details,
-            );
+            let (index, created) = ensure_tool_call_block(&mut output.content, slots, tool_call);
             if created {
                 sender.push(AssistantMessageEvent::ToolCallStart {
                     content_index: index,
@@ -413,7 +448,12 @@ fn append_chat_tool_deltas(
 
     if let Some(reasoning_details) = delta.get("reasoning_details").and_then(JsValue::as_array) {
         for detail in reasoning_details {
-            attach_encrypted_tool_detail(detail, &mut output.content, tool_by_id, pending_reasoning_details);
+            attach_encrypted_tool_detail(
+                detail,
+                &mut output.content,
+                &slots.by_id,
+                &mut slots.pending_reasoning_details,
+            );
         }
     }
 }
@@ -463,8 +503,8 @@ fn attach_encrypted_tool_detail(
     }
 }
 
-fn parse_chunk_usage(usage: &JsValue, model: &Model) -> Usage {
-    let prompt_tokens = usage.get("prompt_tokens").and_then(JsValue::as_f64).unwrap_or(0.0);
+/// Returns `(cache_read, cache_write)` prompt token counts.
+fn chunk_cache_tokens(usage: &JsValue) -> (f64, f64) {
     let prompt_details = usage.get("prompt_tokens_details");
     let cache_read_tokens = prompt_details
         .and_then(|details| details.get("cached_tokens"))
@@ -475,6 +515,22 @@ fn parse_chunk_usage(usage: &JsValue, model: &Model) -> Usage {
         .and_then(|details| details.get("cache_write_tokens"))
         .and_then(JsValue::as_f64)
         .unwrap_or(0.0);
+    (cache_read_tokens, cache_write_tokens)
+}
+
+fn chunk_reasoning_tokens(usage: &JsValue) -> f64 {
+    usage
+        .get("completion_tokens_details")
+        .and_then(|details| details.get("reasoning_tokens"))
+        .and_then(JsValue::as_f64)
+        .filter(|value| *value != 0.0 && !value.is_nan())
+        .or_else(|| usage.get("reasoning_tokens").and_then(JsValue::as_f64))
+        .unwrap_or(0.0)
+}
+
+fn parse_chunk_usage(usage: &JsValue, model: &Model) -> Usage {
+    let prompt_tokens = usage.get("prompt_tokens").and_then(JsValue::as_f64).unwrap_or(0.0);
+    let (cache_read_tokens, cache_write_tokens) = chunk_cache_tokens(usage);
     let input = (prompt_tokens - cache_read_tokens - cache_write_tokens).max(0.0);
     let output_tokens = usage.get("completion_tokens").and_then(JsValue::as_f64).unwrap_or(0.0);
     let mut parsed = Usage {
@@ -483,14 +539,7 @@ fn parse_chunk_usage(usage: &JsValue, model: &Model) -> Usage {
         cache_read: cache_read_tokens,
         cache_write: cache_write_tokens,
         cache_write_1h: None,
-        reasoning: usage
-            .get("completion_tokens_details")
-            .and_then(|details| details.get("reasoning_tokens"))
-            .and_then(JsValue::as_f64)
-            .filter(|value| *value != 0.0 && !value.is_nan())
-            .or_else(|| usage.get("reasoning_tokens").and_then(JsValue::as_f64))
-            .unwrap_or(0.0)
-            .into(),
+        reasoning: chunk_reasoning_tokens(usage).into(),
         total_tokens: input + output_tokens + cache_read_tokens + cache_write_tokens,
         cost: UsageCost::default(),
     };

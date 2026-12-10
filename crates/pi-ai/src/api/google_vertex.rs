@@ -70,53 +70,58 @@ pub fn stream(model: Model, context: Context, options: StreamOptions) -> Assista
 /// `streamSimple()`.
 pub fn stream_simple(model: Model, context: Context, options: SimpleStreamOptions) -> AssistantMessageEventStream {
     let base = build_base_options(&model, &context, Some(&options), None);
-    let thinking = match options.reasoning {
-        None => Some(GoogleThinkingOptions {
-            enabled: false,
-            budget_tokens: None,
-            level: None,
-        }),
-        Some(reasoning) => {
-            let clamped = clamp_thinking_level(&model, model_thinking_level(reasoning));
-            let effort = if clamped == ModelThinkingLevel::Off {
-                ModelThinkingLevel::High
-            } else {
-                clamped
-            };
-            if is_gemini3_pro_id(&model.id) || is_gemini3_flash_id(&model.id) || is_gemini4_id(&model.id) {
-                let level = match get_gemini3_thinking_level(effort, &model)
-                    .map(|fallback| map_google_thinking_level(&model, effort, fallback))
-                    .transpose()
-                {
-                    Ok(level) => level,
-                    Err(error) => return error_stream(&model, &error.message),
-                };
-                Some(GoogleThinkingOptions {
-                    enabled: true,
-                    budget_tokens: None,
-                    level,
-                })
-            } else {
-                Some(GoogleThinkingOptions {
-                    enabled: true,
-                    budget_tokens: get_google_budget(&model, effort, options.thinking_budgets.as_ref()),
-                    level: None,
-                })
-            }
-        }
+    let thinking = match simple_vertex_thinking_options(&model, &options) {
+        Ok(thinking) => thinking,
+        Err(error) => return error_stream(&model, &error.message),
     };
-    // Base options omit `project` and `location`, so simple streaming uses\n    // the environment-provided Vertex project and location.
+    // Base options omit `project` and `location`, so simple streaming uses
+    // the environment-provided Vertex project and location.
     run_stream(
         model,
         context,
         GoogleVertexOptions {
             stream: base,
             tool_choice: None,
-            thinking,
+            thinking: Some(thinking),
             project: None,
             location: None,
         },
     )
+}
+
+/// Thinking options for `streamSimple()`; disabled when no reasoning level is requested.
+fn simple_vertex_thinking_options(
+    model: &Model,
+    options: &SimpleStreamOptions,
+) -> Result<GoogleThinkingOptions, crate::api::google_shared::GoogleRequestError> {
+    let Some(reasoning) = options.reasoning else {
+        return Ok(GoogleThinkingOptions {
+            enabled: false,
+            budget_tokens: None,
+            level: None,
+        });
+    };
+    let clamped = clamp_thinking_level(model, model_thinking_level(reasoning));
+    let effort = if clamped == ModelThinkingLevel::Off {
+        ModelThinkingLevel::High
+    } else {
+        clamped
+    };
+    if is_gemini3_pro_id(&model.id) || is_gemini3_flash_id(&model.id) || is_gemini4_id(&model.id) {
+        let level = get_gemini3_thinking_level(effort, model)
+            .map(|fallback| map_google_thinking_level(model, effort, fallback))
+            .transpose()?;
+        return Ok(GoogleThinkingOptions {
+            enabled: true,
+            budget_tokens: None,
+            level,
+        });
+    }
+    Ok(GoogleThinkingOptions {
+        enabled: true,
+        budget_tokens: get_google_budget(model, effort, options.thinking_budgets.as_ref()),
+        level: None,
+    })
 }
 
 /// `ProviderStreams` adapter for `googleVertexApi()`.

@@ -377,21 +377,7 @@ impl GoogleClient {
         fetch: &dyn Fetch,
         signal: Option<&AbortSignal>,
     ) -> Result<GoogleStream, GoogleRequestError> {
-        let model = params
-            .get("model")
-            .and_then(JsValue::as_string)
-            .map(pi_js_compat::js_json::JsString::to_utf8)
-            .transpose()
-            .map_err(|_| GoogleRequestError::new("URI malformed", None))?
-            .unwrap_or_default();
-        let model = transform_model_name(self.endpoint.vertexai, &model)?;
-        if params
-            .get("contents")
-            .and_then(JsValue::as_array)
-            .is_some_and(std::vec::Vec::is_empty)
-        {
-            return Err(GoogleRequestError::new("contents are required", None));
-        }
+        let model = self.validated_stream_model(params)?;
         let body = request_body(self.endpoint.vertexai, params)?;
         let options = RequestHttpOptions::from_params(params);
         let url = self.request_url(&model, &options)?;
@@ -417,6 +403,26 @@ impl GoogleClient {
             buffer: String::new(),
             frame_start: 0,
         })
+    }
+
+    /// The transformed `model` path; rejects an explicitly empty `contents` array.
+    fn validated_stream_model(&self, params: &JsValue) -> Result<String, GoogleRequestError> {
+        let model = params
+            .get("model")
+            .and_then(JsValue::as_string)
+            .map(pi_js_compat::js_json::JsString::to_utf8)
+            .transpose()
+            .map_err(|_| GoogleRequestError::new("URI malformed", None))?
+            .unwrap_or_default();
+        let model = transform_model_name(self.endpoint.vertexai, &model)?;
+        if params
+            .get("contents")
+            .and_then(JsValue::as_array)
+            .is_some_and(std::vec::Vec::is_empty)
+        {
+            return Err(GoogleRequestError::new("contents are required", None));
+        }
+        Ok(model)
     }
 
     /// The SDK hands the URL string to `new URL()`, a USVString: the Node
@@ -494,29 +500,12 @@ impl GoogleClient {
         _signal: Option<&AbortSignal>,
     ) -> Result<AccessToken, GoogleRequestError> {
         let now = now_millis_f64();
-        if let Some(token) = self
-            .token
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-            && token.expires_at > now
-        {
-            return Ok(token.clone());
+        if let Some(token) = self.cached_token(now) {
+            return Ok(token);
         }
         let credentials = load_credentials(self.key_filename.as_ref())?;
         let (body, accept) = token_request_body(&credentials.grant)?;
-        let request = HttpRequest {
-            method: "POST".to_owned(),
-            url: GOOGLE_TOKEN_URL.to_owned(),
-            headers: vec![
-                ("accept".to_owned(), accept.to_owned()),
-                (
-                    "content-type".to_owned(),
-                    "application/x-www-form-urlencoded;charset=UTF-8".to_owned(),
-                ),
-            ],
-            body: Some(body.into_bytes()),
-        };
+        let request = token_exchange_request(body, accept);
         // google-auth-library's transporter has no AbortSignal, so the token
         // exchange is never cancelled by the request signal.
         let response = fetch
@@ -533,6 +522,30 @@ impl GoogleClient {
         let token = parse_access_token(status, &text, now, credentials.quota_project_id)?;
         *self.token.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(token.clone());
         Ok(token)
+    }
+
+    fn cached_token(&self, now: f64) -> Option<AccessToken> {
+        self.token
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|token| token.expires_at > now)
+            .cloned()
+    }
+}
+
+fn token_exchange_request(body: String, accept: &str) -> HttpRequest {
+    HttpRequest {
+        method: "POST".to_owned(),
+        url: GOOGLE_TOKEN_URL.to_owned(),
+        headers: vec![
+            ("accept".to_owned(), accept.to_owned()),
+            (
+                "content-type".to_owned(),
+                "application/x-www-form-urlencoded;charset=UTF-8".to_owned(),
+            ),
+        ],
+        body: Some(body.into_bytes()),
     }
 }
 

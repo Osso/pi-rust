@@ -12,7 +12,8 @@ pub(super) fn codex_stream_options(model: &Model, request_body: &JsValue) -> Ope
             resolve_codex_service_tier(response_tier, request_tier).map(str::to_owned)
         })),
         apply_service_tier_pricing: Some(Arc::new(move |usage: &mut Usage, service_tier: Option<&str>| {
-            apply_service_tier_pricing(usage, service_tier, &model_id);
+            let multiplier = get_service_tier_cost_multiplier(&model_id, service_tier);
+            crate::api::openai_responses_shared::scale_usage_cost(usage, multiplier);
         })),
     }
 }
@@ -37,17 +38,25 @@ fn build_request_body(
     body.insert("model".into(), JsValue::String(model.id.clone().into()));
     body.insert("store".into(), JsValue::Bool(false));
     body.insert("stream".into(), JsValue::Bool(true));
-    body.insert(
-        "instructions".into(),
-        JsValue::String(
-            context
-                .system_prompt
-                .clone()
-                .filter(|prompt| !prompt.is_empty())
-                .unwrap_or_else(|| "You are a helpful assistant.".into()),
-        ),
-    );
+    let instructions = context
+        .system_prompt
+        .clone()
+        .filter(|prompt| !prompt.is_empty())
+        .unwrap_or_else(|| "You are a helpful assistant.".into());
+    body.insert("instructions".into(), JsValue::String(instructions));
     body.insert("input".into(), JsValue::Array(messages));
+    insert_codex_output_options(&mut body, options, prompt_cache_key);
+    append_optional_request_fields(&mut body, context, options);
+    append_reasoning_options(&mut body, model, options);
+
+    Ok(JsValue::Object(body))
+}
+
+fn insert_codex_output_options(
+    body: &mut JsObject,
+    options: &OpenAICodexResponsesOptions,
+    prompt_cache_key: Option<&JsString>,
+) {
     body.insert(
         "text".into(),
         JsValue::object(vec![(
@@ -64,11 +73,6 @@ fn build_request_body(
     }
     body.insert("tool_choice".into(), JsValue::String("auto".into()));
     body.insert("parallel_tool_calls".into(), JsValue::Bool(true));
-
-    append_optional_request_fields(&mut body, context, options);
-    append_reasoning_options(&mut body, model, options);
-
-    Ok(JsValue::Object(body))
 }
 
 fn append_optional_request_fields(body: &mut JsObject, context: &Context, options: &OpenAICodexResponsesOptions) {
@@ -158,18 +162,6 @@ fn get_service_tier_cost_multiplier(model_id: &str, service_tier: Option<&str>) 
         }
         _ => 1.0,
     }
-}
-
-fn apply_service_tier_pricing(usage: &mut Usage, service_tier: Option<&str>, model_id: &str) {
-    let multiplier = get_service_tier_cost_multiplier(model_id, service_tier);
-    if multiplier == 1.0 {
-        return;
-    }
-    usage.cost.input *= multiplier;
-    usage.cost.output *= multiplier;
-    usage.cost.cache_read *= multiplier;
-    usage.cost.cache_write *= multiplier;
-    usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cache_read + usage.cost.cache_write;
 }
 
 fn resolve_codex_service_tier<'a>(

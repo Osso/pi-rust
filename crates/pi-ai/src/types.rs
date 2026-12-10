@@ -205,6 +205,18 @@ pub enum Transport {
     Auto,
 }
 
+impl Transport {
+    /// The serialized (kebab-case) transport name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Sse => "sse",
+            Self::Websocket => "websocket",
+            Self::WebsocketCached => "websocket-cached",
+            Self::Auto => "auto",
+        }
+    }
+}
+
 macro_rules! literal_tag {
     ($name:ident, $literal:literal) => {
         #[doc = concat!("The literal `\"", $literal, "\"` discriminant.")]

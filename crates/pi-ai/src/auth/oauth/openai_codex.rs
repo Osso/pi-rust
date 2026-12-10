@@ -290,24 +290,32 @@ async fn start_device_auth(runtime: &OAuthRuntime, signal: AbortSignal) -> Resul
     let request = json_request(DEVICE_USER_CODE_URL, json!({"client_id": CLIENT_ID}), false);
     let response = fetch_with_login_cancellation(runtime, request, Some(signal)).await?;
     if !(200..300).contains(&response.status) {
-        if response.status == 404 {
-            return Err(CallbackError::new(
-                "OpenAI Codex device code login is not enabled for this server. Use browser login or verify the server URL.",
-            ));
-        }
-        let body = read_body_text(response.body).await.unwrap_or_default();
-        let suffix = if body.is_empty() {
-            String::new()
-        } else {
-            format!(": {body}")
-        };
-        return Err(CallbackError::new(format!(
-            "OpenAI Codex device code request failed with status {}{suffix}",
-            response.status
-        )));
+        return Err(device_auth_status_error(response).await);
     }
-    use pi_js_compat::js_json::{self, JsValue};
     let json = crate::auth::oauth::support::parse_response_json(&read_body_text(response.body).await?)?;
+    parse_device_auth_info(&json)
+}
+
+async fn device_auth_status_error(response: HttpResponse) -> CallbackError {
+    if response.status == 404 {
+        return CallbackError::new(
+            "OpenAI Codex device code login is not enabled for this server. Use browser login or verify the server URL.",
+        );
+    }
+    let body = read_body_text(response.body).await.unwrap_or_default();
+    let suffix = if body.is_empty() {
+        String::new()
+    } else {
+        format!(": {body}")
+    };
+    CallbackError::new(format!(
+        "OpenAI Codex device code request failed with status {}{suffix}",
+        response.status
+    ))
+}
+
+fn parse_device_auth_info(json: &pi_js_compat::js_json::JsValue) -> Result<DeviceAuthInfo, CallbackError> {
+    use pi_js_compat::js_json::{self, JsValue};
     let interval_seconds = match json.get("interval") {
         Some(value @ (JsValue::String(_) | JsValue::Number(_))) => js_json::to_js_number(value).ok(),
         _ => None,
@@ -327,7 +335,7 @@ async fn start_device_auth(runtime: &OAuthRuntime, signal: AbortSignal) -> Resul
     else {
         return Err(CallbackError::new(format!(
             "Invalid OpenAI Codex device code response: {}",
-            pi_js_compat::js_json::stringify_lossless(&json)
+            pi_js_compat::js_json::stringify_lossless(json)
         )));
     };
     Ok(DeviceAuthInfo {
@@ -549,12 +557,43 @@ pub(crate) async fn login_browser(
         manual_abort.abort(None);
         return Err(AuthError::from(error));
     }
+    let mut callback = wait_for_browser_login(interaction.as_ref(), &manual_abort, server).await?;
+    let code = resolve_browser_callback_code(
+        callback.result,
+        callback.manual,
+        &state,
+        interaction.as_ref(),
+        &mut callback.server,
+        &manual_abort,
+    )
+    .await?;
 
+    // Return the exchange future without awaiting it during server cleanup.
+    close_server(callback.server);
+    let credential =
+        exchange_authorization_code(runtime, &code, &pkce.verifier.clone().into(), REDIRECT_URI, None).await;
+    manual_abort.abort(None);
+    credential.map_err(AuthError::from)
+}
+
+/// Outcome of waiting for the browser callback or manual input.
+struct BrowserCallback {
+    server: Option<CallbackServer>,
+    result: Option<String>,
+    manual: Option<Result<JsString, CallbackError>>,
+}
+
+/// Waits for the callback; a failed manual prompt closes the server and cancels input.
+async fn wait_for_browser_login(
+    interaction: &dyn AuthInteraction,
+    manual_abort: &AbortController,
+    server: LocalServer,
+) -> Result<BrowserCallback, AuthError> {
     let (has_manual_input, prompt) =
-        crate::auth::oauth::support::browser_manual_input(interaction.as_ref(), &manual_abort, REDIRECT_URI);
+        crate::auth::oauth::support::browser_manual_input(interaction, manual_abort, REDIRECT_URI);
     let mut prompt = Box::pin(prompt);
     let LocalServer {
-        server: mut callback_server,
+        server: callback_server,
         receiver,
         settle,
     } = server;
@@ -571,25 +610,14 @@ pub(crate) async fn login_browser(
         manual_abort.abort(None);
         return Err(AuthError::from(error.clone()));
     }
-
-    let code = resolve_browser_callback_code(
+    Ok(BrowserCallback {
+        server: callback_server,
         result,
         manual,
-        &state,
-        interaction.as_ref(),
-        &mut callback_server,
-        &manual_abort,
-    )
-    .await?;
-
-    // Return the exchange future without awaiting it during server cleanup.
-    close_server(callback_server);
-    let credential =
-        exchange_authorization_code(runtime, &code, &pkce.verifier.clone().into(), REDIRECT_URI, None).await;
-    manual_abort.abort(None);
-    credential.map_err(AuthError::from)
+    })
 }
 
+/// Resolves the authorization code; any failure closes the server and cancels input.
 async fn resolve_browser_callback_code(
     result: Option<String>,
     manual: Option<Result<JsString, CallbackError>>,
@@ -598,17 +626,24 @@ async fn resolve_browser_callback_code(
     callback_server: &mut Option<CallbackServer>,
     manual_abort: &AbortController,
 ) -> Result<JsString, AuthError> {
+    let resolved = resolve_callback_code_input(result, manual, state, interaction).await;
+    if resolved.is_err() {
+        close_server(callback_server.take());
+        manual_abort.abort(None);
+    }
+    resolved
+}
+
+async fn resolve_callback_code_input(
+    result: Option<String>,
+    manual: Option<Result<JsString, CallbackError>>,
+    state: &str,
+    interaction: &dyn AuthInteraction,
+) -> Result<JsString, AuthError> {
     let mut code = match result {
         Some(code) => Some(JsString::from(code)),
         None => match manual.and_then(Result::ok).filter(|input| !input.is_empty()) {
-            Some(input) => match resolve_manual_code(&input, state) {
-                Ok(code) => code,
-                Err(message) => {
-                    close_server(callback_server.take());
-                    manual_abort.abort(None);
-                    return Err(AuthError::failed(message));
-                }
-            },
+            Some(input) => resolve_manual_code(&input, state).map_err(AuthError::failed)?,
             None => None,
         },
     };
@@ -621,29 +656,12 @@ async fn resolve_browser_callback_code(
                     placeholder: None,
                 },
             })
-            .await;
-        code = match input {
-            Ok(input) => match resolve_manual_code(&input, state) {
-                Ok(code) => code,
-                Err(message) => {
-                    close_server(callback_server.take());
-                    manual_abort.abort(None);
-                    return Err(AuthError::failed(message));
-                }
-            },
-            Err(error) => {
-                close_server(callback_server.take());
-                manual_abort.abort(None);
-                return Err(error.into());
-            }
-        };
+            .await
+            .map_err(AuthError::from)?;
+        code = resolve_manual_code(&input, state).map_err(AuthError::failed)?;
     }
-    let Some(code) = code.filter(|code| !code.is_empty()) else {
-        close_server(callback_server.take());
-        manual_abort.abort(None);
-        return Err(AuthError::failed("Missing authorization code"));
-    };
-    Ok(code)
+    code.filter(|code| !code.is_empty())
+        .ok_or_else(|| AuthError::failed("Missing authorization code"))
 }
 
 fn close_server(server: Option<CallbackServer>) {

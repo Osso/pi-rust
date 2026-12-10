@@ -436,56 +436,64 @@ fn done_reason(stop_reason: StopReason) -> Result<DoneReason, String> {
     }
 }
 
+async fn execute_prepared_websocket(
+    model: &Model,
+    options: &OpenAICodexResponsesOptions,
+    prepared: PreparedCodexRequest<'_>,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+    diagnostic: Option<&mut CodexDiagnosticObserver>,
+) -> Result<(), CodexStreamError> {
+    let execution = WebSocketExecution {
+        model,
+        options,
+        body: prepared.body,
+        body_json: &prepared.body_json,
+        headers: prepared.websocket_headers,
+        http_timeout_ms: prepared.http_timeout_ms,
+        websocket_connect_timeout_ms: prepared.websocket_connect_timeout_ms,
+        cache_session_id: prepared.cache_session_id,
+        account_id: &prepared.account_id,
+    };
+    execute_websocket(&execution, output, sender, diagnostic).await
+}
+
 async fn execute_stream(
     model: &Model,
     context: &Context,
     options: &OpenAICodexResponsesOptions,
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
-    mut diagnostic: Option<&mut CodexDiagnosticObserver>,
+    diagnostic: Option<&mut CodexDiagnosticObserver>,
 ) -> Result<(), CodexStreamError> {
-    let PreparedCodexRequest {
-        cache_session_id,
-        account_id,
-        body,
-        body_json,
-        sse_headers,
-        websocket_headers,
-        http_timeout_ms,
-        websocket_connect_timeout_ms,
-    } = prepare_codex_request(model, context, options).await?;
-    let transport = options.stream.transport.unwrap_or(Transport::Auto);
-
-    if transport != Transport::Sse {
-        let execution = WebSocketExecution {
-            model,
-            options,
-            body,
-            body_json: &body_json,
-            headers: websocket_headers,
-            http_timeout_ms,
-            websocket_connect_timeout_ms,
-            cache_session_id,
-            account_id: &account_id,
-        };
-        return execute_websocket(&execution, output, sender, diagnostic.as_deref_mut()).await;
+    let prepared = prepare_codex_request(model, context, options).await?;
+    if options.stream.transport.unwrap_or(Transport::Auto) != Transport::Sse {
+        return execute_prepared_websocket(model, options, prepared, output, sender, diagnostic).await;
     }
-
+    let http_timeout_ms = prepared.http_timeout_ms;
     let response = request_codex_sse(
         model,
         options,
-        sse_headers,
-        body_json,
+        prepared.sse_headers,
+        prepared.body_json,
         http_timeout_ms,
         &mut output.retry_after_ms,
         diagnostic,
     )
     .await?;
-
     sender.push(AssistantMessageEvent::Start {
         partial: output.clone(),
     });
-    process_codex_sse_response(model, options, output, sender, &body, response, http_timeout_ms).await
+    process_codex_sse_response(
+        model,
+        options,
+        output,
+        sender,
+        &prepared.body,
+        response,
+        http_timeout_ms,
+    )
+    .await
 }
 
 fn codex_api_key<'a>(
@@ -665,43 +673,41 @@ impl CodexStreamError {
     }
 
     fn thrown_value(&self) -> ThrownValue {
-        match self {
-            Self::Api { code, message, .. } => ThrownValue::Error(DiagnosticErrorInfo {
-                name: Some("CodexApiError".to_owned()),
-                message: message.clone(),
-                stack: None,
-                code: code.clone().map(crate::utils::diagnostics::DiagnosticCode::String),
-            }),
-            Self::Protocol { message, .. } => ThrownValue::Error(DiagnosticErrorInfo {
-                name: Some("CodexProtocolError".to_owned()),
-                message: message.clone(),
-                stack: None,
-                code: None,
-            }),
+        let (name, message, code) = match self {
+            Self::Api { code, message, .. } => (
+                "CodexApiError".to_owned(),
+                message,
+                code.clone().map(crate::utils::diagnostics::DiagnosticCode::String),
+            ),
+            Self::Protocol { message, .. } => ("CodexProtocolError".to_owned(), message, None),
             Self::Native(error) => {
-                let value = error.thrown_value().value();
-                let code = value.get("code").and_then(|code| match code {
-                    JsValue::Number(number) => Some(crate::utils::diagnostics::DiagnosticCode::Number(*number)),
-                    JsValue::String(text) => Some(crate::utils::diagnostics::DiagnosticCode::String(
-                        text.to_utf8().expect("native error code is scalar"),
-                    )),
-                    _ => None,
-                });
-                ThrownValue::Error(DiagnosticErrorInfo {
-                    name: Some(error.name.to_utf8().expect("native error class is scalar")),
-                    message: error.message.clone(),
-                    stack: None,
+                let code = native_error_code(error);
+                (
+                    error.name.to_utf8().expect("native error class is scalar"),
+                    &error.message,
                     code,
-                })
+                )
             }
-            Self::Transport(message) => ThrownValue::Error(DiagnosticErrorInfo {
-                name: Some("Error".to_owned()),
-                message: message.clone(),
-                stack: None,
-                code: None,
-            }),
-        }
+            Self::Transport(message) => ("Error".to_owned(), message, None),
+        };
+        ThrownValue::Error(DiagnosticErrorInfo {
+            name: Some(name),
+            message: message.clone(),
+            stack: None,
+            code,
+        })
     }
+}
+
+fn native_error_code(error: &CallbackError) -> Option<crate::utils::diagnostics::DiagnosticCode> {
+    let value = error.thrown_value().value();
+    value.get("code").and_then(|code| match code {
+        JsValue::Number(number) => Some(crate::utils::diagnostics::DiagnosticCode::Number(*number)),
+        JsValue::String(text) => Some(crate::utils::diagnostics::DiagnosticCode::String(
+            text.to_utf8().expect("native error code is scalar"),
+        )),
+        _ => None,
+    })
 }
 
 impl std::fmt::Display for CodexStreamError {

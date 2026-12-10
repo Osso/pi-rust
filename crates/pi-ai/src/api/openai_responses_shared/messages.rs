@@ -88,42 +88,46 @@ pub fn convert_responses_messages(
     let mut msg_index = 0;
     let mut emitted_tool_call_ids: BTreeSet<String> = BTreeSet::new();
     for msg in &transformed_messages {
-        match msg {
-            Message::User(user) => {
-                if append_native_responses_input(user, model, &mut messages) {
-                    continue;
-                }
-
-                if !append_responses_user_message(user, &mut messages) {
-                    continue;
-                }
-            }
-            Message::Assistant(assistant) => {
-                let output =
-                    convert_responses_assistant_message(assistant, model, msg_index, &mut emitted_tool_call_ids);
-                if output.is_empty() {
-                    continue;
-                }
-                messages.extend(output);
-            }
-            Message::ToolResult(result) => {
-                let (call_id, _) = split_tool_call_id(&result.tool_call_id);
-                if !emitted_tool_call_ids.contains(call_id) {
-                    continue;
-                }
-                let output = convert_tool_result_output(model, &result.content);
-
-                messages.push(JsValue::object(vec![
-                    ("type", JsValue::String("function_call_output".into())),
-                    ("call_id", JsValue::String(call_id.into())),
-                    ("output", output),
-                ]));
-            }
+        if append_responses_message(msg, model, msg_index, &mut emitted_tool_call_ids, &mut messages) {
+            msg_index += 1;
         }
-        msg_index += 1;
     }
 
     Ok(messages)
+}
+
+/// Appends one transformed message; returns whether it counts toward the message index.
+fn append_responses_message(
+    msg: &Message,
+    model: &Model,
+    msg_index: i32,
+    emitted_tool_call_ids: &mut BTreeSet<String>,
+    messages: &mut Vec<JsValue>,
+) -> bool {
+    match msg {
+        Message::User(user) => {
+            !append_native_responses_input(user, model, messages) && append_responses_user_message(user, messages)
+        }
+        Message::Assistant(assistant) => {
+            let output = convert_responses_assistant_message(assistant, model, msg_index, emitted_tool_call_ids);
+            let produced = !output.is_empty();
+            messages.extend(output);
+            produced
+        }
+        Message::ToolResult(result) => {
+            let (call_id, _) = split_tool_call_id(&result.tool_call_id);
+            if !emitted_tool_call_ids.contains(call_id) {
+                return false;
+            }
+            let output = convert_tool_result_output(model, &result.content);
+            messages.push(JsValue::object(vec![
+                ("type", JsValue::String("function_call_output".into())),
+                ("call_id", JsValue::String(call_id.into())),
+                ("output", output),
+            ]));
+            true
+        }
+    }
 }
 
 fn append_responses_system_prompt(
@@ -157,33 +161,11 @@ fn append_responses_user_message(user: &crate::types::UserMessage, messages: &mu
         crate::types::UserContent::Text(text) => {
             messages.push(JsValue::object(vec![
                 ("role", JsValue::String("user".into())),
-                (
-                    "content",
-                    JsValue::Array(vec![JsValue::object(vec![
-                        ("type", JsValue::String("input_text".into())),
-                        ("text", JsValue::String(sanitize_surrogates(text).into())),
-                    ])]),
-                ),
+                ("content", JsValue::Array(vec![responses_input_text(text)])),
             ]));
         }
         crate::types::UserContent::Blocks(blocks) => {
-            let content = blocks
-                .iter()
-                .map(|block| match block {
-                    crate::types::TextOrImageContent::Text(text) => JsValue::object(vec![
-                        ("type", JsValue::String("input_text".into())),
-                        ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
-                    ]),
-                    crate::types::TextOrImageContent::Image(image) => JsValue::object(vec![
-                        ("type", JsValue::String("input_image".into())),
-                        ("detail", JsValue::String("auto".into())),
-                        (
-                            "image_url",
-                            JsValue::String(format!("data:{};base64,{}", image.mime_type, image.data).into()),
-                        ),
-                    ]),
-                })
-                .collect::<Vec<_>>();
+            let content = blocks.iter().map(responses_user_block).collect::<Vec<_>>();
             if content.is_empty() {
                 return false;
             }
@@ -194,6 +176,31 @@ fn append_responses_user_message(user: &crate::types::UserMessage, messages: &mu
         }
     }
     true
+}
+
+fn responses_input_text(text: &JsString) -> JsValue {
+    JsValue::object(vec![
+        ("type", JsValue::String("input_text".into())),
+        ("text", JsValue::String(sanitize_surrogates(text).into())),
+    ])
+}
+
+fn responses_user_block(block: &crate::types::TextOrImageContent) -> JsValue {
+    match block {
+        crate::types::TextOrImageContent::Text(text) => responses_input_text(&text.text),
+        crate::types::TextOrImageContent::Image(image) => responses_input_image(image),
+    }
+}
+
+pub(super) fn responses_input_image(image: &crate::types::ImageContent) -> JsValue {
+    JsValue::object(vec![
+        ("type", JsValue::String("input_image".into())),
+        ("detail", JsValue::String("auto".into())),
+        (
+            "image_url",
+            JsValue::String(format!("data:{};base64,{}", image.mime_type, image.data).into()),
+        ),
+    ])
 }
 
 fn convert_responses_assistant_message(
@@ -219,30 +226,9 @@ fn convert_responses_assistant_message(
             }
             AssistantContent::HostedTool(_) => unreachable!("hosted blocks must be transformed for Responses"),
             AssistantContent::ToolCall(tool_call) => {
-                let (call_id, item_id_raw) = split_tool_call_id(&tool_call.id);
+                let (call_id, _) = split_tool_call_id(&tool_call.id);
                 emitted_tool_call_ids.insert(call_id.into());
-                let mut item_id = item_id_raw.map(str::to_owned);
-                if is_different_model && item_id.as_deref().is_some_and(|id| id.starts_with("fc_")) {
-                    item_id = None;
-                }
-                let entries = vec![
-                    ("type", JsValue::String("function_call".into())),
-                    ("id", item_id.map_or(JsValue::Null, |id| JsValue::String(id.into()))),
-                    ("call_id", JsValue::String(call_id.into())),
-                    ("name", JsValue::String(tool_call.name.clone().into())),
-                    (
-                        "arguments",
-                        JsValue::String(stringify_object_lossless(&tool_call.arguments).into()),
-                    ),
-                    ("status", JsValue::String("completed".into())),
-                ];
-                let mut item = JsValue::object(entries);
-                if let JsValue::Object(map) = &mut item
-                    && map.get("id") == Some(&JsValue::Null)
-                {
-                    map.shift_remove("id");
-                }
-                output.push(item);
+                output.push(responses_function_call_item(tool_call, is_different_model));
             }
         }
     }
@@ -254,6 +240,33 @@ fn convert_responses_assistant_message(
         output.pop();
     }
     output
+}
+
+/// Replays a tool call; a different model drops its `fc_` item id.
+fn responses_function_call_item(tool_call: &ToolCall, is_different_model: bool) -> JsValue {
+    let (call_id, item_id_raw) = split_tool_call_id(&tool_call.id);
+    let mut item_id = item_id_raw.map(str::to_owned);
+    if is_different_model && item_id.as_deref().is_some_and(|id| id.starts_with("fc_")) {
+        item_id = None;
+    }
+    let entries = vec![
+        ("type", JsValue::String("function_call".into())),
+        ("id", item_id.map_or(JsValue::Null, |id| JsValue::String(id.into()))),
+        ("call_id", JsValue::String(call_id.into())),
+        ("name", JsValue::String(tool_call.name.clone().into())),
+        (
+            "arguments",
+            JsValue::String(stringify_object_lossless(&tool_call.arguments).into()),
+        ),
+        ("status", JsValue::String("completed".into())),
+    ];
+    let mut item = JsValue::object(entries);
+    if let JsValue::Object(map) = &mut item
+        && map.get("id") == Some(&JsValue::Null)
+    {
+        map.shift_remove("id");
+    }
+    item
 }
 
 fn responses_text_item(text: &TextContent, msg_index: i32, text_block_index: &mut i32) -> JsValue {

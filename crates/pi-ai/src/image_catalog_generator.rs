@@ -85,44 +85,52 @@ fn parse_openrouter_image_models(payload: &JsValue) -> Result<Vec<JsValue>, Gene
     };
     let mut models = Vec::new();
     for model in data {
-        if !matches!(model, JsValue::Object(_)) {
-            return Err(invalid_field("record", "object"));
-        }
-        let architecture = nullable_object_field(model, "architecture")?;
-        let mut input = modalities(architecture, "input_modalities")?;
-        let output = modalities(architecture, "output_modalities")?;
-        if !output.contains(&text("image")) {
-            continue;
-        }
-        if input.is_empty() {
-            input.push(text("text"));
-        }
-        let pricing = nullable_object_field(model, "pricing")?;
-        let cost = JsValue::object([
-            ("input", price(pricing, "prompt")?),
-            ("output", price(pricing, "completion")?),
-            ("cacheRead", price(pricing, "input_cache_read")?),
-            ("cacheWrite", price(pricing, "input_cache_write")?),
-        ]);
-        let mut fields = JsObject::new();
-        for key in ["id", "name"] {
-            if let Some(value) = property(model, key) {
-                fields.insert(JsString::from(key), value.clone());
-            }
-        }
-        for (key, value) in [
-            ("api", text("openrouter-images")),
-            ("provider", text("openrouter")),
-            ("baseUrl", text(OPENROUTER_BASE_URL)),
-            ("input", JsValue::Array(input)),
-            ("output", JsValue::Array(output)),
-            ("cost", cost),
-        ] {
-            fields.insert(JsString::from(key), value);
-        }
-        models.push(JsValue::Object(fields));
+        models.extend(parse_openrouter_image_model(model)?);
     }
     Ok(models)
+}
+
+/// Projects one record; `None` when the model cannot output images.
+fn parse_openrouter_image_model(model: &JsValue) -> Result<Option<JsValue>, GeneratorError> {
+    if !matches!(model, JsValue::Object(_)) {
+        return Err(invalid_field("record", "object"));
+    }
+    let architecture = nullable_object_field(model, "architecture")?;
+    let mut input = modalities(architecture, "input_modalities")?;
+    let output = modalities(architecture, "output_modalities")?;
+    if !output.contains(&text("image")) {
+        return Ok(None);
+    }
+    if input.is_empty() {
+        input.push(text("text"));
+    }
+    let cost = image_model_cost(nullable_object_field(model, "pricing")?)?;
+    let mut fields = JsObject::new();
+    for key in ["id", "name"] {
+        if let Some(value) = property(model, key) {
+            fields.insert(JsString::from(key), value.clone());
+        }
+    }
+    for (key, value) in [
+        ("api", text("openrouter-images")),
+        ("provider", text("openrouter")),
+        ("baseUrl", text(OPENROUTER_BASE_URL)),
+        ("input", JsValue::Array(input)),
+        ("output", JsValue::Array(output)),
+        ("cost", cost),
+    ] {
+        fields.insert(JsString::from(key), value);
+    }
+    Ok(Some(JsValue::Object(fields)))
+}
+
+fn image_model_cost(pricing: Option<&JsValue>) -> Result<JsValue, GeneratorError> {
+    Ok(JsValue::object([
+        ("input", price(pricing, "prompt")?),
+        ("output", price(pricing, "completion")?),
+        ("cacheRead", price(pricing, "input_cache_read")?),
+        ("cacheWrite", price(pricing, "input_cache_write")?),
+    ]))
 }
 
 fn invalid_field(field: &str, expected: &str) -> GeneratorError {
@@ -148,13 +156,16 @@ fn modalities(architecture: Option<&JsValue>, key: &str) -> Result<Vec<JsValue>,
     let JsValue::Array(values) = value else {
         return Err(invalid_field(&field, "string array or null"));
     };
-    let mut result = Vec::new();
-    for value in values {
-        if (value == &text("text") || value == &text("image")) && !result.contains(value) {
-            result.push(value.clone());
-        }
-    }
-    Ok(result)
+    // Supported modalities, deduplicated, in order of first appearance.
+    let mut found: Vec<(usize, &str)> = ["text", "image"]
+        .into_iter()
+        .filter_map(|modality| {
+            let position = values.iter().position(|value| value == &text(modality))?;
+            Some((position, modality))
+        })
+        .collect();
+    found.sort_unstable();
+    Ok(found.into_iter().map(|(_, modality)| text(modality)).collect())
 }
 fn price(pricing: Option<&JsValue>, key: &str) -> Result<JsValue, GeneratorError> {
     let value = pricing.and_then(|value| property(value, key));

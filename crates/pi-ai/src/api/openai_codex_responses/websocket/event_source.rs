@@ -246,27 +246,13 @@ impl WsEventSource {
         if text.is_empty() {
             return;
         }
-        let parsed: JsValue = match pi_js_compat::js_json::parse_lossless(text) {
+        let parsed = match parse_websocket_event(text) {
             Ok(parsed) => parsed,
             Err(error) => {
-                self.fail(CodexStreamError::Protocol {
-                    message: JsString::join(["Invalid Codex WebSocket JSON: ".into(), error.into_message()], ""),
-                    payload: Some(JsValue::String(text.into())),
-                });
+                self.fail(error);
                 return;
             }
         };
-        if !matches!(parsed, JsValue::Object(_)) {
-            self.fail(CodexStreamError::Protocol {
-                message: "Invalid Codex WebSocket JSON: Expected JSON object".into(),
-                payload: Some(JsValue::String(text.into())),
-            });
-            return;
-        }
-        if let Err(error) = crate::api::openai_responses_shared::validate_responses_metadata(&parsed) {
-            self.fail(CodexStreamError::Transport(error.into()));
-            return;
-        }
         let event_type = parsed.get("type").and_then(ingress_metadata_text).unwrap_or_default();
         self.liveness.last_event_at = Some(tokio::time::Instant::now());
         self.liveness.last_event_type = Some(event_type.clone());
@@ -290,42 +276,22 @@ impl WsEventSource {
     }
 
     async fn wait(&mut self) -> WsWait {
-        let abort = async {
-            match &self.signal {
-                Some(signal) => signal.wait().await,
-                None => std::future::pending().await,
-            }
-        };
+        let abort = wait_optional(self.signal.as_ref().map(AbortSignal::wait));
         let idle_sleep = self.idle_timeout_ms.filter(|timeout| *timeout > 0.0).map(|timeout_ms| {
             let deadline = *self
                 .idle_deadline
                 .get_or_insert_with(|| tokio::time::Instant::now() + codex_timer_duration(timeout_ms));
             tokio::time::sleep_until(deadline)
         });
-        let pong_deadline = self.pong_deadline;
+        let pong_timeout = wait_optional(self.pong_deadline.map(tokio::time::sleep_until));
         let session_closed = self.session_closed.clone();
-        let session_closed = async {
-            match &session_closed {
-                Some(signal) => signal.wait().await,
-                None => std::future::pending().await,
-            }
-        };
+        let session_closed = wait_optional(session_closed.as_ref().map(AbortSignal::wait));
         tokio::select! {
             biased;
-            _ = async {
-                match pong_deadline {
-                    Some(deadline) => tokio::time::sleep_until(deadline).await,
-                    None => std::future::pending::<()>().await,
-                }
-            } => WsWait::PongTimeout,
+            () = pong_timeout => WsWait::PongTimeout,
             _ = self.ping_interval.tick() => WsWait::Ping,
             message = self.stream.next() => WsWait::Message(message),
-            () = async {
-                match idle_sleep {
-                    Some(sleep) => sleep.await,
-                    None => std::future::pending().await,
-                }
-            } => WsWait::Idle,
+            () = wait_optional(idle_sleep) => WsWait::Idle,
             _ = abort => WsWait::Aborted,
             _ = session_closed => WsWait::SessionClosed,
         }
@@ -367,6 +333,31 @@ impl ResponsesEventSource for WsEventSource {
             }
         })
     }
+}
+
+/// Awaits `future`, or never completes when it is absent.
+async fn wait_optional<F: Future>(future: Option<F>) -> F::Output {
+    match future {
+        Some(future) => future.await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Parses one text frame into a validated Responses event object.
+fn parse_websocket_event(text: &str) -> Result<JsValue, CodexStreamError> {
+    let parsed: JsValue = pi_js_compat::js_json::parse_lossless(text).map_err(|error| CodexStreamError::Protocol {
+        message: JsString::join(["Invalid Codex WebSocket JSON: ".into(), error.into_message()], ""),
+        payload: Some(JsValue::String(text.into())),
+    })?;
+    if !matches!(parsed, JsValue::Object(_)) {
+        return Err(CodexStreamError::Protocol {
+            message: "Invalid Codex WebSocket JSON: Expected JSON object".into(),
+            payload: Some(JsValue::String(text.into())),
+        });
+    }
+    crate::api::openai_responses_shared::validate_responses_metadata(&parsed)
+        .map_err(|error| CodexStreamError::Transport(error.into()))?;
+    Ok(parsed)
 }
 
 fn close_error(frame: Option<&CloseFrame>) -> CodexStreamError {

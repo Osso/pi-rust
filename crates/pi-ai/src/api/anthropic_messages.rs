@@ -460,24 +460,40 @@ async fn drive_stream(
             return Err(provider_request_error_message(error));
         }
     };
-
-    if let Some(on_response) = &options.request.on_response {
-        let provider_response = ProviderResponse {
-            status: f64::from(response.status),
-            headers: headers_to_record(response.headers.iter().cloned()),
-        };
-        on_response(provider_response, model.clone())
-            .await
-            .map_err(|error| append_callback_cause(&error.error_or_json_message(), &error))?;
-    }
-
+    notify_response(options, model, response.status, &response.headers).await?;
     sender.push(AssistantMessageEvent::Start {
         partial: output.clone(),
     });
 
     let mut reader = AnthropicEventReader::new(response.body, options.request.signal.clone());
     consume_anthropic_events(sender, model, context, output, &mut reader, is_oauth).await?;
+    finish_anthropic_stream(sender, options, output)
+}
 
+async fn notify_response(
+    options: &StreamOptions,
+    model: &Model,
+    status: u16,
+    headers: &[(String, String)],
+) -> Result<(), pi_js_compat::js_json::JsString> {
+    if let Some(on_response) = &options.request.on_response {
+        let provider_response = ProviderResponse {
+            status: f64::from(status),
+            headers: headers_to_record(headers.iter().cloned()),
+        };
+        on_response(provider_response, model.clone())
+            .await
+            .map_err(|error| append_callback_cause(&error.error_or_json_message(), &error))?;
+    }
+    Ok(())
+}
+
+/// Fails an aborted or errored stream; otherwise emits done and ends the stream.
+fn finish_anthropic_stream(
+    sender: &AssistantMessageEventSender,
+    options: &StreamOptions,
+    output: &AssistantMessage,
+) -> Result<(), pi_js_compat::js_json::JsString> {
     if options.request.signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err("Request was aborted".to_owned().into());
     }
@@ -575,20 +591,7 @@ async fn run_stream(
         Err(message) => Err(message.into()),
     };
     if let Err(message) = result {
-        for block in &mut output.content {
-            match block {
-                AssistantContent::Text(block) => block.index = None,
-                AssistantContent::Thinking(block) => block.index = None,
-                AssistantContent::ToolCall(block) => {
-                    block.index = None;
-                    block.partial_json = None;
-                }
-                AssistantContent::HostedTool(block) => {
-                    block.index = None;
-                    block.partial_json = None;
-                }
-            }
-        }
+        clear_streaming_state(&mut output);
         let aborted = options.request.signal.as_ref().is_some_and(AbortSignal::aborted);
         output.stop_reason = if aborted {
             StopReason::Aborted
@@ -608,6 +611,24 @@ async fn run_stream(
             error: output.clone(),
         });
         sender.end(Some(output));
+    }
+}
+
+/// Drops streaming-only block state before a failed message is reported.
+fn clear_streaming_state(output: &mut AssistantMessage) {
+    for block in &mut output.content {
+        match block {
+            AssistantContent::Text(block) => block.index = None,
+            AssistantContent::Thinking(block) => block.index = None,
+            AssistantContent::ToolCall(block) => {
+                block.index = None;
+                block.partial_json = None;
+            }
+            AssistantContent::HostedTool(block) => {
+                block.index = None;
+                block.partial_json = None;
+            }
+        }
     }
 }
 

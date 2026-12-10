@@ -79,47 +79,52 @@ pub fn stream_simple(
         )));
     };
     let base = build_base_options(&model, &context, Some(&options), Some(&api_key));
-    let thinking = match options.reasoning {
-        None => Some(GoogleThinkingOptions {
-            enabled: false,
-            budget_tokens: None,
-            level: None,
-        }),
-        Some(reasoning) => {
-            let clamped = clamp_thinking_level(&model, model_thinking_level(reasoning));
-            let effort = if clamped == ModelThinkingLevel::Off {
-                ModelThinkingLevel::High
-            } else {
-                clamped
-            };
-            if is_gemini3_pro_id(&model.id) || is_gemini3_flash_id(&model.id) || is_gemma4_id(&model.id) {
-                let level = get_thinking_level(effort, &model)
-                    .map(|fallback| map_google_thinking_level(&model, effort, fallback))
-                    .transpose()
-                    .map_err(|error| crate::request::CallbackError::new(error.message))?;
-                Some(GoogleThinkingOptions {
-                    enabled: true,
-                    budget_tokens: None,
-                    level,
-                })
-            } else {
-                Some(GoogleThinkingOptions {
-                    enabled: true,
-                    budget_tokens: get_google_budget(&model, effort, options.thinking_budgets.as_ref()),
-                    level: None,
-                })
-            }
-        }
-    };
+    let thinking =
+        simple_thinking_options(&model, &options).map_err(|error| crate::request::CallbackError::new(error.message))?;
     Ok(run_stream(
         model,
         context,
         GoogleOptions {
             stream: base,
             tool_choice: None,
-            thinking,
+            thinking: Some(thinking),
         },
     ))
+}
+
+/// Thinking options for `streamSimple()`; disabled when no reasoning level is requested.
+fn simple_thinking_options(
+    model: &Model,
+    options: &SimpleStreamOptions,
+) -> Result<GoogleThinkingOptions, crate::api::google_shared::GoogleRequestError> {
+    let Some(reasoning) = options.reasoning else {
+        return Ok(GoogleThinkingOptions {
+            enabled: false,
+            budget_tokens: None,
+            level: None,
+        });
+    };
+    let clamped = clamp_thinking_level(model, model_thinking_level(reasoning));
+    let effort = if clamped == ModelThinkingLevel::Off {
+        ModelThinkingLevel::High
+    } else {
+        clamped
+    };
+    if is_gemini3_pro_id(&model.id) || is_gemini3_flash_id(&model.id) || is_gemma4_id(&model.id) {
+        let level = get_thinking_level(effort, model)
+            .map(|fallback| map_google_thinking_level(model, effort, fallback))
+            .transpose()?;
+        return Ok(GoogleThinkingOptions {
+            enabled: true,
+            budget_tokens: None,
+            level,
+        });
+    }
+    Ok(GoogleThinkingOptions {
+        enabled: true,
+        budget_tokens: get_google_budget(model, effort, options.thinking_budgets.as_ref()),
+        level: None,
+    })
 }
 
 /// `ProviderStreams` adapter for `googleGenerativeAIApi()`.

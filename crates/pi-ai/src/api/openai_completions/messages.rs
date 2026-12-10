@@ -27,48 +27,66 @@ pub fn convert_messages(model: &Model, context: &Context, compat: &ResolvedOpenA
 
     append_chat_system_prompt(model, context, compat, &mut params);
 
-    let mut last_role: Option<String> = None;
+    let mut last_role: Option<&'static str> = None;
     let mut index = 0;
     while index < transformed_messages.len() {
-        let msg = &transformed_messages[index];
         if compat.requires_assistant_after_tool_result
-            && last_role.as_deref() == Some("toolResult")
-            && matches!(msg, Message::User(_))
+            && last_role == Some("toolResult")
+            && matches!(transformed_messages[index], Message::User(_))
         {
-            params.push(lossless_object(vec![
-                ("role", JsValue::String("assistant".into())),
-                ("content", JsValue::String("I have processed the tool results.".into())),
-            ]));
+            params.push(processed_tool_results_message());
         }
-
-        match msg {
-            Message::User(user) => {
-                if !append_chat_user_message(user, &mut params) {
-                    index += 1;
-                    continue;
-                }
-                last_role = Some("user".into());
-            }
-            Message::Assistant(assistant) => {
-                let Some(message) = convert_chat_assistant_message(assistant, model, compat) else {
-                    index += 1;
-                    continue;
-                };
-                params.push(message);
-                last_role = Some("assistant".into());
-            }
-            Message::ToolResult(_) => {
-                let (last_index, role) =
-                    append_chat_tool_results(model, compat, &transformed_messages, index, &mut params);
-                index = last_index;
-                last_role = Some(role.into());
-                index += 1;
-                continue;
-            }
+        let (last_index, role) = append_chat_message(model, compat, &transformed_messages, index, &mut params);
+        if role.is_some() {
+            last_role = role;
         }
-        index += 1;
+        index = last_index + 1;
     }
     params
+}
+
+/// Appends the message at `index` (plus any following tool results) and
+/// returns the last consumed index with the role it produced, if any.
+fn append_chat_message(
+    model: &Model,
+    compat: &ResolvedOpenAICompletionsCompat,
+    messages: &[Message],
+    index: usize,
+    params: &mut Vec<JsValue>,
+) -> (usize, Option<&'static str>) {
+    match &messages[index] {
+        Message::User(user) => (index, append_chat_user_message(user, params).then_some("user")),
+        Message::Assistant(assistant) => {
+            let message = convert_chat_assistant_message(assistant, model, compat);
+            let role = message.is_some().then_some("assistant");
+            params.extend(message);
+            (index, role)
+        }
+        Message::ToolResult(_) => {
+            let (last_index, role) = append_chat_tool_results(model, compat, messages, index, params);
+            (last_index, Some(role))
+        }
+    }
+}
+
+fn processed_tool_results_message() -> JsValue {
+    lossless_object(vec![
+        ("role", JsValue::String("assistant".into())),
+        ("content", JsValue::String("I have processed the tool results.".into())),
+    ])
+}
+
+fn chat_image_url_block(mime_type: &str, data: &str) -> JsValue {
+    lossless_object(vec![
+        ("type", JsValue::String("image_url".into())),
+        (
+            "image_url",
+            lossless_object(vec![(
+                "url",
+                JsValue::String(format!("data:{mime_type};base64,{data}").into()),
+            )]),
+        ),
+    ])
 }
 
 fn append_chat_system_prompt(
@@ -99,28 +117,7 @@ fn append_chat_user_message(user: &crate::types::UserMessage, params: &mut Vec<J
             ]));
         }
         crate::types::UserContent::Blocks(blocks) => {
-            let content = blocks
-                .iter()
-                .filter_map(|block| match block {
-                    crate::types::TextOrImageContent::Text(text) if !text.text.is_empty() => {
-                        Some(lossless_object(vec![
-                            ("type", JsValue::String("text".into())),
-                            ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
-                        ]))
-                    }
-                    crate::types::TextOrImageContent::Text(_) => None,
-                    crate::types::TextOrImageContent::Image(image) => Some(lossless_object(vec![
-                        ("type", JsValue::String("image_url".into())),
-                        (
-                            "image_url",
-                            lossless_object(vec![(
-                                "url",
-                                JsValue::String(format!("data:{};base64,{}", image.mime_type, image.data).into()),
-                            )]),
-                        ),
-                    ])),
-                })
-                .collect::<Vec<_>>();
+            let content = blocks.iter().filter_map(chat_user_block).collect::<Vec<_>>();
             if content.is_empty() {
                 return false;
             }
@@ -131,6 +128,17 @@ fn append_chat_user_message(user: &crate::types::UserMessage, params: &mut Vec<J
         }
     }
     true
+}
+
+fn chat_user_block(block: &crate::types::TextOrImageContent) -> Option<JsValue> {
+    match block {
+        crate::types::TextOrImageContent::Text(text) if !text.text.is_empty() => Some(lossless_object(vec![
+            ("type", JsValue::String("text".into())),
+            ("text", JsValue::String(sanitize_surrogates(&text.text).into())),
+        ])),
+        crate::types::TextOrImageContent::Text(_) => None,
+        crate::types::TextOrImageContent::Image(image) => Some(chat_image_url_block(&image.mime_type, &image.data)),
+    }
 }
 
 fn convert_chat_assistant_message(
@@ -176,7 +184,28 @@ fn insert_assistant_text_and_thinking(
     compat: &ResolvedOpenAICompletionsCompat,
     assistant_message: &mut JsObject,
 ) {
-    let assistant_text_parts = assistant
+    let assistant_text_parts = assistant_text_parts(assistant);
+    let assistant_text = pi_js_compat::js_json::JsString::join(
+        assistant_text_parts
+            .iter()
+            .filter_map(|part| part.get("text").and_then(JsValue::as_string)),
+        "",
+    );
+
+    let non_empty_thinking = non_empty_thinking(assistant);
+    if compat.requires_thinking_as_text && !non_empty_thinking.is_empty() {
+        let content = thinking_as_text_content(&non_empty_thinking, assistant_text_parts);
+        assistant_message.insert("content".into(), content);
+        return;
+    }
+    if !assistant_text.is_empty() {
+        assistant_message.insert("content".into(), JsValue::String(assistant_text));
+    }
+    insert_signed_thinking(assistant_message, model, &non_empty_thinking);
+}
+
+fn assistant_text_parts(assistant: &AssistantMessage) -> Vec<JsValue> {
+    assistant
         .content
         .iter()
         .filter_map(|block| match block {
@@ -186,40 +215,32 @@ fn insert_assistant_text_and_thinking(
             ])),
             _ => None,
         })
-        .collect::<Vec<_>>();
-    let assistant_text = pi_js_compat::js_json::JsString::join(
-        assistant_text_parts
-            .iter()
-            .filter_map(|part| part.get("text").and_then(JsValue::as_string)),
-        "",
-    );
+        .collect()
+}
 
-    let non_empty_thinking = assistant
+fn non_empty_thinking(assistant: &AssistantMessage) -> Vec<&ThinkingContent> {
+    assistant
         .content
         .iter()
         .filter_map(|block| match block {
             AssistantContent::Thinking(thinking) if !thinking.thinking.trim().is_empty() => Some(thinking),
             _ => None,
         })
-        .collect::<Vec<_>>();
-    if compat.requires_thinking_as_text && !non_empty_thinking.is_empty() {
-        let thinking_text = non_empty_thinking
-            .iter()
-            .map(|block| sanitize_surrogates(&block.thinking))
-            .collect::<Vec<_>>()
-            .join("\n\n");
-        let mut content = vec![lossless_object(vec![
-            ("type", JsValue::String("text".into())),
-            ("text", JsValue::String(thinking_text.into())),
-        ])];
-        content.extend(assistant_text_parts);
-        assistant_message.insert("content".into(), JsValue::Array(content));
-        return;
-    }
-    if !assistant_text.is_empty() {
-        assistant_message.insert("content".into(), JsValue::String(assistant_text));
-    }
-    insert_signed_thinking(assistant_message, model, &non_empty_thinking);
+        .collect()
+}
+
+fn thinking_as_text_content(thinking: &[&ThinkingContent], text_parts: Vec<JsValue>) -> JsValue {
+    let thinking_text = thinking
+        .iter()
+        .map(|block| sanitize_surrogates(&block.thinking))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let mut content = vec![lossless_object(vec![
+        ("type", JsValue::String("text".into())),
+        ("text", JsValue::String(thinking_text.into())),
+    ])];
+    content.extend(text_parts);
+    JsValue::Array(content)
 }
 
 fn insert_signed_thinking(assistant_message: &mut JsObject, model: &Model, thinking: &[&ThinkingContent]) {
@@ -332,6 +353,25 @@ fn convert_chat_tool_result(
     tool_result: &crate::types::ToolResultMessage,
     compat: &ResolvedOpenAICompletionsCompat,
 ) -> (JsValue, bool) {
+    let (tool_result_text, has_images) = chat_tool_result_text(tool_result);
+    let mut tool_message = JsObject::new();
+    tool_message.insert("role".into(), JsValue::String("tool".into()));
+    tool_message.insert(
+        "content".into(),
+        JsValue::String(sanitize_surrogates(&tool_result_text).into()),
+    );
+    tool_message.insert(
+        "tool_call_id".into(),
+        JsValue::String(tool_result.tool_call_id.clone().into()),
+    );
+    if compat.requires_tool_result_name && !tool_result.tool_name.is_empty() {
+        tool_message.insert("name".into(), JsValue::String(tool_result.tool_name.clone().into()));
+    }
+    (JsValue::Object(tool_message), has_images)
+}
+
+/// Returns the tool result text sent to the model and whether it carries images.
+fn chat_tool_result_text(tool_result: &crate::types::ToolResultMessage) -> (String, bool) {
     let text_result = tool_result
         .content
         .iter()
@@ -353,35 +393,13 @@ fn convert_chat_tool_result(
     } else {
         "(no output)".into()
     };
-    let mut tool_message = JsObject::new();
-    tool_message.insert("role".into(), JsValue::String("tool".into()));
-    tool_message.insert(
-        "content".into(),
-        JsValue::String(sanitize_surrogates(&tool_result_text).into()),
-    );
-    tool_message.insert(
-        "tool_call_id".into(),
-        JsValue::String(tool_result.tool_call_id.clone().into()),
-    );
-    if compat.requires_tool_result_name && !tool_result.tool_name.is_empty() {
-        tool_message.insert("name".into(), JsValue::String(tool_result.tool_name.clone().into()));
-    }
-    (JsValue::Object(tool_message), has_images)
+    (tool_result_text, has_images)
 }
 
 fn append_chat_tool_images(tool_result: &crate::types::ToolResultMessage, image_blocks: &mut Vec<JsValue>) {
     for block in &tool_result.content {
         if let crate::types::TextOrImageContent::Image(ImageContent { data, mime_type, .. }) = block {
-            image_blocks.push(lossless_object(vec![
-                ("type", JsValue::String("image_url".into())),
-                (
-                    "image_url",
-                    lossless_object(vec![(
-                        "url",
-                        JsValue::String(format!("data:{mime_type};base64,{data}").into()),
-                    )]),
-                ),
-            ]));
+            image_blocks.push(chat_image_url_block(mime_type, data));
         }
     }
 }
@@ -395,10 +413,7 @@ fn append_chat_tool_image_turn(
         return "toolResult";
     }
     if compat.requires_assistant_after_tool_result {
-        params.push(lossless_object(vec![
-            ("role", JsValue::String("assistant".into())),
-            ("content", JsValue::String("I have processed the tool results.".into())),
-        ]));
+        params.push(processed_tool_results_message());
     }
     let mut content = vec![lossless_object(vec![
         ("type", JsValue::String("text".into())),

@@ -8,7 +8,7 @@ use crate::api::lazy::{LazyApi, lazy_api};
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::api::openai_responses_shared::{
     OpenAIResponsesStreamOptions, ResponsesFailure, append_reasoning_params, convert_responses_messages,
-    convert_responses_tools, open_responses_stream, process_responses_stream, push_responses_done,
+    convert_responses_tools, open_responses_stream, process_responses_stream, push_responses_done, scale_usage_cost,
 };
 use crate::api::openai_sdk::{SdkClient, SdkClientConfig, overlay_request_headers, seed_default_headers};
 use crate::api::simple_options::{build_base_options, model_thinking_level, model_thinking_level_name};
@@ -108,11 +108,25 @@ pub fn build_params(
         None,
     )?;
 
-    let cache_retention = resolve_cache_retention(stream_options.cache_retention, stream_options.request.env.as_ref());
     let mut params = JsObject::new();
     params.insert("model".into(), JsValue::String(model.id.clone().into()));
     params.insert("input".into(), JsValue::Array(messages));
     params.insert("stream".into(), JsValue::Bool(true));
+    insert_prompt_cache_params(&mut params, stream_options, compat);
+    params.insert("store".into(), JsValue::Bool(false));
+    insert_routing_and_output_limit(&mut params, model, stream_options);
+    insert_request_options(&mut params, context, options, stream_options);
+    append_reasoning_params(
+        &mut params,
+        model,
+        options.reasoning_effort.as_deref(),
+        options.reasoning_summary.as_deref(),
+    );
+    Ok(JsValue::Object(params))
+}
+
+fn insert_prompt_cache_params(params: &mut JsObject, stream_options: &StreamOptions, compat: &ResolvedCompat) {
+    let cache_retention = resolve_cache_retention(stream_options.cache_retention, stream_options.request.env.as_ref());
     if cache_retention != CacheRetention::None
         && let Some(key) = clamp_openai_prompt_cache_key(stream_options.session_id.as_ref())
     {
@@ -121,8 +135,9 @@ pub fn build_params(
     if let Some(retention) = get_prompt_cache_retention(compat, cache_retention) {
         params.insert("prompt_cache_retention".into(), JsValue::String(retention.into()));
     }
-    params.insert("store".into(), JsValue::Bool(false));
+}
 
+fn insert_routing_and_output_limit(params: &mut JsObject, model: &Model, stream_options: &StreamOptions) {
     if let Some(routing) = model
         .compat
         .as_ref()
@@ -141,6 +156,14 @@ pub fn build_params(
             js_number_value(max_tokens.max(OPENAI_RESPONSES_MIN_OUTPUT_TOKENS)).into(),
         );
     }
+}
+
+fn insert_request_options(
+    params: &mut JsObject,
+    context: &Context,
+    options: &OpenAIResponsesOptions,
+    stream_options: &StreamOptions,
+) {
     if let Some(temperature) = stream_options.temperature {
         params.insert("temperature".into(), js_number_value(temperature).into());
     }
@@ -150,15 +173,6 @@ pub fn build_params(
     if let Some(tools) = context.tools.as_deref().filter(|tools| !tools.is_empty()) {
         params.insert("tools".into(), convert_responses_tools(tools, None));
     }
-
-    append_reasoning_params(
-        &mut params,
-        model,
-        options.reasoning_effort.as_deref(),
-        options.reasoning_summary.as_deref(),
-    );
-
-    Ok(JsValue::Object(params))
 }
 
 fn get_service_tier_cost_multiplier(model_id: &str, service_tier: Option<&str>) -> f64 {
@@ -171,15 +185,7 @@ fn get_service_tier_cost_multiplier(model_id: &str, service_tier: Option<&str>) 
 }
 
 fn apply_service_tier_pricing(usage: &mut Usage, service_tier: Option<&str>, model_id: &str) {
-    let multiplier = get_service_tier_cost_multiplier(model_id, service_tier);
-    if multiplier == 1.0 {
-        return;
-    }
-    usage.cost.input *= multiplier;
-    usage.cost.output *= multiplier;
-    usage.cost.cache_read *= multiplier;
-    usage.cost.cache_write *= multiplier;
-    usage.cost.total = usage.cost.input + usage.cost.output + usage.cost.cache_read + usage.cost.cache_write;
+    scale_usage_cost(usage, get_service_tier_cost_multiplier(model_id, service_tier));
 }
 
 fn create_client(
@@ -236,18 +242,8 @@ async fn run_stream(
     output: &mut AssistantMessage,
     sender: &AssistantMessageEventSender,
 ) -> Result<(), ResponsesFailure> {
-    let api_key = get_client_api_key(
-        &model.provider,
-        stream_options.request.api_key.as_ref(),
-        stream_options.request.headers.as_ref(),
-    )
-    .map_err(|error| ResponsesFailure::Message(error.into()))?;
-    let cache_retention = resolve_cache_retention(stream_options.cache_retention, stream_options.request.env.as_ref());
-    let cache_session_id = (cache_retention != CacheRetention::None)
-        .then_some(stream_options.session_id.as_ref())
-        .flatten();
     let compat = get_compat(model);
-    let client = create_client(model, &api_key, stream_options, cache_session_id, &compat);
+    let client = create_stream_client(model, stream_options, &compat)?;
     let params = build_params(model, context, options, stream_options, &compat).map_err(ResponsesFailure::Message)?;
     let (params, response) = open_responses_stream(&client, params, model, &stream_options.request, || {
         provider_error_prefix(&model.provider)
@@ -260,7 +256,33 @@ async fn run_stream(
     let mut stream = response.stream;
     let stream_options_for_shared = response_pricing_options(model, &params);
     process_responses_stream(&mut stream, output, sender, model, Some(&stream_options_for_shared)).await?;
+    finish_responses_stream(stream_options, output, sender)
+}
 
+fn create_stream_client(
+    model: &Model,
+    stream_options: &StreamOptions,
+    compat: &ResolvedCompat,
+) -> Result<SdkClient, ResponsesFailure> {
+    let api_key = get_client_api_key(
+        &model.provider,
+        stream_options.request.api_key.as_ref(),
+        stream_options.request.headers.as_ref(),
+    )
+    .map_err(|error| ResponsesFailure::Message(error.into()))?;
+    let cache_retention = resolve_cache_retention(stream_options.cache_retention, stream_options.request.env.as_ref());
+    let cache_session_id = (cache_retention != CacheRetention::None)
+        .then_some(stream_options.session_id.as_ref())
+        .flatten();
+    Ok(create_client(model, &api_key, stream_options, cache_session_id, compat))
+}
+
+/// Fails an aborted or errored stream; otherwise emits the final done event.
+fn finish_responses_stream(
+    stream_options: &StreamOptions,
+    output: &mut AssistantMessage,
+    sender: &AssistantMessageEventSender,
+) -> Result<(), ResponsesFailure> {
     if stream_options.request.signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err(ResponsesFailure::Message("Request was aborted".to_owned().into()));
     }
