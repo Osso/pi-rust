@@ -13,9 +13,10 @@ use serde_json::json;
 use crate::core::extensions::types::{
     AgentSettledEvent, BoxFuture, CustomMessageContent, CustomMessagePayload, ExtensionApi, ExtensionCommandContext,
     ExtensionContext, HandlerError, MessageDelivery, MessageEndEvent, MessageEndEventResult, NotifyType,
-    SendMessageOptions, ToolDefinition,
+    SendMessageOptions, SessionStartEvent, ToolDefinition,
 };
 
+const LOOP_ENTRY_TYPE: &str = "loop";
 const MINIMUM_INTERVAL_MS: f64 = 1_000.0;
 const MAXIMUM_INTERVAL_MS: f64 = 2_147_483_647.0;
 const LOOP_COMMAND_USAGE: &str =
@@ -126,6 +127,11 @@ impl LoopController {
         true
     }
 
+    fn clear(&self) -> Result<bool, HandlerError> {
+        self.api.append_entry(&LOOP_ENTRY_TYPE.into(), Some(Value::Null))?;
+        Ok(self.stop())
+    }
+
     pub fn status(&self) -> Option<ActiveLoop> {
         self.lock().active.clone()
     }
@@ -144,13 +150,34 @@ impl LoopController {
         if self.lock().closed {
             return Err(HandlerError::new("Cannot start a loop after session shutdown"));
         }
+        let session_id = ctx.session_manager()?.get_session_id();
+        self.api.append_entry(
+            &LOOP_ENTRY_TYPE.into(),
+            Some(pi_js_compat::js_json!({
+                "sessionId": session_id,
+                "intervalSeconds": interval_ms / 1000.0,
+                "prompt": prompt,
+            })),
+        )?;
+        self.start_timer(interval_ms, prompt, session_id, ctx)
+    }
+
+    fn start_timer(
+        &self,
+        interval_ms: f64,
+        prompt: JsString,
+        session_id: JsString,
+        ctx: &ExtensionContext,
+    ) -> Result<ActiveLoop, HandlerError> {
+        if self.lock().closed {
+            return Err(HandlerError::new("Cannot start a loop after session shutdown"));
+        }
         self.stop();
         let generation = {
             let mut state = self.lock();
             state.next_generation += 1;
             state.next_generation
         };
-        let session_id = ctx.session_manager()?.get_session_id();
         let active = ActiveLoop {
             interval_ms,
             prompt,
@@ -165,6 +192,26 @@ impl LoopController {
         state.active = Some(active.clone());
         state.task = Some(task);
         Ok(active)
+    }
+
+    fn restore(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
+        let manager = ctx.session_manager()?;
+        let session_id = manager.get_session_id();
+        let latest = manager
+            .custom_entry_data_reverse(LOOP_ENTRY_TYPE)
+            .next()
+            .transpose()
+            .map_err(|error| HandlerError::new(error.message()))?;
+        let Some(Some(data)) = latest else {
+            return Ok(());
+        };
+        let Some((interval_ms, prompt)) = decode_persisted_loop(&data, &session_id) else {
+            return Ok(());
+        };
+        self.start_timer(interval_ms, prompt.clone(), session_id, ctx)?;
+        let notice = JsString::from(format!("Loop restored: every {}: ", format_interval(interval_ms))) + &prompt;
+        ctx.ui()?.notify(&notice, Some(NotifyType::Info))?;
+        Ok(())
     }
 
     fn spawn_interval(&self, interval_ms: f64, generation: u64, ctx: ExtensionContext) -> tokio::task::JoinHandle<()> {
@@ -239,6 +286,21 @@ impl LoopController {
             }),
         )
     }
+}
+
+fn decode_persisted_loop(data: &Value, session_id: &JsString) -> Option<(f64, JsString)> {
+    // Forks copy custom entries but have a new session ID, including on later resumes.
+    if data.get("sessionId").and_then(Value::as_string) != Some(session_id) {
+        return None;
+    }
+    let seconds = data.get("intervalSeconds")?.as_f64()?;
+    // Starts persist whole milliseconds expressed as seconds. Round to reverse that conversion.
+    let interval_ms = (seconds * 1000.0).round();
+    if !(MINIMUM_INTERVAL_MS..=MAXIMUM_INTERVAL_MS).contains(&interval_ms) {
+        return None;
+    }
+    let prompt = data.get("prompt")?.as_string()?.clone();
+    (!prompt.trim().is_empty()).then_some((interval_ms, prompt))
 }
 
 fn is_loop_prompt(message: &pi_agent_core::agent::AgentMessage, active: &ActiveLoop) -> bool {
@@ -426,7 +488,7 @@ fn execute_loop_tool(
     }
 
     if action == "stop" {
-        let stopped = controller.stop();
+        let stopped = controller.clear()?;
         return Ok(text_result(
             if stopped { "Loop stopped" } else { "No active loop" }.to_owned(),
             &LoopToolDetails {
@@ -488,6 +550,18 @@ fn current_loop_details(controller: &LoopController, action: LoopAction) -> Loop
 /// Bundled `loop` extension.
 pub fn loop_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let controller = LoopController::new(pi.clone());
+
+    pi.on_session_start({
+        let controller = controller.clone();
+        move |_event: SessionStartEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let controller = controller.clone();
+            Box::pin(async move {
+                controller.restore(&ctx)?;
+                Ok(None)
+            })
+        }
+    })
+    .map_err(HandlerError::new)?;
 
     let shutdown_controller = controller.clone();
     pi.on_session_shutdown(
@@ -554,7 +628,7 @@ fn handle_loop_command(
             ui.notify(&describe_loop(controller.status().as_ref()), Some(NotifyType::Info))?;
         }
         ParsedLoopCommand::Stop => {
-            let message = if controller.stop() {
+            let message = if controller.clear()? {
                 "Loop stopped"
             } else {
                 "No active loop"

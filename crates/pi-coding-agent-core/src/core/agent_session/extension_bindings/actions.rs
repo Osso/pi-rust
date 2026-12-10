@@ -74,10 +74,19 @@ fn extension_action_append_entry(weak: Weak<Inner>) -> crate::core::extensions::
             return Ok(());
         };
         let session = AgentSession { inner };
-        let entry_id = session
-            .session_manager()
-            .append_custom_entry(custom_type, data)
-            .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
+        let entry_id = {
+            let mut manager = session.session_manager();
+            // A loop can be started before the first conversation message. Its timer must
+            // survive a restart even when the normal lazy transcript flush has not happened.
+            if custom_type == "loop" {
+                manager
+                    .persist_for_recovery()
+                    .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
+            }
+            manager
+                .append_custom_entry(custom_type, data)
+                .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?
+        };
         let entry = session.session_manager().get_entry(&entry_id).cloned();
         if let Some(entry) = entry {
             session.emit(&AgentSessionEvent::EntryAppended(EntryAppendedEvent {

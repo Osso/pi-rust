@@ -7,6 +7,8 @@ Port frozen `core/empty-session-cleanup.ts`. [Traceability](../porting/traceabil
 - [x] Explicit removal returns for absent/empty control DB or session file, same resolved target,
   resident IDs/directories or any message entry.
   Test: `session_control_db::empty_cleanup_preserves_guarded_transcripts_and_metadata`.
+- [x] An active [loop](loop.md) owned by the session protects its transcript from empty-session cleanup. A stopped or inherited loop does not (approved 2026-12-09).
+  Test: `runtime_loop_restart::active_loop_keeps_empty_session_available_for_resume`.
 - [x] Otherwise remove control metadata first; unlink a still-existing transcript second. Preserve
   native failure records and prior side effects.
   Test: `session_control_db::empty_cleanup_removes_metadata_before_unlink_and_handles_missing_file`.

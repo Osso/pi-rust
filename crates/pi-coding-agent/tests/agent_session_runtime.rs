@@ -100,6 +100,8 @@ use crate::shared_executable_script as executable_script;
 
 #[path = "support/runtime_initial_event.rs"]
 mod runtime_initial_event;
+#[path = "support/runtime_loop_restart.rs"]
+mod runtime_loop_restart;
 #[path = "support/runtime_reopen_cwd.rs"]
 mod runtime_reopen_cwd;
 #[path = "support/runtime_restart.rs"]

@@ -9,14 +9,36 @@ use super::runtime_process::is_pi_runtime_process_alive;
 use super::session_control_db::{
     EmptyMainSessionCandidate, list_empty_main_session_candidates, read_session_health, remove_session_metadata,
 };
-use super::session_manager::SessionManager;
+use super::session_manager::{KnownSessionEntry, SessionEntry, SessionManager};
 use crate::utils::paths::node_resolve;
+use pi_js_compat::js_json::JsValue;
 
-fn has_message_entry(manager: &SessionManager) -> bool {
-    manager
-        .get_entries()
+fn has_retained_session_state(manager: &SessionManager) -> bool {
+    let entries = manager.get_entries();
+    entries.iter().any(|entry| entry.entry_type() == "message")
+        || has_active_loop_entry(&entries, manager.get_session_id())
+}
+
+fn has_active_loop_entry(entries: &[SessionEntry], session_id: &JsString) -> bool {
+    entries
         .iter()
-        .any(|entry| entry.entry_type() == "message")
+        .rev()
+        .find_map(|entry| {
+            let known = entry.known();
+            let KnownSessionEntry::Custom(custom) = known.as_deref()? else {
+                return None;
+            };
+            if custom.custom_type != "loop" {
+                return None;
+            }
+            let owner = custom
+                .data
+                .as_ref()
+                .and_then(|data| data.get("sessionId"))
+                .and_then(JsValue::as_string);
+            Some(owner == Some(session_id))
+        })
+        .unwrap_or(false)
 }
 
 pub fn remove_abandoned_empty_session(
@@ -36,7 +58,7 @@ pub fn remove_abandoned_empty_session(
         return Ok(());
     }
     if crate::core::resident_session::is_resident_session_identity(manager.get_session_id(), file)
-        || has_message_entry(manager)
+        || has_retained_session_state(manager)
     {
         return Ok(());
     }

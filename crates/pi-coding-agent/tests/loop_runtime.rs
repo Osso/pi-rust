@@ -2,13 +2,15 @@ use crate::shared_bundled as bundled;
 
 use bundled::{Harness, HarnessOptions};
 use pi_coding_agent::core::extensions::types::{
-    AgentEndEvent, AgentEndSessionContinuation, AgentSettledEvent, MessageEndEvent, SessionShutdownEvent,
+    AgentEndEvent, AgentEndSessionContinuation, AgentSettledEvent, MessageEndEvent, NotifyType, SessionShutdownEvent,
+    SessionStartEvent, SessionStartReason,
 };
 use pi_coding_agent::core::extensions::{create_extension_runtime, load_extension_from_factory};
 use pi_coding_agent::core::session_manager::{NewSessionOptions, SessionManager, lock_session_manager};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 use std::sync::{Arc, Mutex, atomic::Ordering};
+use std::time::Duration;
 
 const SESSION_ONE: &str = "00000000-0000-4000-8000-000000000001";
 
@@ -237,4 +239,205 @@ async fn native_loop_defers_pending_and_busy_ticks_and_ignores_stale_events() {
     assert_eq!(sent_counts(&stale), [0., 1., 1., 2., 2., 2., 2., 3., 3., 3., 3., 3.]);
     assert_eq!(stale["sends"][0][0]["details"]["generation"], json!(1));
     assert_eq!(stale["sends"][1][0]["details"]["generation"], json!(2));
+}
+
+struct PersistedLoopHarness {
+    harness: Harness,
+    extension: pi_coding_agent::core::extensions::Extension,
+    file: JsString,
+}
+
+impl PersistedLoopHarness {
+    async fn load(manager: SessionManager, reason: SessionStartReason) -> Self {
+        let file = manager.get_session_file().unwrap().clone();
+        let cwd = manager.get_cwd().to_utf8().unwrap();
+        let manager = Arc::new(Mutex::new(manager));
+        let runtime = create_extension_runtime();
+        let extension = load_extension_from_factory(
+            Arc::new(|api| {
+                let result = pi_coding_agent::bundled_extensions::r#loop::loop_extension(api);
+                Box::pin(async move { result })
+            }),
+            &cwd.as_str().into(),
+            Arc::new(pi_coding_agent::core::event_bus::EventBusController::new()),
+            runtime.clone(),
+            &"<first-party:loop>".into(),
+        )
+        .await
+        .unwrap();
+        let mut options = HarnessOptions::new(&cwd);
+        options.session_manager = manager.clone();
+        let harness = Harness::new(vec![extension.clone()], runtime.clone(), options).await;
+        let mut actions = runtime.actions();
+        actions.append_entry = Arc::new(move |kind, data| {
+            lock_session_manager(&manager)
+                .append_custom_entry(kind, data)
+                .map(|_| ())
+                .map_err(|error| pi_coding_agent::core::extensions::HandlerError::new(error.message()))
+        });
+        runtime.set_actions(actions);
+        let handlers = extension.read().handlers.session_start.clone();
+        for handler in handlers {
+            handler
+                .call(
+                    SessionStartEvent {
+                        reason,
+                        previous_session_file: None,
+                    },
+                    harness.context(),
+                )
+                .await
+                .unwrap();
+        }
+        Self {
+            harness,
+            extension,
+            file,
+        }
+    }
+
+    async fn command(&self, args: impl Into<JsString>) {
+        let handler = self.extension.read().commands[&JsString::from("loop")].handler.clone();
+        handler(args.into(), self.harness.command_context()).await.unwrap();
+    }
+
+    async fn tool(&self, params: Value) -> Value {
+        let execute = self
+            .extension
+            .read()
+            .tools
+            .values()
+            .find(|tool| tool.definition.name == "loop")
+            .unwrap()
+            .definition
+            .execute
+            .clone();
+        execute("loop-call".into(), params, None, None, Some(self.harness.context()))
+            .await
+            .unwrap()
+            .details
+            .unwrap()
+    }
+
+    async fn close(self) -> JsString {
+        let handlers = self.extension.read().handlers.clone();
+        emit_loop_shutdown(&self.harness, &handlers).await.unwrap();
+        self.file
+    }
+
+    async fn assert_inactive(&self) {
+        assert!(self.harness.ui.notifications().is_empty());
+        assert_eq!(
+            self.tool(json!({"action":"status"})).await,
+            json!({"action":"status", "active":false})
+        );
+        tokio::time::advance(Duration::from_secs(10)).await;
+        tokio::task::yield_now().await;
+        assert!(self.harness.actions.messages.lock().unwrap().is_empty());
+    }
+}
+
+fn persisted_session(temp: &tempfile::TempDir) -> SessionManager {
+    let cwd = JsString::from(temp.path().to_str().unwrap());
+    let mut manager = SessionManager::create(&cwd, Some(&cwd), None).unwrap();
+    manager.persist_for_recovery().unwrap();
+    manager
+}
+
+async fn reopen_loop(file: &JsString, reason: SessionStartReason) -> PersistedLoopHarness {
+    PersistedLoopHarness::load(SessionManager::open(file, None, None).unwrap(), reason).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn loop_restores_command_and_tool_after_same_session_reopen() {
+    let prompt = JsString::from_utf16(vec![0xd800, 0x61, 0xdc00]);
+    for reason in [
+        SessionStartReason::Restart,
+        SessionStartReason::Startup,
+        SessionStartReason::Resume,
+        SessionStartReason::Reload,
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let original = PersistedLoopHarness::load(persisted_session(&temp), SessionStartReason::Startup).await;
+        original.command("8s replaced").await;
+        if reason == SessionStartReason::Restart {
+            original.command(JsString::from("1125ms ") + &prompt).await;
+        } else {
+            original
+                .tool(json!({"action":"start", "intervalSeconds":1.125, "prompt":prompt}))
+                .await;
+        }
+        let file = original.close().await;
+        let reopened = reopen_loop(&file, reason).await;
+        assert_eq!(
+            reopened.harness.ui.notifications(),
+            vec![(
+                JsString::from("Loop restored: every 1125ms: ") + &prompt,
+                Some(NotifyType::Info)
+            )]
+        );
+        assert_eq!(
+            reopened.tool(json!({"action":"status"})).await,
+            json!({"action":"status", "active":true, "intervalMs":1125, "prompt":prompt})
+        );
+        tokio::task::yield_now().await;
+        tokio::time::advance(Duration::from_millis(1124)).await;
+        tokio::task::yield_now().await;
+        assert!(reopened.harness.actions.messages.lock().unwrap().is_empty());
+        tokio::time::advance(Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(
+            reopened.harness.actions.messages.lock().unwrap()[0].content,
+            pi_coding_agent::core::extensions::types::CustomMessageContent::Text(prompt.clone())
+        );
+        reopened.close().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stopped_loop_does_not_restore_after_reopen() {
+    for use_tool in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let original = PersistedLoopHarness::load(persisted_session(&temp), SessionStartReason::Startup).await;
+        original.command("2s check").await;
+        if use_tool {
+            original.tool(json!({"action":"stop"})).await;
+        } else {
+            original.command("stop").await;
+        }
+        let file = original.close().await;
+        let reopened = reopen_loop(&file, SessionStartReason::Restart).await;
+        reopened.assert_inactive().await;
+        reopened.close().await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn forked_loop_does_not_restore_even_on_later_reopen() {
+    let temp = tempfile::tempdir().unwrap();
+    let original = PersistedLoopHarness::load(persisted_session(&temp), SessionStartReason::Startup).await;
+    original.command("2s parent only").await;
+    let file = original.close().await;
+    let cwd = JsString::from(temp.path().to_str().unwrap());
+    for reason in [SessionStartReason::Fork, SessionStartReason::Startup] {
+        let fork = SessionManager::fork_from(&file, &cwd, Some(&cwd), None, None).unwrap();
+        let child = PersistedLoopHarness::load(fork, reason).await;
+        child.assert_inactive().await;
+        let child_file = child.close().await;
+        let reopened = reopen_loop(&child_file, SessionStartReason::Restart).await;
+        reopened.assert_inactive().await;
+        reopened.close().await;
+    }
+    let parent = reopen_loop(&file, SessionStartReason::Restart).await;
+    assert_eq!(parent.tool(json!({"action":"status"})).await["active"], json!(true));
+    parent.close().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn legacy_session_without_loop_entry_opens_inactive() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = persisted_session(&temp).get_session_file().unwrap().clone();
+    let reopened = reopen_loop(&file, SessionStartReason::Startup).await;
+    reopened.assert_inactive().await;
+    reopened.close().await;
 }
