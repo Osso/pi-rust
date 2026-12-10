@@ -17,6 +17,8 @@ mod device_listener;
 mod device_push;
 #[path = "server_daemon/session_attestation.rs"]
 mod session_attestation;
+#[path = "server_daemon/slow_update_poll.rs"]
+mod slow_update_poll;
 
 struct RealDaemonFixture {
     root: tempfile::TempDir,
