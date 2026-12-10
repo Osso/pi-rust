@@ -9,6 +9,8 @@ use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
+#[path = "server_daemon/control_db_writer.rs"]
+mod control_db_writer;
 #[path = "server_daemon/device_listener.rs"]
 mod device_listener;
 #[path = "server_daemon/device_push.rs"]
