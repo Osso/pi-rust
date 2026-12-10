@@ -124,49 +124,56 @@ pub(super) fn format_output(
         if let Some(path) = &snapshot.full_output_path {
             details.insert("fullOutputPath".into(), Value::String(path.clone()));
         }
-        let full_output = if let Some(path) = &snapshot.full_output_path {
-            js_format!("Full output: {}", path)
-        } else {
-            let error = snapshot.full_output_error.clone().unwrap_or_else(|| "undefined".into());
-            js_format!("Could not save the full output: {}", error)
-        };
-        let start_line = truncation.total_lines - truncation.output_lines + 1;
-        let end_line = truncation.total_lines;
-        let notice = if truncation.last_line_partial {
-            let last_bytes = output.lock().expect("output lock").last_line_bytes();
-            let line_size = if last_bytes >= truncation.output_bytes {
-                js_format!(" (line is {})", format_size(last_bytes as f64))
-            } else {
-                JsString::default()
-            };
-            js_format!(
-                "\n\n[Showing last {} of line {}{}. {}]",
-                format_size(truncation.output_bytes as f64),
-                start_line.to_string(),
-                line_size,
-                full_output
-            )
-        } else if truncation.truncated_by == Some(TruncatedBy::Lines) {
-            js_format!(
-                "\n\n[Showing lines {}-{} of {}. {}]",
-                start_line.to_string(),
-                end_line.to_string(),
-                truncation.total_lines.to_string(),
-                full_output
-            )
-        } else {
-            js_format!(
-                "\n\n[Showing lines {}-{} of {} ({} limit). {}]",
-                start_line.to_string(),
-                end_line.to_string(),
-                truncation.total_lines.to_string(),
-                format_size(DEFAULT_MAX_BYTES as f64),
-                full_output
-            )
-        };
-        text.push_str(notice);
+        text.push_str(format_truncation_notice(output, snapshot));
     }
     (text, (!details.is_empty()).then_some(Value::Object(details)))
+}
+
+fn format_truncation_notice(
+    output: &Arc<Mutex<OutputAccumulator>>,
+    snapshot: &super::super::output_accumulator::OutputSnapshot,
+) -> JsString {
+    let truncation = &snapshot.truncation;
+    let full_output = if let Some(path) = &snapshot.full_output_path {
+        js_format!("Full output: {}", path)
+    } else {
+        let error = snapshot.full_output_error.clone().unwrap_or_else(|| "undefined".into());
+        js_format!("Could not save the full output: {}", error)
+    };
+    let start_line = truncation.total_lines - truncation.output_lines + 1;
+    let end_line = truncation.total_lines;
+    if truncation.last_line_partial {
+        let last_bytes = output.lock().expect("output lock").last_line_bytes();
+        let line_size = if last_bytes >= truncation.output_bytes {
+            js_format!(" (line is {})", format_size(last_bytes as f64))
+        } else {
+            JsString::default()
+        };
+        js_format!(
+            "\n\n[Showing last {} of line {}{}. {}]",
+            format_size(truncation.output_bytes as f64),
+            start_line.to_string(),
+            line_size,
+            full_output
+        )
+    } else if truncation.truncated_by == Some(TruncatedBy::Lines) {
+        js_format!(
+            "\n\n[Showing lines {}-{} of {}. {}]",
+            start_line.to_string(),
+            end_line.to_string(),
+            truncation.total_lines.to_string(),
+            full_output
+        )
+    } else {
+        js_format!(
+            "\n\n[Showing lines {}-{} of {} ({} limit). {}]",
+            start_line.to_string(),
+            end_line.to_string(),
+            truncation.total_lines.to_string(),
+            format_size(DEFAULT_MAX_BYTES as f64),
+            full_output
+        )
+    }
 }
 
 pub(super) fn append_status(text: impl Into<JsString>, status: impl Into<JsString>) -> JsString {

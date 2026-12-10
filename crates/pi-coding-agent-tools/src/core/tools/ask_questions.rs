@@ -86,28 +86,48 @@ pub struct AskQuestionsParams {
     pub questions: Vec<Question>,
 }
 
-pub fn parameters() -> &'static SchemaValue {
-    static PARAMETERS: OnceLock<SchemaValue> = OnceLock::new();
-    PARAMETERS.get_or_init(|| serde_json::json!({
+fn question_option_schema() -> SchemaValue {
+    serde_json::json!({
+        "type":"object","required":["label"],"properties":{
+            "label":{"type":"string","description":"Concise display text for this option. Should be unique within the question."},
+            "description":{"type":"string","description":"Optional explanation of this option's meaning or trade-offs."},
+            "preview":{"type":"string","description":"Optional preview content for compatibility with AskUserQuestion-style callers. Pi currently returns it in details but does not render a dedicated preview pane."}
+        }
+    })
+}
+
+fn question_schema() -> SchemaValue {
+    serde_json::json!({
+        "type":"object","required":["question"],"properties":{
+            "question":{"type":"string","description":"The complete question to ask the user. Should be clear, specific, and end with a question mark."},
+            "header":{"type":"string","description":"Very short label displayed in summaries. Examples: 'Auth', 'Library', 'Approach'."},
+            "options":{"type":"array","minItems":2,"maxItems":4,"description":"Provide 2-4 distinct choices; Pi adds Other automatically. Omit options for a free-text question.","items":question_option_schema()},
+            "multiSelect":{"type":"boolean","description":"Set true to allow multiple answers instead of one mutually exclusive answer."}
+        }
+    })
+}
+
+fn questions_array_schema() -> SchemaValue {
+    serde_json::json!({"type":"array","minItems":1,"maxItems":4,"description":"Questions to ask the user (1-4 questions).","items":question_schema()})
+}
+
+fn question_metadata_schema() -> SchemaValue {
+    serde_json::json!({"type":"object","patternProperties":{"^.*$":{}},"description":"Optional metadata for callers. Not displayed to the user."})
+}
+
+fn ask_questions_schema() -> SchemaValue {
+    serde_json::json!({
         "type":"object", "required":["blocking","questions"], "properties": {
             "blocking":{"type":"boolean","description":"Required. True waits for answers; false queues questions and returns immediately, with answers delivered later to your inbox. Continue only work independent of unanswered questions."},
-            "questions":{"type":"array","minItems":1,"maxItems":4,"description":"Questions to ask the user (1-4 questions).","items":{
-                "type":"object","required":["question"],"properties":{
-                    "question":{"type":"string","description":"The complete question to ask the user. Should be clear, specific, and end with a question mark."},
-                    "header":{"type":"string","description":"Very short label displayed in summaries. Examples: 'Auth', 'Library', 'Approach'."},
-                    "options":{"type":"array","minItems":2,"maxItems":4,"description":"Provide 2-4 distinct choices; Pi adds Other automatically. Omit options for a free-text question.","items":{
-                        "type":"object","required":["label"],"properties":{
-                            "label":{"type":"string","description":"Concise display text for this option. Should be unique within the question."},
-                            "description":{"type":"string","description":"Optional explanation of this option's meaning or trade-offs."},
-                            "preview":{"type":"string","description":"Optional preview content for compatibility with AskUserQuestion-style callers. Pi currently returns it in details but does not render a dedicated preview pane."}
-                        }
-                    }},
-                    "multiSelect":{"type":"boolean","description":"Set true to allow multiple answers instead of one mutually exclusive answer."}
-                }
-            }},
-            "metadata":{"type":"object","patternProperties":{"^.*$":{}},"description":"Optional metadata for callers. Not displayed to the user."}
+            "questions":questions_array_schema(),
+            "metadata":question_metadata_schema()
         }
-    }))
+    })
+}
+
+pub fn parameters() -> &'static SchemaValue {
+    static PARAMETERS: OnceLock<SchemaValue> = OnceLock::new();
+    PARAMETERS.get_or_init(ask_questions_schema)
 }
 pub fn parse_params(params: &JsValue) -> Result<AskQuestionsParams, ToolError> {
     if params.get("blocking").and_then(Value::as_bool).is_none() {

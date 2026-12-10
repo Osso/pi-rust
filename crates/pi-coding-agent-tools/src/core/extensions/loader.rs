@@ -51,29 +51,18 @@ impl ExtensionRegistry {
 
     /// Register a Rust extension factory under an id such as `<first-party:goal>`.
     pub fn register(&mut self, id: impl Into<JsString>, factory: ExtensionFactory) {
-        let id = id.into();
-        self.entries.insert(
-            id.clone(),
-            RegisteredExtension {
-                id,
-                factory,
-                hidden: false,
-            },
-        );
+        self.register_factory(id.into(), factory, false);
     }
 
     /// Register a factory omitted from the startup extension list.
     /// Native user ports use `<native:IDENTITY>` and load only through filesystem paths.
     pub fn register_hidden(&mut self, id: impl Into<JsString>, factory: ExtensionFactory) {
-        let id = id.into();
-        self.entries.insert(
-            id.clone(),
-            RegisteredExtension {
-                id,
-                factory,
-                hidden: true,
-            },
-        );
+        self.register_factory(id.into(), factory, true);
+    }
+
+    fn register_factory(&mut self, id: JsString, factory: ExtensionFactory, hidden: bool) {
+        self.entries
+            .insert(id.clone(), RegisteredExtension { id, factory, hidden });
     }
 
     pub fn get(&self, id: &JsString) -> Option<&ExtensionFactory> {
@@ -308,26 +297,16 @@ pub fn discover_extension_paths(
 ) -> Result<Vec<JsString>, HandlerError> {
     let resolved_cwd = resolve_against_process_cwd(cwd, &default_path_options())?;
     let resolved_agent_dir = resolve_against_process_cwd(agent_dir, &default_path_options())?;
-    let mut all_paths: Vec<JsString> = Vec::new();
-    let mut seen: Vec<JsString> = Vec::new();
-
-    let add_paths = |paths: Vec<JsString>, all_paths: &mut Vec<JsString>, seen: &mut Vec<JsString>| {
-        for path in paths {
-            if !seen.contains(&path) {
-                seen.push(path.clone());
-                all_paths.push(path);
-            }
-        }
-    };
+    let mut all_paths = indexmap::IndexSet::new();
 
     let local_ext_dir = node_join(
         node_join(&resolved_cwd, &package_config().config_dir_name),
         "extensions",
     );
-    add_paths(discover_extensions_in_dir(&local_ext_dir), &mut all_paths, &mut seen);
+    all_paths.extend(discover_extensions_in_dir(&local_ext_dir));
 
     let global_ext_dir = node_join(&resolved_agent_dir, "extensions");
-    add_paths(discover_extensions_in_dir(&global_ext_dir), &mut all_paths, &mut seen);
+    all_paths.extend(discover_extensions_in_dir(&global_ext_dir));
 
     for configured in configured_paths {
         let resolved = resolve_path(configured, &resolved_cwd, &normalize_unicode_space_options())?;
@@ -335,16 +314,16 @@ pub fn discover_extension_paths(
         let resolved_path = Path::new(&encoded);
         if resolved_path.exists() && resolved_path.is_dir() {
             if let Some(entries) = resolve_extension_entries(&resolved) {
-                add_paths(entries, &mut all_paths, &mut seen);
+                all_paths.extend(entries);
                 continue;
             }
-            add_paths(discover_extensions_in_dir(&resolved), &mut all_paths, &mut seen);
+            all_paths.extend(discover_extensions_in_dir(&resolved));
             continue;
         }
-        add_paths(vec![resolved], &mut all_paths, &mut seen);
+        all_paths.extend(vec![resolved]);
     }
 
-    Ok(all_paths)
+    Ok(all_paths.into_iter().collect())
 }
 
 fn first_party_extension_name(extension_path: &JsString) -> Option<JsString> {
@@ -417,20 +396,21 @@ fn read_native_extension_id(resolved_path: &JsString) -> JsString {
     let mut directory = node_dirname(resolved_path);
     for _ in 0..MAX_PACKAGE_DIRECTORIES {
         let manifest_path = node_join(&directory, "package.json");
-        if exists_sync(&manifest_path) {
-            let name = std::fs::read(encode_node_utf8(&manifest_path))
-                .ok()
-                .and_then(|bytes| parse_lossless(String::from_utf8_lossy(&bytes).as_ref()).ok())
-                .and_then(|manifest| manifest.get("name").and_then(JsValue::as_string).cloned());
-            if let Some(name) = name.filter(|name| !name.is_empty()) {
-                if node_dirname(resolved_path) == node_join(&directory, ".pi/extensions") {
-                    return js_format!("<native:{}/.pi/extensions/{}>", name, node_basename(resolved_path));
-                }
-                return js_format!("<native:{}>", name);
-            }
-            break;
+        if !exists_sync(&manifest_path) {
+            directory = node_dirname(&directory);
+            continue;
         }
-        directory = node_dirname(&directory);
+        let name = std::fs::read(encode_node_utf8(&manifest_path))
+            .ok()
+            .and_then(|bytes| parse_lossless(String::from_utf8_lossy(&bytes).as_ref()).ok())
+            .and_then(|manifest| manifest.get("name").and_then(JsValue::as_string).cloned());
+        let Some(name) = name.filter(|name| !name.is_empty()) else {
+            break;
+        };
+        if node_dirname(resolved_path) == node_join(&directory, ".pi/extensions") {
+            return js_format!("<native:{}/.pi/extensions/{}>", name, node_basename(resolved_path));
+        }
+        return js_format!("<native:{}>", name);
     }
     let filename = node_basename(resolved_path);
     let parent = node_dirname(resolved_path);

@@ -2,21 +2,38 @@
 
 use super::*;
 
+macro_rules! dispatch_void {
+    ($runner:expr, $event:expr, $ctx:expr, $field:ident) => {
+        $runner
+            .dispatch_void($event, $ctx, |state| &state.handlers.$field, stringify!($field))
+            .await
+    };
+}
+
 impl ExtensionRunner {
+    fn live_handlers<E: 'static, R: 'static>(
+        &self,
+        list: fn(&ExtensionState) -> &Vec<HandlerHandle<E, R>>,
+    ) -> impl Iterator<Item = (&Extension, HandlerHandle<E, R>)> {
+        self.extensions.iter().flat_map(move |extension| {
+            extension
+                .live_registrations(list)
+                .map(move |handler| (extension, handler))
+        })
+    }
+
     async fn emit_session_before_switch(&self, event: &SessionBeforeSwitchEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.session_before_switch) {
-                match handler.call(event.clone(), ctx.clone()).await {
-                    Ok(Some(handler_result)) => {
-                        if handler_result.cancel == Some(true) {
-                            return EmitResult::SessionBeforeSwitch(handler_result);
-                        }
-                        result = Some(handler_result);
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.session_before_switch) {
+            match handler.call(event.clone(), ctx.clone()).await {
+                Ok(Some(handler_result)) => {
+                    if handler_result.cancel == Some(true) {
+                        return EmitResult::SessionBeforeSwitch(handler_result);
                     }
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "session_before_switch", error),
+                    result = Some(handler_result);
                 }
+                Ok(None) => {}
+                Err(error) => self.emit_handler_error(extension, "session_before_switch", error),
             }
         }
         match result {
@@ -27,18 +44,16 @@ impl ExtensionRunner {
 
     async fn emit_session_before_fork(&self, event: &SessionBeforeForkEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.session_before_fork) {
-                match handler.call(event.clone(), ctx.clone()).await {
-                    Ok(Some(handler_result)) => {
-                        if handler_result.cancel == Some(true) {
-                            return EmitResult::SessionBeforeFork(handler_result);
-                        }
-                        result = Some(handler_result);
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.session_before_fork) {
+            match handler.call(event.clone(), ctx.clone()).await {
+                Ok(Some(handler_result)) => {
+                    if handler_result.cancel == Some(true) {
+                        return EmitResult::SessionBeforeFork(handler_result);
                     }
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "session_before_fork", error),
+                    result = Some(handler_result);
                 }
+                Ok(None) => {}
+                Err(error) => self.emit_handler_error(extension, "session_before_fork", error),
             }
         }
         match result {
@@ -53,18 +68,16 @@ impl ExtensionRunner {
         ctx: &ExtensionContext,
     ) -> EmitResult {
         let mut result = None;
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.session_before_compact) {
-                match handler.call(event.clone(), ctx.clone()).await {
-                    Ok(Some(handler_result)) => {
-                        if handler_result.cancel == Some(true) {
-                            return EmitResult::SessionBeforeCompact(handler_result);
-                        }
-                        result = Some(handler_result);
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.session_before_compact) {
+            match handler.call(event.clone(), ctx.clone()).await {
+                Ok(Some(handler_result)) => {
+                    if handler_result.cancel == Some(true) {
+                        return EmitResult::SessionBeforeCompact(handler_result);
                     }
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "session_before_compact", error),
+                    result = Some(handler_result);
                 }
+                Ok(None) => {}
+                Err(error) => self.emit_handler_error(extension, "session_before_compact", error),
             }
         }
         match result {
@@ -75,18 +88,16 @@ impl ExtensionRunner {
 
     async fn emit_session_before_tree(&self, event: &SessionBeforeTreeEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.session_before_tree) {
-                match handler.call(event.clone(), ctx.clone()).await {
-                    Ok(Some(handler_result)) => {
-                        if handler_result.cancel == Some(true) {
-                            return EmitResult::SessionBeforeTree(handler_result);
-                        }
-                        result = Some(handler_result);
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.session_before_tree) {
+            match handler.call(event.clone(), ctx.clone()).await {
+                Ok(Some(handler_result)) => {
+                    if handler_result.cancel == Some(true) {
+                        return EmitResult::SessionBeforeTree(handler_result);
                     }
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "session_before_tree", error),
+                    result = Some(handler_result);
                 }
+                Ok(None) => {}
+                Err(error) => self.emit_handler_error(extension, "session_before_tree", error),
             }
         }
         match result {
@@ -97,22 +108,41 @@ impl ExtensionRunner {
 
     async fn emit_compaction(&self, event: &CompactionEvent, ctx: &ExtensionContext) -> EmitResult {
         let mut result = None;
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.compaction) {
-                match handler.call(event.clone(), ctx.clone()).await {
-                    Ok(Some(handler_result)) => {
-                        if handler_result.cancel == Some(true) || handler_result.compaction.is_some() {
-                            return EmitResult::Compaction(handler_result);
-                        }
-                        result = Some(handler_result);
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.compaction) {
+            match handler.call(event.clone(), ctx.clone()).await {
+                Ok(Some(handler_result)) => {
+                    if handler_result.cancel == Some(true) || handler_result.compaction.is_some() {
+                        return EmitResult::Compaction(handler_result);
                     }
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "compaction", error),
+                    result = Some(handler_result);
                 }
+                Ok(None) => {}
+                Err(error) => self.emit_handler_error(extension, "compaction", error),
             }
         }
         match result {
             Some(result) => EmitResult::Compaction(result),
+            None => EmitResult::None,
+        }
+    }
+
+    async fn emit_session_compaction_source(
+        &self,
+        event: &SessionCompactionSourceEvent,
+        ctx: &ExtensionContext,
+    ) -> EmitResult {
+        let mut result = None;
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.session_compaction_source) {
+            match handler.call(event.clone(), ctx.clone()).await {
+                Ok(Some(handler_result)) => result = Some(handler_result),
+                Ok(None) => {}
+                Err(error) => {
+                    self.emit_handler_error(extension, "session_compaction_source", error);
+                }
+            }
+        }
+        match result {
+            Some(result) => EmitResult::SessionCompactionSource(result),
             None => EmitResult::None,
         }
     }
@@ -147,22 +177,7 @@ impl ExtensionRunner {
                 return self.emit_compaction(event, &ctx).await;
             }
             ExtensionEvent::SessionCompactionSource(event) => {
-                let mut result = None;
-                for extension in &self.extensions {
-                    for handler in extension.live_registrations(|state| &state.handlers.session_compaction_source) {
-                        match handler.call(event.clone(), ctx.clone()).await {
-                            Ok(Some(handler_result)) => result = Some(handler_result),
-                            Ok(None) => {}
-                            Err(error) => {
-                                self.emit_handler_error(extension, "session_compaction_source", error);
-                            }
-                        }
-                    }
-                }
-                return match result {
-                    Some(result) => EmitResult::SessionCompactionSource(result),
-                    None => EmitResult::None,
-                };
+                return self.emit_session_compaction_source(event, &ctx).await;
             }
             _ => {}
         }
@@ -209,75 +224,98 @@ impl ExtensionRunner {
         }
     }
 
-    async fn emit_void(&self, event: &mut ExtensionEvent, ctx: &ExtensionContext) {
-        macro_rules! dispatch {
-            ($payload:expr, $field:ident, $name:literal) => {{
-                for extension in &self.extensions {
-                    for handler in extension.live_registrations(|state| &state.handlers.$field) {
-                        if let Err(error) = handler.call((*$payload).clone(), ctx.clone()).await {
-                            self.emit_handler_error(extension, $name, error);
-                        }
-                    }
-                }
-            }};
+    async fn dispatch_void<E: Clone + Send + 'static>(
+        &self,
+        event: &E,
+        ctx: &ExtensionContext,
+        list: fn(&ExtensionState) -> &Vec<HandlerHandle<E, ()>>,
+        name: &str,
+    ) {
+        for (extension, handler) in self.live_handlers(list) {
+            if let Err(error) = handler.call(event.clone(), ctx.clone()).await {
+                self.emit_handler_error(extension, name, error);
+            }
         }
+    }
+
+    async fn emit_session_void(&self, event: &mut ExtensionEvent, ctx: &ExtensionContext) -> bool {
         match event {
-            ExtensionEvent::SessionStart(event) => dispatch!(event, session_start, "session_start"),
+            ExtensionEvent::SessionStart(event) => {
+                dispatch_void!(self, event, ctx, session_start)
+            }
             ExtensionEvent::SessionInfoChanged(event) => {
-                dispatch!(event, session_info_changed, "session_info_changed")
+                dispatch_void!(self, event, ctx, session_info_changed)
             }
             ExtensionEvent::BackgroundCompactionStart(event) => {
-                dispatch!(event, background_compaction_start, "background_compaction_start")
+                dispatch_void!(self, event, ctx, background_compaction_start)
             }
             ExtensionEvent::BackgroundCompactionEnd(event) => {
-                dispatch!(event, background_compaction_end, "background_compaction_end")
+                dispatch_void!(self, event, ctx, background_compaction_end)
             }
-            ExtensionEvent::SessionCompact(event) => dispatch!(event, session_compact, "session_compact"),
-            ExtensionEvent::SessionShutdown(event) => dispatch!(event, session_shutdown, "session_shutdown"),
-            ExtensionEvent::SessionTree(event) => dispatch!(event, session_tree, "session_tree"),
+            ExtensionEvent::SessionCompact(event) => {
+                dispatch_void!(self, event, ctx, session_compact)
+            }
+            ExtensionEvent::SessionShutdown(event) => {
+                dispatch_void!(self, event, ctx, session_shutdown)
+            }
+            ExtensionEvent::SessionTree(event) => {
+                dispatch_void!(self, event, ctx, session_tree)
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    async fn emit_void(&self, event: &mut ExtensionEvent, ctx: &ExtensionContext) {
+        if self.emit_session_void(event, ctx).await {
+            return;
+        }
+        match event {
             ExtensionEvent::AfterProviderResponse(event) => {
-                dispatch!(event, after_provider_response, "after_provider_response")
+                dispatch_void!(self, event, ctx, after_provider_response)
             }
-            ExtensionEvent::AgentStart(event) => dispatch!(event, agent_start, "agent_start"),
-            ExtensionEvent::ModelRequestStart(event) => dispatch!(event, model_request_start, "model_request_start"),
-            ExtensionEvent::ModelRequestEnd(event) => dispatch!(event, model_request_end, "model_request_end"),
-            ExtensionEvent::AgentEnd(event) => dispatch!(event, agent_end, "agent_end"),
+            ExtensionEvent::AgentStart(event) => {
+                dispatch_void!(self, event, ctx, agent_start)
+            }
+            ExtensionEvent::ModelRequestStart(event) => {
+                dispatch_void!(self, event, ctx, model_request_start)
+            }
+            ExtensionEvent::ModelRequestEnd(event) => {
+                dispatch_void!(self, event, ctx, model_request_end)
+            }
+            ExtensionEvent::AgentEnd(event) => {
+                dispatch_void!(self, event, ctx, agent_end)
+            }
             ExtensionEvent::AgentSettled(event) => self.emit_agent_settled_handlers(event, ctx).await,
-            ExtensionEvent::TurnStart(event) => dispatch!(event, turn_start, "turn_start"),
-            ExtensionEvent::TurnEnd(event) => dispatch!(event, turn_end, "turn_end"),
-            ExtensionEvent::MessageStart(event) => dispatch!(event, message_start, "message_start"),
-            ExtensionEvent::MessageUpdate(event) => dispatch!(event.as_mut(), message_update, "message_update"),
+            ExtensionEvent::TurnStart(event) => {
+                dispatch_void!(self, event, ctx, turn_start)
+            }
+            ExtensionEvent::TurnEnd(event) => {
+                dispatch_void!(self, event, ctx, turn_end)
+            }
+            ExtensionEvent::MessageStart(event) => {
+                dispatch_void!(self, event, ctx, message_start)
+            }
+            ExtensionEvent::MessageUpdate(event) => {
+                dispatch_void!(self, event.as_mut(), ctx, message_update)
+            }
             ExtensionEvent::ToolExecutionStart(event) => {
-                dispatch!(event, tool_execution_start, "tool_execution_start")
+                dispatch_void!(self, event, ctx, tool_execution_start)
             }
             ExtensionEvent::ToolExecutionUpdate(event) => {
-                dispatch!(event, tool_execution_update, "tool_execution_update")
+                dispatch_void!(self, event, ctx, tool_execution_update)
             }
             ExtensionEvent::ToolExecutionEnd(event) => {
-                dispatch!(event, tool_execution_end, "tool_execution_end")
+                dispatch_void!(self, event, ctx, tool_execution_end)
             }
-            ExtensionEvent::ModelSelect(event) => dispatch!(event.as_mut(), model_select, "model_select"),
+            ExtensionEvent::ModelSelect(event) => {
+                dispatch_void!(self, event.as_mut(), ctx, model_select)
+            }
             ExtensionEvent::ThinkingLevelSelect(event) => {
-                dispatch!(event, thinking_level_select, "thinking_level_select")
+                dispatch_void!(self, event, ctx, thinking_level_select)
             }
             // Events with dedicated emit methods are not handled here.
-            ExtensionEvent::ProjectTrust(_)
-            | ExtensionEvent::ResourcesDiscover(_)
-            | ExtensionEvent::SessionBeforeSwitch(_)
-            | ExtensionEvent::SessionBeforeFork(_)
-            | ExtensionEvent::SessionBeforeCompact(_)
-            | ExtensionEvent::Compaction(_)
-            | ExtensionEvent::SessionCompactionSource(_)
-            | ExtensionEvent::RuntimeMailbox(_)
-            | ExtensionEvent::SessionBeforeTree(_)
-            | ExtensionEvent::Context(_)
-            | ExtensionEvent::BeforeProviderRequest(_)
-            | ExtensionEvent::BeforeAgentStart(_)
-            | ExtensionEvent::MessageEnd(_)
-            | ExtensionEvent::UserBash(_)
-            | ExtensionEvent::Input(_)
-            | ExtensionEvent::ToolCall(_)
-            | ExtensionEvent::ToolResult(_) => {}
+            _ => {}
         }
     }
 
@@ -320,33 +358,33 @@ impl ExtensionRunner {
         let mut current_message = event.message.clone();
         let mut modified = false;
 
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.message_end) {
-                let current_event = MessageEndEvent {
-                    message: current_message.clone(),
-                };
-                match handler.call(current_event.clone(), ctx.clone()).await {
-                    Ok(Some(handler_result)) => {
-                        let Some(message) = handler_result.message else {
-                            continue;
-                        };
-                        if message.role() != current_message.role() {
-                            let extension_path = extension.read().path.clone();
-                            self.emit_error(ExtensionError {
-                                extension_path,
-                                event: "message_end".into(),
-                                error: "message_end handlers must return a message with the same role".into(),
-                                stack: None,
-                            });
-                            continue;
-                        }
-                        current_message = message;
-                        modified = true;
-                    }
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "message_end", error),
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.message_end) {
+            let current_event = MessageEndEvent {
+                message: current_message.clone(),
+            };
+            let handler_result = match handler.call(current_event.clone(), ctx.clone()).await {
+                Ok(Some(result)) => result,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.emit_handler_error(extension, "message_end", error);
+                    continue;
                 }
+            };
+            let Some(message) = handler_result.message else {
+                continue;
+            };
+            if message.role() != current_message.role() {
+                let extension_path = extension.read().path.clone();
+                self.emit_error(ExtensionError {
+                    extension_path,
+                    event: "message_end".into(),
+                    error: "message_end handlers must return a message with the same role".into(),
+                    stack: None,
+                });
+                continue;
             }
+            current_message = message;
+            modified = true;
         }
 
         if modified { Some(current_message) } else { None }
@@ -357,29 +395,27 @@ impl ExtensionRunner {
         let mut current_event = event;
         let mut modified = false;
 
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.tool_result) {
-                if self.assert_active().is_err() {
-                    return None;
-                }
-                match handler.call(current_event.clone(), ctx.clone()).await {
-                    Ok(Some(handler_result)) => {
-                        if let Some(content) = handler_result.content {
-                            current_event.content = content;
-                            modified = true;
-                        }
-                        if let Some(details) = handler_result.details {
-                            current_event.details = Some(details);
-                            modified = true;
-                        }
-                        if let Some(is_error) = handler_result.is_error {
-                            current_event.is_error = is_error;
-                            modified = true;
-                        }
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.tool_result) {
+            if self.assert_active().is_err() {
+                return None;
+            }
+            match handler.call(current_event.clone(), ctx.clone()).await {
+                Ok(Some(handler_result)) => {
+                    if let Some(content) = handler_result.content {
+                        current_event.content = content;
+                        modified = true;
                     }
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "tool_result", error),
+                    if let Some(details) = handler_result.details {
+                        current_event.details = Some(details);
+                        modified = true;
+                    }
+                    if let Some(is_error) = handler_result.is_error {
+                        current_event.is_error = is_error;
+                        modified = true;
+                    }
                 }
+                Ok(None) => {}
+                Err(error) => self.emit_handler_error(extension, "tool_result", error),
             }
         }
 
@@ -551,29 +587,27 @@ impl ExtensionRunner {
         let signal = ctx.signal()?;
         let mut current_messages = messages;
 
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.context) {
-                let event = ContextEvent {
-                    messages: current_messages.clone(),
-                };
-                let call = handler.call(event, ctx.clone());
-                let result = match &signal {
-                    Some(signal) => call_context_handler_abortable(call, signal).await,
-                    None => call.await,
-                };
-                match result {
-                    Ok(Some(handler_result)) => {
-                        if let Some(messages) = handler_result.messages {
-                            current_messages = messages;
-                        }
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.context) {
+            let event = ContextEvent {
+                messages: current_messages.clone(),
+            };
+            let call = handler.call(event, ctx.clone());
+            let result = match &signal {
+                Some(signal) => call_context_handler_abortable(call, signal).await,
+                None => call.await,
+            };
+            match result {
+                Ok(Some(handler_result)) => {
+                    if let Some(messages) = handler_result.messages {
+                        current_messages = messages;
                     }
-                    Ok(None) => {}
-                    Err(error) => {
-                        if signal.as_ref().is_some_and(AbortSignal::aborted) {
-                            return Err(error);
-                        }
-                        self.emit_handler_error(extension, "context", error);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    if signal.as_ref().is_some_and(AbortSignal::aborted) {
+                        return Err(error);
                     }
+                    self.emit_handler_error(extension, "context", error);
                 }
             }
         }
@@ -622,32 +656,30 @@ impl ExtensionRunner {
         let mut messages = Vec::new();
         let mut system_prompt_modified = false;
 
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.before_agent_start) {
-                let event = BeforeAgentStartEvent {
-                    prompt: prompt.to_owned(),
-                    images: images.clone(),
-                    system_prompt: current_system_prompt
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clone(),
-                    system_prompt_options: system_prompt_options.clone(),
-                };
-                match handler.call(event, ctx.clone()).await {
-                    Ok(Some(handler_result)) => {
-                        if let Some(message) = handler_result.message {
-                            messages.push(message);
-                        }
-                        if let Some(system_prompt) = handler_result.system_prompt {
-                            *current_system_prompt
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner) = system_prompt;
-                            system_prompt_modified = true;
-                        }
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.before_agent_start) {
+            let event = BeforeAgentStartEvent {
+                prompt: prompt.to_owned(),
+                images: images.clone(),
+                system_prompt: current_system_prompt
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+                system_prompt_options: system_prompt_options.clone(),
+            };
+            match handler.call(event, ctx.clone()).await {
+                Ok(Some(handler_result)) => {
+                    if let Some(message) = handler_result.message {
+                        messages.push(message);
                     }
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "before_agent_start", error),
+                    if let Some(system_prompt) = handler_result.system_prompt {
+                        *current_system_prompt
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) = system_prompt;
+                        system_prompt_modified = true;
+                    }
                 }
+                Ok(None) => {}
+                Err(error) => self.emit_handler_error(extension, "before_agent_start", error),
             }
         }
 
@@ -676,36 +708,19 @@ impl ExtensionRunner {
     ) -> ResourcesDiscoverPaths {
         let ctx = self.create_context();
         let mut result = ResourcesDiscoverPaths::default();
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.resources_discover) {
-                let event = ResourcesDiscoverEvent {
-                    cwd: cwd.to_owned(),
-                    reason,
-                };
-                match handler.call(event, ctx.clone()).await {
-                    Ok(Some(handler_result)) => {
-                        if let Some(paths) = handler_result.skill_paths.filter(|paths| !paths.is_empty()) {
-                            result.skill_paths.extend(paths.into_iter().map(|path| DiscoveredPath {
-                                path,
-                                extension_path: extension.read().path.clone(),
-                            }));
-                        }
-                        if let Some(paths) = handler_result.prompt_paths.filter(|paths| !paths.is_empty()) {
-                            result.prompt_paths.extend(paths.into_iter().map(|path| DiscoveredPath {
-                                path,
-                                extension_path: extension.read().path.clone(),
-                            }));
-                        }
-                        if let Some(paths) = handler_result.theme_paths.filter(|paths| !paths.is_empty()) {
-                            result.theme_paths.extend(paths.into_iter().map(|path| DiscoveredPath {
-                                path,
-                                extension_path: extension.read().path.clone(),
-                            }));
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "resources_discover", error),
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.resources_discover) {
+            let event = ResourcesDiscoverEvent {
+                cwd: cwd.to_owned(),
+                reason,
+            };
+            match handler.call(event, ctx.clone()).await {
+                Ok(Some(handler_result)) => {
+                    extend_discovered_paths(&mut result.skill_paths, handler_result.skill_paths, extension);
+                    extend_discovered_paths(&mut result.prompt_paths, handler_result.prompt_paths, extension);
+                    extend_discovered_paths(&mut result.theme_paths, handler_result.theme_paths, extension);
                 }
+                Ok(None) => {}
+                Err(error) => self.emit_handler_error(extension, "resources_discover", error),
             }
         }
         result
@@ -723,25 +738,23 @@ impl ExtensionRunner {
         let mut current_text = text.to_owned();
         let mut current_images = images.clone();
 
-        for extension in &self.extensions {
-            for handler in extension.live_registrations(|state| &state.handlers.input) {
-                let event = InputEvent {
-                    text: current_text.clone(),
-                    images: current_images.clone(),
-                    source,
-                    streaming_behavior,
-                };
-                match handler.call(event, ctx.clone()).await {
-                    Ok(Some(InputEventResult::Handled)) => return InputEventResult::Handled,
-                    Ok(Some(InputEventResult::Transform { text, images })) => {
-                        current_text = text;
-                        if let Some(images) = images {
-                            current_images = Some(InputImages::new(images.as_slice().to_vec()));
-                        }
+        for (extension, handler) in self.live_handlers(|state| &state.handlers.input) {
+            let event = InputEvent {
+                text: current_text.clone(),
+                images: current_images.clone(),
+                source,
+                streaming_behavior,
+            };
+            match handler.call(event, ctx.clone()).await {
+                Ok(Some(InputEventResult::Handled)) => return InputEventResult::Handled,
+                Ok(Some(InputEventResult::Transform { text, images })) => {
+                    current_text = text;
+                    if let Some(images) = images {
+                        current_images = Some(InputImages::new(images.as_slice().to_vec()));
                     }
-                    Ok(Some(InputEventResult::Continue)) | Ok(None) => {}
-                    Err(error) => self.emit_handler_error(extension, "input", error),
                 }
+                Ok(Some(InputEventResult::Continue)) | Ok(None) => {}
+                Err(error) => self.emit_handler_error(extension, "input", error),
             }
         }
 
@@ -758,6 +771,15 @@ impl ExtensionRunner {
         } else {
             InputEventResult::Continue
         }
+    }
+}
+
+fn extend_discovered_paths(target: &mut Vec<DiscoveredPath>, paths: Option<Vec<JsString>>, extension: &Extension) {
+    if let Some(paths) = paths {
+        target.extend(paths.into_iter().map(|path| DiscoveredPath {
+            path,
+            extension_path: extension.read().path.clone(),
+        }));
     }
 }
 

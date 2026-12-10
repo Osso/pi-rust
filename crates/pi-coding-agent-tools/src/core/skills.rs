@@ -96,23 +96,25 @@ pub fn load_skills(options: &LoadSkillsOptions) -> Result<LoadSkillsResult, JsSt
         } else {
             "path"
         };
-        match fs::metadata(encode_node_utf8(&path)) {
-            Ok(metadata) if metadata.is_dir() => {
-                loaded.add(load_skills_from_dir_internal(&path, &source.into(), true, None, None)?)
-            }
-            Ok(metadata) if metadata.is_file() && path.ends_with(".md") => {
-                loaded.add(load_skill_from_file(&path, &source.into()))
-            }
-            Ok(_) => loaded
-                .diagnostics
-                .push(warning("skill path is not a markdown file", &path)),
-            Err(error) => loaded.diagnostics.push(warning(error.to_string(), &path)),
-        }
+        loaded.add(load_explicit_skill_path(&path, &source.into())?);
     }
     loaded.diagnostics.extend(loaded.collisions);
     Ok(LoadSkillsResult {
         skills: loaded.skills.into_values().collect(),
         diagnostics: loaded.diagnostics,
+    })
+}
+
+fn load_explicit_skill_path(path: &JsString, source: &JsString) -> Result<LoadSkillsResult, JsString> {
+    let diagnostic = match fs::metadata(encode_node_utf8(path)) {
+        Ok(metadata) if metadata.is_dir() => return load_skills_from_dir_internal(path, source, true, None, None),
+        Ok(metadata) if metadata.is_file() && path.ends_with(".md") => return Ok(load_skill_from_file(path, source)),
+        Ok(_) => warning("skill path is not a markdown file", path),
+        Err(error) => warning(error.to_string(), path),
+    };
+    Ok(LoadSkillsResult {
+        skills: Vec::new(),
+        diagnostics: vec![diagnostic],
     })
 }
 
@@ -221,18 +223,7 @@ fn scan_skill_directory(
             .as_encoded_bytes()
             .cmp(right.file_name().as_encoded_bytes())
     });
-    for entry in &entries {
-        if entry.file_name() != "SKILL.md" {
-            continue;
-        }
-        let path = node_join(dir, "SKILL.md");
-        let metadata = match fs::metadata(encode_node_utf8(&path)) {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
-        };
-        if !metadata.is_file() || is_ignored(matcher, &path, false)? {
-            continue;
-        }
+    if let Some(path) = find_declared_skill_path(&entries, dir, matcher)? {
         merge_skill_result(result, load_skill_from_file(&path, source));
         return Ok(());
     }
@@ -259,6 +250,28 @@ fn scan_skill_directory(
         }
     }
     Ok(())
+}
+
+fn find_declared_skill_path(
+    entries: &[fs::DirEntry],
+    dir: &JsString,
+    matcher: &IgnoreMatcher,
+) -> Result<Option<JsString>, JsString> {
+    for entry in entries {
+        if entry.file_name() != "SKILL.md" {
+            continue;
+        }
+        let path = node_join(dir, "SKILL.md");
+        let metadata = match fs::metadata(encode_node_utf8(&path)) {
+            Ok(metadata) => metadata,
+            Err(_) => continue,
+        };
+        if !metadata.is_file() || is_ignored(matcher, &path, false)? {
+            continue;
+        }
+        return Ok(Some(path));
+    }
+    Ok(None)
 }
 
 fn is_ignored(matcher: &IgnoreMatcher, path: &JsString, directory: bool) -> Result<bool, JsString> {

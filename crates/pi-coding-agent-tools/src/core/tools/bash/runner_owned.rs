@@ -80,6 +80,14 @@ async fn wait_for_restored_bash_job(options: &RunnerOwnedOptions) -> Result<Opti
     {
         return Ok(None);
     }
+    forward_restored_bash_output(&restored_state, &options.on_data)?;
+    result_from_terminal_bash_agent(&restored_state, false, options.timeout).map(Some)
+}
+
+fn forward_restored_bash_output(
+    restored_state: &crate::core::multi_agent_store::AgentSnapshot,
+    on_data: &BashDataCallback,
+) -> Result<(), ToolError> {
     let output_path = restored_state
         .result
         .as_ref()
@@ -95,9 +103,9 @@ async fn wait_for_restored_bash_job(options: &RunnerOwnedOptions) -> Result<Opti
     {
         let output = std::fs::read(encode_node_utf8(&output_path))
             .map_err(|error| ToolError::new(pi_js_compat::node_fs::node_read_error(&error, &output_path)))?;
-        (options.on_data)(&output).map_err(|error| ToolError::new(error.message))?;
+        on_data(&output).map_err(|error| ToolError::new(error.message))?;
     }
-    result_from_terminal_bash_agent(&restored_state, false, options.timeout).map(Some)
+    Ok(())
 }
 
 fn result_from_terminal_bash_agent(

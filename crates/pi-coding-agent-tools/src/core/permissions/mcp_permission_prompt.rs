@@ -211,83 +211,97 @@ fn unblocked_permission_result() -> ToolCallEventResult {
     }
 }
 
+async fn request_tool_permission(
+    options: PermissionPromptHandlerOptions,
+    event: &mut ToolCallEvent,
+) -> Result<Option<ToolCallEventResult>, HandlerError> {
+    let Some(permission_prompt_tool) = options.permission_prompt_tool.as_deref() else {
+        return Ok(None);
+    };
+    if !mcp_tool_name_pattern().is_match(permission_prompt_tool) {
+        return Ok(None);
+    }
+
+    let rule_content = build_permission_rule_content(event.tool_name.as_str(), &event.input);
+    if let Some(rule_store) = &options.rule_store
+        && rule_store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .has_allow_rule(event.tool_name.as_str(), &rule_content)
+    {
+        return Ok(Some(unblocked_permission_result()));
+    }
+
+    let notification_handle = notify_permission_prompt(event, &options.cwd, options.desktop_notifier.as_ref());
+
+    let response = (options.call_tool)(
+        permission_prompt_tool,
+        PermissionPromptInput {
+            tool_name: event.tool_name.as_str().to_owned(),
+            input: event.input.clone(),
+            tool_use_id: event.tool_call_id.clone(),
+            cwd: options.cwd.clone(),
+        },
+    )
+    .await;
+
+    // Catch notification close errors even after the tool call fails.
+    if let Some(handle) = notification_handle
+        && let Err(error) = handle.close()
+    {
+        crate::core::desktop_notification::report_callback_error(
+            "Failed to close permission prompt desktop notification:",
+            &error,
+        );
+    }
+
+    let decision = match response {
+        Ok(response) => parse_permission_prompt_decision(&response),
+        Err(_) => None,
+    };
+    let Some(decision) = decision else {
+        return Ok(None);
+    };
+
+    apply_permission_prompt_decision(&options, event, decision).map(Some)
+}
+
+fn apply_permission_prompt_decision(
+    options: &PermissionPromptHandlerOptions,
+    event: &mut ToolCallEvent,
+    decision: PermissionPromptDecision,
+) -> Result<ToolCallEventResult, HandlerError> {
+    Ok(match decision {
+        PermissionPromptDecision::Deny { message } => ToolCallEventResult {
+            block: Some(true),
+            input: None,
+            reason: Some(message),
+            terminate: None,
+        },
+        PermissionPromptDecision::Allow {
+            updated_input,
+            updated_permissions,
+        } => {
+            if let Some(rule_store) = &options.rule_store {
+                rule_store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .apply_updated_permissions(event.tool_name.as_str(), updated_permissions.as_deref())
+                    .map_err(|error| HandlerError::new(error.message().clone()))?;
+            }
+            if let Some(updated_input) = updated_input {
+                replace_input_in_place(&mut event.input, &updated_input);
+            }
+            unblocked_permission_result()
+        }
+    })
+}
+
 /// Create a handler that asks an MCP tool for permission decisions.
 pub fn create_permission_prompt_handler(options: PermissionPromptHandlerOptions) -> PermissionPromptHandler {
     Arc::new(move |event: &mut ToolCallEvent| {
         let options = options.clone();
-        Box::pin(async move {
-            let Some(permission_prompt_tool) = options.permission_prompt_tool.as_deref() else {
-                return Ok(None);
-            };
-            if !mcp_tool_name_pattern().is_match(permission_prompt_tool) {
-                return Ok(None);
-            }
-
-            let rule_content = build_permission_rule_content(event.tool_name.as_str(), &event.input);
-            if let Some(rule_store) = &options.rule_store
-                && rule_store
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .has_allow_rule(event.tool_name.as_str(), &rule_content)
-            {
-                return Ok(Some(unblocked_permission_result()));
-            }
-
-            let notification_handle = notify_permission_prompt(event, &options.cwd, options.desktop_notifier.as_ref());
-
-            let response = (options.call_tool)(
-                permission_prompt_tool,
-                PermissionPromptInput {
-                    tool_name: event.tool_name.as_str().to_owned(),
-                    input: event.input.clone(),
-                    tool_use_id: event.tool_call_id.clone(),
-                    cwd: options.cwd.clone(),
-                },
-            )
-            .await;
-
-            // Catch notification close errors even after the tool call fails.
-            if let Some(handle) = notification_handle
-                && let Err(error) = handle.close()
-            {
-                crate::core::desktop_notification::report_callback_error(
-                    "Failed to close permission prompt desktop notification:",
-                    &error,
-                );
-            }
-
-            let decision = match response {
-                Ok(response) => parse_permission_prompt_decision(&response),
-                Err(_) => None,
-            };
-            let Some(decision) = decision else {
-                return Ok(None);
-            };
-
-            Ok(match decision {
-                PermissionPromptDecision::Deny { message } => Some(ToolCallEventResult {
-                    block: Some(true),
-                    input: None,
-                    reason: Some(message),
-                    terminate: None,
-                }),
-                PermissionPromptDecision::Allow {
-                    updated_input,
-                    updated_permissions,
-                } => {
-                    if let Some(rule_store) = &options.rule_store {
-                        rule_store
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .apply_updated_permissions(event.tool_name.as_str(), updated_permissions.as_deref())
-                            .map_err(|error| HandlerError::new(error.message().clone()))?;
-                    }
-                    if let Some(updated_input) = updated_input {
-                        replace_input_in_place(&mut event.input, &updated_input);
-                    }
-                    Some(unblocked_permission_result())
-                }
-            })
-        }) as BoxFuture<'_, Result<Option<ToolCallEventResult>, HandlerError>>
+        Box::pin(request_tool_permission(options, event))
+            as BoxFuture<'_, Result<Option<ToolCallEventResult>, HandlerError>>
     })
 }

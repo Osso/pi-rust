@@ -203,55 +203,66 @@ impl ExtensionHandlers {
     /// Number of events with at least one handler: TS `handlers.size`, since
     /// `on()` creates a map entry only when it pushes a handler.
     pub fn len(&self) -> usize {
-        self.event_lists_empty().iter().filter(|empty| !**empty).count()
+        self.event_lists().iter().filter(|(_, empty)| !empty).count()
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    fn event_lists_empty(&self) -> [bool; 39] {
-        [
-            self.project_trust.is_empty(),
-            self.resources_discover.is_empty(),
-            self.session_start.is_empty(),
-            self.session_info_changed.is_empty(),
-            self.session_before_switch.is_empty(),
-            self.session_before_fork.is_empty(),
-            self.session_before_compact.is_empty(),
-            self.compaction.is_empty(),
-            self.background_compaction_start.is_empty(),
-            self.background_compaction_end.is_empty(),
-            self.session_compaction_source.is_empty(),
-            self.session_compact.is_empty(),
-            self.session_shutdown.is_empty(),
-            self.runtime_mailbox.is_empty(),
-            self.session_before_tree.is_empty(),
-            self.session_tree.is_empty(),
-            self.context.is_empty(),
-            self.before_provider_request.is_empty(),
-            self.after_provider_response.is_empty(),
-            self.before_agent_start.is_empty(),
-            self.agent_start.is_empty(),
-            self.model_request_start.is_empty(),
-            self.model_request_end.is_empty(),
-            self.agent_end.is_empty(),
-            self.agent_settled.is_empty(),
-            self.turn_start.is_empty(),
-            self.turn_end.is_empty(),
-            self.message_start.is_empty(),
-            self.message_update.is_empty(),
-            self.message_end.is_empty(),
-            self.tool_execution_start.is_empty(),
-            self.tool_execution_update.is_empty(),
-            self.tool_execution_end.is_empty(),
-            self.model_select.is_empty(),
-            self.thinking_level_select.is_empty(),
-            self.tool_call.is_empty(),
-            self.tool_result.is_empty(),
-            self.user_bash.is_empty(),
-            self.input.is_empty(),
-        ]
+    pub fn has_handlers(&self, event_type: &str) -> bool {
+        self.event_lists()
+            .into_iter()
+            .any(|(name, empty)| name == event_type && !empty)
+    }
+
+    fn event_lists(&self) -> [(&'static str, bool); 39] {
+        macro_rules! lists {
+            ($($field:ident),+ $(,)?) => {
+                [$( (stringify!($field), self.$field.is_empty()) ),+]
+            };
+        }
+        lists!(
+            project_trust,
+            resources_discover,
+            session_start,
+            session_info_changed,
+            session_before_switch,
+            session_before_fork,
+            session_before_compact,
+            compaction,
+            background_compaction_start,
+            background_compaction_end,
+            session_compaction_source,
+            session_compact,
+            session_shutdown,
+            runtime_mailbox,
+            session_before_tree,
+            session_tree,
+            context,
+            before_provider_request,
+            after_provider_response,
+            before_agent_start,
+            agent_start,
+            model_request_start,
+            model_request_end,
+            agent_end,
+            agent_settled,
+            turn_start,
+            turn_end,
+            message_start,
+            message_update,
+            message_end,
+            tool_execution_start,
+            tool_execution_update,
+            tool_execution_end,
+            model_select,
+            thinking_level_select,
+            tool_call,
+            tool_result,
+            user_bash,
+            input,
+        )
     }
 }
 

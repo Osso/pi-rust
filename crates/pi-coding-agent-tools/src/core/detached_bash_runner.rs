@@ -413,6 +413,69 @@ fn cancel_foreground_bash_payload(
     Ok(Some("foreground cancellation".into()))
 }
 
+fn enqueue_running_bash_status(
+    manifest: &DetachedBashLaunchManifest,
+    payload_pid: u32,
+    current_identity: &DetachedJobOwnershipIdentity,
+    status: crate::core::detached_job_control::DetachedJobStatusCommand,
+) -> Result<(), DetachedBashRunnerError> {
+    enqueue_detached_job_status_response(&EnqueueDetachedJobStatusResponseInput {
+        control_db_path: manifest.data.control_db_path.clone(),
+        identity: current_identity.clone(),
+        reply_to: status.reply_to,
+        request_id: status.request_id,
+        runner_address: manifest.data.runner_address.clone(),
+        session_path: manifest.data.session_path.clone(),
+        status: pi_js_compat::js_json!({
+            "outputPath": manifest.data.artifacts.output_path,
+            "payloadPid": payload_pid,
+            "state": "running",
+        }),
+    })?;
+    Ok(())
+}
+
+fn apply_runtime_commands(
+    manifest: &DetachedBashLaunchManifest,
+    payload_pid: u32,
+    identity: &mut Option<DetachedJobOwnershipIdentity>,
+    cancel_reason: &mut Option<JsString>,
+    kill_at: &mut Option<f64>,
+) -> Result<(), DetachedBashRunnerError> {
+    let Some(current_identity) = identity.clone() else {
+        return Ok(());
+    };
+    for command in claim_detached_job_runtime_commands(
+        &manifest.data.control_db_path,
+        &manifest.data.runner_address,
+        &current_identity,
+    )? {
+        match command {
+            DetachedJobRuntimeCommand::Status(status) => {
+                enqueue_running_bash_status(manifest, payload_pid, &current_identity, status)?;
+            }
+            DetachedJobRuntimeCommand::Cancel(cancel) => {
+                *identity = Some(cancel.identity.clone());
+                *cancel_reason = Some(cancel.reason.unwrap_or_else(|| "cancelled".into()));
+                terminate_payload_group(payload_pid, kill_at)?;
+            }
+            DetachedJobRuntimeCommand::Response(_) => {}
+        }
+    }
+    Ok(())
+}
+
+fn finished_payload_exit(
+    exit: Option<crate::core::detached_job_bootstrap::GatedDetachedPayloadExit>,
+    kill_at: Option<f64>,
+    payload_pid: u32,
+) -> Result<Option<crate::core::detached_job_bootstrap::GatedDetachedPayloadExit>, DetachedBashRunnerError> {
+    if exit.is_some() && (kill_at.is_none() || !is_payload_group_alive(payload_pid)?) {
+        return Ok(exit);
+    }
+    Ok(None)
+}
+
 async fn wait_for_detached_bash_exit(
     payload: crate::core::detached_job_bootstrap::GatedDetachedPayload,
     manifest: &DetachedBashLaunchManifest,
@@ -435,9 +498,7 @@ async fn wait_for_detached_bash_exit(
         if identity.is_none() {
             identity = read_detached_bash_activation(&manifest.data.activation_path)?;
         }
-        if let Some(payload_exit) = exit
-            && (kill_at.is_none() || !is_payload_group_alive(payload_pid)?)
-        {
+        if let Some(payload_exit) = finished_payload_exit(exit, kill_at, payload_pid)? {
             return Ok(ControlledExit {
                 cancel_reason,
                 exit: payload_exit,
@@ -456,37 +517,7 @@ async fn wait_for_detached_bash_exit(
         if kill_at.is_some_and(|deadline| now >= deadline) {
             signal_payload_group(payload_pid, Signal::KILL)?;
         }
-        if let Some(current_identity) = identity.clone() {
-            for command in claim_detached_job_runtime_commands(
-                &manifest.data.control_db_path,
-                &manifest.data.runner_address,
-                &current_identity,
-            )? {
-                match command {
-                    DetachedJobRuntimeCommand::Status(status) => {
-                        enqueue_detached_job_status_response(&EnqueueDetachedJobStatusResponseInput {
-                            control_db_path: manifest.data.control_db_path.clone(),
-                            identity: current_identity.clone(),
-                            reply_to: status.reply_to,
-                            request_id: status.request_id,
-                            runner_address: manifest.data.runner_address.clone(),
-                            session_path: manifest.data.session_path.clone(),
-                            status: pi_js_compat::js_json!({
-                                "outputPath": manifest.data.artifacts.output_path,
-                                "payloadPid": payload_pid,
-                                "state": "running",
-                            }),
-                        })?;
-                    }
-                    DetachedJobRuntimeCommand::Cancel(cancel) => {
-                        identity = Some(cancel.identity.clone());
-                        cancel_reason = Some(cancel.reason.unwrap_or_else(|| "cancelled".into()));
-                        terminate_payload_group(payload_pid, &mut kill_at)?;
-                    }
-                    DetachedJobRuntimeCommand::Response(_) => {}
-                }
-            }
-        }
+        apply_runtime_commands(manifest, payload_pid, &mut identity, &mut cancel_reason, &mut kill_at)?;
         tokio::select! {
             result = &mut exit_future, if exit.is_none() => {
                 exit = Some(result?);
@@ -601,41 +632,41 @@ fn detached_bash_outcome(controlled: &ControlledExit) -> DetachedJobOutcome {
 
 /// Node signal names for the signals a detached payload can report.
 pub fn signal_name(signal: i32) -> Option<JsString> {
-    let name = match signal {
-        1 => "SIGHUP",
-        2 => "SIGINT",
-        3 => "SIGQUIT",
-        4 => "SIGILL",
-        5 => "SIGTRAP",
-        6 => "SIGABRT",
-        7 => "SIGBUS",
-        8 => "SIGFPE",
-        9 => "SIGKILL",
-        10 => "SIGUSR1",
-        11 => "SIGSEGV",
-        12 => "SIGUSR2",
-        13 => "SIGPIPE",
-        14 => "SIGALRM",
-        15 => "SIGTERM",
-        16 => "SIGSTKFLT",
-        17 => "SIGCHLD",
-        18 => "SIGCONT",
-        19 => "SIGSTOP",
-        20 => "SIGTSTP",
-        21 => "SIGTTIN",
-        22 => "SIGTTOU",
-        23 => "SIGURG",
-        24 => "SIGXCPU",
-        25 => "SIGXFSZ",
-        26 => "SIGVTALRM",
-        27 => "SIGPROF",
-        28 => "SIGWINCH",
-        29 => "SIGIO",
-        30 => "SIGPWR",
-        31 => "SIGSYS",
-        _ => return None,
-    };
-    Some(name.into())
+    const SIGNAL_NAMES: [&str; 31] = [
+        "SIGHUP",
+        "SIGINT",
+        "SIGQUIT",
+        "SIGILL",
+        "SIGTRAP",
+        "SIGABRT",
+        "SIGBUS",
+        "SIGFPE",
+        "SIGKILL",
+        "SIGUSR1",
+        "SIGSEGV",
+        "SIGUSR2",
+        "SIGPIPE",
+        "SIGALRM",
+        "SIGTERM",
+        "SIGSTKFLT",
+        "SIGCHLD",
+        "SIGCONT",
+        "SIGSTOP",
+        "SIGTSTP",
+        "SIGTTIN",
+        "SIGTTOU",
+        "SIGURG",
+        "SIGXCPU",
+        "SIGXFSZ",
+        "SIGVTALRM",
+        "SIGPROF",
+        "SIGWINCH",
+        "SIGIO",
+        "SIGPWR",
+        "SIGSYS",
+    ];
+    let index = usize::try_from(signal.checked_sub(1)?).ok()?;
+    SIGNAL_NAMES.get(index).map(|name| JsString::from(*name))
 }
 
 async fn wait_for_detached_bash_launch_manifest(

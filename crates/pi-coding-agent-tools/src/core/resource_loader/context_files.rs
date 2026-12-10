@@ -107,6 +107,12 @@ fn context_file_error_message(file_path: &JsString, error: ContextFileReadError)
     }
 }
 
+fn warn_context_file_error(file_path: &JsString, error: ContextFileReadError) {
+    if let Some(error) = context_file_error_message(file_path, error) {
+        warn_resource_read(js_format!("Warning: Could not read {}: Error: {}", file_path, error));
+    }
+}
+
 fn load_context_files_from_dir(dir: &JsString, candidates: &[&str]) -> Vec<LoadedContextFile> {
     let mut context_files = Vec::new();
     for filename in candidates {
@@ -126,11 +132,7 @@ fn load_context_files_from_dir(dir: &JsString, candidates: &[&str]) -> Vec<Loade
 
         match read_context_file(&file_path) {
             Ok(file) => context_files.push(file),
-            Err(error) => {
-                if let Some(error) = context_file_error_message(&file_path, error) {
-                    warn_resource_read(js_format!("Warning: Could not read {}: Error: {}", file_path, error));
-                }
-            }
+            Err(error) => warn_context_file_error(&file_path, error),
         }
     }
     context_files
@@ -158,14 +160,13 @@ fn append_unique_context_files(
     seen_paths: &mut HashSet<JsString>,
 ) {
     for context_file in loaded_files {
-        if seen_paths.contains(&context_file.real_path) {
+        if !seen_paths.insert(context_file.real_path) {
             continue;
         }
         context_files.push(ContextFile {
             path: context_file.path,
             content: context_file.content,
         });
-        seen_paths.insert(context_file.real_path);
     }
 }
 

@@ -122,6 +122,17 @@ impl EditTool {
     }
 }
 
+fn edit_replacement_schema() -> SchemaValue {
+    serde_json::json!({
+        "type": "object",
+        "required": ["oldText", "newText"],
+        "properties": {
+            "oldText": {"type": "string", "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."},
+            "newText": {"type": "string", "description": "Replacement text for this targeted edit."}
+        }
+    })
+}
+
 fn edit_schema() -> SchemaValue {
     serde_json::json!({
         "type": "object",
@@ -131,14 +142,7 @@ fn edit_schema() -> SchemaValue {
             "edits": {
                 "type": "array",
                 "description": "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead.",
-                "items": {
-                    "type": "object",
-                    "required": ["oldText", "newText"],
-                    "properties": {
-                        "oldText": {"type": "string", "description": "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."},
-                        "newText": {"type": "string", "description": "Replacement text for this targeted edit."}
-                    }
-                }
+                "items": edit_replacement_schema()
             }
         }
     })
@@ -255,16 +259,7 @@ async fn execute_edit(
     let (path, edits) = parse_edit_input(&params)?;
     let absolute_path = resolve_to_cwd(&path, cwd).map_err(|error| ToolError::new(error.message().clone()))?;
     with_file_mutation_queue(&absolute_path, || async {
-        check_aborted(signal.as_ref())?;
-        if let Err(error) = operations.access(&absolute_path).await {
-            check_aborted(signal.as_ref())?;
-            let message =
-                JsString::from("Could not edit file: ") + &path + ". " + edit_access_error_message(&error)? + ".";
-            return Err(ToolError::new(super::node_fs::append_config_guard_hint(
-                message, &error,
-            )));
-        }
-        check_aborted(signal.as_ref())?;
+        check_edit_access(operations.as_ref(), &absolute_path, &path, signal.as_ref()).await?;
 
         let buffer = operations
             .read_file(&absolute_path)
@@ -308,6 +303,25 @@ async fn execute_edit(
     })
     .await
     .map_err(|error| ToolError::new(super::node_fs::operation_error_message(&error)))?
+}
+
+async fn check_edit_access(
+    operations: &dyn EditOperations,
+    absolute_path: &JsString,
+    path: &JsString,
+    signal: Option<&AbortSignal>,
+) -> Result<(), ToolError> {
+    check_aborted(signal)?;
+    if let Err(error) = operations.access(absolute_path).await {
+        check_aborted(signal)?;
+        let message = JsString::from("Could not edit file: ") + path + ". " + edit_access_error_message(&error)? + ".";
+        return Err(ToolError::new(super::node_fs::append_config_guard_hint(
+            message, &error,
+        )));
+    }
+    check_aborted(signal)?;
+
+    Ok(())
 }
 
 /// `error instanceof Error && "code" in error ? Error code: <code> : String(error)`.

@@ -369,6 +369,61 @@ fn is_template_rendered_tool(tool_name: &str) -> bool {
     TEMPLATE_RENDERED_TOOLS.contains(&tool_name)
 }
 
+fn render_custom_tool_calls(
+    content: &[pi_ai::types::AssistantContent],
+    tool_renderer: &dyn ToolHtmlRenderer,
+    rendered_tools: &mut IndexMap<String, RenderedToolHtml>,
+) {
+    for block in content {
+        let pi_ai::types::AssistantContent::ToolCall(call) = block else {
+            continue;
+        };
+        if is_template_rendered_tool(&call.name) {
+            continue;
+        }
+        let call_html = tool_renderer.render_call(&call.id, &call.name, &JsValue::Object(call.arguments.clone()));
+        if let Some(call_html) = call_html.filter(|html| !html.is_empty()) {
+            rendered_tools.insert(
+                call.id.clone(),
+                RenderedToolHtml {
+                    call_html: Some(call_html),
+                    ..RenderedToolHtml::default()
+                },
+            );
+        }
+    }
+}
+
+fn render_custom_tool_result(
+    result: &pi_ai::types::ToolResultMessage,
+    tool_renderer: &dyn ToolHtmlRenderer,
+    rendered_tools: &mut IndexMap<String, RenderedToolHtml>,
+) {
+    if result.tool_call_id.is_empty() {
+        return;
+    }
+    let tool_name = result.tool_name.as_str();
+    let existing = rendered_tools.get(&result.tool_call_id);
+    if existing.is_none() && is_template_rendered_tool(tool_name) {
+        return;
+    }
+    let rendered = tool_renderer.render_result(
+        &result.tool_call_id,
+        tool_name,
+        &result.content,
+        result.details.as_ref(),
+        result.is_error,
+    );
+    if let Some(rendered) = rendered {
+        let entry = RenderedToolHtml {
+            call_html: existing.and_then(|existing| existing.call_html.clone()),
+            result_html_collapsed: rendered.collapsed,
+            result_html_expanded: rendered.expanded,
+        };
+        rendered_tools.insert(result.tool_call_id.clone(), entry);
+    }
+}
+
 fn pre_render_custom_tools(
     entries: &[SessionEntry],
     tool_renderer: &dyn ToolHtmlRenderer,
@@ -381,49 +436,10 @@ fn pre_render_custom_tools(
         };
         match message.message.as_ref() {
             pi_agent_core::agent::AgentMessage::Assistant(assistant) => {
-                for block in &assistant.content {
-                    let pi_ai::types::AssistantContent::ToolCall(call) = block else {
-                        continue;
-                    };
-                    if is_template_rendered_tool(&call.name) {
-                        continue;
-                    }
-                    let call_html =
-                        tool_renderer.render_call(&call.id, &call.name, &JsValue::Object(call.arguments.clone()));
-                    if let Some(call_html) = call_html.filter(|html| !html.is_empty()) {
-                        rendered_tools.insert(
-                            call.id.clone(),
-                            RenderedToolHtml {
-                                call_html: Some(call_html),
-                                ..RenderedToolHtml::default()
-                            },
-                        );
-                    }
-                }
+                render_custom_tool_calls(&assistant.content, tool_renderer, &mut rendered_tools);
             }
             pi_agent_core::agent::AgentMessage::ToolResult(result) => {
-                if result.tool_call_id.is_empty() {
-                    continue;
-                }
-                let tool_name = result.tool_name.as_str();
-                let existing = rendered_tools.get(&result.tool_call_id);
-                if existing.is_some() || !is_template_rendered_tool(tool_name) {
-                    let rendered = tool_renderer.render_result(
-                        &result.tool_call_id,
-                        tool_name,
-                        &result.content,
-                        result.details.as_ref(),
-                        result.is_error,
-                    );
-                    if let Some(rendered) = rendered {
-                        let entry = RenderedToolHtml {
-                            call_html: existing.and_then(|existing| existing.call_html.clone()),
-                            result_html_collapsed: rendered.collapsed,
-                            result_html_expanded: rendered.expanded,
-                        };
-                        rendered_tools.insert(result.tool_call_id.clone(), entry);
-                    }
-                }
+                render_custom_tool_result(result, tool_renderer, &mut rendered_tools);
             }
             _ => {}
         }

@@ -13,6 +13,38 @@ fn find_question_ui(
     Ok(ui.supports_questions().then_some(ui))
 }
 
+fn resolve_question_context(context: Option<ExtensionContext>) -> Result<ExtensionContext, CallbackError> {
+    context.ok_or_else(|| {
+        CallbackError::from(pi_js_compat::node_error::NativeNodeError::from_constructor(
+            pi_js_compat::node_error::NativeErrorClass::TypeError,
+            "Cannot read properties of undefined (reading 'hasUI')",
+        ))
+    })
+}
+
+type QuestionUi = (ExtensionMode, Arc<dyn ExtensionUiContext>);
+
+fn resolve_question_ui(
+    context: &ExtensionContext,
+    questions: &[Question],
+) -> Result<Option<QuestionUi>, CallbackError> {
+    let has_ui = context.has_ui().map_err(|error| CallbackError::new(error.message))?;
+    if !has_ui {
+        return Ok(None);
+    }
+    let mode = context.mode().map_err(|error| CallbackError::new(error.message))?;
+    let question_ui = find_question_ui(context, mode)?;
+    if mode != ExtensionMode::Tui && question_ui.is_none() {
+        return Ok(None);
+    }
+    validate_questions(questions).map_err(|error| CallbackError::new(error.message))?;
+    let ui = match question_ui {
+        Some(ui) => ui,
+        None => context.ui().map_err(|error| CallbackError::new(error.message))?,
+    };
+    Ok(Some((mode, ui)))
+}
+
 pub(super) fn execute_questions(
     tool_call_id: String,
     params: JsValue,
@@ -21,25 +53,9 @@ pub(super) fn execute_questions(
 ) -> BoxFuture<'static, Result<AgentToolResult, CallbackError>> {
     Box::pin(async move {
         let parsed = parse_params(&params).map_err(|error| CallbackError::new(error.message))?;
-        let context = context.ok_or_else(|| {
-            CallbackError::from(pi_js_compat::node_error::NativeNodeError::from_constructor(
-                pi_js_compat::node_error::NativeErrorClass::TypeError,
-                "Cannot read properties of undefined (reading 'hasUI')",
-            ))
-        })?;
-        let has_ui = context.has_ui().map_err(|error| CallbackError::new(error.message))?;
-        if !has_ui {
+        let context = resolve_question_context(context)?;
+        let Some((mode, ui)) = resolve_question_ui(&context, &parsed.questions)? else {
             return Ok(unavailable_result(&params));
-        }
-        let mode = context.mode().map_err(|error| CallbackError::new(error.message))?;
-        let question_ui = find_question_ui(&context, mode)?;
-        if mode != ExtensionMode::Tui && question_ui.is_none() {
-            return Ok(unavailable_result(&params));
-        }
-        validate_questions(&parsed.questions).map_err(|error| CallbackError::new(error.message))?;
-        let ui = match question_ui {
-            Some(ui) => ui,
-            None => context.ui().map_err(|error| CallbackError::new(error.message))?,
         };
         let target = if parsed.blocking {
             None
@@ -52,18 +68,27 @@ pub(super) fn execute_questions(
         let pending = async move { started?.await };
         if let Some(target) = target {
             let result = queued_question_result(&params, &request);
-            tokio::spawn(async move {
-                if let Err(error) = deliver_queued(ui, target, &request, pending).await {
-                    crate::core::desktop_notification::report_callback_error(
-                        js_format!("Failed question delivery handler (request {}):", request),
-                        &error,
-                    );
-                }
-            });
+            spawn_queued_question_delivery(ui, target, request, pending);
             return Ok(result);
         }
         Ok(format_blocking_question_result(&params, pending.await?))
     })
+}
+
+fn spawn_queued_question_delivery(
+    ui: Arc<dyn ExtensionUiContext>,
+    target: super::inbox::InboxTarget,
+    request: JsString,
+    pending: impl Future<Output = Result<PanelResult, CallbackError>> + Send + 'static,
+) {
+    tokio::spawn(async move {
+        if let Err(error) = deliver_queued(ui, target, &request, pending).await {
+            crate::core::desktop_notification::report_callback_error(
+                js_format!("Failed question delivery handler (request {}):", request),
+                &error,
+            );
+        }
+    });
 }
 
 fn start_question_request(

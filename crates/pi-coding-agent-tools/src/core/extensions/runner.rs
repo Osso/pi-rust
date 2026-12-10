@@ -661,52 +661,9 @@ impl ExtensionRunner {
     }
 
     pub fn has_handlers(&self, event_type: &str) -> bool {
-        self.extensions.iter().any(|extension| {
-            let registration = extension.read();
-            let handlers = &registration.handlers;
-            match event_type {
-                "project_trust" => !handlers.project_trust.is_empty(),
-                "resources_discover" => !handlers.resources_discover.is_empty(),
-                "session_start" => !handlers.session_start.is_empty(),
-                "session_info_changed" => !handlers.session_info_changed.is_empty(),
-                "session_before_switch" => !handlers.session_before_switch.is_empty(),
-                "session_before_fork" => !handlers.session_before_fork.is_empty(),
-                "session_before_compact" => !handlers.session_before_compact.is_empty(),
-                "compaction" => !handlers.compaction.is_empty(),
-                "background_compaction_start" => !handlers.background_compaction_start.is_empty(),
-                "background_compaction_end" => !handlers.background_compaction_end.is_empty(),
-                "session_compaction_source" => !handlers.session_compaction_source.is_empty(),
-                "session_compact" => !handlers.session_compact.is_empty(),
-                "session_shutdown" => !handlers.session_shutdown.is_empty(),
-                "runtime_mailbox" => !handlers.runtime_mailbox.is_empty(),
-                "session_before_tree" => !handlers.session_before_tree.is_empty(),
-                "session_tree" => !handlers.session_tree.is_empty(),
-                "context" => !handlers.context.is_empty(),
-                "before_provider_request" => !handlers.before_provider_request.is_empty(),
-                "after_provider_response" => !handlers.after_provider_response.is_empty(),
-                "before_agent_start" => !handlers.before_agent_start.is_empty(),
-                "agent_start" => !handlers.agent_start.is_empty(),
-                "model_request_start" => !handlers.model_request_start.is_empty(),
-                "model_request_end" => !handlers.model_request_end.is_empty(),
-                "agent_end" => !handlers.agent_end.is_empty(),
-                "agent_settled" => !handlers.agent_settled.is_empty(),
-                "turn_start" => !handlers.turn_start.is_empty(),
-                "turn_end" => !handlers.turn_end.is_empty(),
-                "message_start" => !handlers.message_start.is_empty(),
-                "message_update" => !handlers.message_update.is_empty(),
-                "message_end" => !handlers.message_end.is_empty(),
-                "tool_execution_start" => !handlers.tool_execution_start.is_empty(),
-                "tool_execution_update" => !handlers.tool_execution_update.is_empty(),
-                "tool_execution_end" => !handlers.tool_execution_end.is_empty(),
-                "model_select" => !handlers.model_select.is_empty(),
-                "thinking_level_select" => !handlers.thinking_level_select.is_empty(),
-                "tool_call" => !handlers.tool_call.is_empty(),
-                "tool_result" => !handlers.tool_result.is_empty(),
-                "user_bash" => !handlers.user_bash.is_empty(),
-                "input" => !handlers.input.is_empty(),
-                _ => false,
-            }
-        })
+        self.extensions
+            .iter()
+            .any(|extension| extension.read().handlers.has_handlers(event_type))
     }
 
     pub fn has_approval_reviewers(&self) -> bool {

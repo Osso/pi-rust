@@ -180,26 +180,15 @@ pub fn find_git_paths(cwd: &JsString) -> Option<GitPaths> {
     loop {
         let git_path = node_join(&dir, ".git");
         if exists_sync(&git_path) {
-            match std::fs::metadata(encode_node_utf8(&git_path)) {
-                Ok(metadata) if metadata.is_file() => {
-                    let content = read_trimmed_git_text(&git_path)?;
-                    if let Some(rest) = content.strip_prefix("gitdir: ") {
-                        return read_worktree_git_paths(&dir, rest);
-                    }
+            let metadata = std::fs::metadata(encode_node_utf8(&git_path)).ok()?;
+            if metadata.is_dir() {
+                return read_directory_git_paths(dir, git_path);
+            }
+            if metadata.is_file() {
+                let content = read_trimmed_git_text(&git_path)?;
+                if let Some(rest) = content.strip_prefix("gitdir: ") {
+                    return read_worktree_git_paths(&dir, rest);
                 }
-                Ok(metadata) if metadata.is_dir() => {
-                    let head_path = node_join(&git_path, "HEAD");
-                    if !exists_sync(&head_path) {
-                        return None;
-                    }
-                    return Some(GitPaths {
-                        repo_dir: dir,
-                        common_git_dir: git_path,
-                        head_path,
-                    });
-                }
-                Ok(_) => {}
-                Err(_) => return None,
             }
         }
         let parent = node_dirname(&dir);
@@ -208,6 +197,18 @@ pub fn find_git_paths(cwd: &JsString) -> Option<GitPaths> {
         }
         dir = parent;
     }
+}
+
+fn read_directory_git_paths(repo_dir: JsString, common_git_dir: JsString) -> Option<GitPaths> {
+    let head_path = node_join(&common_git_dir, "HEAD");
+    if !exists_sync(&head_path) {
+        return None;
+    }
+    Some(GitPaths {
+        repo_dir,
+        common_git_dir,
+        head_path,
+    })
 }
 
 fn read_worktree_git_paths(dir: &JsString, git_dir_text: &str) -> Option<GitPaths> {
@@ -657,11 +658,10 @@ impl FooterDataProvider {
     /// Branch switches in reftable repos update the reftable directory instead of HEAD. A linked worktree
     /// keeps its HEAD in its own reftable directory next to HEAD; the main worktree uses the common one.
     fn watch_reftable_paths(&self, common_git_dir: &JsString, head_path: &JsString) {
-        let mut directories = vec![node_join(common_git_dir, "reftable")];
-        let worktree_directory = node_join(node_dirname(head_path), "reftable");
-        if !directories.contains(&worktree_directory) {
-            directories.push(worktree_directory);
-        }
+        let directories = indexmap::IndexSet::from([
+            node_join(common_git_dir, "reftable"),
+            node_join(node_dirname(head_path), "reftable"),
+        ]);
         for directory in directories {
             if !exists_sync(&directory) {
                 continue;

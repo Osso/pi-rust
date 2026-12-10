@@ -168,8 +168,36 @@ pub fn prepare_branch_entries(
     token_budget: f64,
 ) -> Result<BranchPreparation, CompactionError> {
     let mut messages = Vec::new();
-    let mut file_ops = create_file_ops();
+    let file_ops = collect_branch_file_ops(entries)?;
     let mut total_tokens = 0.0;
+
+    for entry in entries.iter().rev() {
+        let Some(message) = get_message_from_entry(entry) else {
+            continue;
+        };
+        let tokens = estimate_tokens(&message);
+        if token_budget > 0.0 && total_tokens + tokens > token_budget {
+            if (entry.entry_type() == "compaction" || entry.entry_type() == "branch_summary")
+                && total_tokens < token_budget * 0.9
+            {
+                messages.insert(0, message);
+                total_tokens += tokens;
+            }
+            break;
+        }
+        messages.insert(0, message);
+        total_tokens += tokens;
+    }
+
+    Ok(BranchPreparation {
+        messages,
+        file_ops,
+        total_tokens,
+    })
+}
+
+fn collect_branch_file_ops(entries: &[SessionEntry]) -> Result<FileOperations, CompactionError> {
+    let mut file_ops = create_file_ops();
     let ids: BTreeSet<JsString> = entries.iter().filter_map(SessionEntry::id).cloned().collect();
     let mut compactions_by_kept_id = BTreeMap::<JsString, Vec<usize>>::new();
 
@@ -211,29 +239,7 @@ pub fn prepare_branch_entries(
         }
     }
 
-    for entry in entries.iter().rev() {
-        let Some(message) = get_message_from_entry(entry) else {
-            continue;
-        };
-        let tokens = estimate_tokens(&message);
-        if token_budget > 0.0 && total_tokens + tokens > token_budget {
-            if (entry.entry_type() == "compaction" || entry.entry_type() == "branch_summary")
-                && total_tokens < token_budget * 0.9
-            {
-                messages.insert(0, message);
-                total_tokens += tokens;
-            }
-            break;
-        }
-        messages.insert(0, message);
-        total_tokens += tokens;
-    }
-
-    Ok(BranchPreparation {
-        messages,
-        file_ops,
-        total_tokens,
-    })
+    Ok(file_ops)
 }
 
 const BRANCH_SUMMARY_PREAMBLE: &str = "The user explored a different conversation branch before returning here.

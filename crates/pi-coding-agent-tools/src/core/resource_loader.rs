@@ -54,16 +54,7 @@ pub fn first_party_extension_name(extension_path: &JsString) -> Option<JsString>
     name.strip_suffix('>')
 }
 
-/// `<name>` and `<first-party:name>` paths name inline or bundled extensions.
-pub fn inline_extension_name(extension_path: &JsString) -> Option<JsString> {
-    if let Some(name) = first_party_extension_name(extension_path) {
-        return Some(name);
-    }
-    if extension_path.starts_with('<') && extension_path.ends_with('>') {
-        return Some(extension_path.slice(1, extension_path.len() - 1));
-    }
-    None
-}
+pub use crate::core::extensions::loader::inline_extension_name;
 
 /// Reads a prompt option that may be a file path or literal text.
 pub fn resolve_prompt_input(input: Option<&JsString>, description: &str) -> Option<JsString> {
@@ -544,27 +535,27 @@ impl DefaultResourceLoader {
     }
 
     fn resolve_resource_path(&self, path: &JsString) -> Result<JsString, JsString> {
-        resolve_path(
+        self.resolve_path_with_options(
             path,
-            &self.cwd,
-            &PathInputOptions {
+            PathInputOptions {
                 trim: true,
                 ..PathInputOptions::default()
             },
         )
-        .map_err(|error| error.message().clone())
     }
 
     fn resolve_extension_load_path(&self, path: &JsString) -> Result<JsString, JsString> {
-        resolve_path(
+        self.resolve_path_with_options(
             path,
-            &self.cwd,
-            &PathInputOptions {
+            PathInputOptions {
                 normalize_unicode_spaces: true,
                 ..PathInputOptions::default()
             },
         )
-        .map_err(|error| error.message().clone())
+    }
+
+    fn resolve_path_with_options(&self, path: &JsString, options: PathInputOptions) -> Result<JsString, JsString> {
+        resolve_path(path, &self.cwd, &options).map_err(|error| error.message().clone())
     }
 
     fn filter_bundled_bridge_package_paths(

@@ -187,13 +187,10 @@ async fn spawn_local_bash_child(
     }
 
     let command_from_stdin = shell_config.command_transport == CommandTransport::Stdin;
-    let output_file = match detach {
-        Some(detach) => match &detach.artifacts {
-            Some(artifacts) => Some(open_output_file(&artifacts.output_path)?),
-            None => None,
-        },
-        None => None,
-    };
+    let output_file = detach
+        .and_then(|detach| detach.artifacts.as_ref())
+        .map(|artifacts| open_output_file(&artifacts.output_path))
+        .transpose()?;
 
     let spawned = prepare_local_bash_command(command, cwd, &shell_config, env, output_file.as_ref())
         .map(|mut builder| builder.spawn());
@@ -224,17 +221,24 @@ async fn spawn_local_bash_child(
     if let Some(pid) = child_pid {
         track_detached_child_pid(pid);
     }
-    if command_from_stdin && let Some(mut stdin) = child.stdin.take() {
-        let input = encode_node_utf8(command);
-        tokio::spawn(async move {
-            // Queue the write and ignore pipe errors; a full pipe must not delay
-            // timeout or abort observation.
-            let _ = stdin.write_all(input.as_bytes()).await;
-            let _ = stdin.shutdown().await;
-        });
+    if command_from_stdin {
+        spawn_bash_stdin_write(&mut child, command);
     }
 
     Ok((child, child_pid))
+}
+
+fn spawn_bash_stdin_write(child: &mut tokio::process::Child, command: &JsString) {
+    let Some(mut stdin) = child.stdin.take() else {
+        return;
+    };
+    let input = encode_node_utf8(command);
+    tokio::spawn(async move {
+        // Queue the write and ignore pipe errors; a full pipe must not delay
+        // timeout or abort observation.
+        let _ = stdin.write_all(input.as_bytes()).await;
+        let _ = stdin.shutdown().await;
+    });
 }
 
 fn deactivate_local_bash_output(

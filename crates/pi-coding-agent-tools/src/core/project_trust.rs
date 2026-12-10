@@ -76,50 +76,12 @@ pub async fn resolve_project_trusted(options: ResolveProjectTrustedOptions<'_>) 
         });
     }
 
-    if let Some(extensions_result) = options.extensions_result {
-        let (result, errors) = emit_project_trust_event(
-            extensions_result,
-            ProjectTrustEvent {
-                cwd: options.cwd.to_owned(),
-            },
-            options.project_trust_context,
-        )
-        .await;
-        for error in errors {
-            if let Some(on_extension_error) = options.on_extension_error {
-                on_extension_error(js_format!(
-                    "Extension \"{}\" project_trust error: {}",
-                    error.extension_path,
-                    error.error
-                ));
-            }
-        }
-        if let Some(result) = result {
-            let trusted = result.trusted == ProjectTrustEventDecision::Yes;
-            if result.remember == Some(true) {
-                options.trust_store.set(
-                    options.cwd,
-                    if trusted {
-                        ProjectTrustDecision::Trusted
-                    } else {
-                        ProjectTrustDecision::Untrusted
-                    },
-                )?;
-            }
-            return Ok(trusted);
-        }
+    if let Some(trusted) = resolve_extension_trust(&options).await? {
+        return Ok(trusted);
     }
 
-    match options.trust_store.get(options.cwd)? {
-        ProjectTrustDecision::Trusted => return Ok(true),
-        ProjectTrustDecision::Untrusted => return Ok(false),
-        ProjectTrustDecision::Unknown => {}
-    }
-
-    match options.default_project_trust.unwrap_or(DefaultProjectTrust::Ask) {
-        DefaultProjectTrust::Always => return Ok(true),
-        DefaultProjectTrust::Never => return Ok(false),
-        DefaultProjectTrust::Ask => {}
+    if let Some(trusted) = stored_or_default_trust(&options)? {
+        return Ok(trusted);
     }
 
     if !options.project_trust_context.has_ui {
@@ -133,6 +95,60 @@ pub async fn resolve_project_trusted(options: ResolveProjectTrustedOptions<'_>) 
         }
         None => Ok(false),
     }
+}
+
+fn stored_or_default_trust(options: &ResolveProjectTrustedOptions<'_>) -> Result<Option<bool>, TrustError> {
+    match options.trust_store.get(options.cwd)? {
+        ProjectTrustDecision::Trusted => return Ok(Some(true)),
+        ProjectTrustDecision::Untrusted => return Ok(Some(false)),
+        ProjectTrustDecision::Unknown => {}
+    }
+
+    match options.default_project_trust.unwrap_or(DefaultProjectTrust::Ask) {
+        DefaultProjectTrust::Always => return Ok(Some(true)),
+        DefaultProjectTrust::Never => return Ok(Some(false)),
+        DefaultProjectTrust::Ask => {}
+    }
+
+    Ok(None)
+}
+
+async fn resolve_extension_trust(options: &ResolveProjectTrustedOptions<'_>) -> Result<Option<bool>, TrustError> {
+    let Some(extensions_result) = options.extensions_result else {
+        return Ok(None);
+    };
+    let (result, errors) = emit_project_trust_event(
+        extensions_result,
+        ProjectTrustEvent {
+            cwd: options.cwd.to_owned(),
+        },
+        options.project_trust_context,
+    )
+    .await;
+    for error in errors {
+        if let Some(on_extension_error) = options.on_extension_error {
+            on_extension_error(js_format!(
+                "Extension \"{}\" project_trust error: {}",
+                error.extension_path,
+                error.error
+            ));
+        }
+    }
+    if let Some(result) = result {
+        let trusted = result.trusted == ProjectTrustEventDecision::Yes;
+        if result.remember == Some(true) {
+            options.trust_store.set(
+                options.cwd,
+                if trusted {
+                    ProjectTrustDecision::Trusted
+                } else {
+                    ProjectTrustDecision::Untrusted
+                },
+            )?;
+        }
+        return Ok(Some(trusted));
+    }
+    Ok(None)
 }
 
 async fn select_project_trust_option(
