@@ -118,47 +118,49 @@ impl InteractiveMode {
         }
         let mode_id = self.ui_id.get();
         let listener = self.ui.add_input_listener(Rc::new(move |data: &JsString| {
-            let consumed = with_mode(mode_id, |mode| {
-                if pi_tui::keys::is_key_release(data) || !mode.keybindings.matches(data, "app.interrupt") {
-                    return false;
-                }
-                let editor_focused = mode
-                    .ui
-                    .get_focused_component()
-                    .is_some_and(|focused| Rc::ptr_eq(&focused, &mode.editor_handle.borrow()));
-                if mode.keybindings.matches(data, "tui.select.cancel")
-                    && (!editor_focused || mode.editor().borrow().takes_cancel_key())
-                {
-                    // The focused dialog, or the editor's open menu or reverse search, takes the key.
-                    return false;
-                }
-                if mode.session().cancel_supervisor_review() {
-                    mode.stop_working_loader();
-                    mode.status_container.borrow_mut().clear();
-                    mode.ui.request_render();
-                    return true;
-                }
-                let session = mode.session();
-                InteractiveMode::dispatch_streaming_interrupt(
-                    session.is_streaming(),
-                    session.is_compacting(),
-                    || session.abort_compaction(),
-                    || {
-                        tokio::task::spawn_local(async move {
-                            if let Err(error) = mode.cancel_streaming_and_submit_queued_messages().await {
-                                mode.show_error(&error.message);
-                            }
-                        });
-                    },
-                )
-            })
-            .unwrap_or(false);
+            let consumed = with_mode(mode_id, |mode| mode.dispatch_global_interrupt(data)).unwrap_or(false);
             TuiInputListenerResult {
                 consume: consumed,
                 data: None,
             }
         }));
         self.interrupt_input_listener.set(Some(listener));
+    }
+
+    fn dispatch_global_interrupt(self: &Rc<Self>, data: &JsString) -> bool {
+        if pi_tui::keys::is_key_release(data) || !self.keybindings.matches(data, "app.interrupt") {
+            return false;
+        }
+        let editor_focused = self
+            .ui
+            .get_focused_component()
+            .is_some_and(|focused| Rc::ptr_eq(&focused, &self.editor_handle.borrow()));
+        if self.keybindings.matches(data, "tui.select.cancel")
+            && (!editor_focused || self.editor().borrow().takes_cancel_key())
+        {
+            // The focused dialog, or the editor's open menu or reverse search, takes the key.
+            return false;
+        }
+        if self.session().cancel_supervisor_review() {
+            self.stop_working_loader();
+            self.status_container.borrow_mut().clear();
+            self.ui.request_render();
+            return true;
+        }
+        let session = self.session();
+        InteractiveMode::dispatch_streaming_interrupt(
+            session.is_streaming(),
+            session.is_compacting(),
+            || session.abort_compaction(),
+            || {
+                let mode = Rc::clone(self);
+                tokio::task::spawn_local(async move {
+                    if let Err(error) = mode.cancel_streaming_and_submit_queued_messages().await {
+                        mode.show_error(&error.message);
+                    }
+                });
+            },
+        )
     }
 
     pub(super) fn dispatch_streaming_interrupt(
@@ -328,29 +330,36 @@ impl InteractiveMode {
             .map(|receiver| receiver.try_iter().collect())
             .unwrap_or_default();
         for event in events {
-            match event {
-                ChildViewWatchEvent::Changed => self.schedule_selected_agent_transcript_reload(true),
-                ChildViewWatchEvent::Error => {
-                    if let Some(view) = self.child_view.borrow_mut().as_mut() {
-                        view.watcher = None;
-                        view.watch_path = None;
-                        view.watch_retry_deadline =
-                            Some(Instant::now() + Duration::from_millis(FS_WATCH_RETRY_DELAY_MS));
-                    }
+            self.dispatch_child_view_watch_event(event);
+        }
+        self.retry_child_view_watch();
+        self.reload_child_view_if_due();
+    }
+
+    fn dispatch_child_view_watch_event(&self, event: ChildViewWatchEvent) {
+        match event {
+            ChildViewWatchEvent::Changed => self.schedule_selected_agent_transcript_reload(true),
+            ChildViewWatchEvent::Error => {
+                if let Some(view) = self.child_view.borrow_mut().as_mut() {
+                    view.watcher = None;
+                    view.watch_path = None;
+                    view.watch_retry_deadline = Some(Instant::now() + Duration::from_millis(FS_WATCH_RETRY_DELAY_MS));
                 }
-                ChildViewWatchEvent::ToolExecutionEnd { agent_id, event } => {
-                    let is_current_child = self
-                        .child_view
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|view| view.agent_id == agent_id);
-                    if is_current_child {
-                        self.show_child_tool_completion(&event);
-                    }
+            }
+            ChildViewWatchEvent::ToolExecutionEnd { agent_id, event } => {
+                let is_current_child = self
+                    .child_view
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|view| view.agent_id == agent_id);
+                if is_current_child {
+                    self.show_child_tool_completion(&event);
                 }
             }
         }
+    }
 
+    fn retry_child_view_watch(&self) {
         let retry_due = self
             .child_view
             .borrow()
@@ -369,7 +378,9 @@ impl InteractiveMode {
                 self.schedule_selected_agent_transcript_reload(true);
             }
         }
+    }
 
+    fn reload_child_view_if_due(&self) {
         let reload_due = self
             .child_view
             .borrow()
@@ -775,51 +786,55 @@ impl InteractiveMode {
             }
         }
         for (current, model_changed) in updates {
-            let Some(store) = self.multi_agent_store.as_ref() else {
-                continue;
-            };
-            let selected_agent_id = store.get_selected_agent_id();
-            let terminal = matches!(
-                current.lifecycle,
-                AgentLifecycle::Completed | AgentLifecycle::Failed | AgentLifecycle::Aborted
-            );
-            // The store clears terminal selection after notification, before the UI drains the queue.
-            let cleared_terminal_view = terminal
-                && selected_agent_id.is_none()
-                && self
-                    .child_view
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|view| view.agent_id == current.id);
-            if selected_agent_id.as_ref() != Some(&current.id) && !cleared_terminal_view {
-                continue;
-            }
-            if terminal {
-                self.select_agent_view(&"main".into())
-                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                continue;
-            }
-            let transcript_path = current
-                .transcript
-                .as_ref()
-                .and_then(|transcript| transcript.path.clone());
-            let child_path = self
+            self.apply_multi_agent_update(&current, model_changed);
+        }
+    }
+
+    fn apply_multi_agent_update(&self, current: &AgentSnapshot, model_changed: bool) {
+        let Some(store) = self.multi_agent_store.as_ref() else {
+            return;
+        };
+        let selected_agent_id = store.get_selected_agent_id();
+        let terminal = matches!(
+            current.lifecycle,
+            AgentLifecycle::Completed | AgentLifecycle::Failed | AgentLifecycle::Aborted
+        );
+        // The store clears terminal selection after notification, before the UI drains the queue.
+        let cleared_terminal_view = terminal
+            && selected_agent_id.is_none()
+            && self
                 .child_view
                 .borrow()
                 .as_ref()
-                .and_then(|view| view.transcript_path.clone());
-            if transcript_path.is_some() && transcript_path != child_path {
-                self.open_child_agent_view(&current)
-                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            }
-            if model_changed {
-                self.refresh_selected_agent_footer_override()
-                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            }
-            self.sync_working_loader_visibility();
-            self.update_selected_agent_selection_widgets();
-            self.ui.request_render();
+                .is_some_and(|view| view.agent_id == current.id);
+        if selected_agent_id.as_ref() != Some(&current.id) && !cleared_terminal_view {
+            return;
         }
+        if terminal {
+            self.select_agent_view(&"main".into())
+                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+            return;
+        }
+        let transcript_path = current
+            .transcript
+            .as_ref()
+            .and_then(|transcript| transcript.path.clone());
+        let child_path = self
+            .child_view
+            .borrow()
+            .as_ref()
+            .and_then(|view| view.transcript_path.clone());
+        if transcript_path.is_some() && transcript_path != child_path {
+            self.open_child_agent_view(current)
+                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+        }
+        if model_changed {
+            self.refresh_selected_agent_footer_override()
+                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+        }
+        self.sync_working_loader_visibility();
+        self.update_selected_agent_selection_widgets();
+        self.ui.request_render();
     }
 
     pub(super) async fn submit_selected_agent_steering(

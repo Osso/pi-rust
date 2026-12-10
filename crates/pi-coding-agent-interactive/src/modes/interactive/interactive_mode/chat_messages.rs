@@ -51,27 +51,7 @@ impl InteractiveMode {
                     &message_text,
                     coordination,
                 );
-                if !self.chat_container.borrow().children().is_empty() {
-                    self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
-                }
-                let skill_block = crate::parse_skill_block(&text);
-                let is_skill_block = skill_block.is_some();
-                if let Some(skill_block) = skill_block {
-                    let user_message = skill_block.user_message.clone();
-                    let mut skill = SkillInvocationMessageComponent::new(skill_block, self.markdown_theme());
-                    skill.set_expanded(self.tool_output_expanded.get());
-                    self.chat_container.borrow_mut().add_child(component(skill));
-                    if let Some(user_message) = user_message {
-                        self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
-                        self.chat_container
-                            .borrow_mut()
-                            .add_child(component(self.user_message_component(user_message)));
-                    }
-                } else {
-                    self.chat_container
-                        .borrow_mut()
-                        .add_child(component(self.user_message_component(text.clone())));
-                }
+                let is_skill_block = self.render_user_chat_components(&text);
                 if populate_history
                     && user.input_source != Some(pi_ai::types::InputSource::Extension)
                     && !is_skill_block
@@ -94,7 +74,38 @@ impl InteractiveMode {
             AgentMessage::ToolResult(_) => {}
             AgentMessage::Custom(object) => self.add_custom_message_to_chat(object),
         }
-        if coordination && self.chat_container.borrow().children().len() > previous_child_count {
+        if coordination {
+            self.wrap_coordination_components(previous_child_count);
+        }
+    }
+
+    fn render_user_chat_components(&self, text: &JsString) -> bool {
+        if !self.chat_container.borrow().children().is_empty() {
+            self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
+        }
+        let skill_block = crate::parse_skill_block(text);
+        let is_skill_block = skill_block.is_some();
+        if let Some(skill_block) = skill_block {
+            let user_message = skill_block.user_message.clone();
+            let mut skill = SkillInvocationMessageComponent::new(skill_block, self.markdown_theme());
+            skill.set_expanded(self.tool_output_expanded.get());
+            self.chat_container.borrow_mut().add_child(component(skill));
+            if let Some(user_message) = user_message {
+                self.chat_container.borrow_mut().add_child(component(Spacer::new(1)));
+                self.chat_container
+                    .borrow_mut()
+                    .add_child(component(self.user_message_component(user_message)));
+            }
+        } else {
+            self.chat_container
+                .borrow_mut()
+                .add_child(component(self.user_message_component(text.clone())));
+        }
+        is_skill_block
+    }
+
+    fn wrap_coordination_components(&self, previous_child_count: usize) {
+        if self.chat_container.borrow().children().len() > previous_child_count {
             use crate::modes::interactive::components::coordination_message::CoordinationMessageComponent;
             let mut chat = self.chat_container.borrow_mut();
             let mut retained = chat.children().to_vec();
@@ -428,49 +439,7 @@ impl InteractiveMode {
         match message {
             AgentMessage::Assistant(assistant) => {
                 self.add_message_to_chat(message, false);
-                for content in &assistant.content {
-                    let pi_ai::types::AssistantContent::ToolCall(call) = content else {
-                        continue;
-                    };
-                    let tool_call_id: JsString = call.id.clone().into();
-                    let tool = live_pending_tools.get(&tool_call_id).cloned().unwrap_or_else(|| {
-                        self.create_tool_component(
-                            &call.name,
-                            &call.id,
-                            JsValue::Object(call.arguments.clone()),
-                            tool_cwd,
-                        )
-                    });
-                    tool.borrow_mut().set_expanded(self.tool_output_expanded.get());
-                    self.chat_container.borrow_mut().add_child(tool.clone());
-                    if matches!(
-                        assistant.stop_reason,
-                        pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
-                    ) {
-                        let error_message = if assistant.stop_reason == pi_ai::types::StopReason::Aborted {
-                            format_aborted_message(self.session().retry_attempt())
-                        } else {
-                            assistant
-                                .error_message
-                                .clone()
-                                .filter(|error| !error.is_empty())
-                                .unwrap_or_else(|| JsString::from("Error"))
-                        };
-                        tool.borrow_mut().update_result(
-                            ToolExecutionResult {
-                                content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
-                                    error_message,
-                                ))],
-                                details: None,
-                                is_error: true,
-                            },
-                            false,
-                            Some(assistant.timestamp),
-                        );
-                    } else {
-                        rendered_pending_tools.insert(tool_call_id, tool);
-                    }
-                }
+                self.render_assistant_tool_calls(assistant, rendered_pending_tools, live_pending_tools, tool_cwd);
             }
             AgentMessage::ToolResult(result) => {
                 let Some(tool) = rendered_pending_tools.shift_remove(&result.tool_call_id) else {
@@ -498,6 +467,61 @@ impl InteractiveMode {
             }
             _ => self.add_message_to_chat(message, populate_history),
         }
+    }
+
+    fn render_assistant_tool_calls(
+        &self,
+        assistant: &pi_ai::types::AssistantMessage,
+        rendered_pending_tools: &mut PendingToolComponents,
+        live_pending_tools: &PendingToolComponents,
+        tool_cwd: &JsString,
+    ) {
+        for content in &assistant.content {
+            let pi_ai::types::AssistantContent::ToolCall(call) = content else {
+                continue;
+            };
+            let tool_call_id: JsString = call.id.clone().into();
+            let tool = live_pending_tools.get(&tool_call_id).cloned().unwrap_or_else(|| {
+                self.create_tool_component(&call.name, &call.id, JsValue::Object(call.arguments.clone()), tool_cwd)
+            });
+            tool.borrow_mut().set_expanded(self.tool_output_expanded.get());
+            self.chat_container.borrow_mut().add_child(tool.clone());
+            if matches!(
+                assistant.stop_reason,
+                pi_ai::types::StopReason::Aborted | pi_ai::types::StopReason::Error
+            ) {
+                self.mark_rendered_tool_error(&tool, assistant);
+            } else {
+                rendered_pending_tools.insert(tool_call_id, tool);
+            }
+        }
+    }
+
+    fn mark_rendered_tool_error(
+        &self,
+        tool: &Rc<RefCell<ToolExecutionComponent>>,
+        assistant: &pi_ai::types::AssistantMessage,
+    ) {
+        let error_message = if assistant.stop_reason == pi_ai::types::StopReason::Aborted {
+            format_aborted_message(self.session().retry_attempt())
+        } else {
+            assistant
+                .error_message
+                .clone()
+                .filter(|error| !error.is_empty())
+                .unwrap_or_else(|| JsString::from("Error"))
+        };
+        tool.borrow_mut().update_result(
+            ToolExecutionResult {
+                content: vec![pi_ai::types::TextOrImageContent::Text(pi_ai::types::TextContent::new(
+                    error_message,
+                ))],
+                details: None,
+                is_error: true,
+            },
+            false,
+            Some(assistant.timestamp),
+        );
     }
 
     /// `getPendingToolStartedAt`.

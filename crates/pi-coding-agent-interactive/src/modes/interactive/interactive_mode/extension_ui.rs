@@ -1,5 +1,14 @@
 use super::*;
 
+type CustomDialogResponse = Result<Option<JsValue>, CallbackError>;
+type CustomDialogResponder = Arc<std::sync::Mutex<Option<tokio::sync::oneshot::Sender<CustomDialogResponse>>>>;
+
+fn respond_to_custom_dialog(respond: &CustomDialogResponder, result: CustomDialogResponse) {
+    if let Some(respond) = respond.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
+        let _ = respond.send(result);
+    }
+}
+
 impl InteractiveMode {
     pub(super) async fn handle_ui_requests(&self) {
         self.poll_auth_ui();
@@ -764,17 +773,14 @@ impl InteractiveMode {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
-            if overlay {
-                with_mode(mode, |mode| mode.close_extension_overlay(&done_overlay_handle_slot));
-            } else {
-                with_mode(mode, |mode| {
-                    mode.editor()
-                        .borrow_mut()
-                        .set_text(&done_text)
-                        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+            with_mode(mode, |mode| {
+                if overlay {
+                    mode.close_extension_overlay(&done_overlay_handle_slot);
+                } else {
+                    mode.restore_custom_dialog_text(&done_text);
                     mode.close_extension_editor_dialog(&done_dialog_token);
-                });
-            }
+                }
+            });
             if let Some(respond) = respond {
                 let _ = respond.send(Ok(value));
             }
@@ -784,9 +790,7 @@ impl InteractiveMode {
             Err(error) => {
                 // A synchronous factory error propagates before the async catch:
                 // no mounting, restoration, or disposal occurs.
-                if let Some(respond) = respond.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
-                    let _ = respond.send(Err(error.into()));
-                }
+                respond_to_custom_dialog(&respond, Err(error.into()));
                 return Ok(());
             }
         };
@@ -802,21 +806,21 @@ impl InteractiveMode {
                     });
                 }
                 Err(error) => {
-                    with_mode(mode, |mode| {
-                        if !overlay {
-                            mode.editor()
-                                .borrow_mut()
-                                .set_text(&saved_text)
-                                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-                        }
-                    });
-                    if let Some(respond) = respond.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
-                        let _ = respond.send(Err(error.into()));
+                    if !overlay {
+                        with_mode(mode, |mode| mode.restore_custom_dialog_text(&saved_text));
                     }
+                    respond_to_custom_dialog(&respond, Err(error.into()));
                 }
             }
         });
         Ok(())
+    }
+
+    fn restore_custom_dialog_text(&self, text: &JsString) {
+        self.editor()
+            .borrow_mut()
+            .set_text(text)
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
     }
 
     pub(super) fn mount_extension_custom(

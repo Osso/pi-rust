@@ -28,22 +28,7 @@ impl InteractiveMode {
         let extension_runner = session.extension_runner();
         drop(session);
 
-        let mut source_infos: HashMap<JsString, SourceInfo> = HashMap::new();
-        for extension in &extensions.extensions {
-            let registration = extension.read();
-            source_infos.insert(registration.path.clone(), registration.source_info.clone());
-        }
-        for skill in &skills.skills {
-            source_infos.insert(skill.file_path.clone(), skill.source_info.clone());
-        }
-        for prompt in &prompts.prompts {
-            source_infos.insert(prompt.file_path.clone(), prompt.source_info.clone());
-        }
-        for theme in &themes.themes {
-            if let (Some(source_path), Some(source_info)) = (loaded_theme_source_path(theme), &theme.source_info) {
-                source_infos.insert(source_path.clone(), source_info.clone());
-            }
-        }
+        let source_infos = Self::collect_resource_source_infos(&extensions, &skills, &prompts, &themes);
 
         let expanded = self.startup_expansion_state();
         let cwd = self.cwd();
@@ -71,26 +56,59 @@ impl InteractiveMode {
                 self.append_resource_diagnostics(label, diagnostics, &source_infos)?;
             }
 
-            let mut extension_diagnostics: Vec<ResourceDiagnostic> = extensions
-                .errors
-                .iter()
-                .map(|error| ResourceDiagnostic {
-                    diagnostic_type: ResourceDiagnosticType::Error,
-                    message: error.error.clone(),
-                    path: Some(error.path.clone()),
-                    collision: None,
-                })
-                .collect();
-            extension_diagnostics.extend(extension_runner.get_command_diagnostics());
-            extension_diagnostics.extend(get_builtin_command_conflict_diagnostics(
-                extension_runner.get_registered_commands(),
-            ));
-            extension_diagnostics.extend(extension_runner.get_shortcut_diagnostics());
+            let extension_diagnostics = Self::collect_extension_diagnostics(&extensions, &extension_runner);
             self.append_resource_diagnostics("Extension issues", &extension_diagnostics, &source_infos)?;
             self.append_resource_diagnostics("Theme conflicts", &themes.diagnostics, &source_infos)?;
         }
         self.ui.request_render();
         Ok(())
+    }
+
+    fn collect_resource_source_infos(
+        extensions: &crate::core::extensions::LoadExtensionsResult,
+        skills: &crate::core::resource_loader::LoadedSkills,
+        prompts: &crate::core::resource_loader::LoadedPrompts,
+        themes: &crate::core::resource_loader::LoadedThemes,
+    ) -> HashMap<JsString, SourceInfo> {
+        let mut source_infos: HashMap<JsString, SourceInfo> = HashMap::new();
+        for extension in &extensions.extensions {
+            let registration = extension.read();
+            source_infos.insert(registration.path.clone(), registration.source_info.clone());
+        }
+        for skill in &skills.skills {
+            source_infos.insert(skill.file_path.clone(), skill.source_info.clone());
+        }
+        for prompt in &prompts.prompts {
+            source_infos.insert(prompt.file_path.clone(), prompt.source_info.clone());
+        }
+        for theme in &themes.themes {
+            if let (Some(source_path), Some(source_info)) = (loaded_theme_source_path(theme), &theme.source_info) {
+                source_infos.insert(source_path.clone(), source_info.clone());
+            }
+        }
+        source_infos
+    }
+
+    fn collect_extension_diagnostics(
+        extensions: &crate::core::extensions::LoadExtensionsResult,
+        extension_runner: &crate::core::extensions::ExtensionRunner,
+    ) -> Vec<ResourceDiagnostic> {
+        let mut extension_diagnostics: Vec<ResourceDiagnostic> = extensions
+            .errors
+            .iter()
+            .map(|error| ResourceDiagnostic {
+                diagnostic_type: ResourceDiagnosticType::Error,
+                message: error.error.clone(),
+                path: Some(error.path.clone()),
+                collision: None,
+            })
+            .collect();
+        extension_diagnostics.extend(extension_runner.get_command_diagnostics());
+        extension_diagnostics.extend(get_builtin_command_conflict_diagnostics(
+            extension_runner.get_registered_commands(),
+        ));
+        extension_diagnostics.extend(extension_runner.get_shortcut_diagnostics());
+        extension_diagnostics
     }
 
     pub(super) fn show_context_and_rule_sections(

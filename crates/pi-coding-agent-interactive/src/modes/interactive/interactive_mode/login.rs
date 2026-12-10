@@ -530,56 +530,17 @@ impl InteractiveMode {
         } else {
             js_format!("Saved API key for {}", provider_name)
         };
-        let mut selected_model: Option<Model> = None;
-        let mut selection_error: Option<JsString> = None;
-        if is_unknown_model(Some(&previous_model)) {
-            let available_models = self.session().model_registry().get_available()?;
-            let provider_models: Vec<Model> = available_models
-                .into_iter()
-                .filter(|model| model.provider == provider_id)
-                .collect();
-            let default_model_id = crate::core::model_resolver::default_model_for_provider(provider_id);
-            match default_model_id {
-                None => {
-                    selection_error = Some(js_format!(
-                        "{}, but no default model is configured for provider \"{}\". Use /model to select a model.",
-                        action_label,
-                        provider_id
-                    ));
-                }
-                Some(_) if provider_models.is_empty() => {
-                    selection_error = Some(js_format!(
-                        "{}, but no models are available for that provider. Use /model to select a model.",
-                        action_label
-                    ));
-                }
-                Some(default_model_text) => {
-                    selected_model = provider_models
-                        .iter()
-                        .find(|model| model.id == default_model_text)
-                        .cloned();
-                    match selected_model.clone() {
-                        None => {
-                            selection_error = Some(js_format!(
-                                "{}, but its default model \"{}\" is not available. Use /model to select a model.",
-                                action_label,
-                                default_model_text
-                            ));
-                        }
-                        Some(model) => {
-                            if let Err(error) = self.session().set_model(model).await {
-                                selected_model = None;
-                                selection_error = Some(js_format!(
-                                    "{}, but selecting its default model failed: {}. Use /model to select a model.",
-                                    action_label,
-                                    (error.message()).clone()
-                                ));
-                            }
-                        }
-                    }
-                }
+        let (selected_model, selection_error) = if is_unknown_model(Some(&previous_model)) {
+            match self
+                .select_authenticated_provider_model(provider_id, &action_label)
+                .await?
+            {
+                Ok(model) => (Some(model), None),
+                Err(error) => (None, Some(error)),
             }
-        }
+        } else {
+            (None, None)
+        };
 
         self.update_available_provider_count()?;
         self.footer.borrow_mut().invalidate();
@@ -603,5 +564,45 @@ impl InteractiveMode {
             }
         }
         Ok(())
+    }
+
+    async fn select_authenticated_provider_model(
+        &self,
+        provider_id: &str,
+        action_label: &JsString,
+    ) -> Result<Result<Model, JsString>, CallbackError> {
+        let available_models = self.session().model_registry().get_available()?;
+        let provider_models: Vec<Model> = available_models
+            .into_iter()
+            .filter(|model| model.provider == provider_id)
+            .collect();
+        let Some(default_model_id) = crate::core::model_resolver::default_model_for_provider(provider_id) else {
+            return Ok(Err(js_format!(
+                "{}, but no default model is configured for provider \"{}\". Use /model to select a model.",
+                action_label,
+                provider_id
+            )));
+        };
+        if provider_models.is_empty() {
+            return Ok(Err(js_format!(
+                "{}, but no models are available for that provider. Use /model to select a model.",
+                action_label
+            )));
+        }
+        let Some(model) = provider_models.into_iter().find(|model| model.id == default_model_id) else {
+            return Ok(Err(js_format!(
+                "{}, but its default model \"{}\" is not available. Use /model to select a model.",
+                action_label,
+                default_model_id
+            )));
+        };
+        if let Err(error) = self.session().set_model(model.clone()).await {
+            return Ok(Err(js_format!(
+                "{}, but selecting its default model failed: {}. Use /model to select a model.",
+                action_label,
+                (error.message()).clone()
+            )));
+        }
+        Ok(Ok(model))
     }
 }
