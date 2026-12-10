@@ -226,9 +226,14 @@ fn convert_responses_assistant_message(
             }
             AssistantContent::HostedTool(_) => unreachable!("hosted blocks must be transformed for Responses"),
             AssistantContent::ToolCall(tool_call) => {
-                let (call_id, _) = split_tool_call_id(&tool_call.id);
+                let (call_id, item_id) = split_tool_call_id(&tool_call.id);
                 emitted_tool_call_ids.insert(call_id.into());
-                output.push(responses_function_call_item(tool_call, is_different_model));
+                output.push(responses_function_call_item(
+                    tool_call,
+                    call_id,
+                    item_id,
+                    is_different_model,
+                ));
             }
         }
     }
@@ -243,9 +248,13 @@ fn convert_responses_assistant_message(
 }
 
 /// Replays a tool call; a different model drops its `fc_` item id.
-fn responses_function_call_item(tool_call: &ToolCall, is_different_model: bool) -> JsValue {
-    let (call_id, item_id_raw) = split_tool_call_id(&tool_call.id);
-    let mut item_id = item_id_raw.map(str::to_owned);
+fn responses_function_call_item(
+    tool_call: &ToolCall,
+    call_id: &str,
+    item_id: Option<&str>,
+    is_different_model: bool,
+) -> JsValue {
+    let mut item_id = item_id.map(str::to_owned);
     if is_different_model && item_id.as_deref().is_some_and(|id| id.starts_with("fc_")) {
         item_id = None;
     }
