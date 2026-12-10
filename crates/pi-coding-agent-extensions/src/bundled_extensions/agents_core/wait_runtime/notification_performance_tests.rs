@@ -54,57 +54,75 @@ fn serialize_lifecycle_notice(agent_id: &str, message_id: &str, lifecycle: &str,
     .expect("serialize lifecycle notification")
 }
 
+const INSERT_AGENT_SQL: &str =
+    "INSERT INTO multi_agent_agents(session_path, agent_id, data, updated_at) VALUES (?, ?, ?, ?)";
+const INSERT_MESSAGE_SQL: &str =
+    "INSERT INTO multi_agent_mailbox_messages(session_path, message_id, data, updated_at) VALUES (?, ?, ?, ?)";
+
+/// Terminal agents beyond the pending ones: an explore consultation and an aborted agent whose
+/// notice reports `failed`.
+const SPECIAL_TERMINAL_AGENTS: [(&str, &str, bool); 2] = [
+    ("explore-consultation", "completed", true),
+    ("aborted-agent", "aborted", false),
+];
+
+/// `(id, data)` rows for agent records and lifecycle notices.
+type HistoryRows = (Vec<(String, String)>, Vec<(String, String)>);
+
+fn agent_row(agent_id: &str, lifecycle: &str, explore_consultation: bool, now: &str) -> (String, String) {
+    let data = serialize_agent(agent_id, lifecycle, explore_consultation, now);
+    (agent_id.to_owned(), data)
+}
+
+fn notice_row(agent_id: &str, message_id: String, lifecycle: &str, now: &str) -> (String, String) {
+    let data = serialize_lifecycle_notice(agent_id, &message_id, lifecycle, now);
+    (message_id, data)
+}
+
+fn terminal_history_rows(now: &str) -> HistoryRows {
+    let pending_ids: Vec<String> = (0..PENDING_AGENT_COUNT)
+        .map(|index| format!("pending-{index}"))
+        .collect();
+    let history = (0..HISTORY_AGENT_COUNT).map(|index| agent_row(&format!("history_{index}"), "completed", false, now));
+    let pending = pending_ids
+        .iter()
+        .map(|agent_id| agent_row(agent_id, "completed", false, now));
+    let special = SPECIAL_TERMINAL_AGENTS
+        .iter()
+        .map(|(agent_id, lifecycle, explore)| agent_row(agent_id, lifecycle, *explore, now));
+    let agents = history.chain(pending).chain(special).collect();
+    let pending_notices = pending_ids
+        .iter()
+        .enumerate()
+        .map(|(index, agent_id)| notice_row(agent_id, format!("notice-{index}"), "completed", now));
+    let special_notices = SPECIAL_TERMINAL_AGENTS.iter().map(|(agent_id, lifecycle, _)| {
+        let notice_lifecycle = if *lifecycle == "aborted" { "failed" } else { lifecycle };
+        notice_row(agent_id, format!("notice-{agent_id}"), notice_lifecycle, now)
+    });
+    (agents, pending_notices.chain(special_notices).collect())
+}
+
 fn seed_terminal_history(session: &SessionFixture, now: &str) {
     read_multi_agent_state(&session.control_db_path, &session.session_path).unwrap();
     let control_db_path = session.control_db_path.to_utf8().unwrap();
     let session_path = session.session_path.to_utf8().unwrap();
+    let (agents, notices) = terminal_history_rows(now);
     let mut connection = crate::core::sqlite::create_sqlite_database(&control_db_path).unwrap();
     let transaction = connection.transaction().unwrap();
-    let mut insert_agent = transaction
-        .prepare("INSERT INTO multi_agent_agents(session_path, agent_id, data, updated_at) VALUES (?, ?, ?, ?)")
-        .unwrap();
-    let mut insert_message = transaction
-        .prepare(
-            "INSERT INTO multi_agent_mailbox_messages(session_path, message_id, data, updated_at) VALUES (?, ?, ?, ?)",
-        )
-        .unwrap();
-
-    for index in 0..HISTORY_AGENT_COUNT {
-        let agent_id = format!("history_{index}");
-        let data = serialize_agent(&agent_id, "completed", false, now);
+    let mut insert_agent = transaction.prepare(INSERT_AGENT_SQL).unwrap();
+    for (agent_id, data) in &agents {
         insert_agent
             .execute([session_path.as_str(), agent_id.as_str(), data.as_str(), now])
             .unwrap();
     }
-    for index in 0..PENDING_AGENT_COUNT {
-        let agent_id = format!("pending-{index}");
-        let agent_data = serialize_agent(&agent_id, "completed", false, now);
-        insert_agent
-            .execute([session_path.as_str(), agent_id.as_str(), agent_data.as_str(), now])
-            .unwrap();
-        let message_id = format!("notice-{index}");
-        let message_data = serialize_lifecycle_notice(&agent_id, &message_id, "completed", now);
+    drop(insert_agent);
+    let mut insert_message = transaction.prepare(INSERT_MESSAGE_SQL).unwrap();
+    for (message_id, data) in &notices {
         insert_message
-            .execute([session_path.as_str(), message_id.as_str(), message_data.as_str(), now])
-            .unwrap();
-    }
-    for (agent_id, lifecycle, explore_consultation) in [
-        ("explore-consultation", "completed", true),
-        ("aborted-agent", "aborted", false),
-    ] {
-        let agent_data = serialize_agent(agent_id, lifecycle, explore_consultation, now);
-        insert_agent
-            .execute([session_path.as_str(), agent_id, agent_data.as_str(), now])
-            .unwrap();
-        let notice_lifecycle = if lifecycle == "aborted" { "failed" } else { lifecycle };
-        let message_id = format!("notice-{agent_id}");
-        let message_data = serialize_lifecycle_notice(agent_id, &message_id, notice_lifecycle, now);
-        insert_message
-            .execute([session_path.as_str(), message_id.as_str(), message_data.as_str(), now])
+            .execute([session_path.as_str(), message_id.as_str(), data.as_str(), now])
             .unwrap();
     }
     drop(insert_message);
-    drop(insert_agent);
     transaction.commit().unwrap();
 }
 

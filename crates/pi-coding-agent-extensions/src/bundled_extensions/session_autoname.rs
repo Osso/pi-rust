@@ -18,8 +18,33 @@ const NAME_REMINDER_TYPE: &str = "session-name-reminder";
 const NAME_REMINDER: &str = "This session has no name yet. Call set_session_name now with a concise 2-4 word title for the user's request, then continue with the task.";
 
 pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    let extension = pi.clone();
-    pi.register_tool(ToolDefinition {
+    pi.register_tool(set_session_name_tool(pi.clone()))?;
+    pi.on_before_agent_start(
+        |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
+            Box::pin(async move { name_reminder(&ctx) })
+        },
+    )
+    .map_err(HandlerError::from)
+}
+
+/// Asks an unnamed eligible session to name itself before the agent starts.
+fn name_reminder(ctx: &ExtensionContext) -> Result<Option<BeforeAgentStartEventResult>, HandlerError> {
+    if !needs_name(ctx)? {
+        return Ok(None);
+    }
+    Ok(Some(BeforeAgentStartEventResult {
+        message: Some(CustomMessagePayload {
+            custom_type: NAME_REMINDER_TYPE.into(),
+            content: CustomMessageContent::Text(NAME_REMINDER.into()),
+            display: false,
+            details: None,
+        }),
+        system_prompt: None,
+    }))
+}
+
+fn set_session_name_tool(extension: ExtensionApi) -> ToolDefinition {
+    ToolDefinition {
         name: "set_session_name".into(),
         label: "Set Session Name".into(),
         description: "Set a short display name for an eligible persisted main session. Skip named, explicitly cleared, ephemeral, and child sessions. If naming is refused, continue the user's task; naming is not a prerequisite for task work.".into(),
@@ -44,26 +69,7 @@ pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError>
         }),
         render_call: None,
         render_result: None,
-    })?;
-    pi.on_before_agent_start(
-        |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
-            Box::pin(async move {
-                if !needs_name(&ctx)? {
-                    return Ok(None);
-                }
-                Ok(Some(BeforeAgentStartEventResult {
-                    message: Some(CustomMessagePayload {
-                        custom_type: NAME_REMINDER_TYPE.into(),
-                        content: CustomMessageContent::Text(NAME_REMINDER.into()),
-                        display: false,
-                        details: None,
-                    }),
-                    system_prompt: None,
-                }))
-            })
-        },
-    )
-    .map_err(HandlerError::from)
+    }
 }
 
 fn needs_name(ctx: &ExtensionContext) -> Result<bool, HandlerError> {

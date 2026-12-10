@@ -186,60 +186,73 @@ fn launch_foreground_pyrun_runner(
     started_at: f64,
     session_socket_path: Option<JsString>,
 ) -> Result<LaunchedRunner, CallbackError> {
-    let job_id = input
-        .agent_id
-        .clone()
-        .ok_or_else(|| "Detached Pyrun requires a persisted tool execution agent ID".to_owned())?;
+    let job_id = input.agent_id.clone().ok_or_else(missing_durable_agent_id)?;
     let session_id = input.ctx.session_manager()?.get_session_id();
     let artifacts = controller.create_artifacts(&job_id).map_err(|error| error.message())?;
     let directory = artifacts.directory.clone();
-    let activation_path = node_join(&directory, "activation.json");
-    let bridge_request_path = node_join(&directory, "foreground-bridge-requests.jsonl");
-    let bridge_response_path = node_join(&directory, "foreground-bridge-responses.jsonl");
-    let foreground_completion_path = node_join(&directory, "foreground-completed");
     let manifest_path = node_join(&directory, "launch.json");
     let script_path = node_join(&directory, "script.py");
     write_durable_pyrun_script(&script_path, &input.params.code)?;
     let process_identity = launch_detached_pyrun_runner(&manifest_path, &session_id, None)?;
-    let runner_pid = process_identity.pid;
+    let launched = LaunchedRunner {
+        manifest_path,
+        activation_path: node_join(&directory, "activation.json"),
+        artifacts,
+        bridge_request_path: node_join(&directory, "foreground-bridge-requests.jsonl"),
+        bridge_response_path: node_join(&directory, "foreground-bridge-responses.jsonl"),
+        foreground_completion_path: node_join(&directory, "foreground-completed"),
+        job_id,
+        runner_pid: process_identity.pid,
+        process_identity,
+        script_path,
+    };
+    let manifest = foreground_launch_manifest(
+        input,
+        persistence,
+        &launched,
+        session_id,
+        session_socket_path,
+        started_at,
+    )?;
+    write_detached_pyrun_launch_manifest(&launched.manifest_path, &manifest)?;
+    Ok(launched)
+}
+
+fn missing_durable_agent_id() -> String {
+    "Detached Pyrun requires a persisted tool execution agent ID".to_owned()
+}
+
+fn foreground_launch_manifest(
+    input: &DurablePyrunEvaluationInput,
+    persistence: &PersistenceTarget,
+    launched: &LaunchedRunner,
+    session_id: JsString,
+    session_socket_path: Option<JsString>,
+    started_at: f64,
+) -> Result<DetachedPyrunLaunchManifestData, CallbackError> {
     let eval_context = eval_context(&input.ctx).map_err(|error| error.message)?;
     let supervisor_identity = read_process_identity(std::process::id()).map_err(|error| error.message)?;
     let mut runner_options = input.runner_options.clone();
     runner_options.cwd = Some(input.ctx.cwd()?);
-    write_detached_pyrun_launch_manifest(
-        &manifest_path,
-        &DetachedPyrunLaunchManifestData {
-            activation_path: activation_path.clone(),
-            bridge_request_path: bridge_request_path.clone(),
-            bridge_response_path: bridge_response_path.clone(),
-            foreground_completion_path: foreground_completion_path.clone(),
-            artifacts: artifacts.clone(),
-            control_db_path: persistence.control_db_path.clone(),
-            params: create_canonical_pyrun_eval_params(&input.params, &eval_context, input.pi_bridge_enabled)?,
-            runner_address: crate::core::session_control_db::RuntimeMailboxAddress {
-                agent_id: Some(job_id.clone()),
-                session_id,
-            },
-            runner_options,
-            runner_process_identity: process_identity.clone(),
-            session_path: persistence.session_path.clone(),
-            session_socket_path,
-            started_at,
-            supervisor_process_identity: supervisor_identity,
-            tool_call_id: input.tool_call_id.clone(),
+    Ok(DetachedPyrunLaunchManifestData {
+        activation_path: launched.activation_path.clone(),
+        bridge_request_path: launched.bridge_request_path.clone(),
+        bridge_response_path: launched.bridge_response_path.clone(),
+        foreground_completion_path: launched.foreground_completion_path.clone(),
+        artifacts: launched.artifacts.clone(),
+        control_db_path: persistence.control_db_path.clone(),
+        params: create_canonical_pyrun_eval_params(&input.params, &eval_context, input.pi_bridge_enabled)?,
+        runner_address: crate::core::session_control_db::RuntimeMailboxAddress {
+            agent_id: Some(launched.job_id.clone()),
+            session_id,
         },
-    )?;
-    Ok(LaunchedRunner {
-        manifest_path,
-        activation_path,
-        artifacts,
-        bridge_request_path,
-        bridge_response_path,
-        foreground_completion_path,
-        job_id,
-        process_identity,
-        runner_pid,
-        script_path,
+        runner_options,
+        runner_process_identity: launched.process_identity.clone(),
+        session_path: persistence.session_path.clone(),
+        session_socket_path,
+        started_at,
+        supervisor_process_identity: supervisor_identity,
+        tool_call_id: input.tool_call_id.clone(),
     })
 }
 
@@ -617,16 +630,14 @@ async fn wait_for_pyrun_activity(
 pub async fn run_durable_detachable_pyrun_evaluation(
     input: DurablePyrunEvaluationInput,
 ) -> Result<AgentToolResult, HandlerError> {
-    let Some(started_at) = input.ctx.tool_execution_started_at else {
-        return Err(HandlerError::new(
-            "Detached Pyrun requires the tool lifecycle start timestamp",
-        ));
-    };
-    let Some(persistence) = input.store.get_persistence_target() else {
-        return Err(HandlerError::new(
-            "Detached Pyrun requires a persisted supervisor session",
-        ));
-    };
+    let started_at = input
+        .ctx
+        .tool_execution_started_at
+        .ok_or_else(|| HandlerError::new("Detached Pyrun requires the tool lifecycle start timestamp"))?;
+    let persistence = input
+        .store
+        .get_persistence_target()
+        .ok_or_else(|| HandlerError::new("Detached Pyrun requires a persisted supervisor session"))?;
     let controller = create_lifecycle_controller(&input, &persistence).map_err(HandlerError::new)?;
     let restored = restore_foreground_pyrun_runner(&input, &persistence).await?;
     let runner = match restored {
@@ -644,20 +655,27 @@ pub async fn run_durable_detachable_pyrun_evaluation(
             return Ok(detached_result(&input.params, &job_id, &output_path));
         }
         Some(RestoredRunner::Resume(runner)) => *runner,
-        None => {
-            let socket_path = ensure_pyrun_session_proxy(&input).await?;
-            if input
-                .signal
-                .as_ref()
-                .is_some_and(pi_js_compat::abort::AbortSignal::aborted)
-            {
-                return Err(HandlerError::new("Pyrun tool call aborted"));
-            }
-            launch_foreground_pyrun_runner(&input, &persistence, &controller, started_at, socket_path)
-                .map_err(HandlerError::from)?
-        }
+        None => launch_new_pyrun_runner(&input, &persistence, &controller, started_at).await?,
     };
     observe_detachable_pyrun_evaluation(input, controller, runner).await
+}
+
+/// Starts the session proxy, then launches a runner unless the call was aborted meanwhile.
+async fn launch_new_pyrun_runner(
+    input: &DurablePyrunEvaluationInput,
+    persistence: &PersistenceTarget,
+    controller: &DetachedJobLifecycleController,
+    started_at: f64,
+) -> Result<LaunchedRunner, HandlerError> {
+    let socket_path = ensure_pyrun_session_proxy(input).await?;
+    let aborted = input
+        .signal
+        .as_ref()
+        .is_some_and(pi_js_compat::abort::AbortSignal::aborted);
+    if aborted {
+        return Err(HandlerError::new("Pyrun tool call aborted"));
+    }
+    launch_foreground_pyrun_runner(input, persistence, controller, started_at, socket_path).map_err(HandlerError::from)
 }
 
 #[cfg(test)]

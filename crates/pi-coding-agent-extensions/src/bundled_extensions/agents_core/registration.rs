@@ -160,56 +160,71 @@ fn register_session_shutdown_hook(
         move |event: SessionShutdownEvent, ctx: crate::core::extensions::types::ExtensionContext| {
             let registration = registration.clone();
             let future: crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> =
-                Box::pin(async move {
-                    registration.runtime_lifecycle_mirror.dispose();
-                    let is_child = ctx.is_child_agent_runtime()?;
-                    if !is_child {
-                        crate::core::remote_host::stop_remote_tool_sessions().await;
-                    }
-                    if event.reason == crate::core::extensions::types::SessionShutdownReason::Reload || is_child {
-                        return Ok(None);
-                    }
-                    registration.store.invalidate_in_flight_dispatches();
-                    for runtime in registration.ownerships.lock().expect("ownerships").values() {
-                        runtime.abort_controller.abort(None);
-                    }
-                    let background_ids: Vec<JsString> = registration
-                        .background_sessions
-                        .lock()
-                        .expect("sessions")
-                        .keys()
-                        .cloned()
-                        .collect();
-                    for agent_id in background_ids {
-                        if !registration
-                            .ownerships
-                            .lock()
-                            .expect("ownerships")
-                            .contains_key(&agent_id)
-                        {
-                            abort_agent_handle_safely(&registration.store, &agent_id);
-                        }
-                    }
-                    let waiting_ids: Vec<pi_js_compat::js_json::JsString> = registration
-                        .waiting_desktop_notifications
-                        .lock()
-                        .expect("waiting notifications")
-                        .keys()
-                        .cloned()
-                        .collect();
-                    for agent_id in waiting_ids {
-                        close_waiting_desktop_notification(&agent_id, &registration.waiting_desktop_notifications);
-                    }
-                    registration.background_sessions.lock().expect("sessions").clear();
-                    registration.active_dispatches.lock().expect("dispatches").clear();
-                    release_terminal_owners_on_shutdown(&registration.store)?;
-                    Ok(None)
-                });
+                Box::pin(async move { shut_down_agents_runtime(&registration, &event, &ctx).await });
             future
         },
     )
     .map_err(HandlerError::from)?;
     Ok(())
+}
+
+async fn shut_down_agents_runtime(
+    registration: &HookRegistration,
+    event: &SessionShutdownEvent,
+    ctx: &crate::core::extensions::types::ExtensionContext,
+) -> Result<Option<()>, HandlerError> {
+    registration.runtime_lifecycle_mirror.dispose();
+    let is_child = ctx.is_child_agent_runtime()?;
+    if !is_child {
+        crate::core::remote_host::stop_remote_tool_sessions().await;
+    }
+    if event.reason == crate::core::extensions::types::SessionShutdownReason::Reload || is_child {
+        return Ok(None);
+    }
+    registration.store.invalidate_in_flight_dispatches();
+    abort_session_runtimes(registration);
+    close_all_waiting_desktop_notifications(registration);
+    registration.background_sessions.lock().expect("sessions").clear();
+    registration.active_dispatches.lock().expect("dispatches").clear();
+    release_terminal_owners_on_shutdown(&registration.store)?;
+    Ok(None)
+}
+
+/// Aborts owned runtimes, then the background handles that no owned runtime covers.
+fn abort_session_runtimes(registration: &HookRegistration) {
+    for runtime in registration.ownerships.lock().expect("ownerships").values() {
+        runtime.abort_controller.abort(None);
+    }
+    let background_ids: Vec<JsString> = registration
+        .background_sessions
+        .lock()
+        .expect("sessions")
+        .keys()
+        .cloned()
+        .collect();
+    for agent_id in background_ids {
+        let owned = registration
+            .ownerships
+            .lock()
+            .expect("ownerships")
+            .contains_key(&agent_id);
+        if !owned {
+            abort_agent_handle_safely(&registration.store, &agent_id);
+        }
+    }
+}
+
+fn close_all_waiting_desktop_notifications(registration: &HookRegistration) {
+    let waiting_ids: Vec<JsString> = registration
+        .waiting_desktop_notifications
+        .lock()
+        .expect("waiting notifications")
+        .keys()
+        .cloned()
+        .collect();
+    for agent_id in waiting_ids {
+        close_waiting_desktop_notification(&agent_id, &registration.waiting_desktop_notifications);
+    }
 }
 
 impl AgentsCoreRegistrationContext {
@@ -218,6 +233,7 @@ impl AgentsCoreRegistrationContext {
             active_dispatches: Arc::clone(&self.active_dispatches),
             background_sessions: Arc::clone(&self.background_sessions),
             create_attached_session: self.create_attached_session.clone(),
+            create_child_session: self.create_child_session.clone(),
             desktop_notifier: Arc::clone(&self.desktop_notifier),
             ownerships: Arc::clone(&self.ownerships),
             runtime_lifecycle_mirror: self.runtime_lifecycle_mirror.clone(),
@@ -231,11 +247,55 @@ struct HookRegistration {
     active_dispatches: ActiveAgentDispatches,
     background_sessions: BackgroundSessionHandles,
     create_attached_session: Option<AttachedSessionFactory>,
+    create_child_session: Option<ChildAgentSessionFactory>,
     desktop_notifier: Arc<dyn DesktopNotifier>,
     ownerships: Arc<Mutex<HashMap<JsString, Arc<super::control_runtime::OwnedAgentRuntime>>>>,
     runtime_lifecycle_mirror: RuntimeLifecycleMirror,
     store: Arc<MultiAgentStore>,
     waiting_desktop_notifications: WaitingDesktopNotificationHandles,
+}
+
+impl HookRegistration {
+    fn spawn_agent_input(
+        &self,
+        tool_call_id: String,
+        signal: Option<pi_js_compat::abort::AbortSignal>,
+        ctx: crate::core::extensions::types::ExtensionContext,
+        params: JsValue,
+    ) -> SpawnAgentRuntimeInput<'static> {
+        SpawnAgentRuntimeInput {
+            active_tool_call_id: Some(tool_call_id),
+            signal,
+            create_child_session: self.create_child_session.clone(),
+            ctx,
+            desktop_notifier: Arc::clone(&self.desktop_notifier),
+            dispatches: Arc::clone(&self.active_dispatches),
+            handles: Some(Arc::clone(&self.background_sessions)),
+            ownerships: Arc::clone(&self.ownerships),
+            params,
+            store: Arc::clone(&self.store),
+            waiting_desktop_notifications: Arc::clone(&self.waiting_desktop_notifications),
+            _marker: std::marker::PhantomData,
+        }
+    }
+
+    fn attach_session_agent_input(
+        &self,
+        ctx: crate::core::extensions::types::ExtensionContext,
+        params: AttachSessionAgentParams,
+    ) -> AttachSessionAgentRuntimeInput {
+        AttachSessionAgentRuntimeInput {
+            create_attached_session: self.create_attached_session.clone(),
+            ctx,
+            desktop_notifier: Arc::clone(&self.desktop_notifier),
+            dispatches: Arc::clone(&self.active_dispatches),
+            handles: Some(Arc::clone(&self.background_sessions)),
+            params,
+            ownerships: Arc::clone(&self.ownerships),
+            store: Arc::clone(&self.store),
+            waiting_desktop_notifications: Arc::clone(&self.waiting_desktop_notifications),
+        }
+    }
 }
 
 fn register_background_command(
@@ -311,14 +371,7 @@ fn register_spawn_agent_tool(
     pi: &ExtensionApi,
     registration: &AgentsCoreRegistrationContext,
 ) -> Result<(), HandlerError> {
-    let store = Arc::clone(&registration.store);
-    let create_child_session = registration.create_child_session.clone();
-    let dispatches = Arc::clone(&registration.active_dispatches);
-    let ownerships = Arc::clone(&registration.ownerships);
-    let desktop_notifier = Arc::clone(&registration.desktop_notifier);
-    let waiting = Arc::clone(&registration.waiting_desktop_notifications);
-    let handles = Arc::clone(&registration.background_sessions);
-    let mirror = registration.runtime_lifecycle_mirror.clone();
+    let hooks = registration.clone_for_hooks();
     pi.register_tool(tool_definition(
         "spawn_agent",
         "Spawn Agent",
@@ -331,34 +384,13 @@ fn register_spawn_agent_tool(
         ]),
         spawn_agent_schema(),
         Arc::new(move |tool_call_id, params, signal, _on_update, ctx| {
-            let store = Arc::clone(&store);
-            let create_child_session = create_child_session.clone();
-            let dispatches = Arc::clone(&dispatches);
-            let ownerships = Arc::clone(&ownerships);
-            let desktop_notifier = Arc::clone(&desktop_notifier);
-            let waiting = Arc::clone(&waiting);
-            let handles = Some(Arc::clone(&handles));
-            let mirror = mirror.clone();
+            let hooks = Arc::clone(&hooks);
             Box::pin(async move {
                 let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
                 if !ctx.is_child_agent_runtime()? {
-                    mirror.bind(&ctx)?;
+                    hooks.runtime_lifecycle_mirror.bind(&ctx)?;
                 }
-                spawn_agent(SpawnAgentRuntimeInput {
-                    active_tool_call_id: Some(tool_call_id),
-                    signal,
-                    create_child_session,
-                    ctx,
-                    desktop_notifier,
-                    dispatches,
-                    handles,
-                    ownerships,
-                    params,
-                    store,
-                    waiting_desktop_notifications: waiting,
-                    _marker: std::marker::PhantomData,
-                })
-                .await
+                spawn_agent(hooks.spawn_agent_input(tool_call_id, signal, ctx, params)).await
             })
         }),
     ))?;
@@ -392,14 +424,7 @@ fn register_attach_session_agent_tool(
     pi: &ExtensionApi,
     registration: &AgentsCoreRegistrationContext,
 ) -> Result<(), HandlerError> {
-    let store = Arc::clone(&registration.store);
-    let create_attached_session = registration.create_attached_session.clone();
-    let desktop_notifier = Arc::clone(&registration.desktop_notifier);
-    let dispatches = Arc::clone(&registration.active_dispatches);
-    let handles = Arc::clone(&registration.background_sessions);
-    let ownerships = Arc::clone(&registration.ownerships);
-    let waiting = Arc::clone(&registration.waiting_desktop_notifications);
-    let mirror = registration.runtime_lifecycle_mirror.clone();
+    let hooks = registration.clone_for_hooks();
     pi.register_tool(tool_definition(
         "attach_session_agent",
         "Attach Session Agent",
@@ -407,31 +432,13 @@ fn register_attach_session_agent_tool(
         None,
         attach_session_agent_schema(),
         Arc::new(move |_tool_call_id, params, _signal, _on_update, ctx| {
-            let store = Arc::clone(&store);
-            let create_attached_session = create_attached_session.clone();
-            let desktop_notifier = Arc::clone(&desktop_notifier);
-            let dispatches = Arc::clone(&dispatches);
-            let handles = Some(Arc::clone(&handles));
-            let ownerships = Arc::clone(&ownerships);
-            let waiting = Arc::clone(&waiting);
-            let mirror = mirror.clone();
+            let hooks = Arc::clone(&hooks);
             Box::pin(async move {
                 let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                mirror.bind(&ctx)?;
+                hooks.runtime_lifecycle_mirror.bind(&ctx)?;
                 let params: AttachSessionAgentParams =
                     pi_js_compat::js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
-                attach_session_agent(&AttachSessionAgentRuntimeInput {
-                    create_attached_session,
-                    ctx,
-                    desktop_notifier,
-                    dispatches,
-                    handles,
-                    params,
-                    ownerships,
-                    store,
-                    waiting_desktop_notifications: waiting,
-                })
-                .await
+                attach_session_agent(&hooks.attach_session_agent_input(ctx, params)).await
             })
         }),
     ))?;

@@ -8,6 +8,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[derive(Debug)]
 enum ProfileError {
@@ -159,75 +160,103 @@ fn freshest(home: &Path, name: &str, dir: &Path) -> Result<PathBuf> {
     let original = home.join(".claude");
     let saved = original.join(format!("{name}.credentials.json"));
     let isolated = dir.join(".credentials.json");
-    let mut selected = saved.clone();
-    let mut newest = None;
-    for path in [&isolated, &saved] {
-        require_regular(path)?;
-        if let Some(stat) = inspect(path)? {
-            let time = stat.modified()?;
-            if newest.is_none_or(|newest| time > newest) {
-                selected = path.clone();
-                newest = Some(time);
-            }
-        }
-    }
+    let (selected, newest) = newest_credentials([&isolated, &saved], saved.clone())?;
     let live = original.join(".credentials.json");
-    if let Some(stat) = inspect(&live)? {
-        let time = stat.modified()?;
-        if newest.is_none_or(|newest| time >= newest) {
-            let marker = original.join(".active-profile");
-            let active = if inspect(&marker)?.is_some() {
-                // readFileSync(marker, "utf8")
-                Some(String::from_utf8_lossy(&fs::read(marker)?).into_owned())
-            } else {
-                None
-            };
-            if active.as_deref().is_some_and(|v| v.trim() == name)
-                && (selected != isolated || newest.is_none_or(|newest| time > newest))
-            {
-                selected = live;
-            }
-        }
+    let Some(stat) = inspect(&live)? else {
+        return Ok(selected);
+    };
+    let time = stat.modified()?;
+    let live_is_older = newest.is_some_and(|newest| time < newest);
+    if live_is_older {
+        return Ok(selected);
+    }
+    let active = is_active_profile(&original, name)?;
+    let live_wins = selected != isolated || newest.is_none_or(|newest| time > newest);
+    if active && live_wins {
+        return Ok(live);
     }
     Ok(selected)
 }
 
+/// The most recently modified existing candidate, else `fallback`, with its modification time.
+fn newest_credentials(candidates: [&PathBuf; 2], fallback: PathBuf) -> Result<(PathBuf, Option<SystemTime>)> {
+    let mut selected = fallback;
+    let mut newest = None;
+    for path in candidates {
+        require_regular(path)?;
+        let Some(stat) = inspect(path)? else {
+            continue;
+        };
+        let time = stat.modified()?;
+        if newest.is_none_or(|newest| time > newest) {
+            selected = path.clone();
+            newest = Some(time);
+        }
+    }
+    Ok((selected, newest))
+}
+
+/// Reads the `.active-profile` marker and reports whether it names `name`.
+fn is_active_profile(original: &Path, name: &str) -> Result<bool> {
+    let marker = original.join(".active-profile");
+    if inspect(&marker)?.is_none() {
+        return Ok(false);
+    }
+    // readFileSync(marker, "utf8")
+    let active = String::from_utf8_lossy(&fs::read(marker)?).into_owned();
+    Ok(active.trim() == name)
+}
+
+const CONFIG_CONFLICT: &str = "Account profile config path conflicts with the original config entry";
+/// Files the profile may hold as identical copies; they are replaced by links to the original.
+const COPIED_CONFIG_FILES: [&str; 2] = ["policy-limits.json", "remote-settings.json"];
+/// Directories a profile may keep as its own.
+const PROFILE_OWNED_DIRS: [&str; 3] = ["skills", "plugins", "cache"];
+
 fn share_entry(original: &Path, shared: &Path, name: &str) -> Result<()> {
-    let stat = match inspect(shared)? {
-        Some(stat) => stat,
-        None => match symlink(original, shared) {
-            Ok(()) => return Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => fs::symlink_metadata(shared)?,
-            Err(error) => return Err(error.into()),
-        },
+    let Some(stat) = link_or_inspect_shared(original, shared)? else {
+        return Ok(());
     };
     let original_stat = inspect(original)?;
-    if ["policy-limits.json", "remote-settings.json"].contains(&name)
-        && stat.is_file()
-        && original_stat.as_ref().is_some_and(fs::Metadata::is_file)
-        && fs::read(original)? == fs::read(shared)?
-    {
-        let parent = shared.parent().ok_or(ProfileError::Message("Invalid config path"))?;
-        let temp = tempfile::Builder::new().prefix(".bridge-config-").tempdir_in(parent)?;
-        let link = temp.path().join("shared");
-        symlink(original, &link)?;
-        fs::rename(link, shared)?;
+    let both_files = stat.is_file() && original_stat.as_ref().is_some_and(fs::Metadata::is_file);
+    let both_dirs = stat.is_dir() && original_stat.as_ref().is_some_and(fs::Metadata::is_dir);
+    if COPIED_CONFIG_FILES.contains(&name) && both_files && fs::read(original)? == fs::read(shared)? {
+        return replace_with_link(original, shared);
+    }
+    let profile_owned = (PROFILE_OWNED_DIRS.contains(&name) && both_dirs) || (name == ".claude.json" && both_files);
+    if profile_owned {
         return Ok(());
     }
-    if ["skills", "plugins", "cache"].contains(&name)
-        && stat.is_dir()
-        && original_stat.as_ref().is_some_and(fs::Metadata::is_dir)
-    {
-        return Ok(());
+    if !stat.is_symlink() || resolve_link_target(shared)? != original {
+        return Err(ProfileError::Message(CONFIG_CONFLICT));
     }
-    if name == ".claude.json" && stat.is_file() && original_stat.as_ref().is_some_and(fs::Metadata::is_file) {
-        return Ok(());
+    Ok(())
+}
+
+/// Links `shared` to `original` when absent (returning `None`), else returns its metadata.
+fn link_or_inspect_shared(original: &Path, shared: &Path) -> Result<Option<fs::Metadata>> {
+    if let Some(stat) = inspect(shared)? {
+        return Ok(Some(stat));
     }
-    if !stat.is_symlink() {
-        return Err(ProfileError::Message(
-            "Account profile config path conflicts with the original config entry",
-        ));
+    match symlink(original, shared) {
+        Ok(()) => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(Some(fs::symlink_metadata(shared)?)),
+        Err(error) => Err(error.into()),
     }
+}
+
+/// Atomically replaces `shared` with a symlink to `original`.
+fn replace_with_link(original: &Path, shared: &Path) -> Result<()> {
+    let parent = shared.parent().ok_or(ProfileError::Message("Invalid config path"))?;
+    let temp = tempfile::Builder::new().prefix(".bridge-config-").tempdir_in(parent)?;
+    let link = temp.path().join("shared");
+    symlink(original, &link)?;
+    fs::rename(link, shared)?;
+    Ok(())
+}
+
+/// Reads the link at `shared` and lexically resolves its target against the link's directory.
+fn resolve_link_target(shared: &Path) -> Result<PathBuf> {
     let target = fs::read_link(shared)?;
     let resolved = if target.is_absolute() {
         target
@@ -245,12 +274,7 @@ fn share_entry(original: &Path, shared: &Path, name: &str) -> Result<()> {
             normalized.push(component);
         }
     }
-    if normalized != original {
-        return Err(ProfileError::Message(
-            "Account profile config path conflicts with the original config entry",
-        ));
-    }
-    Ok(())
+    Ok(normalized)
 }
 fn share_config(home: &Path, dir: &Path) -> Result<()> {
     let original = home.join(".claude");
@@ -299,32 +323,35 @@ fn migrate(home: &Path, name: &str, dir: &Path) -> Result<()> {
         }
         Err(e) => return Err(e.into()),
     }
-    let result = (|| {
-        if has_owner(&owner)? {
-            return Ok(());
-        }
-        let source = freshest(home, name, dir)?;
-        let (content, _) = read_credentials(&source)?;
-        let source_kind = if source == dir.join(".credentials.json") {
-            "isolated"
-        } else if source == home.join(".claude").join(format!("{name}.credentials.json")) {
-            "named"
-        } else {
-            "active"
-        };
-        super::auth_trace::record(
-            &super::auth_trace::AuthProfile {
-                home: home.into(),
-                name: name.into(),
-            },
-            "prepare",
-            Some(source_kind),
-        );
-        atomic_write(&dir.join(".credentials.json"), &content)?;
-        atomic_write(&owner, b"shared-v1\n")
-    })();
+    let result = copy_freshest_credentials(home, name, dir, &owner);
     let cleanup = fs::remove_dir_all(lock).map_err(ProfileError::from);
     result.and(cleanup)
+}
+
+/// Copies the freshest credentials into the profile and claims ownership, unless already owned.
+fn copy_freshest_credentials(home: &Path, name: &str, dir: &Path, owner: &Path) -> Result<()> {
+    if has_owner(owner)? {
+        return Ok(());
+    }
+    let source = freshest(home, name, dir)?;
+    let (content, _) = read_credentials(&source)?;
+    let source_kind = if source == dir.join(".credentials.json") {
+        "isolated"
+    } else if source == home.join(".claude").join(format!("{name}.credentials.json")) {
+        "named"
+    } else {
+        "active"
+    };
+    super::auth_trace::record(
+        &super::auth_trace::AuthProfile {
+            home: home.into(),
+            name: name.into(),
+        },
+        "prepare",
+        Some(source_kind),
+    );
+    atomic_write(&dir.join(".credentials.json"), &content)?;
+    atomic_write(owner, b"shared-v1\n")
 }
 fn report<T>(operation: &str, name: &str, result: Result<T>) -> std::result::Result<T, CallbackError> {
     result.map_err(|error| match error {

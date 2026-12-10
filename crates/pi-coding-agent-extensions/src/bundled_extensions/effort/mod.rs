@@ -149,29 +149,38 @@ fn persist_delegation_mode(pi: &ExtensionApi, state: &DelegationState) -> Result
 fn update_delegation_tools(pi: &ExtensionApi, state: &DelegationState) -> Result<(), HandlerError> {
     let active = pi.get_active_tools()?;
     if state.mode() == MultiAgentMode::Disabled {
-        let removed: Vec<String> = active
-            .iter()
-            .filter(|name| SUBAGENT_TOOLS.contains(&name.as_str()))
-            .cloned()
-            .collect();
-        {
-            let mut disabled = state
-                .disabled_tools
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let union: IndexSet<String> = disabled.iter().cloned().chain(removed.iter().cloned()).collect();
-            *disabled = union.into_iter().collect();
-        }
-        if !removed.is_empty() {
-            pi.set_active_tools(
-                active
-                    .into_iter()
-                    .filter(|name| !SUBAGENT_TOOLS.contains(&name.as_str()))
-                    .collect(),
-            )?;
-        }
-        return Ok(());
+        return disable_subagent_tools(pi, state, active);
     }
+    restore_subagent_tools(pi, state, active)
+}
+
+/// Removes active subagent tools and remembers them for a later restore.
+fn disable_subagent_tools(pi: &ExtensionApi, state: &DelegationState, active: Vec<String>) -> Result<(), HandlerError> {
+    let removed: Vec<String> = active
+        .iter()
+        .filter(|name| SUBAGENT_TOOLS.contains(&name.as_str()))
+        .cloned()
+        .collect();
+    {
+        let mut disabled = state
+            .disabled_tools
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let union: IndexSet<String> = disabled.iter().cloned().chain(removed.iter().cloned()).collect();
+        *disabled = union.into_iter().collect();
+    }
+    if !removed.is_empty() {
+        pi.set_active_tools(
+            active
+                .into_iter()
+                .filter(|name| !SUBAGENT_TOOLS.contains(&name.as_str()))
+                .collect(),
+        )?;
+    }
+    Ok(())
+}
+
+fn restore_subagent_tools(pi: &ExtensionApi, state: &DelegationState, active: Vec<String>) -> Result<(), HandlerError> {
     let disabled = state
         .disabled_tools
         .lock()

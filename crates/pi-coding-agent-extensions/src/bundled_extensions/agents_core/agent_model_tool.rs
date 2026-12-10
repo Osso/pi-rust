@@ -145,12 +145,7 @@ pub async fn set_agent_model(
         |(provider, model_id)| format!("{provider}/{model_id}"),
     );
     let level = selection.thinking_level;
-    let mut details = json!({"agentId": params.agent_id});
-    if let Some((provider, model_id)) = selection.model {
-        details["provider"] = json!(provider);
-        details["modelId"] = json!(model_id);
-    }
-    details["thinkingLevel"] = json!(level);
+    let details = model_selection_details(&params.agent_id, selection);
     Ok(super::tool_results::tool_result(
         name + js_format!(
             " ({}) now uses {}, effort {}; applies from its next model request.",
@@ -160,6 +155,16 @@ pub async fn set_agent_model(
         ),
         details,
     ))
+}
+
+fn model_selection_details(agent_id: &JsString, selection: ChildModelSelection) -> serde_json::Value {
+    let mut details = json!({"agentId": agent_id});
+    if let Some((provider, model_id)) = selection.model {
+        details["provider"] = json!(provider);
+        details["modelId"] = json!(model_id);
+    }
+    details["thinkingLevel"] = json!(selection.thinking_level);
+    details
 }
 
 pub fn register_set_agent_model_tool(

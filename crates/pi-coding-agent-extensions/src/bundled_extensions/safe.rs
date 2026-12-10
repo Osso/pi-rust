@@ -16,8 +16,12 @@ const SAFE_COMMAND_ACTIONS: [&str; 3] = ["on", "off", "status"];
 
 pub fn safe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let enabled = Arc::new(AtomicBool::new(false));
+    register_safe_status_and_gate(pi, &enabled)?;
+    register_safe_command(pi, enabled)
+}
 
-    let session_start_enabled = Arc::clone(&enabled);
+fn register_safe_status_and_gate(pi: &ExtensionApi, enabled: &Arc<AtomicBool>) -> Result<(), HandlerError> {
+    let session_start_enabled = Arc::clone(enabled);
     pi.on_session_start(
         move |_event, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let enabled = session_start_enabled.load(Ordering::SeqCst);
@@ -29,7 +33,7 @@ pub fn safe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     )
     .map_err(HandlerError::new)?;
 
-    let gate_enabled = Arc::clone(&enabled);
+    let gate_enabled = Arc::clone(enabled);
     pi.register_tool_gate(Arc::new(
         move |event: ToolCallEvent,
               _ctx: ExtensionContext|
@@ -38,9 +42,10 @@ pub fn safe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             Box::pin(async move { Ok(block_disallowed_tool(&event, enabled)) })
         },
     ) as Arc<dyn ToolGate + Send + Sync>)
-        .map_err(HandlerError::new)?;
+        .map_err(HandlerError::new)
+}
 
-    let command_enabled = Arc::clone(&enabled);
+fn register_safe_command(pi: &ExtensionApi, command_enabled: Arc<AtomicBool>) -> Result<(), HandlerError> {
     let completions: ArgumentCompletions = Arc::new(|prefix: &JsString| {
         let matches: Vec<pi_js_compat::js_json::JsValue> = SAFE_COMMAND_ACTIONS
             .iter()

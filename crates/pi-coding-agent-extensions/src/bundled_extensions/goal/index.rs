@@ -217,59 +217,89 @@ fn register_manage_goal(
     evidence: &GoalReviewEvidenceController,
     runtime: &GoalExtensionRuntime,
 ) -> Result<(), HandlerError> {
-    let runtime_scheduler = runtime.completion_scheduler.clone();
-    let runtime_status = Arc::clone(&runtime.status);
-    let runtime_clear = Arc::clone(&runtime.clear_goal_schedules);
-    let review_goal = Arc::clone(review_goal);
-    let evidence = evidence.clone();
-    let goal_work_for_tool = runtime.goal_work.clone();
-    let mission_for_tool = runtime.mission.clone();
-    let completion_paused_goals = Arc::clone(&runtime.completion_paused_goals);
+    let tool = ManageGoalTool {
+        scheduler: runtime.completion_scheduler.clone(),
+        status: Arc::clone(&runtime.status),
+        clear_schedules: Arc::clone(&runtime.clear_goal_schedules),
+        review_goal: Arc::clone(review_goal),
+        evidence: evidence.clone(),
+        goal_work: runtime.goal_work.clone(),
+        mission: runtime.mission.clone(),
+        completion_paused_goals: Arc::clone(&runtime.completion_paused_goals),
+    };
     register_manage_goal_tool(
         pi,
-        Arc::new(move |params: ManageGoalParams, ctx: ExtensionContext| {
-            let review_goal = Arc::clone(&review_goal);
-            let evidence = evidence.clone();
-            let goal_work = goal_work_for_tool.clone();
-            let mission = mission_for_tool.clone();
-            let completion_paused_goals = Arc::clone(&completion_paused_goals);
-            let runtime_scheduler = runtime_scheduler.clone();
-            let is_completion_review_current = { runtime_scheduler.create_review_guard(&ctx) };
-            let on_completion_wait = completion_wait_callback(&runtime_scheduler);
-            let append_status = runtime_status.append_callback();
-            let before_goal_save: Arc<dyn Fn() -> Result<(), HandlerError> + Send + Sync> = {
-                let clear = Arc::clone(&runtime_clear);
-                let ctx = ctx.clone();
-                Arc::new(move || {
-                    clear(&ctx.session_manager()?.get_session_id());
-                    Ok(())
-                })
-            };
-            let consume = {
-                Arc::new(move |ctx: &ExtensionContext, goal: &Goal, count: usize| evidence.consume(ctx, goal, count))
-                    as Arc<dyn Fn(&ExtensionContext, &Goal, usize) -> Result<(), HandlerError> + Send + Sync>
-            };
-            Box::pin(async move {
-                let session_id = ctx.session_manager()?.get_session_id().clone();
-                let is_completion_review_current = Arc::from(is_completion_review_current?);
-                let result = manage_goal(ManageGoalContext {
-                    ctx: ctx.clone(),
-                    params,
-                    goal_work,
-                    mission,
-                    review_goal,
-                    consume_review_evidence: consume,
-                    on_completion_wait,
-                    append_status,
-                    is_completion_review_current,
-                    before_goal_save: Some(before_goal_save),
-                })
-                .await?;
-                record_completion_pause(&result, &ctx, session_id, &runtime_scheduler, &completion_paused_goals)?;
-                Ok(result)
-            }) as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
-        }),
+        Arc::new(move |params: ManageGoalParams, ctx: ExtensionContext| tool.call(params, ctx)),
     )
+}
+
+/// Runtime handles the `manage_goal` tool needs for each call.
+#[derive(Clone)]
+struct ManageGoalTool {
+    scheduler: CompletionWaitScheduler,
+    status: Arc<SupervisorStatusController>,
+    clear_schedules: ClearSessionSchedules,
+    review_goal: GoalEvidenceReview,
+    evidence: GoalReviewEvidenceController,
+    goal_work: GoalWorkStarter,
+    mission: MissionController,
+    completion_paused_goals: Arc<Mutex<HashMap<JsString, Goal>>>,
+}
+
+impl ManageGoalTool {
+    /// Captures the review epoch and callbacks now; the goal action runs when the future is polled.
+    fn call(
+        &self,
+        params: ManageGoalParams,
+        ctx: ExtensionContext,
+    ) -> BoxFuture<'static, Result<AgentToolResult, HandlerError>> {
+        let review_guard = self.scheduler.create_review_guard(&ctx);
+        let on_completion_wait = completion_wait_callback(&self.scheduler);
+        let append_status = self.status.append_callback();
+        let before_goal_save = clear_schedules_before_save(&self.clear_schedules, &ctx);
+        let consume_review_evidence = consume_evidence_callback(self.evidence.clone());
+        let tool = self.clone();
+        Box::pin(async move {
+            let session_id = ctx.session_manager()?.get_session_id().clone();
+            let result = manage_goal(ManageGoalContext {
+                ctx: ctx.clone(),
+                params,
+                goal_work: tool.goal_work,
+                mission: tool.mission,
+                review_goal: tool.review_goal,
+                consume_review_evidence,
+                on_completion_wait,
+                append_status,
+                is_completion_review_current: Arc::from(review_guard?),
+                before_goal_save: Some(before_goal_save),
+            })
+            .await?;
+            record_completion_pause(
+                &result,
+                &ctx,
+                session_id,
+                &tool.scheduler,
+                &tool.completion_paused_goals,
+            )?;
+            Ok(result)
+        })
+    }
+}
+
+fn clear_schedules_before_save(
+    clear: &ClearSessionSchedules,
+    ctx: &ExtensionContext,
+) -> Arc<dyn Fn() -> Result<(), HandlerError> + Send + Sync> {
+    let clear = Arc::clone(clear);
+    let ctx = ctx.clone();
+    Arc::new(move || {
+        clear(&ctx.session_manager()?.get_session_id());
+        Ok(())
+    })
+}
+
+fn consume_evidence_callback(evidence: GoalReviewEvidenceController) -> actions::ConsumeReviewEvidence {
+    Arc::new(move |ctx: &ExtensionContext, goal: &Goal, count: usize| evidence.consume(ctx, goal, count))
 }
 
 fn register_session_goal_handlers(
@@ -459,6 +489,21 @@ fn completion_wait_holds_agent_end(
     Ok(runtime.completion_scheduler.is_waiting(&session_id))
 }
 
+fn load_running_goal(ctx: &ExtensionContext) -> Result<Option<Goal>, HandlerError> {
+    let cwd = ctx.cwd()?;
+    let session = ctx.session_manager()?;
+    load_or_migrate_running_goal(&cwd, &session)
+}
+
+fn provider_retry_message(delay_ms: u64) -> String {
+    let seconds = delay_ms.div_ceil(1000);
+    format!(
+        "Goal continuation paused: provider rate limited; retrying in {}m {}s",
+        seconds / 60,
+        seconds % 60
+    )
+}
+
 fn idle_goal_selector(
     ctx: &ExtensionContext,
     event: &AgentEndEvent,
@@ -478,11 +523,7 @@ fn idle_goal_selector(
         select_goal_for_idle_review(GoalIdleSelection {
             event: &event,
             has_pending_messages: &has_pending_messages,
-            select_goal: || {
-                let cwd = ctx.cwd()?;
-                let session = ctx.session_manager()?;
-                load_or_migrate_running_goal(&cwd, &session)
-            },
+            select_goal: || load_running_goal(&ctx),
             clear_retry: || {
                 if let Ok(session) = ctx.session_manager() {
                     empty_for_retry.clear_session(&session.get_session_id());
@@ -491,13 +532,7 @@ fn idle_goal_selector(
             schedule_retry: |goal, retry| {
                 let delay_ms = empty_for_retry.schedule(ctx.clone(), goal, retry)?;
                 if matches!(retry, GoalRetry::Provider(_)) {
-                    let seconds = delay_ms.div_ceil(1000);
-                    let message = format!(
-                        "Goal continuation paused: provider rate limited; retrying in {}m {}s",
-                        seconds / 60,
-                        seconds % 60
-                    );
-                    status.append(&ctx, message, None, None)?;
+                    status.append(&ctx, provider_retry_message(delay_ms), None, None)?;
                 }
                 Ok(())
             },

@@ -85,13 +85,16 @@ impl RemoteChildSession {
         Ok(())
     }
 
-    async fn rpc(&self, command: JsValue) -> Result<JsValue, JsString> {
-        self.reattach_after_relink().await?;
-        let runtime_instance_id = self
-            .runtime_instance_id
+    fn current_runtime_instance_id(&self) -> JsString {
+        self.runtime_instance_id
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+            .clone()
+    }
+
+    async fn rpc(&self, command: JsValue) -> Result<JsValue, JsString> {
+        self.reattach_after_relink().await?;
+        let runtime_instance_id = self.current_runtime_instance_id();
         let data = self
             .hub
             .request(

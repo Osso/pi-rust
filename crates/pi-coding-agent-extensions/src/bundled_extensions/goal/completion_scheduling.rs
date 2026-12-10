@@ -131,15 +131,7 @@ async fn apply_completion_decision(
         GoalSupervisorResponse::Complete { .. } => (options.on_complete)(waiting.clone(), ctx.clone())?,
         GoalSupervisorResponse::Continue { instructions, .. } => (options.on_continue)(&ctx, instructions, display_id)?,
         GoalSupervisorResponse::Wait { reason, .. } => {
-            let callbacks = completion_wait_callbacks(
-                options,
-                &ctx,
-                completion_wait_message(reason, &waiting.completion_report),
-                display_id,
-            );
-            scheduler
-                .wait_for_agents_or_schedule_review(ctx.clone(), waiting.clone(), Vec::new(), callbacks)
-                .await?;
+            wait_again_for_completion(options, scheduler, reason, &waiting, &ctx, display_id).await?;
         }
         GoalSupervisorResponse::Pause { reason, .. } => (options.on_status)(
             ctx.clone(),
@@ -167,41 +159,73 @@ async fn apply_completion_decision(
     (options.consume_review_evidence)(ctx, waiting.goal, reviewed.evidence_count)
 }
 
+async fn wait_again_for_completion(
+    options: &CompletionSchedulingOptions,
+    scheduler: &GoalScheduler<CompletionWait, ReviewedGoalResponse>,
+    reason: &JsString,
+    waiting: &CompletionWait,
+    ctx: &ExtensionContext,
+    display_id: Option<&JsString>,
+) -> Result<(), HandlerError> {
+    let message = completion_wait_message(reason, &waiting.completion_report);
+    let callbacks = completion_wait_callbacks(options, ctx, message, display_id);
+    scheduler
+        .wait_for_agents_or_schedule_review(ctx.clone(), waiting.clone(), Vec::new(), callbacks)
+        .await
+}
+
+async fn review_waiting_completion(
+    options: Arc<CompletionSchedulingOptions>,
+    ctx: ExtensionContext,
+    waiting: CompletionWait,
+    wake_evidence: Option<JsValue>,
+) -> Result<ReviewedGoalResponse, HandlerError> {
+    let mut payload = JsObject::new();
+    payload.insert("objective".into(), JsValue::String(waiting.goal.objective));
+    payload.insert("completionReport".into(), JsValue::String(waiting.completion_report));
+    if let Some(evidence) = wake_evidence {
+        payload.insert("wakeEvidence".into(), evidence);
+    }
+    (options.review_goal)(GoalReviewInput {
+        kind: GoalReviewKind::GoalCompletionReview,
+        ctx,
+        payload,
+    })
+    .await
+}
+
+/// Lets the apply callback reach the scheduler that owns it without a strong cycle.
+type CompletionSchedulerSlot = Arc<std::sync::OnceLock<WeakGoalScheduler<CompletionWait, ReviewedGoalResponse>>>;
+
+fn upgrade_completion_scheduler(
+    slot: &CompletionSchedulerSlot,
+) -> Result<GoalScheduler<CompletionWait, ReviewedGoalResponse>, HandlerError> {
+    slot.get()
+        .and_then(WeakGoalScheduler::upgrade)
+        .ok_or_else(|| HandlerError::new("Completion scheduler is not initialized"))
+}
+
 pub fn create_completion_wait_scheduler(options: CompletionSchedulingOptions) -> CompletionWaitScheduler {
     let options = Arc::new(options);
     let review_options = options.clone();
     let apply_options = options.clone();
-    let scheduler_slot = Arc::new(std::sync::OnceLock::<
-        WeakGoalScheduler<CompletionWait, ReviewedGoalResponse>,
-    >::new());
+    let scheduler_slot: CompletionSchedulerSlot = Arc::default();
     let apply_slot = scheduler_slot.clone();
     let scheduler = create_goal_scheduler(GoalSchedulingOptions {
         pi: options.pi.clone(),
         review_goal: Arc::new(move |ctx, waiting: CompletionWait, _turn, wake_evidence| {
-            let options = review_options.clone();
-            Box::pin(async move {
-                let mut payload = JsObject::new();
-                payload.insert("objective".into(), JsValue::String(waiting.goal.objective));
-                payload.insert("completionReport".into(), JsValue::String(waiting.completion_report));
-                if let Some(evidence) = wake_evidence {
-                    payload.insert("wakeEvidence".into(), evidence);
-                }
-                (options.review_goal)(GoalReviewInput {
-                    kind: GoalReviewKind::GoalCompletionReview,
-                    ctx,
-                    payload,
-                })
-                .await
-            }) as BoxFuture<'static, Result<ReviewedGoalResponse, HandlerError>>
+            Box::pin(review_waiting_completion(
+                review_options.clone(),
+                ctx,
+                waiting,
+                wake_evidence,
+            )) as BoxFuture<'static, Result<ReviewedGoalResponse, HandlerError>>
         }),
         apply_decision: Arc::new(move |decision, waiting, ctx, _turn| {
             let options = apply_options.clone();
             let slot = apply_slot.clone();
             Box::pin(async move {
-                let scheduler = slot
-                    .get()
-                    .and_then(WeakGoalScheduler::upgrade)
-                    .ok_or_else(|| HandlerError::new("Completion scheduler is not initialized"))?;
+                let scheduler = upgrade_completion_scheduler(&slot)?;
                 apply_completion_decision(&options, &scheduler, decision, waiting, ctx).await
             })
         }),
@@ -210,6 +234,21 @@ pub fn create_completion_wait_scheduler(options: CompletionSchedulingOptions) ->
     });
     let _ = scheduler_slot.set(scheduler.downgrade());
     CompletionWaitScheduler { options, scheduler }
+}
+
+/// Records a continuation turn for the running goal and sends the Supervisor instructions.
+fn continue_running_goal(
+    pi: &ExtensionApi,
+    ctx: &ExtensionContext,
+    instructions: &JsString,
+    display_id: Option<&JsString>,
+) -> Result<(), HandlerError> {
+    let goal = load_or_migrate_running_goal(&ctx.cwd()?, &ctx.session_manager()?)?;
+    let Some(goal) = goal else {
+        return Ok(());
+    };
+    record_continuation_turn(&ctx.session_manager()?, &goal)?;
+    send_supervisor_instructions(pi, instructions, display_id)
 }
 
 /// Builds completion-wait callbacks that return a completed user goal to its active mission.
@@ -239,12 +278,7 @@ pub fn create_goal_completion_scheduler(
             mission_on_complete.continue_mission(&ctx, &work_on_complete)
         }),
         on_continue: Arc::new(move |ctx, instructions, display_id| {
-            let goal = load_or_migrate_running_goal(&ctx.cwd()?, &ctx.session_manager()?)?;
-            let Some(goal) = goal else {
-                return Ok(());
-            };
-            record_continuation_turn(&ctx.session_manager()?, &goal)?;
-            send_supervisor_instructions(&pi_on_continue, instructions, display_id)
+            continue_running_goal(&pi_on_continue, ctx, instructions, display_id)
         }),
         on_status: append_status,
         on_clear_status: Arc::new(move |session_id| status.clear_session(session_id)),

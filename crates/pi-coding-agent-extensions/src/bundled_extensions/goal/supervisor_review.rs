@@ -107,30 +107,35 @@ pub fn review_goal_with_resident_supervisor(
         let unregister = input.ctx.register_supervisor_review_cancellation(Arc::new(move || {
             cancellation.abort(None);
         }))?;
-        let result = async {
-            let control_db_path = get_control_db_path(&get_user_state_root().map_err(HandlerError::from)?);
-            let cwd = input.ctx.cwd()?;
-            let session = input.ctx.session_manager()?;
-            let sender_session_id = session.get_session_id();
-            let project_id = resolve_supervisor_project_for_cwd(&cwd, &kb_dir).map_err(HandlerError::new)?;
-            let response = request_supervisor_decision(&RequestSupervisorDecisionInput {
-                control_db_path,
-                kind: request_kind(input.kind),
-                payload: input.payload,
-                project_id,
-                sender_session_id,
-                sender_agent_id: None,
-                timeout_ms: GOAL_REVIEW_TIMEOUT_MS as f64,
-                signal: Some(controller.signal()),
-            })
-            .await
-            .map_err(|error| HandlerError::new(error.to_string()))?;
-            decode_goal_review_response(response)
-        }
-        .await;
+        let result = request_goal_review_decision(input, &kb_dir, controller.signal()).await;
         unregister();
         result
     })
+}
+
+async fn request_goal_review_decision(
+    input: GoalReviewInput,
+    kb_dir: &JsString,
+    signal: pi_js_compat::abort::AbortSignal,
+) -> Result<GoalSupervisorResponse, HandlerError> {
+    let control_db_path = get_control_db_path(&get_user_state_root().map_err(HandlerError::from)?);
+    let cwd = input.ctx.cwd()?;
+    let session = input.ctx.session_manager()?;
+    let sender_session_id = session.get_session_id();
+    let project_id = resolve_supervisor_project_for_cwd(&cwd, kb_dir).map_err(HandlerError::new)?;
+    let response = request_supervisor_decision(&RequestSupervisorDecisionInput {
+        control_db_path,
+        kind: request_kind(input.kind),
+        payload: input.payload,
+        project_id,
+        sender_session_id,
+        sender_agent_id: None,
+        timeout_ms: GOAL_REVIEW_TIMEOUT_MS as f64,
+        signal: Some(signal),
+    })
+    .await
+    .map_err(|error| HandlerError::new(error.to_string()))?;
+    decode_goal_review_response(response)
 }
 
 fn decode_goal_review_response(response: SupervisorResponseKind) -> Result<GoalSupervisorResponse, HandlerError> {

@@ -421,21 +421,37 @@ fn register_display_cleanup(
     }));
 }
 
+fn grouped_display_id(data: Option<&Value>) -> Option<&JsString> {
+    data.and_then(|data| data.get("displayId"))
+        .and_then(Value::as_string)
+        .filter(|id| !id.is_empty())
+}
+
+/// Re-rendering the first persisted entry uses the latest grouped details.
+fn latest_grouped_details(
+    display: Option<&SupervisorDisplay>,
+    message: JsString,
+    review_at: Option<JsString>,
+) -> (JsString, Option<JsString>) {
+    display
+        .map(|display| (display.message.clone(), display.review_at.clone()))
+        .unwrap_or((message, review_at))
+}
+
+fn run_countdown_cleanup(display: Option<&mut SupervisorDisplay>) {
+    if let Some(cleanup) = display.and_then(|display| display.cleanup_countdown.take()) {
+        cleanup();
+    }
+}
+
 pub fn create_supervisor_status_entry_renderer(refresher: WaitCountdownRefresher) -> EntryRenderer {
     static NEXT_RENDERER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let renderer_id = NEXT_RENDERER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     std::sync::Arc::new(move |entry, options, theme| {
         let (message, review_at) = status_details(entry.data.as_ref());
-        let display_id = entry
-            .data
-            .as_ref()
-            .and_then(|data| data.get("displayId"))
-            .and_then(Value::as_string)
-            .filter(|id| !id.is_empty());
-        let key = (
-            renderer_id,
-            display_id.map_or_else(|| entry.id.clone(), |id| options.session_id.clone() + ":" + id.clone()),
-        );
+        let group = grouped_display_id(entry.data.as_ref())
+            .map_or_else(|| entry.id.clone(), |id| options.session_id.clone() + ":" + id.clone());
+        let key = (renderer_id, group);
         DISPLAYS.with_borrow_mut(|displays| {
             if let Some(display) = displays.get_mut(&key)
                 && display.entry_id != entry.id
@@ -443,18 +459,9 @@ pub fn create_supervisor_status_entry_renderer(refresher: WaitCountdownRefresher
                 update_grouped_display(display, &message, &review_at, &refresher);
                 return None;
             }
-            // Re-rendering the first persisted entry uses the latest grouped details.
-            let (message, review_at) = displays
-                .get(&key)
-                .map(|display| (display.message.clone(), display.review_at.clone()))
-                .unwrap_or((message, review_at));
+            let (message, review_at) = latest_grouped_details(displays.get(&key), message, review_at);
             let component = create_status_component(&message, review_at.as_ref(), theme);
-            if let Some(cleanup) = displays
-                .get_mut(&key)
-                .and_then(|display| display.cleanup_countdown.take())
-            {
-                cleanup();
-            }
+            run_countdown_cleanup(displays.get_mut(&key));
             let mut display = SupervisorDisplay {
                 entry_id: entry.id.clone(),
                 message,

@@ -154,32 +154,11 @@ pub fn send_agent_message(
     ctx: Option<&ExtensionContext>,
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<AgentToolResult, HandlerError> {
-    use super::session_message_route::{
-        is_remote_session_message, normalize_federation_route, session_message_route_error,
-    };
+    use super::session_message_route::{is_remote_session_message, session_message_route_error};
     let sender = current_message_sender_id(ctx)?;
-    let to_host = match normalize_federation_route(params.to_host.as_ref(), ctx) {
-        Ok(to_host) => to_host,
+    let params = match normalize_send_route(params, ctx) {
+        Ok(normalized) => normalized,
         Err(reason) => return route_error_result(store, params, ctx, sender, reason),
-    };
-    if to_host
-        .as_ref()
-        .is_some_and(|host| host.units().contains(&u16::from(b'@')))
-        && params.message.is_empty()
-    {
-        return route_error_result(
-            store,
-            params,
-            ctx,
-            sender,
-            "Federated messages require a nonempty body.".into(),
-        );
-    }
-    // Treat an empty toSessionId the same as an absent one at each routing branch.
-    let params = SendAgentMessageParams {
-        to_host,
-        to_session_id: params.to_session_id.clone().filter(|id| !id.is_empty()),
-        ..params.clone()
     };
     let params = &params;
     let db = ctx.map(ExtensionContext::control_db_path).transpose()?.flatten();
@@ -202,6 +181,25 @@ pub fn send_agent_message(
         return Ok(closed_child_error);
     }
     send_agent_message_from_current_sender(store, params, ctx, on_session_message_sent)
+}
+
+fn normalize_send_route(
+    params: &SendAgentMessageParams,
+    ctx: Option<&ExtensionContext>,
+) -> Result<SendAgentMessageParams, JsString> {
+    let to_host = super::session_message_route::normalize_federation_route(params.to_host.as_ref(), ctx)?;
+    let is_federated = to_host
+        .as_ref()
+        .is_some_and(|host| host.units().contains(&u16::from(b'@')));
+    if is_federated && params.message.is_empty() {
+        return Err("Federated messages require a nonempty body.".into());
+    }
+    // Treat an empty toSessionId the same as an absent one at each routing branch.
+    Ok(SendAgentMessageParams {
+        to_host,
+        to_session_id: params.to_session_id.clone().filter(|id| !id.is_empty()),
+        ..params.clone()
+    })
 }
 
 fn route_error_result(
@@ -267,42 +265,51 @@ fn send_agent_message_from_current_sender(
             }),
         ));
     };
-    let sender = store.get_agent(&sender_id);
+    match send_mailbox_message_as(store, &sender_id, params)? {
+        crate::core::multi_agent_store::MailboxMessageCommandResult::Ok { agent, message } => {
+            deliver_sent_agent_message(store, &agent, &message, params, ctx, on_session_message_sent)
+        }
+        other => Ok(mailbox_send_failure_result(&other, &sender_id, params)),
+    }
+}
+
+fn send_mailbox_message_as(
+    store: &MultiAgentStore,
+    sender_id: &JsString,
+    params: &SendAgentMessageParams,
+) -> Result<crate::core::multi_agent_store::MailboxMessageCommandResult, HandlerError> {
     let message_input = SendMailboxMessageInput {
         file_refs: params.file_refs.clone(),
         body: params.message.clone(),
         thread_id: params.thread_id.clone(),
         to_agent_id: params.to_agent_id.clone(),
     };
-    let sent = match &sender {
-        Some(sender) => store
-            .send_mailbox_message(&sender.id, sender.revision, &message_input)
-            .map_err(|error| HandlerError::new(error.message))?,
-        None => store
-            .send_main_thread_mailbox_message(&message_input)
-            .map_err(|error| HandlerError::new(error.message))?,
+    let sent = match store.get_agent(sender_id) {
+        Some(sender) => store.send_mailbox_message(&sender.id, sender.revision, &message_input),
+        None => store.send_main_thread_mailbox_message(&message_input),
     };
-    match sent {
-        crate::core::multi_agent_store::MailboxMessageCommandResult::Ok { agent, message } => {
-            deliver_sent_agent_message(store, &agent, &message, params, ctx, on_session_message_sent)
-        }
-        other => {
-            let error = mailbox_error_name(&other);
-            let current = mailbox_error_current(&other).unwrap_or_else(|| empty_agent(&sender_id));
-            Ok(tool_result(
-                js_format!(
-                    "Could not send agent message from {} to {}: {}",
-                    sender_id,
-                    format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref()),
-                    error
-                ),
-                json!({
-                    "agent": current,
-                    "message": empty_direct_message(&sender_id, &params.to_agent_id, &params.message),
-                }),
-            ))
-        }
-    }
+    sent.map_err(|error| HandlerError::new(error.message))
+}
+
+fn mailbox_send_failure_result(
+    failure: &crate::core::multi_agent_store::MailboxMessageCommandResult,
+    sender_id: &JsString,
+    params: &SendAgentMessageParams,
+) -> AgentToolResult {
+    let error = mailbox_error_name(failure);
+    let current = mailbox_error_current(failure).unwrap_or_else(|| empty_agent(sender_id));
+    tool_result(
+        js_format!(
+            "Could not send agent message from {} to {}: {}",
+            sender_id,
+            format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref()),
+            error
+        ),
+        json!({
+            "agent": current,
+            "message": empty_direct_message(sender_id, &params.to_agent_id, &params.message),
+        }),
+    )
 }
 
 fn mailbox_error_name(result: &crate::core::multi_agent_store::MailboxMessageCommandResult) -> &'static str {
@@ -376,7 +383,7 @@ fn deliver_sent_agent_message(
             message,
             to_session_id,
             ctx,
-            (!is_main_runtime_target(&params.to_agent_id)).then(|| params.to_agent_id.clone()),
+            runtime_target_agent_id(params),
             params.to_host.clone(),
         )?,
         None => enqueue_runtime_mailbox_store_message(store, message, ctx)?,
@@ -447,7 +454,43 @@ fn send_main_runtime_session_message(
         ));
     };
 
-    let message = store
+    let message = record_outbound_session_message(store, params, sender_id)?;
+    let target_agent_id = runtime_target_agent_id(params);
+    let to_host = params.to_host.clone();
+    if !enqueue_runtime_session_message(store, &message, &to_session_id, ctx, target_agent_id, to_host)? {
+        return session_transport_unavailable(store, &message, params, &sender);
+    }
+    let remote = super::session_message_route::is_remote_session_message(params);
+    if !remote && let Some(callback) = on_session_message_sent {
+        callback(&message, &to_session_id)?;
+    }
+    Ok(tool_result(
+        session_message_sent_text(params, &to_session_id, remote),
+        json!({"agent": sender, "message": message}),
+    ))
+}
+
+fn session_transport_unavailable(
+    store: &MultiAgentStore,
+    message: &AgentMailboxMessage,
+    params: &SendAgentMessageParams,
+    sender: &AgentSnapshot,
+) -> Result<AgentToolResult, HandlerError> {
+    let failed_message = mark_failed_mailbox_transport_message(store, message)?;
+    Ok(tool_result(
+        JsString::from("Could not send runtime session message to ")
+            + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
+            + ": runtime mailbox transport is unavailable.",
+        json!({"agent": sender, "message": failed_message}),
+    ))
+}
+
+fn record_outbound_session_message(
+    store: &MultiAgentStore,
+    params: &SendAgentMessageParams,
+    sender_id: JsString,
+) -> Result<AgentMailboxMessage, HandlerError> {
+    store
         .record_outbound_session_message(&RecordOutboundSessionMessageInput {
             file_refs: params.file_refs.clone(),
             body: params.message.clone(),
@@ -455,39 +498,24 @@ fn send_main_runtime_session_message(
             thread_id: params.thread_id.clone(),
             to_agent_id: params.to_agent_id.clone(),
         })
-        .map_err(|error| HandlerError::new(error.message))?;
-    if !enqueue_runtime_session_message(
-        store,
-        &message,
-        &to_session_id,
-        ctx,
-        (!is_main_runtime_target(&params.to_agent_id)).then(|| params.to_agent_id.clone()),
-        params.to_host.clone(),
-    )? {
-        let failed_message = mark_failed_mailbox_transport_message(store, &message)?;
-        return Ok(tool_result(
-            JsString::from("Could not send runtime session message to ")
-                + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
-                + ": runtime mailbox transport is unavailable.",
-            json!({"agent": sender, "message": failed_message}),
-        ));
+        .map_err(|error| HandlerError::new(error.message))
+}
+
+fn session_message_sent_text(params: &SendAgentMessageParams, to_session_id: &JsString, remote: bool) -> JsString {
+    if remote {
+        JsString::from("Queued message to session ")
+            + to_session_id
+            + " for relay to host "
+            + params.to_host.clone().unwrap_or_default()
+            + "."
+    } else {
+        JsString::from("Sent message to session ") + to_session_id + "."
     }
-    let remote = super::session_message_route::is_remote_session_message(params);
-    if !remote && let Some(callback) = on_session_message_sent {
-        callback(&message, &to_session_id)?;
-    }
-    Ok(tool_result(
-        if remote {
-            JsString::from("Queued message to session ")
-                + &to_session_id
-                + " for relay to host "
-                + params.to_host.clone().unwrap_or_default()
-                + "."
-        } else {
-            JsString::from("Sent message to session ") + &to_session_id + "."
-        },
-        json!({"agent": sender, "message": message}),
-    ))
+}
+
+/// Agent id that the runtime recipient carries; main-thread targets address the session itself.
+fn runtime_target_agent_id(params: &SendAgentMessageParams) -> Option<JsString> {
+    (!is_main_runtime_target(&params.to_agent_id)).then(|| params.to_agent_id.clone())
 }
 
 pub fn contact_parent(
@@ -500,15 +528,8 @@ pub fn contact_parent(
         None => None,
     };
     let Some(current_agent_id) = current_agent_id else {
-        return Ok(tool_result(
-            "Could not contact parent: agent runtime identity is unavailable.",
-            json!({
-                "agent": empty_agent(""),
-                "message": empty_parent_request(&JsString::default(), &params.message),
-            }),
-        ));
+        return Ok(contact_identity_unavailable(params));
     };
-
     let contacted = store
         .contact_parent(
             &current_agent_id,
@@ -534,6 +555,16 @@ pub fn contact_parent(
             ))
         }
     }
+}
+
+fn contact_identity_unavailable(params: &ContactParentParams) -> AgentToolResult {
+    tool_result(
+        "Could not contact parent: agent runtime identity is unavailable.",
+        json!({
+            "agent": empty_agent(""),
+            "message": empty_parent_request(&JsString::default(), &params.message),
+        }),
+    )
 }
 
 fn parent_contact_error(
@@ -659,8 +690,15 @@ pub fn register_mailbox_tools(
     store: Arc<MultiAgentStore>,
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<(), crate::core::extensions::types::HandlerError> {
-    let send_store = Arc::clone(&store);
-    let send_callback = on_session_message_sent.cloned();
+    register_send_agent_message_tool(pi, Arc::clone(&store), on_session_message_sent.cloned())?;
+    register_contact_parent_tool(pi, store)
+}
+
+fn register_send_agent_message_tool(
+    pi: &ExtensionApi,
+    send_store: Arc<MultiAgentStore>,
+    send_callback: Option<OnSessionMessageSent>,
+) -> Result<(), crate::core::extensions::types::HandlerError> {
     pi.register_tool(tool_definition(
         "send_agent_message",
         "Send Agent Message",
@@ -679,8 +717,13 @@ pub fn register_mailbox_tools(
                 send_agent_message(&store, &params, ctx.as_ref(), callback.as_ref())
             })
         }),
-    ))?;
+    ))
+}
 
+fn register_contact_parent_tool(
+    pi: &ExtensionApi,
+    store: Arc<MultiAgentStore>,
+) -> Result<(), crate::core::extensions::types::HandlerError> {
     pi.register_tool(tool_definition(
         "contact_parent",
         "Contact Parent",

@@ -1,0 +1,128 @@
+//! Dispatch of attached-session agents onto a reserved runtime.
+
+use super::*;
+
+pub fn dispatch_attached_session_agent(
+    input: &AttachSessionDispatchInput,
+) -> Result<Option<AgentSnapshot>, HandlerError> {
+    let Some(reserved_runtime) = reserve_attached_runtime(input)? else {
+        return Ok(None);
+    };
+    let target = register_attached_ownership(input, &reserved_runtime)?;
+    let Some(create_attached_session) = input.create_attached_session.clone() else {
+        return Ok(None);
+    };
+    let dispatch_input = input.clone();
+    let dispatch_runtime = Arc::clone(&reserved_runtime);
+    let dispatched = start_tool_dispatch(&StartToolDispatchInput {
+        agent: target.clone(),
+        desktop_notifier: Arc::clone(&input.desktop_notifier),
+        dispatch: Arc::new(move || {
+            dispatch_reserved_attached_child_session(
+                &dispatch_input,
+                create_attached_session.clone(),
+                Arc::clone(&dispatch_runtime),
+            )
+        }),
+        dispatches: Arc::clone(&input.dispatches),
+        handles: input.handles.clone(),
+        reserved_runtime: Arc::clone(&reserved_runtime),
+        store: Arc::clone(&input.store),
+        waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),
+    });
+    release_ownership_after_dispatch(&input.dispatches, &input.ownerships, &target.id);
+    Ok(Some(dispatched))
+}
+
+fn register_attached_ownership(
+    input: &AttachSessionDispatchInput,
+    reserved_runtime: &Arc<OwnedAgentRuntime>,
+) -> Result<AgentSnapshot, HandlerError> {
+    let target = reserved_runtime.lifecycle.agent.clone();
+    input
+        .ownerships
+        .lock()
+        .expect("ownerships")
+        .insert(target.id.clone(), Arc::clone(reserved_runtime));
+    input
+        .store
+        .publish_lifecycle_coordinator_snapshot(&target)
+        .map_err(|error| HandlerError::new(error.message))?;
+    Ok(target)
+}
+
+fn reserve_attached_runtime(
+    input: &AttachSessionDispatchInput,
+) -> Result<Option<Arc<OwnedAgentRuntime>>, HandlerError> {
+    let Some(coordinator) = create_lifecycle_coordinator(&input.store) else {
+        return Ok(None);
+    };
+    let owner_session_id = input.ctx.session_manager()?.get_session_id();
+    let acquired = coordinator
+        .acquire_attached_runtime(&input.target, &owner_session_id)
+        .map_err(|error| HandlerError::new(error.message()))?;
+    match acquired {
+        crate::core::session_control_db::AcquireAttachedRuntimeOwnershipResult::Ok { agent, ownership } => {
+            Ok(Some(Arc::new(OwnedAgentRuntime {
+                abort_controller: pi_js_compat::abort::AbortController::default(),
+                coordinator,
+                lifecycle: OwnedLifecycleCommandInput {
+                    agent: *agent,
+                    ownership: *ownership,
+                },
+            })))
+        }
+        crate::core::session_control_db::AcquireAttachedRuntimeOwnershipResult::Err { .. } => Ok(None),
+    }
+}
+
+fn dispatch_reserved_attached_child_session(
+    input: &AttachSessionDispatchInput,
+    create_attached_session: AttachedSessionFactory,
+    reserved_runtime: Arc<OwnedAgentRuntime>,
+) -> BoxFuture<'static, Result<AgentSnapshot, pi_js_compat::js_json::JsString>> {
+    let factory = attached_child_session_factory(input, create_attached_session);
+    if reserved_runtime.lifecycle.agent.lifecycle != AgentLifecycle::WaitingForInput {
+        return run_agent_session(RunAgentSessionInput {
+            create_child_session: factory,
+            created_session: None,
+            ctx: input.ctx.clone(),
+            expected_restore_generation: None,
+            handles: input.handles.clone(),
+            prompt: input.prompt.clone(),
+            reserved_runtime: Arc::clone(&reserved_runtime),
+            running_agent: reserved_runtime.lifecycle.agent.clone(),
+            store: Arc::clone(&input.store),
+        });
+    }
+    Box::pin(dispatch_reserved_agent_session(DispatchReservedAgentSessionInput {
+        create_child_session: factory,
+        ctx: input.ctx.clone(),
+        handles: input.handles.clone(),
+        prompt: input.prompt.clone(),
+        reserved_runtime,
+        store: Arc::clone(&input.store),
+    }))
+}
+
+fn attached_child_session_factory(
+    input: &AttachSessionDispatchInput,
+    create_attached_session: AttachedSessionFactory,
+) -> ChildAgentSessionFactory {
+    let session_path = input
+        .target
+        .transcript
+        .as_ref()
+        .and_then(|transcript| transcript.path.clone())
+        .unwrap_or_default();
+    ChildAgentSessionFactory::new(move |dispatch_input: ChildAgentDispatchInput| {
+        create_attached_session.call(AttachedSessionFactoryInput {
+            active_tool_call_id: dispatch_input.active_tool_call_id,
+            agent: dispatch_input.agent,
+            ctx: dispatch_input.ctx,
+            prompt: dispatch_input.prompt,
+            signal: dispatch_input.signal,
+            session_path: session_path.clone(),
+        })
+    })
+}

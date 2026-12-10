@@ -316,21 +316,27 @@ pub fn request_agent_steering(
         .map_err(|error| HandlerError::new(error.message()))?;
     match steered {
         SteeringCommandResult::Ok { agent, message } => {
-            store
-                .publish_lifecycle_coordinator_steering(&agent, &message)
-                .map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
-            if let Some(runtime_handles) = runtime_handles {
-                runtime_handles
-                    .wait_wake_listeners
-                    .emit(&WaitAgentsWakeUp::steering(Some(agent.id.clone())));
-            }
-            Ok(AgentSteeringRequestResult::Ok {
-                agent: *agent,
-                message: *message,
-            })
+            publish_accepted_steering(store, runtime_handles, *agent, *message)
         }
         SteeringCommandResult::Err { error } => Ok(steering_rejected(&current, &params.message, error.as_str())),
     }
+}
+
+fn publish_accepted_steering(
+    store: &Arc<MultiAgentStore>,
+    runtime_handles: Option<&MultiAgentRuntimeHandles>,
+    agent: AgentSnapshot,
+    message: AgentMailboxMessage,
+) -> Result<AgentSteeringRequestResult, HandlerError> {
+    store
+        .publish_lifecycle_coordinator_steering(&agent, &message)
+        .map_err(|error| HandlerError::from(pi_ai::request::CallbackError::from(error)))?;
+    if let Some(runtime_handles) = runtime_handles {
+        runtime_handles
+            .wait_wake_listeners
+            .emit(&WaitAgentsWakeUp::steering(Some(agent.id.clone())));
+    }
+    Ok(AgentSteeringRequestResult::Ok { agent, message })
 }
 
 pub fn steer_agent(
@@ -339,28 +345,9 @@ pub fn steer_agent(
     params: &SteerAgentParams,
     ctx: Option<&ExtensionContext>,
 ) -> Result<AgentToolResult, HandlerError> {
-    let persistence = store.get_persistence_target();
-    let ctx_control_db_path = match ctx {
-        Some(ctx) => ctx.control_db_path()?,
-        None => None,
-    };
-    let control_db_path =
-        ctx_control_db_path.or_else(|| persistence.as_ref().map(|value| value.control_db_path.clone()));
-    let sender_id = current_steering_sender_id(ctx)?;
-    let has_steering_identity = ctx.is_some() && control_db_path.is_some() && sender_id.is_some();
-    if !has_steering_identity {
-        return Ok(steering_identity_unavailable(params));
-    }
-    let Some(ctx) = ctx else {
+    let Some(binding) = read_steering_binding(store, ctx)? else {
         return Ok(steering_identity_unavailable(params));
     };
-    let Some(control_db_path) = control_db_path else {
-        return Ok(steering_identity_unavailable(params));
-    };
-    let Some(sender_id) = sender_id else {
-        return Ok(steering_identity_unavailable(params));
-    };
-    let session_id = ctx.session_manager()?.get_session_id();
     let steered = request_agent_steering(
         store,
         &AgentSteeringRequest {
@@ -370,26 +357,50 @@ pub fn steer_agent(
             from_user: None,
             target_checkpoint: params.target_checkpoint,
         },
-        &AgentSteeringRuntimeBinding {
-            actor_agent_id: if sender_id == "supervisor" {
-                None
-            } else {
-                Some(sender_id)
-            },
-            control_db_path,
-            session_id,
-        },
+        &binding,
         Some(runtime_handles),
     )?;
+    Ok(steering_tool_result(steered))
+}
+
+/// Resolves the caller's steering identity; `None` when the context, control DB or sender is unknown.
+fn read_steering_binding(
+    store: &Arc<MultiAgentStore>,
+    ctx: Option<&ExtensionContext>,
+) -> Result<Option<AgentSteeringRuntimeBinding>, HandlerError> {
+    let persistence = store.get_persistence_target();
+    let ctx_control_db_path = match ctx {
+        Some(ctx) => ctx.control_db_path()?,
+        None => None,
+    };
+    let control_db_path =
+        ctx_control_db_path.or_else(|| persistence.as_ref().map(|value| value.control_db_path.clone()));
+    let sender_id = current_steering_sender_id(ctx)?;
+    let (Some(ctx), Some(control_db_path), Some(sender_id)) = (ctx, control_db_path, sender_id) else {
+        return Ok(None);
+    };
+    let session_id = ctx.session_manager()?.get_session_id();
+    let actor_agent_id = if sender_id == "supervisor" {
+        None
+    } else {
+        Some(sender_id)
+    };
+    Ok(Some(AgentSteeringRuntimeBinding {
+        actor_agent_id,
+        control_db_path,
+        session_id,
+    }))
+}
+
+fn steering_tool_result(steered: AgentSteeringRequestResult) -> AgentToolResult {
     match steered {
-        AgentSteeringRequestResult::Ok { agent, message } => Ok(tool_result(
+        AgentSteeringRequestResult::Ok { agent, message } => tool_result(
             JsString::from("Queued steering for ") + &agent.display_name + ".",
             pi_js_compat::js_json!({"agent": agent, "message": message}),
-        )),
-        AgentSteeringRequestResult::Err { agent, message, error } => Ok(tool_result(
-            error,
-            pi_js_compat::js_json!({"agent": agent, "message": message}),
-        )),
+        ),
+        AgentSteeringRequestResult::Err { agent, message, error } => {
+            tool_result(error, pi_js_compat::js_json!({"agent": agent, "message": message}))
+        }
     }
 }
 
@@ -430,6 +441,41 @@ pub fn close_idle_agent_without_runtime(
         .publish_lifecycle_coordinator_snapshot(&aborted)
         .map_err(|error| HandlerError::new(error.message))?;
     Ok(CancelReservedAgentResult::Ok { agent: *aborted })
+}
+
+fn find_reserved_runtime(
+    runtime_handles: &MultiAgentRuntimeHandles,
+    agent_id: &JsString,
+) -> Option<Arc<OwnedAgentRuntime>> {
+    runtime_handles
+        .ownerships
+        .lock()
+        .expect("ownerships")
+        .get(agent_id)
+        .cloned()
+}
+
+/// Requests cancellation through the owned runtime and publishes the cancelling snapshot;
+/// `None` when the coordinator rejects the mutation.
+fn request_reserved_cancellation(
+    store: &Arc<MultiAgentStore>,
+    reserved_runtime: &OwnedAgentRuntime,
+    current: &AgentSnapshot,
+) -> Result<Option<AgentSnapshot>, HandlerError> {
+    let cancelling = reserved_runtime
+        .coordinator
+        .request_cancellation(&OwnedLifecycleCommandInput {
+            agent: current.clone(),
+            ownership: reserved_runtime.lifecycle.ownership.clone(),
+        })
+        .map_err(|error| HandlerError::new(error.message()))?;
+    let crate::core::lifecycle_coordinator::LifecycleCommandResult::Ok { agent } = cancelling else {
+        return Ok(None);
+    };
+    store
+        .publish_lifecycle_coordinator_snapshot(&agent)
+        .map_err(|error| HandlerError::new(error.message))?;
+    Ok(Some(*agent))
 }
 
 /// `already_terminal` says whether the agent was terminal before this close request. An agent
@@ -475,13 +521,7 @@ async fn cancel_one_owned_agent_runtime(
     if !is_active_lifecycle(current.lifecycle) {
         return Ok(CancelReservedAgentResult::Ok { agent: current });
     }
-    let reserved_runtime = runtime_handles
-        .ownerships
-        .lock()
-        .expect("ownerships")
-        .get(agent_id)
-        .cloned();
-    let Some(reserved_runtime) = reserved_runtime else {
+    let Some(reserved_runtime) = find_reserved_runtime(runtime_handles, agent_id) else {
         if current.lifecycle == AgentLifecycle::WaitingForInput {
             return close_idle_agent_without_runtime(store, &current, owner_session_id);
         }
@@ -492,25 +532,12 @@ async fn cancel_one_owned_agent_runtime(
             suppress_terminal_notification,
         );
     };
-    let cancelling = reserved_runtime
-        .coordinator
-        .request_cancellation(&OwnedLifecycleCommandInput {
-            agent: current.clone(),
-            ownership: reserved_runtime.lifecycle.ownership.clone(),
-        })
-        .map_err(|error| HandlerError::new(error.message()))?;
-    let cancelling_agent = match cancelling {
-        crate::core::lifecycle_coordinator::LifecycleCommandResult::Ok { agent } => *agent,
-        crate::core::lifecycle_coordinator::LifecycleCommandResult::Err { .. } => {
-            return Ok(CancelReservedAgentResult::Err {
-                error: CancelReservedError::MutationRejected,
-                agent: Some(current),
-            });
-        }
+    let Some(cancelling_agent) = request_reserved_cancellation(store, &reserved_runtime, &current)? else {
+        return Ok(CancelReservedAgentResult::Err {
+            error: CancelReservedError::MutationRejected,
+            agent: Some(current),
+        });
     };
-    store
-        .publish_lifecycle_coordinator_snapshot(&cancelling_agent)
-        .map_err(|error| HandlerError::new(error.message))?;
     abort_agent_handle_safely(store, agent_id);
     wait_for_cancelled_dispatch(runtime_handles, agent_id).await?;
     Ok(CancelReservedAgentResult::Ok {

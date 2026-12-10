@@ -145,6 +145,15 @@ impl WaitWakeListeners {
     }
 }
 
+/// The permission of agents that inherit no parent policy.
+pub fn narrowed_on_request_permission() -> AgentPermission {
+    AgentPermission {
+        policy: "on-request".into(),
+        inherited_from: None,
+        narrowed: true,
+    }
+}
+
 pub fn empty_agent(agent_id: impl Into<JsString>) -> AgentSnapshot {
     let agent_id = agent_id.into();
     let timestamp = "1970-01-01T00:00:00.000Z".to_owned();
@@ -164,11 +173,7 @@ pub fn empty_agent(agent_id: impl Into<JsString>) -> AgentSnapshot {
         worktree: None,
         model: None,
         account: None,
-        permission: AgentPermission {
-            policy: "on-request".into(),
-            inherited_from: None,
-            narrowed: true,
-        },
+        permission: narrowed_on_request_permission(),
         slot: None,
         transcript: None,
         event_stream: None,

@@ -70,14 +70,9 @@ async fn review_goal_set_objective(
     let cwd = ctx.cwd()?;
     let session = ctx.session_manager()?;
     let active_goal = load_or_migrate_active_goal(&cwd, &session)?;
-    let mut payload = Map::new();
-    if let Some(active_goal) = &active_goal {
-        payload.insert("currentObjective".into(), Value::String(active_goal.objective.clone()));
-    }
-    payload.insert("proposedObjective".into(), Value::String(proposed_objective.to_owned()));
     let reviewed = review_goal(GoalReviewInput {
         kind: GoalReviewKind::GoalSetReview,
-        payload,
+        payload: goal_set_review_payload(active_goal.as_ref(), proposed_objective),
         ctx: ctx.clone(),
     })
     .await?;
@@ -92,19 +87,42 @@ async fn review_goal_set_objective(
             empty_details(),
         )));
     }
-    match reviewed.decision {
-        GoalSupervisorResponse::Set { objective, .. } => Ok(Ok(match &active_goal {
+    Ok(reviewed_set_objective(reviewed.decision, active_goal.as_ref()))
+}
+
+fn goal_set_review_payload(active_goal: Option<&Goal>, proposed_objective: &JsString) -> Map {
+    let mut payload = Map::new();
+    if let Some(active_goal) = active_goal {
+        payload.insert("currentObjective".into(), Value::String(active_goal.objective.clone()));
+    }
+    payload.insert("proposedObjective".into(), Value::String(proposed_objective.to_owned()));
+    payload
+}
+
+/// The approved objective (without scope repeated from the active goal), or the rejection result.
+fn reviewed_set_objective(
+    decision: GoalSupervisorResponse,
+    active_goal: Option<&Goal>,
+) -> Result<JsString, AgentToolResult> {
+    match decision {
+        GoalSupervisorResponse::Set { objective, .. } => Ok(match active_goal {
             Some(active_goal) => deduplicate_current_goal_scope(&JsString::from(&objective), &active_goal.objective),
             None => objective,
-        })),
-        decision => {
-            let reason = decision_reason(&decision);
-            Ok(Err(text_result(
-                JsString::from("Goal not set: ") + &reason,
-                empty_details(),
-            )))
-        }
+        }),
+        decision => Err(text_result(
+            JsString::from("Goal not set: ") + &decision_reason(&decision),
+            empty_details(),
+        )),
     }
+}
+
+fn objective_details(goal: Option<&Goal>) -> Value {
+    let Some(goal) = goal else {
+        return empty_details();
+    };
+    let mut details = Map::new();
+    details.insert("objective".into(), Value::String(goal.objective.clone()));
+    Value::Object(details)
 }
 
 fn decision_reason(decision: &GoalSupervisorResponse) -> JsString {
@@ -160,14 +178,7 @@ async fn run_set_goal_action(options: SetGoalActionOptions<'_>) -> Result<AgentT
         mission: options.mission,
         before_save: options.before_goal_save,
     })?;
-    let details = match &result.goal {
-        Some(goal) => {
-            let mut details = Map::new();
-            details.insert("objective".into(), Value::String(goal.objective.clone()));
-            Value::Object(details)
-        }
-        None => empty_details(),
-    };
+    let details = objective_details(result.goal.as_ref());
     let text = if result.ok {
         JsString::from("Goal set: ") + &reviewed_objective
     } else {
@@ -240,68 +251,84 @@ pub(super) type OnCompletionWait = Arc<
 >;
 
 async fn apply_completion_decision(
+    options: &CompleteGoalActionOptions<'_>,
     decision: GoalSupervisorResponse,
     active_goal: Goal,
-    ctx: &ExtensionContext,
-    mission: &MissionController,
     completion_report: &JsString,
-    on_wait: &OnCompletionWait,
-    append_status: &AppendSupervisorStatus,
 ) -> Result<AgentToolResult, HandlerError> {
+    let ctx = options.ctx;
     if matches!(decision, GoalSupervisorResponse::Complete { .. }) {
-        let cwd = ctx.cwd()?;
-        let session = ctx.session_manager()?;
-        let Some(_) = mark_goal_complete(&cwd, &session, completion_report)? else {
-            return Ok(text_result("No active goal to complete.", empty_details()));
-        };
-        mission.update_footer_status(ctx)?;
-        return Ok(text_result(
-            JsString::from("Goal marked complete: ") + completion_report,
-            empty_details(),
-        ));
+        return mark_reviewed_goal_complete(ctx, options.mission, completion_report);
     }
     let reason = decision_reason(&decision);
-    let rejection =
-        JsString::from("Completion report rejected: ") + &reason + "\n\nSubmitted report:\n" + completion_report;
-    let status_message = match &decision {
-        GoalSupervisorResponse::Continue { instructions, .. } => rejection + "\n\n" + instructions,
-        _ => rejection,
-    };
-    append_status(ctx.clone(), &status_message, None, decision.display_id())?;
+    let status_message = completion_rejection_status(&decision, &reason, completion_report);
+    (options.append_status)(ctx.clone(), &status_message, None, decision.display_id())?;
     if matches!(decision, GoalSupervisorResponse::Continue { .. }) {
-        let instructions = decision_instructions(&decision);
-        let text =
-            JsString::from("Goal remains active: ") + &reason + "\n\n" + &supervisor_instruction_content(&instructions);
-        let mut details = Map::new();
-        details.insert("instructions".into(), Value::String(instructions));
-        return Ok(text_result(text, Value::Object(details)));
+        return Ok(continue_goal_result(&reason, decision_instructions(&decision)));
     }
     if matches!(decision, GoalSupervisorResponse::Pause { .. }) {
         let mut details = Map::new();
         details.insert("completionPaused".into(), Value::Bool(true));
-        return Ok(text_result(
-            JsString::from("Goal remains active: ") + &reason,
-            Value::Object(details),
-        ));
+        return Ok(goal_remains_active(&reason, Value::Object(details)));
     }
     if matches!(decision, GoalSupervisorResponse::Wait { .. }) {
-        on_wait(
+        let display_id = decision.display_id().cloned();
+        (options.on_wait)(
             active_goal,
             ctx.clone(),
             completion_report.to_owned(),
             reason.clone(),
-            decision.display_id().cloned(),
+            display_id,
         )
         .await?;
-        return Ok(text_result(
-            JsString::from("Goal remains active: ") + &reason,
-            empty_details(),
-        ));
+        return Ok(goal_remains_active(&reason, empty_details()));
     }
     Ok(text_result(
         JsString::from("Goal review failed: ") + &reason,
         empty_details(),
     ))
+}
+
+fn goal_remains_active(reason: &JsString, details: Value) -> AgentToolResult {
+    text_result(JsString::from("Goal remains active: ") + reason, details)
+}
+
+fn mark_reviewed_goal_complete(
+    ctx: &ExtensionContext,
+    mission: &MissionController,
+    completion_report: &JsString,
+) -> Result<AgentToolResult, HandlerError> {
+    let cwd = ctx.cwd()?;
+    let session = ctx.session_manager()?;
+    let Some(_) = mark_goal_complete(&cwd, &session, completion_report)? else {
+        return Ok(text_result("No active goal to complete.", empty_details()));
+    };
+    mission.update_footer_status(ctx)?;
+    Ok(text_result(
+        JsString::from("Goal marked complete: ") + completion_report,
+        empty_details(),
+    ))
+}
+
+fn completion_rejection_status(
+    decision: &GoalSupervisorResponse,
+    reason: &JsString,
+    completion_report: &JsString,
+) -> JsString {
+    let rejection =
+        JsString::from("Completion report rejected: ") + reason + "\n\nSubmitted report:\n" + completion_report;
+    match decision {
+        GoalSupervisorResponse::Continue { instructions, .. } => rejection + "\n\n" + instructions,
+        _ => rejection,
+    }
+}
+
+fn continue_goal_result(reason: &JsString, instructions: JsString) -> AgentToolResult {
+    let text =
+        JsString::from("Goal remains active: ") + reason + "\n\n" + &supervisor_instruction_content(&instructions);
+    let mut details = Map::new();
+    details.insert("instructions".into(), Value::String(instructions));
+    text_result(text, Value::Object(details))
 }
 
 struct CompleteGoalActionOptions<'a> {
@@ -324,20 +351,13 @@ async fn run_complete_goal_action(options: CompleteGoalActionOptions<'_>) -> Res
     if active_goal.mission == Some(true) {
         return Ok(text_result(MISSION_GOAL_COMPLETION_REJECTED, empty_details()));
     }
-    let completion_report = options
-        .completion_report_input
-        .map(JsString::trim)
-        .unwrap_or_default()
-        .to_owned();
+    let completion_report = options.completion_report_input.map(JsString::trim).unwrap_or_default();
     if completion_report.is_empty() {
         return Ok(text_result("Completion report is required.", empty_details()));
     }
-    let mut payload = Map::new();
-    payload.insert("objective".into(), Value::String(active_goal.objective.clone()));
-    payload.insert("completionReport".into(), Value::String(completion_report.clone()));
     let reviewed = (options.review_goal)(GoalReviewInput {
         kind: GoalReviewKind::GoalCompletionReview,
-        payload,
+        payload: completion_review_payload(&active_goal, &completion_report),
         ctx: options.ctx.clone(),
     })
     .await?;
@@ -350,20 +370,19 @@ async fn run_complete_goal_action(options: CompleteGoalActionOptions<'_>) -> Res
         ));
     }
     let is_error = matches!(reviewed.decision, GoalSupervisorResponse::Error { .. });
-    let result = apply_completion_decision(
-        reviewed.decision,
-        active_goal.clone(),
-        options.ctx,
-        options.mission,
-        &completion_report,
-        options.on_wait,
-        options.append_status,
-    )
-    .await?;
+    let result =
+        apply_completion_decision(&options, reviewed.decision, active_goal.clone(), &completion_report).await?;
     if !is_error {
         (options.consume_review_evidence)(options.ctx, &active_goal, reviewed.evidence_count)?;
     }
     Ok(result)
+}
+
+fn completion_review_payload(active_goal: &Goal, completion_report: &JsString) -> Map {
+    let mut payload = Map::new();
+    payload.insert("objective".into(), Value::String(active_goal.objective.clone()));
+    payload.insert("completionReport".into(), Value::String(completion_report.clone()));
+    payload
 }
 
 fn run_clear_goal_action(
@@ -392,18 +411,11 @@ fn run_goal_status_action(ctx: &ExtensionContext) -> Result<AgentToolResult, Han
     let session = ctx.session_manager()?;
     let goal = load_or_migrate_active_goal(&cwd, &session)?;
     let message = goal_status_message(goal.as_ref());
-    let details = match &goal {
-        Some(goal) => {
-            let mut details = Map::new();
-            details.insert("objective".into(), Value::String(goal.objective.clone()));
-            Value::Object(details)
-        }
-        None => empty_details(),
-    };
-    Ok(text_result(message, details))
+    Ok(text_result(message, objective_details(goal.as_ref())))
 }
 
-type ConsumeReviewEvidence = Arc<dyn Fn(&ExtensionContext, &Goal, usize) -> Result<(), HandlerError> + Send + Sync>;
+pub(super) type ConsumeReviewEvidence =
+    Arc<dyn Fn(&ExtensionContext, &Goal, usize) -> Result<(), HandlerError> + Send + Sync>;
 
 pub(super) type ClearSessionSchedules = Arc<dyn Fn(&JsString) + Send + Sync>;
 
@@ -442,17 +454,7 @@ async fn run_manage_goal_action(context: ManageGoalContext) -> Result<AgentToolR
         .map(|callback| callback as &(dyn Fn() -> Result<(), HandlerError> + Send + Sync));
     let action = context.params.action;
     match action {
-        Some(ManageGoalAction::Set) => {
-            run_set_goal_action(SetGoalActionOptions {
-                ctx: &context.ctx,
-                params: &context.params,
-                goal_work: &context.goal_work,
-                mission: &context.mission,
-                review_goal: &context.review_goal,
-                before_goal_save,
-            })
-            .await
-        }
+        Some(ManageGoalAction::Set) => run_set_goal_action(context.set_goal_options(before_goal_save)).await,
         Some(ManageGoalAction::Pause) => run_pause_goal_action(
             &context.ctx,
             &context.mission,
@@ -462,20 +464,37 @@ async fn run_manage_goal_action(context: ManageGoalContext) -> Result<AgentToolR
         Some(ManageGoalAction::Resume) => {
             run_resume_goal_action(&context.ctx, &context.goal_work, &context.mission, before_goal_save)
         }
-        Some(ManageGoalAction::Complete) => {
-            run_complete_goal_action(CompleteGoalActionOptions {
-                ctx: &context.ctx,
-                completion_report_input: context.params.completion_report.as_ref(),
-                review_goal: &context.review_goal,
-                mission: &context.mission,
-                on_wait: &context.on_completion_wait,
-                append_status: &context.append_status,
-                is_review_current: context.is_completion_review_current.as_ref(),
-                consume_review_evidence: context.consume_review_evidence.as_ref(),
-            })
-            .await
-        }
+        Some(ManageGoalAction::Complete) => run_complete_goal_action(context.complete_goal_options()).await,
         Some(ManageGoalAction::Clear) => run_clear_goal_action(&context.ctx, &context.mission, before_goal_save),
         Some(ManageGoalAction::Status) | None => run_goal_status_action(&context.ctx),
+    }
+}
+
+impl ManageGoalContext {
+    fn set_goal_options<'a>(
+        &'a self,
+        before_goal_save: Option<&'a (dyn Fn() -> Result<(), HandlerError> + Send + Sync)>,
+    ) -> SetGoalActionOptions<'a> {
+        SetGoalActionOptions {
+            ctx: &self.ctx,
+            params: &self.params,
+            goal_work: &self.goal_work,
+            mission: &self.mission,
+            review_goal: &self.review_goal,
+            before_goal_save,
+        }
+    }
+
+    fn complete_goal_options(&self) -> CompleteGoalActionOptions<'_> {
+        CompleteGoalActionOptions {
+            ctx: &self.ctx,
+            completion_report_input: self.params.completion_report.as_ref(),
+            review_goal: &self.review_goal,
+            mission: &self.mission,
+            on_wait: &self.on_completion_wait,
+            append_status: &self.append_status,
+            is_review_current: self.is_completion_review_current.as_ref(),
+            consume_review_evidence: self.consume_review_evidence.as_ref(),
+        }
     }
 }

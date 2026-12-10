@@ -415,43 +415,55 @@ impl SessionStore {
         model: &str,
     ) -> Result<Option<String>, CallbackError> {
         let mirror = self.mirrors.get(key);
+        let (old_id, native) = self.read_rebuild_source(key, mirror, cwd)?;
+        let mirror_preserving_id = mirror.filter(|mirror| !mirror.rotate);
+        if let Some(mirror) = mirror_preserving_id.filter(|mirror| mirror.cwd != cwd) {
+            let previous_path = session_records::session_path(&self.claude_dir, &mirror.cwd, &mirror.id)?;
+            remove_session_files(&previous_path)?;
+        }
+        let id = match mirror_preserving_id {
+            Some(m) => m.id.clone(),
+            None => session_records::new_id()?,
+        };
+        let writer = self.import_session_records(context, prior, &native, &id, cwd, model)?;
+        let path = self.replace_session_records(cwd, &id, &writer.records)?;
+        self.verify_rebuilt_session(&path, &id, cwd, writer.records.len())?;
+        if let Some(logs) = &self.verification_logs {
+            log_rebuild_case(logs, mirror, old_id.as_deref(), &id, prior.len(), writer.records.len())?;
+            logs.debug_session_paths(&super::logging::truncate_session_id(&id), cwd, &path)?;
+            log_rebuild_result(logs, mirror, &id, prior.len())?;
+        }
+        self.record(key, id.clone(), prior.len(), cwd)?;
+        Ok(Some(id))
+    }
+
+    /// The session the rebuild starts from and its native records (empty when there is none).
+    fn read_rebuild_source(
+        &self,
+        key: &JsString,
+        mirror: Option<&Mirror>,
+        cwd: &Path,
+    ) -> Result<(Option<String>, Vec<JsValue>), CallbackError> {
         let old_id = match mirror {
             Some(mirror) => Some(mirror.id.clone()),
             None => self.read_recorded_session(key, cwd)?,
         };
         let previous_cwd = mirror.map_or(cwd, |mirror| mirror.cwd.as_path());
-        let native = old_id
-            .as_ref()
-            .map(|id| self.read_previous_session(id, previous_cwd))
-            .transpose()?
-            .unwrap_or_default();
-        let mirror_preserving_id = mirror.filter(|mirror| !mirror.rotate);
-        if let Some(mirror) = mirror_preserving_id.filter(|mirror| mirror.cwd != cwd) {
-            let previous_path = session_records::session_path(&self.claude_dir, &mirror.cwd, &mirror.id)?;
-            remove_session_transcript(&previous_path)?;
-            remove_session_companion_dir(&previous_path)?;
-        }
-        let id = match mirror.filter(|m| !m.rotate) {
-            Some(m) => m.id.clone(),
-            None => session_records::new_id()?,
+        let native = match old_id.as_deref() {
+            Some(id) => self.read_previous_session(id, previous_cwd)?,
+            None => Vec::new(),
         };
-        let writer = self.import_session_records(context, prior, &native, &id, cwd, model)?;
-        let path = session_records::session_path(&self.claude_dir, cwd, &id)?;
+        Ok((old_id, native))
+    }
+
+    /// Writes `records` as session `id`, replacing any existing transcript.
+    fn replace_session_records(&self, cwd: &Path, id: &str, records: &[JsValue]) -> Result<PathBuf, CallbackError> {
+        let path = session_records::session_path(&self.claude_dir, cwd, id)?;
         if path.exists() {
-            remove_session_transcript(&path)?;
-            remove_session_companion_dir(&path)?;
+            remove_session_files(&path)?;
         }
-        session_records::write_records(&path, &writer.records)?;
-        self.verify_rebuilt_session(&path, &id, cwd, writer.records.len())?;
-        if let Some(logs) = &self.verification_logs {
-            log_rebuild_case(logs, mirror, old_id.as_deref(), &id, prior.len(), writer.records.len())?;
-            logs.debug_session_paths(&super::logging::truncate_session_id(&id), cwd, &path)?;
-        }
-        if let Some(logs) = &self.verification_logs {
-            log_rebuild_result(logs, mirror, &id, prior.len())?;
-        }
-        self.record(key, id.clone(), prior.len(), cwd)?;
-        Ok(Some(id))
+        session_records::write_records(&path, records)?;
+        Ok(path)
     }
 
     fn verify_rebuilt_session(
@@ -488,6 +500,29 @@ impl SessionStore {
         cwd: &Path,
         model: &str,
     ) -> Result<RecordWriter, CallbackError> {
+        let converted = self.convert_prior_messages(context, prior)?;
+        let (mut prefix, covered) = native_prefix::native_prefix(native, &converted)?;
+        self.log_native_prefix(native.len(), prefix.len(), covered, converted.len())?;
+        let (attachments, skipped) = native_prefix::tail_attachments(native, &prefix, &converted, covered)?;
+        let carried = (!attachments.is_empty()).then(|| attachments.values().map(Vec::len).sum::<usize>());
+        self.log_attachments(skipped, carried)?;
+        for record in &mut prefix {
+            if let JsValue::Object(fields) = record {
+                fields.insert("sessionId".into(), JsValue::String(id.into()));
+            }
+        }
+        let mut writer = RecordWriter::new(id, cwd, model, prefix)?;
+        for (index, message) in converted[covered..].iter().enumerate() {
+            writer.import_message(message)?;
+            for attachment in attachments.get(&index).into_iter().flatten() {
+                writer.attachment(attachment.clone())?;
+            }
+        }
+        Ok(writer)
+    }
+
+    /// Converts prior Pi messages to Claude messages and repairs tool-call pairing.
+    fn convert_prior_messages(&self, context: &Context, prior: &[Message]) -> Result<Vec<JsValue>, CallbackError> {
         let tool_names = convert::custom_tool_name_map(context.tools.as_deref().unwrap_or_default());
         let report = convert::convert_messages_report(prior, &tool_names)?;
         if let Some(logs) = &self.verification_logs {
@@ -503,50 +538,49 @@ impl SessionStore {
                 converted.len()
             ))?;
         }
-        let (mut prefix, covered) = native_prefix::native_prefix(native, &converted)?;
-        if !native.is_empty()
-            && let Some(logs) = &self.verification_logs
-        {
-            logs.debug(format!(
-                "convertAndImportMessages: kept {} of {} CC records, covering {}/{} msgs",
-                prefix.len(),
-                native.len(),
-                covered,
-                converted.len()
-            ))?;
-        }
-        let (attachments, skipped) = native_prefix::tail_attachments(native, &prefix, &converted, covered)?;
-        if !skipped.is_empty()
-            && let Some(logs) = &self.verification_logs
-        {
+        Ok(converted)
+    }
+
+    fn log_native_prefix(
+        &self,
+        native_count: usize,
+        kept: usize,
+        covered: usize,
+        converted_count: usize,
+    ) -> Result<(), CallbackError> {
+        let Some(logs) = self.verification_logs.as_ref().filter(|_| native_count != 0) else {
+            return Ok(());
+        };
+        logs.debug(format!(
+            "convertAndImportMessages: kept {kept} of {native_count} CC records, covering {covered}/{converted_count} msgs"
+        ))
+    }
+
+    /// `carried` is the carried attachment count, `None` when no message carries attachments.
+    fn log_attachments(&self, skipped: Vec<JsString>, carried: Option<usize>) -> Result<(), CallbackError> {
+        let Some(logs) = &self.verification_logs else {
+            return Ok(());
+        };
+        if !skipped.is_empty() {
             logs.debug(pi_js_compat::js_format!(
                 "convertAndImportMessages: dropped {} carried attachment(s): {}",
                 skipped.len(),
                 JsString::join(skipped, "; ")
             ))?;
         }
-        if !attachments.is_empty()
-            && let Some(logs) = &self.verification_logs
-        {
+        if let Some(carried) = carried {
             logs.debug(format!(
-                "convertAndImportMessages: carrying {} attachment(s) across the rebuild",
-                attachments.values().map(Vec::len).sum::<usize>()
+                "convertAndImportMessages: carrying {carried} attachment(s) across the rebuild"
             ))?;
         }
-        for record in &mut prefix {
-            if let JsValue::Object(fields) = record {
-                fields.insert("sessionId".into(), JsValue::String(id.into()));
-            }
-        }
-        let mut writer = RecordWriter::new(id, cwd, model, prefix)?;
-        for (index, message) in converted[covered..].iter().enumerate() {
-            writer.import_message(message)?;
-            for attachment in attachments.get(&index).into_iter().flatten() {
-                writer.attachment(attachment.clone())?;
-            }
-        }
-        Ok(writer)
+        Ok(())
     }
+}
+
+/// Removes a session transcript and its companion directory.
+fn remove_session_files(path: &Path) -> Result<(), CallbackError> {
+    remove_session_transcript(path)?;
+    remove_session_companion_dir(path)
 }
 
 fn log_rebuild_case(

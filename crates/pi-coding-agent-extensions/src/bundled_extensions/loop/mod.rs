@@ -420,8 +420,8 @@ fn text_result(text: impl Into<JsString>, details: &LoopToolDetails) -> AgentToo
     }
 }
 
-fn loop_tool_definition(controller: LoopController) -> ToolDefinition {
-    let parameters = json!({
+fn loop_tool_parameters() -> serde_json::Value {
+    json!({
         "type": "object",
         "required": ["action"],
         "properties": {
@@ -441,7 +441,10 @@ fn loop_tool_definition(controller: LoopController) -> ToolDefinition {
                 "description": "Prompt to inject on every interval. Required for action=start."
             }
         }
-    });
+    })
+}
+
+fn loop_tool_definition(controller: LoopController) -> ToolDefinition {
     ToolDefinition {
         name: "loop".to_owned(),
         label: "Loop".into(),
@@ -456,7 +459,7 @@ fn loop_tool_definition(controller: LoopController) -> ToolDefinition {
         ]),
         approval_required: Some(true),
         approval_kind: None,
-        parameters,
+        parameters: loop_tool_parameters(),
         render_shell: None,
         prepare_arguments: None,
         prepare_execution: None,
@@ -595,7 +598,10 @@ fn register_loop_events(pi: &ExtensionApi, controller: &LoopController) -> Resul
         },
     )
     .map_err(HandlerError::from)?;
+    register_loop_turn_events(pi, controller)
+}
 
+fn register_loop_turn_events(pi: &ExtensionApi, controller: &LoopController) -> Result<(), HandlerError> {
     pi.on_message_end({
         let controller = controller.clone();
         move |event: MessageEndEvent, _ctx| -> BoxFuture<'static, Result<Option<MessageEndEventResult>, HandlerError>> {

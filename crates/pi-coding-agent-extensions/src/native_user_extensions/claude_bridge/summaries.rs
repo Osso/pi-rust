@@ -30,21 +30,10 @@ pub(super) fn stream(
         let signal = options.stream.request.signal.clone().unwrap_or_default();
         let mut terminal_logged = false;
         let result = run_summary(&bridge, &model, &context, &options, &mut terminal_logged).await;
-        let logging = if let Err(error) = &result
-            && !terminal_logged
-        {
-            bridge.logs.as_ref().map_err(std::clone::Clone::clone).and_then(|logs| {
-                logs.debug_error(
-                    if signal.aborted() {
-                        "compact summary: aborted while the query threw"
-                    } else {
-                        "runIsolatedSummary threw; pushing terminal error"
-                    },
-                    &error.error,
-                )
-            })
-        } else {
+        let logging = if terminal_logged {
             Ok(())
+        } else {
+            log_unreported_failure(&bridge, &result, &signal)
         };
         let result = logging.map_err(SummaryFailure::from).and(result);
         let now = match super::account_state::now_seconds() {
@@ -54,80 +43,91 @@ pub(super) fn stream(
                 return;
             }
         };
-        let mut output = AssistantMessage::empty(&model.api, &model.provider, &model.id, now);
-        match result {
-            Ok(text) => {
-                output.content.push(AssistantContent::Text(TextContent::new(text)));
-                sender.push(AssistantMessageEvent::Done {
-                    reason: DoneReason::Stop,
-                    message: output,
-                });
-            }
-            Err(failure) => {
-                let SummaryFailure { error, retry_after_ms } = failure;
-                let error = *error;
-                let aborted = signal.aborted();
-                output.stop_reason = if aborted {
-                    StopReason::Aborted
-                } else {
-                    StopReason::Error
-                };
-                if !aborted {
-                    output.retry_after_ms = retry_after_ms;
-                }
-                output.error_message = Some(if aborted {
-                    "Operation aborted".into()
-                } else {
-                    error.message
-                });
-                sender.push(AssistantMessageEvent::Error {
-                    reason: if aborted {
-                        ErrorReason::Aborted
-                    } else {
-                        ErrorReason::Error
-                    },
-                    error: output,
-                });
-            }
-        }
+        let output = AssistantMessage::empty(&model.api, &model.provider, &model.id, now);
+        sender.push(summary_terminal_event(output, result, signal.aborted()));
         sender.end(None);
     });
     stream
 }
-fn extract_prompt(context: &Context, one_off: bool) -> Result<JsString, CallbackError> {
-    if !one_off && (context.messages.len() != 1 || !matches!(context.messages[0], Message::User(_))) {
-        let roles = context
-            .messages
-            .iter()
-            .map(|m| match m {
-                Message::User(_) => "user",
-                Message::Assistant(_) => "assistant",
-                Message::ToolResult(_) => "toolResult",
-            })
-            .collect::<Vec<_>>()
-            .join(",");
-        return Err(CallbackError::new(format!(
-            "isolatedStreamFn: expected exactly 1 user message, got {} ({roles})",
-            context.messages.len()
-        )));
+
+fn log_unreported_failure(
+    bridge: &BridgeProvider,
+    result: &Result<JsString, SummaryFailure>,
+    signal: &pi_js_compat::abort::AbortSignal,
+) -> Result<(), CallbackError> {
+    let Err(failure) = result else {
+        return Ok(());
+    };
+    let message = if signal.aborted() {
+        "compact summary: aborted while the query threw"
+    } else {
+        "runIsolatedSummary threw; pushing terminal error"
+    };
+    bridge
+        .logs
+        .as_ref()
+        .map_err(std::clone::Clone::clone)?
+        .debug_error(message, &failure.error)
+}
+
+fn summary_terminal_event(
+    mut output: AssistantMessage,
+    result: Result<JsString, SummaryFailure>,
+    aborted: bool,
+) -> AssistantMessageEvent {
+    let failure = match result {
+        Ok(text) => {
+            output.content.push(AssistantContent::Text(TextContent::new(text)));
+            return AssistantMessageEvent::Done {
+                reason: DoneReason::Stop,
+                message: output,
+            };
+        }
+        Err(failure) => failure,
+    };
+    if aborted {
+        output.stop_reason = StopReason::Aborted;
+        output.error_message = Some("Operation aborted".into());
+        return AssistantMessageEvent::Error {
+            reason: ErrorReason::Aborted,
+            error: output,
+        };
     }
-    let mut users = context
+    output.stop_reason = StopReason::Error;
+    output.retry_after_ms = failure.retry_after_ms;
+    output.error_message = Some(failure.error.message);
+    AssistantMessageEvent::Error {
+        reason: ErrorReason::Error,
+        error: output,
+    }
+}
+
+fn message_roles(context: &Context) -> String {
+    context
         .messages
         .iter()
-        .rev()
-        .take_while(|m| matches!(m, Message::User(_)))
-        .collect::<Vec<_>>();
-    users.reverse();
-    let text = users
-        .into_iter()
         .map(|m| match m {
-            Message::User(user) => js_json::to_value(&user.content)
-                .map(|v| super::convert::content_text(&v))
-                .map_err(|e| CallbackError::new(e.to_string())),
-            _ => Err(CallbackError::new("Expected summary user message")),
+            Message::User(_) => "user",
+            Message::Assistant(_) => "assistant",
+            Message::ToolResult(_) => "toolResult",
         })
-        .collect::<Result<Vec<_>, _>>()?;
-    let prompt = JsString::join(text.into_iter().filter(|t| !t.is_empty()), "\n");
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn extract_prompt(context: &Context, one_off: bool) -> Result<JsString, CallbackError> {
+    let single_user_message = context.messages.len() == 1 && matches!(context.messages[0], Message::User(_));
+    if !one_off && !single_user_message {
+        return Err(CallbackError::new(format!(
+            "isolatedStreamFn: expected exactly 1 user message, got {} ({})",
+            context.messages.len(),
+            message_roles(context)
+        )));
+    }
+    let prompt = JsString::join(
+        trailing_user_texts(context)?.into_iter().filter(|t| !t.is_empty()),
+        "\n",
+    );
     if prompt.is_empty() {
         return Err(CallbackError::new(if one_off {
             "runIsolatedSummary: one-off summary without a user prompt (last message is not user?)"
@@ -136,6 +136,26 @@ fn extract_prompt(context: &Context, one_off: bool) -> Result<JsString, Callback
         }));
     }
     Ok(prompt)
+}
+
+/// Text of the trailing run of user messages, oldest first.
+fn trailing_user_texts(context: &Context) -> Result<Vec<JsString>, CallbackError> {
+    let mut users = context
+        .messages
+        .iter()
+        .rev()
+        .take_while(|m| matches!(m, Message::User(_)))
+        .collect::<Vec<_>>();
+    users.reverse();
+    users
+        .into_iter()
+        .map(|m| match m {
+            Message::User(user) => js_json::to_value(&user.content)
+                .map(|v| super::convert::content_text(&v))
+                .map_err(|e| CallbackError::new(e.to_string())),
+            _ => Err(CallbackError::new("Expected summary user message")),
+        })
+        .collect()
 }
 fn load_summary_executable(bridge: &BridgeProvider, cwd: &Path) -> Result<PathBuf, CallbackError> {
     let agent_dir = crate::config::get_agent_dir()
@@ -232,27 +252,12 @@ async fn consume_query(
     process.initialize(launch).await?;
     process.write(&string_prompt_message(prompt.clone())).await?;
     let mut assistant = JsString::default();
-    let mut attempt = Attempt {
-        text: JsString::default(),
-        error: None,
-        retry_after_ms: None,
-        quota: None,
-    };
+    let mut attempt = Attempt::empty();
     let mut rejection = None;
     let mut first = true;
     while let Some(frame) = process.read().await? {
-        if first && let Some(debug) = &launch.cli_debug {
-            debug.logs.debug(pi_js_compat::js_format!(
-                "compact summary: first event type={}",
-                string(&frame, "type")
-            ))?;
-        }
+        log_summary_frame(launch, &frame, model, first)?;
         first = false;
-        if string(&frame, "type") == "result"
-            && let Some(debug) = &launch.cli_debug
-        {
-            debug.logs.debug_served_context("compact summary", &frame, model)?;
-        }
         match string(&frame, "type")
             .to_utf8()
             .map_err(|e| CallbackError::new(e.to_string()))?
@@ -260,10 +265,8 @@ async fn consume_query(
         {
             "assistant" => append_summary_text(&mut assistant, &frame),
             "rate_limit_event" => {
-                if let Some(info) = frame.get("rate_limit_info")
-                    && string(info, "status") == "rejected"
-                {
-                    rejection = Some(info.clone());
+                if let Some(info) = rejected_rate_limit_info(&frame) {
+                    rejection = Some(info);
                 }
             }
             "result" => {
@@ -284,6 +287,29 @@ async fn consume_query(
     Ok(attempt)
 }
 
+fn log_summary_frame(launch: &LaunchOptions, frame: &JsValue, model: &Model, first: bool) -> Result<(), CallbackError> {
+    let Some(debug) = &launch.cli_debug else {
+        return Ok(());
+    };
+    let kind = string(frame, "type");
+    if first {
+        debug
+            .logs
+            .debug(pi_js_compat::js_format!("compact summary: first event type={}", kind))?;
+    }
+    if kind == "result" {
+        debug.logs.debug_served_context("compact summary", frame, model)?;
+    }
+    Ok(())
+}
+
+fn rejected_rate_limit_info(frame: &JsValue) -> Option<JsValue> {
+    frame
+        .get("rate_limit_info")
+        .filter(|info| string(info, "status") == "rejected")
+        .cloned()
+}
+
 fn append_summary_text(assistant: &mut JsString, frame: &JsValue) {
     let Some(content) = frame
         .get("message")
@@ -300,6 +326,15 @@ fn append_summary_text(assistant: &mut JsString, frame: &JsValue) {
 }
 
 impl Attempt {
+    fn empty() -> Self {
+        Self {
+            text: JsString::default(),
+            error: None,
+            retry_after_ms: None,
+            quota: None,
+        }
+    }
+
     fn record_result(
         &mut self,
         frame: &JsValue,
@@ -346,37 +381,23 @@ async fn run_summary(
     )?;
     let cwd = summary_cwd(options)?;
     let executable = load_summary_executable(bridge, &cwd)?;
-    let mut unprojected = context.clone();
-    unprojected.system_prompt = None;
-    unprojected.tools = None;
-    let signal = options.stream.request.signal.clone().unwrap_or_default();
-    let mut launch = match bridge.launch_options(model, &unprojected, options, cwd.clone(), "compact-summary") {
-        Err(error) if error.message == super::account_state::ACCOUNTS_EXHAUSTED => {
-            bridge.recheck_accounts(&model.id, &signal).await?;
-            bridge.launch_options(model, &unprojected, options, cwd.clone(), "compact-summary")?
-        }
-        other => other?,
+    let unprojected = Context {
+        system_prompt: None,
+        tools: None,
+        ..context.clone()
     };
+    let signal = options.stream.request.signal.clone().unwrap_or_default();
+    let mut launch = launch_with_account_recheck(bridge, model, &unprojected, options, &cwd, &signal).await?;
     launch.executable = executable.clone();
     let mut attempted = HashSet::new();
     loop {
-        launch.summary = true;
-        launch.summary_system_prompt = context.system_prompt.clone();
-        launch.append = None;
-        launch.isolated = true;
-        launch.effort = None;
-        launch.mcp_manifest = None;
+        isolate_summary_launch(&mut launch, context);
         if let Some(name) = &launch.account_profile
             && !attempted.insert(name.clone())
         {
             return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED).into());
         }
-        bridge.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
-            "compact summary: spawn model={} registeredModel={} promptLen={}",
-            launch.model,
-            model.id,
-            prompt.len()
-        ))?;
+        log_summary_spawn(bridge, &launch, model, &prompt)?;
         let attempt = consume(&launch, &prompt, &signal, model, terminal_logged).await;
         trace_summary_attempt(&launch, &attempt);
         let attempt = attempt?;
@@ -388,6 +409,48 @@ async fn run_summary(
         }
         return finish_summary_attempt(bridge, attempt, terminal_logged);
     }
+}
+
+/// Builds launch options; when every account is exhausted, rechecks accounts once and retries.
+async fn launch_with_account_recheck(
+    bridge: &BridgeProvider,
+    model: &Model,
+    context: &Context,
+    options: &SimpleStreamOptions,
+    cwd: &Path,
+    signal: &pi_js_compat::abort::AbortSignal,
+) -> Result<LaunchOptions, SummaryFailure> {
+    match bridge.launch_options(model, context, options, cwd.to_path_buf(), "compact-summary") {
+        Err(error) if error.message == super::account_state::ACCOUNTS_EXHAUSTED => {
+            bridge.recheck_accounts(&model.id, signal).await?;
+            Ok(bridge.launch_options(model, context, options, cwd.to_path_buf(), "compact-summary")?)
+        }
+        other => Ok(other?),
+    }
+}
+
+fn log_summary_spawn(
+    bridge: &BridgeProvider,
+    launch: &LaunchOptions,
+    model: &Model,
+    prompt: &JsString,
+) -> Result<(), CallbackError> {
+    bridge.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
+        "compact summary: spawn model={} registeredModel={} promptLen={}",
+        launch.model,
+        model.id,
+        prompt.len()
+    ))
+}
+
+/// Summaries run isolated: no tools, appended prompt, effort or MCP manifest.
+fn isolate_summary_launch(launch: &mut LaunchOptions, context: &Context) {
+    launch.summary = true;
+    launch.summary_system_prompt = context.system_prompt.clone();
+    launch.append = None;
+    launch.isolated = true;
+    launch.effort = None;
+    launch.mcp_manifest = None;
 }
 
 fn reject_summary_account(

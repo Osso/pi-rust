@@ -63,89 +63,86 @@ pub fn register_small_extensions(registry: &mut ExtensionRegistry, options: &Sma
     register_session_extensions(registry, options);
 }
 
+/// Wraps a synchronous installer as an extension factory that resolves immediately.
+fn installer_factory<F>(install: F) -> ExtensionFactory
+where
+    F: Fn(&crate::core::extensions::types::ExtensionApi) -> Result<(), crate::core::extensions::types::HandlerError>
+        + Send
+        + Sync
+        + 'static,
+{
+    Arc::new(move |pi| {
+        let result = install(pi);
+        Box::pin(async move { result })
+    })
+}
+
 fn register_approval_and_claude_extensions(registry: &mut ExtensionRegistry) {
     registry.register(
         "<first-party:approval-controls>",
-        Arc::new(|pi| {
-            let result = approval_controls::approval_controls_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(approval_controls::approval_controls_extension),
     );
     registry.register(
         "<first-party:ask-secret>",
-        Arc::new(|pi| {
-            let result = ask_secret::ask_secret_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(ask_secret::ask_secret_extension),
     );
     registry.register(
         "<first-party:browser-cli>",
-        Arc::new(|pi| {
-            let result = browser_cli::browser_cli_extension(pi, browser_cli::BrowserCliExtensionOptions::default());
-            Box::pin(async move { result })
+        installer_factory(|pi| {
+            browser_cli::browser_cli_extension(pi, browser_cli::BrowserCliExtensionOptions::default())
         }),
     );
     registry.register(
         "<first-party:claude-memory-enrich>",
-        Arc::new(|pi| {
-            let result = claude_memory_enrich::claude_memory_enrich_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(claude_memory_enrich::claude_memory_enrich_extension),
     );
     registry.register(
         "<first-party:claude-memory-session-end>",
-        Arc::new(|pi| {
-            let result = claude_memory_session_end::claude_memory_session_end_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(claude_memory_session_end::claude_memory_session_end_extension),
     );
 }
 
 fn register_codex_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
     registry.register(
         "<first-party:codex-daybreak>",
-        Arc::new(|pi| {
-            let result = codex_daybreak::codex_daybreak_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(codex_daybreak::codex_daybreak_extension),
     );
     registry.register("<first-party:codex-fast>", {
         let authority = options.fast_mode_authority.clone();
-        Arc::new(move |pi| {
+        installer_factory(move |pi| {
             let options = codex_fast::CodexFastOptions {
                 authority: authority.clone(),
             };
-            let result = codex_fast::codex_fast_extension(pi, &options);
-            Box::pin(async move { result })
+            codex_fast::codex_fast_extension(pi, &options)
         })
     });
     registry.register(
         "<first-party:codex-image-generation>",
-        Arc::new(|pi| {
-            let result = codex_image_generation::codex_image_generation_extension(
+        installer_factory(|pi| {
+            codex_image_generation::codex_image_generation_extension(
                 pi,
                 &codex_image_generation::ImageGenerationToolOptions::default(),
-            );
-            Box::pin(async move { result })
+            )
         }),
     );
+    register_codex_usage_and_search_extensions(registry, options);
+}
+
+fn register_codex_usage_and_search_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
     registry.register("<first-party:codex-usage>", {
         let fetch = options.fetch.clone();
-        Arc::new(move |pi| {
+        installer_factory(move |pi| {
             let options = codex_usage::CodexUsageOptions {
                 fetch: fetch.clone(),
                 agent_dir: None,
             };
-            let result = codex_usage::codex_usage_extension(pi, &options);
-            Box::pin(async move { result })
+            codex_usage::codex_usage_extension(pi, &options)
         })
     });
     registry.register(
         "<first-party:codex-web-search>",
-        Arc::new(|pi| {
-            let result =
-                codex_web_search::codex_web_search_extension(pi, &codex_web_search::WebSearchToolOptions::default());
-            Box::pin(async move { result })
+        installer_factory(|pi| {
+            codex_web_search::codex_web_search_extension(pi, &codex_web_search::WebSearchToolOptions::default())
         }),
     );
 }
@@ -153,55 +150,30 @@ fn register_codex_extensions(registry: &mut ExtensionRegistry, options: &SmallEx
 fn register_interface_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
     registry.register("<first-party:debug>", {
         let get_debug_repl = Arc::clone(&options.get_debug_repl);
-        Arc::new(move |pi| {
-            let result = debug::debug_extension(pi, Arc::clone(&get_debug_repl));
-            Box::pin(async move { result })
-        })
+        installer_factory(move |pi| debug::debug_extension(pi, Arc::clone(&get_debug_repl)))
     });
     registry.register(
         "<first-party:docs-tree-context>",
-        Arc::new(|pi| {
-            let result = docs_tree_context::docs_tree_context_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(docs_tree_context::docs_tree_context_extension),
     );
     registry.register("<first-party:default-footer>", {
         let store = options.multi_agent_store.clone();
-        Arc::new(move |pi| {
+        installer_factory(move |pi| {
             let options = default_footer::DefaultFooterExtensionOptions {
                 multi_agent_store: store.clone(),
             };
-            let result = default_footer::default_footer_extension(pi, &options);
-            Box::pin(async move { result })
+            default_footer::default_footer_extension(pi, &options)
         })
     });
-    registry.register(
-        "<first-party:effort>",
-        Arc::new(|pi| {
-            let result = effort::effort_extension(pi);
-            Box::pin(async move { result })
-        }),
-    );
+    registry.register("<first-party:effort>", installer_factory(effort::effort_extension));
     registry.register(
         "<first-party:exit-command>",
-        Arc::new(|pi| {
-            let result = exit_command::exit_command_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(exit_command::exit_command_extension),
     );
-    registry.register(
-        "<first-party:loop>",
-        Arc::new(|pi| {
-            let result = r#loop::loop_extension(pi);
-            Box::pin(async move { result })
-        }),
-    );
+    registry.register("<first-party:loop>", installer_factory(r#loop::loop_extension));
     registry.register(
         "<first-party:periodic-checks>",
-        Arc::new(|pi| {
-            let result = periodic_checks::periodic_checks_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(periodic_checks::periodic_checks_extension),
     );
 }
 
@@ -211,67 +183,34 @@ fn register_session_extensions(registry: &mut ExtensionRegistry, options: &Small
         supervisor_due_tasks.fetch = Arc::clone(fetch);
     }
     registry.register("<first-party:supervisor-session>", {
-        Arc::new(move |pi| {
-            let result = supervisor_session::supervisor_session_extension(pi, supervisor_due_tasks.clone());
-            Box::pin(async move { result })
-        })
+        installer_factory(move |pi| supervisor_session::supervisor_session_extension(pi, supervisor_due_tasks.clone()))
     });
     registry.register(
         "<first-party:run-plan>",
-        Arc::new(|pi| {
-            let result = run_plan::run_plan_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(run_plan::run_plan_extension),
     );
-    registry.register(
-        "<first-party:safe>",
-        Arc::new(|pi| {
-            let result = safe::safe_extension(pi);
-            Box::pin(async move { result })
-        }),
-    );
+    registry.register("<first-party:safe>", installer_factory(safe::safe_extension));
     registry.register(
         "<first-party:spec-validation>",
-        Arc::new(|pi| {
-            let result = spec_validation::spec_validation_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(spec_validation::spec_validation_extension),
     );
     registry.register(
         "<first-party:session-archive>",
-        Arc::new(|pi| {
-            let result = session_archive::session_archive_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(session_archive::session_archive_extension),
     );
     registry.register(
         "<first-party:session-autoname>",
-        Arc::new(|pi| {
-            let result = session_autoname::session_autoname_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(session_autoname::session_autoname_extension),
     );
     registry.register(
         "<first-party:self-restart>",
-        Arc::new(|pi| {
-            let result = self_restart::self_restart_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(self_restart::self_restart_extension),
     );
     registry.register(
         "<first-party:session-id>",
-        Arc::new(|pi| {
-            let result = session_id::session_id_extension(pi);
-            Box::pin(async move { result })
-        }),
+        installer_factory(session_id::session_id_extension),
     );
-    registry.register(
-        "<first-party:t3-code>",
-        Arc::new(|pi| {
-            let result = t3_code::t3_code_extension(pi);
-            Box::pin(async move { result })
-        }),
-    );
+    registry.register("<first-party:t3-code>", installer_factory(t3_code::t3_code_extension));
 }
 
 /// First-party agents extension factories in source registration order.
@@ -284,33 +223,27 @@ pub fn agents_extension_factories(options: &MultiAgentExtensionOptions) -> Vec<(
     }
 
     let core_options = shared.clone();
-    let core: ExtensionFactory = Arc::new(move |pi| {
-        let result = agents_core::agents_core_extension(pi, &core_options);
-        Box::pin(async move { result })
-    });
+    let core: ExtensionFactory = installer_factory(move |pi| agents_core::agents_core_extension(pi, &core_options));
 
     let viewer_options = shared.clone();
-    let viewer: ExtensionFactory = Arc::new(move |pi| {
+    let viewer: ExtensionFactory = installer_factory(move |pi| {
         let options = viewer_options.clone();
-        let result = agent_viewer::agent_viewer_extension(pi, &options);
-        Box::pin(async move { result })
+        agent_viewer::agent_viewer_extension(pi, &options)
     });
 
     let status_store = Arc::clone(&store);
-    let status: ExtensionFactory = Arc::new(move |pi| {
-        let result = agents_status::agents_status_extension(
+    let status: ExtensionFactory = installer_factory(move |pi| {
+        agents_status::agents_status_extension(
             pi,
             &agents_status::AgentsStatusExtensionOptions {
                 store: Some(Arc::clone(&status_store)),
             },
-        );
-        Box::pin(async move { result })
+        )
     });
 
-    let mailbox: ExtensionFactory = Arc::new(move |pi| {
+    let mailbox: ExtensionFactory = installer_factory(move |pi| {
         let options = shared.clone();
-        let result = agents_mailbox::agents_mailbox_extension(pi, &options);
-        Box::pin(async move { result })
+        agents_mailbox::agents_mailbox_extension(pi, &options)
     });
 
     vec![

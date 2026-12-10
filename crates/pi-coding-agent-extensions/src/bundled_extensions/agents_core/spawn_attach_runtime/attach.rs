@@ -35,19 +35,8 @@ pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Res
     if input.ctx.is_child_agent_runtime()? {
         return Ok(attach_error(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, None));
     }
-    if let Some(display_name) = input
-        .params
-        .display_name
-        .as_ref()
-        .filter(|name| !name.trim().is_empty())
-        && let Err(error) = crate::core::multi_agent_store::validate_agent_display_name(display_name)
-    {
-        return Ok(attach_error(error.message().clone(), None));
-    }
-    if let Some(agent_type) = input.params.agent_type.as_ref()
-        && let Err(error) = crate::core::multi_agent_store::validate_agent_type(agent_type)
-    {
-        return Ok(attach_error(error.message().clone(), None));
+    if let Some(invalid) = invalid_attach_params_error(&input.params) {
+        return Ok(invalid);
     }
     let resolution = load_attach_session_target(&input.params, &input.ctx).await?;
     let target = match resolution {
@@ -66,19 +55,40 @@ pub async fn attach_session_agent(input: &AttachSessionAgentRuntimeInput) -> Res
     }
     let agent = match create_attached_agent(&input.store, &input.params, &target, &input.ctx)? {
         Ok(agent) => agent,
-        Err((error, parent)) => {
-            return Ok(tool_result(
-                js_format!("Could not attach session {}: {}", target.session_id, error),
-                json!({
-                    "agent": parent.unwrap_or_else(|| {
-                        empty_agent(input.params.parent_id.clone().unwrap_or_else(|| "attach_session_agent".into()))
-                    }),
-                    "dispatched": false,
-                }),
-            ));
-        }
+        Err((error, parent)) => return Ok(attach_failure(&input.params, &target, &error, parent)),
     };
     dispatch_attached_agent(input, &agent, prompt.as_ref())
+}
+
+fn invalid_attach_params_error(params: &AttachSessionAgentParams) -> Option<AgentToolResult> {
+    if let Some(display_name) = params.display_name.as_ref().filter(|name| !name.trim().is_empty())
+        && let Err(error) = crate::core::multi_agent_store::validate_agent_display_name(display_name)
+    {
+        return Some(attach_error(error.message().clone(), None));
+    }
+    if let Some(agent_type) = params.agent_type.as_ref()
+        && let Err(error) = crate::core::multi_agent_store::validate_agent_type(agent_type)
+    {
+        return Some(attach_error(error.message().clone(), None));
+    }
+    None
+}
+
+fn attach_failure(
+    params: &AttachSessionAgentParams,
+    target: &AttachSessionTarget,
+    error: &JsString,
+    parent: Option<AgentSnapshot>,
+) -> AgentToolResult {
+    tool_result(
+        js_format!("Could not attach session {}: {}", target.session_id, error),
+        json!({
+            "agent": parent.unwrap_or_else(|| {
+                empty_agent(params.parent_id.clone().unwrap_or_else(|| "attach_session_agent".into()))
+            }),
+            "dispatched": false,
+        }),
+    )
 }
 
 fn dispatch_attached_agent(
@@ -130,37 +140,9 @@ fn create_attached_agent(
     let Some(coordinator) = create_lifecycle_coordinator(store) else {
         return Ok(Err(("lifecycle_coordinator_unavailable".into(), None)));
     };
-    let display_name = attached_agent_display_name(params, target);
-    let profile_model = resolve_configured_agent_profile(&agent_type, ctx)?.and_then(|profile| profile.model_metadata);
-    let control_db_path = ctx.control_db_path()?;
-    let stored_model = read_stored_session_model(control_db_path.as_ref(), &target.path)?;
-    let model = stored_model
-        .or(profile_model)
-        .or_else(|| parent.as_ref().and_then(|parent| parent.model.clone()));
+    let spawn = build_attachment_spawn(store, params, target, ctx, parent.as_ref(), agent_type)?;
     let attached = coordinator
-        .create_attachment(&SpawnAgent {
-            account: parent.as_ref().and_then(|parent| parent.account.clone()),
-            agent_type,
-            cwd: if target.cwd.is_empty() {
-                ctx.cwd()?
-            } else {
-                target.cwd.clone()
-            },
-            display_name,
-            model,
-            parent_id: params.parent_id.clone(),
-            permission: build_attached_session_permission(store, params.parent_id.as_ref()),
-            transcript: Some(crate::core::multi_agent_store::AgentTranscriptMetadata {
-                session_id: target.session_id.clone(),
-                path: Some(target.path.clone()),
-                host: None,
-            }),
-            origin: None,
-            worktree: None,
-            slot: None,
-            event_stream: None,
-            worker: None,
-        })
+        .create_attachment(&spawn)
         .map_err(|error| HandlerError::new(error.message()))?;
     match attached {
         CreateMultiAgentAttachmentResult::Ok { agent } => {
@@ -171,6 +153,48 @@ fn create_attached_agent(
         }
         CreateMultiAgentAttachmentResult::Err { error } => Ok(Err((error.as_str().into(), parent))),
     }
+}
+
+/// Reads the stored session model and agent profile, then describes the attachment to create.
+fn build_attachment_spawn(
+    store: &MultiAgentStore,
+    params: &AttachSessionAgentParams,
+    target: &AttachSessionTarget,
+    ctx: &ExtensionContext,
+    parent: Option<&AgentSnapshot>,
+    agent_type: JsString,
+) -> Result<SpawnAgent, HandlerError> {
+    let display_name = attached_agent_display_name(params, target);
+    let profile_model = resolve_configured_agent_profile(&agent_type, ctx)?.and_then(|profile| profile.model_metadata);
+    let control_db_path = ctx.control_db_path()?;
+    let stored_model = read_stored_session_model(control_db_path.as_ref(), &target.path)?;
+    let model = stored_model
+        .or(profile_model)
+        .or_else(|| parent.and_then(|parent| parent.model.clone()));
+    let cwd = if target.cwd.is_empty() {
+        ctx.cwd()?
+    } else {
+        target.cwd.clone()
+    };
+    Ok(SpawnAgent {
+        account: parent.and_then(|parent| parent.account.clone()),
+        agent_type,
+        cwd,
+        display_name,
+        model,
+        parent_id: params.parent_id.clone(),
+        permission: build_attached_session_permission(store, params.parent_id.as_ref()),
+        transcript: Some(crate::core::multi_agent_store::AgentTranscriptMetadata {
+            session_id: target.session_id.clone(),
+            path: Some(target.path.clone()),
+            host: None,
+        }),
+        origin: None,
+        worktree: None,
+        slot: None,
+        event_stream: None,
+        worker: None,
+    })
 }
 
 fn attached_agent_display_name(params: &AttachSessionAgentParams, target: &AttachSessionTarget) -> JsString {
@@ -187,11 +211,7 @@ fn attached_agent_display_name(params: &AttachSessionAgentParams, target: &Attac
 
 fn build_attached_session_permission(store: &MultiAgentStore, parent_id: Option<&JsString>) -> AgentPermission {
     let Some(parent_id) = parent_id else {
-        return AgentPermission {
-            policy: "on-request".into(),
-            inherited_from: None,
-            narrowed: true,
-        };
+        return super::super::shared::narrowed_on_request_permission();
     };
     let parent = store.get_agent(parent_id);
     AgentPermission {
@@ -212,11 +232,8 @@ async fn load_attach_session_target(
         trimmed_nonblank(params.path.as_ref()),
         trimmed_nonblank(params.session_id.as_ref()),
     );
-    let count = [selectors.0.is_some(), selectors.1.is_some(), selectors.2.is_some()]
-        .into_iter()
-        .filter(|selected| *selected)
-        .count();
-    if count != 1 {
+    let selected = [selectors.0.is_some(), selectors.1.is_some(), selectors.2.is_some()];
+    if selected.iter().filter(|chosen| **chosen).count() != 1 {
         return Ok(Err(
             "Could not attach session: provide exactly one of path, sessionId, or name.".into(),
         ));

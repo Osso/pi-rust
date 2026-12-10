@@ -287,14 +287,12 @@ pub async fn wait_notifications_runtime(
     signal: Option<pi_js_compat::abort::AbortSignal>,
     ctx: Option<&ExtensionContext>,
 ) -> Result<WaitNotificationsWake, HandlerError> {
-    if let Some(ctx) = ctx
-        && ctx.is_child_agent_runtime()?
-    {
-        return Ok(WaitNotificationsWake::Unavailable {
-            message: CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE.into(),
-        });
-    }
     if let Some(ctx) = ctx {
+        if ctx.is_child_agent_runtime()? {
+            return Ok(WaitNotificationsWake::Unavailable {
+                message: CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE.into(),
+            });
+        }
         mirror_pending_lifecycle_runtime_mailbox_messages(store, ctx)?;
     }
     let Some(persistence) = store.get_persistence_target() else {
@@ -310,18 +308,9 @@ pub async fn wait_notifications_runtime(
         });
     }
     let recipient = runtime_coordination_recipient(ctx)?;
-    let agents = read_active_multi_agent_agents(&persistence.control_db_path, &persistence.session_path)
-        .map_err(|error| HandlerError::new(error.message()))?
-        .into_iter()
-        .filter(|agent| !is_explore_consultation(agent))
-        .collect();
-    let deadline = runtime_handles
-        .latest_model_request_started_at
-        .lock()
-        .expect("model request start")
-        .map(|started| started + 25 * 60_000);
+    let agents = read_awaited_agents(&persistence.control_db_path, &persistence.session_path)?;
     Ok(WaitAgentsWakeWatcher::new(WaitAgentsWakeWatcherOptions {
-        deadline,
+        deadline: wait_slice_deadline(runtime_handles),
         active_agents: agents,
         control_db_path: persistence.control_db_path,
         recipient,
@@ -332,6 +321,27 @@ pub async fn wait_notifications_runtime(
     })
     .wait()
     .await)
+}
+
+/// Active agents a wait watches; explore consultations never wake the parent.
+fn read_awaited_agents(
+    control_db_path: &JsString,
+    session_path: &JsString,
+) -> Result<Vec<AgentSnapshot>, HandlerError> {
+    Ok(read_active_multi_agent_agents(control_db_path, session_path)
+        .map_err(|error| HandlerError::new(error.message()))?
+        .into_iter()
+        .filter(|agent| !is_explore_consultation(agent))
+        .collect())
+}
+
+/// A wait slice ends 25 minutes after the latest model request started.
+fn wait_slice_deadline(runtime_handles: &super::runtime::MultiAgentRuntimeHandles) -> Option<i64> {
+    runtime_handles
+        .latest_model_request_started_at
+        .lock()
+        .expect("model request start")
+        .map(|started| started + 25 * 60_000)
 }
 
 pub fn consume_notifications_runtime(
@@ -447,28 +457,8 @@ fn take_pending_wait_coordination(
         return Ok(None);
     };
     let session_id = &recipient.address.session_id;
-    let mut mailbox_messages = take_runtime_mailbox_messages_for_delivery(
-        &recipient.control_db_path,
-        &recipient.address,
-        |message| Ok(is_runtime_coordination_mailbox_message(message)),
-        usize::MAX,
-    )
-    .map_err(|error| HandlerError::new(error.message()))?;
-    let read = read_pending_wait_shared_channel(&recipient).and_then(|channel| {
-        let mailbox_sections = mailbox_messages
-            .iter()
-            .map(|message| format_runtime_mailbox_prompt(message, session_id))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(HandlerError::new)?;
-        Ok((mailbox_sections, channel))
-    });
-    let (mut sections, channel) = match read {
-        Ok(read) => read,
-        Err(error) => {
-            release_claims(&recipient.control_db_path, &mailbox_messages)?;
-            return Err(error);
-        }
-    };
+    let mut mailbox_messages = claim_coordination_mailbox_messages(&recipient)?;
+    let (mut sections, channel) = read_wait_sections(&recipient, &mailbox_messages)?;
     let mailbox_count = sections.len();
     let mut channel_messages = channel
         .as_ref()
@@ -490,11 +480,50 @@ fn take_pending_wait_coordination(
     channel_messages.truncate(kept_channel);
     sections.truncate(kept_mailbox);
     append_channel_and_queue_note(&mut sections, &channel_messages, session_id, queued);
-    let delivery = (!mailbox_messages.is_empty()).then(|| json!({
+    let delivery = mailbox_delivery_details(&recipient, &mailbox_messages);
+    Ok((!sections.is_empty()).then(|| (JsString::join(sections, "\n\n"), delivery)))
+}
+
+fn claim_coordination_mailbox_messages(
+    recipient: &RuntimeCoordinationRecipient,
+) -> Result<Vec<RuntimeMailboxMessage>, HandlerError> {
+    take_runtime_mailbox_messages_for_delivery(
+        &recipient.control_db_path,
+        &recipient.address,
+        |message| Ok(is_runtime_coordination_mailbox_message(message)),
+        usize::MAX,
+    )
+    .map_err(|error| HandlerError::new(error.message()))
+}
+
+/// Formats claimed mailbox prompts and reads pending channel posts; on failure the claims are released.
+fn read_wait_sections(
+    recipient: &RuntimeCoordinationRecipient,
+    mailbox_messages: &[RuntimeMailboxMessage],
+) -> Result<(Vec<JsString>, Option<PendingSharedChannel>), HandlerError> {
+    let session_id = &recipient.address.session_id;
+    let read = read_pending_wait_shared_channel(recipient).and_then(|channel| {
+        let mailbox_sections = mailbox_messages
+            .iter()
+            .map(|message| format_runtime_mailbox_prompt(message, session_id))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(HandlerError::new)?;
+        Ok((mailbox_sections, channel))
+    });
+    if read.is_err() {
+        release_claims(&recipient.control_db_path, mailbox_messages)?;
+    }
+    read
+}
+
+fn mailbox_delivery_details(
+    recipient: &RuntimeCoordinationRecipient,
+    mailbox_messages: &[RuntimeMailboxMessage],
+) -> Option<pi_js_compat::js_json::JsValue> {
+    (!mailbox_messages.is_empty()).then(|| json!({
         "controlDbPath": recipient.control_db_path,
         "messages": mailbox_messages.iter().map(|message| json!({"id":message.id, "storeRef":message.store_ref})).collect::<Vec<_>>(),
-    }));
-    Ok((!sections.is_empty()).then(|| (JsString::join(sections, "\n\n"), delivery)))
+    }))
 }
 
 fn append_channel_and_queue_note(

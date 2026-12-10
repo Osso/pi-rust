@@ -82,27 +82,27 @@ pub enum GoalSupervisorResponse {
     },
 }
 
+/// Binds the `display_id` field shared by every `GoalSupervisorResponse` variant.
+macro_rules! with_display_id {
+    ($response:expr, $slot:ident => $body:expr) => {
+        match $response {
+            GoalSupervisorResponse::Complete { display_id: $slot, .. }
+            | GoalSupervisorResponse::Continue { display_id: $slot, .. }
+            | GoalSupervisorResponse::Pause { display_id: $slot, .. }
+            | GoalSupervisorResponse::Wait { display_id: $slot, .. }
+            | GoalSupervisorResponse::Set { display_id: $slot, .. }
+            | GoalSupervisorResponse::Error { display_id: $slot, .. } => $body,
+        }
+    };
+}
+
 impl GoalSupervisorResponse {
     pub fn display_id(&self) -> Option<&JsString> {
-        match self {
-            Self::Complete { display_id, .. }
-            | Self::Continue { display_id, .. }
-            | Self::Pause { display_id, .. }
-            | Self::Wait { display_id, .. }
-            | Self::Set { display_id, .. }
-            | Self::Error { display_id, .. } => display_id.as_ref(),
-        }
+        with_display_id!(self, slot => slot.as_ref())
     }
 
     pub fn set_display_id(&mut self, id: JsString) {
-        match self {
-            Self::Complete { display_id, .. }
-            | Self::Continue { display_id, .. }
-            | Self::Pause { display_id, .. }
-            | Self::Wait { display_id, .. }
-            | Self::Set { display_id, .. }
-            | Self::Error { display_id, .. } => *display_id = Some(id),
-        }
+        with_display_id!(self, slot => *slot = Some(id));
     }
 }
 

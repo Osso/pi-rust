@@ -72,6 +72,17 @@ pub fn session_message_route_error(
     ) else {
         return Ok(None);
     };
+    if let Some(error) = local_session_state_error(db, session)? {
+        return Ok(Some(error));
+    }
+    if params.to_agent_id != "main" && params.to_agent_id != "supervisor" {
+        return Ok(None);
+    }
+    missing_main_listener_error(db, session)
+}
+
+/// Rejects local sessions that are unknown or archived.
+fn local_session_state_error(db: &JsString, session: &JsString) -> Result<Option<JsString>, HandlerError> {
     if !is_known_local_session(db, session).map_err(|error| HandlerError::new(error.to_string()))? {
         return Ok(Some(
             JsString::from("Unknown local session ") + session + "; pass toHost for a session on another host.",
@@ -86,9 +97,11 @@ pub fn session_message_route_error(
                 + "` (or /resume) before sending messages.",
         ));
     }
-    if params.to_agent_id != "main" && params.to_agent_id != "supervisor" {
-        return Ok(None);
-    }
+    Ok(None)
+}
+
+/// Rejects main-thread addressing of a session whose live listeners are all child agents.
+fn missing_main_listener_error(db: &JsString, session: &JsString) -> Result<Option<JsString>, HandlerError> {
     let ids = read_live_runtime_mailbox_session_agent_ids(db, session)
         .map_err(|error| HandlerError::new(error.to_string()))?;
     if ids.is_empty() || ids.contains(&None) {

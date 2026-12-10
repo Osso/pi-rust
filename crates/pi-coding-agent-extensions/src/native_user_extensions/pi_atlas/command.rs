@@ -190,45 +190,54 @@ fn start_loading(
     tui: ExtensionUiTui,
     done: ExtensionUiDone,
 ) {
-    let (sender, mut receiver) = tokio::sync::watch::channel(cache::LoadingProgress::default());
-    let mut worker = tokio::task::spawn_blocking(move || {
-        cache::load_aggregate_with_progress(
-            &paths.cache,
-            &paths.sessions,
-            &pi_js_compat::date::js_now_millis,
-            false,
-            &mut |progress| {
-                sender.send_replace(progress);
-            },
-            &mut |message| {
-                use std::io::Write;
-                let line = js_json::encode_node_utf8(&(message + "\n"));
-                std::io::stderr()
-                    .write_all(line.as_bytes())
-                    .map_err(|error| JsString::from(error.to_string()))
-            },
-        )
-    });
-    tokio::task::spawn_local(async move {
-        loop {
-            tokio::select! {
-                result = &mut worker => {
-                    let values = unwrap_loaded_logs(result);
-                    done.call(Some(JsValue::Array(values)));
-                    break;
-                },
-                result = receiver.changed() => {
-                    if result.is_err() {
-                        let values = unwrap_loaded_logs(worker.await);
-                        done.call(Some(JsValue::Array(values)));
-                        break;
-                    }
-                    *progress.borrow_mut() = receiver.borrow_and_update().clone();
-                    tui.request_render();
+    let (sender, receiver) = tokio::sync::watch::channel(cache::LoadingProgress::default());
+    let worker = tokio::task::spawn_blocking(move || load_logs_with_progress(&paths, &sender));
+    tokio::task::spawn_local(forward_loading_progress(worker, receiver, progress, tui, done));
+}
+
+fn load_logs_with_progress(
+    paths: &Paths,
+    sender: &tokio::sync::watch::Sender<cache::LoadingProgress>,
+) -> Result<Vec<JsValue>, JsString> {
+    cache::load_aggregate_with_progress(
+        &paths.cache,
+        &paths.sessions,
+        &pi_js_compat::date::js_now_millis,
+        false,
+        &mut |progress| {
+            sender.send_replace(progress);
+        },
+        &mut |message| {
+            use std::io::Write;
+            let line = js_json::encode_node_utf8(&(message + "\n"));
+            std::io::stderr()
+                .write_all(line.as_bytes())
+                .map_err(|error| JsString::from(error.to_string()))
+        },
+    )
+}
+
+/// Re-renders on each progress update until the worker finishes, then completes the dialog.
+async fn forward_loading_progress(
+    mut worker: tokio::task::JoinHandle<Result<Vec<JsValue>, JsString>>,
+    mut receiver: tokio::sync::watch::Receiver<cache::LoadingProgress>,
+    progress: Rc<RefCell<cache::LoadingProgress>>,
+    tui: ExtensionUiTui,
+    done: ExtensionUiDone,
+) {
+    let result = loop {
+        tokio::select! {
+            result = &mut worker => break result,
+            changed = receiver.changed() => {
+                if changed.is_err() {
+                    break worker.await;
                 }
+                *progress.borrow_mut() = receiver.borrow_and_update().clone();
+                tui.request_render();
             }
         }
-    });
+    };
+    done.call(Some(JsValue::Array(unwrap_loaded_logs(result))));
 }
 
 fn unwrap_loaded_logs(result: Result<Result<Vec<JsValue>, JsString>, tokio::task::JoinError>) -> Vec<JsValue> {
@@ -267,6 +276,19 @@ struct Dashboard {
     timer: RefCell<Option<tokio::task::JoinHandle<()>>>,
 }
 impl Dashboard {
+    /// Marquee animation frame: one step per 150 ms since the marquee started.
+    fn marquee_tick(&self) -> usize {
+        self.marquee_start
+            .get()
+            .map_or(0, |started| (started.elapsed().as_millis() / 150) as usize)
+    }
+
+    fn resize_to_terminal(&self, state: &mut DashboardState) {
+        if state.resize(self.tui.terminal_rows()) {
+            self.stop_timer();
+        }
+    }
+
     fn stop_timer(&self) {
         if let Some(timer) = self.timer.borrow_mut().take() {
             timer.abort();
@@ -292,17 +314,12 @@ impl ExtensionUiComponent for Dashboard {
         if let Some((cached_width, lines)) = self.cache.borrow().as_ref()
             && *cached_width == width
         {
-            if self.state.borrow_mut().resize(self.tui.terminal_rows()) {
-                self.stop_timer();
-            }
+            self.resize_to_terminal(&mut self.state.borrow_mut());
             return lines.clone();
         }
         let mut state = self.state.borrow_mut();
         let marquee = Cell::new(false);
-        let tick = self
-            .marquee_start
-            .get()
-            .map_or(0, |started| (started.elapsed().as_millis() / 150) as usize);
+        let tick = self.marquee_tick();
         let theme = self.theme.read();
         let lines = View {
             summary: &self.summaries[state.range],
@@ -323,9 +340,7 @@ impl ExtensionUiComponent for Dashboard {
         }
         let range = state.range;
         state.mark_rendered(&self.summaries[range]);
-        if state.resize(self.tui.terminal_rows()) {
-            self.stop_timer();
-        }
+        self.resize_to_terminal(&mut state);
         *self.cache.borrow_mut() = Some((width, lines.clone()));
         lines
     }

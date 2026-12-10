@@ -17,7 +17,7 @@ use crate::core::detached_bash_runner::{
     retain_control_db_connection,
 };
 use crate::core::detached_job_control::{
-    DetachedJobCancelCommand, DetachedJobResponseCommand, DetachedJobRuntimeCommand,
+    DetachedJobCancelCommand, DetachedJobResponseCommand, DetachedJobRuntimeCommand, DetachedJobStatusCommand,
     claim_detached_job_runtime_commands, enqueue_detached_job_status_response,
 };
 use crate::core::detached_job_runner::{DetachedJobArtifacts, DetachedJobOutcome, create_detached_job_terminal_input};
@@ -92,6 +92,30 @@ pub fn get_detached_pyrun_runner_invocation(
 }
 
 /// `launchDetachedPyrunRunner`.
+/// The detached runner command: started from the manifest directory, with no stdio,
+/// detached from the parent's process group outside Windows.
+fn detached_runner_command(
+    invocation: &DetachedPyrunRunnerInvocation,
+    manifest_path: &JsString,
+    session_id: &JsString,
+) -> Command {
+    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "pyrun");
+    let mut command = Command::new(encode_node_utf8(&invocation.executable));
+    command
+        .args(invocation.args.iter().map(encode_node_utf8))
+        .current_dir(encode_node_utf8(&node_dirname(manifest_path)))
+        .env_clear()
+        .envs(pi_js_compat::process_env::vars())
+        .envs(tool_env.map(|(key, value)| (encode_node_utf8(&key), encode_node_utf8(&value))))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if !cfg!(windows) {
+        pi_js_compat::node_child_process::set_node_detached(command.as_std_mut());
+    }
+    command
+}
+
 pub fn launch_detached_pyrun_runner(
     manifest_path: &JsString,
     session_id: &JsString,
@@ -107,20 +131,7 @@ pub fn launch_detached_pyrun_runner(
         },
     )?;
     let invocation = runner_invocation_outside_service(invocation, &cgroup);
-    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "pyrun");
-    let mut command = Command::new(encode_node_utf8(&invocation.executable));
-    command
-        .args(invocation.args.iter().map(encode_node_utf8))
-        .current_dir(encode_node_utf8(&node_dirname(manifest_path)))
-        .env_clear()
-        .envs(pi_js_compat::process_env::vars())
-        .envs(tool_env.map(|(key, value)| (encode_node_utf8(&key), encode_node_utf8(&value))))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    if !cfg!(windows) {
-        pi_js_compat::node_child_process::set_node_detached(command.as_std_mut());
-    }
+    let mut command = detached_runner_command(&invocation, manifest_path, session_id);
     let mut child = command
         .spawn()
         .map_err(|_| JsString::from("Could not launch detached Pyrun runner"))?;
@@ -142,6 +153,7 @@ struct PendingBridgeRequest {
 
 type PendingRequests = Arc<Mutex<std::collections::HashMap<JsString, PendingBridgeRequest>>>;
 
+#[derive(Default)]
 struct ControlState {
     cancel: Option<DetachedJobCancelCommand>,
     identity: Option<DetachedJobOwnershipIdentity>,
@@ -233,27 +245,21 @@ async fn wait_for_detached_pyrun_settlement(
 ) -> Result<PyrunSettlement, JsString> {
     let abort = AbortController::new();
     let abort_signal = abort.signal();
-    let control = Arc::new(Mutex::new(ControlState {
-        cancel: None,
-        identity: None,
-    }));
-    let pending: PendingRequests = Arc::new(Mutex::new(std::collections::HashMap::new()));
+    let control = Arc::new(Mutex::new(ControlState::default()));
+    let pending = PendingRequests::default();
     let evaluation_settled = AbortController::new();
     let dispatch_pi_request = pi_bridge_dispatcher(manifest, &control, &pending, &evaluation_settled);
     let settled = async move {
+        let progress = Arc::new(move |update: CanonicalPyrunProgressUpdate| {
+            output
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .append_progress(&update)
+                .map_err(super::runner::PyrunRunnerError::new)
+        });
+        let params = manifest.data.params.clone();
         let result = runner
-            .evaluate(
-                manifest.data.params.clone(),
-                Some(Arc::new(move |update: CanonicalPyrunProgressUpdate| {
-                    output
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .append_progress(&update)
-                        .map_err(super::runner::PyrunRunnerError::new)
-                })),
-                Some(abort_signal.clone()),
-                Some(dispatch_pi_request),
-            )
+            .evaluate(params, Some(progress), Some(abort_signal), Some(dispatch_pi_request))
             .await;
         evaluation_settled.abort(None);
         result
@@ -264,29 +270,42 @@ async fn wait_for_detached_pyrun_settlement(
             result = &mut settled => Some(result),
             () = tokio::time::sleep(Duration::from_millis(CONTROL_POLL_MS)) => None,
         };
-        let identity = {
-            let mut control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if control.identity.is_none() {
-                control.identity = read_detached_pyrun_activation(&manifest.data.activation_path)?;
-            }
-            control.identity.clone()
-        };
+        let identity = load_activation_identity(manifest, &control)?;
         if let Some(result) = result {
-            let control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let (result, error) = match result {
-                Ok(result) => (Some(result), None),
-                Err(error) => (None, Some(error)),
-            };
-            return Ok(PyrunSettlement {
-                cancel: control.cancel.clone(),
-                identity: control.identity.clone(),
-                result,
-                error,
-            });
+            return Ok(settlement_from_result(&control, result));
         }
         if let Some(identity) = identity {
             apply_detached_pyrun_runtime_commands(manifest, &control, &pending, &abort, &identity)?;
         }
+    }
+}
+
+/// The job's ownership identity, read from the activation file until the job is activated.
+fn load_activation_identity(
+    manifest: &DetachedPyrunLaunchManifest,
+    control: &Mutex<ControlState>,
+) -> Result<Option<DetachedJobOwnershipIdentity>, JsString> {
+    let mut control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if control.identity.is_none() {
+        control.identity = read_detached_pyrun_activation(&manifest.data.activation_path)?;
+    }
+    Ok(control.identity.clone())
+}
+
+fn settlement_from_result(
+    control: &Mutex<ControlState>,
+    result: Result<CanonicalPyrunEvalResult, JsString>,
+) -> PyrunSettlement {
+    let control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (result, error) = match result {
+        Ok(result) => (Some(result), None),
+        Err(error) => (None, Some(error)),
+    };
+    PyrunSettlement {
+        cancel: control.cancel.clone(),
+        identity: control.identity.clone(),
+        result,
+        error,
     }
 }
 
@@ -347,34 +366,50 @@ fn apply_detached_pyrun_runtime_commands(
         match command {
             DetachedJobRuntimeCommand::Response(response) => settle_bridge_response(pending, &response),
             DetachedJobRuntimeCommand::Status(status) => {
-                enqueue_detached_job_status_response(
-                    &crate::core::detached_job_control::EnqueueDetachedJobStatusResponseInput {
-                        control_db_path: manifest.data.control_db_path.clone(),
-                        identity: identity.clone(),
-                        reply_to: status.reply_to.clone(),
-                        request_id: status.request_id,
-                        runner_address: manifest.data.runner_address.clone(),
-                        session_path: manifest.data.session_path.clone(),
-                        status: pi_js_compat::js_json!({
-                            "outputPath": manifest.data.artifacts.output_path,
-                            "pendingRequestCount": pending.lock().unwrap().len(),
-                            "state": "running"
-                        }),
-                    },
-                )
-                .map_err(|error| error.message().clone())?;
+                reply_detached_pyrun_status(manifest, pending, identity, status)?;
             }
-            DetachedJobRuntimeCommand::Cancel(cancel) => {
-                let mut control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                if control.cancel.is_none() {
-                    control.cancel = Some(cancel.clone());
-                    control.identity = Some(cancel.identity);
-                    abort.abort(None);
-                }
-            }
+            DetachedJobRuntimeCommand::Cancel(cancel) => record_detached_pyrun_cancel(control, abort, cancel),
         }
     }
     Ok(())
+}
+
+fn reply_detached_pyrun_status(
+    manifest: &DetachedPyrunLaunchManifest,
+    pending: &PendingRequests,
+    identity: &DetachedJobOwnershipIdentity,
+    status: DetachedJobStatusCommand,
+) -> Result<(), JsString> {
+    let pending_request_count = pending.lock().unwrap().len();
+    let input = crate::core::detached_job_control::EnqueueDetachedJobStatusResponseInput {
+        control_db_path: manifest.data.control_db_path.clone(),
+        identity: identity.clone(),
+        reply_to: status.reply_to,
+        request_id: status.request_id,
+        runner_address: manifest.data.runner_address.clone(),
+        session_path: manifest.data.session_path.clone(),
+        status: pi_js_compat::js_json!({
+            "outputPath": manifest.data.artifacts.output_path,
+            "pendingRequestCount": pending_request_count,
+            "state": "running"
+        }),
+    };
+    enqueue_detached_job_status_response(&input).map_err(|error| error.message().clone())?;
+    Ok(())
+}
+
+/// Records the first cancel request and aborts the evaluation; later requests are ignored.
+fn record_detached_pyrun_cancel(
+    control: &Mutex<ControlState>,
+    abort: &pi_js_compat::abort::AbortController,
+    cancel: DetachedJobCancelCommand,
+) {
+    let mut control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if control.cancel.is_none() {
+        control.cancel = Some(cancel.clone());
+        control.identity = Some(cancel.identity);
+        abort.abort(None);
+    }
 }
 
 fn settle_bridge_response(pending: &PendingRequests, response: &DetachedJobResponseCommand) {
@@ -422,6 +457,42 @@ async fn dispatch_detached_pyrun_bridge_request(
         .map_err(Into::into)
 }
 
+fn append_bridge_request_record(
+    manifest: &DetachedPyrunLaunchManifest,
+    request: &super::runner::PiRequest,
+    request_id: &JsString,
+) -> Result<(), JsString> {
+    let mut record = Map::new();
+    record.insert("method".into(), Value::String(request.method.clone()));
+    record.insert("params".into(), request.params.clone());
+    record.insert("requestId".into(), Value::String(request_id.clone()));
+    append_artifact_record(&manifest.data.bridge_request_path, &Value::Object(record))
+        .map_err(|error| JsString::from(error.to_string()))
+}
+
+/// The settled outcome of `request_id` among `records`, skipping responses the detached bridge claimed.
+fn find_bridge_response(
+    records: Vec<Value>,
+    request_id: &JsString,
+) -> Option<Result<Option<Value>, pi_ai::request::CallbackError>> {
+    let response = records.into_iter().find(|response| {
+        let matches_request = response
+            .get("requestId")
+            .and_then(Value::as_string)
+            .is_some_and(|id| id == request_id);
+        let claimed = response.get("claimed").and_then(Value::as_bool) == Some(true);
+        matches_request && !claimed
+    })?;
+    let error = response
+        .get("error")
+        .and_then(Value::as_string)
+        .filter(|error| !error.is_empty());
+    Some(match error {
+        Some(error) => Err(error.to_owned().into()),
+        None => Ok(response.get("result").cloned()),
+    })
+}
+
 async fn dispatch_foreground_pyrun_bridge_request(
     manifest: &DetachedPyrunLaunchManifest,
     pending: PendingRequests,
@@ -429,36 +500,14 @@ async fn dispatch_foreground_pyrun_bridge_request(
     evaluation_settled: &AbortSignal,
 ) -> Result<Option<Value>, pi_ai::request::CallbackError> {
     let request_id = JsString::from(pi_ai::utils::random_uuid::random_uuid()?);
-    let mut record = Map::new();
-    record.insert("method".into(), Value::String(request.method.clone()));
-    record.insert("params".into(), request.params.clone());
-    record.insert("requestId".into(), Value::String(request_id.clone()));
-    append_artifact_record(&manifest.data.bridge_request_path, &Value::Object(record))
-        .map_err(|error| JsString::from(error.to_string()))?;
+    append_bridge_request_record(manifest, &request, &request_id)?;
     let mut cursor = super::detached_evaluation::JsonLineCursor::new();
     while !evaluation_settled.aborted() {
         let records =
             super::detached_evaluation::read_new_json_lines(&manifest.data.bridge_response_path, &mut cursor, None)
                 .map_err(pi_ai::request::CallbackError::new)?;
-        for response in records {
-            if !response
-                .get("requestId")
-                .and_then(Value::as_string)
-                .is_some_and(|id| id == &request_id)
-            {
-                continue;
-            }
-            if response.get("claimed").and_then(Value::as_bool) == Some(true) {
-                continue;
-            }
-            if let Some(error) = response
-                .get("error")
-                .and_then(Value::as_string)
-                .filter(|error| !error.is_empty())
-            {
-                return Err(error.to_owned().into());
-            }
-            return Ok(response.get("result").cloned());
+        if let Some(response) = find_bridge_response(records, &request_id) {
+            return response;
         }
         let identity = read_detached_pyrun_activation(&manifest.data.activation_path)?;
         if let Some(identity) = identity

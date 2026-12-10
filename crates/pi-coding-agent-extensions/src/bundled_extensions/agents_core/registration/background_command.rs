@@ -114,6 +114,31 @@ fn validate_and_notify_background_command(
     Ok(None)
 }
 
+fn background_job_command(
+    ctx: &ExtensionCommandContext,
+) -> Result<crate::core::lifecycle_coordinator::PrepareChildCommandInput, HandlerError> {
+    Ok(crate::core::lifecycle_coordinator::PrepareChildCommandInput {
+        spawn: crate::core::multi_agent_store::SpawnAgent {
+            parent_id: None,
+            display_name: "Background Job".into(),
+            agent_type: "background".into(),
+            origin: None,
+            cwd: ctx.cwd()?,
+            permission: shared::narrowed_on_request_permission(),
+            worktree: None,
+            model: None,
+            account: None,
+            slot: None,
+            transcript: None,
+            event_stream: None,
+            worker: None,
+        },
+        agent_id: None,
+        detached: None,
+        result: None,
+    })
+}
+
 async fn prepare_background_runtime(
     background: &BackgroundDispatchContext,
     coordinator: &Arc<crate::core::lifecycle_coordinator::LifecycleCoordinator>,
@@ -124,30 +149,7 @@ async fn prepare_background_runtime(
         return Ok(None);
     };
     let mut prepared = coordinator
-        .prepare_child(&crate::core::lifecycle_coordinator::PrepareChildCommandInput {
-            spawn: crate::core::multi_agent_store::SpawnAgent {
-                parent_id: None,
-                display_name: "Background Job".into(),
-                agent_type: "background".into(),
-                origin: None,
-                cwd: ctx.cwd()?,
-                permission: crate::core::multi_agent_store::AgentPermission {
-                    policy: "on-request".into(),
-                    inherited_from: None,
-                    narrowed: true,
-                },
-                worktree: None,
-                model: None,
-                account: None,
-                slot: None,
-                transcript: None,
-                event_stream: None,
-                worker: None,
-            },
-            agent_id: None,
-            detached: None,
-            result: None,
-        })
+        .prepare_child(&background_job_command(ctx)?)
         .map_err(|error| HandlerError::new(error.message()))?;
     let abort_controller = pi_js_compat::abort::AbortController::new();
     match create_child_session

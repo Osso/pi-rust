@@ -261,19 +261,9 @@ fn create_child_agent_session_options(
     Ok(CreateAgentSessionOptions {
         agent_dir: input.options.agent_dir.clone(),
         cwd: Some(input.agent.cwd.clone()),
-        exclude_tools: Some(
-            CHILD_DISABLED_AGENT_TOOL_NAMES
-                .iter()
-                .chain(SUPERVISOR_ONLY_TOOL_NAMES.iter())
-                .chain([&"change_working_directory", &"set_session_name"])
-                .map(|name| (*name).to_owned())
-                .collect(),
-        ),
+        exclude_tools: Some(child_excluded_tool_names()),
         extension_factories: resolve_child_extension_factories(input.options.extension_factories.as_ref()),
-        model: match profile.model {
-            Some(model) => Some(model),
-            None => input.ctx.model().map_err(|error| error.message)?,
-        },
+        model: resolve_child_model(profile.model, &input.ctx)?,
         model_registry: Some((*input.ctx.model_registry().map_err(|error| error.message)?).clone()),
         custom_tool_definitions: create_child_tool_definitions(
             &input.agent,
@@ -292,6 +282,26 @@ fn create_child_agent_session_options(
         thinking_level: profile.thinking_level,
         ..Default::default()
     })
+}
+
+/// The profile model, else the parent's current model.
+fn resolve_child_model(
+    profile_model: Option<pi_ai::types::Model>,
+    ctx: &ExtensionContext,
+) -> Result<Option<pi_ai::types::Model>, JsString> {
+    match profile_model {
+        Some(model) => Ok(Some(model)),
+        None => ctx.model().map_err(|error| error.message),
+    }
+}
+
+fn child_excluded_tool_names() -> Vec<String> {
+    CHILD_DISABLED_AGENT_TOOL_NAMES
+        .iter()
+        .chain(SUPERVISOR_ONLY_TOOL_NAMES.iter())
+        .chain([&"change_working_directory", &"set_session_name"])
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 async fn create_bound_child_session(

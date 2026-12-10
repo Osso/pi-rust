@@ -197,20 +197,7 @@ fn send_questions_to_parent(
         },
         Some(ctx),
     )?;
-    let message = &sent.details.as_ref().unwrap_or(&pi_js_compat::js_json::JS_NULL)["message"];
-    if message["id"].as_string().is_none_or(JsString::is_empty) || message["status"] == Value::String("failed".into()) {
-        let reason = sent
-            .content
-            .iter()
-            .filter_map(|part| match part {
-                pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        return Err(HandlerError::new(
-            JsString::from("Could not send questions to parent: ") + JsString::join(reason, ""),
-        ));
-    }
+    ensure_parent_request_sent(&sent)?;
     let session = ctx.session_manager()?;
     let session_id = session.get_session_id();
     Ok(Inbox {
@@ -218,6 +205,25 @@ fn send_questions_to_parent(
         db,
         session_id,
     })
+}
+fn ensure_parent_request_sent(sent: &AgentToolResult) -> Result<(), HandlerError> {
+    let message = &sent.details.as_ref().unwrap_or(&pi_js_compat::js_json::JS_NULL)["message"];
+    let missing_id = message["id"].as_string().is_none_or(JsString::is_empty);
+    let failed = message["status"] == Value::String("failed".into());
+    if !missing_id && !failed {
+        return Ok(());
+    }
+    let reason = sent
+        .content
+        .iter()
+        .filter_map(|part| match part {
+            pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    Err(HandlerError::new(
+        JsString::from("Could not send questions to parent: ") + JsString::join(reason, ""),
+    ))
 }
 async fn wait_for_answer(
     inbox: &Inbox,
@@ -312,7 +318,16 @@ fn delivered_answer_result(
         answers.cloned().unwrap_or(JsValue::Null),
         false,
     );
-    let details = result.details.as_mut().unwrap();
+    record_answer_delivery(result.details.as_mut().unwrap(), cancelled, inbox, delivered);
+    Ok(result)
+}
+
+fn record_answer_delivery(
+    details: &mut Value,
+    cancelled: Option<&Value>,
+    inbox: &Inbox,
+    delivered: &RuntimeMailboxMessage,
+) {
     if let Some(cancelled) = cancelled {
         details["cancelled"] = cancelled.clone();
     } else {
@@ -323,10 +338,28 @@ fn delivered_answer_result(
     }
     details["runtimeMailboxDelivery"] =
         raw_json!({"controlDbPath":inbox.db,"messages":[{"id":delivered.id,"storeRef":delivered.store_ref}]});
-    Ok(result)
 }
 
 fn format_answer_payload(answers: Option<&pi_js_compat::js_json::JsValue>) -> Result<JsString, HandlerError> {
+    use pi_js_compat::js_json::{self, JsString};
+    answer_entries(answers)?
+        .into_iter()
+        .map(|(question, answer)| {
+            let value = if js_json::is_truthy(&answer) {
+                js_json::to_js_string(&answer).map_err(handler)?
+            } else {
+                JsString::from("(no selection)")
+            };
+            Ok(JsString::from("- ") + question + " → " + value)
+        })
+        .collect::<Result<Vec<_>, HandlerError>>()
+        .map(|lines| JsString::join(lines, "\n"))
+}
+
+/// Enumerates answers the way `Object.entries` does for the parsed payload value.
+fn answer_entries(
+    answers: Option<&pi_js_compat::js_json::JsValue>,
+) -> Result<Vec<(JsString, pi_js_compat::js_json::JsValue)>, HandlerError> {
     use pi_js_compat::js_json::{self, JsString, JsValue};
     let entries = match answers {
         None | Some(JsValue::Null) => return Err(handler("Cannot convert undefined or null to object")),
@@ -352,18 +385,7 @@ fn format_answer_payload(answers: Option<&pi_js_compat::js_json::JsValue>) -> Re
             .collect(),
         Some(JsValue::Bool(_) | JsValue::Number(_)) => Vec::new(),
     };
-    entries
-        .into_iter()
-        .map(|(question, answer)| {
-            let value = if js_json::is_truthy(&answer) {
-                js_json::to_js_string(&answer).map_err(handler)?
-            } else {
-                JsString::from("(no selection)")
-            };
-            Ok(JsString::from("- ") + question + " → " + value)
-        })
-        .collect::<Result<Vec<_>, HandlerError>>()
-        .map(|lines| JsString::join(lines, "\n"))
+    Ok(entries)
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -381,12 +403,6 @@ fn answer_question(
     let caller_id = current_message_sender_id(Some(ctx))?;
     let target = require_active_child(store, &params.agent_id, caller_id.as_ref())?;
     let (persistence, session_id) = require_answer_mailbox(store, &target, ctx, &params.agent_id)?;
-    let answer = raw_json!({
-        "type": "ask_questions_answer",
-        "requestId": params.request_id,
-        "answers": params.answers,
-        "cancelled": params.cancelled == Some(true),
-    });
     let message_id = answer_message_id(&params.agent_id, &params.request_id);
     let session = ctx.session_manager()?;
     let sender_session_id = session.get_session_id();
@@ -403,14 +419,7 @@ fn answer_question(
                 session_id: sender_session_id,
             },
             kind: RuntimeMailboxMessageKind::Reply,
-            message: raw_json!({
-                "body": js_json::stringify_lossless(&answer),
-                "id": message_id,
-                "kind": "reply",
-                "status": "pending",
-                "fromAgentId": caller_id.unwrap(),
-                "toAgentId": params.agent_id,
-            }),
+            message: answer_reply_message(params, &message_id, caller_id.unwrap()),
             store_ref: RuntimeMailboxStoreRef {
                 message_id,
                 session_path: persistence.session_path,
@@ -423,6 +432,23 @@ fn answer_question(
         JsString::from("Answered ") + &target.display_name + " (request " + &params.request_id + ").",
         json!({"agentId":params.agent_id,"requestId":params.request_id}),
     ))
+}
+
+fn answer_reply_message(params: &AnswerQuestionParams, message_id: &JsString, caller_id: JsString) -> Value {
+    let answer = raw_json!({
+        "type": "ask_questions_answer",
+        "requestId": params.request_id,
+        "answers": params.answers,
+        "cancelled": params.cancelled == Some(true),
+    });
+    raw_json!({
+        "body": js_json::stringify_lossless(&answer),
+        "id": message_id,
+        "kind": "reply",
+        "status": "pending",
+        "fromAgentId": caller_id,
+        "toAgentId": params.agent_id,
+    })
 }
 
 fn require_active_child(

@@ -167,14 +167,9 @@ fn load_persisted_agents_for_viewer(
     let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) else {
         return Ok(AgentPersistedLoad::Error(Box::new(tool_result(
             "Cannot view a persisted agent without a control DB.",
-            json!({
-                "agentId": params.agent_id,
-                "error": "missing_control_db",
-                "storeSessionId": params.store_session_id,
-            }),
+            persisted_view_error_details(params, "missing_control_db"),
         ))));
     };
-
     let sessions = list_session_metadata(&control_db_path).map_err(|error| HandlerError::new(error.message()))?;
     let Some(session) = sessions
         .iter()
@@ -185,16 +180,31 @@ fn load_persisted_agents_for_viewer(
                 "Session not found: {}.",
                 params.store_session_id.clone().unwrap_or_default()
             ),
-            json!({
-                "agentId": params.agent_id,
-                "error": "session_not_found",
-                "storeSessionId": params.store_session_id,
-            }),
+            persisted_view_error_details(params, "session_not_found"),
         ))));
     };
+    let agents = read_persisted_agent_snapshots(&control_db_path, &session.session_path)?;
+    Ok(AgentPersistedLoad::Agents {
+        agents,
+        control_db_path,
+        session_path: session.session_path.clone(),
+    })
+}
 
-    let state = read_multi_agent_state(&control_db_path, &session.session_path)
-        .map_err(|error| HandlerError::new(error.message()))?;
+fn persisted_view_error_details(params: &AgentViewerParams, error: &str) -> Value {
+    json!({
+        "agentId": params.agent_id,
+        "error": error,
+        "storeSessionId": params.store_session_id,
+    })
+}
+
+fn read_persisted_agent_snapshots(
+    control_db_path: &JsString,
+    session_path: &JsString,
+) -> Result<Vec<AgentSnapshot>, HandlerError> {
+    let state =
+        read_multi_agent_state(control_db_path, session_path).map_err(|error| HandlerError::new(error.message()))?;
     let agents = state
         .map(|state| {
             state
@@ -204,13 +214,8 @@ fn load_persisted_agents_for_viewer(
                 .map(|value| js_json::from_value(&value).map_err(|error| HandlerError::new(error.to_string())))
                 .collect::<Result<Vec<AgentSnapshot>, _>>()
         })
-        .transpose()?
-        .unwrap_or_default();
-    Ok(AgentPersistedLoad::Agents {
-        agents,
-        control_db_path,
-        session_path: session.session_path.clone(),
-    })
+        .transpose()?;
+    Ok(agents.unwrap_or_default())
 }
 
 fn is_persisted_agent_snapshot(value: &Value) -> bool {

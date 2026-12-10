@@ -151,18 +151,42 @@ impl QueryActor {
         process: &mut ClaudeProcess,
     ) -> Result<(), CallbackError> {
         process.initialize(launch).await?;
+        self.write_initial_prompt(context, process).await?;
+        self.pump_query(launch, process).await?;
+        self.logs()?.debug(pi_js_compat::js_format!(
+            "consumeQuery: for-await loop exited, wasAborted=false, capturedSessionId={}",
+            self.captured_session_label()
+        ))?;
+        self.release_pending_calls(&"Query ended".into(), process).await?;
+
+        process.close().await
+    }
+
+    fn logs(&self) -> Result<&super::super::logging::Logs, CallbackError> {
+        self.logs.as_ref().map_err(std::clone::Clone::clone)
+    }
+
+    fn captured_session_label(&self) -> JsString {
+        self.native_session
+            .as_deref()
+            .map_or_else(|| "none".into(), super::super::logging::truncate_session_id)
+    }
+
+    async fn write_initial_prompt(&self, context: &Context, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
         let prompt = if self.quota_retry_prompt {
             super::super::prompt::quota_retry_content(context)?
         } else {
             prompt_content(context)?
         };
-        if let Err(error) = process.write(&user_message(prompt, false)).await {
-            self.logs
-                .as_ref()
-                .map_err(std::clone::Clone::clone)?
-                .debug_error("provider: initial prompt push rejected:", &error)?;
-            return Err(error);
+        let written = process.write(&user_message(prompt, false)).await;
+        if let Err(error) = &written {
+            self.logs()?
+                .debug_error("provider: initial prompt push rejected:", error)?;
         }
+        written
+    }
+
+    async fn pump_query(&mut self, launch: &LaunchOptions, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
         loop {
             tokio::select! {
                 command = self.commands.recv() => match command {
@@ -174,23 +198,11 @@ impl QueryActor {
                     None => { return Err(CallbackError::new("Claude query command channel closed")); },
                 },
                 frame = process.read() => match frame? {
-                    None => break,
+                    None => return Ok(()),
                     Some(frame) => self.consume_frame(frame, launch, process).await?,
                 }
             }
         }
-        self.logs
-            .as_ref()
-            .map_err(std::clone::Clone::clone)?
-            .debug(pi_js_compat::js_format!(
-                "consumeQuery: for-await loop exited, wasAborted=false, capturedSessionId={}",
-                self.native_session
-                    .as_deref()
-                    .map_or_else(|| "none".into(), super::super::logging::truncate_session_id)
-            ))?;
-        self.release_pending_calls(&"Query ended".into(), process).await?;
-
-        process.close().await
     }
 
     async fn consume_frame(
@@ -274,23 +286,29 @@ impl QueryActor {
 
     fn decode(&mut self, frame: &JsValue) -> Result<(), CallbackError> {
         if self.current.is_none() {
-            if string(frame, "type") == "result"
-                && let Some(error) = super::super::stream::result_error(frame)
-            {
-                self.decoder.output.stop_reason = StopReason::Error;
-                self.decoder.output.error_message = Some(error);
-            }
+            self.record_detached_result_error(frame);
             return Ok(());
         }
-        self.logs
-            .as_ref()
-            .map_err(std::clone::Clone::clone)?
-            .before_frame(frame, &self.decoder)?;
+        self.logs()?.before_frame(frame, &self.decoder)?;
         let events = self.decoder.decode(frame)?;
-        self.logs
-            .as_ref()
-            .map_err(std::clone::Clone::clone)?
-            .after_frame(frame, &self.decoder)?;
+        self.logs()?.after_frame(frame, &self.decoder)?;
+        self.push_decoded_events(events);
+        if self.decoder.parked {
+            self.current.take();
+        }
+        Ok(())
+    }
+
+    fn record_detached_result_error(&mut self, frame: &JsValue) {
+        if string(frame, "type") == "result"
+            && let Some(error) = super::super::stream::result_error(frame)
+        {
+            self.decoder.output.stop_reason = StopReason::Error;
+            self.decoder.output.error_message = Some(error);
+        }
+    }
+
+    fn push_decoded_events(&self, events: Vec<AssistantMessageEvent>) {
         for event in events {
             if !self.decoder.parked
                 && matches!(
@@ -310,10 +328,6 @@ impl QueryActor {
                 sender.push(event);
             }
         }
-        if self.decoder.parked {
-            self.current.take();
-        }
-        Ok(())
     }
 
     pub(super) fn log_completion(
@@ -332,61 +346,70 @@ impl QueryActor {
         {
             return Ok(());
         }
-        let logs = self.logs.as_ref().map_err(std::clone::Clone::clone)?;
-        let reason = super::super::logging::stop_reason(self.decoder.output.stop_reason);
         match result {
-            Ok(()) => {
-                if aborted {
-                    logs.debug(pi_js_compat::js_format!(
-                        "consumeQuery: for-await loop exited, wasAborted=true, capturedSessionId={}",
-                        self.native_session
-                            .as_deref()
-                            .map_or_else(|| "none".into(), super::super::logging::truncate_session_id)
-                    ))?;
-                }
-                logs.debug(pi_js_compat::js_format!(
-                    "provider: consumeQuery completed, stopReason={}, error={}, aborted={}",
-                    reason,
-                    self.decoder
-                        .output
-                        .error_message
-                        .as_ref()
-                        .cloned()
-                        .unwrap_or_else(|| "undefined".into()),
-                    if aborted { "true" } else { "false" }
-                ))?;
-                if !owned {
-                    return logs
-                        .debug("provider: discarded query completed, leaving session and stream to its replacement");
-                }
-                if aborted {
-                    return logs.debug("provider: abort detected, marked sharedSession needsRebuild + forceRotate");
-                }
-                if !self.is_reentrant {
-                    logs.debug("provider: clearing activeQuery before final stream completion")?;
-                }
-                if self.current.is_some() {
-                    logs.debug_final_stream(&self.decoder.output)?;
-                }
-            }
-            Err(error) => {
-                logs.debug_error(
-                    pi_js_compat::js_format!(
-                        "provider: query error, model={}, aborted={}, error=",
-                        model,
-                        if aborted { "true" } else { "false" }
-                    ),
-                    error,
-                )?;
-                if !owned {
-                    return logs.debug(
-                        "provider: discarded query ended in error, leaving session and stream to its replacement",
-                    );
-                }
-                if !self.is_reentrant {
-                    logs.debug("provider: clearing activeQuery before error stream completion")?;
-                }
-            }
+            Ok(()) => self.log_successful_completion(owned, aborted),
+            Err(error) => self.log_failed_completion(error, owned, aborted, model),
+        }
+    }
+
+    fn log_successful_completion(&self, owned: bool, aborted: bool) -> Result<(), CallbackError> {
+        let logs = self.logs()?;
+        if aborted {
+            logs.debug(pi_js_compat::js_format!(
+                "consumeQuery: for-await loop exited, wasAborted=true, capturedSessionId={}",
+                self.captured_session_label()
+            ))?;
+        }
+        let reason = super::super::logging::stop_reason(self.decoder.output.stop_reason);
+        let error = self
+            .decoder
+            .output
+            .error_message
+            .clone()
+            .unwrap_or_else(|| "undefined".into());
+        logs.debug(pi_js_compat::js_format!(
+            "provider: consumeQuery completed, stopReason={}, error={}, aborted={}",
+            reason,
+            error,
+            bool_label(aborted)
+        ))?;
+        if !owned {
+            return logs.debug("provider: discarded query completed, leaving session and stream to its replacement");
+        }
+        if aborted {
+            return logs.debug("provider: abort detected, marked sharedSession needsRebuild + forceRotate");
+        }
+        if !self.is_reentrant {
+            logs.debug("provider: clearing activeQuery before final stream completion")?;
+        }
+        if self.current.is_some() {
+            logs.debug_final_stream(&self.decoder.output)?;
+        }
+        Ok(())
+    }
+
+    fn log_failed_completion(
+        &self,
+        error: &CallbackError,
+        owned: bool,
+        aborted: bool,
+        model: &str,
+    ) -> Result<(), CallbackError> {
+        let logs = self.logs()?;
+        logs.debug_error(
+            pi_js_compat::js_format!(
+                "provider: query error, model={}, aborted={}, error=",
+                model,
+                bool_label(aborted)
+            ),
+            error,
+        )?;
+        if !owned {
+            return logs
+                .debug("provider: discarded query ended in error, leaving session and stream to its replacement");
+        }
+        if !self.is_reentrant {
+            logs.debug("provider: clearing activeQuery before error stream completion")?;
         }
         Ok(())
     }
@@ -465,22 +488,7 @@ impl QueryActor {
         }
         process.write(&user_message(content, true)).await
     }
-    async fn deliver_steer(&mut self, content: JsValue, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
-        let text = content.as_array().map_or_else(
-            || content.as_string().cloned().unwrap_or_default(),
-            |blocks| {
-                JsString::join(
-                    blocks.iter().map(|b| {
-                        if string(b, "type") == "text" {
-                            string(b, "text")
-                        } else {
-                            "[image]".into()
-                        }
-                    }),
-                    "\n",
-                )
-            },
-        );
+    fn prompt_stream_live(&self) -> bool {
         let live = self
             .observations
             .lock()
@@ -495,7 +503,12 @@ impl QueryActor {
                     .as_ref(),
                 Some(SteerWriteFault::MissingStream)
             );
-        let logs = self.logs.as_ref().map_err(std::clone::Clone::clone)?;
+        live
+    }
+    async fn deliver_steer(&mut self, content: JsValue, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
+        let text = steer_text(&content);
+        let live = self.prompt_stream_live();
+        let logs = self.logs()?;
         if !live {
             logs.debug(pi_js_compat::js_format!(
                 "WARNING: steer with no prompt stream, dropping: {}",
@@ -514,50 +527,60 @@ impl QueryActor {
         Ok(())
     }
     async fn accept_results(&mut self, context: &Context, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
-        self.logs
-            .as_ref()
-            .map_err(std::clone::Clone::clone)?
+        self.logs()?
             .debug_deliver_results(context, &self.pending_calls, &self.pending_results)?;
         let (results, _) = super::super::logging_tools::tail_results(context);
         for result in results {
-            let id = &result.tool_call_id;
-            if id.is_empty() {
-                self.logs
-                    .as_ref()
-                    .map_err(std::clone::Clone::clone)?
-                    .debug("WARNING: tool result without toolCallId, cannot match")?;
-                continue;
-            }
-            let content = js_json::to_value(&result.content).map_err(|e| CallbackError::new(e.to_string()))?;
-            let mcp_result = JsValue::object([
-                ("content", super::super::convert::tool_result_to_mcp_content(&content)),
-                ("isError", JsValue::Bool(result.is_error)),
-            ]);
-            if let Some(request) = self.pending_calls.shift_remove(id) {
-                self.publish_pending_count();
-                self.send_mcp_response(&request, Ok(mcp_result), process).await?;
-            } else {
-                self.pending_results.insert(id.clone(), mcp_result);
-            }
+            self.accept_result(result, process).await?;
         }
         if !self.pending_calls.is_empty() {
-            let waiting = self.pending_calls.len();
-            let ui = self
-                .ui
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            if let Some(ui) = ui {
-                ui.notify(
-                    &pi_js_compat::js_format!(
-                        "Claude bridge: {} tool handler(s) still waiting — provider may be stuck",
-                        waiting
-                    ),
-                    Some(crate::core::extensions::types::NotifyType::Warning),
-                )?;
-            }
+            self.warn_waiting_handlers()?;
         }
         Ok(())
+    }
+
+    async fn accept_result(
+        &mut self,
+        result: &pi_ai::types::ToolResultMessage,
+        process: &mut ClaudeProcess,
+    ) -> Result<(), CallbackError> {
+        let id = &result.tool_call_id;
+        if id.is_empty() {
+            return self
+                .logs()?
+                .debug("WARNING: tool result without toolCallId, cannot match");
+        }
+        let content = js_json::to_value(&result.content).map_err(|e| CallbackError::new(e.to_string()))?;
+        let mcp_result = JsValue::object([
+            ("content", super::super::convert::tool_result_to_mcp_content(&content)),
+            ("isError", JsValue::Bool(result.is_error)),
+        ]);
+        if let Some(request) = self.pending_calls.shift_remove(id) {
+            self.publish_pending_count();
+            self.send_mcp_response(&request, Ok(mcp_result), process).await?;
+        } else {
+            self.pending_results.insert(id.clone(), mcp_result);
+        }
+        Ok(())
+    }
+
+    fn warn_waiting_handlers(&self) -> Result<(), CallbackError> {
+        let waiting = self.pending_calls.len();
+        let ui = self
+            .ui
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(ui) = ui else {
+            return Ok(());
+        };
+        ui.notify(
+            &pi_js_compat::js_format!(
+                "Claude bridge: {} tool handler(s) still waiting — provider may be stuck",
+                waiting
+            ),
+            Some(crate::core::extensions::types::NotifyType::Warning),
+        )
     }
 
     async fn flush_results(&mut self, process: &mut ClaudeProcess) -> Result<(), CallbackError> {
@@ -588,42 +611,10 @@ impl QueryActor {
             "mcp_message" => {
                 let message = request.get("message").unwrap_or(&pi_js_compat::js_json::JS_NULL);
                 if string(message, "method") == "tools/call" {
-                    let params = message.get("params").unwrap_or(&pi_js_compat::js_json::JS_NULL);
-                    let name = string(params, "name");
-                    let call_id = params
-                        .get("_meta")
-                        .and_then(|v| v.get("claudecode/toolUseId"))
-                        .and_then(JsValue::as_string);
-                    if !self.tools.iter().any(|t| name == t.name.as_str()) {
-                        return self
-                            .send_mcp_response(frame, Err(pi_js_compat::js_format!("Unknown tool: {}", name)), process)
-                            .await;
-                    }
-                    let Some(call_id) = call_id else {
-                        return self.send_mcp_response(frame, Err(pi_js_compat::js_format!("{}: tools/call is missing _meta[\"claudecode/toolUseId\"] — cannot pair the result with its tool call",name)),process).await;
-                    };
-                    let id = call_id
-                        .to_utf8()
-                        .map_err(|_| CallbackError::new("Invalid Claude tool-use id"))?;
-                    self.logs
-                        .as_ref()
-                        .map_err(std::clone::Clone::clone)?
-                        .debug(pi_js_compat::js_format!(
-                            "mcp handler: {} [{}] → {}",
-                            name,
-                            call_id,
-                            if self.pending_results.contains_key(&id) {
-                                format!("resolved from queue ({} remaining)", self.pending_results.len() - 1)
-                            } else {
-                                "waiting".into()
-                            }
-                        ))?;
-                    self.pending_calls.insert(id, frame.clone());
-                    self.publish_pending_count();
-                    self.flush_results(process).await?;
+                    self.park_tool_call(frame, message, process).await
                 } else {
                     self.send_mcp_response(frame, Ok(mcp_result(message, &self.tools)?), process)
-                        .await?;
+                        .await
                 }
             }
             "hook_callback" => {
@@ -632,15 +623,59 @@ impl QueryActor {
                 } else {
                     JsValue::Object(Default::default())
                 };
-                process.write_control_reply(&control_response(frame, result)).await?;
+                process.write_control_reply(&control_response(frame, result)).await
             }
             _ => {
                 process
                     .write_control_reply(&control_response(frame, JsValue::Object(Default::default())))
-                    .await?;
+                    .await
             }
         }
-        Ok(())
+    }
+
+    async fn park_tool_call(
+        &mut self,
+        frame: &JsValue,
+        message: &JsValue,
+        process: &mut ClaudeProcess,
+    ) -> Result<(), CallbackError> {
+        let params = message.get("params").unwrap_or(&pi_js_compat::js_json::JS_NULL);
+        let name = string(params, "name");
+        let call_id = params
+            .get("_meta")
+            .and_then(|v| v.get("claudecode/toolUseId"))
+            .and_then(JsValue::as_string);
+        if !self.tools.iter().any(|t| name == t.name.as_str()) {
+            let error = pi_js_compat::js_format!("Unknown tool: {}", name);
+            return self.send_mcp_response(frame, Err(error), process).await;
+        }
+        let Some(call_id) = call_id else {
+            let error = pi_js_compat::js_format!(
+                "{}: tools/call is missing _meta[\"claudecode/toolUseId\"] — cannot pair the result with its tool call",
+                name
+            );
+            return self.send_mcp_response(frame, Err(error), process).await;
+        };
+        let id = call_id
+            .to_utf8()
+            .map_err(|_| CallbackError::new("Invalid Claude tool-use id"))?;
+        self.logs()?.debug(pi_js_compat::js_format!(
+            "mcp handler: {} [{}] → {}",
+            name,
+            call_id,
+            self.queued_result_status(&id)
+        ))?;
+        self.pending_calls.insert(id, frame.clone());
+        self.publish_pending_count();
+        self.flush_results(process).await
+    }
+
+    fn queued_result_status(&self, id: &str) -> String {
+        if self.pending_results.contains_key(id) {
+            format!("resolved from queue ({} remaining)", self.pending_results.len() - 1)
+        } else {
+            "waiting".into()
+        }
     }
 
     async fn send_mcp_response(
@@ -651,4 +686,26 @@ impl QueryActor {
     ) -> Result<(), CallbackError> {
         process.write_control_reply(&mcp_response_frame(request, result)).await
     }
+}
+
+fn bool_label(value: bool) -> &'static str {
+    if value { "true" } else { "false" }
+}
+
+fn steer_text(content: &JsValue) -> JsString {
+    content.as_array().map_or_else(
+        || content.as_string().cloned().unwrap_or_default(),
+        |blocks| {
+            JsString::join(
+                blocks.iter().map(|b| {
+                    if string(b, "type") == "text" {
+                        string(b, "text")
+                    } else {
+                        "[image]".into()
+                    }
+                }),
+                "\n",
+            )
+        },
+    )
 }

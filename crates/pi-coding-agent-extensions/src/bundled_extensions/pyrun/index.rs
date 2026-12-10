@@ -277,16 +277,7 @@ pub fn create_pyrun_tool_definition(evaluate: PyrunEvaluate, options: PyrunToolD
             let evaluate = Arc::clone(&evaluate);
             Box::pin(async move {
                 let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                let params = PyrunEvalParams {
-                    code: params
-                        .get("code")
-                        .and_then(Value::as_string)
-                        .cloned()
-                        .unwrap_or_default(),
-                    session_id: params.get("session_id").and_then(Value::as_string).cloned(),
-                    host: params.get("host").and_then(Value::as_string).cloned(),
-                    cwd: params.get("cwd").and_then(Value::as_string).cloned(),
-                };
+                let params = parse_pyrun_eval_params(&params);
                 evaluate(params, ctx, on_update, signal, Some(_tool_call_id)).await
             }) as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
         },
@@ -300,11 +291,7 @@ pub fn create_pyrun_tool_definition(evaluate: PyrunEvaluate, options: PyrunToolD
         label: "Pyrun Eval".into(),
         description: "Evaluate Python/Pyrun code locally or on a pi server host through the canonical Pyrun JSONL runtime adapter.".into(),
         prompt_snippet: Some(options.prompt_snippet.unwrap_or_else(|| PYRUN_PROMPT_SNIPPET.into())),
-        prompt_guidelines: Some(
-            options
-                .prompt_guidelines
-                .unwrap_or_else(|| PYRUN_PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect()),
-        ),
+        prompt_guidelines: Some(options.prompt_guidelines.unwrap_or_else(default_prompt_guidelines)),
         approval_required: Some(true),
         approval_kind: None,
         parameters: pyrun_parameters(),
@@ -316,6 +303,20 @@ pub fn create_pyrun_tool_definition(evaluate: PyrunEvaluate, options: PyrunToolD
         render_call: Some(render_call),
         render_result: Some(render_result),
     }
+}
+
+fn parse_pyrun_eval_params(params: &Value) -> PyrunEvalParams {
+    let string_param = |name: &str| params.get(name).and_then(Value::as_string).cloned();
+    PyrunEvalParams {
+        code: string_param("code").unwrap_or_default(),
+        session_id: string_param("session_id"),
+        host: string_param("host"),
+        cwd: string_param("cwd"),
+    }
+}
+
+fn default_prompt_guidelines() -> Vec<JsString> {
+    PYRUN_PROMPT_GUIDELINES.iter().map(|line| (*line).into()).collect()
 }
 
 async fn evaluate_remote_pyrun(
@@ -373,19 +374,12 @@ fn evaluation_owner(options: &PyrunExtensionOptions, ctx: &ExtensionContext) -> 
 
 /// `pyrunExtension`.
 pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions) -> Result<(), HandlerError> {
-    let command = super::runner::resolve_pyrun_runner_command(None);
-    if !crate::utils::executable::is_executable_available(&command, &Default::default())
-        .map_err(|error| HandlerError::new(error.message.clone()))?
-    {
+    if !is_pyrun_runner_available()? {
         return Ok(());
     }
     let dispatch_pi_request = create_pyrun_pi_dispatcher(pi, &options);
     register_detached_pyrun_bridge(pi, dispatch_pi_request.clone())?;
-    let bwrap_command = options
-        .bwrap_command
-        .clone()
-        .or_else(|| pi_js_compat::process_env::get("PI_BWRAP_COMMAND").map(JsString::from))
-        .unwrap_or_else(|| "bwrap".into());
+    let bwrap_command = resolve_bwrap_command(&options);
     let slot = Arc::new(ExecutorSlot::new());
     let slot_for_evaluate = Arc::clone(&slot);
     let dispatch_for_evaluate = Arc::clone(&dispatch_pi_request);
@@ -395,49 +389,72 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
         let dispatch = Arc::clone(&dispatch_for_evaluate);
         let options = options_for_evaluate.clone();
         let bwrap_command = bwrap_command.clone();
-        Box::pin(async move {
-            if let Some(remote) = evaluate_remote_pyrun(&params, &ctx, signal.as_ref()).await? {
-                return Ok(remote);
-            }
-            let config = runner_config(&ctx, &bwrap_command)?;
-            let (store, detach_registry, agent_id) = match evaluation_owner(&options, &ctx)? {
-                EvaluationOwner::Foreground { session_path } => {
-                    let call = ForegroundCall {
-                        params,
-                        ctx,
-                        on_update,
-                        signal,
-                        tool_call_id,
-                    };
-                    return evaluate_in_foreground(&slot, config, session_path, &dispatch, call).await;
-                }
-                EvaluationOwner::Durable {
-                    store,
-                    detach_registry,
-                    agent_id,
-                } => (store, detach_registry, agent_id),
-            };
-            super::detached_evaluation::run_durable_detachable_pyrun_evaluation(
-                super::detached_evaluation::DurablePyrunEvaluationInput {
-                    agent_id: Some(agent_id),
-                    ctx,
-                    detach_registry,
-                    dispatch_pi_request: dispatch,
-                    on_update,
-                    params,
-                    pi_bridge_enabled: config.pi_bridge_enabled,
-                    tool_call_id: tool_call_id.map(JsString::from),
-                    runner_options: config.runner_options,
-                    signal,
-                    store,
-                },
-            )
-            .await
-        }) as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
+        let call = ForegroundCall {
+            params,
+            ctx,
+            on_update,
+            signal,
+            tool_call_id,
+        };
+        Box::pin(async move { evaluate_pyrun(&slot, dispatch, &options, &bwrap_command, call).await })
+            as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
     });
     pi.register_tool(create_pyrun_tool_definition(evaluate, Default::default()))?;
     register_pyrun_shutdown(pi, &slot, &options)?;
     Ok(())
+}
+
+fn is_pyrun_runner_available() -> Result<bool, HandlerError> {
+    let command = super::runner::resolve_pyrun_runner_command(None);
+    crate::utils::executable::is_executable_available(&command, &Default::default())
+        .map_err(|error| HandlerError::new(error.message.clone()))
+}
+
+/// The configured bwrap command, then `PI_BWRAP_COMMAND`, then `bwrap`.
+fn resolve_bwrap_command(options: &PyrunExtensionOptions) -> JsString {
+    options
+        .bwrap_command
+        .clone()
+        .or_else(|| pi_js_compat::process_env::get("PI_BWRAP_COMMAND").map(JsString::from))
+        .unwrap_or_else(|| "bwrap".into())
+}
+
+/// Runs one evaluation on a remote host, in the foreground, or as a durable detachable job.
+async fn evaluate_pyrun(
+    slot: &ExecutorSlot,
+    dispatch: PyrunPiRequestDispatcher,
+    options: &PyrunExtensionOptions,
+    bwrap_command: &JsString,
+    call: ForegroundCall,
+) -> Result<AgentToolResult, HandlerError> {
+    if let Some(remote) = evaluate_remote_pyrun(&call.params, &call.ctx, call.signal.as_ref()).await? {
+        return Ok(remote);
+    }
+    let config = runner_config(&call.ctx, bwrap_command)?;
+    let (store, detach_registry, agent_id) = match evaluation_owner(options, &call.ctx)? {
+        EvaluationOwner::Foreground { session_path } => {
+            return evaluate_in_foreground(slot, config, session_path, &dispatch, call).await;
+        }
+        EvaluationOwner::Durable {
+            store,
+            detach_registry,
+            agent_id,
+        } => (store, detach_registry, agent_id),
+    };
+    let input = super::detached_evaluation::DurablePyrunEvaluationInput {
+        agent_id: Some(agent_id),
+        ctx: call.ctx,
+        detach_registry,
+        dispatch_pi_request: dispatch,
+        on_update: call.on_update,
+        params: call.params,
+        pi_bridge_enabled: config.pi_bridge_enabled,
+        tool_call_id: call.tool_call_id.map(JsString::from),
+        runner_options: config.runner_options,
+        signal: call.signal,
+        store,
+    };
+    super::detached_evaluation::run_durable_detachable_pyrun_evaluation(input).await
 }
 
 fn register_pyrun_shutdown(

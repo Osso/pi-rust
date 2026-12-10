@@ -335,55 +335,17 @@ where
         callbacks: GoalWaitCallbacks,
     ) -> Result<(), HandlerError> {
         let session_id = session_id(&ctx)?;
-        let epoch = self
-            .inner
-            .cancellation_epochs
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(&session_id)
-            .copied()
-            .unwrap_or(0);
+        let epoch = self.session_epoch(&session_id);
         let result = async {
-            let listed = self
-                .inner
-                .options
-                .pi
-                .call_tool(
-                    "list_agents".to_owned(),
-                    serde_json::json!({"parentId":"main"}).into(),
-                    None,
-                    None,
-                )
-                .await?;
+            let listed = self.list_main_agents().await?;
             if !self.epoch_matches(&session_id, epoch) {
                 return Ok(());
             }
             if let Some(error) = tool_error(&listed, "list_agents") {
                 return Err(error);
             }
-            if active_agent_count(listed.details.as_ref()) == 0.0 {
-                self.schedule_wait_review(
-                    ctx.clone(),
-                    goal.clone(),
-                    terminal_turn.clone(),
-                    &callbacks.on_review_scheduled,
-                )?;
-            } else {
-                let scheduled = self.schedule_wait_review(
-                    ctx.clone(),
-                    goal.clone(),
-                    terminal_turn.clone(),
-                    &callbacks.on_agent_wait,
-                )?;
-                self.start_agent_wait(
-                    ctx.clone(),
-                    goal.clone(),
-                    terminal_turn.clone(),
-                    callbacks.clone(),
-                    scheduled,
-                )?;
-            }
-            Ok(())
+            let has_active_agents = active_agent_count(listed.details.as_ref()) != 0.0;
+            self.schedule_review_for_agents(&ctx, &goal, &terminal_turn, &callbacks, has_active_agents)
         }
         .await;
         if let Err(error) = result {
@@ -396,13 +358,75 @@ where
         Ok(())
     }
 
-    fn epoch_matches(&self, session_id: &JsString, epoch: i64) -> bool {
+    async fn list_main_agents(&self) -> Result<AgentToolResult, HandlerError> {
+        let params = serde_json::json!({"parentId":"main"}).into();
+        self.inner
+            .options
+            .pi
+            .call_tool("list_agents".to_owned(), params, None, None)
+            .await
+    }
+
+    /// Without active agents the review is scheduled directly; otherwise it also waits for an agent wake.
+    fn schedule_review_for_agents(
+        &self,
+        ctx: &ExtensionContext,
+        goal: &TGoal,
+        terminal_turn: &TerminalTurn,
+        callbacks: &GoalWaitCallbacks,
+        has_active_agents: bool,
+    ) -> Result<(), HandlerError> {
+        if !has_active_agents {
+            self.schedule_wait_review(
+                ctx.clone(),
+                goal.clone(),
+                terminal_turn.clone(),
+                &callbacks.on_review_scheduled,
+            )?;
+            return Ok(());
+        }
+        let scheduled = self.schedule_wait_review(
+            ctx.clone(),
+            goal.clone(),
+            terminal_turn.clone(),
+            &callbacks.on_agent_wait,
+        )?;
+        self.start_agent_wait(
+            ctx.clone(),
+            goal.clone(),
+            terminal_turn.clone(),
+            callbacks.clone(),
+            scheduled,
+        )
+    }
+
+    fn session_epoch(&self, session_id: &JsString) -> i64 {
         let epochs = self
             .inner
             .cancellation_epochs
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        epochs.get(session_id).copied().unwrap_or(0) == epoch
+        epochs.get(session_id).copied().unwrap_or(0)
+    }
+
+    fn epoch_matches(&self, session_id: &JsString, epoch: i64) -> bool {
+        self.session_epoch(session_id) == epoch
+    }
+
+    fn track_wait_review_timer(&self, session_id: JsString, handle: tokio::task::JoinHandle<()>) {
+        self.inner
+            .wait_review_timers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id, handle);
+    }
+
+    fn forget_wait_review_timer(&self, session_id: &JsString) {
+        self.inner
+            .wait_review_timers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(session_id);
     }
 
     fn clear_wait(&self, session_id: &JsString) {
@@ -481,12 +505,7 @@ where
         let task_session_id = session_id.clone();
         let handle = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(PENDING_DECISION_RETRY_DELAY_MS)).await;
-            scheduler
-                .inner
-                .wait_review_timers
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&task_session_id);
+            scheduler.forget_wait_review_timer(&task_session_id);
             let result = async {
                 if !ctx.is_idle()? {
                     return scheduler.schedule_review_retry(ctx.clone(), goal, terminal_turn, wake_evidence);
@@ -500,11 +519,7 @@ where
                 report(&scheduler.inner.options, error, ctx);
             }
         });
-        self.inner
-            .wait_review_timers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(session_id, handle);
+        self.track_wait_review_timer(session_id, handle);
         Ok(())
     }
 
@@ -528,12 +543,7 @@ where
                     return Ok(());
                 }
                 // A running timeout is no longer abortable like a pending JS timer.
-                scheduler
-                    .inner
-                    .wait_review_timers
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .remove(&task_session_id);
+                scheduler.forget_wait_review_timer(&task_session_id);
                 if !scheduler.claim_wait_review(&ctx, epoch)? {
                     return Ok(());
                 }
@@ -547,11 +557,7 @@ where
                 report(&scheduler.inner.options, error, ctx);
             }
         });
-        self.inner
-            .wait_review_timers
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(session_id, handle);
+        self.track_wait_review_timer(session_id, handle);
         on_scheduled(&review_at)?;
         Ok(ScheduledWait { review_at, epoch })
     }
@@ -605,15 +611,7 @@ where
                 if controller.signal().aborted() || !scheduler.epoch_matches(&session_id, scheduled.epoch) {
                     return;
                 }
-                let mut controllers = scheduler
-                    .inner
-                    .wait_controllers
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if controllers.get(&session_id) == Some(&controller) {
-                    controllers.remove(&session_id);
-                }
-                drop(controllers);
+                scheduler.release_wait_controller(&session_id, &controller);
                 report(&scheduler.inner.options, error, ctx.clone());
                 if let Err(error) = (callbacks.on_review_scheduled)(&scheduled.review_at) {
                     report(&scheduler.inner.options, error, ctx);
@@ -621,6 +619,18 @@ where
             }
         });
         Ok(())
+    }
+
+    /// Removes the session's wait controller when it is still `controller`.
+    fn release_wait_controller(&self, session_id: &JsString, controller: &pi_js_compat::abort::AbortController) {
+        let mut controllers = self
+            .inner
+            .wait_controllers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if controllers.get(session_id) == Some(controller) {
+            controllers.remove(session_id);
+        }
     }
 
     async fn wait_for_agent_wake(

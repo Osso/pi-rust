@@ -23,8 +23,11 @@ pub fn self_restart_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         }),
     )
     .map_err(HandlerError::from)?;
+    pi.register_tool(restart_self_tool())
+}
 
-    pi.register_tool(ToolDefinition {
+fn restart_self_tool() -> ToolDefinition {
+    ToolDefinition {
         name: "restart_self".to_owned(),
         label: "Restart Self".into(),
         description: "Restart the current Pi agent runtime and resume the same session.".into(),
@@ -49,7 +52,7 @@ pub fn self_restart_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         ),
         render_call: None,
         render_result: None,
-    })
+    }
 }
 
 async fn execute_restart(ctx: Option<ExtensionContext>) -> Result<AgentToolResult, HandlerError> {

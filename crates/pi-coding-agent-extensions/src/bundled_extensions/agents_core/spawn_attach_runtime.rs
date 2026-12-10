@@ -232,17 +232,8 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
     let agent_type = trimmed_nonblank(input.params.agent_type.as_ref()).unwrap_or_else(|| "default".into());
     let requested = trimmed_nonblank(input.params.agent_type.as_ref()).is_some();
     let profile = require_configured_agent_profile(&agent_type, requested, &input.ctx)?.unwrap_or_default();
-    if let Some(display_name) = input
-        .params
-        .display_name
-        .as_ref()
-        .filter(|name| !name.trim().is_empty())
-        && let Err(error) = crate::core::multi_agent_store::validate_agent_display_name(display_name)
-    {
-        return Ok(PrepareResult::Error(Box::new(spawn_error(
-            &error.message().to_utf8_lossy(),
-            &input.params.prompt,
-        ))));
+    if let Some(invalid_name) = invalid_display_name_error(input) {
+        return Ok(PrepareResult::Error(Box::new(invalid_name)));
     }
     let display_name = trimmed_nonblank(input.params.display_name.as_ref())
         .or_else(|| trimmed_nonblank(input.params.agent_type.as_ref()))
@@ -267,6 +258,16 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
         coordinator,
         prepared,
     })))
+}
+
+fn invalid_display_name_error(input: &ValidSpawnInput) -> Option<AgentToolResult> {
+    let display_name = input
+        .params
+        .display_name
+        .as_ref()
+        .filter(|name| !name.trim().is_empty())?;
+    let error = crate::core::multi_agent_store::validate_agent_display_name(display_name).err()?;
+    Some(spawn_error(&error.message().to_utf8_lossy(), &input.params.prompt))
 }
 
 fn build_prepare_spawn_command(
@@ -294,11 +295,7 @@ fn build_prepare_spawn_command(
             agent_type,
             origin: None,
             cwd,
-            permission: AgentPermission {
-                policy: "on-request".into(),
-                inherited_from: None,
-                narrowed: true,
-            },
+            permission: super::shared::narrowed_on_request_permission(),
             worktree: None,
             model,
             account: None,
@@ -442,11 +439,7 @@ async fn commit_running_child(
             (*agent, *ownership)
         }
         crate::core::session_control_db::CreateMultiAgentChildWithRuntimeOwnershipResult::Err { error } => {
-            spawn.child_session.dispose().await.map_err(HandlerError::new)?;
-            return Ok(SpawnCommit::Rejected(Box::new(tool_result(
-                format!("spawn_agent failed: {}", error.as_str()),
-                json!({"agent":spawn.prepared.prepared,"dispatched":false,"prompt":input.params.prompt}),
-            ))));
+            return reject_running_child(input, &spawn, error.as_str()).await;
         }
     };
     input
@@ -468,6 +461,18 @@ async fn commit_running_child(
     })))
 }
 
+async fn reject_running_child(
+    input: &ValidSpawnInput,
+    spawn: &ConstructedSpawn,
+    error: &str,
+) -> Result<SpawnCommit, HandlerError> {
+    spawn.child_session.dispose().await.map_err(HandlerError::new)?;
+    Ok(SpawnCommit::Rejected(Box::new(tool_result(
+        format!("spawn_agent failed: {error}"),
+        json!({"agent":spawn.prepared.prepared,"dispatched":false,"prompt":input.params.prompt}),
+    ))))
+}
+
 fn record_runtime_ownership(input: &ValidSpawnInput, committed: &CommittedSpawn) {
     input
         .ownerships
@@ -477,6 +482,27 @@ fn record_runtime_ownership(input: &ValidSpawnInput, committed: &CommittedSpawn)
 }
 
 fn dispatch_spawned_agent(input: &ValidSpawnInput, spawn: CommittedSpawn) -> (AgentToolResult, JsString) {
+    let agent = start_tool_dispatch(&StartToolDispatchInput {
+        agent: spawn.running_agent.clone(),
+        desktop_notifier: Arc::clone(&input.desktop_notifier),
+        dispatch: spawned_agent_dispatch(input, &spawn),
+        dispatches: Arc::clone(&input.dispatches),
+        handles: input.handles.clone(),
+        reserved_runtime: Arc::clone(&spawn.runtime),
+        store: Arc::clone(&input.store),
+        waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),
+    });
+    release_ownership_after_dispatch(&input.dispatches, &input.ownerships, &agent.id);
+    let dispatched_agent_id = agent.id.clone();
+    let result = spawned_agent_result(input, &agent, spawn.spawn.prepared.context);
+    (result, dispatched_agent_id)
+}
+
+type SpawnedAgentDispatch =
+    Arc<dyn Fn() -> pi_ai::request::BoxFuture<'static, Result<AgentSnapshot, JsString>> + Send + Sync>;
+
+/// Builds the replayable dispatch that runs the already-constructed child session.
+fn spawned_agent_dispatch(input: &ValidSpawnInput, spawn: &CommittedSpawn) -> SpawnedAgentDispatch {
     let restore_generation = input.store.get_restore_generation();
     let store = Arc::clone(&input.store);
     let factory = input.create_child_session.clone();
@@ -486,50 +512,39 @@ fn dispatch_spawned_agent(input: &ValidSpawnInput, spawn: CommittedSpawn) -> (Ag
     let prompt = input.params.prompt.clone();
     let running_agent = spawn.running_agent.clone();
     let dispatch_runtime = Arc::clone(&spawn.runtime);
-    let agent = start_tool_dispatch(&StartToolDispatchInput {
-        agent: spawn.running_agent.clone(),
-        desktop_notifier: Arc::clone(&input.desktop_notifier),
-        dispatch: Arc::new(move || {
-            run_agent_session(super::dispatch_runtime::RunAgentSessionInput {
-                create_child_session: factory.clone(),
-                created_session: Some(created_session.clone()),
-                ctx: ctx.clone(),
-                expected_restore_generation: Some(restore_generation),
-                handles: handles.clone(),
-                prompt: prompt.clone(),
-                reserved_runtime: Arc::clone(&dispatch_runtime),
-                running_agent: running_agent.clone(),
-                store: Arc::clone(&store),
-            })
-        }),
-        dispatches: Arc::clone(&input.dispatches),
-        handles: input.handles.clone(),
-        reserved_runtime: Arc::clone(&spawn.runtime),
-        store: Arc::clone(&input.store),
-        waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),
-    });
-    release_ownership_after_dispatch(&input.dispatches, &input.ownerships, &agent.id);
-    let dispatched_agent_id = agent.id.clone();
+    Arc::new(move || {
+        run_agent_session(super::dispatch_runtime::RunAgentSessionInput {
+            create_child_session: factory.clone(),
+            created_session: Some(created_session.clone()),
+            ctx: ctx.clone(),
+            expected_restore_generation: Some(restore_generation),
+            handles: handles.clone(),
+            prompt: prompt.clone(),
+            reserved_runtime: Arc::clone(&dispatch_runtime),
+            running_agent: running_agent.clone(),
+            store: Arc::clone(&store),
+        })
+    })
+}
+
+fn spawned_agent_result(input: &ValidSpawnInput, agent: &AgentSnapshot, context: SpawnContext) -> AgentToolResult {
     let placement = input
         .params
         .host
         .as_ref()
         .map(|host| js_format!(", host: {}", host))
         .unwrap_or_default();
-    (
-        tool_result(
-            JsString::from("Spawned ")
-                + &agent.display_name
-                + js_format!(
-                    " ({}) [type: {}, context: {}{}]",
-                    agent.id,
-                    agent.agent_type,
-                    context_name(spawn.spawn.prepared.context),
-                    placement
-                ),
-            json!({"agent": agent, "dispatched": true, "prompt": input.params.prompt}),
-        ),
-        dispatched_agent_id,
+    tool_result(
+        JsString::from("Spawned ")
+            + &agent.display_name
+            + js_format!(
+                " ({}) [type: {}, context: {}{}]",
+                agent.id,
+                agent.agent_type,
+                context_name(context),
+                placement
+            ),
+        json!({"agent": agent, "dispatched": true, "prompt": input.params.prompt}),
     )
 }
 
@@ -567,34 +582,43 @@ fn resolve_configured_agent_profile(
         .map_err(|error| HandlerError::new(error.to_string()))?;
     let model_metadata = model
         .as_ref()
-        .map(|model| {
-            let thinking_level = profile
-                .get("thinkingLevel")
-                .filter(|value| !value.is_null())
-                .map(pi_js_compat::js_json::from_value::<String>)
-                .transpose()
-                .map_err(|error| HandlerError::new(error.to_string()))?;
-            Ok::<_, HandlerError>(AgentModel {
-                provider_id: model.provider.to_string(),
-                model_id: model.id.clone(),
-                thinking_level,
-            })
-        })
+        .map(|model| profile_model_metadata(&profile, model))
         .transpose()?;
-    // Production child-session creation selects inheritance by strict equality.
-    let context = profile.get("context").filter(|value| !value.is_null()).map(|value| {
-        if value.as_string().is_some_and(|context| context == "inherit") {
-            SpawnContext::Inherit
-        } else {
-            SpawnContext::Fresh
-        }
-    });
+    let context = profile_spawn_context(&profile);
     Ok(Some(ResolvedAgentProfile {
         context,
         model,
         model_metadata,
         thinking_level,
     }))
+}
+
+fn profile_model_metadata(
+    profile: &pi_js_compat::js_json::JsValue,
+    model: &pi_ai::types::Model,
+) -> Result<AgentModel, HandlerError> {
+    let thinking_level = profile
+        .get("thinkingLevel")
+        .filter(|value| !value.is_null())
+        .map(pi_js_compat::js_json::from_value::<String>)
+        .transpose()
+        .map_err(|error| HandlerError::new(error.to_string()))?;
+    Ok(AgentModel {
+        provider_id: model.provider.to_string(),
+        model_id: model.id.clone(),
+        thinking_level,
+    })
+}
+
+/// Production child-session creation selects inheritance by strict equality.
+fn profile_spawn_context(profile: &pi_js_compat::js_json::JsValue) -> Option<SpawnContext> {
+    profile.get("context").filter(|value| !value.is_null()).map(|value| {
+        if value.as_string().is_some_and(|context| context == "inherit") {
+            SpawnContext::Inherit
+        } else {
+            SpawnContext::Fresh
+        }
+    })
 }
 
 fn require_configured_agent_profile(
