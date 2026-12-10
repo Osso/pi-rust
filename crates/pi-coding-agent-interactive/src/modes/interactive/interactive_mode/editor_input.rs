@@ -370,16 +370,7 @@ impl InteractiveMode {
             self.ui.remove_input_listener(id);
         }
         self.clear_extension_terminal_input_listeners();
-        if let Some(component) = self.custom_footer.borrow_mut().take() {
-            dispose_extension_component(&component);
-        }
-        let component = self.default_extension_footer.borrow_mut().take();
-        if let Some(component) = component {
-            dispose_extension_component(&component);
-        }
-        self.footer.borrow_mut().dispose();
-        self.branch_change_subscription.borrow_mut().take();
-        self.footer_data_provider.dispose();
+        self.dispose_footers();
         if let Some((session, id)) = self.unsubscribe.borrow_mut().take() {
             session.unsubscribe(id);
         }
@@ -400,6 +391,19 @@ impl InteractiveMode {
         }
         self.unregister_signal_handlers();
         Ok(())
+    }
+
+    fn dispose_footers(&self) {
+        if let Some(component) = self.custom_footer.borrow_mut().take() {
+            dispose_extension_component(&component);
+        }
+        let component = self.default_extension_footer.borrow_mut().take();
+        if let Some(component) = component {
+            dispose_extension_component(&component);
+        }
+        self.footer.borrow_mut().dispose();
+        self.branch_change_subscription.borrow_mut().take();
+        self.footer_data_provider.dispose();
     }
 
     /// `handleFatalRuntimeError`: report, stop the TUI on the transcript, and

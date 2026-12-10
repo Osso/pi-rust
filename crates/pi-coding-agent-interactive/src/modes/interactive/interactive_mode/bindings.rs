@@ -178,17 +178,7 @@ impl InteractiveMode {
 
         self.bind_callbacks();
 
-        let http_idle_timeout_ms = self
-            .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_http_idle_timeout_ms)
-            .map_err(CallbackError::from)?;
-        let fetch = crate::core::http_dispatcher::configure_http_dispatcher(http_idle_timeout_ms as f64)?;
-        *self.http_fetch.borrow_mut() = Some(fetch);
-
-        // Load changelog (only show new entries, skip for resumed sessions).
-        *self.changelog_markdown.borrow_mut() = self.get_changelog_for_display().map_err(CallbackError::from)?;
-        let fd_path = crate::utils::tools_manager::ensure_tool(crate::utils::tools_manager::Tool::Fd, false);
-        crate::utils::tools_manager::ensure_tool(crate::utils::tools_manager::Tool::Rg, false);
-        *self.fd_path.borrow_mut() = fd_path;
+        self.initialize_runtime_resources()?;
         self.print_model_scope()?;
         self.render_widgets();
         self.mount_interactive_tui();
@@ -209,6 +199,21 @@ impl InteractiveMode {
         self.update_available_provider_count()?;
         self.update_ui_shared();
         self.ui.request_render();
+        Ok(())
+    }
+
+    fn initialize_runtime_resources(&self) -> Result<(), CallbackError> {
+        let http_idle_timeout_ms = self
+            .settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_http_idle_timeout_ms)
+            .map_err(CallbackError::from)?;
+        let fetch = crate::core::http_dispatcher::configure_http_dispatcher(http_idle_timeout_ms as f64)?;
+        *self.http_fetch.borrow_mut() = Some(fetch);
+
+        // Load changelog (only show new entries, skip for resumed sessions).
+        *self.changelog_markdown.borrow_mut() = self.get_changelog_for_display().map_err(CallbackError::from)?;
+        let fd_path = crate::utils::tools_manager::ensure_tool(crate::utils::tools_manager::Tool::Fd, false);
+        crate::utils::tools_manager::ensure_tool(crate::utils::tools_manager::Tool::Rg, false);
+        *self.fd_path.borrow_mut() = fd_path;
         Ok(())
     }
 

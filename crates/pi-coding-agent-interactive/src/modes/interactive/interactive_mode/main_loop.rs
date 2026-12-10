@@ -38,7 +38,36 @@ impl InteractiveMode {
         self.init().await?;
         self.start_resumed_run_at_startup().await;
 
-        let tmux_mode = Rc::clone(&self);
+        self.show_startup_warnings();
+        self.process_control_message().await?;
+
+        // The terminal can accept input while the single consumer awaits startup and later turns.
+        let mode = Rc::clone(&self);
+        let input_consumer = tokio::task::spawn_local(async move { mode.consume_user_inputs().await });
+
+        loop {
+            tokio::select! {
+                Some(event) = event_receiver.recv() => {
+                    self.handle_session_event(event);
+                }
+                _ = self.drive_editor_autocomplete() => {}
+                () = poll_fn(|cx| self.poll_editor_submit_callbacks(cx)) => {}
+                _ = tokio::time::sleep(self.next_timer_poll_delay()) => {}
+            }
+            self.poll_interactive_ui().await;
+            if self.shutdown_requested.get() {
+                break;
+            }
+        }
+
+        self.editor_submit_callbacks.borrow_mut().clear();
+        self.shutdown().await;
+        input_consumer.abort();
+        Ok(())
+    }
+
+    fn show_startup_warnings(self: &Rc<Self>) {
+        let tmux_mode = Rc::clone(self);
         tokio::task::spawn_local(async move {
             if let Some(warning) = check_tmux_keyboard_setup().await {
                 tmux_mode.show_warning(&warning);
@@ -61,47 +90,26 @@ impl InteractiveMode {
             self.show_warning(message);
         }
         self.schedule_anthropic_subscription_auth_warning(None);
-        self.process_control_message().await?;
+    }
 
-        // The terminal can accept input while the single consumer awaits startup and later turns.
-        let mode = Rc::clone(&self);
-        let input_consumer = tokio::task::spawn_local(async move { mode.consume_user_inputs().await });
-
-        loop {
-            tokio::select! {
-                Some(event) = event_receiver.recv() => {
-                    self.handle_session_event(event);
-                }
-                _ = self.drive_editor_autocomplete() => {}
-                () = poll_fn(|cx| self.poll_editor_submit_callbacks(cx)) => {}
-                _ = tokio::time::sleep(self.next_timer_poll_delay()) => {}
-            }
-            self.ui
-                .process_events_with_async(async || {
-                    self.drain_actions().await;
-                    self.handle_ui_requests().await;
-                    !self.shutdown_requested.get()
-                })
-                .await;
-            self.handle_terminal_errors();
-            self.poll_timers();
-            self.ui
-                .flush_pending_renders()
-                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            self.poll_child_view_events();
-            self.poll_multi_agent_updates();
-            self.update_editor_border_color();
-            self.handle_ui_requests().await;
-            self.drain_actions().await;
-            if self.shutdown_requested.get() {
-                break;
-            }
-        }
-
-        self.editor_submit_callbacks.borrow_mut().clear();
-        self.shutdown().await;
-        input_consumer.abort();
-        Ok(())
+    async fn poll_interactive_ui(self: &Rc<Self>) {
+        self.ui
+            .process_events_with_async(async || {
+                self.drain_actions().await;
+                self.handle_ui_requests().await;
+                !self.shutdown_requested.get()
+            })
+            .await;
+        self.handle_terminal_errors();
+        self.poll_timers();
+        self.ui
+            .flush_pending_renders()
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+        self.poll_child_view_events();
+        self.poll_multi_agent_updates();
+        self.update_editor_border_color();
+        self.handle_ui_requests().await;
+        self.drain_actions().await;
     }
 
     pub(super) async fn consume_user_inputs(&self) {
