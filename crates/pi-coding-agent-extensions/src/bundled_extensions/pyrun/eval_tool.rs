@@ -256,22 +256,18 @@ pub struct PyrunEvalContext {
 
 /// `createPiCapabilitySnapshot`.
 pub fn create_pi_capability_snapshot(ctx: &PyrunEvalContext) -> Result<Value, CallbackError> {
+    let mut snapshot = Map::new();
+    snapshot.insert("footer".into(), Value::Object(capability_footer(ctx)?));
+    Ok(Value::Object(snapshot))
+}
+
+fn capability_footer(ctx: &PyrunEvalContext) -> Result<Map, CallbackError> {
+    let footer_data = ctx.footer_data.as_ref();
+    let provider_count = footer_data.map_or(0.0, |footer| footer.get_available_provider_count());
+    let branch = footer_data.and_then(|footer| footer.get_git_branch());
     let mut footer = Map::new();
-    footer.insert(
-        "availableProviderCount".into(),
-        json!(
-            ctx.footer_data
-                .as_ref()
-                .map_or(0.0, |footer| footer.get_available_provider_count())
-        ),
-    );
-    footer.insert(
-        "branch".into(),
-        ctx.footer_data
-            .as_ref()
-            .and_then(|footer| footer.get_git_branch())
-            .map_or(Value::Null, Value::String),
-    );
+    footer.insert("availableProviderCount".into(), json!(provider_count));
+    footer.insert("branch".into(), branch.map_or(Value::Null, Value::String));
     if let Some(context_usage) = &ctx.context_usage {
         footer.insert(
             "contextUsage".into(),
@@ -279,26 +275,27 @@ pub fn create_pi_capability_snapshot(ctx: &PyrunEvalContext) -> Result<Value, Ca
         );
     }
     footer.insert("cwd".into(), Value::String(ctx.cwd.clone()));
+    footer.insert(
+        "extensionStatuses".into(),
+        Value::Object(footer_extension_statuses(ctx)?),
+    );
+    let model = ctx.model.as_ref().map(|model| Value::String(model.id.clone().into()));
+    footer.insert("model".into(), model.unwrap_or(Value::Null));
+    footer.insert(
+        "sessionName".into(),
+        ctx.session_name.clone().map_or(Value::Null, Value::String),
+    );
+    Ok(footer)
+}
+
+fn footer_extension_statuses(ctx: &PyrunEvalContext) -> Result<Map, CallbackError> {
     let mut extension_statuses = Map::new();
     if let Some(footer_data) = &ctx.footer_data {
         for (key, value) in footer_data.get_extension_statuses()? {
             extension_statuses.insert(key, Value::String(value));
         }
     }
-    footer.insert("extensionStatuses".into(), Value::Object(extension_statuses));
-    footer.insert(
-        "model".into(),
-        ctx.model
-            .as_ref()
-            .map_or(Value::Null, |model| Value::String(model.id.clone().into())),
-    );
-    footer.insert(
-        "sessionName".into(),
-        ctx.session_name.clone().map_or(Value::Null, Value::String),
-    );
-    let mut snapshot = Map::new();
-    snapshot.insert("footer".into(), Value::Object(footer));
-    Ok(Value::Object(snapshot))
+    Ok(extension_statuses)
 }
 
 pub fn eval_context(ctx: &ExtensionContext) -> Result<PyrunEvalContext, HandlerError> {

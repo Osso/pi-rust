@@ -67,20 +67,27 @@ async fn interrupt_session(
     };
     send_supervisor_interrupt(&control_db_path, &supervisor_session_id, &target, &reason)
         .map_err(|error| HandlerError::new(error.to_string()))?;
-    let text = match host.as_ref() {
-        Some(host) if remote => js_format!(
-            "Interrupt queued for session {} on host {}; the relay delivers it.",
-            session_id,
-            host
-        ),
-        _ => js_format!("Interrupt sent to session {}.", session_id),
-    };
     Ok(AgentToolResult {
-        content: vec![TextOrImageContent::Text(TextContent::new(text))],
+        content: vec![TextOrImageContent::Text(TextContent::new(interrupt_sent_text(
+            &session_id,
+            host.as_ref().filter(|_| remote),
+        )))],
         details: Some(JsValue::Object(JsObject::new())),
         is_error: None,
         terminate: None,
     })
+}
+
+/// `remote_host` is set only when the interrupt goes through the relay.
+fn interrupt_sent_text(session_id: &JsString, remote_host: Option<&JsString>) -> JsString {
+    match remote_host {
+        Some(host) => js_format!(
+            "Interrupt queued for session {} on host {}; the relay delivers it.",
+            session_id,
+            host
+        ),
+        None => js_format!("Interrupt sent to session {}.", session_id),
+    }
 }
 
 fn validate_local_interrupt(

@@ -191,18 +191,13 @@ fn normalize_name(raw_name: &JsString) -> JsString {
 
 // Match Array.from: consume valid pairs together and keep lone surrogates as one unit.
 fn code_point_boundaries(units: &[u16]) -> Vec<usize> {
-    let mut boundaries = Vec::new();
-    boundaries.push(0);
     let mut index = 0;
-    while index < units.len() {
-        let is_surrogate_pair = (0xd800..=0xdbff).contains(&units[index])
-            && units
-                .get(index + 1)
-                .is_some_and(|unit| (0xdc00..=0xdfff).contains(unit));
-        index += if is_surrogate_pair { 2 } else { 1 };
-        boundaries.push(index);
-    }
-    boundaries
+    std::iter::once(0)
+        .chain(char::decode_utf16(units.iter().copied()).map(|decoded| {
+            index += decoded.map_or(1, char::len_utf16);
+            index
+        }))
+        .collect()
 }
 
 fn name_result(message: JsString, name: &JsString, is_error: Option<bool>) -> AgentToolResult {

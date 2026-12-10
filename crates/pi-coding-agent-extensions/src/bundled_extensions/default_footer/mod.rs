@@ -469,54 +469,18 @@ fn build_footer_factory(
 ) -> ExtensionUiFooterFactory {
     Arc::new(
         move |footer: ExtensionUiFooterContext| -> Box<dyn ExtensionUiComponent> {
-            let branch_data = footer.footer_data.clone();
-            let status_tui = footer.tui.clone();
-            let pull_request_status = Arc::new(PullRequestStatus::new(
-                cwd.clone(),
-                Arc::new(move || branch_data.get_git_branch()),
-                Arc::new(move || status_tui.request_render()),
-                Arc::new(GithubCliPullRequestReader::default()),
-            ));
-            let branch_status = Arc::clone(&pull_request_status);
-            let tui = footer.tui.clone();
-            let unsubscribe = footer.footer_data.on_branch_change(move || {
-                branch_status.branch_changed();
-                tui.request_render();
-                Ok(())
-            });
-            let get_agent_counts = store.clone().map(|store| {
-                let store = Arc::clone(&store);
-                Arc::new(move || Some(count_default_footer_agents(&store)))
-                    as Arc<dyn Fn() -> Option<DefaultFooterAgentLifecycleCounts> + Send + Sync>
-            });
-            let get_selected_agent = store.clone().map(|store| {
-                let store = Arc::clone(&store);
-                Arc::new(move || selected_agent_for_footer(&store))
-                    as Arc<dyn Fn() -> Option<DefaultFooterSelectedAgent> + Send + Sync>
-            });
-            let component = DefaultFooterComponent::new(
-                DefaultFooterComponentInput {
-                    ctx: ctx.clone(),
-                    footer_data: Arc::new(footer.footer_data.clone()),
-                    get_agent_counts,
-                    get_selected_agent,
-                    get_pull_request: {
-                        let status = Arc::clone(&pull_request_status);
-                        Some(Arc::new(move || status.get()))
-                    },
-                    get_reply_speed: {
-                        let reply_speed = Arc::clone(&reply_speed);
-                        Some(Arc::new(move || {
-                            reply_speed
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .get()
-                        }))
-                    },
-                    theme: footer.theme,
-                },
-                Some(Arc::clone(&pull_request_status)),
-            );
+            let pull_request_status = create_footer_pull_request_status(cwd.clone(), &footer);
+            let unsubscribe = subscribe_footer_branch_changes(&footer, &pull_request_status);
+            let input = DefaultFooterComponentInput {
+                ctx: ctx.clone(),
+                footer_data: Arc::new(footer.footer_data.clone()),
+                get_agent_counts: store.clone().map(agent_counts_getter),
+                get_selected_agent: store.clone().map(selected_agent_getter),
+                get_pull_request: Some(pull_request_getter(&pull_request_status)),
+                get_reply_speed: Some(reply_speed_getter(&reply_speed)),
+                theme: footer.theme,
+            };
+            let component = DefaultFooterComponent::new(input, Some(Arc::clone(&pull_request_status)));
             component.add_branch_change_subscription(unsubscribe);
             if let Some(store) = store.as_ref() {
                 component.set_agent_subscription(subscribe_agent_count_redraws(store, footer.tui));
@@ -525,6 +489,58 @@ fn build_footer_factory(
             Box::new(component)
         },
     )
+}
+
+fn create_footer_pull_request_status(cwd: JsString, footer: &ExtensionUiFooterContext) -> Arc<PullRequestStatus> {
+    let branch_data = footer.footer_data.clone();
+    let status_tui = footer.tui.clone();
+    Arc::new(PullRequestStatus::new(
+        cwd,
+        Arc::new(move || branch_data.get_git_branch()),
+        Arc::new(move || status_tui.request_render()),
+        Arc::new(GithubCliPullRequestReader::default()),
+    ))
+}
+
+/// Refreshes the pull request status and redraws when the git branch changes.
+fn subscribe_footer_branch_changes(
+    footer: &ExtensionUiFooterContext,
+    pull_request_status: &Arc<PullRequestStatus>,
+) -> crate::core::footer_data_provider::BranchChangeSubscription {
+    let branch_status = Arc::clone(pull_request_status);
+    let tui = footer.tui.clone();
+    footer.footer_data.on_branch_change(move || {
+        branch_status.branch_changed();
+        tui.request_render();
+        Ok(())
+    })
+}
+
+fn agent_counts_getter(
+    store: Arc<MultiAgentStore>,
+) -> Arc<dyn Fn() -> Option<DefaultFooterAgentLifecycleCounts> + Send + Sync> {
+    Arc::new(move || Some(count_default_footer_agents(&store)))
+}
+
+fn selected_agent_getter(
+    store: Arc<MultiAgentStore>,
+) -> Arc<dyn Fn() -> Option<DefaultFooterSelectedAgent> + Send + Sync> {
+    Arc::new(move || selected_agent_for_footer(&store))
+}
+
+fn pull_request_getter(status: &Arc<PullRequestStatus>) -> Arc<dyn Fn() -> Option<PullRequest> + Send + Sync> {
+    let status = Arc::clone(status);
+    Arc::new(move || status.get())
+}
+
+fn reply_speed_getter(reply_speed: &Arc<Mutex<ReplySpeed>>) -> Arc<dyn Fn() -> Option<f64> + Send + Sync> {
+    let reply_speed = Arc::clone(reply_speed);
+    Arc::new(move || {
+        reply_speed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get()
+    })
 }
 
 /// The agents widget redraws only its own lines, so a lifecycle change that alters the counts redraws here.
@@ -634,10 +650,31 @@ pub fn default_footer_extension(
         Box::pin(async { Ok(None) }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })
     .map_err(HandlerError::new)?;
-    let rpc_pull_request = Arc::new(Mutex::new(None));
-    let shutdown_status = Arc::clone(&rpc_pull_request);
+    let rpc_pull_request: RpcPullRequestSlot = Arc::new(Mutex::new(None));
+    register_rpc_pull_request_shutdown(pi, Arc::clone(&rpc_pull_request))?;
+    pi.on_session_start(
+        move |_event, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let store = store.clone();
+            let reply_speed = Arc::clone(&reply_speed);
+            let rpc_pull_request = Arc::clone(&rpc_pull_request);
+            Box::pin(async move {
+                start_session_footer(&ctx, store, reply_speed, &rpc_pull_request)?;
+                Ok(None)
+            })
+        },
+    )?;
+    Ok(())
+}
+
+type RpcPullRequestSlot = Arc<Mutex<Option<pull_request_rpc_status::PullRequestRpcStatus>>>;
+
+/// Stops the RPC pull request status when the session shuts down.
+fn register_rpc_pull_request_shutdown(
+    pi: &ExtensionApi,
+    rpc_pull_request: RpcPullRequestSlot,
+) -> Result<(), HandlerError> {
     pi.on_session_shutdown(move |_, _ctx| {
-        let status = shutdown_status
+        let status = rpc_pull_request
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
@@ -646,28 +683,28 @@ pub fn default_footer_extension(
             Ok(None)
         }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })?;
-    pi.on_session_start(
-        move |_event, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let store = store.clone();
-            let reply_speed = Arc::clone(&reply_speed);
-            let rpc_pull_request = Arc::clone(&rpc_pull_request);
-            Box::pin(async move {
-                set_background_compaction_status(&ctx, None)?;
-                if ctx.mode()? == ExtensionMode::Rpc {
-                    let mut running = rpc_pull_request
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    drop(running.take());
-                    *running = Some(start_pull_request_rpc_status(&ctx)?);
-                    return Ok(None);
-                }
-                let cwd = ctx.cwd()?;
-                let factory = build_footer_factory(ctx.clone(), cwd, store, reply_speed);
-                ctx.ui()?.set_default_footer(Some(factory));
-                Ok(None)
-            })
-        },
-    )?;
+    Ok(())
+}
+
+/// RPC sessions publish pull request status; interactive sessions install the footer.
+fn start_session_footer(
+    ctx: &ExtensionContext,
+    store: Option<Arc<MultiAgentStore>>,
+    reply_speed: Arc<Mutex<ReplySpeed>>,
+    rpc_pull_request: &RpcPullRequestSlot,
+) -> Result<(), HandlerError> {
+    set_background_compaction_status(ctx, None)?;
+    if ctx.mode()? == ExtensionMode::Rpc {
+        let mut running = rpc_pull_request
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        drop(running.take());
+        *running = Some(start_pull_request_rpc_status(ctx)?);
+        return Ok(());
+    }
+    let cwd = ctx.cwd()?;
+    let factory = build_footer_factory(ctx.clone(), cwd, store, reply_speed);
+    ctx.ui()?.set_default_footer(Some(factory));
     Ok(())
 }
 

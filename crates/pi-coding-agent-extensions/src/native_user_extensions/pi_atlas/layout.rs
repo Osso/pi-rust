@@ -110,24 +110,7 @@ fn border_line(
     let inner = width.saturating_sub(2).max(1);
     let content = match titles {
         [] => JsString::join(std::iter::repeat_n(horizontal, inner), ""),
-        [(title, align_right)] => {
-            let title = truncate(title.clone(), inner.saturating_sub(4).max(1));
-            let decor = if inner < 4 {
-                js_format!(
-                    "{}{}{}",
-                    horizontal,
-                    truncate(title, inner.saturating_sub(2).max(1)),
-                    horizontal
-                )
-            } else {
-                js_format!("{} {} {}", horizontal, title, horizontal)
-            };
-            let fill = JsString::join(
-                std::iter::repeat_n(horizontal, inner.saturating_sub(visible_width(&decor))),
-                "",
-            );
-            if *align_right { fill + decor } else { decor + fill }
-        }
+        [(title, align_right)] => single_title_line(title, *align_right, &horizontal, inner),
         [(left, _), (right, _)] => {
             let left = truncate(left.clone(), inner.saturating_sub(6).max(1));
             let left_decor = js_format!("{} {} {}", horizontal, left, horizontal);
@@ -145,6 +128,26 @@ fn border_line(
         _ => unreachable!("atlas has at most two border titles"),
     };
     pad(js_format!("{}{}{}", color(left), content, color(right)), width)
+}
+
+/// A border run of `inner` cells holding one title at its left or right end.
+fn single_title_line(title: &JsString, align_right: bool, horizontal: &JsString, inner: usize) -> JsString {
+    let title = truncate(title.clone(), inner.saturating_sub(4).max(1));
+    let decor = if inner < 4 {
+        js_format!(
+            "{}{}{}",
+            horizontal,
+            truncate(title, inner.saturating_sub(2).max(1)),
+            horizontal
+        )
+    } else {
+        js_format!("{} {} {}", horizontal, title, horizontal)
+    };
+    let fill = JsString::join(
+        std::iter::repeat_n(horizontal.clone(), inner.saturating_sub(visible_width(&decor))),
+        "",
+    );
+    if align_right { fill + decor } else { decor + fill }
 }
 
 fn chars(

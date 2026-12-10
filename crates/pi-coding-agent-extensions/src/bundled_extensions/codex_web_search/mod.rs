@@ -2,15 +2,14 @@
 //! (`packages/coding-agent/extensions/codex-web-search/src/index.ts`).
 
 use super::hosted_deadline::{format_timeout, spawn_deadline};
+use super::hosted_request::{
+    complete_hosted_request, required_trimmed_param, resolve_hosted_request_auth, single_prompt_context,
+};
 use std::sync::Arc;
 
 use pi_agent_core::AgentToolResult;
-use pi_ai::compat::stream_simple;
-use pi_ai::request::{BoxFuture, ProviderRequestOptions, SimpleStreamOptions, StreamOptions};
-use pi_ai::types::{
-    AssistantContent, Context, Model, ProviderEnv, ProviderHeaders, TextContent, TextOrImageContent, UserContent,
-    UserMessage, UserRole,
-};
+use pi_ai::request::{BoxFuture, ProviderRequestOptions};
+use pi_ai::types::{AssistantContent, Model, ProviderEnv, ProviderHeaders, TextContent, TextOrImageContent};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::{
     js_json,
@@ -21,7 +20,6 @@ use serde_json::json as schema_json;
 use crate::core::extensions::types::{
     BeforeProviderRequestEvent, ExtensionApi, ExtensionContext, HandlerError, ToolDefinition,
 };
-use crate::core::model_registry::ResolvedRequestAuth;
 
 const DEFAULT_WEB_SEARCH_TIMEOUT_MS: u64 = 180_000;
 
@@ -136,39 +134,21 @@ async fn execute_web_search(
     run_search: &RunWebSearch,
     timeout_ms: u64,
 ) -> Result<JsString, HandlerError> {
-    let query = params
-        .get("query")
-        .and_then(Value::as_string)
-        .cloned()
-        .unwrap_or_default()
-        .trim();
-    if query.is_empty() {
-        return Err(HandlerError::new("web_search query is required"));
-    }
+    let query = required_trimmed_param(params, "query", "web_search query is required")?;
     let Some(model) = ctx.model()? else {
         return Err(HandlerError::new("web_search requires an OpenAI Responses model"));
     };
     if !is_openai_hosted_web_search_model(Some(&model)) {
         return Err(HandlerError::new("web_search requires an OpenAI Responses model"));
     }
-    let auth = ctx
-        .model_registry()?
-        .get_api_key_and_headers(&model)
-        .await
-        .map_err(|error| HandlerError::new(error.message))?;
-    let (api_key, headers, env) = match auth {
-        ResolvedRequestAuth::Ok {
-            api_key, headers, env, ..
-        } => (api_key, headers, env),
-        ResolvedRequestAuth::Err { error } => return Err(HandlerError::new(error)),
-    };
+    let auth = resolve_hosted_request_auth(ctx, &model).await?;
     run_search_with_timeout(
         WebSearchRequest {
             query: query.to_owned(),
             model,
-            api_key,
-            headers,
-            env,
+            api_key: auth.api_key,
+            headers: auth.headers,
+            env: auth.env,
             signal,
         },
         ctx.clone(),
@@ -229,43 +209,18 @@ fn hosted_web_search_provider_options(request: &WebSearchRequest) -> ProviderReq
 }
 
 async fn run_hosted_web_search(request: WebSearchRequest) -> Result<JsString, JsString> {
-    let context = Context {
-        system_prompt: Some(
-            "You are a web search tool. Search the web and return concise, source-backed findings for the query."
-                .to_owned()
-                .into(),
-        ),
-        messages: vec![pi_ai::types::Message::User(UserMessage {
-            role: UserRole::Tag,
-            content: UserContent::Text(request.query.clone()),
-            input_source: None,
-            provider_native: None,
-            timestamp: pi_js_compat::date::js_now_millis(),
-        })],
-        tools: None,
-    };
+    let context = single_prompt_context(
+        "You are a web search tool. Search the web and return concise, source-backed findings for the query.",
+        request.query.clone(),
+    );
     let provider_options = hosted_web_search_provider_options(&request);
-    let options = SimpleStreamOptions {
-        stream: StreamOptions {
-            request: provider_options,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let stream = stream_simple(request.model, context, options);
-    let message = stream
-        .map_err(|error| error.message)?
-        .result()
-        .await
-        .map_err(|failure| failure.message().to_owned())?;
-    if matches!(
-        message.stop_reason,
-        pi_ai::types::StopReason::Error | pi_ai::types::StopReason::Aborted
-    ) {
-        return Err(message
-            .error_message
-            .unwrap_or_else(|| "OpenAI hosted web search failed".into()));
-    }
+    let message = complete_hosted_request(
+        request.model,
+        context,
+        provider_options,
+        "OpenAI hosted web search failed",
+    )
+    .await?;
     extract_text(&message)
 }
 
@@ -282,6 +237,19 @@ fn extract_text(message: &pi_ai::types::AssistantMessage) -> Result<JsString, Js
         return Err("OpenAI hosted web search returned no text".into());
     }
     Ok(text)
+}
+
+fn web_search_schema() -> serde_json::Value {
+    schema_json!({
+        "type": "object",
+        "required": ["query"],
+        "properties": {
+            "query": {
+                "type": "string",
+                "description": "Search query to send to the web search provider."
+            }
+        }
+    })
 }
 
 pub fn create_web_search_tool_definition(options: &WebSearchToolOptions) -> ToolDefinition {
@@ -302,31 +270,26 @@ pub fn create_web_search_tool_definition(options: &WebSearchToolOptions) -> Tool
         ]),
         approval_required: Some(true),
         approval_kind: None,
-        parameters: schema_json!({
-            "type": "object",
-            "required": ["query"],
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query to send to the web search provider."
-                }
-            }
-        }),
+        parameters: web_search_schema(),
         render_shell: None,
         prepare_arguments: None,
         prepare_execution: None,
         execution_mode: None,
-        execute: Arc::new(move |_tool_call_id, params, signal, _on_update, ctx| {
-            let run_search = run_search.clone();
-            Box::pin(async move {
-            let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                let text = execute_web_search(&params, &ctx, signal, &run_search, timeout_ms).await?;
-                Ok(text_result(text))
-            })
-        }),
+        execute: web_search_execute(run_search, timeout_ms),
         render_call: None,
         render_result: None,
     }
+}
+
+fn web_search_execute(run_search: RunWebSearch, timeout_ms: u64) -> crate::core::extensions::types::ToolExecute {
+    Arc::new(move |_tool_call_id, params, signal, _on_update, ctx| {
+        let run_search = run_search.clone();
+        Box::pin(async move {
+            let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+            let text = execute_web_search(&params, &ctx, signal, &run_search, timeout_ms).await?;
+            Ok(text_result(text))
+        })
+    })
 }
 
 /// Bundled `codex-web-search` extension.

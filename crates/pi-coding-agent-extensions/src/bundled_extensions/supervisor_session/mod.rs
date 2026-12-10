@@ -66,8 +66,18 @@ fn register_session_lifecycle(
     server: &Arc<server::SupervisorSessionServer>,
     due_tasks: Arc<due_tasks::DueTaskDelivery>,
 ) -> Result<(), HandlerError> {
+    register_session_start(pi, server, &due_tasks)?;
+    register_session_shutdown(pi, server, &due_tasks)?;
+    register_agent_settled(pi, server, due_tasks)
+}
+
+fn register_session_start(
+    pi: &ExtensionApi,
+    server: &Arc<server::SupervisorSessionServer>,
+    due_tasks: &Arc<due_tasks::DueTaskDelivery>,
+) -> Result<(), HandlerError> {
     let start_server = Arc::clone(server);
-    let start_due_tasks = Arc::clone(&due_tasks);
+    let start_due_tasks = Arc::clone(due_tasks);
     pi.on_session_start(
         move |_event, context| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let server = Arc::clone(&start_server);
@@ -84,10 +94,16 @@ fn register_session_lifecycle(
             })
         },
     )
-    .map_err(HandlerError::new)?;
+    .map_err(HandlerError::new)
+}
 
+fn register_session_shutdown(
+    pi: &ExtensionApi,
+    server: &Arc<server::SupervisorSessionServer>,
+    due_tasks: &Arc<due_tasks::DueTaskDelivery>,
+) -> Result<(), HandlerError> {
     let shutdown_server = Arc::clone(server);
-    let shutdown_due_tasks = Arc::clone(&due_tasks);
+    let shutdown_due_tasks = Arc::clone(due_tasks);
     pi.on_session_shutdown(
         move |_event, _context| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let server = Arc::clone(&shutdown_server);
@@ -99,8 +115,14 @@ fn register_session_lifecycle(
             })
         },
     )
-    .map_err(HandlerError::new)?;
+    .map_err(HandlerError::new)
+}
 
+fn register_agent_settled(
+    pi: &ExtensionApi,
+    server: &Arc<server::SupervisorSessionServer>,
+    due_tasks: Arc<due_tasks::DueTaskDelivery>,
+) -> Result<(), HandlerError> {
     let settled_server = Arc::clone(server);
     pi.on_agent_settled(
         move |_event, context| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {

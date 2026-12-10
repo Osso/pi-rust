@@ -165,6 +165,12 @@ fn restore_program(ctx: &ExtensionContext, state: &SharedState) -> Result<(), Ha
 
 pub fn codex_daybreak_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let state: SharedState = Arc::new(Mutex::new(false));
+    register_daybreak_command(pi, &state)?;
+    register_program_restore(pi, &state)?;
+    register_request_hooks(pi, state)
+}
+
+fn register_daybreak_command(pi: &ExtensionApi, state: &SharedState) -> Result<(), HandlerError> {
     pi.register_command(
         "daybreak",
         Some("Select the OpenAI Daybreak Blue access program for eligible Codex models in this session".into()),
@@ -183,7 +189,11 @@ pub fn codex_daybreak_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         },
     )
-    .map_err(HandlerError::new)?;
+    .map_err(HandlerError::new)
+}
+
+/// Restores the persisted program when a session starts or its tree changes.
+fn register_program_restore(pi: &ExtensionApi, state: &SharedState) -> Result<(), HandlerError> {
     pi.on_session_start({
         let state = state.clone();
         move |_event, ctx| {
@@ -205,7 +215,10 @@ pub fn codex_daybreak_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             }) as pi_ai::request::BoxFuture<'static, _>
         }
     })
-    .map_err(HandlerError::new)?;
+    .map_err(HandlerError::new)
+}
+
+fn register_request_hooks(pi: &ExtensionApi, state: SharedState) -> Result<(), HandlerError> {
     pi.on_model_select({
         let state = state.clone();
         move |event: crate::core::extensions::types::ModelSelectEvent, ctx| {

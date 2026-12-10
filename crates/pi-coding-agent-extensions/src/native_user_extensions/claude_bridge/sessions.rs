@@ -504,8 +504,7 @@ impl SessionStore {
         let (mut prefix, covered) = native_prefix::native_prefix(native, &converted)?;
         self.log_native_prefix(native.len(), prefix.len(), covered, converted.len())?;
         let (attachments, skipped) = native_prefix::tail_attachments(native, &prefix, &converted, covered)?;
-        let carried = (!attachments.is_empty()).then(|| attachments.values().map(Vec::len).sum::<usize>());
-        self.log_attachments(skipped, carried)?;
+        self.log_attachments(skipped, &attachments)?;
         for record in &mut prefix {
             if let JsValue::Object(fields) = record {
                 fields.insert("sessionId".into(), JsValue::String(id.into()));
@@ -556,8 +555,12 @@ impl SessionStore {
         ))
     }
 
-    /// `carried` is the carried attachment count, `None` when no message carries attachments.
-    fn log_attachments(&self, skipped: Vec<JsString>, carried: Option<usize>) -> Result<(), CallbackError> {
+    /// `attachments` maps tail message indexes to the attachments carried onto them.
+    fn log_attachments(
+        &self,
+        skipped: Vec<JsString>,
+        attachments: &std::collections::HashMap<usize, Vec<JsValue>>,
+    ) -> Result<(), CallbackError> {
         let Some(logs) = &self.verification_logs else {
             return Ok(());
         };
@@ -568,7 +571,8 @@ impl SessionStore {
                 JsString::join(skipped, "; ")
             ))?;
         }
-        if let Some(carried) = carried {
+        if !attachments.is_empty() {
+            let carried = attachments.values().map(Vec::len).sum::<usize>();
             logs.debug(format!(
                 "convertAndImportMessages: carrying {carried} attachment(s) across the rebuild"
             ))?;

@@ -16,21 +16,7 @@ impl WarningState {
             self.threshold = None;
         }
         if status == "rejected" {
-            let reset = info
-                .get("resetsAt")
-                .and_then(JsValue::as_f64)
-                .filter(|v| *v != 0.0)
-                .map_or_else(|| "unknown".into(), local_time);
-            let kind = info
-                .get("rateLimitType")
-                .and_then(JsValue::as_string)
-                .cloned()
-                .unwrap_or_else(|| "unknown".into());
-            return Some(pi_js_compat::js_format!(
-                "Claude rate limited ({}) — resets at {}",
-                kind,
-                reset
-            ));
+            return Some(rejected_message(info));
         }
         if status != "allowed_warning" {
             return None;
@@ -49,6 +35,19 @@ impl WarningState {
             string(info, "rateLimitType")
         ))
     }
+}
+fn rejected_message(info: &JsValue) -> JsString {
+    let reset = info
+        .get("resetsAt")
+        .and_then(JsValue::as_f64)
+        .filter(|v| *v != 0.0)
+        .map_or_else(|| "unknown".into(), local_time);
+    let kind = info
+        .get("rateLimitType")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .unwrap_or_else(|| "unknown".into());
+    pi_js_compat::js_format!("Claude rate limited ({}) — resets at {}", kind, reset)
 }
 pub(super) fn retry_after_ms_from_rejection(rejection: &JsValue) -> Result<Option<f64>, CallbackError> {
     let reset_at = rejection.get("resetsAt").and_then(JsValue::as_f64);

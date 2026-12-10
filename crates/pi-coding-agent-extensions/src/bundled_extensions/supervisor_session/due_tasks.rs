@@ -161,7 +161,20 @@ impl DueTaskDelivery {
         let Some(tasks_url) = self.active_tasks_url(generation) else {
             return Ok(());
         };
-        let response = self.request("GET", &tasks_url, "/tasks/due", None).await?;
+        for task in self.fetch_due_tasks(&tasks_url).await? {
+            if !self.is_generation_active(generation) {
+                return Ok(());
+            }
+            if lock(&self.state).pending.contains_key(&task.id) {
+                continue;
+            }
+            self.deliver_task(&task)?;
+        }
+        Ok(())
+    }
+
+    async fn fetch_due_tasks(&self, tasks_url: &JsString) -> Result<Vec<DueTask>, JsString> {
+        let response = self.request("GET", tasks_url, "/tasks/due", None).await?;
         let response_text = read_body_text(response.body)
             .await
             .map_err(|error| JsString::from(error.to_string()))?;
@@ -172,36 +185,31 @@ impl DueTaskDelivery {
                 response_text
             ));
         }
+        parse_due_tasks(&response_text)
+    }
 
-        for task in parse_due_tasks(&response_text)? {
-            if !self.is_generation_active(generation) {
-                return Ok(());
-            }
-            if lock(&self.state).pending.contains_key(&task.id) {
-                continue;
-            }
-            let token: JsString = pi_ai::utils::random_uuid::random_uuid()
-                .map_err(|error| JsString::from(error.to_string()))?
-                .into();
-            lock(&self.state).pending.insert(
-                task.id.clone(),
-                PendingDelivery {
-                    token: token.clone(),
-                    due_at: task.due_at.clone(),
-                },
-            );
-            let message = reminder_payload(&task, token);
-            self.pi
-                .send_message(
-                    message,
-                    Some(SendMessageOptions {
-                        trigger_turn: Some(true),
-                        deliver_as: Some(MessageDelivery::FollowUp),
-                    }),
-                )
-                .map_err(|error| JsString::from(error.to_string()))?;
-        }
-        Ok(())
+    /// Records `task` as pending under a fresh delivery token and sends its reminder as a follow-up.
+    fn deliver_task(&self, task: &DueTask) -> Result<(), JsString> {
+        let token: JsString = pi_ai::utils::random_uuid::random_uuid()
+            .map_err(|error| JsString::from(error.to_string()))?
+            .into();
+        lock(&self.state).pending.insert(
+            task.id.clone(),
+            PendingDelivery {
+                token: token.clone(),
+                due_at: task.due_at.clone(),
+            },
+        );
+        let message = reminder_payload(task, token);
+        self.pi
+            .send_message(
+                message,
+                Some(SendMessageOptions {
+                    trigger_turn: Some(true),
+                    deliver_as: Some(MessageDelivery::FollowUp),
+                }),
+            )
+            .map_err(|error| JsString::from(error.to_string()))
     }
 
     async fn acknowledge_written(

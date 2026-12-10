@@ -159,14 +159,7 @@ pub fn format_number(value: f64, round: bool) -> JsString {
 /// Intl rounds the shortest decimal representation, unlike binary toFixed.
 fn intl_decimal(value: f64, precision: usize) -> String {
     if !value.is_finite() {
-        return if value.is_nan() {
-            "NaN"
-        } else if value.is_sign_negative() {
-            "-∞"
-        } else {
-            "∞"
-        }
-        .into();
+        return non_finite_decimal(value).into();
     }
     let decimal = pi_js_compat::number::js_number_to_string(value.abs());
     let (mantissa, exponent) = decimal
@@ -187,8 +180,23 @@ fn intl_decimal(value: f64, precision: usize) -> String {
         (digits[..point as usize].into(), digits[point as usize..].into())
     };
     let (integer, fraction) = round_decimal(integer, fraction, precision);
+    group_decimal(value.is_sign_negative(), &integer, &fraction)
+}
+
+fn non_finite_decimal(value: f64) -> &'static str {
+    if value.is_nan() {
+        "NaN"
+    } else if value.is_sign_negative() {
+        "-∞"
+    } else {
+        "∞"
+    }
+}
+
+/// Joins sign, comma-grouped integer digits and the fraction.
+fn group_decimal(negative: bool, integer: &str, fraction: &str) -> String {
     let mut grouped = String::new();
-    if value.is_sign_negative() {
+    if negative {
         grouped.push('-');
     }
     for (index, digit) in integer.chars().enumerate() {
@@ -199,7 +207,7 @@ fn intl_decimal(value: f64, precision: usize) -> String {
     }
     if !fraction.is_empty() {
         grouped.push('.');
-        grouped.push_str(&fraction);
+        grouped.push_str(fraction);
     }
     grouped
 }

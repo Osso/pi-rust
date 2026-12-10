@@ -310,27 +310,29 @@ fn render_subscription(name: &str, response: &JsValue) -> Result<JsString, Usage
         } else {
             read_window(response.get(field))?
         };
-        let line = if matches!(window, JsValue::Null) {
-            format!("{label}: unavailable").into()
-        } else {
-            let percent = window
-                .get("percent")
-                .and_then(JsValue::as_f64)
-                .expect("validated percent");
-            let reset = match window.get("resetsAt").and_then(JsValue::as_string) {
-                Some(iso) => pi_js_compat::js_format!("resets {} (UTC)", iso),
-                None => "reset unavailable".into(),
-            };
-            pi_js_compat::js_format!(
-                "{}: {}% — {}",
-                label,
-                pi_js_compat::js_json::to_js_string(&JsValue::Number(percent)).map_err(UsageError::new)?,
-                reset
-            )
-        };
-        lines.push(line);
+        lines.push(render_window_line(label, &window)?);
     }
     Ok(JsString::join(lines, "\n"))
+}
+/// `window` is a validated window from [`read_window`], or null when unavailable.
+fn render_window_line(label: &str, window: &JsValue) -> Result<JsString, UsageError> {
+    if matches!(window, JsValue::Null) {
+        return Ok(format!("{label}: unavailable").into());
+    }
+    let percent = window
+        .get("percent")
+        .and_then(JsValue::as_f64)
+        .expect("validated percent");
+    let reset = match window.get("resetsAt").and_then(JsValue::as_string) {
+        Some(iso) => pi_js_compat::js_format!("resets {} (UTC)", iso),
+        None => "reset unavailable".into(),
+    };
+    Ok(pi_js_compat::js_format!(
+        "{}: {}% — {}",
+        label,
+        pi_js_compat::js_json::to_js_string(&JsValue::Number(percent)).map_err(UsageError::new)?,
+        reset
+    ))
 }
 #[derive(Clone)]
 pub(super) struct UsageService {
@@ -414,20 +416,7 @@ impl UsageService {
                     JsValue::Bool(current.as_ref().is_some_and(|c| c.name == account.name)),
                 ),
             ];
-            let usage = async {
-                let response = self.response(&account).await?;
-                if response.as_object().is_none() {
-                    return Err(UsageError::new(
-                        "Invalid Claude usage response: expected subscription windows",
-                    ));
-                }
-                Ok((
-                    read_window(response.get("five_hour"))?,
-                    read_window(response.get("seven_day"))?,
-                ))
-            }
-            .await;
-            match usage {
+            match self.five_hour_and_weekly(&account).await {
                 Ok((five, weekly)) => row.extend([("fiveHour", five), ("weekly", weekly)]),
                 Err(e) => row.push((
                     "error",
@@ -437,6 +426,18 @@ impl UsageService {
             results.push(JsValue::object(row));
         }
         Ok(JsValue::Array(results))
+    }
+    async fn five_hour_and_weekly(&self, account: &UsageAccount) -> Result<(JsValue, JsValue), UsageError> {
+        let response = self.response(account).await?;
+        if response.as_object().is_none() {
+            return Err(UsageError::new(
+                "Invalid Claude usage response: expected subscription windows",
+            ));
+        }
+        Ok((
+            read_window(response.get("five_hour"))?,
+            read_window(response.get("seven_day"))?,
+        ))
     }
     pub(super) async fn recheck(&self, model: &str, signal: &AbortSignal) -> Result<(), JsString> {
         let names = self

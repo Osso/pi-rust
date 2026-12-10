@@ -28,11 +28,7 @@ async fn handle_detached_pyrun_bridge_request(
     ctx: ExtensionContext,
     dispatch: PyrunPiRequestDispatcher,
 ) -> Result<crate::core::extensions::types::RuntimeMailboxEventResult, HandlerError> {
-    use super::super::detached_bridge::{
-        BridgeRequestState, ValidateDetachedPyrunBridgeRequestInput, parse_detached_pyrun_bridge_request,
-        read_bridge_request_state,
-    };
-    let Some(request) = parse_detached_pyrun_bridge_request(&event.message) else {
+    let Some(request) = super::super::detached_bridge::parse_detached_pyrun_bridge_request(&event.message) else {
         return Ok(crate::core::extensions::types::RuntimeMailboxEventResult { handled: false });
     };
     let control_db_path = ctx
@@ -40,25 +36,9 @@ async fn handle_detached_pyrun_bridge_request(
         .filter(|path| !path.is_empty())
         .ok_or_else(|| HandlerError::new("Detached Pyrun bridge requires the control database"))?;
     let session_path = &event.message.store_ref.session_path;
-    let state = read_bridge_request_state(&ValidateDetachedPyrunBridgeRequestInput {
-        control_db_path: &control_db_path,
-        message: &event.message,
-        request: &request,
-        session_path,
-        supervisor_session_id: &ctx.session_manager()?.get_session_id(),
-    })
-    .map_err(HandlerError::new)?;
-    match state {
-        BridgeRequestState::Running => {}
-        // The job settled after queueing this request; its runner can no longer receive a reply.
-        BridgeRequestState::Terminal => {
-            return Ok(crate::core::extensions::types::RuntimeMailboxEventResult { handled: true });
-        }
-        BridgeRequestState::Invalid => {
-            return Err(HandlerError::new(
-                JsString::from("Detached Pyrun bridge request is stale or foreign: ") + &request.request_id,
-            ));
-        }
+    // A job that settled after queueing this request can no longer receive a reply.
+    if !is_bridge_request_running(&control_db_path, &ctx, &event, &request)? {
+        return Ok(crate::core::extensions::types::RuntimeMailboxEventResult { handled: true });
     }
     respond_to_detached_pyrun_bridge_request(
         &control_db_path,
@@ -70,6 +50,33 @@ async fn handle_detached_pyrun_bridge_request(
     )
     .await?;
     Ok(crate::core::extensions::types::RuntimeMailboxEventResult { handled: true })
+}
+
+/// True while the request's job runs, false once it settled; stale or foreign requests fail.
+fn is_bridge_request_running(
+    control_db_path: &JsString,
+    ctx: &ExtensionContext,
+    event: &crate::core::extensions::types::RuntimeMailboxEvent,
+    request: &super::super::detached_bridge::DetachedPyrunBridgeRequest,
+) -> Result<bool, HandlerError> {
+    use super::super::detached_bridge::{
+        BridgeRequestState, ValidateDetachedPyrunBridgeRequestInput, read_bridge_request_state,
+    };
+    let state = read_bridge_request_state(&ValidateDetachedPyrunBridgeRequestInput {
+        control_db_path,
+        message: &event.message,
+        request,
+        session_path: &event.message.store_ref.session_path,
+        supervisor_session_id: &ctx.session_manager()?.get_session_id(),
+    })
+    .map_err(HandlerError::new)?;
+    match state {
+        BridgeRequestState::Running => Ok(true),
+        BridgeRequestState::Terminal => Ok(false),
+        BridgeRequestState::Invalid => Err(HandlerError::new(
+            JsString::from("Detached Pyrun bridge request is stale or foreign: ") + &request.request_id,
+        )),
+    }
 }
 
 async fn respond_to_detached_pyrun_bridge_request(

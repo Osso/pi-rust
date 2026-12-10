@@ -232,34 +232,11 @@ async fn execute_bwrap_command(
     invocation: BwrapInvocation,
     options: BashExecOptions,
 ) -> Result<BashExecResult, BashOperationError> {
-    let mut command = Command::new(encode_node_utf8(&invocation.command));
-    command
-        .args(invocation.argv.iter().map(pi_js_compat::js_json::encode_node_utf8))
-        .env_clear()
-        .envs(
-            invocation
-                .env
-                .iter()
-                .map(|(key, value)| (encode_node_utf8(key), encode_node_utf8(value))),
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if !cfg!(windows) {
-        pi_js_compat::node_child_process::set_node_detached(command.as_std_mut());
-    }
-    let mut child = command
+    let mut child = bwrap_command(&invocation)
         .spawn()
         .map_err(|error| ToolError::new(node_spawn_error_message("spawn", &invocation.command, &error)))?;
     let child_pid = child.id();
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| ToolError::new("bwrap stdout unavailable"))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| ToolError::new("bwrap stderr unavailable"))?;
+    let (stdout, stderr) = take_bwrap_output(&mut child)?;
     let on_data: BashDataCallback = options.on_data.clone();
     let stdout_task = tokio::spawn(forward_output(stdout, Arc::clone(&on_data)));
     let stderr_task = tokio::spawn(forward_output(stderr, on_data));
@@ -277,6 +254,40 @@ async fn execute_bwrap_command(
         exit_code: status.ok().and_then(|status| status.code()).map(f64::from),
         detached: None,
     })
+}
+
+fn bwrap_command(invocation: &BwrapInvocation) -> Command {
+    let mut command = Command::new(encode_node_utf8(&invocation.command));
+    command
+        .args(invocation.argv.iter().map(pi_js_compat::js_json::encode_node_utf8))
+        .env_clear()
+        .envs(
+            invocation
+                .env
+                .iter()
+                .map(|(key, value)| (encode_node_utf8(key), encode_node_utf8(value))),
+        )
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if !cfg!(windows) {
+        pi_js_compat::node_child_process::set_node_detached(command.as_std_mut());
+    }
+    command
+}
+
+fn take_bwrap_output(
+    child: &mut tokio::process::Child,
+) -> Result<(tokio::process::ChildStdout, tokio::process::ChildStderr), ToolError> {
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| ToolError::new("bwrap stdout unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| ToolError::new("bwrap stderr unavailable"))?;
+    Ok((stdout, stderr))
 }
 
 async fn wait_for_bwrap_child(
@@ -699,14 +710,19 @@ fn build_sandbox_env(env: Option<&IndexMap<JsString, JsString>>) -> IndexMap<JsS
         sandbox_env.insert("USER".into(), user);
     }
     if let Some(env) = env {
-        use crate::utils::shell::{TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
-        for name in [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV] {
-            if let Some(value) = env.get(name) {
-                sandbox_env.insert(name.into(), value.clone());
-            }
-        }
+        copy_tool_identity_env(env, &mut sandbox_env);
     }
     sandbox_env
+}
+
+/// Keeps the tool session and name markers inside the sandbox.
+fn copy_tool_identity_env(env: &IndexMap<JsString, JsString>, sandbox_env: &mut IndexMap<JsString, JsString>) {
+    use crate::utils::shell::{TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
+    for name in [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV] {
+        if let Some(value) = env.get(name) {
+            sandbox_env.insert(name.into(), value.clone());
+        }
+    }
 }
 
 fn derive_parent_directories(path: &JsString) -> Vec<JsString> {

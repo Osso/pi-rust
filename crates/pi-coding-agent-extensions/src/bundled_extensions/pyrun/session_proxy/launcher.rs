@@ -115,22 +115,13 @@ fn spawn_pyrun_session_proxy(
     log_path: &Path,
     log: std::fs::File,
 ) -> Result<Child, JsString> {
-    use crate::core::detached_runner_scope::{RunnerInvocation, read_own_cgroup, runner_invocation_outside_service};
     use crate::utils::shell::{TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
     let tool_env = [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV].into_iter().filter_map(|key| {
         let value = target.runner_options.env.as_ref()?.get(key)?;
         Some((key, js_json::encode_node_utf8(value)))
     });
     let session_directory = node_dirname(&target.session_path);
-    // Like the detached runners, a proxy started by a systemd user service runs in its own
-    // scope so a service restart preserves named Python contexts and streaming evaluations.
-    let invocation = runner_invocation_outside_service(
-        RunnerInvocation {
-            executable: pi_js_compat::node_fs::decode_node_path(executable.as_os_str()),
-            args: vec![PYRUN_SESSION_PROXY_MODE.into()],
-        },
-        &read_own_cgroup(),
-    );
+    let invocation = proxy_runner_invocation(executable);
     pi_js_compat::node_child_process::set_node_detached(
         Command::new("/bin/sh")
             .args([
@@ -153,6 +144,19 @@ fn spawn_pyrun_session_proxy(
     )
     .spawn()
     .map_err(|error| JsString::from(error.to_string()))
+}
+
+/// Like the detached runners, a proxy started by a systemd user service runs in its own
+/// scope so a service restart preserves named Python contexts and streaming evaluations.
+fn proxy_runner_invocation(executable: &Path) -> crate::core::detached_runner_scope::RunnerInvocation {
+    use crate::core::detached_runner_scope::{RunnerInvocation, read_own_cgroup, runner_invocation_outside_service};
+    runner_invocation_outside_service(
+        RunnerInvocation {
+            executable: pi_js_compat::node_fs::decode_node_path(executable.as_os_str()),
+            args: vec![PYRUN_SESSION_PROXY_MODE.into()],
+        },
+        &read_own_cgroup(),
+    )
 }
 
 fn read_launched_proxy_pid(launcher: &mut Child) -> Result<u32, JsString> {

@@ -63,15 +63,7 @@ impl Logs {
             )?;
         }
         if kind == "content_block_start" {
-            let tag = string(block, "type");
-            if tag == "tool_use" {
-                self.skipped_tool("processStreamEvent", block, decoder)?;
-            } else if tag != "text" && tag != "thinking" {
-                self.debug(pi_js_compat::js_format!(
-                    "processStreamEvent: unhandled content_block_start type {}",
-                    tag
-                ))?;
-            }
+            self.block_start(block, decoder)?;
         } else if kind == "content_block_delta" {
             let tag = string(event.get("delta").unwrap_or(&JsValue::Null), "type");
             if tag != "text_delta" && tag != "thinking_delta" && tag != "input_json_delta" && tag != "signature_delta" {
@@ -87,6 +79,18 @@ impl Logs {
             self.debug(pi_js_compat::js_format!(
                 "processStreamEvent: unhandled event type {}",
                 kind
+            ))?;
+        }
+        Ok(())
+    }
+    fn block_start(&self, block: &JsValue, decoder: &StreamDecoder) -> Result<(), CallbackError> {
+        let tag = string(block, "type");
+        if tag == "tool_use" {
+            self.skipped_tool("processStreamEvent", block, decoder)?;
+        } else if tag != "text" && tag != "thinking" {
+            self.debug(pi_js_compat::js_format!(
+                "processStreamEvent: unhandled content_block_start type {}",
+                tag
             ))?;
         }
         Ok(())

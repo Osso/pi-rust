@@ -241,48 +241,8 @@ fn assistant_content(
 ) -> Result<Vec<JsValue>, CallbackError> {
     let mut output = Vec::new();
     for block in raw.get("content").and_then(JsValue::as_array).into_iter().flatten() {
-        let kind = string(block, "type");
-        if kind == "text" && !string(block, "text").is_empty() {
-            output.push(JsValue::object([
-                ("type", text("text")),
-                ("text", text(string(block, "text"))),
-            ]));
-        } else if kind == "thinking"
-            && string(raw, "provider") == "claude-bridge"
-            && !string(block, "thinkingSignature").is_empty()
-        {
-            output.push(JsValue::object([
-                ("type", text("thinking")),
-                ("thinking", text(string(block, "thinking"))),
-                ("signature", text(string(block, "thinkingSignature"))),
-            ]));
-        } else if kind == "thinking"
-            && let Some(narration) = get_raw_assistant_content_text(block).filter(|text| !text.is_empty())
-        {
-            output.push(JsValue::object([("type", text("text")), ("text", text(narration))]));
-        } else if kind == "toolCall" {
-            output.push(JsValue::object([
-                ("type", text("tool_use")),
-                ("id", text(stats.sanitize(&string(block, "id")))),
-                ("name", text(sdk_name(&string(block, "name"), custom_tool_names)?)),
-                (
-                    "input",
-                    block
-                        .get("arguments")
-                        .cloned()
-                        .unwrap_or(JsValue::Object(Default::default())),
-                ),
-            ]));
-        } else if kind == "thinking" {
-            stats.thinking += 1;
-            stats.providers.insert(
-                raw.get("provider")
-                    .and_then(JsValue::as_string)
-                    .cloned()
-                    .unwrap_or_else(|| "unknown".into()),
-            );
-        } else {
-            *stats.other.entry(kind).or_default() += 1;
+        if let Some(converted) = convert_assistant_block(raw, block, stats, custom_tool_names)? {
+            output.push(converted);
         }
     }
     if output.is_empty() {
@@ -292,6 +252,64 @@ fn assistant_content(
         ]));
     }
     Ok(output)
+}
+
+/// The SDK block for one pi assistant block; dropped blocks are counted in `stats`.
+fn convert_assistant_block(
+    raw: &JsValue,
+    block: &JsValue,
+    stats: &mut ConversionStats,
+    custom_tool_names: &indexmap::IndexMap<JsString, JsString>,
+) -> Result<Option<JsValue>, CallbackError> {
+    let kind = string(block, "type");
+    if kind == "text" && !string(block, "text").is_empty() {
+        return Ok(Some(JsValue::object([
+            ("type", text("text")),
+            ("text", text(string(block, "text"))),
+        ])));
+    }
+    if kind == "thinking" {
+        return Ok(convert_thinking_block(raw, block, stats));
+    }
+    if kind == "toolCall" {
+        return Ok(Some(JsValue::object([
+            ("type", text("tool_use")),
+            ("id", text(stats.sanitize(&string(block, "id")))),
+            ("name", text(sdk_name(&string(block, "name"), custom_tool_names)?)),
+            (
+                "input",
+                block
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or(JsValue::Object(Default::default())),
+            ),
+        ])));
+    }
+    *stats.other.entry(kind).or_default() += 1;
+    Ok(None)
+}
+
+/// Signed bridge thinking stays thinking, other thinking with text becomes narration text,
+/// and the rest is dropped and counted.
+fn convert_thinking_block(raw: &JsValue, block: &JsValue, stats: &mut ConversionStats) -> Option<JsValue> {
+    if string(raw, "provider") == "claude-bridge" && !string(block, "thinkingSignature").is_empty() {
+        return Some(JsValue::object([
+            ("type", text("thinking")),
+            ("thinking", text(string(block, "thinking"))),
+            ("signature", text(string(block, "thinkingSignature"))),
+        ]));
+    }
+    if let Some(narration) = get_raw_assistant_content_text(block).filter(|text| !text.is_empty()) {
+        return Some(JsValue::object([("type", text("text")), ("text", text(narration))]));
+    }
+    stats.thinking += 1;
+    stats.providers.insert(
+        raw.get("provider")
+            .and_then(JsValue::as_string)
+            .cloned()
+            .unwrap_or_else(|| "unknown".into()),
+    );
+    None
 }
 
 pub fn convert_messages(

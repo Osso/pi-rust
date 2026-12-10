@@ -115,40 +115,13 @@ impl BridgeProvider {
         tag: &str,
     ) -> Result<LaunchOptions, CallbackError> {
         let logs = self.logs.as_ref().map_err(std::clone::Clone::clone)?;
-        let account = {
-            let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            match accounts.as_mut().map_err(|e| e.clone())? {
-                Some(manager) => Some(
-                    manager.prepare_selected(super::super::account_state::now_seconds()?, |line| logs.debug(line))?,
-                ),
-                None => None,
-            }
-        };
-        let profile = if let Some((name, _)) = &account {
-            let accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            accounts
-                .as_ref()
-                .map_err(std::clone::Clone::clone)?
-                .as_ref()
-                .map(|manager| super::super::auth_trace::AuthProfile {
-                    home: manager.home().into(),
-                    name: name.clone(),
-                })
-        } else {
-            None
+        let account = self.prepare_selected_account(logs)?;
+        let profile = match &account {
+            Some((name, _)) => self.account_auth_profile(name)?,
+            None => None,
         };
         Ok(LaunchOptions {
-            append: self
-                .captures
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .project(
-                    context.system_prompt.as_ref(),
-                    context
-                        .tools
-                        .as_ref()
-                        .is_some_and(|tools| tools.iter().any(|tool| tool.name == "read")),
-                )?,
+            append: self.project_prompt_append(context)?,
             mcp_manifest: Self::mcp_manifest(context)?,
             cli_debug: Some(logs.cli(tag, profile)?),
             executable: self.executable.clone()?,
@@ -164,5 +137,42 @@ impl BridgeProvider {
             account_profile: account.map(|(name, _)| name),
             isolated: false,
         })
+    }
+
+    /// The selected account's (name, Claude directory), or `None` without account management.
+    fn prepare_selected_account(
+        &self,
+        logs: &super::super::logging::Logs,
+    ) -> Result<Option<(String, PathBuf)>, CallbackError> {
+        let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match accounts.as_mut().map_err(|e| e.clone())? {
+            Some(manager) => Ok(Some(
+                manager.prepare_selected(super::super::account_state::now_seconds()?, |line| logs.debug(line))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    fn account_auth_profile(&self, name: &str) -> Result<Option<super::super::auth_trace::AuthProfile>, CallbackError> {
+        let accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        Ok(accounts
+            .as_ref()
+            .map_err(std::clone::Clone::clone)?
+            .as_ref()
+            .map(|manager| super::super::auth_trace::AuthProfile {
+                home: manager.home().into(),
+                name: name.to_owned(),
+            }))
+    }
+
+    fn project_prompt_append(&self, context: &Context) -> Result<Option<JsString>, CallbackError> {
+        let has_read_tool = context
+            .tools
+            .as_ref()
+            .is_some_and(|tools| tools.iter().any(|tool| tool.name == "read"));
+        self.captures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .project(context.system_prompt.as_ref(), has_read_tool)
     }
 }

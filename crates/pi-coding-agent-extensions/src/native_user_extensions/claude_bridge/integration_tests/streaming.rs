@@ -10,6 +10,30 @@ async fn claude_bridge_shutdown_interrupts_a_blocked_control_reply_and_reaps_the
     assert_blocked_control_cancellation(true).await;
 }
 
+async fn wait_for_file(path: &std::path::Path) {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !path.exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+async fn emit_quit_shutdown(runner: &crate::core::extensions::ExtensionRunner) {
+    use crate::core::extensions::types::{ExtensionEvent, SessionShutdownEvent, SessionShutdownReason};
+    tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        runner.emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
+            reason: SessionShutdownReason::Quit,
+            target_session_file: None,
+            close_transcript: None,
+        })),
+    )
+    .await
+    .expect("shutdown interrupts control writes");
+}
+
 async fn assert_blocked_control_cancellation(shutdown: bool) {
     let (dir, config, loaded) = setup().await;
     let runner = super::super::lifecycle_tests::runner(dir.path(), loaded, Some(model(&config)));
@@ -20,25 +44,9 @@ async fn assert_blocked_control_cancellation(shutdown: bool) {
     let mut ctx = read_context("blocked-control-write");
     ctx.tools.as_mut().unwrap()[0].description = "x".repeat(2 * 1024 * 1024).into();
     let stream = config.stream_simple.as_ref().unwrap()(model(&config), ctx, Some(opts)).unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while !dir.path().join(".fixture-control-blocked").exists() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap();
+    wait_for_file(&dir.path().join(".fixture-control-blocked")).await;
     if shutdown {
-        use crate::core::extensions::types::{ExtensionEvent, SessionShutdownEvent, SessionShutdownReason};
-        tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            runner.emit(&mut ExtensionEvent::SessionShutdown(SessionShutdownEvent {
-                reason: SessionShutdownReason::Quit,
-                target_session_file: None,
-                close_transcript: None,
-            })),
-        )
-        .await
-        .expect("shutdown interrupts control writes");
+        emit_quit_shutdown(&runner).await;
     } else {
         controller.abort(None);
     }

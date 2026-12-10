@@ -236,40 +236,9 @@ async fn set_session_model(
             "pi.models.set requires { provider, id, thinkingLevel? }",
         ));
     };
-    let provider = record
-        .get("provider")
-        .and_then(Value::as_string)
-        .cloned()
-        .unwrap_or_default();
-    if provider.trim().is_empty() {
-        return Err(HandlerError::new("pi.models.set requires a non-empty provider"));
-    }
-    let id = record.get("id").and_then(Value::as_string).cloned().unwrap_or_default();
-    if id.trim().is_empty() {
-        return Err(HandlerError::new("pi.models.set requires a non-empty id"));
-    }
-    let thinking_level = match record.get("thinkingLevel") {
-        Some(Value::String(value)) => Some(
-            value
-                .to_utf8()
-                .ok()
-                .as_deref()
-                .and_then(ThinkingLevel::parse)
-                .ok_or_else(|| {
-                    HandlerError::new(
-                        "pi.models.set thinkingLevel must be off, minimal, low, medium, high, xhigh, max, or ultra",
-                    )
-                })?,
-        ),
-        Some(_) => {
-            return Err(HandlerError::new(
-                "pi.models.set thinkingLevel must be off, minimal, low, medium, high, xhigh, max, or ultra",
-            ));
-        }
-        None => None,
-    };
-    let provider = provider.trim().to_owned();
-    let id = id.trim().to_owned();
+    let provider = required_trimmed_string(record, "provider", "pi.models.set requires a non-empty provider")?;
+    let id = required_trimmed_string(record, "id", "pi.models.set requires a non-empty id")?;
+    let thinking_level = parse_requested_thinking_level(record.get("thinkingLevel"))?;
     let model = ctx
         .model_registry()?
         .get_available()?
@@ -286,12 +255,39 @@ async fn set_session_model(
     if let Some(level) = thinking_level {
         pi.set_thinking_level(level)?;
     }
+    Ok(model_set_result(&model, thinking_level))
+}
+
+fn required_trimmed_string(record: &Map, key: &str, missing_message: &str) -> Result<JsString, HandlerError> {
+    let value = record.get(key).and_then(Value::as_string).cloned().unwrap_or_default();
+    if value.trim().is_empty() {
+        return Err(HandlerError::new(missing_message));
+    }
+    Ok(value.trim().to_owned())
+}
+
+fn parse_requested_thinking_level(value: Option<&Value>) -> Result<Option<ThinkingLevel>, HandlerError> {
+    const INVALID: &str = "pi.models.set thinkingLevel must be off, minimal, low, medium, high, xhigh, max, or ultra";
+    match value {
+        Some(Value::String(value)) => value
+            .to_utf8()
+            .ok()
+            .as_deref()
+            .and_then(ThinkingLevel::parse)
+            .map(Some)
+            .ok_or_else(|| HandlerError::new(INVALID)),
+        Some(_) => Err(HandlerError::new(INVALID)),
+        None => Ok(None),
+    }
+}
+
+fn model_set_result(model: &pi_ai::types::Model, thinking_level: Option<ThinkingLevel>) -> Value {
     let mut result = Map::new();
-    result.insert("model".into(), js_json::to_value(&model).unwrap_or(Value::Null));
+    result.insert("model".into(), js_json::to_value(model).unwrap_or(Value::Null));
     if let Some(level) = thinking_level {
         result.insert("thinkingLevel".into(), Value::String(level.as_str().to_owned().into()));
     }
-    Ok(Value::Object(result))
+    Value::Object(result)
 }
 
 fn normalize_tool_call_params(params: Option<&Value>) -> Result<(String, Value), HandlerError> {

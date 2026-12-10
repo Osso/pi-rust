@@ -172,18 +172,7 @@ fn parse_assistant(message: &JsValue, session: &mut Session, state: &mut SkillSt
         .map(Vec::as_slice)
         .unwrap_or_default();
     discover_skill(blocks, state, warnings);
-    if let Some((name, counted)) = &mut state.active
-        && let Some(usage) = message.get("usage")
-    {
-        session.skills.insert(
-            name.clone(),
-            SkillUsage {
-                usage: usage.clone(),
-                calls: if *counted { 0.0 } else { 1.0 },
-            },
-        );
-        *counted = true;
-    }
+    record_active_skill_usage(message, session, state);
     let name = text(message, "model");
     if name.is_empty() {
         return;
@@ -208,6 +197,22 @@ fn parse_assistant(message: &JsValue, session: &mut Session, state: &mut SkillSt
         }
     }
     session.models.entry(provider).or_default().insert(name, model);
+}
+
+/// Attributes the message usage to the active skill; only its first message counts as a call.
+fn record_active_skill_usage(message: &JsValue, session: &mut Session, state: &mut SkillState) {
+    if let Some((name, counted)) = &mut state.active
+        && let Some(usage) = message.get("usage")
+    {
+        session.skills.insert(
+            name.clone(),
+            SkillUsage {
+                usage: usage.clone(),
+                calls: if *counted { 0.0 } else { 1.0 },
+            },
+        );
+        *counted = true;
+    }
 }
 
 fn discover_skill(blocks: &[JsValue], state: &mut SkillState, warnings: &mut Vec<JsString>) {
@@ -235,12 +240,26 @@ fn discover_skill(blocks: &[JsValue], state: &mut SkillState, warnings: &mut Vec
     }
 }
 
+const ZERO_WIDTH_SPACE: u16 = 0x200b;
+const RIGHT_TO_LEFT_MARK: u16 = 0x200f;
+const LINE_SEPARATOR: u16 = 0x2028;
+const PARAGRAPH_SEPARATOR: u16 = 0x2029;
+const BYTE_ORDER_MARK: u16 = 0xfeff;
+
+/// Zero-width, direction-mark, line/paragraph-separator, and BOM units that render invisibly.
+pub(super) fn is_invisible_format_unit(unit: u16) -> bool {
+    matches!(
+        unit,
+        ZERO_WIDTH_SPACE..=RIGHT_TO_LEFT_MARK | LINE_SEPARATOR..=PARAGRAPH_SEPARATOR | BYTE_ORDER_MARK
+    )
+}
+
 fn sanitize_tool(name: &JsString) -> JsString {
     JsString::from_utf16(
         name.units()
             .iter()
             .copied()
-            .filter(|unit| !matches!(unit, 0..=31 | 127 | 0x200b..=0x200f | 0x2028..=0x2029 | 0xfeff))
+            .filter(|unit| !matches!(unit, 0..=31 | 127) && !is_invisible_format_unit(*unit))
             .collect(),
     )
 }

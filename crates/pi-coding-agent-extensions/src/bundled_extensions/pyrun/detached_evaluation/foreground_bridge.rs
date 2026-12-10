@@ -80,29 +80,16 @@ async fn respond_to_foreground_bridge_request(
     let Some(request_id) = request.get("requestId").and_then(Value::as_string) else {
         return Ok(());
     };
-    if !claim_foreground_bridge_request(&runner.artifacts.directory, request_id).map_err(HandlerError::new)? {
+    if !claim_and_acknowledge_bridge_request(runner, request_id)? {
         return Ok(());
     }
-    let mut claimed = Map::new();
-    claimed.insert("claimed".into(), Value::Bool(true));
-    claimed.insert("requestId".into(), Value::String(request_id.to_owned()));
-    append_artifact_record(&runner.bridge_response_path, &Value::Object(claimed))
-        .map_err(|error| HandlerError::new(error.to_string()))?;
     let method = request
         .get("method")
         .and_then(Value::as_string)
         .cloned()
         .unwrap_or_default();
     let params = request.get("params").cloned().unwrap_or(Value::Null);
-    let tool_call_id = input
-        .tool_call_id
-        .as_ref()
-        .map(|id| {
-            id.to_utf8().map_err(|_| {
-                HandlerError::new("Persisted Pyrun provider tool-call ID contains an unpaired UTF-16 unit")
-            })
-        })
-        .transpose()?;
+    let tool_call_id = persisted_tool_call_id(input)?;
     let is_restart = method == "restart";
     if is_restart {
         pending_restart_requests().push((runner.bridge_response_path.clone(), request_id.to_owned()));
@@ -123,6 +110,32 @@ async fn respond_to_foreground_bridge_request(
         Err(error) => json!({"error": error.message, "requestId": request_id}),
     };
     append_artifact_record(&runner.bridge_response_path, &body).map_err(|error| HandlerError::new(error.to_string()))
+}
+
+/// Claims a bridge request for this process and records the claim; false when another process
+/// already claimed it.
+fn claim_and_acknowledge_bridge_request(runner: &LaunchedRunner, request_id: &JsString) -> Result<bool, HandlerError> {
+    if !claim_foreground_bridge_request(&runner.artifacts.directory, request_id).map_err(HandlerError::new)? {
+        return Ok(false);
+    }
+    let mut claimed = Map::new();
+    claimed.insert("claimed".into(), Value::Bool(true));
+    claimed.insert("requestId".into(), Value::String(request_id.to_owned()));
+    append_artifact_record(&runner.bridge_response_path, &Value::Object(claimed))
+        .map_err(|error| HandlerError::new(error.to_string()))?;
+    Ok(true)
+}
+
+fn persisted_tool_call_id(input: &DurablePyrunEvaluationInput) -> Result<Option<String>, HandlerError> {
+    input
+        .tool_call_id
+        .as_ref()
+        .map(|id| {
+            id.to_utf8().map_err(|_| {
+                HandlerError::new("Persisted Pyrun provider tool-call ID contains an unpaired UTF-16 unit")
+            })
+        })
+        .transpose()
 }
 
 pub(super) fn service_pyrun_foreground_bridge(

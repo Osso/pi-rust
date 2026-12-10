@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use crate::core::extensions::ExtensionRegistry;
+use crate::core::extensions::types::{ExtensionApi, HandlerError};
 
 pub mod claude_bridge;
 pub mod lt_watch;
@@ -16,39 +17,36 @@ pub mod sketchy;
 pub fn register(registry: &mut ExtensionRegistry) {
     claude_bridge::register(registry);
     lt_watch::register(registry);
-    registry.register_hidden(
-        "<native:extensions/sketchy/index.ts>",
-        Arc::new(|api| {
-            let result = sketchy::extension(api);
-            Box::pin(async move { result })
-        }),
-    );
+    register_sync_factory(registry, "<native:extensions/sketchy/index.ts>", sketchy::extension);
     registry.register_hidden("<native:pi-monorepo/.pi/extensions/redraws.ts>", redraws::factory());
-    registry.register_hidden(
+    register_sync_factory(
+        registry,
         "<native:pi-monorepo/.pi/extensions/tps.ts>",
-        Arc::new(|api| {
-            let result = crate::tps::extension(api);
-            Box::pin(async move { result })
-        }),
+        crate::tps::extension,
     );
-    registry.register_hidden(
+    register_sync_factory(
+        registry,
         "<native:pi-monorepo/.pi/extensions/prompt-url-widget.ts>",
-        Arc::new(|api| {
-            let result = prompt_url_widget::extension(api);
-            Box::pin(async move { result })
-        }),
+        prompt_url_widget::extension,
     );
-    registry.register_hidden(
-        "<native:@mohndoe/pi-atlas>",
-        Arc::new(|api| {
-            let result = pi_atlas::command::extension(api);
-            Box::pin(async move { result })
-        }),
-    );
-    registry.register_hidden(
+    register_sync_factory(registry, "<native:@mohndoe/pi-atlas>", pi_atlas::command::extension);
+    register_sync_factory(
+        registry,
         "<native:regex-replace-pi-tool>",
-        Arc::new(|pi| {
-            let result = regex_replace::regex_replace_extension(pi);
+        regex_replace::regex_replace_extension,
+    );
+}
+
+/// Registers a hidden factory whose activation finishes synchronously.
+fn register_sync_factory(
+    registry: &mut ExtensionRegistry,
+    path: &str,
+    activate: fn(&ExtensionApi) -> Result<(), HandlerError>,
+) {
+    registry.register_hidden(
+        path,
+        Arc::new(move |api| {
+            let result = activate(api);
             Box::pin(async move { result })
         }),
     );

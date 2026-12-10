@@ -32,26 +32,7 @@ impl View<'_> {
             paint.fg(ThemeColor::BorderMuted, "─".repeat(inner.max(60)).into()),
             inner,
         ));
-        if self.all_empty || self.summary.session_count == 0.0 {
-            children.push(" ".repeat(inner).into());
-            let message = if self.all_empty {
-                "No sessions found in ~/.pi/agent/sessions"
-            } else {
-                "No data for this time range"
-            };
-            children.extend(pi_tui::tui::Component::render(
-                &mut pi_tui::components::text::Text::new(paint.fg(ThemeColor::Muted, message.into()), 1, 0),
-                inner,
-            ));
-            children.push(" ".repeat(inner).into());
-        } else {
-            let height = self.content_height();
-            children.extend(if self.tab == 0 {
-                overview(self.summary, &RANGES[self.range].into(), height, inner, paint)
-            } else {
-                self.render_table_tab(height, inner)
-            });
-        }
+        children.extend(self.render_body(inner));
         children.extend(layout::text(
             paint.fg(ThemeColor::BorderMuted, "─".repeat(inner.max(60)).into()),
             inner,
@@ -62,6 +43,33 @@ impl View<'_> {
         ));
         let style = self.dashboard_style();
         layout::border_box(&style, children, width, paint)
+    }
+
+    fn render_body(&self, inner: usize) -> Vec<JsString> {
+        if self.all_empty || self.summary.session_count == 0.0 {
+            return self.render_empty(inner);
+        }
+        let height = self.content_height();
+        if self.tab == 0 {
+            overview(self.summary, &RANGES[self.range].into(), height, inner, self.paint)
+        } else {
+            self.render_table_tab(height, inner)
+        }
+    }
+
+    fn render_empty(&self, inner: usize) -> Vec<JsString> {
+        let message = if self.all_empty {
+            "No sessions found in ~/.pi/agent/sessions"
+        } else {
+            "No data for this time range"
+        };
+        let mut lines = vec![" ".repeat(inner).into()];
+        lines.extend(pi_tui::tui::Component::render(
+            &mut pi_tui::components::text::Text::new(self.paint.fg(ThemeColor::Muted, message.into()), 1, 0),
+            inner,
+        ));
+        lines.push(" ".repeat(inner).into());
+        lines
     }
 
     fn dashboard_style(&self) -> BoxStyle {
@@ -97,31 +105,15 @@ impl View<'_> {
     fn render_table_tab(&self, height: usize, width: usize) -> Vec<JsString> {
         let paint = self.paint;
         let description = &TABLES[self.tab - 1];
-        let title = description.title;
         let rows = rows_for_tab(self.summary, self.tab, paint);
         let mut result = if self.tab == 5 {
             token_cards(self.summary, width, paint)
         } else {
             Vec::new()
         };
-        let titles = if rows.is_empty() {
-            vec![(
-                if self.tab <= 2 {
-                    title.into()
-                } else {
-                    paint.bold(title.into())
-                },
-                false,
-            )]
-        } else {
-            vec![
-                (paint.bold(title.into()), false),
-                (paint.fg(ThemeColor::Muted, description.subtitle.into()), true),
-            ]
-        };
         let style = BoxStyle {
             color: Some(ThemeColor::Border),
-            titles,
+            titles: self.table_titles(description, rows.is_empty()),
             ..BoxStyle::default()
         };
         let children = if rows.is_empty() {
@@ -130,25 +122,52 @@ impl View<'_> {
                 width.saturating_sub(2).max(1),
             )
         } else {
-            let table = Table {
-                columns: table::columns(description.columns),
-                rows,
-                sort_column: description.sort_column,
-                height: if self.tab == 5 {
-                    height.saturating_sub(4).max(3)
-                } else {
-                    height
-                },
-                focus: self.focus,
-                scroll: self.scroll,
-                marquee_tick: self.marquee_tick,
-            };
-            let width = width.saturating_sub(2).max(1);
-            self.marquee.set(table.focused_overflows(width));
-            table.render(width, paint)
+            self.render_rows(description, rows, height, width)
         };
         result.extend(layout::border_box(&style, children, width, paint));
         result
+    }
+
+    fn table_titles(&self, description: &TableDescription, empty: bool) -> Vec<(JsString, bool)> {
+        let paint = self.paint;
+        let title = description.title;
+        if !empty {
+            return vec![
+                (paint.bold(title.into()), false),
+                (paint.fg(ThemeColor::Muted, description.subtitle.into()), true),
+            ];
+        }
+        let title = if self.tab <= 2 {
+            title.into()
+        } else {
+            paint.bold(title.into())
+        };
+        vec![(title, false)]
+    }
+
+    fn render_rows(
+        &self,
+        description: &TableDescription,
+        rows: Vec<Vec<Cell>>,
+        height: usize,
+        width: usize,
+    ) -> Vec<JsString> {
+        let table = Table {
+            columns: table::columns(description.columns),
+            rows,
+            sort_column: description.sort_column,
+            height: if self.tab == 5 {
+                height.saturating_sub(4).max(3)
+            } else {
+                height
+            },
+            focus: self.focus,
+            scroll: self.scroll,
+            marquee_tick: self.marquee_tick,
+        };
+        let width = width.saturating_sub(2).max(1);
+        self.marquee.set(table.focused_overflows(width));
+        table.render(width, self.paint)
     }
 }
 
@@ -239,20 +258,7 @@ fn top_cards(summary: &StatsSummary, width: usize, paint: &dyn Paint) -> Vec<JsS
     let language = summary.languages.first();
     let model = summary.models.first();
     let project = summary.projects.first();
-    let mut language_style = top_card_style(
-        paint,
-        "Top Language",
-        language.map(|language| format_number(language.lines, false) + " ln"),
-    );
-    language_style.palette = language.map(|language| (language.language.clone(), false));
-    language_style.color = language.is_none().then_some(ThemeColor::BorderMuted);
-    let mut model_style = top_card_style(paint, "Top model", model.map(|model| format_cost(model.cost)));
-    model_style.palette = model.map(|model| (model.provider.clone(), true));
-    model_style.color = model.is_none().then_some(ThemeColor::BorderMuted);
-    let project_style = BoxStyle {
-        color: Some(ThemeColor::Text),
-        ..top_card_style(paint, "Top project", project.map(|project| format_cost(project.cost)))
-    };
+    let (language_style, model_style, project_style) = top_card_styles(summary, paint);
     layout::grid(
         &[
             layout::border_box(
@@ -276,6 +282,28 @@ fn top_cards(summary: &StatsSummary, width: usize, paint: &dyn Paint) -> Vec<JsS
         ],
         &widths,
     )
+}
+
+/// The (language, model, project) top card styles.
+fn top_card_styles(summary: &StatsSummary, paint: &dyn Paint) -> (BoxStyle, BoxStyle, BoxStyle) {
+    let language = summary.languages.first();
+    let model = summary.models.first();
+    let project = summary.projects.first();
+    let mut language_style = top_card_style(
+        paint,
+        "Top Language",
+        language.map(|language| format_number(language.lines, false) + " ln"),
+    );
+    language_style.palette = language.map(|language| (language.language.clone(), false));
+    language_style.color = language.is_none().then_some(ThemeColor::BorderMuted);
+    let mut model_style = top_card_style(paint, "Top model", model.map(|model| format_cost(model.cost)));
+    model_style.palette = model.map(|model| (model.provider.clone(), true));
+    model_style.color = model.is_none().then_some(ThemeColor::BorderMuted);
+    let project_style = BoxStyle {
+        color: Some(ThemeColor::Text),
+        ..top_card_style(paint, "Top project", project.map(|project| format_cost(project.cost)))
+    };
+    (language_style, model_style, project_style)
 }
 
 fn top_card_style(paint: &dyn Paint, title: &str, footer: Option<JsString>) -> BoxStyle {
@@ -316,15 +344,9 @@ fn token_cards(summary: &StatsSummary, width: usize, paint: &dyn Paint) -> Vec<J
     let cards = layout::grid(
         &values
             .into_iter()
-            .enumerate()
-            .map(|(index, (label, value))| {
-                layout::stat_card(
-                    label,
-                    format_number(value, false),
-                    ThemeColor::Accent,
-                    widths[index],
-                    paint,
-                )
+            .zip(widths)
+            .map(|((label, value), width)| {
+                layout::stat_card(label, format_number(value, false), ThemeColor::Accent, width, paint)
             })
             .collect::<Vec<_>>(),
         &widths,
@@ -524,7 +546,7 @@ fn strip_ansi(value: &JsString) -> JsString {
         text.units()
             .iter()
             .copied()
-            .filter(|unit| !matches!(unit, 0..=8 | 10..=31 | 127 | 0x200b..=0x200f | 0x2028..=0x2029 | 0xfeff))
+            .filter(|unit| !matches!(unit, 0..=8 | 10..=31 | 127) && !super::parser::is_invisible_format_unit(*unit))
             .collect(),
     )
 }

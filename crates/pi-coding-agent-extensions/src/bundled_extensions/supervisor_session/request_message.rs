@@ -42,43 +42,44 @@ pub fn format_supervisor_request_prompt(prompt: &JsString) -> SupervisorRequestD
 
     let instructions = prompt.slice(0, marker_index);
     let request_text = prompt.slice(marker_index + REQUEST_MARKER.len(), prompt.len());
+    let (title, body) = format_request_text(request_text);
+    SupervisorRequestDisplay {
+        instructions,
+        title,
+        body,
+    }
+}
+
+/// The (title, body) of the JSON request text; text that is not JSON is shown unchanged.
+fn format_request_text(request_text: JsString) -> (JsString, JsString) {
     let request = match js_json::parse_lossless(request_text.clone()) {
         Ok(request) => request,
-        Err(_) => {
-            return SupervisorRequestDisplay {
-                instructions,
-                title: DEFAULT_TITLE.into(),
-                body: request_text,
-            };
-        }
+        Err(_) => return (DEFAULT_TITLE.into(), request_text),
     };
-
     let JsValue::Object(_) = request else {
-        return SupervisorRequestDisplay {
-            instructions,
-            title: DEFAULT_TITLE.into(),
-            body: JsString::join(format_value(&request, &JsString::default()), "\n"),
-        };
+        let body = JsString::join(format_value(&request, &JsString::default()), "\n");
+        return (DEFAULT_TITLE.into(), body);
     };
     let request = request.into_object().expect("checked object");
+    format_request_object(&request)
+}
 
+fn format_request_object(request: &JsObject) -> (JsString, JsString) {
     let kind = request
         .get("kind")
         .and_then(JsValue::as_string)
         .cloned()
         .unwrap_or_default();
     let title = request_title(&kind);
-    let payload = request
-        .get("payload")
-        .and_then(JsValue::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let visible_payload = payload
-        .iter()
-        .filter(|(key, _)| *key != "userMessages" && *key != "objective")
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect::<JsObject>();
+    let mut lines = format_value(&JsValue::Object(request_header(request)), &JsString::default());
+    lines.extend(format_value(
+        &JsValue::Object(visible_request_payload(request)),
+        &JsString::default(),
+    ));
+    (title, JsString::join(lines, "\n"))
+}
 
+fn request_header(request: &JsObject) -> JsObject {
     let mut header = JsObject::new();
     header.insert("project".into(), request.get("projectId").cloned().unwrap_or_default());
     header.insert(
@@ -89,14 +90,21 @@ pub fn format_supervisor_request_prompt(prompt: &JsString) -> SupervisorRequestD
         "deadline".into(),
         request.get("deadlineAt").cloned().unwrap_or_default(),
     );
+    header
+}
 
-    let mut lines = format_value(&JsValue::Object(header), &JsString::default());
-    lines.extend(format_value(&JsValue::Object(visible_payload), &JsString::default()));
-    SupervisorRequestDisplay {
-        instructions,
-        title,
-        body: JsString::join(lines, "\n"),
-    }
+/// The request payload without the fields the request display omits.
+fn visible_request_payload(request: &JsObject) -> JsObject {
+    let payload = request
+        .get("payload")
+        .and_then(JsValue::as_object)
+        .cloned()
+        .unwrap_or_default();
+    payload
+        .iter()
+        .filter(|(key, _)| *key != "userMessages" && *key != "objective")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect::<JsObject>()
 }
 
 fn request_title(kind: &JsString) -> JsString {
@@ -245,15 +253,17 @@ fn uppercase_first(text: &JsString) -> JsString {
     };
 
     let mut result = JsString::default();
-    if (0xd800..=0xdfff).contains(&first) {
-        result.push_unit(first);
-    } else if let Some(character) = char::from_u32(u32::from(first)) {
-        for uppercase in character.to_uppercase() {
-            let mut encoded = [0; 2];
-            for unit in uppercase.encode_utf16(&mut encoded) {
-                result.push_unit(*unit);
+    // Every non-surrogate UTF-16 unit is a valid char; a lone surrogate is copied unchanged.
+    match char::from_u32(u32::from(first)) {
+        Some(character) => {
+            for uppercase in character.to_uppercase() {
+                let mut encoded = [0; 2];
+                for unit in uppercase.encode_utf16(&mut encoded) {
+                    result.push_unit(*unit);
+                }
             }
         }
+        None => result.push_unit(first),
     }
     result.push_str(text.slice(1, text.len()));
     result

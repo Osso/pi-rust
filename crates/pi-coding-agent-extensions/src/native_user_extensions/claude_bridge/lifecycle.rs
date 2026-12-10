@@ -161,6 +161,14 @@ fn reinject_prior_compaction_file_ops(
     Ok(())
 }
 
+fn bridge_logs(bridge: &BridgeProvider) -> Result<super::logging::Logs, HandlerError> {
+    Ok(bridge
+        .logs
+        .as_ref()
+        .map_err(|e| HandlerError::new(e.message.clone()))?
+        .clone())
+}
+
 async fn take_over_compaction(
     bridge: BridgeProvider,
     mut event: CompactionEvent,
@@ -169,11 +177,7 @@ async fn take_over_compaction(
     let Some(model) = ctx.model()?.filter(|m| m.base_url == "claude-bridge") else {
         return Ok(None);
     };
-    let logs = bridge
-        .logs
-        .as_ref()
-        .map_err(|e| HandlerError::new(e.message.clone()))?
-        .clone();
+    let logs = bridge_logs(&bridge)?;
     logs.debug(format!(
         "compaction: takeover reason={} willRetry={} isSplitTurn={} messages={} turnPrefix={}",
         reason_name(event.reason),
@@ -194,24 +198,31 @@ async fn take_over_compaction(
                 ..Default::default()
             }))
         }
-        Err(error) => {
-            logs.debug_error(
-                "compaction: takeover failed; cancelling to avoid native compact fallback",
-                &error,
-            )?;
-            ctx.ui()?.notify(
-                &pi_js_compat::js_format!(
-                    "Claude bridge compact failed ({}); cancelled to avoid known hang. Retry, switch model, or reduce context.",
-                    error.message
-                ),
-                Some(NotifyType::Error),
-            )?;
-            Ok(Some(CompactionEventResult {
-                cancel: Some(true),
-                ..Default::default()
-            }))
-        }
+        Err(error) => cancel_failed_compaction(&logs, &ctx, &error),
     }
+}
+
+/// Cancels compaction after a failed takeover so the native compaction cannot hang.
+fn cancel_failed_compaction(
+    logs: &super::logging::Logs,
+    ctx: &ExtensionContext,
+    error: &CallbackError,
+) -> Result<Option<CompactionEventResult>, HandlerError> {
+    logs.debug_error(
+        "compaction: takeover failed; cancelling to avoid native compact fallback",
+        error,
+    )?;
+    ctx.ui()?.notify(
+        &pi_js_compat::js_format!(
+            "Claude bridge compact failed ({}); cancelled to avoid known hang. Retry, switch model, or reduce context.",
+            error.message
+        ),
+        Some(NotifyType::Error),
+    )?;
+    Ok(Some(CompactionEventResult {
+        cancel: Some(true),
+        ..Default::default()
+    }))
 }
 
 async fn run_compaction_takeover(
@@ -260,52 +271,65 @@ async fn take_over_branch_summary(
     if !prep.user_wants_summary || prep.entries_to_summarize.is_empty() {
         return Ok(None);
     }
-    let logs = bridge
-        .logs
-        .as_ref()
-        .map_err(|e| HandlerError::new(e.message.clone()))?
-        .clone();
+    let logs = bridge_logs(&bridge)?;
     logs.debug(pi_js_compat::js_format!(
         "session_before_tree: takeover entries={} target={}",
         prep.entries_to_summarize.len(),
         prep.target_id.slice(0, 8)
     ))?;
+    let result = summarize_branch_in_isolation(bridge, &ctx, &model, &prep, event.signal).await?;
+    match result {
+        Ok(result) if result.aborted == Some(true) => Ok(Some(cancelled_tree_navigation())),
+        Ok(result) if result.error.is_none() => complete_branch_takeover(result, &logs),
+        Ok(result) => cancel_failed_branch_summary(&logs, &ctx, result.error.unwrap_or_default()),
+        Err(error) => cancel_failed_branch_summary(&logs, &ctx, error.message().clone()),
+    }
+}
+
+/// Summarizes the abandoned branch through an isolated Claude query.
+async fn summarize_branch_in_isolation(
+    bridge: BridgeProvider,
+    ctx: &ExtensionContext,
+    model: &pi_ai::types::Model,
+    prep: &TreePreparation,
+    signal: Option<pi_js_compat::abort::AbortSignal>,
+) -> Result<
+    Result<crate::core::compaction::branch_summarization::BranchSummaryResult, pi_agent_core::AgentError>,
+    HandlerError,
+> {
     let stream = isolated_stream(bridge, ctx.cwd()?);
-    let result = generate_branch_summary(
+    Ok(generate_branch_summary(
         &prep.entries_to_summarize,
         &GenerateBranchSummaryOptions {
-            model: &model,
+            model,
             api_key: None,
             headers: None,
             env: None,
             session_id: Some(ctx.session_manager()?.get_session_id().clone()),
-            signal: event.signal,
+            signal,
             custom_instructions: prep.custom_instructions.as_ref(),
             replace_instructions: prep.replace_instructions.unwrap_or(false),
             reserve_tokens: None,
             stream_fn: Some(&stream),
         },
     )
-    .await;
-    match result {
-        Ok(result) if result.aborted == Some(true) => Ok(Some(cancelled_tree_navigation())),
-        Ok(result) if result.error.is_none() => complete_branch_takeover(result, &logs),
-        result => {
-            let error = match result {
-                Ok(result) => result.error.unwrap_or_default(),
-                Err(error) => error.message().clone(),
-            };
-            logs.debug_error(
-                "session_before_tree: takeover failed; cancelling navigation",
-                &pi_js_compat::callback_error::CallbackError::new(error.clone()),
-            )?;
-            ctx.ui()?.notify(
-                &pi_js_compat::js_format!("Claude bridge branch summary failed ({}); navigation cancelled.", error),
-                Some(NotifyType::Error),
-            )?;
-            Ok(Some(cancelled_tree_navigation()))
-        }
-    }
+    .await)
+}
+
+fn cancel_failed_branch_summary(
+    logs: &super::logging::Logs,
+    ctx: &ExtensionContext,
+    error: JsString,
+) -> Result<Option<SessionBeforeTreeResult>, HandlerError> {
+    logs.debug_error(
+        "session_before_tree: takeover failed; cancelling navigation",
+        &pi_js_compat::callback_error::CallbackError::new(error.clone()),
+    )?;
+    ctx.ui()?.notify(
+        &pi_js_compat::js_format!("Claude bridge branch summary failed ({}); navigation cancelled.", error),
+        Some(NotifyType::Error),
+    )?;
+    Ok(Some(cancelled_tree_navigation()))
 }
 
 fn complete_branch_takeover(

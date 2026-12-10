@@ -148,15 +148,7 @@ async fn claude_bridge_releases_tool_results_in_context_order_when_completion_or
     .await
     .expect("fixture receives the first tool result while another handler waits");
     assert_waiting_tool_notice(&ui.0).await;
-    let partial_cursor = js_json::stringify_lossless(
-        &bridge
-            .sessions
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .debug_shared_session(&session_key),
-    );
+    let partial_cursor = shared_session_cursor(&bridge, &session_key);
     assert_eq!(partial_cursor, r#"{"sessionId":"12345678","cursor":4}"#);
     // The second Pi callback replaces this stream while the original query remains parked.
     drop(partial);
@@ -189,6 +181,33 @@ async fn assert_waiting_tool_notice(
     );
 }
 
+/// The `read` result for tool call `tool-a`.
+fn read_result_a() -> Message {
+    Message::ToolResult(ToolResultMessage {
+        role: ToolResultRole::Tag,
+        tool_call_id: "tool-a".into(),
+        tool_name: "read".into(),
+        content: vec![pi_ai::types::ToolResultContent::Text(pi_ai::types::TextContent::new(
+            "result-a",
+        ))],
+        details: None,
+        is_error: false,
+        timestamp: 4.0,
+    })
+}
+
+fn shared_session_cursor(bridge: &provider::BridgeProvider, session_key: &JsString) -> String {
+    js_json::stringify_lossless(
+        &bridge
+            .sessions
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .debug_shared_session(session_key),
+    )
+}
+
 async fn assert_remaining_tool_order(
     bridge: &provider::BridgeProvider,
     config: &ProviderConfig,
@@ -199,17 +218,7 @@ async fn assert_remaining_tool_order(
     module: &str,
 ) {
     let mut final_context = partial_context;
-    final_context.messages.push(Message::ToolResult(ToolResultMessage {
-        role: ToolResultRole::Tag,
-        tool_call_id: "tool-a".into(),
-        tool_name: "read".into(),
-        content: vec![pi_ai::types::ToolResultContent::Text(pi_ai::types::TextContent::new(
-            "result-a",
-        ))],
-        details: None,
-        is_error: false,
-        timestamp: 4.0,
-    }));
+    final_context.messages.push(read_result_a());
     let continuation = bridge.stream(model(config), final_context, Some(options)).unwrap();
     let responses_ready = dir.path().join(".fixture-tool-order-responses-ready");
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -219,15 +228,7 @@ async fn assert_remaining_tool_order(
     })
     .await
     .expect("fixture receives both tool results before query completion");
-    let cursor = js_json::stringify_lossless(
-        &bridge
-            .sessions
-            .lock()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .debug_shared_session(session_key),
-    );
+    let cursor = shared_session_cursor(bridge, session_key);
     std::fs::write(dir.path().join(".fixture-tool-order-release"), "release").unwrap();
     assert_eq!(cursor, r#"{"sessionId":"12345678","cursor":5}"#);
     let output = continuation.result().await.unwrap();

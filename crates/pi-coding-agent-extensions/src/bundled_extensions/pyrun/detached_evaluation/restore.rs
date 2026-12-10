@@ -99,22 +99,7 @@ async fn settle_cancelling_pyrun_job(
     else {
         return Ok(persisted);
     };
-    // The runner may have died before writing any output; the terminal input
-    // hashes the output file, so ensure it exists before building the transition.
-    ensure_pyrun_output_file(&manifest.data.artifacts.output_path)?;
-    let terminal_at = now_millis();
-    let terminal_at_iso = JsString::from(crate::utils::iso_time::format_iso_millis(terminal_at));
-    let terminal = create_detached_job_terminal_input(
-        &manifest.data.artifacts,
-        &identity,
-        crate::core::detached_job_runner::DetachedJobOutcome::Aborted {
-            reason: Some("Cancelled before session resume".into()),
-        },
-        &terminal_at_iso,
-        Some((terminal_at - manifest.data.started_at as i64).max(0)),
-        manifest.data.tool_call_id.as_ref(),
-    )
-    .map_err(|error| HandlerError::new(error.message()))?;
+    let terminal = cancelled_terminal_input(manifest, &identity)?;
     let control_db_path = persistence.control_db_path.clone();
     let session_path = persistence.session_path.clone();
     let finalized = finalize_detached_job_with_retry(&terminal, move |terminal| {
@@ -135,6 +120,28 @@ async fn settle_cancelling_pyrun_job(
             .map_err(|error| HandlerError::new(error.message()))?
             .unwrap_or(persisted),
     )
+}
+
+fn cancelled_terminal_input(
+    manifest: &DetachedPyrunLaunchManifest,
+    identity: &crate::core::detached_job_runner::DetachedJobOwnershipIdentity,
+) -> Result<crate::core::detached_job_runner::DetachedJobTerminalInput, HandlerError> {
+    // The runner may have died before writing any output; the terminal input
+    // hashes the output file, so ensure it exists before building the transition.
+    ensure_pyrun_output_file(&manifest.data.artifacts.output_path)?;
+    let terminal_at = now_millis();
+    let terminal_at_iso = JsString::from(crate::utils::iso_time::format_iso_millis(terminal_at));
+    create_detached_job_terminal_input(
+        &manifest.data.artifacts,
+        identity,
+        crate::core::detached_job_runner::DetachedJobOutcome::Aborted {
+            reason: Some("Cancelled before session resume".into()),
+        },
+        &terminal_at_iso,
+        Some((terminal_at - manifest.data.started_at as i64).max(0)),
+        manifest.data.tool_call_id.as_ref(),
+    )
+    .map_err(|error| HandlerError::new(error.message()))
 }
 
 async fn settle_cancelled_pyrun_candidate(

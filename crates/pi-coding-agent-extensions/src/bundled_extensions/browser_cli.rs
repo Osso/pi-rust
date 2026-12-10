@@ -99,27 +99,43 @@ pub fn create_browser_cli_tool_definition(options: BrowserCliExtensionOptions) -
         prepare_arguments: None,
         prepare_execution: None,
         execution_mode: Some(pi_agent_core::harness::types::ToolExecutionMode::Sequential),
-        execute: Arc::new(
-            move |_tool_call_id: String,
-                  params: JsValue,
-                  signal: Option<AbortSignal>,
-                  _on_update: Option<AgentToolUpdateCallback>,
-                  ctx: Option<ExtensionContext>| {
-                let run_command = Arc::clone(&run_command);
-                Box::pin(async move {
-                    let ctx = ctx.as_ref().ok_or_else(|| HandlerError::new("browser-cli needs a session ID to select its dedicated tab"))?;
-                    let forwarded = pi_js_compat::js_json!({"commands":params.get("commands").cloned().unwrap_or(JsValue::Null)});
-                    if let Some(remote) = run_remote_tool(ctx, params.get("host"), "~".into(), "browser-cli", forwarded, signal.as_ref()).await? {
-                        return Ok(remote);
-                    }
-                    let session = browser_cli_session(Some(ctx))?;
-                    execute_browser_cli(run_command, params, session, signal).await
-                })
-            },
-        ),
+        execute: browser_cli_execute(run_command),
         render_call: None,
         render_result: None,
     }
+}
+
+fn browser_cli_execute(run_command: BrowserCliCommandRunner) -> crate::core::extensions::types::ToolExecute {
+    Arc::new(
+        move |_tool_call_id: String,
+              params: JsValue,
+              signal: Option<AbortSignal>,
+              _on_update: Option<AgentToolUpdateCallback>,
+              ctx: Option<ExtensionContext>| {
+            let run_command = Arc::clone(&run_command);
+            Box::pin(async move {
+                let ctx = ctx
+                    .as_ref()
+                    .ok_or_else(|| HandlerError::new("browser-cli needs a session ID to select its dedicated tab"))?;
+                let forwarded =
+                    pi_js_compat::js_json!({"commands":params.get("commands").cloned().unwrap_or(JsValue::Null)});
+                if let Some(remote) = run_remote_tool(
+                    ctx,
+                    params.get("host"),
+                    "~".into(),
+                    "browser-cli",
+                    forwarded,
+                    signal.as_ref(),
+                )
+                .await?
+                {
+                    return Ok(remote);
+                }
+                let session = browser_cli_session(Some(ctx))?;
+                execute_browser_cli(run_command, params, session, signal).await
+            })
+        },
+    )
 }
 
 pub fn browser_cli_session(ctx: Option<&ExtensionContext>) -> Result<JsString, HandlerError> {
@@ -262,22 +278,7 @@ async fn run_browser_cli_command(
     if signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err(create_abort_error());
     }
-    let mut child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(&executable))
-        .args(args.iter().map(encode_node_utf8))
-        .env_remove("BROWSER_CLI_TAB")
-        .env("BROWSER_CLI_SESSION", encode_node_utf8(&session))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|error| {
-            HandlerError::new(node_spawn_error_message(
-                "spawn",
-                &JsString::from(executable.as_str()),
-                &error,
-            ))
-        })?;
-
+    let mut child = spawn_browser_cli(&executable, &args, &session)?;
     let captured = crate::utils::child_process::capture_child_process(
         &mut child,
         None,
@@ -296,6 +297,22 @@ async fn run_browser_cli_command(
         stderr: JsString::from(String::from_utf8_lossy(&captured.output.stderr).as_ref()),
         exit_code: captured.output.status,
     })
+}
+
+fn spawn_browser_cli(
+    executable: &str,
+    args: &[JsString],
+    session: &JsString,
+) -> Result<tokio::process::Child, HandlerError> {
+    tokio::process::Command::from(pi_js_compat::node_child_process::node_command(executable))
+        .args(args.iter().map(encode_node_utf8))
+        .env_remove("BROWSER_CLI_TAB")
+        .env("BROWSER_CLI_SESSION", encode_node_utf8(session))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|error| HandlerError::new(node_spawn_error_message("spawn", &JsString::from(executable), &error)))
 }
 
 fn create_abort_error() -> HandlerError {

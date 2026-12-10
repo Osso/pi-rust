@@ -578,22 +578,22 @@ fn spawn_runner_exit_observer(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .trim();
-        let reason = match status {
-            Ok(status) => match status.code() {
-                Some(code) => format!("exit code {code}"),
-                None => format!("signal {}", exit_signal_name(&status)),
-            },
-            Err(error) => format!("exit code unknown ({error})"),
-        };
-        let suffix = if stderr.is_empty() {
-            JsString::default()
-        } else {
-            js_format!("\n{}", stderr)
-        };
-        reject_generation_locked(
-            &mut state,
-            generation,
-            &PyrunRunnerError::new(js_format!("Pyrun runner exited with {}{}", reason, suffix)),
-        );
+        reject_generation_locked(&mut state, generation, &runner_exit_error(&status, &stderr));
     });
+}
+
+fn runner_exit_error(status: &std::io::Result<std::process::ExitStatus>, stderr: &JsString) -> PyrunRunnerError {
+    let reason = match status {
+        Ok(status) => match status.code() {
+            Some(code) => format!("exit code {code}"),
+            None => format!("signal {}", exit_signal_name(status)),
+        },
+        Err(error) => format!("exit code unknown ({error})"),
+    };
+    let suffix = if stderr.is_empty() {
+        JsString::default()
+    } else {
+        js_format!("\n{}", stderr)
+    };
+    PyrunRunnerError::new(js_format!("Pyrun runner exited with {}{}", reason, suffix))
 }

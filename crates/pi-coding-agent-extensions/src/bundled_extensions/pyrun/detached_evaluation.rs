@@ -47,11 +47,13 @@ use super::eval_tool::{
 use super::runner::{CanonicalPyrunEvalResult, PyrunRunnerOptions};
 
 mod foreground_bridge;
+mod foreground_observer;
 mod json_lines;
 mod restore;
 mod results;
 pub(crate) use foreground_bridge::answer_pending_restart_requests;
 use foreground_bridge::{ForegroundBridgeRequests, service_pyrun_foreground_bridge};
+use foreground_observer::{ForegroundObserver, ForegroundStep, watch_pyrun_artifacts};
 pub(crate) use json_lines::{JsonLineCursor, read_new_json_lines};
 use json_lines::{JsonLineReadResult, read_json_line_chunk};
 use restore::{RestoredRunner, restore_foreground_pyrun_runner};
@@ -473,72 +475,21 @@ async fn observe_detachable_pyrun_evaluation(
     controller: DetachedJobLifecycleController,
     runner: LaunchedRunner,
 ) -> Result<AgentToolResult, HandlerError> {
-    let mut bridge_requests = ForegroundBridgeRequests {
-        cursor: JsonLineCursor::new(),
-        failure: Arc::new(Mutex::new(None)),
-        tasks: Vec::new(),
-    };
-    let mut output_cursor = JsonLineCursor::new();
-    let mut result: Option<CanonicalPyrunEvalResult> = None;
     let report_progress = create_pyrun_progress_reporter(input.on_update.clone());
-    let mut progress =
+    let progress =
         super::detached_progress::ArtifactProgressAccumulator::new(report_progress.callback(), ARTIFACT_POLL_MS);
-    let mut has_truncated_progress = false;
     let (detach_state, subscription) = register_detachable_pyrun_runner(&input, &controller, &runner);
+    let mut observer = ForegroundObserver::new(&input, &runner, &detach_state, &report_progress, progress);
     let wakeup = Arc::new(tokio::sync::Notify::new());
-    let activity = wakeup.clone();
     let watch_error = Arc::new(AtomicBool::new(false));
-    let error_flag = watch_error.clone();
-    let mut watcher = crate::utils::fs_watch::watch_with_error_handler(
-        Path::new(&js_json::encode_node_utf8(&runner.artifacts.directory)),
-        move |_, _| activity.notify_one(),
-        move || {
-            error_flag.store(true, Ordering::SeqCst);
-        },
-    );
-    let mut next_liveness = std::time::Instant::now();
+    let mut watcher = watch_pyrun_artifacts(&runner.artifacts.directory, &wakeup, &watch_error);
     let mut cancel_applied = false;
     let loop_result = async {
         loop {
-            service_pyrun_foreground_bridge(&input, &runner, &mut bridge_requests, &detach_state)?;
-            let artifact_read = read_pyrun_progress(
-                &runner,
-                &mut output_cursor,
-                &mut progress,
-                &mut has_truncated_progress,
-                &mut result,
-            )?;
-            let records = artifact_read.values;
-            let ownership = detach_state.ownership();
-            if let Some(formatted) = settle_foreground_evaluation(
-                &input,
-                &runner,
-                &records,
-                result.as_ref(),
-                ownership.is_some(),
-                artifact_read.has_unread_bytes,
-                &ForegroundProgress {
-                    reporter: &report_progress,
-                    has_truncated_progress,
-                },
-            )? {
-                return Ok(formatted);
-            }
-            if ownership.is_none() && !artifact_read.has_unread_bytes {
-                check_foreground_runner_liveness(&runner.process_identity, &mut next_liveness)?;
-            }
-            // A successful detach owns the job even if it already settled: its terminal
-            // state reaches the session as a detached tool-call completion.
-            if ownership.is_some() {
-                ensure_pyrun_output_file(&runner.artifacts.output_path)?;
-                return Ok(detached_result(
-                    &input.params,
-                    &runner.job_id,
-                    &runner.artifacts.output_path,
-                ));
-            }
-            if artifact_read.has_unread_bytes {
-                continue;
+            match observer.step()? {
+                ForegroundStep::Settled(result) => return Ok(result),
+                ForegroundStep::ReadMore => continue,
+                ForegroundStep::Wait => {}
             }
             if watch_error.load(Ordering::SeqCst) {
                 watcher.take();
@@ -547,7 +498,7 @@ async fn observe_detachable_pyrun_evaluation(
         }
     }
     .await;
-    progress.close();
+    observer.progress.close();
     drop(watcher);
     subscription.unregister();
     loop_result.map_err(|error| with_streamed_console(error, &report_progress))

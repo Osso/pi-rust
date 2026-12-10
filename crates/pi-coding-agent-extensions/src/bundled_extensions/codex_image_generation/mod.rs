@@ -2,15 +2,14 @@
 //! (`packages/coding-agent/extensions/codex-image-generation/src/index.ts`).
 
 use super::hosted_deadline::{format_timeout, spawn_deadline};
+use super::hosted_request::{
+    complete_hosted_request, required_trimmed_param, resolve_hosted_request_auth, single_prompt_context,
+};
 use std::sync::Arc;
 
 use pi_agent_core::AgentToolResult;
-use pi_ai::compat::stream_simple;
-use pi_ai::request::{BoxFuture, ProviderRequestOptions, SimpleStreamOptions, StreamOptions};
-use pi_ai::types::{
-    Context, ImageContent, Model, ProviderEnv, ProviderHeaders, TextContent, TextOrImageContent, UserContent,
-    UserMessage, UserRole,
-};
+use pi_ai::request::{BoxFuture, ProviderRequestOptions};
+use pi_ai::types::{ImageContent, Model, ProviderEnv, ProviderHeaders, TextContent, TextOrImageContent};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::node_fs::node_file_write_error_record;
@@ -21,7 +20,6 @@ use pi_js_compat::{
 use serde_json::json as schema_json;
 
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError, ToolDefinition};
-use crate::core::model_registry::ResolvedRequestAuth;
 use crate::core::tools::node_fs::node_fs_error;
 use crate::utils::paths::node_join;
 
@@ -159,27 +157,9 @@ async fn execute_image_generation(
     run_generation: &RunImageGeneration,
     timeout_ms: u64,
 ) -> Result<ImageContent, HandlerError> {
-    let prompt = params
-        .get("prompt")
-        .and_then(Value::as_string)
-        .cloned()
-        .unwrap_or_default()
-        .trim();
-    if prompt.is_empty() {
-        return Err(HandlerError::new("image_gen prompt is required"));
-    }
+    let prompt = required_trimmed_param(params, "prompt", "image_gen prompt is required")?;
     let model = resolve_image_generation_model(ctx)?;
-    let auth = ctx
-        .model_registry()?
-        .get_api_key_and_headers(&model)
-        .await
-        .map_err(|error| HandlerError::new(error.message))?;
-    let (api_key, headers, env) = match auth {
-        ResolvedRequestAuth::Ok {
-            api_key, headers, env, ..
-        } => (api_key, headers, env),
-        ResolvedRequestAuth::Err { error } => return Err(HandlerError::new(error)),
-    };
+    let auth = resolve_hosted_request_auth(ctx, &model).await?;
     let timeout_message = JsString::from(format!(
         "OpenAI hosted image generation timed out after {}",
         format_timeout(timeout_ms)
@@ -190,9 +170,9 @@ async fn execute_image_generation(
         ImageGenerationRequest {
             prompt: prompt.to_owned(),
             model,
-            api_key,
-            headers,
-            env,
+            api_key: auth.api_key,
+            headers: auth.headers,
+            env: auth.env,
             signal: Some(combined),
         },
         ctx.clone(),
@@ -243,44 +223,32 @@ fn hosted_image_generation_provider_options(request: &ImageGenerationRequest) ->
 }
 
 async fn run_hosted_image_generation(request: ImageGenerationRequest) -> Result<ImageContent, JsString> {
-    let context = Context {
-        system_prompt: Some(
-            "Generate the requested image. Use the hosted image generation tool and return the generated image."
-                .to_owned()
-                .into(),
-        ),
-        messages: vec![pi_ai::types::Message::User(UserMessage {
-            role: UserRole::Tag,
-            content: UserContent::Text(request.prompt.clone()),
-            input_source: None,
-            provider_native: None,
-            timestamp: pi_js_compat::date::js_now_millis(),
-        })],
-        tools: None,
-    };
+    let context = single_prompt_context(
+        "Generate the requested image. Use the hosted image generation tool and return the generated image.",
+        request.prompt.clone(),
+    );
     let provider_options = hosted_image_generation_provider_options(&request);
-    let options = SimpleStreamOptions {
-        stream: StreamOptions {
-            request: provider_options,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let stream = stream_simple(request.model, context, options);
-    let message = stream
-        .map_err(|error| error.message)?
-        .result()
-        .await
-        .map_err(|failure| failure.message().to_owned())?;
-    if matches!(
-        message.stop_reason,
-        pi_ai::types::StopReason::Error | pi_ai::types::StopReason::Aborted
-    ) {
-        return Err(message
-            .error_message
-            .unwrap_or_else(|| "OpenAI hosted image generation failed".into()));
-    }
+    let message = complete_hosted_request(
+        request.model,
+        context,
+        provider_options,
+        "OpenAI hosted image generation failed",
+    )
+    .await?;
     message.image_generation_result.ok_or_else(|| NO_IMAGE_MESSAGE.into())
+}
+
+fn image_generation_schema() -> serde_json::Value {
+    schema_json!({
+        "type": "object",
+        "required": ["prompt"],
+        "properties": {
+            "prompt": {
+                "type": "string",
+                "description": "Detailed description of the image to generate."
+            }
+        }
+    })
 }
 
 pub fn create_image_generation_tool_definition(options: &ImageGenerationToolOptions) -> ToolDefinition {
@@ -300,40 +268,38 @@ pub fn create_image_generation_tool_definition(options: &ImageGenerationToolOpti
         ]),
         approval_required: Some(true),
         approval_kind: None,
-        parameters: schema_json!({
-            "type": "object",
-            "required": ["prompt"],
-            "properties": {
-                "prompt": {
-                    "type": "string",
-                    "description": "Detailed description of the image to generate."
-                }
-            }
-        }),
+        parameters: image_generation_schema(),
         render_shell: None,
         prepare_arguments: None,
         prepare_execution: None,
         execution_mode: None,
-        execute: Arc::new(move |_tool_call_id, params, signal, _on_update, ctx| {
-            let run_generation = run_generation.clone();
-            Box::pin(async move {
-                let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                let image = execute_image_generation(&params, &ctx, signal, &run_generation, timeout_ms).await?;
-                let output_path = save_generated_image(&image, &ctx.cwd()?)?;
-                Ok(AgentToolResult {
-                    content: vec![
-                        TextOrImageContent::Text(TextContent::new(js_format!("Generated image: {}", output_path))),
-                        TextOrImageContent::Image(image),
-                    ],
-                    details: None,
-                    is_error: None,
-                    terminate: None,
-                })
-            })
-        }),
+        execute: image_generation_execute(run_generation, timeout_ms),
         render_call: None,
         render_result: None,
     }
+}
+
+fn image_generation_execute(
+    run_generation: RunImageGeneration,
+    timeout_ms: u64,
+) -> crate::core::extensions::types::ToolExecute {
+    Arc::new(move |_tool_call_id, params, signal, _on_update, ctx| {
+        let run_generation = run_generation.clone();
+        Box::pin(async move {
+            let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+            let image = execute_image_generation(&params, &ctx, signal, &run_generation, timeout_ms).await?;
+            let output_path = save_generated_image(&image, &ctx.cwd()?)?;
+            Ok(AgentToolResult {
+                content: vec![
+                    TextOrImageContent::Text(TextContent::new(js_format!("Generated image: {}", output_path))),
+                    TextOrImageContent::Image(image),
+                ],
+                details: None,
+                is_error: None,
+                terminate: None,
+            })
+        })
+    })
 }
 
 /// Bundled `codex-image-generation` extension.

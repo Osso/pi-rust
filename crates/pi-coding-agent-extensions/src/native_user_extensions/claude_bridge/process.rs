@@ -298,6 +298,24 @@ impl ClaudeStdout {
     }
 }
 
+fn take_child_pipes(
+    child: &mut Child,
+) -> Result<(ChildStdin, tokio::process::ChildStdout, tokio::process::ChildStderr), CallbackError> {
+    let input = child
+        .stdin
+        .take()
+        .ok_or_else(|| CallbackError::new("Claude stdin unavailable"))?;
+    let output = child
+        .stdout
+        .take()
+        .ok_or_else(|| CallbackError::new("Claude stdout unavailable"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| CallbackError::new("Claude stderr unavailable"))?;
+    Ok((input, output, stderr))
+}
+
 pub struct ClaudeProcess {
     child: Child,
     input: Option<ChildStdin>,
@@ -317,18 +335,7 @@ impl ClaudeProcess {
         let mut child = command
             .spawn()
             .map_err(|e| CallbackError::new(format!("Failed to spawn Claude Code: {e}")))?;
-        let input = child
-            .stdin
-            .take()
-            .ok_or_else(|| CallbackError::new("Claude stdin unavailable"))?;
-        let output = child
-            .stdout
-            .take()
-            .ok_or_else(|| CallbackError::new("Claude stdout unavailable"))?;
-        let stderr = child
-            .stderr
-            .take()
-            .ok_or_else(|| CallbackError::new("Claude stderr unavailable"))?;
+        let (input, output, stderr) = take_child_pipes(&mut child)?;
         let stderr = tokio::spawn(collect_child_stderr(stderr, options.cli_debug.clone(), sdk_debug_file));
         Ok(Self {
             child,

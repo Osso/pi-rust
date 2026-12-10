@@ -200,47 +200,11 @@ impl RecordWriter {
     }
 
     fn assistant(&mut self, content: JsValue) -> Result<(), CallbackError> {
-        let content = if content.as_string().is_some() {
-            JsValue::Array(vec![JsValue::object([
-                ("type", JsValue::String("text".into())),
-                ("text", content),
-            ])])
-        } else {
-            content
-        };
-        let has_tools = content
-            .as_array()
-            .is_some_and(|blocks| blocks.iter().any(|block| string(block, "type") == "tool_use"));
+        let content = assistant_blocks(content);
         let mut fields = self.base("assistant")?;
-        fields.insert(
-            "requestId".into(),
-            JsValue::String(format!("req_syn_{}", &new_id()?.replace('-', "")[..24]).into()),
-        );
-        fields.insert(
-            "message".into(),
-            JsValue::object([
-                (
-                    "id",
-                    JsValue::String(format!("msg_syn_{}", &new_id()?.replace('-', "")[..24]).into()),
-                ),
-                ("type", JsValue::String("message".into())),
-                ("role", JsValue::String("assistant".into())),
-                ("model", JsValue::String(self.model.clone())),
-                ("content", content),
-                (
-                    "stop_reason",
-                    JsValue::String(if has_tools { "tool_use" } else { "end_turn" }.into()),
-                ),
-                ("stop_sequence", JsValue::Null),
-                (
-                    "usage",
-                    JsValue::object([
-                        ("input_tokens", JsValue::Number(0.0)),
-                        ("output_tokens", JsValue::Number(0.0)),
-                    ]),
-                ),
-            ]),
-        );
+        fields.insert("requestId".into(), JsValue::String(synthetic_id("req_syn_")?.into()));
+        let message = synthetic_assistant_message(synthetic_id("msg_syn_")?, self.model.clone(), content);
+        fields.insert("message".into(), message);
         self.records.push(JsValue::Object(fields));
         Ok(())
     }
@@ -272,4 +236,45 @@ impl RecordWriter {
         }
         Ok(())
     }
+}
+
+/// String assistant content becomes one text block.
+fn assistant_blocks(content: JsValue) -> JsValue {
+    if content.as_string().is_none() {
+        return content;
+    }
+    JsValue::Array(vec![JsValue::object([
+        ("type", JsValue::String("text".into())),
+        ("text", content),
+    ])])
+}
+
+/// `prefix` followed by 24 hex digits of a fresh UUID.
+fn synthetic_id(prefix: &str) -> Result<String, CallbackError> {
+    Ok(format!("{prefix}{}", &new_id()?.replace('-', "")[..24]))
+}
+
+fn synthetic_assistant_message(id: String, model: JsString, content: JsValue) -> JsValue {
+    let has_tools = content
+        .as_array()
+        .is_some_and(|blocks| blocks.iter().any(|block| string(block, "type") == "tool_use"));
+    JsValue::object([
+        ("id", JsValue::String(id.into())),
+        ("type", JsValue::String("message".into())),
+        ("role", JsValue::String("assistant".into())),
+        ("model", JsValue::String(model)),
+        ("content", content),
+        (
+            "stop_reason",
+            JsValue::String(if has_tools { "tool_use" } else { "end_turn" }.into()),
+        ),
+        ("stop_sequence", JsValue::Null),
+        (
+            "usage",
+            JsValue::object([
+                ("input_tokens", JsValue::Number(0.0)),
+                ("output_tokens", JsValue::Number(0.0)),
+            ]),
+        ),
+    ])
 }

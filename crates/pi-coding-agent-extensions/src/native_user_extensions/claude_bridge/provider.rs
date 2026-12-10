@@ -17,9 +17,11 @@ mod attempts;
 mod frames;
 mod launch;
 mod query_actor;
+mod query_task;
 use attempts::{persist_query_session, record_sdk_message, run_with_quota_replay};
 use frames::{control_response, mark_local_rebuild, recent_tool_result_ids, validate_tools};
 use query_actor::QueryActor;
+use query_task::QueryTask;
 
 pub use frames::{executable_path, prompt_content};
 pub(super) use frames::{mcp_response_frame, mcp_result, quota_rejection};
@@ -417,16 +419,7 @@ impl BridgeProvider {
         let is_reentrant = state.primary_query.is_some_and(|id| state.queries.contains_key(&id));
         if is_reentrant && results.is_empty() && matches!(context.messages.last(), Some(pi_ai::types::Message::User(_)))
         {
-            let waiting = state
-                .primary_query
-                .and_then(|id| state.queries.get(&id))
-                .map_or(0, |q| {
-                    q.observations
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .pending_tool_calls
-                });
-            self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!("provider: active query user-only call treated as reentrant fresh query, waitingHandlers={waiting}, ctx.msgs={}", context.messages.len()))?;
+            self.log_reentrant_user_only_call(state, context)?;
         }
         self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
             "provider: fresh query setup, isReentrant={}, activeContexts={}",
@@ -435,23 +428,34 @@ impl BridgeProvider {
         ))?;
         let quota_retry = state.quota_retry.remove(session_key);
         if !rewritten && !quota_retry && !continuing_from_tool_results {
-            self.logs
+            let logs = self.logs.as_ref().map_err(std::clone::Clone::clone)?;
+            let shared_session = self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .as_ref()
                 .map_err(std::clone::Clone::clone)?
-                .diag_empty_prompt(
-                    context,
-                    is_reentrant,
-                    state.queries.len(),
-                    self.sessions
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .as_ref()
-                        .map_err(std::clone::Clone::clone)?
-                        .debug_shared_session(session_key),
-                )?;
+                .debug_shared_session(session_key);
+            logs.diag_empty_prompt(context, is_reentrant, state.queries.len(), shared_session)?;
         }
         self.continue_after_rewrite(context, rewritten || quota_retry)?;
         Ok(is_reentrant)
+    }
+
+    fn log_reentrant_user_only_call(&self, state: &QueryState, context: &Context) -> Result<(), CallbackError> {
+        let waiting = state
+            .primary_query
+            .and_then(|id| state.queries.get(&id))
+            .map_or(0, |q| {
+                q.observations
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pending_tool_calls
+            });
+        self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
+            "provider: active query user-only call treated as reentrant fresh query, waitingHandlers={waiting}, ctx.msgs={}",
+            context.messages.len()
+        ))
     }
 
     fn continue_after_rewrite(&self, context: &mut Context, rewritten_or_retried: bool) -> Result<(), CallbackError> {
@@ -494,71 +498,11 @@ impl BridgeProvider {
         if !is_reentrant {
             state.primary_query = Some(id);
         }
-        let (commands, receive) = mpsc::unbounded_channel();
-        let observations = Arc::new(Mutex::new(QueryObservations::default()));
-        let (settled, completion) = tokio::sync::watch::channel(false);
-        let tool_ids = Arc::new(Mutex::new(HashSet::new()));
-        let stop = pi_js_compat::abort::AbortController::new();
-        let stop_signal = stop.signal();
-        state.queries.insert(
-            id,
-            QueryHandle {
-                sender: commands,
-                stop,
-                tool_ids: tool_ids.clone(),
-                session: session_key,
-                cwd: cwd.clone(),
-                settled: completion,
-                observations: observations.clone(),
-                stale: false,
-            },
-        );
+        let (task, handle) = QueryTask::new(id, session_key, cwd, is_reentrant);
+        state.queries.insert(id, handle);
         let bridge = self.clone();
         drop(state);
-        tokio::spawn(async move {
-            let mut actor = QueryActor::new(
-                &model,
-                &context,
-                sender,
-                (receive, stop_signal),
-                tool_ids,
-                &bridge,
-                observations,
-            );
-            let key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
-            actor.session_key = key.clone();
-            actor.is_reentrant = is_reentrant;
-            let launch = bridge.prepare_launch(&model, &context, &options, cwd.clone()).await;
-            let (mut result, preserve_shared_session) =
-                run_with_quota_replay(&bridge, &mut actor, &model, &context, &options, &cwd, launch).await;
-            let mut state = bridge.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if actor.quota_failed {
-                state.quota_retry.insert(key.clone());
-            }
-            let owned = state.queries.remove(&id).is_some();
-            if let Err(error) = actor.log_completion(
-                &result,
-                owned,
-                request_aborted(&options),
-                &super::models::cli_model_id(&model.id, &bridge.settings),
-            ) {
-                result = Err(error);
-            }
-            let failed = result.is_err() || actor.decoder.output.stop_reason == StopReason::Aborted;
-            let persist = if owned {
-                persist_query_session(&bridge, &mut actor, &key, &cwd, preserve_shared_session, failed)
-            } else {
-                Ok(())
-            };
-            let result = result.and(persist);
-            let stream_was_detached = actor.current.is_none();
-            match result {
-                Err(error) => actor.fail(error, request_aborted(&options)),
-                Ok(()) => actor.finish(),
-            };
-            record_query_completion(&mut state, &actor, &key, stream_was_detached);
-            settled.send_replace(true);
-        });
+        tokio::spawn(async move { task.run(&bridge, model, context, options, sender).await });
         Ok(())
     }
 
@@ -631,12 +575,7 @@ impl BridgeProvider {
             {
                 return Err(CallbackError::new("Claude query ended before shutdown delivery"));
             }
-            while !*settled.borrow_and_update() {
-                settled
-                    .changed()
-                    .await
-                    .map_err(|_| CallbackError::new("Claude query ended without settlement"))?;
-            }
+            wait_for_query_settlement(&mut settled).await?;
         }
         Ok(())
     }
@@ -654,22 +593,10 @@ impl BridgeProvider {
             .map_err(std::clone::Clone::clone)?
             .debug_extract_results(&context)?;
         let results = recent_tool_result_ids(&context);
-        let owner = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .queries
-            .values()
-            .find(|query| {
-                &query.session == session
-                    && query
-                        .tool_ids
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .iter()
-                        .any(|id| results.contains(id))
-            })
-            .map(|q| (q.sender.clone(), q.settled.clone()));
+        let owner = {
+            let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            find_parked_query(&state, session, &results).map(|q| (q.sender.clone(), q.settled.clone()))
+        };
         if let Some((sender, mut settled)) = owner {
             self.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
                 "provider: pi run ended on {} tool result(s); closing the CC turn",
@@ -680,15 +607,20 @@ impl BridgeProvider {
                     "Claude query ended before terminating tool delivery",
                 ));
             }
-            while !*settled.borrow_and_update() {
-                settled
-                    .changed()
-                    .await
-                    .map_err(|_| CallbackError::new("Claude query ended without settlement"))?;
-            }
+            wait_for_query_settlement(&mut settled).await?;
         }
         Ok(())
     }
+}
+
+async fn wait_for_query_settlement(settled: &mut tokio::sync::watch::Receiver<bool>) -> Result<(), CallbackError> {
+    while !*settled.borrow_and_update() {
+        settled
+            .changed()
+            .await
+            .map_err(|_| CallbackError::new("Claude query ended without settlement"))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

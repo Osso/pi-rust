@@ -73,14 +73,7 @@ async fn sync_and_check_warning(unreadable: bool) {
     let association_write = std::env::var("BRIDGE_IO_TEST_WRITE").as_deref() == Ok("1");
     let old_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     let expected = seed_warning_fixture(&mut store, &key, &root, old_id, association_write, unreadable);
-    let messages = js_json::parse_lossless(
-        r#"[{"role":"user","content":"prior","timestamp":1},{"role":"assistant","api":"anthropic-messages","provider":"anthropic","model":"m","content":[{"type":"text","text":"reply"}],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2},{"role":"user","content":"next","timestamp":3}]"#,
-    ).unwrap();
-    let context = Context {
-        system_prompt: None,
-        tools: None,
-        messages: js_json::from_value(&messages).unwrap(),
-    };
+    let context = prior_turn_context();
     let id = store
         .sync(&key, &context, &root, "m")
         .expect("query preparation must proceed")
@@ -89,6 +82,38 @@ async fn sync_and_check_warning(unreadable: bool) {
     let path = session_records::session_path(&store.claude_dir, &root, &id).unwrap();
     assert_eq!(session_records::read_records(&path).unwrap().len(), 2);
 
+    let bridge = stream_next_reply(store, &key, &root, context).await;
+    let warnings = logged_warnings(&root);
+    if association_write {
+        assert_eq!(warnings, expected_association_warnings(&bridge, &key, &id, &root));
+        return;
+    }
+    if expected.is_empty() {
+        assert!(warnings.is_empty());
+        return;
+    }
+    assert_eq!(warnings, [expected]);
+}
+
+/// A prior user/assistant exchange followed by the user prompt "next".
+fn prior_turn_context() -> Context {
+    let messages = js_json::parse_lossless(
+        r#"[{"role":"user","content":"prior","timestamp":1},{"role":"assistant","api":"anthropic-messages","provider":"anthropic","model":"m","content":[{"type":"text","text":"reply"}],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2},{"role":"user","content":"next","timestamp":3}]"#,
+    ).unwrap();
+    Context {
+        system_prompt: None,
+        tools: None,
+        messages: js_json::from_value(&messages).unwrap(),
+    }
+}
+
+/// Streams `context` through a bridge that owns `store` and asserts the peer's reply.
+async fn stream_next_reply(
+    store: SessionStore,
+    key: &JsString,
+    root: &std::path::Path,
+    context: Context,
+) -> super::super::provider::BridgeProvider {
     let (peer, config, _) = super::super::integration_tests::setup().await;
     let bridge = super::super::provider::BridgeProvider::new(JsValue::Null, Ok(peer.path().join("claude")));
     *bridge.sessions.lock().unwrap() = Ok(store);
@@ -111,29 +136,38 @@ async fn sync_and_check_warning(unreadable: bool) {
         panic!("expected query response");
     };
     assert_eq!(text.text, "Claude: next");
+    bridge
+}
+
+fn logged_warnings(root: &std::path::Path) -> Vec<String> {
     let log = std::fs::read_to_string(root.join("debug.log")).unwrap();
-    let warnings: Vec<_> = log
-        .lines()
-        .filter_map(|line| line.find("WARNING:").map(|i| &line[i..]))
-        .collect();
-    if association_write {
-        let temp = root
-            .join("agent/claude-bridge-sessions/pi-%F0%9F%98%80.json")
-            .with_extension(format!("json.{}.tmp", std::process::id()));
-        let sessions = bridge.sessions.lock().unwrap();
-        let completed_id = &sessions.as_ref().unwrap().mirrors.get(&key).unwrap().id;
-        let expected: Vec<_> = [&id, completed_id].into_iter().map(|id| format!(
-            "WARNING: could not record session {} for pi session pi-😀: Error: EACCES: permission denied, open '{}'",
-            &id[..8], temp.to_str().unwrap()
-        )).collect();
-        assert_eq!(warnings, expected);
-        return;
-    }
-    if expected.is_empty() {
-        assert!(warnings.is_empty());
-        return;
-    }
-    assert_eq!(warnings, [expected]);
+    log.lines()
+        .filter_map(|line| line.find("WARNING:").map(|i| line[i..].to_owned()))
+        .collect()
+}
+
+/// One failed association write for the synced session and one for the completed query.
+fn expected_association_warnings(
+    bridge: &super::super::provider::BridgeProvider,
+    key: &JsString,
+    synced_id: &str,
+    root: &std::path::Path,
+) -> Vec<String> {
+    let temp = root
+        .join("agent/claude-bridge-sessions/pi-%F0%9F%98%80.json")
+        .with_extension(format!("json.{}.tmp", std::process::id()));
+    let sessions = bridge.sessions.lock().unwrap();
+    let completed_id = &sessions.as_ref().unwrap().mirrors.get(key).unwrap().id;
+    [synced_id, completed_id.as_str()]
+        .into_iter()
+        .map(|id| {
+            format!(
+                "WARNING: could not record session {} for pi session pi-😀: Error: EACCES: permission denied, open '{}'",
+                &id[..8],
+                temp.to_str().unwrap()
+            )
+        })
+        .collect()
 }
 
 #[test]

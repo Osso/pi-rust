@@ -140,17 +140,7 @@ async fn run_enrich(
             .map_or_else(|| "operation aborted".into(), |error| error.message);
         return Err(HandlerError::new(message));
     }
-    let mut child = tokio::process::Command::new(command)
-        .arg("enrich")
-        .env_clear()
-        .envs(process_env::vars())
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| HandlerError::new(node_spawn_error_message("spawn", &JsString::from(command), &error)))?;
-
+    let mut child = spawn_enrich(command)?;
     let pid = child.id().and_then(|id| rustix::process::Pid::from_raw(id as i32));
     let stdin = child.stdin.take();
     let output = async move {
@@ -180,19 +170,39 @@ async fn run_enrich(
             output.await.map_err(|error| HandlerError::new(error.to_string()))?;
         }
     }
-    match termination {
-        EnrichTermination::Shutdown => Ok(None),
-        EnrichTermination::Abort => Err(HandlerError::new("operation aborted")),
-        EnrichTermination::Timeout => Err(HandlerError::new(format!(
-            "claude-memory enrich timed out after {TIMEOUT_MS}ms"
-        ))),
-    }
+    termination.into_result()
+}
+
+fn spawn_enrich(command: &str) -> Result<tokio::process::Child, HandlerError> {
+    tokio::process::Command::new(command)
+        .arg("enrich")
+        .env_clear()
+        .envs(process_env::vars())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| HandlerError::new(node_spawn_error_message("spawn", &JsString::from(command), &error)))
 }
 
 enum EnrichTermination {
     Abort,
     Shutdown,
     Timeout,
+}
+
+impl EnrichTermination {
+    /// Shutdown ends enrichment without context; abort and timeout fail the prompt hook.
+    fn into_result(self) -> Result<Option<JsString>, HandlerError> {
+        match self {
+            Self::Shutdown => Ok(None),
+            Self::Abort => Err(HandlerError::new("operation aborted")),
+            Self::Timeout => Err(HandlerError::new(format!(
+                "claude-memory enrich timed out after {TIMEOUT_MS}ms"
+            ))),
+        }
+    }
 }
 
 fn signal_enrich_process(pid: rustix::process::Pid, signal: rustix::process::Signal) -> Result<(), HandlerError> {

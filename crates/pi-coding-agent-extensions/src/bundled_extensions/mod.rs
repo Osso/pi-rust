@@ -29,6 +29,7 @@ pub mod effort;
 pub mod exit_command;
 pub mod goal;
 mod hosted_deadline;
+mod hosted_request;
 #[path = "loop/mod.rs"]
 pub mod r#loop;
 pub mod periodic_checks;

@@ -253,22 +253,7 @@ fn assert_sdk_launch_capture(
     mut actual: JsValue,
 ) {
     if mode == "debug" {
-        let argv = actual
-            .as_object_mut()
-            .unwrap()
-            .get_mut("argv")
-            .unwrap()
-            .as_array_mut()
-            .unwrap();
-        let index = argv
-            .iter()
-            .position(|v| v.as_string().is_some_and(|s| s == "--debug-file"))
-            .unwrap();
-        assert_eq!(
-            argv[index + 1].as_string().unwrap(),
-            cwd.join("debug.log").to_str().unwrap()
-        );
-        argv[index + 1] = JsValue::String("<debug-file>".into());
+        mask_debug_file_argument(&mut actual, cwd);
     }
     let mut expected = js_json::parse_lossless(golden).unwrap();
     expected
@@ -279,7 +264,43 @@ fn assert_sdk_launch_capture(
     init.as_object_mut()
         .unwrap()
         .insert("request_id".into(), JsValue::String("<request-id>".into()));
-    // SDK inherits all ambient variables, changes these entries, and removes NODE_OPTIONS/DEBUG.
+    let env = expected_sdk_child_env(launch);
+    expected
+        .as_object_mut()
+        .unwrap()
+        .insert("env".into(), js_json::to_value(&env).unwrap());
+    // Compare the full environment separately, without including secrets in a failure diff.
+    assert!(
+        actual.get("env") == expected.get("env"),
+        "{mode}: child environment differs from SDK"
+    );
+    actual.as_object_mut().unwrap().shift_remove("env");
+    expected.as_object_mut().unwrap().shift_remove("env");
+    assert_eq!(actual, expected, "{mode}");
+}
+
+/// Asserts the captured `--debug-file` argument and replaces it with a stable placeholder.
+fn mask_debug_file_argument(actual: &mut JsValue, cwd: &std::path::Path) {
+    let argv = actual
+        .as_object_mut()
+        .unwrap()
+        .get_mut("argv")
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    let index = argv
+        .iter()
+        .position(|v| v.as_string().is_some_and(|s| s == "--debug-file"))
+        .unwrap();
+    assert_eq!(
+        argv[index + 1].as_string().unwrap(),
+        cwd.join("debug.log").to_str().unwrap()
+    );
+    argv[index + 1] = JsValue::String("<debug-file>".into());
+}
+
+/// SDK inherits all ambient variables, changes these entries, and removes NODE_OPTIONS/DEBUG.
+fn expected_sdk_child_env(launch: &process::LaunchOptions) -> serde_json::Map<String, serde_json::Value> {
     let mut env: serde_json::Map<String, serde_json::Value> = std::env::vars().map(|(k, v)| (k, v.into())).collect();
     if env.get("CLAUDE_CODE_ENTRYPOINT").is_none_or(|v| v == "") {
         env.insert("CLAUDE_CODE_ENTRYPOINT".into(), "sdk-ts".into());
@@ -308,18 +329,7 @@ fn assert_sdk_launch_capture(
     {
         env.insert("DEBUG".into(), "1".into());
     }
-    expected
-        .as_object_mut()
-        .unwrap()
-        .insert("env".into(), js_json::to_value(&env).unwrap());
-    // Compare the full environment separately, without including secrets in a failure diff.
-    assert!(
-        actual.get("env") == expected.get("env"),
-        "{mode}: child environment differs from SDK"
-    );
-    actual.as_object_mut().unwrap().shift_remove("env");
-    expected.as_object_mut().unwrap().shift_remove("env");
-    assert_eq!(actual, expected, "{mode}");
+    env
 }
 
 #[tokio::test]

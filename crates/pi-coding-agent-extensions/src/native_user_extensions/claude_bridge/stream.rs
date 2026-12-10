@@ -161,33 +161,38 @@ impl StreamDecoder {
                     self.decode_assistant(message, &mut events)?;
                 }
             }
-            "result" => {
-                if let Some(error) = result_error(frame) {
-                    self.output.stop_reason = StopReason::Error;
-                    self.output.error_message = Some(error);
-                    events.push(self.finish());
-                } else {
-                    let text_delivered = self.streamed
-                        || self
-                            .output
-                            .content
-                            .iter()
-                            .any(|block| matches!(block, AssistantContent::Text(_)));
-                    if !text_delivered {
-                        self.start(&mut events);
-                        self.append_complete_block(
-                            &JsValue::object([
-                                ("type", JsValue::String("text".into())),
-                                ("text", JsValue::String(string(frame, "result"))),
-                            ]),
-                            &mut events,
-                        )?;
-                    }
-                }
-            }
+            "result" => self.decode_result(frame, &mut events)?,
             _ => {}
         }
         Ok(events)
+    }
+
+    /// A failed result ends the message with its error; a successful result delivers its text
+    /// unless streamed or assistant text already did.
+    fn decode_result(&mut self, frame: &JsValue, events: &mut Vec<AssistantMessageEvent>) -> Result<(), CallbackError> {
+        if let Some(error) = result_error(frame) {
+            self.output.stop_reason = StopReason::Error;
+            self.output.error_message = Some(error);
+            events.push(self.finish());
+            return Ok(());
+        }
+        let text_delivered = self.streamed
+            || self
+                .output
+                .content
+                .iter()
+                .any(|block| matches!(block, AssistantContent::Text(_)));
+        if text_delivered {
+            return Ok(());
+        }
+        self.start(events);
+        self.append_complete_block(
+            &JsValue::object([
+                ("type", JsValue::String("text".into())),
+                ("text", JsValue::String(string(frame, "result"))),
+            ]),
+            events,
+        )
     }
 
     fn decode_event(&mut self, event: &JsValue, events: &mut Vec<AssistantMessageEvent>) -> Result<(), CallbackError> {
@@ -233,32 +238,8 @@ impl StreamDecoder {
     ) -> Result<(), CallbackError> {
         let index = event.get("index").and_then(JsValue::as_f64);
         let content = match scalar(block, "type")?.as_str() {
-            "text" => {
-                let text = if include_initial_content {
-                    string(block, "text")
-                } else {
-                    JsString::default()
-                };
-                let mut text = TextContent::new(text);
-                text.index = index;
-                AssistantContent::Text(text)
-            }
-            "thinking" => {
-                let thinking_text = if include_initial_content {
-                    string(block, "thinking")
-                } else {
-                    JsString::default()
-                };
-                let signature = if include_initial_content {
-                    scalar(block, "signature")?
-                } else {
-                    String::new()
-                };
-                let mut thinking = ThinkingContent::new(thinking_text);
-                thinking.index = index;
-                thinking.thinking_signature = Some(signature);
-                AssistantContent::Thinking(thinking)
-            }
+            "text" => started_text_block(block, index, include_initial_content),
+            "thinking" => started_thinking_block(block, index, include_initial_content)?,
             "tool_use" => {
                 let Some(mut call) = self.decode_tool_call(block)? else {
                     return Ok(());
@@ -270,6 +251,11 @@ impl StreamDecoder {
             _ => return Ok(()),
         };
         self.start(events);
+        self.push_started_block(content, events);
+        Ok(())
+    }
+
+    fn push_started_block(&mut self, content: AssistantContent, events: &mut Vec<AssistantMessageEvent>) {
         let content_index = self.output.content.len();
         self.output.content.push(content);
         let partial = self.output.clone();
@@ -278,7 +264,6 @@ impl StreamDecoder {
             AssistantContent::Thinking(_) => AssistantMessageEvent::ThinkingStart { content_index, partial },
             _ => AssistantMessageEvent::ToolCallStart { content_index, partial },
         });
-        Ok(())
     }
 
     fn decode_tool_call(&self, block: &JsValue) -> Result<Option<ToolCall>, CallbackError> {
@@ -316,29 +301,8 @@ impl StreamDecoder {
             "signature_delta" => string(delta, "signature"),
             _ => string(delta, "text"),
         };
-        match (&mut self.output.content[content_index], tag.as_str()) {
-            (AssistantContent::Text(block), "text_delta") => block.text.push_str(text.clone()),
-            (AssistantContent::Thinking(block), "thinking_delta") => block.thinking.push_str(text.clone()),
-            (AssistantContent::Thinking(block), "signature_delta") => {
-                block.thinking_signature.get_or_insert_default().push_str(
-                    &text
-                        .to_utf8()
-                        .map_err(|_| CallbackError::new("Claude signature contains unpaired UTF-16"))?,
-                );
-                return Ok(());
-            }
-            (AssistantContent::ToolCall(block), "input_json_delta") => {
-                block.partial_json.get_or_insert_default().push_str(text.clone());
-                // Source parsePartialJson is strict JSON.parse: incomplete or invalid
-                // deltas retain the last successful arguments, including at block stop.
-                if let Some(args) = js_json::parse_lossless(block.partial_json.clone().unwrap_or_default())
-                    .ok()
-                    .and_then(JsValue::into_object)
-                {
-                    block.arguments = args;
-                }
-            }
-            _ => return Ok(()),
+        if !apply_content_delta(&mut self.output.content[content_index], &tag, &text)? {
+            return Ok(());
         }
         let partial = self.output.clone();
         events.push(match tag.as_str() {
@@ -562,6 +526,67 @@ fn stop_reason(reason: &JsString) -> StopReason {
     } else {
         StopReason::Stop
     }
+}
+
+/// Applies a content delta to its block; true when the delta is published as an event.
+fn apply_content_delta(content: &mut AssistantContent, tag: &str, text: &JsString) -> Result<bool, CallbackError> {
+    match (content, tag) {
+        (AssistantContent::Text(block), "text_delta") => block.text.push_str(text.clone()),
+        (AssistantContent::Thinking(block), "thinking_delta") => block.thinking.push_str(text.clone()),
+        (AssistantContent::Thinking(block), "signature_delta") => {
+            block.thinking_signature.get_or_insert_default().push_str(
+                &text
+                    .to_utf8()
+                    .map_err(|_| CallbackError::new("Claude signature contains unpaired UTF-16"))?,
+            );
+            return Ok(false);
+        }
+        (AssistantContent::ToolCall(block), "input_json_delta") => {
+            block.partial_json.get_or_insert_default().push_str(text.clone());
+            // Source parsePartialJson is strict JSON.parse: incomplete or invalid
+            // deltas retain the last successful arguments, including at block stop.
+            if let Some(args) = js_json::parse_lossless(block.partial_json.clone().unwrap_or_default())
+                .ok()
+                .and_then(JsValue::into_object)
+            {
+                block.arguments = args;
+            }
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
+fn started_text_block(block: &JsValue, index: Option<f64>, include_initial_content: bool) -> AssistantContent {
+    let text = if include_initial_content {
+        string(block, "text")
+    } else {
+        JsString::default()
+    };
+    let mut text = TextContent::new(text);
+    text.index = index;
+    AssistantContent::Text(text)
+}
+
+fn started_thinking_block(
+    block: &JsValue,
+    index: Option<f64>,
+    include_initial_content: bool,
+) -> Result<AssistantContent, CallbackError> {
+    let thinking_text = if include_initial_content {
+        string(block, "thinking")
+    } else {
+        JsString::default()
+    };
+    let signature = if include_initial_content {
+        scalar(block, "signature")?
+    } else {
+        String::new()
+    };
+    let mut thinking = ThinkingContent::new(thinking_text);
+    thinking.index = index;
+    thinking.thinking_signature = Some(signature);
+    Ok(AssistantContent::Thinking(thinking))
 }
 
 #[cfg(test)]

@@ -4,6 +4,7 @@ use pi_js_compat::{
     js_json::{JsString, JsValue},
 };
 use std::path::PathBuf;
+use std::sync::LazyLock;
 #[derive(Clone)]
 pub(super) struct AuthProfile {
     pub home: PathBuf,
@@ -21,47 +22,47 @@ pub(super) fn record_failure(profile: &AuthProfile, text: &JsString) {
         append_trace(profile, "oauth_failure", None, Some(&failure));
     }
 }
+/// Failure kinds by first matching pattern.
+static FAILURE_PATTERNS: LazyLock<Vec<(regex::Regex, &str)>> = LazyLock::new(|| {
+    [
+        (r"(?i)invalid_grant", "invalid_grant"),
+        (r"(?i)lock compromised", "lock_compromised"),
+        (
+            r"(?i)another.*process.*refresh|refresh.*lock.*(?:timeout|contended)",
+            "lock_contended",
+        ),
+        (
+            r"(?i)failed to save oauth|save.*oauth.*(?:failed|exception)|oauth.*save.*failed",
+            "save_failed",
+        ),
+        (
+            r"(?i)session expired.*could not be refreshed|no.refresh.token",
+            "refresh_unavailable",
+        ),
+        (r"(?i)refresh.*failed|failed.*refresh", "refresh_failed"),
+        (
+            r"(?i)failed to authenticate|authentication.failed",
+            "authentication_failed",
+        ),
+    ]
+    .into_iter()
+    .map(|(pattern, kind)| (regex::Regex::new(pattern).expect("static auth pattern"), kind))
+    .collect()
+});
+static FAILURE_RELEVANT: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?i)oauth|authenticat|refresh token").expect("static relevant pattern"));
+static FAILURE_STATUS: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"(?i)\b(?:HTTP|status(?: code)?)\s*[:=]?\s*([45]\d{2})\b").expect("static status pattern")
+});
 fn classify_failure(text: &JsString) -> Option<JsValue> {
-    use std::sync::LazyLock;
-    static PATTERNS: LazyLock<Vec<(regex::Regex, &str)>> = LazyLock::new(|| {
-        [
-            (r"(?i)invalid_grant", "invalid_grant"),
-            (r"(?i)lock compromised", "lock_compromised"),
-            (
-                r"(?i)another.*process.*refresh|refresh.*lock.*(?:timeout|contended)",
-                "lock_contended",
-            ),
-            (
-                r"(?i)failed to save oauth|save.*oauth.*(?:failed|exception)|oauth.*save.*failed",
-                "save_failed",
-            ),
-            (
-                r"(?i)session expired.*could not be refreshed|no.refresh.token",
-                "refresh_unavailable",
-            ),
-            (r"(?i)refresh.*failed|failed.*refresh", "refresh_failed"),
-            (
-                r"(?i)failed to authenticate|authentication.failed",
-                "authentication_failed",
-            ),
-        ]
-        .into_iter()
-        .map(|(pattern, kind)| (regex::Regex::new(pattern).expect("static auth pattern"), kind))
-        .collect()
-    });
-    static RELEVANT: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?i)oauth|authenticat|refresh token").expect("static relevant pattern"));
-    static STATUS: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\b(?:HTTP|status(?: code)?)\s*[:=]?\s*([45]\d{2})\b").expect("static status pattern")
-    });
     let text = pi_js_compat::js_json::encode_node_utf8(text);
-    if !RELEVANT.is_match(&text) {
+    if !FAILURE_RELEVANT.is_match(&text) {
         return None;
     }
-    let (_, kind) = PATTERNS.iter().find(|(pattern, _)| pattern.is_match(&text))?;
+    let (_, kind) = FAILURE_PATTERNS.iter().find(|(pattern, _)| pattern.is_match(&text))?;
     let mut fields = pi_js_compat::js_json::JsObject::new();
     fields.insert("kind".into(), JsValue::String((*kind).into()));
-    if let Some(status) = STATUS
+    if let Some(status) = FAILURE_STATUS
         .captures(&text)
         .and_then(|m| m.get(1))
         .and_then(|m| m.as_str().parse::<f64>().ok())
@@ -168,51 +169,11 @@ fn profile_files(profile: &AuthProfile) -> JsValue {
         ("active", active),
     ])
 }
+/// Last written observation per profile, event and failure kind; unchanged observations are skipped.
+static OBSERVATIONS: LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+    LazyLock::new(|| std::sync::Mutex::new(Default::default()));
 fn append_trace(profile: &AuthProfile, event: &str, source: Option<&str>, failure: Option<&JsValue>) {
-    use pi_js_compat::js_json::{self, JsObject};
-    use std::sync::{LazyLock, Mutex};
-    static OBSERVATIONS: LazyLock<Mutex<std::collections::HashMap<String, String>>> =
-        LazyLock::new(|| Mutex::new(Default::default()));
-    let write = || -> Result<(), CallbackError> {
-        let mut observation = JsObject::new();
-        observation.insert("event".into(), JsValue::String(event.into()));
-        if let Some(source) = source {
-            observation.insert("source".into(), JsValue::String(source.into()));
-        }
-        if let Some(failure) = failure {
-            observation.insert("failure".into(), failure.clone());
-        }
-        observation.insert("files".into(), profile_files(profile));
-        let kind = failure
-            .and_then(|f| f.get("kind"))
-            .and_then(JsValue::as_string)
-            .cloned()
-            .unwrap_or_default();
-        let key = format!(
-            "{}/{}/{event}/{}",
-            profile.home.display(),
-            profile.name,
-            js_json::encode_node_utf8(&kind)
-        );
-        let signature = js_json::stringify_lossless(&JsValue::Object(observation.clone()));
-        let mut observations = OBSERVATIONS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if observations.get(&key) == Some(&signature) {
-            return Ok(());
-        }
-        let mut entry = JsObject::new();
-        entry.insert("timestamp".into(), JsValue::String(super::logging::timestamp()?.into()));
-        entry.insert("pid".into(), JsValue::Number(std::process::id().into()));
-        entry.insert("profile".into(), JsValue::String(profile.name.as_str().into()));
-        entry.extend(observation);
-        append_private(
-            &super::logging::agent_dir()?.join("claude-bridge-auth.jsonl"),
-            &JsValue::Object(entry),
-        )
-        .map_err(|e| CallbackError::new(pi_js_compat::node_fs::node_error_code(&e)))?;
-        observations.insert(key, signature);
-        Ok(())
-    };
-    if let Err(error) = write() {
+    if let Err(error) = write_trace(profile, event, source, failure) {
         let code = error
             .message
             .to_utf8()
@@ -221,6 +182,63 @@ fn append_trace(profile: &AuthProfile, event: &str, source: Option<&str>, failur
             .unwrap_or_else(|| "unknown".into());
         eprintln!("Cannot write Claude authentication trace ({code})");
     }
+}
+fn write_trace(
+    profile: &AuthProfile,
+    event: &str,
+    source: Option<&str>,
+    failure: Option<&JsValue>,
+) -> Result<(), CallbackError> {
+    use pi_js_compat::js_json::{self, JsObject};
+    let observation = trace_observation(profile, event, source, failure);
+    let key = observation_key(profile, event, failure);
+    let signature = js_json::stringify_lossless(&JsValue::Object(observation.clone()));
+    let mut observations = OBSERVATIONS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if observations.get(&key) == Some(&signature) {
+        return Ok(());
+    }
+    let mut entry = JsObject::new();
+    entry.insert("timestamp".into(), JsValue::String(super::logging::timestamp()?.into()));
+    entry.insert("pid".into(), JsValue::Number(std::process::id().into()));
+    entry.insert("profile".into(), JsValue::String(profile.name.as_str().into()));
+    entry.extend(observation);
+    append_private(
+        &super::logging::agent_dir()?.join("claude-bridge-auth.jsonl"),
+        &JsValue::Object(entry),
+    )
+    .map_err(|e| CallbackError::new(pi_js_compat::node_fs::node_error_code(&e)))?;
+    observations.insert(key, signature);
+    Ok(())
+}
+fn trace_observation(
+    profile: &AuthProfile,
+    event: &str,
+    source: Option<&str>,
+    failure: Option<&JsValue>,
+) -> pi_js_compat::js_json::JsObject {
+    let mut observation = pi_js_compat::js_json::JsObject::new();
+    observation.insert("event".into(), JsValue::String(event.into()));
+    if let Some(source) = source {
+        observation.insert("source".into(), JsValue::String(source.into()));
+    }
+    if let Some(failure) = failure {
+        observation.insert("failure".into(), failure.clone());
+    }
+    observation.insert("files".into(), profile_files(profile));
+    observation
+}
+fn observation_key(profile: &AuthProfile, event: &str, failure: Option<&JsValue>) -> String {
+    let kind = failure
+        .and_then(|f| f.get("kind"))
+        .and_then(JsValue::as_string)
+        .cloned()
+        .unwrap_or_default();
+    format!(
+        "{}/{}/{event}/{}",
+        profile.home.display(),
+        profile.name,
+        pi_js_compat::js_json::encode_node_utf8(&kind)
+    )
 }
 fn append_private(path: &std::path::Path, value: &JsValue) -> std::io::Result<()> {
     use std::io::Write;

@@ -90,22 +90,9 @@ pub fn create_ask_secret_tool_definition(options: AskSecretToolOptions) -> ToolD
     let provision = options.provision.unwrap_or_else(|| {
         Arc::new(|request, values, signal| Box::pin(provision_browser_credential(request, values, signal)))
     });
-    let rename_file = options.rename_file.unwrap_or_else(|| {
-        Arc::new(|source, destination| {
-            Box::pin(async move {
-                tokio::fs::rename(encode_node_utf8(&source), encode_node_utf8(&destination))
-                    .await
-                    .map_err(|error| {
-                        let mut record = pi_js_compat::node_fs::node_fs_error_record(&error, "rename", &source);
-                        record.message =
-                            pi_js_compat::node_fs::node_fs_dest_error(&error, "rename", &source, &destination);
-                        HandlerError::from(
-                            NativeNodeError::from(record).with_property("dest", JsValue::String(destination)),
-                        )
-                    })
-            })
-        })
-    });
+    let rename_file = options
+        .rename_file
+        .unwrap_or_else(|| Arc::new(|source, destination| Box::pin(rename_secret_file(source, destination))));
     ToolDefinition {
         name: "ask_secret".to_owned(),
         label: "Ask Secret".into(),
@@ -123,23 +110,41 @@ pub fn create_ask_secret_tool_definition(options: AskSecretToolOptions) -> ToolD
         prepare_arguments: None,
         prepare_execution: None,
         execution_mode: Some(pi_agent_core::harness::types::ToolExecutionMode::Sequential),
-        execute: Arc::new(
-            move |_tool_call_id: String,
-                  params: JsValue,
-                  signal: Option<AbortSignal>,
-                  _on_update: Option<AgentToolUpdateCallback>,
-                  ctx: Option<ExtensionContext>| {
-                let provision = Arc::clone(&provision);
-                let rename_file = Arc::clone(&rename_file);
-                Box::pin(async move {
-                    let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                    execute_ask_secret(provision, rename_file, params, signal, ctx).await
-                })
-            },
-        ),
+        execute: ask_secret_execute(provision, rename_file),
         render_call: None,
         render_result: None,
     }
+}
+
+fn ask_secret_execute(
+    provision: AskSecretProvisioner,
+    rename_file: AskSecretRenameFile,
+) -> crate::core::extensions::types::ToolExecute {
+    Arc::new(
+        move |_tool_call_id: String,
+              params: JsValue,
+              signal: Option<AbortSignal>,
+              _on_update: Option<AgentToolUpdateCallback>,
+              ctx: Option<ExtensionContext>| {
+            let provision = Arc::clone(&provision);
+            let rename_file = Arc::clone(&rename_file);
+            Box::pin(async move {
+                let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+                execute_ask_secret(provision, rename_file, params, signal, ctx).await
+            })
+        },
+    )
+}
+
+/// Renames like Node `fs.rename`, reporting failures as Node errors with a `dest` property.
+async fn rename_secret_file(source: JsString, destination: JsString) -> Result<(), HandlerError> {
+    tokio::fs::rename(encode_node_utf8(&source), encode_node_utf8(&destination))
+        .await
+        .map_err(|error| {
+            let mut record = pi_js_compat::node_fs::node_fs_error_record(&error, "rename", &source);
+            record.message = pi_js_compat::node_fs::node_fs_dest_error(&error, "rename", &source, &destination);
+            HandlerError::from(NativeNodeError::from(record).with_property("dest", JsValue::String(destination)))
+        })
 }
 
 fn ask_secret_schema() -> serde_json::Value {
@@ -290,7 +295,16 @@ fn parse_request(params: &JsValue) -> Result<SecretRequest, HandlerError> {
     require_field(params, "record", "record is required with fields")?;
     require_field(params, "fields", "fields is required with record")?;
     let raw_fields = params.get("fields");
-    let fields = raw_fields
+    let fields = parse_browser_fields(raw_fields)?;
+    Ok(SecretRequest::Browser(AskSecretProvisionRequest {
+        record: string_field(params, "record")?,
+        fields,
+        fields_json: raw_fields.map(js_json::stringify_lossless).unwrap_or_default(),
+    }))
+}
+
+fn parse_browser_fields(raw_fields: Option<&JsValue>) -> Result<Vec<AskSecretBrowserField>, HandlerError> {
+    raw_fields
         .and_then(JsValue::as_array)
         .ok_or_else(|| HandlerError::new("fields must be an array"))?
         .iter()
@@ -305,12 +319,7 @@ fn parse_request(params: &JsValue) -> Result<SecretRequest, HandlerError> {
                 selector: string_field(field, "selector")?,
             })
         })
-        .collect::<Result<Vec<_>, HandlerError>>()?;
-    Ok(SecretRequest::Browser(AskSecretProvisionRequest {
-        record: string_field(params, "record")?,
-        fields,
-        fields_json: raw_fields.map(js_json::stringify_lossless).unwrap_or_default(),
-    }))
+        .collect()
 }
 
 fn require_field(params: &JsValue, field: &str, message: &str) -> Result<(), HandlerError> {
@@ -433,11 +442,23 @@ async fn write_secret_payload_atomically(
         rename_file(temporary.clone(), path.clone()).await
     }
     .await;
-    let cleanup = match std::fs::remove_file(encode_node_utf8(&temporary)) {
+    let cleanup = remove_temporary_secret(&temporary);
+    combine_write_and_cleanup(result, cleanup)
+}
+
+fn remove_temporary_secret(temporary: &JsString) -> Result<(), HandlerError> {
+    match std::fs::remove_file(encode_node_utf8(temporary)) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(file_error(&error, "unlink", &temporary)),
-    };
+        Err(error) => Err(file_error(&error, "unlink", temporary)),
+    }
+}
+
+/// A failed write and a failed cleanup surface together as an `AggregateError`.
+fn combine_write_and_cleanup(
+    result: Result<(), HandlerError>,
+    cleanup: Result<(), HandlerError>,
+) -> Result<(), HandlerError> {
     match (result, cleanup) {
         (Err(write), Err(cleanup)) => {
             let errors = [write, cleanup]
@@ -489,23 +510,7 @@ async fn provision_browser_credential(
     signal: Option<AbortSignal>,
 ) -> Result<(), HandlerError> {
     throw_if_aborted(signal.as_ref())?;
-    let mut child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(AUTH_SUDO_EXECUTABLE))
-        .args([
-            "-u",
-            "secrets-broker",
-            SECRETS_BROKER_ADMIN,
-            PROVISION_OPERATION,
-            "--record",
-        ])
-        .arg(encode_node_utf8(&request.record))
-        .arg("--fields-json")
-        .arg(&request.fields_json)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|_| provisioning_failure(signal.as_ref()))?;
+    let mut child = spawn_browser_provisioner(&request).map_err(|_| provisioning_failure(signal.as_ref()))?;
     let mut stdin = child
         .stdin
         .take()
@@ -531,6 +536,25 @@ async fn provision_browser_credential(
         Ok(Some(0)) => Ok(()),
         _ => Err(provisioning_failure(signal.as_ref())),
     }
+}
+
+fn spawn_browser_provisioner(request: &AskSecretProvisionRequest) -> std::io::Result<tokio::process::Child> {
+    tokio::process::Command::from(pi_js_compat::node_child_process::node_command(AUTH_SUDO_EXECUTABLE))
+        .args([
+            "-u",
+            "secrets-broker",
+            SECRETS_BROKER_ADMIN,
+            PROVISION_OPERATION,
+            "--record",
+        ])
+        .arg(encode_node_utf8(&request.record))
+        .arg("--fields-json")
+        .arg(&request.fields_json)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
 }
 
 async fn terminate_aborted_provisioner(

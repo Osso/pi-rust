@@ -16,6 +16,37 @@ impl ExtensionUiContext for Ui {
     }
 }
 
+/// Loads the lt-watch extension with its config directory at `dir`.
+async fn load_lt_watch(dir: PathBuf, cwd: &JsString) -> LoadExtensionsResult {
+    let mut registry = ExtensionRegistry::new();
+    registry.register_hidden(
+        "<native:lt-watch>",
+        Arc::new(move |api| {
+            let result = install(api, dir.clone());
+            Box::pin(async move { result })
+        }),
+    );
+    let loaded = registry
+        .load_extensions(&["<native:lt-watch>".into()], cwd, None, None)
+        .await
+        .unwrap();
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    loaded
+}
+
+/// Records every `send_message` call as `[message, options]`.
+fn capture_sent_messages(loaded: &LoadExtensionsResult) -> Arc<Mutex<Vec<Value>>> {
+    let messages = Arc::new(Mutex::new(Vec::new()));
+    let sink = messages.clone();
+    let mut actions = loaded.runtime.actions();
+    actions.send_message = Arc::new(move |msg, options| {
+        sink.lock().unwrap().push(json!([msg, options]));
+        Ok(())
+    });
+    loaded.runtime.set_actions(actions);
+    messages
+}
+
 struct Fixture {
     home: TempDir,
     id: String,
@@ -33,29 +64,9 @@ impl Fixture {
         let dir = home.path().join(".config/llm-tasks");
         std::fs::create_dir_all(&dir).unwrap();
         let cwd: JsString = home.path().to_str().unwrap().into();
-        let mut registry = ExtensionRegistry::new();
-        let root = dir.clone();
-        registry.register_hidden(
-            "<native:lt-watch>",
-            Arc::new(move |api| {
-                let result = install(api, root.clone());
-                Box::pin(async move { result })
-            }),
-        );
-        let loaded = registry
-            .load_extensions(&["<native:lt-watch>".into()], &cwd, None, None)
-            .await
-            .unwrap();
-        assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+        let loaded = load_lt_watch(dir, &cwd).await;
         let extension = loaded.extensions[0].clone();
-        let messages = Arc::new(Mutex::new(Vec::new()));
-        let sink = messages.clone();
-        let mut actions = loaded.runtime.actions();
-        actions.send_message = Arc::new(move |msg, options| {
-            sink.lock().unwrap().push(json!([msg, options]));
-            Ok(())
-        });
-        loaded.runtime.set_actions(actions);
+        let messages = capture_sent_messages(&loaded);
         let session = SessionManager::in_memory(Some(&cwd), None).unwrap();
         let id = session.get_session_id().to_utf8().unwrap();
         let models = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();

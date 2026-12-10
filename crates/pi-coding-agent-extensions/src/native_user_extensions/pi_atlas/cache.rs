@@ -99,6 +99,22 @@ pub fn load_aggregate(cache: &Path, sessions: &Path, now: f64) -> Result<Vec<JsV
     load_aggregate_with_progress(cache, sessions, &|| now, false, &mut |_| {}, &mut |_| Ok(()))
 }
 
+/// Parses one session log into `result`; returns its corrupt line count.
+fn parse_session_log(
+    bytes: &[u8],
+    result: &mut Vec<JsValue>,
+    on_log: &mut dyn FnMut(JsString) -> Result<(), JsString>,
+) -> Result<usize, JsString> {
+    let parsed = parser::parse_log(&String::from_utf8_lossy(bytes).as_ref().into());
+    for error in parsed.diagnostics {
+        on_log(error)?;
+    }
+    if let Some(session) = parsed.session {
+        result.push(data::session_value(&session)?);
+    }
+    Ok(parsed.corrupt_lines)
+}
+
 pub fn load_aggregate_with_progress(
     cache: &Path,
     sessions: &Path,
@@ -124,14 +140,7 @@ pub fn load_aggregate_with_progress(
             std::thread::sleep(std::time::Duration::from_secs_f64(delay / 1000.0));
         }
         if let Ok(bytes) = std::fs::read(file) {
-            let parsed = parser::parse_log(&String::from_utf8_lossy(&bytes).as_ref().into());
-            corrupt += parsed.corrupt_lines;
-            for error in parsed.diagnostics {
-                on_log(error)?;
-            }
-            if let Some(session) = parsed.session {
-                result.push(data::session_value(&session)?);
-            }
+            corrupt += parse_session_log(&bytes, &mut result, on_log)?;
         }
         on_progress(progress(
             files.len(),

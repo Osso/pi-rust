@@ -73,11 +73,7 @@ fn activate_with_paths(
     source: PathBuf,
     agent_dir: PathBuf,
 ) -> Result<(), HandlerError> {
-    let cwd = PathBuf::from(pi.cwd().to_utf8().map_err(|e| HandlerError::new(e.to_string()))?);
-    let config_dir = crate::config::config_dir_name()
-        .to_utf8()
-        .map_err(|e| HandlerError::new(e.to_string()))?;
-    let config = config::load_config(&agent_dir, &cwd, &config_dir);
+    let config = load_bridge_config(pi, &agent_dir)?;
     let settings = config
         .get("provider")
         .cloned()
@@ -108,6 +104,14 @@ fn activate_with_paths(
     lifecycle::register(pi, bridge.clone())?;
     usage::register(pi, bridge.clone())?;
     register_end_turn(pi, bridge)
+}
+
+fn load_bridge_config(pi: &ExtensionApi, agent_dir: &std::path::Path) -> Result<JsValue, HandlerError> {
+    let cwd = PathBuf::from(pi.cwd().to_utf8().map_err(|e| HandlerError::new(e.to_string()))?);
+    let config_dir = crate::config::config_dir_name()
+        .to_utf8()
+        .map_err(|e| HandlerError::new(e.to_string()))?;
+    Ok(config::load_config(agent_dir, &cwd, &config_dir))
 }
 
 fn bridge_provider_config(bridge: &provider::BridgeProvider, models: Vec<pi_ai::types::Model>) -> ProviderConfig {
@@ -178,43 +182,53 @@ fn register_owned_bridge_provider(
     if ownership.claim(&bridge.identity) {
         pi.register_provider("claude-bridge", provider_config)
             .map_err(HandlerError::from)?;
-    } else {
-        let registration_logs = bridge
-            .logs
-            .as_ref()
-            .map_err(|e| HandlerError::new(e.message.clone()))?
-            .clone();
-        registration_logs.debug(format!(
-            "provider: deferring registration decision to session_start (module={})",
-            registration_logs.module_id
-        ))?;
-        let api = pi.clone();
-        pi.on_session_start(
-            move |_,
-                  ctx: crate::core::extensions::types::ExtensionContext|
-                  -> crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> {
-                let api = api.clone();
-                let config = provider_config.clone();
-                let logs = registration_logs.clone();
-                Box::pin(async move {
-                    if ctx.model_registry()?.get_provider("claude-bridge").is_none() {
-                        logs.debug(format!(
-                            "provider: registry lacks claude-bridge, registering (module={})",
-                            logs.module_id
-                        ))?;
-                        api.register_provider("claude-bridge", config)?;
-                    } else {
-                        logs.debug(format!(
-                            "provider: registry already has claude-bridge, skipping registration (module={})",
-                            logs.module_id
-                        ))?;
-                    }
-                    Ok(None)
-                })
-            },
-        )
-        .map_err(HandlerError::new)?;
+        return Ok(());
     }
+    let registration_logs = bridge
+        .logs
+        .as_ref()
+        .map_err(|e| HandlerError::new(e.message.clone()))?
+        .clone();
+    registration_logs.debug(format!(
+        "provider: deferring registration decision to session_start (module={})",
+        registration_logs.module_id
+    ))?;
+    let api = pi.clone();
+    pi.on_session_start(
+        move |_,
+              ctx: crate::core::extensions::types::ExtensionContext|
+              -> crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let api = api.clone();
+            let config = provider_config.clone();
+            let logs = registration_logs.clone();
+            Box::pin(async move {
+                register_bridge_provider_if_missing(&api, &ctx, config, &logs)?;
+                Ok(None)
+            })
+        },
+    )
+    .map_err(HandlerError::new)
+}
+
+/// Registers the bridge provider at session start unless another module already did.
+fn register_bridge_provider_if_missing(
+    api: &ExtensionApi,
+    ctx: &crate::core::extensions::types::ExtensionContext,
+    config: ProviderConfig,
+    logs: &logging::Logs,
+) -> Result<(), HandlerError> {
+    if ctx.model_registry()?.get_provider("claude-bridge").is_some() {
+        logs.debug(format!(
+            "provider: registry already has claude-bridge, skipping registration (module={})",
+            logs.module_id
+        ))?;
+        return Ok(());
+    }
+    logs.debug(format!(
+        "provider: registry lacks claude-bridge, registering (module={})",
+        logs.module_id
+    ))?;
+    api.register_provider("claude-bridge", config)?;
     Ok(())
 }
 
@@ -229,14 +243,12 @@ mod registration_tests;
 #[cfg(test)]
 mod session_tests;
 
-fn register_prompt_captures(
-    pi: &ExtensionApi,
-    captures: Arc<std::sync::Mutex<prompt_capture::PromptCaptures>>,
-) -> Result<(), HandlerError> {
-    use crate::core::extensions::types::{
-        BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, ExtensionContext,
-    };
-    let last_options = Arc::new(std::sync::Mutex::new(None));
+type LastPromptOptions = Arc<std::sync::Mutex<Option<crate::core::system_prompt::BuildSystemPromptOptions>>>;
+type SharedPromptCaptures = Arc<std::sync::Mutex<prompt_capture::PromptCaptures>>;
+
+fn register_prompt_captures(pi: &ExtensionApi, captures: SharedPromptCaptures) -> Result<(), HandlerError> {
+    use crate::core::extensions::types::{BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture};
+    let last_options: LastPromptOptions = Arc::new(std::sync::Mutex::new(None));
     let before_captures = captures.clone();
     let before_options = last_options.clone();
     pi.on_before_agent_start(
@@ -253,45 +265,39 @@ fn register_prompt_captures(
         },
     )
     .map_err(HandlerError::new)?;
-    let agent_captures = captures.clone();
-    let agent_options = last_options.clone();
-    pi.on_agent_start(
-        move |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let captures = agent_captures.clone();
-            let options = agent_options
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            Box::pin(async move {
-                if let Some(options) = options {
-                    captures
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .record(&ctx.get_system_prompt()?, &options, "agent_start");
-                }
-                Ok(None)
-            })
-        },
-    )
+    pi.on_agent_start(recapture_system_prompt(
+        captures.clone(),
+        last_options.clone(),
+        "agent_start",
+    ))
     .map_err(HandlerError::new)?;
-    pi.on_turn_start(
-        move |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let captures = captures.clone();
-            let options = last_options
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            Box::pin(async move {
-                if let Some(options) = options {
-                    captures
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .record(&ctx.get_system_prompt()?, &options, "turn_start");
-                }
-                Ok(None)
-            })
-        },
-    )
-    .map_err(HandlerError::new)?;
+    pi.on_turn_start(recapture_system_prompt(captures, last_options, "turn_start"))
+        .map_err(HandlerError::new)?;
     Ok(())
+}
+
+/// Records the current system prompt with the options last seen at `before_agent_start`.
+fn recapture_system_prompt<E: Send + 'static>(
+    captures: SharedPromptCaptures,
+    last_options: LastPromptOptions,
+    source: &'static str,
+) -> impl crate::core::extensions::types::Handler<E, ()> + 'static {
+    move |_: E,
+          ctx: crate::core::extensions::types::ExtensionContext|
+          -> crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> {
+        let captures = captures.clone();
+        let options = last_options
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        Box::pin(async move {
+            if let Some(options) = options {
+                captures
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .record(&ctx.get_system_prompt()?, &options, source);
+            }
+            Ok(None)
+        })
+    }
 }

@@ -620,32 +620,8 @@ fn run_worker_grep(
     let root_is_directory = std::fs::metadata(&root_path)
         .map_err(fs_error("stat", &root_path))?
         .is_dir();
-    let files = if root_is_directory {
-        // Like ripgrep, skip named pipes inside a directory: reading one blocks for a peer.
-        read_files_recursively(&root_path, workspace)?
-            .into_iter()
-            .filter(|file| crate::core::tools::node_fs::named_pipe_error(file).is_none())
-            .collect()
-    } else {
-        reject_named_pipe(&root_path)?;
-        vec![root_path.clone()]
-    };
-    let context = payload.get("context").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as usize;
-    let limit = payload
-        .get("limit")
-        .and_then(Value::as_f64)
-        .filter(|limit| *limit != 0.0)
-        .map_or(100, |limit| limit.max(1.0) as usize);
-    let options = GrepOptions {
-        context,
-        glob: payload_string(payload, "glob").filter(|glob| !glob.is_empty()),
-        ignore_case: payload.get("ignoreCase").and_then(Value::as_bool).unwrap_or(false),
-        limit,
-        literal: payload.get("literal").and_then(Value::as_bool).unwrap_or(false),
-        pattern: payload_string(payload, "pattern").unwrap_or_default(),
-        root_is_directory,
-        root_path,
-    };
+    let files = grep_candidate_files(&root_path, root_is_directory, workspace)?;
+    let options = grep_options(payload, root_is_directory, root_path);
     let matcher = compile_matcher(&options)
         .map_err(|message| NativeNodeError::from_constructor(NativeErrorClass::SyntaxError, message))?;
     let (count, lines_truncated, text_parts) = collect_grep_results(&files, &options, &matcher)?;
@@ -661,6 +637,41 @@ fn run_worker_grep(
     }
     let text = text_parts.join("\n");
     Ok(json!({"text": text, "details": Value::Object(details)}))
+}
+
+fn grep_candidate_files(
+    root_path: &Path,
+    root_is_directory: bool,
+    workspace: &Path,
+) -> Result<Vec<PathBuf>, CallbackError> {
+    if !root_is_directory {
+        reject_named_pipe(root_path)?;
+        return Ok(vec![root_path.to_path_buf()]);
+    }
+    // Like ripgrep, skip named pipes inside a directory: reading one blocks for a peer.
+    Ok(read_files_recursively(root_path, workspace)?
+        .into_iter()
+        .filter(|file| crate::core::tools::node_fs::named_pipe_error(file).is_none())
+        .collect())
+}
+
+fn grep_options(payload: &Value, root_is_directory: bool, root_path: PathBuf) -> GrepOptions {
+    let context = payload.get("context").and_then(Value::as_f64).unwrap_or(0.0).max(0.0) as usize;
+    let limit = payload
+        .get("limit")
+        .and_then(Value::as_f64)
+        .filter(|limit| *limit != 0.0)
+        .map_or(100, |limit| limit.max(1.0) as usize);
+    GrepOptions {
+        context,
+        glob: payload_string(payload, "glob").filter(|glob| !glob.is_empty()),
+        ignore_case: payload.get("ignoreCase").and_then(Value::as_bool).unwrap_or(false),
+        limit,
+        literal: payload.get("literal").and_then(Value::as_bool).unwrap_or(false),
+        pattern: payload_string(payload, "pattern").unwrap_or_default(),
+        root_is_directory,
+        root_path,
+    }
 }
 
 /// `main()` of the worker. Returns the process exit code.

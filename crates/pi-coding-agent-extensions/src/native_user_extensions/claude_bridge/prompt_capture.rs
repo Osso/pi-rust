@@ -274,21 +274,25 @@ impl PromptCaptures {
                 key.len() - prompt.len()
             )));
         }
-        let offset = best.first().map_or("?".to_owned(), |(_, _, prefix)| prefix.to_string());
-        let length = best.first().map_or(0, |(key, _, _)| key.len());
-        let source = best
-            .first()
+        Ok(self.no_capture_error(prompt, best.first().copied()))
+    }
+
+    /// `closest` is a capture with the longest prefix shared with `prompt`, as (key, capture, prefix).
+    fn no_capture_error(&self, prompt: &JsString, closest: Option<&(&JsString, Capture, usize)>) -> CallbackError {
+        let offset = closest.map_or("?".to_owned(), |(_, _, prefix)| prefix.to_string());
+        let length = closest.map_or(0, |(key, _, _)| key.len());
+        let source = closest
             .and_then(|(_, node, _)| node.source.as_ref())
             .map(|s| format!(", last recorded at {s}"))
             .unwrap_or_default();
-        Ok(CallbackError::new(format!(
+        CallbackError::new(format!(
             "prompt-capture: no capture for this {}-char system prompt, and it embeds none of the {} known. Closest known match diverges at offset {} ({}-char key{}). Claude Code would receive none of this turn's context files, skills or custom instructions. When the divergence sits at a section's opening tag, the capture and this prompt disagree about that section — pi's mcp_servers since pi 0.99.2, or one an extension added. Otherwise an extension loaded after claude-bridge rewrote the system prompt from before_agent_start — one that wraps it is fine, one that rebuilds or strips it leaves nothing to match — or pi rebuilt the prompt outside before_agent_start (a late-registered tool or fresh resource discovery).",
             prompt.len(),
             self.captures.len(),
             offset,
             length,
             source
-        )))
+        ))
     }
 }
 
@@ -356,14 +360,27 @@ fn project_capture(
         .filter(|s| !s.disable_model_invocation && seen.insert(s.file_path.clone()))
         .cloned()
         .collect();
+    let parts = projected_parts(&capture, &own_skills, has_read_tool, visiting)?;
+    assert_sendable(&parts, &capture)?;
+    visiting.remove(&key);
+    Ok((!parts.is_empty()).then(|| JsString::join(parts.into_iter().map(|(_, text)| text), "\n\n")))
+}
+
+/// The labelled prompt parts a capture contributes, in prompt order.
+fn projected_parts(
+    capture: &Capture,
+    own_skills: &[Skill],
+    has_read_tool: bool,
+    visiting: &mut HashSet<usize>,
+) -> Result<Vec<(String, JsString)>, CallbackError> {
     let mut parts = Vec::new();
     if let Some(context) = project_context(&capture.input.context_files) {
         parts.push(("the project context block".to_owned(), context));
     }
-    if let Some(skills) = render_skills(&own_skills, has_read_tool) {
+    if let Some(skills) = render_skills(own_skills, has_read_tool) {
         parts.push(("the skills block".to_owned(), skills));
     }
-    if let Some(custom) = project_custom(&capture, has_read_tool, visiting)? {
+    if let Some(custom) = project_custom(capture, has_read_tool, visiting)? {
         parts.push(("the custom prompt".to_owned(), custom));
     }
     if let Some(append) = &capture.input.append
@@ -379,9 +396,7 @@ fn project_capture(
             ));
         }
     }
-    assert_sendable(&parts, &capture)?;
-    visiting.remove(&key);
-    Ok((!parts.is_empty()).then(|| JsString::join(parts.into_iter().map(|(_, text)| text), "\n\n")))
+    Ok(parts)
 }
 
 fn project_custom(
@@ -422,39 +437,14 @@ fn project_context(files: &[ContextFile]) -> Option<JsString> {
 }
 
 fn assert_sendable(parts: &[(String, JsString)], capture: &Capture) -> Result<(), CallbackError> {
-    const PREAMBLE: &str = "You are an expert coding assistant operating inside pi";
-    let mut findings = Vec::new();
-    for (label, text) in parts {
-        let mut cursor = 0;
-        while let Some(offset) = text.find_from(PREAMBLE, cursor) {
-            if offset == 0 || text.units()[offset - 1] == u16::from(b'\n') {
-                findings.push(format!(
-                    "pi's preamble (\"{PREAMBLE}\") in {label}, at offset {offset} of {} chars",
-                    text.len()
-                ));
-                break;
-            }
-            cursor = offset + PREAMBLE.len();
-        }
-        if text.contains("docs/custom-provider.md") && text.contains("docs/packages.md") {
-            findings.push(format!("docs/custom-provider.md and docs/packages.md in {label}"));
-        }
-    }
+    let findings: Vec<String> = parts
+        .iter()
+        .flat_map(|(label, text)| unsendable_findings(label, text))
+        .collect();
     if findings.is_empty() {
         return Ok(());
     }
-    let log_path = std::env::var("CLAUDE_BRIDGE_DEBUG_PATH")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(JsString::from)
-        .map_or_else(
-            || {
-                crate::config::get_agent_dir()
-                    .map(|dir| pi_js_compat::js_format!("{}/claude-bridge.log", dir))
-                    .map_err(|error| CallbackError::new(error.to_string()))
-            },
-            Ok,
-        )?;
+    let log_path = debug_log_path()?;
     let mut lines = vec![
         "prompt-capture: refusing to send this prompt. Claude Code's Anthropic path reads a request".into(),
         "  carrying pi's harness, or the phrase pair its subscription gate rejects, as a third-party".into(),
@@ -479,6 +469,42 @@ fn assert_sendable(parts: &[(String, JsString)], capture: &Capture) -> Result<()
         pi_js_compat::js_format!("  {}.", log_path),
     ]);
     Err(CallbackError::new(JsString::join(lines, "\n")))
+}
+
+/// Text in one prompt part that Claude Code's subscription gate rejects.
+fn unsendable_findings(label: &str, text: &JsString) -> Vec<String> {
+    const PREAMBLE: &str = "You are an expert coding assistant operating inside pi";
+    let mut findings = Vec::new();
+    let mut cursor = 0;
+    while let Some(offset) = text.find_from(PREAMBLE, cursor) {
+        if offset == 0 || text.units()[offset - 1] == u16::from(b'\n') {
+            findings.push(format!(
+                "pi's preamble (\"{PREAMBLE}\") in {label}, at offset {offset} of {} chars",
+                text.len()
+            ));
+            break;
+        }
+        cursor = offset + PREAMBLE.len();
+    }
+    if text.contains("docs/custom-provider.md") && text.contains("docs/packages.md") {
+        findings.push(format!("docs/custom-provider.md and docs/packages.md in {label}"));
+    }
+    findings
+}
+
+fn debug_log_path() -> Result<JsString, CallbackError> {
+    std::env::var("CLAUDE_BRIDGE_DEBUG_PATH")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .map(JsString::from)
+        .map_or_else(
+            || {
+                crate::config::get_agent_dir()
+                    .map(|dir| pi_js_compat::js_format!("{}/claude-bridge.log", dir))
+                    .map_err(|error| CallbackError::new(error.to_string()))
+            },
+            Ok,
+        )
 }
 
 #[cfg(test)]

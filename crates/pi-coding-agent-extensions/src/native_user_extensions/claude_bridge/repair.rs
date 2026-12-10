@@ -20,33 +20,7 @@ fn flush_pending(output: &mut Vec<JsValue>, pending: &mut Option<IndexSet<JsStri
     }
 }
 fn repair_user(message: &JsValue, pending: Option<IndexSet<JsString>>, first: bool) -> Option<JsValue> {
-    let content = message.get("content").unwrap_or(&pi_js_compat::js_json::JS_NULL);
-    let input = if let Some(blocks) = content.as_array() {
-        blocks.clone()
-    } else if let Some(text) = content.as_string().filter(|s| !s.is_empty()) {
-        vec![JsValue::object([
-            ("type", JsValue::String("text".into())),
-            ("text", JsValue::String(text.clone())),
-        ])]
-    } else {
-        Vec::new()
-    };
-    let mut provided = IndexSet::new();
-    let kept = input
-        .into_iter()
-        .filter(|block| {
-            if string(block, "type") != "tool_result" {
-                return true;
-            }
-            if let Some(id) = block.get("tool_use_id").and_then(JsValue::as_string)
-                && pending.as_ref().is_some_and(|ids| ids.contains(id))
-            {
-                provided.insert(id.clone());
-                return true;
-            }
-            false
-        })
-        .collect::<Vec<_>>();
+    let (kept, provided) = keep_paired_blocks(user_blocks(message), pending.as_ref());
     let mut blocks = pending
         .into_iter()
         .flatten()
@@ -55,24 +29,59 @@ fn repair_user(message: &JsValue, pending: Option<IndexSet<JsString>>, first: bo
         .collect::<Vec<_>>();
     blocks.extend(kept);
     if blocks.is_empty() {
-        return first.then(|| {
-            JsValue::object([
-                ("role", JsValue::String("user".into())),
-                (
-                    "content",
-                    JsValue::Array(vec![JsValue::object([
-                        ("type", JsValue::String("text".into())),
-                        ("text", JsValue::String("[orphaned tool result removed]".into())),
-                    ])]),
-                ),
-            ])
-        });
+        return first.then(orphaned_results_placeholder);
     }
     let mut message = message.clone();
     if let JsValue::Object(fields) = &mut message {
         fields.insert("content".into(), JsValue::Array(blocks));
     }
     Some(message)
+}
+/// The user message content as blocks; non-empty string content becomes one text block.
+fn user_blocks(message: &JsValue) -> Vec<JsValue> {
+    let content = message.get("content").unwrap_or(&pi_js_compat::js_json::JS_NULL);
+    if let Some(blocks) = content.as_array() {
+        blocks.clone()
+    } else if let Some(text) = content.as_string().filter(|s| !s.is_empty()) {
+        vec![JsValue::object([
+            ("type", JsValue::String("text".into())),
+            ("text", JsValue::String(text.clone())),
+        ])]
+    } else {
+        Vec::new()
+    }
+}
+/// Drops tool results without a pending tool use; returns the kept blocks and the answered IDs.
+fn keep_paired_blocks(input: Vec<JsValue>, pending: Option<&IndexSet<JsString>>) -> (Vec<JsValue>, IndexSet<JsString>) {
+    let mut provided = IndexSet::new();
+    let kept = input
+        .into_iter()
+        .filter(|block| {
+            if string(block, "type") != "tool_result" {
+                return true;
+            }
+            if let Some(id) = block.get("tool_use_id").and_then(JsValue::as_string)
+                && pending.is_some_and(|ids| ids.contains(id))
+            {
+                provided.insert(id.clone());
+                return true;
+            }
+            false
+        })
+        .collect::<Vec<_>>();
+    (kept, provided)
+}
+fn orphaned_results_placeholder() -> JsValue {
+    JsValue::object([
+        ("role", JsValue::String("user".into())),
+        (
+            "content",
+            JsValue::Array(vec![JsValue::object([
+                ("type", JsValue::String("text".into())),
+                ("text", JsValue::String("[orphaned tool result removed]".into())),
+            ])]),
+        ),
+    ])
 }
 pub(super) fn repair_tool_pairing(messages: &[JsValue]) -> Vec<JsValue> {
     let mut output = Vec::new();

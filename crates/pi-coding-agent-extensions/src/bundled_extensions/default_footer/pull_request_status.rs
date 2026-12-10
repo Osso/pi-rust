@@ -77,26 +77,7 @@ async fn run_github_cli(
     timeout: Duration,
     max_output_bytes: usize,
 ) -> Result<String, String> {
-    let mut child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(program))
-        .arg("pr")
-        .arg("branch")
-        .arg(branch)
-        .arg("--json")
-        .current_dir(cwd)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| format!("failed to start github pr branch: {error}"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "github stdout was not piped".to_owned())?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "github stderr was not piped".to_owned())?;
+    let (mut child, stdout, stderr) = spawn_github_pr_branch(program, cwd, branch)?;
     let overflowed = Arc::new(AtomicBool::new(false));
     let overflow = Arc::new(Notify::new());
     let stdout_task = tokio::spawn(capture_stream(
@@ -122,6 +103,40 @@ async fn run_github_cli(
     if overflowed.load(Ordering::Acquire) {
         return Err(format!("github pr branch output exceeded {max_output_bytes} bytes"));
     }
+    github_cli_stdout(status, output)
+}
+
+/// Spawns `github pr branch` and takes its piped stdout and stderr.
+fn spawn_github_pr_branch(
+    program: &OsString,
+    cwd: &std::path::Path,
+    branch: &str,
+) -> Result<(Child, tokio::process::ChildStdout, tokio::process::ChildStderr), String> {
+    let mut child = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(program))
+        .arg("pr")
+        .arg("branch")
+        .arg(branch)
+        .arg("--json")
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|error| format!("failed to start github pr branch: {error}"))?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "github stdout was not piped".to_owned())?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| "github stderr was not piped".to_owned())?;
+    Ok((child, stdout, stderr))
+}
+
+/// The UTF-8 stdout of a successful run; a failed run reports its stderr.
+fn github_cli_stdout(status: std::process::ExitStatus, output: CapturedOutput) -> Result<String, String> {
     if !status.success() {
         let stderr = String::from_utf8(output.stderr)
             .map_err(|error| format!("github pr branch stderr was not UTF-8: {error}"))?;
