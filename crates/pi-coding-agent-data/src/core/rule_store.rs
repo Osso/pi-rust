@@ -420,23 +420,16 @@ fn append_property_value(
     permission_rules: &Value,
     formatted_rules: &str,
 ) -> String {
-    let before_brace = &content[..closing_brace_index];
-    let after_brace = &content[closing_brace_index..];
-    let has_existing_properties = before_brace.trim() != "{";
-    let separator = if has_existing_properties { "," } else { "" };
-    let has_newline = before_brace.contains('\n');
-    let line_prefix = if has_newline { "\n  " } else { "" };
-    let line_suffix = if has_newline { "\n" } else { "" };
-    let compact_rules = if has_newline {
-        formatted_rules.replace('\n', "\n  ")
+    let (before_brace, after_brace) = content.split_at(closing_brace_index);
+    let separator = if before_brace.trim() != "{" { "," } else { "" };
+    let prefix = before_brace.trim_end();
+    if before_brace.contains('\n') {
+        let indented_rules = formatted_rules.replace('\n', "\n  ");
+        format!("{prefix}{separator}\n  \"permissionRules\": {indented_rules}\n{after_brace}")
     } else {
-        js_json::stringify_lossless(permission_rules)
-    };
-    format!(
-        "{}{separator}{line_prefix}\"permissionRules\":{}{compact_rules}{line_suffix}{after_brace}",
-        before_brace.trim_end(),
-        if has_newline { " " } else { "" }
-    )
+        let compact_rules = js_json::stringify_lossless(permission_rules);
+        format!("{prefix}{separator}\"permissionRules\":{compact_rules}{after_brace}")
+    }
 }
 
 fn wrap_permission_rules(permission_rules: &Value) -> Value {
@@ -455,36 +448,32 @@ fn find_top_level_property_value_range(
     let mut index = 0usize;
 
     while index < bytes.len() {
-        let character = bytes[index];
-        if character == b'"' {
-            let end_quote = find_string_end(content, index);
-            let literal = &content[index..=end_quote];
-            let name = js_json::parse_lossless(literal).map_err(|error| RuleStoreError {
-                message: error.message().clone(),
-            })?;
-            let colon_index = find_next_non_whitespace(content, end_quote + 1);
-            if depth == 1
-                && name.as_string().is_some_and(|name| name == property_name)
-                && colon_index.is_some_and(|index| content[index..].starts_with(':'))
-            {
-                let Some(start) = colon_index.and_then(|index| find_next_non_whitespace(content, index + 1)) else {
-                    return Ok(None);
-                };
-                return Ok(Some((start, find_json_value_end(content, start))));
+        match bytes[index] {
+            b'"' => {
+                let end_quote = find_string_end(content, index);
+                let literal = &content[index..=end_quote];
+                let name = js_json::parse_lossless(literal).map_err(|error| RuleStoreError {
+                    message: error.message().clone(),
+                })?;
+                let is_property = depth == 1 && name.as_string().is_some_and(|name| name == property_name);
+                if is_property && let Some(colon) = find_property_colon(content, end_quote + 1) {
+                    return Ok(find_next_non_whitespace(content, colon + 1)
+                        .map(|start| (start, find_json_value_end(content, start))));
+                }
+                index = end_quote;
             }
-            index = end_quote + 1;
-            continue;
-        }
-        if character == b'{' {
-            depth += 1;
-        }
-        if character == b'}' {
-            depth -= 1;
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            _ => {}
         }
         index += 1;
     }
 
     Ok(None)
+}
+
+fn find_property_colon(content: &str, start: usize) -> Option<usize> {
+    find_next_non_whitespace(content, start).filter(|index| content[*index..].starts_with(':'))
 }
 
 fn find_next_non_whitespace(content: &str, start: usize) -> Option<usize> {
@@ -514,34 +503,23 @@ fn find_string_end(content: &str, start_quote: usize) -> usize {
 
 fn find_json_value_end(content: &str, start: usize) -> usize {
     let mut depth = 0i32;
-    let mut in_string = false;
-    let mut escaped = false;
-
-    for (offset, character) in content[start..].char_indices() {
-        let index = start + offset;
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if character == '\\' {
-                escaped = true;
-            } else if character == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match character {
-            '"' => in_string = true,
-            '{' | '[' => depth += 1,
-            '}' | ']' => {
-                if depth == 0 {
-                    return index;
+    let mut index = start;
+    let bytes = content.as_bytes();
+    while index < bytes.len() {
+        match bytes[index] {
+            b'"' => {
+                let end_quote = find_string_end(content, index);
+                if end_quote == index {
+                    return content.len();
                 }
-                depth -= 1;
+                index = end_quote;
             }
-            ',' if depth == 0 => return index,
+            b'}' | b']' | b',' if depth == 0 => return index,
+            b'{' | b'[' => depth += 1,
+            b'}' | b']' => depth -= 1,
             _ => {}
         }
+        index += 1;
     }
-
     content.len()
 }

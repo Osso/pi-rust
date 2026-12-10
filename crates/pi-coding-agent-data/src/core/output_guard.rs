@@ -29,21 +29,25 @@ struct RawStdout {
 
 fn raw_stdout() -> &'static RawStdout {
     static WRITER: OnceLock<RawStdout> = OnceLock::new();
-    WRITER.get_or_init(|| {
-        let (sender, receiver) = std::sync::mpsc::channel::<WriteJob>();
-        let (pending, _pending_rx) = watch::channel(0_usize);
-        let writer_pending = pending.clone();
-        std::thread::spawn(move || {
-            while let Ok(job) = receiver.recv() {
-                write_chunk_with_retry(&job.chunk);
-                writer_pending.send_modify(|count| *count = count.saturating_sub(1));
-                if let Some(done) = job.done {
-                    let _ = done.send(());
-                }
-            }
-        });
-        RawStdout { sender, pending }
-    })
+    WRITER.get_or_init(start_raw_stdout_writer)
+}
+
+fn start_raw_stdout_writer() -> RawStdout {
+    let (sender, receiver) = std::sync::mpsc::channel::<WriteJob>();
+    let (pending, _pending_rx) = watch::channel(0_usize);
+    let writer_pending = pending.clone();
+    std::thread::spawn(move || write_queued_jobs(receiver, writer_pending));
+    RawStdout { sender, pending }
+}
+
+fn write_queued_jobs(receiver: std::sync::mpsc::Receiver<WriteJob>, pending: watch::Sender<usize>) {
+    while let Ok(job) = receiver.recv() {
+        write_chunk_with_retry(&job.chunk);
+        pending.send_modify(|count| *count = count.saturating_sub(1));
+        if let Some(done) = job.done {
+            let _ = done.send(());
+        }
+    }
 }
 
 pub fn take_over_stdout() {

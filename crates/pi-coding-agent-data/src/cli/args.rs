@@ -195,45 +195,16 @@ pub fn parse_args(args: &[String]) -> Args {
         let arg = arg.as_str();
         let next = args.get(index + 1).map(String::as_str);
         index += 1;
-        let is_command_position =
-            result.print != Some(true) && result.messages.is_empty() && result.file_args.is_empty();
-
         if arg == "--" {
             append_positional_tail(&args[index..], &mut result);
             break;
         }
-
-        if parse_required_value(arg, next, &mut index, &mut result)
-            || parse_session_flags(arg, next, &mut index, &mut result)
-            || parse_tool_and_approval_flags(args, arg, next, &mut index, &mut result)
-            || parse_output_and_resource_flags(arg, next, &mut index, &mut result)
-        {
-            continue;
+        if arg == "login" && is_command_position(&result) {
+            result.login_args = Some(args[index - 1..].to_vec());
+            break;
         }
-        match arg {
-            "--list-models" => {
-                if let Some(value) = next.filter(|value| !value.starts_with('-') && !value.starts_with('@')) {
-                    result.list_models = Some(ListModels::Search(value.to_owned()));
-                    index += 1;
-                } else {
-                    result.list_models = Some(ListModels::All);
-                }
-            }
-            "--refresh-models" => result.refresh_models = Some(true),
-            "tools" if is_command_position => result.list_tools = Some(true),
-            "extensions" if is_command_position => result.list_extensions = Some(true),
-            "login" if is_command_position => {
-                result.login_args = Some(args[index - 1..].to_vec());
-                break;
-            }
-            "--verbose" => result.verbose = Some(true),
-            "--approve" | "-a" => result.project_trust_override = Some(true),
-            "--no-approve" | "-na" => result.project_trust_override = Some(false),
-            "--offline" => result.offline = Some(true),
-            _ if arg.starts_with('@') => result.file_args.push(arg.to_owned()),
-            _ if arg.starts_with("--") => parse_unknown_long_flag(args, &mut index, &mut result, arg),
-            _ if arg.starts_with('-') => result.diagnostics.push(error(format!("Unknown option: {arg}"))),
-            _ => result.messages.push(arg.to_owned()),
+        if !parse_known_flags(args, arg, next, &mut index, &mut result) {
+            parse_remaining_argument(args, arg, next, &mut index, &mut result);
         }
     }
 
@@ -244,6 +215,45 @@ pub fn parse_args(args: &[String]) -> Args {
         result.diagnostics.extend(collect_terminal_export_diagnostics(&result));
     }
     result
+}
+
+fn is_command_position(result: &Args) -> bool {
+    result.print != Some(true) && result.messages.is_empty() && result.file_args.is_empty()
+}
+
+fn parse_known_flags(args: &[String], arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
+    parse_required_value(arg, next, index, result)
+        || parse_session_flags(arg, next, index, result)
+        || parse_tool_and_approval_flags(args, arg, next, index, result)
+        || parse_output_and_resource_flags(arg, next, index, result)
+}
+
+fn parse_remaining_argument(args: &[String], arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) {
+    match arg {
+        "--list-models" => parse_list_models(next, index, result),
+        "--refresh-models" => result.refresh_models = Some(true),
+        "tools" if is_command_position(result) => result.list_tools = Some(true),
+        "extensions" if is_command_position(result) => result.list_extensions = Some(true),
+        "--verbose" => result.verbose = Some(true),
+        "--approve" | "-a" => result.project_trust_override = Some(true),
+        "--no-approve" | "-na" => result.project_trust_override = Some(false),
+        "--offline" => result.offline = Some(true),
+        _ if arg.starts_with('@') => result.file_args.push(arg.to_owned()),
+        _ if arg.starts_with("--") => parse_unknown_long_flag(args, index, result, arg),
+        _ if arg.starts_with('-') => result.diagnostics.push(error(format!("Unknown option: {arg}"))),
+        _ => result.messages.push(arg.to_owned()),
+    }
+}
+
+fn parse_list_models(next: Option<&str>, index: &mut usize, result: &mut Args) {
+    let search = next.filter(|value| !value.starts_with('-') && !value.starts_with('@'));
+    result.list_models = Some(match search {
+        Some(value) => {
+            *index += 1;
+            ListModels::Search(value.to_owned())
+        }
+        None => ListModels::All,
+    });
 }
 
 fn append_positional_tail(args: &[String], result: &mut Args) {
@@ -304,39 +314,41 @@ fn parse_session_flags(arg: &str, next: Option<&str>, index: &mut usize, result:
     match arg {
         "--help" | "-h" => result.help = Some(true),
         "--version" | "-v" => result.version = Some(true),
-        "--mode" => {
-            if let Some(mode) = next.filter(|value| !value.starts_with('-')) {
-                *index += 1;
-                if let Some(mode) = Mode::parse(mode) {
-                    result.mode = Some(mode);
-                } else {
-                    result.diagnostics.push(error(format!(
-                        "Invalid --mode value: {mode}. Valid values: text, json, rpc"
-                    )));
-                }
-            } else {
-                result.diagnostics.push(error("--mode requires text, json, or rpc"));
-            }
-        }
+        "--mode" => parse_mode(next, index, result),
         "--continue" | "-c" => result.continue_session = Some(true),
         "--resume" | "-r" => result.resume = Some(true),
-        "--name" | "-n" => match next {
-            Some(value) => {
-                result.name = Some(value.to_owned());
-                *index += 1;
-            }
-            None => result.diagnostics.push(error("--name requires a value")),
-        },
         "--no-session" => result.no_session = Some(true),
         "--no-supervisor" => result.no_supervisor = Some(true),
-        "--worktree" | "-w" => match next {
-            Some(value) => {
-                result.worktree = Some(value.to_owned());
-                *index += 1;
-            }
-            None => result.diagnostics.push(error("--worktree requires a value")),
-        },
+        _ => return parse_session_value(arg, next, index, result),
+    }
+    true
+}
+
+fn parse_mode(next: Option<&str>, index: &mut usize, result: &mut Args) {
+    let Some(mode) = next.filter(|value| !value.starts_with('-')) else {
+        result.diagnostics.push(error("--mode requires text, json, or rpc"));
+        return;
+    };
+    *index += 1;
+    match Mode::parse(mode) {
+        Some(mode) => result.mode = Some(mode),
+        None => result.diagnostics.push(error(format!(
+            "Invalid --mode value: {mode}. Valid values: text, json, rpc"
+        ))),
+    }
+}
+
+fn parse_session_value(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
+    let (field, flag) = match arg {
+        "--name" | "-n" => (&mut result.name, "--name"),
+        "--worktree" | "-w" => (&mut result.worktree, "--worktree"),
         _ => return false,
+    };
+    if let Some(value) = next {
+        *field = Some(value.to_owned());
+        *index += 1;
+    } else {
+        result.diagnostics.push(error(format!("{flag} requires a value")));
     }
     true
 }
@@ -370,44 +382,9 @@ fn parse_tool_and_approval_flags(
 
 fn parse_output_and_resource_flags(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
     match arg {
-        "--print" | "-p" => {
-            result.print = Some(true);
-            if let Some(value) = next
-                && !value.starts_with('@')
-                && (!value.starts_with('-') || value.starts_with("---"))
-            {
-                result.messages.push(value.to_owned());
-                *index += 1;
-            }
-        }
-        "--export-terminal" => {
-            result.terminal_export = Some(true);
-            if let Some(value) = next.filter(|value| !value.is_empty() && !value.starts_with('-')) {
-                result.export_terminal = Some(value.to_owned());
-                *index += 1;
-            } else {
-                result
-                    .diagnostics
-                    .push(error("--export-terminal requires a session file or ID"));
-            }
-        }
-        "--export-columns" => {
-            result.terminal_export = Some(true);
-            if next.is_some_and(|value| !value.starts_with("--")) {
-                *index += 1;
-            }
-            let columns = next
-                .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
-                .and_then(|value| value.trim_start_matches('0').parse::<u64>().ok())
-                .filter(|columns| (1..=MAX_EXPORT_COLUMNS).contains(columns));
-            if let Some(columns) = columns {
-                result.export_columns = Some(columns);
-            } else {
-                result
-                    .diagnostics
-                    .push(error("--export-columns must be between 1 and 10000"));
-            }
-        }
+        "--print" | "-p" => parse_print_message(next, index, result),
+        "--export-terminal" => parse_export_terminal(next, index, result),
+        "--export-columns" => parse_export_columns(next, index, result),
         "--no-extensions" | "-ne" => result.no_extensions = Some(true),
         "--no-skills" | "-ns" => result.no_skills = Some(true),
         "--no-prompt-templates" | "-np" => result.no_prompt_templates = Some(true),
@@ -416,6 +393,49 @@ fn parse_output_and_resource_flags(arg: &str, next: Option<&str>, index: &mut us
         _ => return parse_resource_path(arg, next, index, result),
     }
     true
+}
+
+fn parse_print_message(next: Option<&str>, index: &mut usize, result: &mut Args) {
+    result.print = Some(true);
+    let message = next.filter(|value| {
+        let is_file_arg = value.starts_with('@');
+        let is_option = value.starts_with('-') && !value.starts_with("---");
+        !(is_file_arg || is_option)
+    });
+    if let Some(message) = message {
+        result.messages.push(message.to_owned());
+        *index += 1;
+    }
+}
+
+fn parse_export_terminal(next: Option<&str>, index: &mut usize, result: &mut Args) {
+    result.terminal_export = Some(true);
+    if let Some(value) = next.filter(|value| !value.is_empty() && !value.starts_with('-')) {
+        result.export_terminal = Some(value.to_owned());
+        *index += 1;
+    } else {
+        result
+            .diagnostics
+            .push(error("--export-terminal requires a session file or ID"));
+    }
+}
+
+fn parse_export_columns(next: Option<&str>, index: &mut usize, result: &mut Args) {
+    result.terminal_export = Some(true);
+    if next.is_some_and(|value| !value.starts_with("--")) {
+        *index += 1;
+    }
+    let columns = next
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.trim_start_matches('0').parse::<u64>().ok())
+        .filter(|columns| (1..=MAX_EXPORT_COLUMNS).contains(columns));
+    if let Some(columns) = columns {
+        result.export_columns = Some(columns);
+    } else {
+        result
+            .diagnostics
+            .push(error("--export-columns must be between 1 and 10000"));
+    }
 }
 
 fn parse_resource_path(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {

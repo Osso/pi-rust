@@ -276,38 +276,40 @@ fn write_trust_file(path: &JsString, data: &JsObject) -> Result<(), TrustError> 
 /// Acquires `<path>.lock` with ten attempts twenty milliseconds apart.
 fn acquire_trust_lock(path: &JsString) -> Result<crate::utils::lockfile::LockGuard, TrustError> {
     let encoded_path = encode_node_utf8(path);
-    let directory = encode_node_utf8(&node_dirname(path));
-    std::fs::create_dir_all(&directory).map_err(|error| {
-        TrustError::new(js_format!(
-            "Failed to create trust directory {}: {}",
-            node_dirname(path),
-            error.to_string()
-        ))
-    })?;
+    create_trust_directory(path)?;
     let options = LockOptions {
         lockfile_path: Some(PathBuf::from(format!("{encoded_path}.lock"))),
         realpath: false,
         ..LockOptions::default()
     };
     let deadline = Instant::now() + Duration::from_secs(5);
-    let mut last_error = None;
-    for _ in 0..10 {
-        match acquire_sync(Path::new(&encoded_path), &options) {
+    let mut remaining_attempts = 10;
+    loop {
+        let error = match acquire_sync(Path::new(&encoded_path), &options) {
             Ok(guard) => return Ok(guard),
-            Err(error) if error.code == crate::utils::lockfile::LockErrorCode::Locked => {
-                last_error = Some(error);
-                if Instant::now() >= deadline {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            Err(error) => return Err(TrustError::new(error.to_string())),
+            Err(error) => error,
+        };
+        let locked = error.code == crate::utils::lockfile::LockErrorCode::Locked;
+        if !locked || Instant::now() >= deadline {
+            return Err(TrustError::new(error.to_string()));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        remaining_attempts -= 1;
+        if remaining_attempts == 0 {
+            return Err(TrustError::new(error.to_string()));
         }
     }
-    Err(TrustError::new(last_error.map_or_else(
-        || "Failed to acquire trust store lock".to_owned(),
-        |error| error.to_string(),
-    )))
+}
+
+fn create_trust_directory(path: &JsString) -> Result<(), TrustError> {
+    let directory = node_dirname(path);
+    std::fs::create_dir_all(encode_node_utf8(&directory)).map_err(|error| {
+        TrustError::new(js_format!(
+            "Failed to create trust directory {}: {}",
+            directory,
+            error.to_string()
+        ))
+    })
 }
 
 /// JSON-backed project trust decisions (`<agentDir>/trust.json`).

@@ -344,11 +344,9 @@ pub fn migrate_keybindings_config(raw_config: &JsObject) -> KeybindingsMigration
 
     for (key, value) in js_json::object_entries_lossless(raw_config) {
         let next_key = legacy_keybinding_name(key).map_or_else(|| key.clone(), JsString::from);
-        if &next_key != key {
-            migrated = true;
-        }
-        if key != &next_key && raw_config.contains_key(&next_key) {
-            migrated = true;
+        let renamed = &next_key != key;
+        migrated |= renamed;
+        if renamed && raw_config.contains_key(&next_key) {
             continue;
         }
         config.insert(next_key, value.clone());
@@ -406,20 +404,18 @@ fn load_raw_config(path: &JsString) -> Result<Option<JsObject>, JsString> {
 }
 
 fn to_keybindings_config(value: &JsObject) -> KeybindingsConfig {
-    let mut config = KeybindingsConfig::new();
-    for (key, binding) in value {
-        match binding {
-            JsValue::String(text) => config.push((key.clone(), vec![text.clone()])),
-            JsValue::Array(entries) => {
-                let keys: Option<Vec<KeyId>> = entries.iter().map(|entry| entry.as_string().cloned()).collect();
-                if let Some(keys) = keys {
-                    config.push((key.clone(), keys));
-                }
-            }
-            _ => {}
-        }
+    value
+        .iter()
+        .filter_map(|(key, binding)| parse_binding_keys(binding).map(|keys| (key.clone(), keys)))
+        .collect()
+}
+
+fn parse_binding_keys(binding: &JsValue) -> Option<Vec<KeyId>> {
+    match binding {
+        JsValue::String(text) => Some(vec![text.clone()]),
+        JsValue::Array(entries) => entries.iter().map(|entry| entry.as_string().cloned()).collect(),
+        _ => None,
     }
-    config
 }
 
 /// Coding-agent keybindings loaded from `<agentDir>/keybindings.json`.
