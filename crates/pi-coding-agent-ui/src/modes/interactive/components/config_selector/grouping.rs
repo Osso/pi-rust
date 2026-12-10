@@ -165,24 +165,30 @@ fn add_to_group(
             });
             group.subgroups.len() - 1
         };
-        let name = file_name(&resource.path);
-        let parent = parent_name(&resource.path);
-        let display_name = if resource_type == ResourceType::Extensions && parent != "extensions" {
-            js_format!("{}/{}", parent, name)
-        } else if resource_type == ResourceType::Skills && name == "SKILL.md" {
-            parent
-        } else {
-            name
-        };
-        group.subgroups[subgroup_index].items.push(ResourceItem {
-            path: resource.path.clone(),
-            enabled: resource.enabled,
-            metadata: metadata.clone(),
-            resource_type,
-            display_name,
-        });
+        group.subgroups[subgroup_index]
+            .items
+            .push(build_resource_item(resource, resource_type));
     }
     Ok(())
+}
+
+fn build_resource_item(resource: &ResolvedResource, resource_type: ResourceType) -> ResourceItem {
+    let name = file_name(&resource.path);
+    let parent = parent_name(&resource.path);
+    let display_name = if resource_type == ResourceType::Extensions && parent != "extensions" {
+        js_format!("{}/{}", parent, name)
+    } else if resource_type == ResourceType::Skills && name == "SKILL.md" {
+        parent
+    } else {
+        name
+    };
+    ResourceItem {
+        path: resource.path.clone(),
+        enabled: resource.enabled,
+        metadata: resource.metadata.clone(),
+        resource_type,
+        display_name,
+    }
 }
 
 fn origin_name(origin: MetadataOrigin) -> &'static str {

@@ -88,6 +88,25 @@ impl SandboxSelectorComponent {
 
     /// Use explicit process.platform authority, including unsupported-platform labels.
     pub fn new_for_platform(options: SandboxSelectorOptions, platform: &str) -> Self {
+        let list_container = Rc::new(RefCell::new(Container::new()));
+        let children = Self::layout_children(list_container.clone());
+        let mut selector = Self {
+            selected_index: 0,
+            platform: platform.to_owned(),
+            scope: SandboxScope::Global,
+            container: Container::with_children(children),
+            list_container,
+            on_select: options.on_select,
+            on_cancel: options.on_cancel,
+            current_profile: options.current_profile,
+            session_profile: options.session_profile,
+        };
+        selector.selected_index = selector.selected_index_for_scope();
+        selector.update_list();
+        selector
+    }
+
+    fn layout_children(list_container: Rc<RefCell<Container>>) -> Vec<ComponentRef> {
         let prefix_children = vec![
             component(dynamic_border()),
             component(Spacer::new(1)),
@@ -119,27 +138,12 @@ impl SandboxSelectorComponent {
             component(dynamic_border()),
         ];
 
-        let list_container = Rc::new(RefCell::new(Container::new()));
-        let list_child: ComponentRef = list_container.clone();
-        let children = prefix_children
+        let list_child: ComponentRef = list_container;
+        prefix_children
             .into_iter()
             .chain([list_child])
             .chain(suffix_children)
-            .collect();
-        let mut selector = Self {
-            selected_index: 0,
-            platform: platform.to_owned(),
-            scope: SandboxScope::Global,
-            container: Container::with_children(children),
-            list_container,
-            on_select: options.on_select,
-            on_cancel: options.on_cancel,
-            current_profile: options.current_profile,
-            session_profile: options.session_profile,
-        };
-        selector.selected_index = selector.selected_index_for_scope();
-        selector.update_list();
-        selector
+            .collect()
     }
 
     fn options_for_scope(&self) -> Vec<SandboxSelectorOption> {

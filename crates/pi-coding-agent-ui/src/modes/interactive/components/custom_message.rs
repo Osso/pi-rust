@@ -54,6 +54,12 @@ impl CustomMessageComponent {
         self.custom_component = None;
         self.container.add_child(component(Spacer::new(1)));
 
+        if !self.try_render_custom_message() {
+            self.render_default_message();
+        }
+    }
+
+    fn try_render_custom_message(&mut self) -> bool {
         if let Some(renderer) = &self.custom_renderer {
             let theme = current_theme();
             let rendered = crate::utils::uncaught::catch_panics(|| {
@@ -68,10 +74,14 @@ impl CustomMessageComponent {
             if let Ok(Some(rendered)) = rendered {
                 self.custom_component = Some(Rc::clone(&rendered));
                 self.container.add_child(rendered);
-                return;
+                return true;
             }
         }
 
+        false
+    }
+
+    fn render_default_message(&mut self) {
         let mut message_box = BoxComponent::new(
             1,
             0,

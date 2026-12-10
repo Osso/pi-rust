@@ -70,35 +70,7 @@ impl BashExecutionComponent {
         } else {
             ThemeColor::BashMode
         };
-        let border_color: pi_tui::components::dynamic_border::BorderFormatter =
-            Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(color_key, text)));
-
-        let mut container = Container::new();
-        container.add_child(component(Spacer::new(1)));
-        container.add_child(component(DynamicBorder::new(Rc::clone(&border_color))));
-
-        let loader = component(Loader::new(
-            Rc::clone(&request_render),
-            Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(color_key, text))),
-            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
-            js_format!("Running... ({} to cancel)", key_text("app.interrupt")),
-            Some(LoaderIndicatorOptions {
-                frames: Some(Vec::new()),
-                interval_ms: None,
-            }),
-        ));
-        // The first header uses the border color; display rebuilds use bashMode.
-        let mut content = Container::new();
-        content.add_child(component(Text::new(
-            with_theme(|theme| theme.fg(color_key, theme.bold(&js_format!("$ {}", &command)))),
-            1,
-            0,
-        )));
-        content.add_child(Rc::clone(&loader));
-        let content_container = component(content);
-        container.add_child(Rc::clone(&content_container));
-
-        container.add_child(component(DynamicBorder::new(border_color)));
+        let (container, content_container, loader) = Self::build_initial_view(&command, &request_render, color_key);
 
         let started_at = Instant::now();
         let next_timer_tick = show_elapsed.then(|| started_at + Duration::from_millis(BASH_TIMER_INTERVAL_MS));
@@ -120,6 +92,43 @@ impl BashExecutionComponent {
             show_elapsed,
             container,
         }
+    }
+
+    fn build_initial_view(
+        command: &JsString,
+        request_render: &Rc<dyn Fn()>,
+        color_key: ThemeColor,
+    ) -> (Container, ComponentRef, ComponentRef) {
+        let border_color: pi_tui::components::dynamic_border::BorderFormatter =
+            Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(color_key, text)));
+
+        let mut container = Container::new();
+        container.add_child(component(Spacer::new(1)));
+        container.add_child(component(DynamicBorder::new(Rc::clone(&border_color))));
+
+        let loader = component(Loader::new(
+            Rc::clone(request_render),
+            Rc::new(move |text: &JsString| with_theme(|theme| theme.fg(color_key, text))),
+            Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::Muted, text))),
+            js_format!("Running... ({} to cancel)", key_text("app.interrupt")),
+            Some(LoaderIndicatorOptions {
+                frames: Some(Vec::new()),
+                interval_ms: None,
+            }),
+        ));
+        // The first header uses the border color; display rebuilds use bashMode.
+        let mut content = Container::new();
+        content.add_child(component(Text::new(
+            with_theme(|theme| theme.fg(color_key, theme.bold(&js_format!("$ {}", command)))),
+            1,
+            0,
+        )));
+        content.add_child(Rc::clone(&loader));
+        let content_container = component(content);
+        container.add_child(Rc::clone(&content_container));
+
+        container.add_child(component(DynamicBorder::new(border_color)));
+        (container, content_container, loader)
     }
 
     pub fn set_expanded(&mut self, expanded: bool) {
@@ -242,6 +251,28 @@ impl BashExecutionComponent {
             0,
         )));
 
+        self.append_output_preview(&mut children, &available_lines, preview_logical_lines);
+        self.append_status(&mut children, hidden_line_count, context_truncation.truncated);
+
+        if let Some(content) = self
+            .content_container
+            .borrow_mut()
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<Container>())
+        {
+            content.clear();
+            for child in children {
+                content.add_child(child);
+            }
+        }
+    }
+
+    fn append_output_preview(
+        &self,
+        children: &mut Vec<ComponentRef>,
+        available_lines: &[JsString],
+        preview_logical_lines: &[JsString],
+    ) {
         if !available_lines.is_empty() {
             if self.expanded {
                 let display_text = JsString::join(
@@ -265,7 +296,9 @@ impl BashExecutionComponent {
                 )));
             }
         }
+    }
 
+    fn append_status(&self, children: &mut Vec<ComponentRef>, hidden_line_count: usize, context_truncated: bool) {
         if self.status == BashStatus::Running {
             let elapsed = self.show_elapsed.then(|| self.format_timer()).flatten();
             let running_prefix = elapsed.map_or_else(
@@ -286,25 +319,13 @@ impl BashExecutionComponent {
             }
             children.push(Rc::clone(&self.loader));
         } else {
-            let status_parts = self.completed_status_parts(hidden_line_count, context_truncation.truncated);
+            let status_parts = self.completed_status_parts(hidden_line_count, context_truncated);
             if !status_parts.is_empty() {
                 children.push(component(Text::new(
                     js_format!("\n{}", JsString::join(status_parts, "\n")),
                     1,
                     0,
                 )));
-            }
-        }
-
-        if let Some(content) = self
-            .content_container
-            .borrow_mut()
-            .as_any_mut()
-            .and_then(|any| any.downcast_mut::<Container>())
-        {
-            content.clear();
-            for child in children {
-                content.add_child(child);
             }
         }
     }
@@ -319,24 +340,8 @@ impl BashExecutionComponent {
             })
             .unwrap_or_default();
 
-        if hidden_line_count > 0 {
-            if self.expanded {
-                status_parts.push(js_format!(
-                    "{}{}{}",
-                    with_theme(|theme| theme.fg(ThemeColor::Muted, "(")),
-                    key_hint("app.tools.expand", "to collapse"),
-                    with_theme(|theme| theme.fg(ThemeColor::Muted, ")"))
-                ));
-            } else {
-                status_parts.push(js_format!(
-                    "{}{}{}",
-                    with_theme(
-                        |theme| theme.fg(ThemeColor::Muted, &js_format!("... {} more lines (", hidden_line_count))
-                    ),
-                    key_hint("app.tools.expand", "to expand"),
-                    with_theme(|theme| theme.fg(ThemeColor::Muted, ")"))
-                ));
-            }
+        if let Some(hint) = self.expansion_hint(hidden_line_count) {
+            status_parts.push(hint);
         }
 
         match self.status {
@@ -368,6 +373,27 @@ impl BashExecutionComponent {
         }
 
         status_parts
+    }
+
+    fn expansion_hint(&self, hidden_line_count: usize) -> Option<JsString> {
+        if hidden_line_count == 0 {
+            return None;
+        }
+        if self.expanded {
+            Some(js_format!(
+                "{}{}{}",
+                with_theme(|theme| theme.fg(ThemeColor::Muted, "(")),
+                key_hint("app.tools.expand", "to collapse"),
+                with_theme(|theme| theme.fg(ThemeColor::Muted, ")"))
+            ))
+        } else {
+            Some(js_format!(
+                "{}{}{}",
+                with_theme(|theme| theme.fg(ThemeColor::Muted, &js_format!("... {} more lines (", hidden_line_count))),
+                key_hint("app.tools.expand", "to expand"),
+                with_theme(|theme| theme.fg(ThemeColor::Muted, ")"))
+            ))
+        }
     }
 
     /// Raw output used to build the `BashExecutionMessage`.

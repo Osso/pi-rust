@@ -138,10 +138,18 @@ impl ScopedModelsSelectorComponent {
         }
         selector.filtered_items = selector.build_items();
 
-        let search_input: ComponentRef = selector.search_input.clone();
-        let list_container: ComponentRef = selector.list_container.clone();
-        let footer_text: ComponentRef = selector.footer_text.clone();
-        selector.container = Container::with_children(vec![
+        selector.build_layout();
+
+        selector.set_footer_text(selector.get_footer_text());
+        selector.update_list();
+        selector
+    }
+
+    fn build_layout(&mut self) {
+        let search_input: ComponentRef = self.search_input.clone();
+        let list_container: ComponentRef = self.list_container.clone();
+        let footer_text: ComponentRef = self.footer_text.clone();
+        self.container = Container::with_children(vec![
             component(dynamic_border()),
             component(Spacer::new(1)),
             component(Text::new(
@@ -167,10 +175,6 @@ impl ScopedModelsSelectorComponent {
             footer_text,
             component(dynamic_border()),
         ]);
-
-        selector.set_footer_text(selector.get_footer_text());
-        selector.update_list();
-        selector
     }
 
     fn model_for(&self, id: &JsString) -> Option<&Model> {
@@ -251,6 +255,30 @@ impl ScopedModelsSelectorComponent {
         (self.callbacks.on_change)(self.enabled_ids.clone());
     }
 
+    fn model_row_text(item: &ModelItem, is_selected: bool, all_enabled: bool) -> JsString {
+        let prefix = if is_selected {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
+        } else {
+            JsString::from("  ")
+        };
+        let id = JsString::from(&item.model.id);
+        let model_text = if is_selected {
+            with_theme(|theme| theme.fg(ThemeColor::Accent, &id))
+        } else {
+            id
+        };
+        let badge_text = js_format!(" [{}]", item.model.provider);
+        let provider_badge = with_theme(|theme| theme.fg(ThemeColor::Muted, &badge_text));
+        let status = if all_enabled {
+            JsString::default()
+        } else if item.enabled {
+            with_theme(|theme| theme.fg(ThemeColor::Success, " ✓"))
+        } else {
+            with_theme(|theme| theme.fg(ThemeColor::Dim, " ✗"))
+        };
+        js_format!("{}{}{}{}", prefix, model_text, provider_badge, status)
+    }
+
     fn update_list(&self) {
         let mut list_container = self.list_container.borrow_mut();
         list_container.clear();
@@ -271,31 +299,10 @@ impl ScopedModelsSelectorComponent {
         let end_index = (start_index + self.max_visible).min(length);
         let all_enabled = self.enabled_ids.is_none();
 
-        for index in start_index..end_index {
-            let item = &self.filtered_items[index];
+        for (index, item) in self.filtered_items.iter().enumerate().take(end_index).skip(start_index) {
             let is_selected = index as isize == self.selected_index;
-            let prefix = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, "→ "))
-            } else {
-                JsString::from("  ")
-            };
-            let id = JsString::from(&item.model.id);
-            let model_text = if is_selected {
-                with_theme(|theme| theme.fg(ThemeColor::Accent, &id))
-            } else {
-                id
-            };
-            let badge_text = js_format!(" [{}]", item.model.provider);
-            let provider_badge = with_theme(|theme| theme.fg(ThemeColor::Muted, &badge_text));
-            let status = if all_enabled {
-                JsString::default()
-            } else if item.enabled {
-                with_theme(|theme| theme.fg(ThemeColor::Success, " ✓"))
-            } else {
-                with_theme(|theme| theme.fg(ThemeColor::Dim, " ✗"))
-            };
             list_container.add_child(component(Text::new(
-                js_format!("{}{}{}{}", prefix, model_text, provider_badge, status),
+                Self::model_row_text(item, is_selected, all_enabled),
                 0,
                 0,
             )));
@@ -314,6 +321,10 @@ impl ScopedModelsSelectorComponent {
             )));
         }
 
+        self.append_selected_model_description(&mut list_container);
+    }
+
+    fn append_selected_model_description(&self, list_container: &mut Container) {
         if !self.filtered_items.is_empty() {
             list_container.add_child(component(Spacer::new(1)));
             // Filtered reorder can retain a negative index. Preserve its

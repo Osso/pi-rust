@@ -293,10 +293,9 @@ impl ThemeSubmenu {
         }
     }
 
-    fn show_automatic_menu(&mut self) {
-        self.state.borrow_mut().mode = ThemeMode::Automatic;
+    fn automatic_menu_header() -> Container {
         let theme = crate::modes::interactive::theme::current_theme();
-        let mut content = Container::with_children(vec![
+        Container::with_children(vec![
             component(Text::new(
                 theme.bold(theme.fg(ThemeColor::Accent, "Automatic Theme")),
                 0,
@@ -317,8 +316,11 @@ impl ThemeSubmenu {
                 0,
             )),
             component(Spacer::new(1)),
-        ]);
-        let items = vec![
+        ])
+    }
+
+    fn automatic_menu_items(&self) -> Vec<SettingItem> {
+        vec![
             self.theme_item(true),
             self.theme_item(false),
             SettingItem {
@@ -337,7 +339,13 @@ impl ThemeSubmenu {
                 values: Some(vec!["switch to single theme".into()]),
                 submenu: None,
             },
-        ];
+        ]
+    }
+
+    fn show_automatic_menu(&mut self) {
+        self.state.borrow_mut().mode = ThemeMode::Automatic;
+        let mut content = Self::automatic_menu_header();
+        let items = self.automatic_menu_items();
         let state = self.state.clone();
         let next = self.next_menu.clone();
         let callbacks = self.callbacks.clone();

@@ -136,17 +136,8 @@ impl DaxnutsComponent {
     }
 }
 
-impl Component for DaxnutsComponent {
-    fn dispose(&mut self) {
-        DaxnutsComponent::dispose(self);
-    }
-
-    fn render(&mut self, width: usize) -> Vec<JsString> {
-        if let Some(lines) = self.cached(width) {
-            return lines;
-        }
-
-        let mut lines = vec![JsString::default()];
+impl DaxnutsComponent {
+    fn append_image_rows(&self, lines: &mut Vec<JsString>, width: usize) {
         let revealed_rows = (self.tick as f64 / MAX_TICKS as f64 * (self.image.len() + 3) as f64).floor() as usize;
         let revealed_rows = revealed_rows.min(self.image.len());
 
@@ -163,6 +154,21 @@ impl Component for DaxnutsComponent {
                 lines.push(Self::center(" ".repeat(WIDTH), width));
             }
         }
+    }
+}
+
+impl Component for DaxnutsComponent {
+    fn dispose(&mut self) {
+        DaxnutsComponent::dispose(self);
+    }
+
+    fn render(&mut self, width: usize) -> Vec<JsString> {
+        if let Some(lines) = self.cached(width) {
+            return lines;
+        }
+
+        let mut lines = vec![JsString::default()];
+        self.append_image_rows(&mut lines, width);
 
         lines.push(JsString::default());
         let text_phase = (self.tick as f64 - MAX_TICKS as f64 * 0.6).max(0.0);

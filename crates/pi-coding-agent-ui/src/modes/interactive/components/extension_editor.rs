@@ -64,6 +64,28 @@ pub struct ExtensionEditorOptions {
 }
 
 impl ExtensionEditorComponent {
+    fn append_editor_hints(container: &mut Container) -> Rc<RefCell<Text>> {
+        container.add_child(component(Spacer::new(1)));
+        // The resolver always supplies a nonempty platform default.
+        let hint_text = Rc::new(RefCell::new(Text::new(
+            js_format!(
+                "{}  {}  {}  {}",
+                key_hint("tui.select.confirm", "submit"),
+                key_hint("tui.input.newLine", "newline"),
+                key_hint("tui.select.cancel", "cancel"),
+                key_hint("app.editor.external", "external editor")
+            ),
+            1,
+            0,
+        )));
+        let hint_component: ComponentRef = hint_text.clone();
+        container.add_child(hint_component);
+        container.add_child(component(Spacer::new(1)));
+        container.add_child(component(dynamic_border()));
+
+        hint_text
+    }
+
     pub fn new(
         tui: Rc<dyn ExtensionEditorHost>,
         keybindings: AppKeybindingsManager,
@@ -97,23 +119,7 @@ impl ExtensionEditorComponent {
         let editor_child: ComponentRef = editor.clone();
         container.add_child(editor_child);
 
-        container.add_child(component(Spacer::new(1)));
-        // The resolver always supplies a nonempty platform default.
-        let hint_text = Rc::new(RefCell::new(Text::new(
-            js_format!(
-                "{}  {}  {}  {}",
-                key_hint("tui.select.confirm", "submit"),
-                key_hint("tui.input.newLine", "newline"),
-                key_hint("tui.select.cancel", "cancel"),
-                key_hint("app.editor.external", "external editor")
-            ),
-            1,
-            0,
-        )));
-        let hint_component: ComponentRef = hint_text.clone();
-        container.add_child(hint_component);
-        container.add_child(component(Spacer::new(1)));
-        container.add_child(component(dynamic_border()));
+        let hint_text = Self::append_editor_hints(&mut container);
 
         Self {
             container,

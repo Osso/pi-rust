@@ -33,6 +33,44 @@ fn format_agent_id(agent_id: &JsString) -> JsString {
     agent_id.slice(0, 11) + "…"
 }
 
+fn append_agent(
+    rows: &mut Vec<AgentSwitcherRow>,
+    children_by_parent_id: &std::collections::HashMap<JsString, Vec<AgentSnapshot>>,
+    agent: &AgentSnapshot,
+    prefix: &JsString,
+    is_last_sibling: bool,
+    is_root: bool,
+) {
+    let tree_prefix = if is_root {
+        JsString::default()
+    } else {
+        js_format!("{}{}", prefix, if is_last_sibling { "└─ " } else { "├─ " })
+    };
+    rows.push(AgentSwitcherRow {
+        agent: agent.clone(),
+        tree_prefix,
+    });
+    let children = children_by_parent_id
+        .get(&agent.id)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let child_prefix = if is_root {
+        JsString::default()
+    } else {
+        js_format!("{}{}", prefix, if is_last_sibling { "   " } else { "│  " })
+    };
+    for (child_index, child) in children.iter().enumerate() {
+        append_agent(
+            rows,
+            children_by_parent_id,
+            child,
+            &child_prefix,
+            child_index == children.len() - 1,
+            false,
+        );
+    }
+}
+
 fn build_agent_rows(agents: &[AgentSnapshot]) -> Vec<AgentSwitcherRow> {
     let visible_agent_ids: std::collections::HashSet<&JsString> = agents.iter().map(|agent| &agent.id).collect();
     let mut children_by_parent_id: std::collections::HashMap<JsString, Vec<AgentSnapshot>> =
@@ -48,44 +86,6 @@ fn build_agent_rows(agents: &[AgentSnapshot]) -> Vec<AgentSwitcherRow> {
                 .or_default()
                 .push(agent.clone()),
             None => roots.push(agent.clone()),
-        }
-    }
-
-    fn append_agent(
-        rows: &mut Vec<AgentSwitcherRow>,
-        children_by_parent_id: &std::collections::HashMap<JsString, Vec<AgentSnapshot>>,
-        agent: &AgentSnapshot,
-        prefix: &JsString,
-        is_last_sibling: bool,
-        is_root: bool,
-    ) {
-        let tree_prefix = if is_root {
-            JsString::default()
-        } else {
-            js_format!("{}{}", prefix, if is_last_sibling { "└─ " } else { "├─ " })
-        };
-        rows.push(AgentSwitcherRow {
-            agent: agent.clone(),
-            tree_prefix,
-        });
-        let children = children_by_parent_id
-            .get(&agent.id)
-            .map(Vec::as_slice)
-            .unwrap_or_default();
-        let child_prefix = if is_root {
-            JsString::default()
-        } else {
-            js_format!("{}{}", prefix, if is_last_sibling { "   " } else { "│  " })
-        };
-        for (child_index, child) in children.iter().enumerate() {
-            append_agent(
-                rows,
-                children_by_parent_id,
-                child,
-                &child_prefix,
-                child_index == children.len() - 1,
-                false,
-            );
         }
     }
 

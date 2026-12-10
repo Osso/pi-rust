@@ -109,13 +109,17 @@ impl ModelSelectorComponent {
             focused: false,
         };
         selector.mount_children();
+        selector.load_models()
+    }
+
+    fn load_models(mut self) -> Rc<RefCell<Self>> {
         // Frozen138 refresh is outside the getter catch. Its rejection is
         // unhandled after construction; eager work still precedes the first await.
-        let models = selector.model_registry.refresh().map(|()| {
-            selector.error_message = selector.model_registry.get_error().filter(|error| !error.is_empty());
-            selector.model_registry.get_available()
+        let models = self.model_registry.refresh().map(|()| {
+            self.error_message = self.model_registry.get_error().filter(|error| !error.is_empty());
+            self.model_registry.get_available()
         });
-        let selector = Rc::new(RefCell::new(selector));
+        let selector = Rc::new(RefCell::new(self));
         let pending = selector.clone();
         tokio::task::spawn_local(async move {
             tokio::task::yield_now().await;

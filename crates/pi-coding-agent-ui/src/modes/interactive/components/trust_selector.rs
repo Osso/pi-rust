@@ -77,45 +77,7 @@ impl TrustSelectorComponent {
         );
 
         let list_container = Rc::new(RefCell::new(Container::new()));
-        let container = Container::with_children(vec![
-            component(dynamic_border()),
-            component(Spacer::new(1)),
-            component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold("Project trust"))),
-                1,
-                0,
-            )),
-            component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Muted, pi_tui::utils::blank_control_characters(&options.cwd))),
-                1,
-                0,
-            )),
-            component(Spacer::new(1)),
-            component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Muted, &saved_text)),
-                1,
-                0,
-            )),
-            component(Text::new(
-                with_theme(|theme| theme.fg(ThemeColor::Muted, &session_text)),
-                1,
-                0,
-            )),
-            component(Spacer::new(1)),
-            list_container.clone(),
-            component(Spacer::new(1)),
-            component(Text::new(
-                raw_key_hint("↑↓", "navigate")
-                    + "  "
-                    + &key_hint("tui.select.confirm", "save")
-                    + "  "
-                    + &key_hint("tui.select.cancel", "cancel"),
-                1,
-                0,
-            )),
-            component(Spacer::new(1)),
-            component(dynamic_border()),
-        ]);
+        let container = Self::build_layout(&options.cwd, &saved_text, &session_text, list_container.clone());
 
         let mut selector = Self {
             selected_index: 0,
@@ -133,6 +95,53 @@ impl TrustSelectorComponent {
             .unwrap_or(0);
         selector.update_list();
         Ok(selector)
+    }
+
+    fn build_layout(
+        cwd: &JsString,
+        saved_text: &JsString,
+        session_text: &JsString,
+        list_container: Rc<RefCell<Container>>,
+    ) -> Container {
+        Container::with_children(vec![
+            component(dynamic_border()),
+            component(Spacer::new(1)),
+            component(Text::new(
+                with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold("Project trust"))),
+                1,
+                0,
+            )),
+            component(Text::new(
+                with_theme(|theme| theme.fg(ThemeColor::Muted, pi_tui::utils::blank_control_characters(cwd))),
+                1,
+                0,
+            )),
+            component(Spacer::new(1)),
+            component(Text::new(
+                with_theme(|theme| theme.fg(ThemeColor::Muted, saved_text)),
+                1,
+                0,
+            )),
+            component(Text::new(
+                with_theme(|theme| theme.fg(ThemeColor::Muted, session_text)),
+                1,
+                0,
+            )),
+            component(Spacer::new(1)),
+            list_container,
+            component(Spacer::new(1)),
+            component(Text::new(
+                raw_key_hint("↑↓", "navigate")
+                    + "  "
+                    + &key_hint("tui.select.confirm", "save")
+                    + "  "
+                    + &key_hint("tui.select.cancel", "cancel"),
+                1,
+                0,
+            )),
+            component(Spacer::new(1)),
+            component(dynamic_border()),
+        ])
     }
 
     fn is_saved_option(&self, option: &ProjectTrustOption) -> bool {

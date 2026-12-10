@@ -377,6 +377,17 @@ impl TreeList {
             visible_children.entry(ancestor_id).or_default().push(node_id);
         }
 
+        self.apply_legacy_visual_structure(&entry_map, &visible_children);
+
+        self.visible_parent_map = visible_parent;
+        self.visible_children_map = visible_children;
+    }
+
+    fn apply_legacy_visual_structure(
+        &mut self,
+        entry_map: &HashMap<JsString, usize>,
+        visible_children: &HashMap<Option<JsString>, Vec<JsString>>,
+    ) {
         let visible_root_ids = visible_children.get(&None).cloned().unwrap_or_default();
         self.multiple_roots = visible_root_ids.len() > 1;
 
@@ -433,9 +444,6 @@ impl TreeList {
                 ));
             }
         }
-
-        self.visible_parent_map = visible_parent;
-        self.visible_children_map = visible_children;
     }
 
     fn recalculate_compacted_user_structure(&mut self) {

@@ -506,10 +506,26 @@ impl SessionList {
             styled_message = with_theme(|theme| theme.bold(&styled_message));
         }
         let left_part = cursor + &with_theme(|theme| theme.fg(ThemeColor::Dim, &prefix)) + &styled_message;
+        Ok(Self::finish_session_row(
+            left_part,
+            &right_part,
+            width,
+            is_selected,
+            is_confirming_delete,
+        ))
+    }
+
+    fn finish_session_row(
+        left_part: JsString,
+        right_part: &JsString,
+        width: usize,
+        is_selected: bool,
+        is_confirming_delete: bool,
+    ) -> JsString {
         let left_width = visible_width(&left_part);
         let spacing = width
             .saturating_sub(left_width)
-            .saturating_sub(visible_width(&right_part))
+            .saturating_sub(visible_width(right_part))
             .max(1);
         let styled_right = with_theme(|theme| {
             theme.fg(
@@ -518,14 +534,14 @@ impl SessionList {
                 } else {
                     ThemeColor::Dim
                 },
-                &right_part,
+                right_part,
             )
         });
         let mut line = left_part + &" ".repeat(spacing) + &styled_right;
         if is_selected {
             line = with_theme(|theme| theme.bg(ThemeBg::SelectedBg, &line));
         }
-        Ok(truncate(&line, width, "..."))
+        truncate(&line, width, "...")
     }
 
     fn render_rows(&mut self, width: usize) -> Result<Vec<JsString>, pi_js_compat::node_error::NativeNodeError> {

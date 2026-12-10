@@ -18,18 +18,21 @@ use pi_js_compat::{
 };
 use pi_tui::tui::{Component, ComponentRef, Container};
 use pi_tui::utils::truncate_to_width_with;
-use pi_tui::{Box as BoxComponent, Image, ImageOptions, ImageProtocol, ImageTheme, Spacer, Text, get_capabilities};
+use pi_tui::{Box as BoxComponent, Spacer, Text};
 
 use crate::core::extensions::types::{RenderShell, ToolDefinition, ToolRenderContext, ToolRenderResultOptions};
 use crate::core::tools::render_utils;
 use crate::core::tools::{ToolsOptions, create_all_tool_definitions};
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor, with_theme};
-use crate::utils::image_convert::{ConvertedImage, convert_to_png};
 use pi_js_compat::js_json;
 
 use super::elapsed_time::format_elapsed_duration;
 
-const MAX_TOOL_OUTPUT_LINES: usize = 100;
+mod images;
+mod output;
+
+use images::CachedConvertedImage;
+pub use output::limit_tool_result_content;
 
 /// `ToolExecutionOptions`.
 #[derive(Debug, Clone, Default)]
@@ -53,87 +56,12 @@ pub struct ToolExecutionResult {
     pub is_error: bool,
 }
 
-fn limit_tool_output_lines(lines: &[JsString]) -> Vec<JsString> {
-    if lines.len() <= MAX_TOOL_OUTPUT_LINES {
-        return lines.to_vec();
-    }
-    let head_line_count = MAX_TOOL_OUTPUT_LINES / 2;
-    let tail_line_count = MAX_TOOL_OUTPUT_LINES - head_line_count;
-    let hidden_line_count = lines.len() - MAX_TOOL_OUTPUT_LINES;
-    let mut limited = lines[..head_line_count].to_vec();
-    limited.push(js_format!("... ({} more lines hidden)", hidden_line_count));
-    limited.extend_from_slice(&lines[lines.len() - tail_line_count..]);
-    limited
-}
-
-/// `limitToolResultContent`.
-pub fn limit_tool_result_content(content: &[TextOrImageContent]) -> Vec<TextOrImageContent> {
-    let text_block_indexes = content
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| matches!(item, TextOrImageContent::Text(_)).then_some(index))
-        .collect::<Vec<_>>();
-    let Some(first_text_block_index) = text_block_indexes.first().copied() else {
-        return content.to_vec();
-    };
-    let joined = JsString::join(
-        text_block_indexes.iter().filter_map(|index| match &content[*index] {
-            TextOrImageContent::Text(text) => Some(&text.text),
-            TextOrImageContent::Image(_) => None,
-        }),
-        "\n",
-    );
-    let final_newline = joined.ends_with("\n");
-    let output_without_final_newline = if final_newline {
-        joined.slice(0, joined.len().saturating_sub(1))
-    } else {
-        joined
-    };
-    let output_lines = output_without_final_newline.split('\n').collect::<Vec<_>>();
-    if output_lines.len() <= MAX_TOOL_OUTPUT_LINES {
-        return content.to_vec();
-    }
-    let mut limited_text = JsString::join(limit_tool_output_lines(&output_lines), "\n");
-    if final_newline {
-        limited_text.push_str("\n");
-    }
-    content
-        .iter()
-        .enumerate()
-        .filter_map(|(index, item)| match item {
-            TextOrImageContent::Text(text) if index == first_text_block_index => {
-                let mut text = text.clone();
-                text.text = limited_text.clone();
-                Some(TextOrImageContent::Text(text))
-            }
-            TextOrImageContent::Text(_) => None,
-            TextOrImageContent::Image(_) => Some(item.clone()),
-        })
-        .collect()
-}
-
 fn into_component_ref<T: Component + 'static>(component: Rc<RefCell<T>>) -> ComponentRef {
     component
 }
 
 fn background_fn(background: ThemeBg) -> pi_tui::components::text::StyleFn {
     Rc::new(move |text: &JsString| with_theme(|theme| theme.bg(background, text)))
-}
-
-fn image_blocks(content: &[TextOrImageContent]) -> Vec<&pi_ai::types::ImageContent> {
-    content
-        .iter()
-        .filter_map(|item| match item {
-            TextOrImageContent::Image(image) => Some(image),
-            TextOrImageContent::Text(_) => None,
-        })
-        .collect()
-}
-
-struct CachedConvertedImage {
-    source_data: String,
-    source_mime_type: String,
-    converted: ConvertedImage,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -237,24 +165,27 @@ impl ToolExecutionComponent {
             invalidate_requested: Arc::new(AtomicBool::new(false)),
         };
 
-        component.container.add_child(Rc::new(RefCell::new(Spacer::new(1))));
-        if component.has_renderer_definition() {
-            let child = if component.get_render_shell() == RenderShell::SelfRender {
-                into_component_ref(Rc::clone(&component.self_render_container))
-            } else {
-                into_component_ref(Rc::clone(&component.content_box))
-            };
-            component.container.add_child(child);
-        } else {
-            component
-                .container
-                .add_child(into_component_ref(Rc::clone(&component.content_text)));
-        }
+        component.mount_shell();
 
         let component = Rc::new(RefCell::new(component));
         component.borrow_mut().self_weak = Rc::downgrade(&component);
         component.borrow_mut().update_display();
         component
+    }
+
+    fn mount_shell(&mut self) {
+        self.container.add_child(Rc::new(RefCell::new(Spacer::new(1))));
+        if self.has_renderer_definition() {
+            let child = if self.get_render_shell() == RenderShell::SelfRender {
+                into_component_ref(Rc::clone(&self.self_render_container))
+            } else {
+                into_component_ref(Rc::clone(&self.content_box))
+            };
+            self.container.add_child(child);
+        } else {
+            self.container
+                .add_child(into_component_ref(Rc::clone(&self.content_text)));
+        }
     }
 
     fn get_call_renderer(&self) -> Option<crate::core::extensions::types::ToolRenderer> {
@@ -422,67 +353,6 @@ impl ToolExecutionComponent {
         }
         self.update_display();
         self.maybe_convert_images_for_kitty();
-    }
-
-    fn maybe_convert_images_for_kitty(&self) {
-        if get_capabilities().images != Some(ImageProtocol::Kitty) {
-            return;
-        }
-        let Some(result) = &self.result else {
-            return;
-        };
-        let images = image_blocks(&result.content)
-            .into_iter()
-            .map(|image| (image.data.clone(), image.mime_type.clone()))
-            .collect::<Vec<_>>();
-        for (index, (source_data, source_mime_type)) in images.into_iter().enumerate() {
-            if source_data.is_empty() || source_mime_type.is_empty() || source_mime_type == "image/png" {
-                continue;
-            }
-            let cache_matches_source = self
-                .converted_images
-                .get(&index)
-                .is_some_and(|cached| cached.source_data == source_data && cached.source_mime_type == source_mime_type);
-            if cache_matches_source {
-                continue;
-            }
-            let component = self
-                .self_weak
-                .upgrade()
-                .expect("tool row was initialized by its constructor");
-            tokio::task::spawn_local(async move {
-                // The source awaits Photon before decoding, even when its module is cached.
-                tokio::task::yield_now().await;
-                let Some(converted) = convert_to_png(&source_data, &source_mime_type) else {
-                    return;
-                };
-                let still_current = {
-                    let component = component.borrow();
-                    component.result.as_ref().is_some_and(|result| {
-                        image_blocks(&result.content)
-                            .get(index)
-                            .is_some_and(|image| image.data == source_data && image.mime_type == source_mime_type)
-                    })
-                };
-                if !still_current {
-                    return;
-                }
-                let request_render = {
-                    let mut component = component.borrow_mut();
-                    component.converted_images.insert(
-                        index,
-                        CachedConvertedImage {
-                            source_data,
-                            source_mime_type,
-                            converted,
-                        },
-                    );
-                    component.update_display();
-                    component.request_render.clone()
-                };
-                request_render();
-            });
-        }
     }
 
     pub fn set_expanded(&mut self, expanded: bool) {
@@ -705,61 +575,6 @@ impl ToolExecutionComponent {
         self.call_renderer_component
             .clone()
             .unwrap_or_else(|| self.create_call_fallback())
-    }
-
-    fn refresh_image_children(&mut self) {
-        for image in std::mem::take(&mut self.image_components) {
-            self.container.remove_child(&image);
-        }
-        for spacer in std::mem::take(&mut self.image_spacers) {
-            self.container.remove_child(&spacer);
-        }
-
-        let Some(result) = &self.result else {
-            return;
-        };
-        if self.hide_output {
-            return;
-        }
-        let capabilities = get_capabilities();
-        let images = image_blocks(&result.content);
-        if capabilities.images.is_none() || !self.show_images {
-            return;
-        }
-        for (index, image) in images.iter().enumerate() {
-            if image.data.is_empty() || image.mime_type.is_empty() {
-                continue;
-            }
-            let converted = self
-                .converted_images
-                .get(&index)
-                .filter(|cached| cached.source_data == image.data && cached.source_mime_type == image.mime_type);
-            let image_data = converted.map_or(image.data.as_str(), |cached| cached.converted.data.as_str());
-            let image_mime_type =
-                converted.map_or(image.mime_type.as_str(), |cached| cached.converted.mime_type.as_str());
-            if capabilities.images == Some(ImageProtocol::Kitty) && image_mime_type != "image/png" {
-                continue;
-            }
-
-            let spacer: ComponentRef = Rc::new(RefCell::new(Spacer::new(1)));
-            self.container.add_child(Rc::clone(&spacer));
-            self.image_spacers.push(spacer);
-            let fallback_theme = Rc::new(ImageTheme {
-                fallback_color: Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::ToolOutput, text))),
-            });
-            let image_component: ComponentRef = Rc::new(RefCell::new(Image::new(
-                image_data,
-                image_mime_type,
-                fallback_theme,
-                ImageOptions {
-                    max_width_cells: Some(self.image_width_cells),
-                    ..Default::default()
-                },
-                None,
-            )));
-            self.image_components.push(Rc::clone(&image_component));
-            self.container.add_child(image_component);
-        }
     }
 
     fn render_result_component(&mut self) -> Option<ComponentRef> {

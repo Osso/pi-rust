@@ -139,27 +139,7 @@ impl LoginDialogComponent {
             request_render,
         }));
 
-        {
-            // The core owns the input, so its callbacks hold weak references to avoid a leaked cycle.
-            let submit_core = Rc::downgrade(&core);
-            let escape_core = Rc::downgrade(&core);
-            let mut input = input.borrow_mut();
-            input.on_submit = Some(Rc::new(move |value: &JsString| {
-                let Some(core) = submit_core.upgrade() else {
-                    return;
-                };
-                let mut core = core.borrow_mut();
-                if let Some(sender) = core.pending.take() {
-                    core.replace_input_with_submitted_text(value);
-                    let _ = sender.send(Ok(value.to_owned()));
-                }
-            }));
-            input.on_escape = Some(Rc::new(move || {
-                if let Some(core) = escape_core.upgrade() {
-                    core.borrow_mut().cancel();
-                }
-            }));
-        }
+        Self::wire_input_callbacks(&core, &input);
 
         Self {
             core,
@@ -168,6 +148,28 @@ impl LoginDialogComponent {
             suffix_children,
             focused: false,
         }
+    }
+
+    fn wire_input_callbacks(core: &Rc<RefCell<LoginDialogCore>>, input: &Rc<RefCell<Input>>) {
+        // The core owns the input, so its callbacks hold weak references to avoid a leaked cycle.
+        let submit_core = Rc::downgrade(core);
+        let escape_core = Rc::downgrade(core);
+        let mut input = input.borrow_mut();
+        input.on_submit = Some(Rc::new(move |value: &JsString| {
+            let Some(core) = submit_core.upgrade() else {
+                return;
+            };
+            let mut core = core.borrow_mut();
+            if let Some(sender) = core.pending.take() {
+                core.replace_input_with_submitted_text(value);
+                let _ = sender.send(Ok(value.to_owned()));
+            }
+        }));
+        input.on_escape = Some(Rc::new(move || {
+            if let Some(core) = escape_core.upgrade() {
+                core.borrow_mut().cancel();
+            }
+        }));
     }
 
     pub fn signal(&self) -> AbortSignal {

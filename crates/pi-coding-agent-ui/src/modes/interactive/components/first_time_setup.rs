@@ -65,6 +65,15 @@ impl FirstTimeSetupComponent {
 
     fn update(&mut self) {
         self.container.clear();
+        self.add_header();
+        match self.step {
+            SetupStep::Theme => self.add_theme_options(),
+            SetupStep::Analytics => self.add_analytics_options(),
+        }
+        self.add_footer();
+    }
+
+    fn add_header(&mut self) {
         self.container.add_child(component(dynamic_border()));
         self.container.add_child(component(Spacer::new(1)));
         self.container.add_child(component(Text::new(
@@ -87,50 +96,51 @@ impl FirstTimeSetupComponent {
             0,
         )));
         self.container.add_child(component(Spacer::new(1)));
+    }
 
-        match self.step {
-            SetupStep::Theme => {
-                self.container.add_child(component(Text::new(
-                    with_theme(|theme| theme.fg(ThemeColor::Text, "Pick a theme.")),
-                    1,
-                    0,
-                )));
-                self.container.add_child(component(Text::new(
-                    with_theme(|theme| {
-                        theme.fg(
-                            ThemeColor::Muted,
-                            &js_format!("Detected system appearance: {}", self.options.detected_theme.as_str()),
-                        )
-                    }),
-                    1,
-                    0,
-                )));
-                self.container.add_child(component(Spacer::new(1)));
-                let labels: Vec<&str> = THEME_OPTIONS.iter().map(|(_, label)| *label).collect();
-                self.add_option_list(&labels, self.theme_index);
-            }
-            SetupStep::Analytics => {
-                self.container.add_child(component(Text::new(
-                    with_theme(|theme| theme.fg(ThemeColor::Text, "Opt-in to anonymous usage data sharing?")),
-                    1,
-                    0,
-                )));
-                self.container.add_child(component(Text::new(
-                    with_theme(|theme| {
-                        theme.fg(
-                            ThemeColor::Muted,
-                            "Opting in stores a tracking identifier in settings.json and enables anonymous\nusage analytics. This helps us to better debug, reproduce, and resolve issues\nand bugs within Pi. You can observe what is shared using /privacy and make\nchanges anytime in settings.json.",
-                        )
-                    }),
-                    1,
-                    0,
-                )));
-                self.container.add_child(component(Spacer::new(1)));
-                let labels: Vec<&str> = ANALYTICS_OPTIONS.iter().map(|(_, label)| *label).collect();
-                self.add_option_list(&labels, self.analytics_index);
-            }
-        }
+    fn add_theme_options(&mut self) {
+        self.container.add_child(component(Text::new(
+            with_theme(|theme| theme.fg(ThemeColor::Text, "Pick a theme.")),
+            1,
+            0,
+        )));
+        self.container.add_child(component(Text::new(
+            with_theme(|theme| {
+                theme.fg(
+                    ThemeColor::Muted,
+                    &js_format!("Detected system appearance: {}", self.options.detected_theme.as_str()),
+                )
+            }),
+            1,
+            0,
+        )));
+        self.container.add_child(component(Spacer::new(1)));
+        let labels: Vec<&str> = THEME_OPTIONS.iter().map(|(_, label)| *label).collect();
+        self.add_option_list(&labels, self.theme_index);
+    }
 
+    fn add_analytics_options(&mut self) {
+        self.container.add_child(component(Text::new(
+            with_theme(|theme| theme.fg(ThemeColor::Text, "Opt-in to anonymous usage data sharing?")),
+            1,
+            0,
+        )));
+        self.container.add_child(component(Text::new(
+            with_theme(|theme| {
+                theme.fg(
+                    ThemeColor::Muted,
+                    "Opting in stores a tracking identifier in settings.json and enables anonymous\nusage analytics. This helps us to better debug, reproduce, and resolve issues\nand bugs within Pi. You can observe what is shared using /privacy and make\nchanges anytime in settings.json.",
+                )
+            }),
+            1,
+            0,
+        )));
+        self.container.add_child(component(Spacer::new(1)));
+        let labels: Vec<&str> = ANALYTICS_OPTIONS.iter().map(|(_, label)| *label).collect();
+        self.add_option_list(&labels, self.analytics_index);
+    }
+
+    fn add_footer(&mut self) {
         self.container.add_child(component(Spacer::new(1)));
         self.container.add_child(component(Text::new(
             raw_key_hint("↑↓", "navigate")
