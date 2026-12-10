@@ -571,7 +571,67 @@ fn register_detached_job(
     if let Some(extra_refs) = &input.file_refs {
         file_refs.extend(extra_refs.iter().cloned());
     }
-    let prepared = options.coordinator.prepare_child(&PrepareChildCommandInput {
+    let prepared = options
+        .coordinator
+        .prepare_child(&detached_child_request(options, input, file_refs))?;
+    let created = options.coordinator.commit_running_child(
+        &prepared,
+        &options.owner_session_id,
+        &input.process_identity,
+        options.owner_agent_id.clone(),
+    )?;
+    let (agent, control_ownership) = match created {
+        CreateMultiAgentChildWithRuntimeOwnershipResult::Ok { agent, ownership } => (*agent, *ownership),
+        CreateMultiAgentChildWithRuntimeOwnershipResult::Err { error } => {
+            return Err(DetachedJobError::Launch(js_format!(
+                "Could not own detached {} job: {}",
+                input.agent_type.as_str(),
+                error.as_str()
+            )));
+        }
+    };
+    options.store.publish_lifecycle_coordinator_snapshot(&agent)?;
+    let identity = detached_job_identity(options, input, &control_ownership, output_label)?;
+    Ok(DetachedJobOwnership {
+        agent,
+        artifacts,
+        control_ownership,
+        identity,
+    })
+}
+
+fn detached_job_identity(
+    options: &DetachedJobLifecycleControllerOptions,
+    input: &RegisterDetachedJobInput,
+    control_ownership: &MultiAgentRuntimeOwnership,
+    output_label: &str,
+) -> Result<DetachedJobOwnershipIdentity, DetachedJobError> {
+    let Some(process_identity) = control_ownership.process_identity.clone() else {
+        return Err(DetachedJobError::Launch(
+            "Detached job ownership identity is incomplete".into(),
+        ));
+    };
+    Ok(DetachedJobOwnershipIdentity {
+        job_id: input.job_id.clone(),
+        owner: MultiAgentRuntimeOwnerIdentity {
+            agent_id: control_ownership.owner.agent_id.clone(),
+            session_id: control_ownership
+                .owner
+                .session_id
+                .clone()
+                .unwrap_or_else(|| options.owner_session_id.clone()),
+        },
+        process_identity,
+        output_label: output_label.into(),
+    })
+}
+
+fn detached_child_request(
+    options: &DetachedJobLifecycleControllerOptions,
+    input: &RegisterDetachedJobInput,
+    file_refs: Vec<AgentFileReference>,
+) -> PrepareChildCommandInput {
+    PrepareChildCommandInput {
         spawn: SpawnAgent {
             parent_id: options.owner_agent_id.clone(),
             display_name: input.display_name.clone(),
@@ -604,46 +664,5 @@ fn register_detached_job(
             duration_ms: None,
             tool_call_id: None,
         }),
-    })?;
-    let created = options.coordinator.commit_running_child(
-        &prepared,
-        &options.owner_session_id,
-        &input.process_identity,
-        options.owner_agent_id.clone(),
-    )?;
-    let (agent, control_ownership) = match created {
-        CreateMultiAgentChildWithRuntimeOwnershipResult::Ok { agent, ownership } => (*agent, *ownership),
-        CreateMultiAgentChildWithRuntimeOwnershipResult::Err { error } => {
-            return Err(DetachedJobError::Launch(js_format!(
-                "Could not own detached {} job: {}",
-                input.agent_type.as_str(),
-                error.as_str()
-            )));
-        }
-    };
-    options.store.publish_lifecycle_coordinator_snapshot(&agent)?;
-    let Some(process_identity) = control_ownership.process_identity.clone() else {
-        return Err(DetachedJobError::Launch(
-            "Detached job ownership identity is incomplete".into(),
-        ));
-    };
-    let identity = DetachedJobOwnershipIdentity {
-        job_id: input.job_id.clone(),
-        owner: MultiAgentRuntimeOwnerIdentity {
-            agent_id: control_ownership.owner.agent_id.clone(),
-            session_id: control_ownership
-                .owner
-                .session_id
-                .clone()
-                .unwrap_or_else(|| options.owner_session_id.clone()),
-        },
-        process_identity,
-        output_label: output_label.into(),
-    };
-    Ok(DetachedJobOwnership {
-        agent,
-        artifacts,
-        control_ownership,
-        identity,
-    })
+    }
 }

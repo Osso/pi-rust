@@ -314,8 +314,17 @@ fn load_skill_from_file(path: &JsString, source: &JsString) -> LoadSkillsResult 
             };
         }
     };
+    validate_skill(path, source, is_declared_skill, &parsed.frontmatter)
+}
+
+fn validate_skill(
+    path: &JsString,
+    source: &JsString,
+    is_declared_skill: bool,
+    frontmatter: &JsValue,
+) -> LoadSkillsResult {
     let directory = node_dirname(path);
-    let description = parsed.frontmatter.get("description").and_then(JsValue::as_string);
+    let description = frontmatter.get("description").and_then(JsValue::as_string);
     let has_skill_description = description.is_some_and(|description| !description.trim().is_empty());
     if !is_declared_skill && !has_skill_description {
         return LoadSkillsResult {
@@ -327,8 +336,7 @@ fn load_skill_from_file(path: &JsString, source: &JsString) -> LoadSkillsResult 
         .into_iter()
         .map(|message| warning(message, path))
         .collect();
-    let name = parsed
-        .frontmatter
+    let name = frontmatter
         .get("name")
         .and_then(JsValue::as_string)
         .filter(|name| !name.is_empty())
@@ -347,7 +355,7 @@ fn load_skill_from_file(path: &JsString, source: &JsString) -> LoadSkillsResult 
         file_path: path.clone(),
         base_dir: directory.clone(),
         source_info: create_skill_source_info(path, &directory, source),
-        disable_model_invocation: parsed.frontmatter.get("disable-model-invocation") == Some(&JsValue::Bool(true)),
+        disable_model_invocation: frontmatter.get("disable-model-invocation") == Some(&JsValue::Bool(true)),
     };
     LoadSkillsResult {
         skills: vec![skill],

@@ -355,6 +355,13 @@ pub async fn generate_branch_summary(
         return Ok(failure);
     }
 
+    Ok(format_branch_summary_result(&response, file_lists))
+}
+
+fn format_branch_summary_result(
+    response: &pi_ai::types::AssistantMessage,
+    file_lists: super::utils::FileLists,
+) -> BranchSummaryResult {
     let mut summary = JsString::join(
         response.content.iter().filter_map(|content| match content {
             AssistantContent::Text(content) => Some(&content.text),
@@ -369,7 +376,7 @@ pub async fn generate_branch_summary(
         &file_lists.modified_files,
     ));
 
-    Ok(BranchSummaryResult {
+    BranchSummaryResult {
         summary: Some(if summary.is_empty() {
             "No summary generated".into()
         } else {
@@ -378,7 +385,7 @@ pub async fn generate_branch_summary(
         read_files: Some(file_lists.read_files),
         modified_files: Some(file_lists.modified_files),
         ..BranchSummaryResult::default()
-    })
+    }
 }
 
 fn branch_summary_request_options(options: &GenerateBranchSummaryOptions<'_>) -> SimpleStreamOptions {

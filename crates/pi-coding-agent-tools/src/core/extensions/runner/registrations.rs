@@ -75,28 +75,12 @@ impl ExtensionRunner {
         let builtin = build_builtin_keybindings(resolved_keybindings);
         let mut extension_shortcuts: IndexMap<KeyId, ExtensionShortcut> = IndexMap::new();
 
-        let add_diagnostic = |message: JsString, extension_path: &JsString| {
-            self.shortcut_diagnostics
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(ResourceDiagnostic {
-                    diagnostic_type: ResourceDiagnosticType::Warning,
-                    message: message.clone(),
-                    path: Some(extension_path.into()),
-                    collision: None,
-                });
-            if !self.has_ui() {
-                // Node encodes the diagnostic only when writing it to stderr.
-                eprintln!("{}", pi_js_compat::js_json::encode_node_utf8(&message));
-            }
-        };
-
         for extension in &self.extensions {
             for (key, shortcut) in &extension.read().shortcuts {
                 let normalized = canonical_key_id(key);
                 if let Some(built_in) = builtin.get(&normalized) {
                     if built_in.restrict_override {
-                        add_diagnostic(
+                        self.add_shortcut_diagnostic(
                             JsString::from("Extension shortcut '")
                                 + key
                                 + "' from "
@@ -106,7 +90,7 @@ impl ExtensionRunner {
                         );
                         continue;
                     }
-                    add_diagnostic(
+                    self.add_shortcut_diagnostic(
                         JsString::from("Extension shortcut conflict: '")
                             + key
                             + "' is built-in shortcut for "
@@ -121,7 +105,7 @@ impl ExtensionRunner {
                 }
 
                 if let Some(existing) = extension_shortcuts.get(&normalized) {
-                    add_diagnostic(
+                    self.add_shortcut_diagnostic(
                         JsString::from("Extension shortcut conflict: '")
                             + key
                             + "' registered by both "
@@ -138,6 +122,22 @@ impl ExtensionRunner {
             }
         }
         extension_shortcuts
+    }
+
+    fn add_shortcut_diagnostic(&self, message: JsString, extension_path: &JsString) {
+        self.shortcut_diagnostics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(ResourceDiagnostic {
+                diagnostic_type: ResourceDiagnosticType::Warning,
+                message: message.clone(),
+                path: Some(extension_path.into()),
+                collision: None,
+            });
+        if !self.has_ui() {
+            // Node encodes the diagnostic only when writing it to stderr.
+            eprintln!("{}", pi_js_compat::js_json::encode_node_utf8(&message));
+        }
     }
 
     pub fn get_shortcut_diagnostics(&self) -> Vec<ResourceDiagnostic> {

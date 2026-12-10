@@ -198,6 +198,37 @@ impl DefaultResourceLoader {
         }
 
         let normalized_path = resolve_from_process_cwd(file_path)?;
+        if let Some((root, scope)) = self.find_scoped_resource_root(&normalized_path) {
+            return Ok(create_synthetic_source_info(
+                file_path,
+                &crate::core::source_info::SyntheticSourceInfoOptions {
+                    source: "local".into(),
+                    scope: Some(scope),
+                    origin: Some(SourceOrigin::TopLevel),
+                    base_dir: Some(root),
+                },
+            ));
+        }
+
+        let metadata =
+            fs::metadata(encode_node_utf8(&normalized_path)).map_err(|error| JsString::from(error.to_string()))?;
+        let base_dir = if metadata.is_dir() {
+            normalized_path
+        } else {
+            node_dirname(&normalized_path)
+        };
+        Ok(create_synthetic_source_info(
+            file_path,
+            &crate::core::source_info::SyntheticSourceInfoOptions {
+                source: "local".into(),
+                scope: Some(SourceScope::Temporary),
+                origin: Some(SourceOrigin::TopLevel),
+                base_dir: Some(base_dir),
+            },
+        ))
+    }
+
+    fn find_scoped_resource_root(&self, normalized_path: &JsString) -> Option<(JsString, SourceScope)> {
         let config_dir = package_config().config_dir_name.clone();
         let roots_by_scope = [
             (node_join(&self.agent_dir, "skills"), SourceScope::User),
@@ -223,35 +254,12 @@ impl DefaultResourceLoader {
         ];
 
         for (root, scope) in roots_by_scope {
-            if is_under_path(&normalized_path, &root) {
-                return Ok(create_synthetic_source_info(
-                    file_path,
-                    &crate::core::source_info::SyntheticSourceInfoOptions {
-                        source: "local".into(),
-                        scope: Some(scope),
-                        origin: Some(SourceOrigin::TopLevel),
-                        base_dir: Some(root),
-                    },
-                ));
+            if is_under_path(normalized_path, &root) {
+                return Some((root, scope));
             }
         }
 
-        let metadata =
-            fs::metadata(encode_node_utf8(&normalized_path)).map_err(|error| JsString::from(error.to_string()))?;
-        let base_dir = if metadata.is_dir() {
-            normalized_path
-        } else {
-            node_dirname(&normalized_path)
-        };
-        Ok(create_synthetic_source_info(
-            file_path,
-            &crate::core::source_info::SyntheticSourceInfoOptions {
-                source: "local".into(),
-                scope: Some(SourceScope::Temporary),
-                origin: Some(SourceOrigin::TopLevel),
-                base_dir: Some(base_dir),
-            },
-        ))
+        None
     }
 
     fn load_themes(

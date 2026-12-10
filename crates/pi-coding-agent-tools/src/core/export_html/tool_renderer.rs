@@ -159,66 +159,52 @@ impl ToolHtmlRenderer for ExtensionToolHtmlRenderer {
             terminate: None,
         };
 
-        let last_component = self
-            .state
-            .borrow()
-            .rendered_result_components
-            .get(tool_call_id)
-            .cloned();
-        let context = self.render_context(tool_call_id, last_component, false, false, is_error);
-        let collapsed_component = match render_result(
-            &agent_tool_result,
-            &ToolRenderResultOptions {
-                expanded: false,
-                is_partial: false,
-            },
-            self.theme.as_ref(),
-            &context,
-        ) {
-            Ok(component) => component,
-            Err(_) => return None,
-        };
-        self.state
-            .borrow_mut()
-            .rendered_result_components
-            .insert(tool_call_id.to_owned(), Rc::clone(&collapsed_component));
-        let collapsed = ansi_lines_to_html(&trim_rendered_result_lines(&render_component(
-            &collapsed_component,
-            self.width,
-        )));
-
-        let last_component = self
-            .state
-            .borrow()
-            .rendered_result_components
-            .get(tool_call_id)
-            .cloned();
-        let context = self.render_context(tool_call_id, last_component, true, false, is_error);
-        let expanded_component = match render_result(
-            &agent_tool_result,
-            &ToolRenderResultOptions {
-                expanded: true,
-                is_partial: false,
-            },
-            self.theme.as_ref(),
-            &context,
-        ) {
-            Ok(component) => component,
-            Err(_) => return None,
-        };
-        self.state
-            .borrow_mut()
-            .rendered_result_components
-            .insert(tool_call_id.to_owned(), Rc::clone(&expanded_component));
-        let expanded = ansi_lines_to_html(&trim_rendered_result_lines(&render_component(
-            &expanded_component,
-            self.width,
-        )));
+        let collapsed =
+            self.render_result_variant(tool_call_id, &agent_tool_result, is_error, false, &render_result)?;
+        let expanded = self.render_result_variant(tool_call_id, &agent_tool_result, is_error, true, &render_result)?;
 
         Some(RenderedToolResult {
             collapsed: (!collapsed.is_empty() && collapsed != expanded).then_some(collapsed),
             expanded: Some(expanded),
         })
+    }
+}
+
+impl ExtensionToolHtmlRenderer {
+    fn render_result_variant(
+        &self,
+        tool_call_id: &str,
+        agent_tool_result: &AgentToolResult,
+        is_error: bool,
+        expanded: bool,
+        render_result: &crate::core::extensions::types::ToolResultRenderer,
+    ) -> Option<JsString> {
+        let last_component = self
+            .state
+            .borrow()
+            .rendered_result_components
+            .get(tool_call_id)
+            .cloned();
+        let context = self.render_context(tool_call_id, last_component, expanded, false, is_error);
+        let component = match render_result(
+            agent_tool_result,
+            &ToolRenderResultOptions {
+                expanded,
+                is_partial: false,
+            },
+            self.theme.as_ref(),
+            &context,
+        ) {
+            Ok(component) => component,
+            Err(_) => return None,
+        };
+        self.state
+            .borrow_mut()
+            .rendered_result_components
+            .insert(tool_call_id.to_owned(), Rc::clone(&component));
+        Some(ansi_lines_to_html(&trim_rendered_result_lines(&render_component(
+            &component, self.width,
+        ))))
     }
 }
 

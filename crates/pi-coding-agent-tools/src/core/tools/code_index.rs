@@ -170,49 +170,57 @@ fn execute_code_index(
         if signal.as_ref().is_some_and(AbortSignal::aborted) {
             return Err(ToolError::new("Operation aborted"));
         }
-        if result.exit_code != Some(0) {
-            let message = if !result.stderr.trim().is_empty() {
-                result.stderr.trim()
-            } else if !result.stdout.trim().is_empty() {
-                result.stdout.trim()
-            } else {
-                JsString::from(format!(
-                    "code-index exited with code {}",
-                    result.exit_code.map_or("null".to_owned(), |code| code.to_string())
-                ))
-            };
-            return Err(ToolError::new(message));
-        }
-
-        let raw_output = result.stdout.trim_end();
-        let output = if raw_output.is_empty() {
-            JsString::from("No results found")
-        } else {
-            raw_output
-        };
-        let truncation = truncate_head(
-            &output,
-            TruncationOptions {
-                max_lines: MAX_SAFE_INTEGER as f64,
-                max_bytes: DEFAULT_MAX_BYTES as f64,
-            },
-        );
-        let mut text = truncation.content.clone();
-        let mut details = Map::new();
-        if truncation.truncated {
-            text.push_str(format!("\n\n[{} limit reached]", format_size(DEFAULT_MAX_BYTES as f64)));
-            details.insert(
-                "truncation".into(),
-                pi_js_compat::js_json::to_value(&truncation).expect("truncation metadata must serialize"),
-            );
-        }
-        Ok(AgentToolResult {
-            content: vec![TextOrImageContent::Text(TextContent::new(text))],
-            details: (!details.is_empty()).then_some(Value::Object(details)),
-            is_error: None,
-            terminate: None,
-        })
+        format_code_index_command_result(result)
     })
+}
+
+fn format_code_index_command_result(result: CodeIndexCommandResult) -> Result<AgentToolResult, ToolError> {
+    if result.exit_code != Some(0) {
+        return Err(code_index_exit_error(&result));
+    }
+
+    let raw_output = result.stdout.trim_end();
+    let output = if raw_output.is_empty() {
+        JsString::from("No results found")
+    } else {
+        raw_output
+    };
+    let truncation = truncate_head(
+        &output,
+        TruncationOptions {
+            max_lines: MAX_SAFE_INTEGER as f64,
+            max_bytes: DEFAULT_MAX_BYTES as f64,
+        },
+    );
+    let mut text = truncation.content.clone();
+    let mut details = Map::new();
+    if truncation.truncated {
+        text.push_str(format!("\n\n[{} limit reached]", format_size(DEFAULT_MAX_BYTES as f64)));
+        details.insert(
+            "truncation".into(),
+            pi_js_compat::js_json::to_value(&truncation).expect("truncation metadata must serialize"),
+        );
+    }
+    Ok(AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(text))],
+        details: (!details.is_empty()).then_some(Value::Object(details)),
+        is_error: None,
+        terminate: None,
+    })
+}
+
+fn code_index_exit_error(result: &CodeIndexCommandResult) -> ToolError {
+    let message = if !result.stderr.trim().is_empty() {
+        result.stderr.trim()
+    } else if !result.stdout.trim().is_empty() {
+        result.stdout.trim()
+    } else {
+        JsString::from(format!(
+            "code-index exited with code {}",
+            result.exit_code.map_or("null".to_owned(), |code| code.to_string())
+        ))
+    };
+    ToolError::new(message)
 }
 
 /// `outline` tool.

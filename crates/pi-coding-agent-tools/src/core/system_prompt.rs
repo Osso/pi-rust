@@ -188,19 +188,7 @@ pub fn build_system_prompt_with_clock(
     let skills = options.skills.as_deref().unwrap_or(&[]);
 
     if let Some(custom_prompt) = options.custom_prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
-        let mut prompt = custom_prompt.clone();
-        prompt.push_str(&append_section);
-        append_context_files(&mut prompt, context_files);
-        prompt = append_user_rules_section(&prompt, options.rules_content.as_ref());
-
-        let custom_prompt_has_read = options
-            .selected_tools
-            .as_ref()
-            .is_none_or(|tools| tools.iter().any(|tool| tool == "read"));
-        if custom_prompt_has_read && !skills.is_empty() {
-            prompt.push_str(format_skills_for_prompt(skills));
-        }
-
+        let prompt = build_custom_system_prompt(custom_prompt, &append_section, options);
         return Ok(append_date_and_cwd(&prompt, &date, &prompt_cwd));
     }
 
@@ -246,4 +234,27 @@ Pi documentation (read only when the user asks about pi itself, its SDK, extensi
     }
 
     Ok(append_date_and_cwd(&prompt, &date, &prompt_cwd))
+}
+
+fn build_custom_system_prompt(
+    custom_prompt: &JsString,
+    append_section: &JsString,
+    options: &BuildSystemPromptOptions,
+) -> JsString {
+    let context_files = options.context_files.as_deref().unwrap_or(&[]);
+    let skills = options.skills.as_deref().unwrap_or(&[]);
+    let mut prompt = custom_prompt.clone();
+    prompt.push_str(append_section);
+    append_context_files(&mut prompt, context_files);
+    prompt = append_user_rules_section(&prompt, options.rules_content.as_ref());
+
+    let custom_prompt_has_read = options
+        .selected_tools
+        .as_ref()
+        .is_none_or(|tools| tools.iter().any(|tool| tool == "read"));
+    if custom_prompt_has_read && !skills.is_empty() {
+        prompt.push_str(format_skills_for_prompt(skills));
+    }
+
+    prompt
 }

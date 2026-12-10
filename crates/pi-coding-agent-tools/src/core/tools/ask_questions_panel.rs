@@ -425,25 +425,9 @@ impl QuestionPanel {
                 .as_ref()
                 .map_or_else(|| "  Other".into(), |text| js_format!("✎ Other: {}", text)),
         );
-        rows.into_iter()
-            .enumerate()
-            .map(|(index, text)| {
-                let active = index == state.cursors[state.tab];
-                let prefix = if active {
-                    theme.fg(ThemeColor::Accent, "> ")
-                } else {
-                    "  ".into()
-                };
-                let text = format_single_line(&text);
-                let text = if active {
-                    theme.fg(ThemeColor::Accent, &text)
-                } else {
-                    text
-                };
-                truncate_to_width(&js_format!(" {}{}", prefix, text), width)
-            })
-            .collect()
+        render_option_rows(rows, state.cursors[state.tab], width, theme)
     }
+
     fn render_body(&self, state: &mut State, width: usize, theme: &Theme) -> Vec<JsString> {
         if self.is_submit(state) {
             return self.render_submit_summary(state, width, theme);
@@ -617,4 +601,25 @@ mod supervisor_race_tests {
         }));
         assert_eq!(race.current().unwrap().answers["Question?"], json!("local"));
     }
+}
+
+fn render_option_rows(rows: Vec<JsString>, cursor: usize, width: usize, theme: &Theme) -> Vec<JsString> {
+    rows.into_iter()
+        .enumerate()
+        .map(|(index, text)| {
+            let active = index == cursor;
+            let prefix = if active {
+                theme.fg(ThemeColor::Accent, "> ")
+            } else {
+                "  ".into()
+            };
+            let text = format_single_line(&text);
+            let text = if active {
+                theme.fg(ThemeColor::Accent, &text)
+            } else {
+                text
+            };
+            truncate_to_width(&js_format!(" {}{}", prefix, text), width)
+        })
+        .collect()
 }

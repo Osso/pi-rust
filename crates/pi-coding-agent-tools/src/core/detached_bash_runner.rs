@@ -45,11 +45,11 @@ pub use crate::internal_runner::DETACHED_BASH_RUNNER_MODE;
 mod artifact_io;
 mod launch_files;
 use artifact_io::write_atomic_json;
-use launch_files::{bash_activation_intent_path, has_string_field, parse_json_object_file};
+use launch_files::{bash_activation_intent_path, wait_for_detached_bash_launch_manifest};
 
 pub use artifact_io::{JsonLinesChunk, append_artifact_record, fsync_directory, hash_json, read_json_lines};
 pub use launch_files::{
-    detached_bash_foreground_cancellation_path, read_detached_bash_activation,
+    detached_bash_foreground_cancellation_path, read_detached_bash_activation, read_detached_bash_launch_manifest,
     request_detached_bash_foreground_cancellation, with_detached_bash_activation_intent,
     write_detached_bash_activation, write_detached_bash_launch_manifest,
 };
@@ -667,81 +667,6 @@ pub fn signal_name(signal: i32) -> Option<JsString> {
     ];
     let index = usize::try_from(signal.checked_sub(1)?).ok()?;
     SIGNAL_NAMES.get(index).map(|name| JsString::from(*name))
-}
-
-async fn wait_for_detached_bash_launch_manifest(
-    path: &JsString,
-) -> Result<DetachedBashLaunchManifest, DetachedBashRunnerError> {
-    let deadline = Instant::now() + Duration::from_millis(LAUNCH_MANIFEST_TIMEOUT_MS);
-    while !exists_sync(path) {
-        if Instant::now() >= deadline {
-            return Err(DetachedBashRunnerError::new(js_format!(
-                "Timed out waiting for detached Bash launch manifest: {}",
-                path
-            )));
-        }
-        tokio::time::sleep(Duration::from_millis(LAUNCH_MANIFEST_POLL_MS)).await;
-    }
-    read_detached_bash_launch_manifest(path)
-}
-
-pub fn read_detached_bash_launch_manifest(
-    path: &JsString,
-) -> Result<DetachedBashLaunchManifest, DetachedBashRunnerError> {
-    let parsed = parse_json_object_file(path, "detached Bash launch manifest")?;
-    let Some(checksum) = valid_detached_bash_launch_manifest_checksum(&parsed) else {
-        return Err(DetachedBashRunnerError::new(js_format!(
-            "Invalid detached Bash launch manifest: {}",
-            path
-        )));
-    };
-    let data = js_json::from_value(&JsValue::Object(parsed))?;
-    Ok(DetachedBashLaunchManifest {
-        data,
-        version: DETACHED_BASH_LAUNCH_VERSION,
-        checksum,
-    })
-}
-
-fn valid_detached_bash_launch_manifest_checksum(object: &JsObject) -> Option<String> {
-    if !has_valid_detached_bash_launch_manifest_shape(object) {
-        return None;
-    }
-    let stored_checksum = object.get("checksum").and_then(JsValue::as_string)?;
-    let mut unsigned = object.clone();
-    unsigned.shift_remove("checksum");
-    let checksum = hash_json(&JsValue::Object(unsigned));
-    (stored_checksum == &JsString::from(checksum.clone())).then_some(checksum)
-}
-
-fn has_valid_detached_bash_launch_manifest_shape(object: &JsObject) -> bool {
-    let version_matches = object.get("version").and_then(JsValue::as_f64) == Some(DETACHED_BASH_LAUNCH_VERSION as f64);
-    let string_fields = [
-        "activationPath",
-        "command",
-        "controlDbPath",
-        "cwd",
-        "foregroundCompletionPath",
-        "sessionPath",
-    ];
-    let strings_are_valid = string_fields.iter().all(|field| has_string_field(object, field));
-    let args_are_valid = object
-        .get("args")
-        .and_then(JsValue::as_array)
-        .is_some_and(|args| args.iter().all(|arg| arg.as_string().is_some()));
-    let artifacts_are_valid = object
-        .get("artifacts")
-        .and_then(JsValue::as_object)
-        .is_some_and(|artifacts| has_string_field(artifacts, "directory") && has_string_field(artifacts, "outputPath"));
-    let env_is_valid = object.get("env").and_then(JsValue::as_object).is_some();
-    let runner_address_is_valid = object.get("runnerAddress").and_then(JsValue::as_object).is_some();
-
-    version_matches
-        && strings_are_valid
-        && args_are_valid
-        && artifacts_are_valid
-        && env_is_valid
-        && runner_address_is_valid
 }
 
 /// `terminateForegroundRunner`: signal the process group, then the process.
