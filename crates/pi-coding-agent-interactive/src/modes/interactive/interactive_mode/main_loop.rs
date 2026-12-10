@@ -283,14 +283,8 @@ impl InteractiveMode {
         }
 
         let text = crate::core::slash_commands::normalize_builtin_slash_command_separator(&text);
-        if let Some(command) = text.strip_prefix('/').filter(|_| slash_command) {
-            let (name, args) = match command.find(' ') {
-                Some(index) => (command.slice(0, index), command.slice(index + 1, command.len()).trim()),
-                None => (command, JsString::default()),
-            };
-            if self.handle_slash_command(&name, &args).await? {
-                return Ok(());
-            }
+        if slash_command && self.submit_builtin_slash_command(&text).await? {
+            return Ok(());
         }
 
         if self.submit_user_bash(&text).await? {
@@ -322,6 +316,17 @@ impl InteractiveMode {
         self.pending_user_inputs.borrow_mut().push_back(text);
         self.user_input_available.notify_one();
         Ok(())
+    }
+
+    async fn submit_builtin_slash_command(&self, text: &JsString) -> Result<bool, CallbackError> {
+        let Some(command) = text.strip_prefix('/') else {
+            return Ok(false);
+        };
+        let (name, args) = match command.find(' ') {
+            Some(index) => (command.slice(0, index), command.slice(index + 1, command.len()).trim()),
+            None => (command, JsString::default()),
+        };
+        self.handle_slash_command(&name, &args).await
     }
 
     /// `!cmd` runs a shell command and `!!cmd` runs it without adding it to the context.

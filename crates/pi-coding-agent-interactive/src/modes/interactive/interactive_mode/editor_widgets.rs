@@ -55,28 +55,7 @@ impl InteractiveMode {
             .iter()
             .map(|command| JsString::from(command.name))
             .collect();
-        for command in builtin_commands {
-            let mut slash = SlashCommand::new(command.name);
-            slash.description = Some(command.description);
-            slash.argument_hint = command.argument_hint.map(JsString::from);
-            if command.name == "cd" {
-                slash.argument_hint = Some(JsString::from("<path>"));
-                let cwd = self.cwd();
-                slash.get_argument_completions = Some(Box::new(move |prefix: &JsString| {
-                    Some(get_directory_completions(prefix, &cwd))
-                }));
-            }
-            if command.name == "model" {
-                let session = self.session();
-                slash.get_argument_completions = Some(Box::new(move |prefix: &JsString| {
-                    let scoped = session.scoped_models();
-                    let models = list_selectable_models(session.model_registry(), &scoped)
-                        .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
-                    model_argument_completions(&models, prefix)
-                }));
-            }
-            commands.push(CommandEntry::Command(slash));
-        }
+        self.append_builtin_autocomplete_commands(&mut commands, builtin_commands);
 
         let extension_commands: Vec<_> = self
             .session()
@@ -140,6 +119,35 @@ impl InteractiveMode {
             self.cwd(),
             self.fd_path.borrow().clone(),
         ))
+    }
+
+    fn append_builtin_autocomplete_commands(
+        &self,
+        commands: &mut Vec<CommandEntry>,
+        builtin_commands: Vec<crate::core::slash_commands::BuiltinSlashCommand>,
+    ) {
+        for command in builtin_commands {
+            let mut slash = SlashCommand::new(command.name);
+            slash.description = Some(command.description);
+            slash.argument_hint = command.argument_hint.map(JsString::from);
+            if command.name == "cd" {
+                slash.argument_hint = Some(JsString::from("<path>"));
+                let cwd = self.cwd();
+                slash.get_argument_completions = Some(Box::new(move |prefix: &JsString| {
+                    Some(get_directory_completions(prefix, &cwd))
+                }));
+            }
+            if command.name == "model" {
+                let session = self.session();
+                slash.get_argument_completions = Some(Box::new(move |prefix: &JsString| {
+                    let scoped = session.scoped_models();
+                    let models = list_selectable_models(session.model_registry(), &scoped)
+                        .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));
+                    model_argument_completions(&models, prefix)
+                }));
+            }
+            commands.push(CommandEntry::Command(slash));
+        }
     }
 
     /// `setupAutocompleteProvider`.

@@ -1091,22 +1091,20 @@ fn hidden_loader_indicator() -> pi_tui::LoaderIndicatorOptions {
 
 /// Sets the text of a mounted `Loader` component.
 fn set_loader_message(loader: &ComponentRef, message: impl Into<JsString>) {
-    if let Some(loader) = loader
-        .borrow_mut()
-        .as_any_mut()
-        .and_then(|any| any.downcast_mut::<Loader>())
-    {
-        loader.set_message(message);
-    }
+    with_loader(loader, |loader| loader.set_message(message));
 }
 
 fn stop_loader(loader: &ComponentRef) {
+    with_loader(loader, Loader::stop);
+}
+
+fn with_loader(loader: &ComponentRef, update: impl FnOnce(&mut Loader)) {
     if let Some(loader) = loader
         .borrow_mut()
         .as_any_mut()
         .and_then(|any| any.downcast_mut::<Loader>())
     {
-        loader.stop();
+        update(loader);
     }
 }
 

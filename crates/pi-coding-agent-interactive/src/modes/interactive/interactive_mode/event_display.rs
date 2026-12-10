@@ -117,28 +117,7 @@ impl InteractiveMode {
             }
             other => (other, None),
         };
-        if runtime_message_marker == Some(RuntimeMessageMarker::DuplicateTurnAssistant)
-            && let AgentSessionEvent::Agent(AgentEvent::MessageEnd {
-                message: AgentMessage::Assistant(assistant),
-            }) = &event
-        {
-            let session_id = self.session().session_manager().get_session_id().to_owned();
-            self.interaction
-                .duplicate_turn_assistant_messages
-                .borrow_mut()
-                .push((session_id, (**assistant).clone()));
-        }
-        match &event {
-            AgentSessionEvent::Agent(AgentEvent::ModelRequestStart) => self.start_thinking_timer(),
-            AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd) => self.stop_thinking_timer(),
-            AgentSessionEvent::Agent(AgentEvent::AgentStart) => self.close_response_complete_notification(),
-            _ => {}
-        }
-        if let AgentSessionEvent::AgentEnd(event) = &event
-            && !event.will_retry
-        {
-            self.notify_response_complete();
-        }
+        self.observe_event(&event, runtime_message_marker);
         let visible_delta = self.is_visible_assistant_delta(&event);
         if visible_delta {
             self.stop_thinking_timer();
@@ -165,6 +144,18 @@ impl InteractiveMode {
             AgentSessionEvent::CompactionEnd(event) => self.handle_compaction_end_display(&event),
             AgentSessionEvent::AutoRetryStart(event) => self.handle_retry_start_display(&event),
             AgentSessionEvent::AutoRetryEnd(event) => self.handle_retry_end_display(&event),
+            event @ (AgentSessionEvent::ProviderStreamRetry(_)
+            | AgentSessionEvent::BashMessagesCommitted(_)
+            | AgentSessionEvent::SessionInfoChanged(_)
+            | AgentSessionEvent::ThinkingLevelChanged(_)
+            | AgentSessionEvent::EntryAppended(_)
+            | AgentSessionEvent::AgentSettled(_)
+            | AgentSessionEvent::Message(_)) => self.display_session_metadata_event(event),
+        }
+    }
+
+    fn display_session_metadata_event(&self, event: AgentSessionEvent) {
+        match event {
             AgentSessionEvent::ProviderStreamRetry(event) => {
                 let message = Self::format_provider_stream_retry_message(&event.retry);
                 self.chat_container.borrow_mut().add_child(component(Text::new(
@@ -196,6 +187,32 @@ impl InteractiveMode {
             }
             AgentSessionEvent::AgentSettled(_) => {}
             AgentSessionEvent::Message(_) => {}
+            _ => unreachable!("not a session metadata event"),
+        }
+    }
+
+    fn observe_event(&self, event: &AgentSessionEvent, runtime_message_marker: Option<RuntimeMessageMarker>) {
+        if runtime_message_marker == Some(RuntimeMessageMarker::DuplicateTurnAssistant)
+            && let AgentSessionEvent::Agent(AgentEvent::MessageEnd {
+                message: AgentMessage::Assistant(assistant),
+            }) = event
+        {
+            let session_id = self.session().session_manager().get_session_id().to_owned();
+            self.interaction
+                .duplicate_turn_assistant_messages
+                .borrow_mut()
+                .push((session_id, (**assistant).clone()));
+        }
+        match event {
+            AgentSessionEvent::Agent(AgentEvent::ModelRequestStart) => self.start_thinking_timer(),
+            AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd) => self.stop_thinking_timer(),
+            AgentSessionEvent::Agent(AgentEvent::AgentStart) => self.close_response_complete_notification(),
+            _ => {}
+        }
+        if let AgentSessionEvent::AgentEnd(event) = event
+            && !event.will_retry
+        {
+            self.notify_response_complete();
         }
     }
 

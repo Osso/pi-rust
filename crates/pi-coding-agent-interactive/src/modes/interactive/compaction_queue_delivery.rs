@@ -146,6 +146,12 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn rejected_prompts_and_failed_deliveries_do_not_drop_later_messages() {
+        tokio::task::LocalSet::new()
+            .run_until(exercise_rejected_prompts_and_failed_deliveries())
+            .await;
+    }
+
+    async fn exercise_rejected_prompts_and_failed_deliveries() {
         let messages = vec![
             Message {
                 text: "rejected",
@@ -175,44 +181,40 @@ mod tests {
         let prompt_errors = errors.clone();
         let delivery_errors = errors.clone();
 
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                deliver_compaction_queue_prompts(
-                    &messages,
-                    |message| message.extension,
-                    {
-                        let delivered = delivered.clone();
-                        move |message| {
-                            let delivered = delivered.clone();
-                            Box::pin(async move {
-                                delivered.borrow_mut().push(message.text);
-                                if message.text == "/first" {
-                                    Err("first delivery failed".to_owned())
-                                } else {
-                                    Ok(())
-                                }
-                            })
+        deliver_compaction_queue_prompts(
+            &messages,
+            |message| message.extension,
+            {
+                let delivered = delivered.clone();
+                move |message| {
+                    let delivered = delivered.clone();
+                    Box::pin(async move {
+                        delivered.borrow_mut().push(message.text);
+                        if message.text == "/first" {
+                            Err("first delivery failed".to_owned())
+                        } else {
+                            Ok(())
                         }
-                    },
-                    move |message, _preflight| {
-                        prompt_calls.borrow_mut().push(message.text);
-                        Box::pin(async move {
-                            if message.accepted {
-                                Ok(())
-                            } else {
-                                Err("prompt rejected".to_owned())
-                            }
-                        })
-                    },
-                    Rc::new(move |error, accepted| {
-                        prompt_errors.borrow_mut().push(format!("{error}; accepted={accepted}"));
-                    }),
-                    Rc::new(move |error| delivery_errors.borrow_mut().push(error)),
-                )
-                .await
-                .expect("each prompt reports its preflight result");
-            })
-            .await;
+                    })
+                }
+            },
+            move |message, _preflight| {
+                prompt_calls.borrow_mut().push(message.text);
+                Box::pin(async move {
+                    if message.accepted {
+                        Ok(())
+                    } else {
+                        Err("prompt rejected".to_owned())
+                    }
+                })
+            },
+            Rc::new(move |error, accepted| {
+                prompt_errors.borrow_mut().push(format!("{error}; accepted={accepted}"));
+            }),
+            Rc::new(move |error| delivery_errors.borrow_mut().push(error)),
+        )
+        .await
+        .expect("each prompt reports its preflight result");
 
         assert_eq!(*prompts.borrow(), vec!["rejected", "accepted"]);
         assert_eq!(*delivered.borrow(), vec!["/first", "/last"]);

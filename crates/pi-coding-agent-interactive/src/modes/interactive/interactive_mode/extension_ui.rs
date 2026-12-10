@@ -65,11 +65,7 @@ impl InteractiveMode {
             | UiRequest::Input { .. }
             | UiRequest::Editor { .. }) => self.show_ui_request_dialog(request),
             UiRequest::AbortExtensionDialog(token) => self.abort_extension_editor_dialog(&token),
-            UiRequest::Notify { message, notify_type } => match notify_type {
-                Some(NotifyType::Error) => self.show_error(&message),
-                Some(NotifyType::Warning) => self.show_warning(&message),
-                Some(NotifyType::Info) | None => self.show_status(&message),
-            },
+            UiRequest::Notify { message, notify_type } => self.display_extension_notification(&message, notify_type),
             UiRequest::ShowExtensionError {
                 extension_path,
                 error,
@@ -95,6 +91,22 @@ impl InteractiveMode {
             | UiRequest::AddTerminalInput { .. }
             | UiRequest::RemoveTerminalInput(..)
             | UiRequest::AddAutocompleteProvider(..)) => self.apply_extension_ui_request(request)?,
+            request @ (UiRequest::RuntimeNewSession { .. }
+            | UiRequest::RuntimeFork { .. }
+            | UiRequest::RuntimeNavigateTree { .. }
+            | UiRequest::RuntimeSwitchSession { .. }
+            | UiRequest::RuntimeReload { .. }
+            | UiRequest::RuntimeRestart { .. }) => self.handle_runtime_ui_request(request).await?,
+            request @ (UiRequest::AbortAndRestoreQueued
+            | UiRequest::ShutdownRequested
+            | UiRequest::ShowApprovalSelector
+            | UiRequest::ShowSandboxSelector) => self.apply_control_ui_request(request)?,
+        }
+        Ok(())
+    }
+
+    fn apply_control_ui_request(&self, request: UiRequest) -> Result<(), CallbackError> {
+        match request {
             UiRequest::AbortAndRestoreQueued => {
                 self.restore_queued_messages_to_editor(true)?;
             }
@@ -107,14 +119,17 @@ impl InteractiveMode {
             UiRequest::ShowSandboxSelector => {
                 self.show_sandbox_selector();
             }
-            request @ (UiRequest::RuntimeNewSession { .. }
-            | UiRequest::RuntimeFork { .. }
-            | UiRequest::RuntimeNavigateTree { .. }
-            | UiRequest::RuntimeSwitchSession { .. }
-            | UiRequest::RuntimeReload { .. }
-            | UiRequest::RuntimeRestart { .. }) => self.handle_runtime_ui_request(request).await?,
+            _ => unreachable!("not an interactive control request"),
         }
         Ok(())
+    }
+
+    fn display_extension_notification(&self, message: &JsString, notify_type: Option<NotifyType>) {
+        match notify_type {
+            Some(NotifyType::Error) => self.show_error(message),
+            Some(NotifyType::Warning) => self.show_warning(message),
+            Some(NotifyType::Info) | None => self.show_status(message),
+        }
     }
 
     pub(super) fn show_ui_request_dialog(&self, request: UiRequest) {
@@ -152,13 +167,7 @@ impl InteractiveMode {
 
     pub(super) fn apply_extension_ui_request(&self, request: UiRequest) -> Result<(), CallbackError> {
         match request {
-            UiRequest::SetWorkingMessage(message) => {
-                *self.interaction.working_message.borrow_mut() = message;
-                if let Some(loader) = self.loading_animation.borrow().as_ref() {
-                    set_loader_message(loader, self.get_working_loader_message());
-                }
-                self.ui.request_render();
-            }
+            UiRequest::SetWorkingMessage(message) => self.update_extension_working_message(message),
             UiRequest::SetWorkingVisible(visible) => self.set_working_visible(visible),
             UiRequest::SetWorkingIndicator(options) => self.set_working_indicator(options),
             UiRequest::SetHiddenThinkingLabel(label) => self.apply_hidden_thinking_label(label),
@@ -211,6 +220,14 @@ impl InteractiveMode {
             _ => unreachable!("not an extension presentation request"),
         }
         Ok(())
+    }
+
+    fn update_extension_working_message(&self, message: Option<JsString>) {
+        *self.interaction.working_message.borrow_mut() = message;
+        if let Some(loader) = self.loading_animation.borrow().as_ref() {
+            set_loader_message(loader, self.get_working_loader_message());
+        }
+        self.ui.request_render();
     }
 
     pub(super) async fn handle_runtime_ui_request(&self, request: UiRequest) -> Result<(), CallbackError> {

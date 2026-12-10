@@ -3115,29 +3115,33 @@ fn model_completion_fixture_config(disabled: &[&str]) -> Value {
                 "baseUrl": "https://fixture.invalid/v1",
                 "apiKey": "fixture-key",
                 "disabledModels": disabled,
-                "models": [
-                    {
-                        "id": "faux-1",
-                        "name": "Faux Model",
-                        "reasoning": true,
-                        "input": ["text"],
-                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-                        "contextWindow": 4096,
-                        "maxTokens": 1024
-                    },
-                    {
-                        "id": "faux-2",
-                        "name": "Blocked Model",
-                        "reasoning": false,
-                        "input": ["text"],
-                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-                        "contextWindow": 4096,
-                        "maxTokens": 1024
-                    }
-                ]
+                "models": model_completion_fixture_models()
             }
         }
     })
+}
+
+fn model_completion_fixture_models() -> Value {
+    serde_json::json!([
+        {
+            "id": "faux-1",
+            "name": "Faux Model",
+            "reasoning": true,
+            "input": ["text"],
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            "contextWindow": 4096,
+            "maxTokens": 1024
+        },
+        {
+            "id": "faux-2",
+            "name": "Blocked Model",
+            "reasoning": false,
+            "input": ["text"],
+            "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            "contextWindow": 4096,
+            "maxTokens": 1024
+        }
+    ])
 }
 
 async fn read_model_fixture_completions(provider: Rc<dyn AutocompleteProvider>) -> Vec<String> {
@@ -3380,145 +3384,145 @@ async fn new_command_confirms_the_new_session_like_frozen() {
 #[tokio::test(flavor = "current_thread")]
 async fn new_command_keeps_output_rendered_by_the_session_rebind() {
     tokio::task::LocalSet::new()
-        .run_until(async {
-            let mode_id = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            let extension_runtime = crate::core::extensions::create_extension_runtime();
-            let factory: crate::core::extensions::ExtensionFactory = Arc::new({
-                let mode_id = mode_id.clone();
-                move |api| {
-                    let mode_id = mode_id.clone();
-                    api
-                            .on_session_start(
-                                move |event: crate::core::extensions::SessionStartEvent,
-                                      _: crate::core::extensions::ExtensionContext|
-                                      -> crate::core::extensions::BoxFuture<
-                                    'static,
-                                    Result<Option<()>, HandlerError>,
-                                > {
-                                    if event.reason == crate::core::extensions::SessionStartReason::New {
-                                        with_mode(mode_id.load(Ordering::SeqCst), |mode| {
-                                            mode.chat_container.borrow_mut().add_child(component(Text::new(
-                                                "extension new-session message",
-                                                0,
-                                                0,
-                                            )));
-                                        })
-                                        .expect("session_start runs on live UI owner");
-                                    }
-                                    Box::pin(async { Ok(None) })
-                                },
-                            )
-                            .unwrap();
-                    Box::pin(async { Ok(()) })
-                }
-            });
-            let extension = crate::core::extensions::load_extension_from_factory(
-                factory,
-                &"/tmp".into(),
-                Arc::new(crate::core::event_bus::EventBusController::new()),
-                extension_runtime.clone(),
-                &"/tmp/new-session-output".into(),
-            )
-            .await
-            .unwrap();
-            let loader = Arc::new(StaticResourceLoader {
-                extensions: Some(crate::core::extensions::LoadExtensionsResult {
-                    extensions: vec![extension],
-                    errors: Vec::new(),
-                    runtime: extension_runtime,
-                }),
-                ..Default::default()
-            });
-            let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
-            mode_id.store(mode.ui_id.get(), Ordering::SeqCst);
-            let _events = start(&mode).await;
-            mode.submit(JsString::from("/new")).await.unwrap();
-            let chat =
-                crate::utils::ansi::strip_ansi(&JsString::join(mode.chat_container.borrow_mut().render(80), "\n"));
-            // Append the clear notice only after the rebind renders the new session.
-            assert!(chat.contains("extension new-session message"), "{chat:?}");
-            assert!(chat.contains("\u{2713} New session started"), "{chat:?}");
-            mode.stop().unwrap();
-        })
+        .run_until(exercise_new_command_keeps_output_rendered_by_the_session_rebind())
         .await;
+}
+
+fn append_new_session_fixture_output(mode_id: usize) {
+    with_mode(mode_id, |mode| {
+        mode.chat_container
+            .borrow_mut()
+            .add_child(component(Text::new("extension new-session message", 0, 0)));
+    })
+    .expect("session_start runs on live UI owner");
+}
+
+async fn exercise_new_command_keeps_output_rendered_by_the_session_rebind() {
+    let mode_id = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let extension_runtime = crate::core::extensions::create_extension_runtime();
+    let factory: crate::core::extensions::ExtensionFactory = Arc::new({
+        let mode_id = mode_id.clone();
+        move |api| {
+            let mode_id = mode_id.clone();
+            api.on_session_start(
+                move |event: crate::core::extensions::SessionStartEvent,
+                      _: crate::core::extensions::ExtensionContext|
+                      -> crate::core::extensions::BoxFuture<'static, Result<Option<()>, HandlerError>> {
+                    if event.reason == crate::core::extensions::SessionStartReason::New {
+                        append_new_session_fixture_output(mode_id.load(Ordering::SeqCst));
+                    }
+                    Box::pin(async { Ok(None) })
+                },
+            )
+            .unwrap();
+            Box::pin(async { Ok(()) })
+        }
+    });
+    let extension = crate::core::extensions::load_extension_from_factory(
+        factory,
+        &"/tmp".into(),
+        Arc::new(crate::core::event_bus::EventBusController::new()),
+        extension_runtime.clone(),
+        &"/tmp/new-session-output".into(),
+    )
+    .await
+    .unwrap();
+    let loader = Arc::new(StaticResourceLoader {
+        extensions: Some(crate::core::extensions::LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime: extension_runtime,
+        }),
+        ..Default::default()
+    });
+    let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+    mode_id.store(mode.ui_id.get(), Ordering::SeqCst);
+    let _events = start(&mode).await;
+    mode.submit(JsString::from("/new")).await.unwrap();
+    let chat = crate::utils::ansi::strip_ansi(&JsString::join(mode.chat_container.borrow_mut().render(80), "\n"));
+    // Append the clear notice only after the rebind renders the new session.
+    assert!(chat.contains("extension new-session message"), "{chat:?}");
+    assert!(chat.contains("\u{2713} New session started"), "{chat:?}");
+    mode.stop().unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]
 async fn compact_keeps_a_draft_typed_while_compaction_runs_like_frozen() {
     tokio::task::LocalSet::new()
-        .run_until(async {
-            let entered = Arc::new(tokio::sync::Notify::new());
-            let release = Arc::new(tokio::sync::Notify::new());
-            let extension_runtime = crate::core::extensions::create_extension_runtime();
-            let factory: crate::core::extensions::ExtensionFactory = Arc::new({
-                let entered = entered.clone();
-                let release = release.clone();
-                move |api| {
+        .run_until(exercise_compact_keeps_a_draft_typed_while_compaction_runs_like_frozen())
+        .await;
+}
+
+async fn exercise_compact_keeps_a_draft_typed_while_compaction_runs_like_frozen() {
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let extension_runtime = crate::core::extensions::create_extension_runtime();
+    let factory: crate::core::extensions::ExtensionFactory = Arc::new({
+        let entered = entered.clone();
+        let release = release.clone();
+        move |api| {
+            let entered = entered.clone();
+            let release = release.clone();
+            api.on_session_compaction_source(
+                move |_: crate::core::extensions::SessionCompactionSourceEvent,
+                      _: crate::core::extensions::ExtensionContext|
+                      -> crate::core::extensions::BoxFuture<
+                    'static,
+                    Result<Option<crate::core::extensions::SessionCompactionSourceResult>, HandlerError>,
+                > {
                     let entered = entered.clone();
                     let release = release.clone();
-                    api.on_session_compaction_source(
-                        move |_: crate::core::extensions::SessionCompactionSourceEvent,
-                              _: crate::core::extensions::ExtensionContext|
-                              -> crate::core::extensions::BoxFuture<
-                            'static,
-                            Result<Option<crate::core::extensions::SessionCompactionSourceResult>, HandlerError>,
-                        > {
-                            let entered = entered.clone();
-                            let release = release.clone();
-                            Box::pin(async move {
-                                entered.notify_one();
-                                release.notified().await;
-                                Ok(None)
-                            })
-                        },
-                    )
-                    .unwrap();
-                    Box::pin(async { Ok(()) })
-                }
-            });
-            let extension = crate::core::extensions::load_extension_from_factory(
-                factory,
-                &"/tmp".into(),
-                Arc::new(crate::core::event_bus::EventBusController::new()),
-                extension_runtime.clone(),
-                &"/tmp/held-compaction".into(),
+                    Box::pin(async move {
+                        entered.notify_one();
+                        release.notified().await;
+                        Ok(None)
+                    })
+                },
             )
-            .await
             .unwrap();
-            let loader = Arc::new(StaticResourceLoader {
-                extensions: Some(crate::core::extensions::LoadExtensionsResult {
-                    extensions: vec![extension],
-                    errors: Vec::new(),
-                    runtime: extension_runtime,
-                }),
-                ..Default::default()
-            });
-            let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+            Box::pin(async { Ok(()) })
+        }
+    });
+    let extension = crate::core::extensions::load_extension_from_factory(
+        factory,
+        &"/tmp".into(),
+        Arc::new(crate::core::event_bus::EventBusController::new()),
+        extension_runtime.clone(),
+        &"/tmp/held-compaction".into(),
+    )
+    .await
+    .unwrap();
+    let loader = Arc::new(StaticResourceLoader {
+        extensions: Some(crate::core::extensions::LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime: extension_runtime,
+        }),
+        ..Default::default()
+    });
+    let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
 
-            mode.editor()
-                .borrow_mut()
-                .set_text(&JsString::from("/compact"))
-                .unwrap();
-            let submit_mode = Rc::clone(&mode);
-            let submission =
-                tokio::task::spawn_local(async move { submit_mode.submit(JsString::from("/compact")).await });
-            tokio::time::timeout(Duration::from_secs(5), entered.notified())
-                .await
-                .expect("compaction should start");
-            mode.editor()
-                .borrow_mut()
-                .set_text(&JsString::from("investigate the next step"))
-                .unwrap();
-            release.notify_one();
-            tokio::time::timeout(Duration::from_secs(10), submission)
-                .await
-                .expect("compaction submit should finish")
-                .expect("submit task")
-                .unwrap();
+    mode.editor()
+        .borrow_mut()
+        .set_text(&JsString::from("/compact"))
+        .unwrap();
+    let submit_mode = Rc::clone(&mode);
+    let submission = tokio::task::spawn_local(async move { submit_mode.submit(JsString::from("/compact")).await });
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("compaction should start");
+    mode.editor()
+        .borrow_mut()
+        .set_text(&JsString::from("investigate the next step"))
+        .unwrap();
+    release.notify_one();
+    tokio::time::timeout(Duration::from_secs(10), submission)
+        .await
+        .expect("compaction submit should finish")
+        .expect("submit task")
+        .unwrap();
 
-            assert_eq!(mode.editor().borrow().get_text().unwrap(), "investigate the next step");
-        })
-        .await;
+    assert_eq!(mode.editor().borrow().get_text().unwrap(), "investigate the next step");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -3593,56 +3597,57 @@ async fn renders_startup_screen_and_prompt_submission() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn loaded_resources_show_context_rules_and_skills() {
-    let local = tokio::task::LocalSet::new();
-    local
-        .run_until(async {
-            let loader = Arc::new(StaticResourceLoader {
-                skills: crate::core::resource_loader::LoadedSkills {
-                    skills: vec![crate::core::skills::Skill {
-                        name: JsString::from("commit"),
-                        description: JsString::from("commit work"),
-                        file_path: JsString::from("/tmp/skill/SKILL.md"),
-                        base_dir: JsString::from("/tmp/skill"),
-                        source_info: crate::core::source_info::SourceInfo {
-                            path: JsString::from("/tmp/skill/SKILL.md"),
-                            source: JsString::from("local"),
-                            scope: crate::core::source_info::SourceScope::Project,
-                            origin: crate::core::source_info::SourceOrigin::TopLevel,
-                            base_dir: Some(JsString::from("/tmp/skill")),
-                        },
-                        disable_model_invocation: false,
-                    }],
-                    diagnostics: Vec::new(),
-                },
-                agents_files: crate::core::resource_loader::LoadedAgentsFiles {
-                    agents_files: vec![crate::core::system_prompt::ContextFile {
-                        path: JsString::from("/tmp/project/AGENTS.md"),
-                        content: JsString::default(),
-                    }],
-                },
-                rules_files: crate::core::resource_loader::LoadedRulesFiles {
-                    rules_files: vec![crate::core::resource_loader::RuleFile {
-                        path: JsString::from("/tmp/rules/01-identity.md"),
-                        content: JsString::default(),
-                    }],
-                },
-                ..StaticResourceLoader::default()
-            }) as Arc<dyn crate::core::resource_loader::ResourceLoader>;
-            let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
-            let _events = start(&mode).await;
-            mode.show_loaded_resources(false, false).unwrap();
-            let rendered = pi_tui::utils::strip_terminal_sequences(JsString::join(
-                mode.loaded_resources_container.borrow_mut().render(220),
-                "\n",
-            ));
-            assert!(rendered.contains("[Context]"), "{rendered:?}");
-            assert!(rendered.contains("AGENTS.md"), "{rendered:?}");
-            assert!(rendered.contains("[User Rules]"), "{rendered:?}");
-            assert!(rendered.contains("01-identity.md"), "{rendered:?}");
-            assert!(rendered.contains("[Skills]"), "{rendered:?}");
-            assert!(rendered.contains("commit"), "{rendered:?}");
-        })
+    tokio::task::LocalSet::new()
+        .run_until(exercise_loaded_resources_show_context_rules_and_skills())
         .await;
+}
+
+async fn exercise_loaded_resources_show_context_rules_and_skills() {
+    let loader = Arc::new(StaticResourceLoader {
+        skills: crate::core::resource_loader::LoadedSkills {
+            skills: vec![crate::core::skills::Skill {
+                name: JsString::from("commit"),
+                description: JsString::from("commit work"),
+                file_path: JsString::from("/tmp/skill/SKILL.md"),
+                base_dir: JsString::from("/tmp/skill"),
+                source_info: crate::core::source_info::SourceInfo {
+                    path: JsString::from("/tmp/skill/SKILL.md"),
+                    source: JsString::from("local"),
+                    scope: crate::core::source_info::SourceScope::Project,
+                    origin: crate::core::source_info::SourceOrigin::TopLevel,
+                    base_dir: Some(JsString::from("/tmp/skill")),
+                },
+                disable_model_invocation: false,
+            }],
+            diagnostics: Vec::new(),
+        },
+        agents_files: crate::core::resource_loader::LoadedAgentsFiles {
+            agents_files: vec![crate::core::system_prompt::ContextFile {
+                path: JsString::from("/tmp/project/AGENTS.md"),
+                content: JsString::default(),
+            }],
+        },
+        rules_files: crate::core::resource_loader::LoadedRulesFiles {
+            rules_files: vec![crate::core::resource_loader::RuleFile {
+                path: JsString::from("/tmp/rules/01-identity.md"),
+                content: JsString::default(),
+            }],
+        },
+        ..StaticResourceLoader::default()
+    }) as Arc<dyn crate::core::resource_loader::ResourceLoader>;
+    let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+    let _events = start(&mode).await;
+    mode.show_loaded_resources(false, false).unwrap();
+    let rendered = pi_tui::utils::strip_terminal_sequences(JsString::join(
+        mode.loaded_resources_container.borrow_mut().render(220),
+        "\n",
+    ));
+    assert!(rendered.contains("[Context]"), "{rendered:?}");
+    assert!(rendered.contains("AGENTS.md"), "{rendered:?}");
+    assert!(rendered.contains("[User Rules]"), "{rendered:?}");
+    assert!(rendered.contains("01-identity.md"), "{rendered:?}");
+    assert!(rendered.contains("[Skills]"), "{rendered:?}");
+    assert!(rendered.contains("commit"), "{rendered:?}");
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -3934,6 +3939,12 @@ async fn question_other_pastes_screenshot_into_tool_content() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn supervisor_answer_closes_visible_and_covered_questions_before_render() {
+    tokio::task::LocalSet::new()
+        .run_until(exercise_supervisor_answer_closes_visible_and_covered_questions_before_render())
+        .await;
+}
+
+async fn exercise_supervisor_answer_closes_visible_and_covered_questions_before_render() {
     use crate::core::extensions::types::ContextTool;
     use crate::core::session_control_db::{
         SupervisorReplyRoute, claim_next_supervisor_request, complete_supervisor_request,
@@ -3942,78 +3953,74 @@ async fn supervisor_answer_closes_visible_and_covered_questions_before_render() 
     use pi_coding_agent_core::supervisor::mail::send_supervisor_reply;
     use pi_js_compat::js_json as json;
 
-    tokio::task::LocalSet::new()
-            .run_until(async {
-                let settings = SettingsManager::in_memory(
-                    json!({"supervisor":{"sessionId":"test-supervisor"}}).into_object().unwrap(),
-                    SettingsManagerCreateOptions::default(),
-                );
-                let (mode, terminal, _faux, _temp) =
-                    build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
-                let mut events = start(&mode).await;
-                let editor = mode.ui.get_focused_component().unwrap();
-                mode.editor().borrow_mut().set_text(&"original draft".into()).unwrap();
-                let context = mode.session().extension_runner().create_context();
-                let db = context.control_db_path().unwrap().unwrap();
-                let ui = context.ui().unwrap();
-                let claim = JsString::from("test-supervisor-worker");
+    let settings = SettingsManager::in_memory(
+        json!({"supervisor":{"sessionId":"test-supervisor"}})
+            .into_object()
+            .unwrap(),
+        SettingsManagerCreateOptions::default(),
+    );
+    let (mode, terminal, _faux, _temp) = build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
+    let mut events = start(&mode).await;
+    let editor = mode.ui.get_focused_component().unwrap();
+    mode.editor().borrow_mut().set_text(&"original draft".into()).unwrap();
+    let context = mode.session().extension_runner().create_context();
+    let db = context.control_db_path().unwrap().unwrap();
+    let ui = context.ui().unwrap();
+    let claim = JsString::from("test-supervisor-worker");
 
-                for (request_id, prompt, covered) in [
-                    ("visible", "Which color?", false),
-                    ("covered", "Which shade?", true),
-                ] {
-                    terminal.borrow_mut().writes.clear();
-                    let running = tokio::spawn(AskQuestionsTool::new().execute(
-                        request_id.into(),
-                        json!({"blocking":true,"questions":[{"question":prompt,"options":[{"label":"Blue"},{"label":"Red"}]}]}),
-                        None,
-                        None,
-                        Some(context.clone()),
-                        None,
-                    ));
-                    pump(&mode, &mut events, &terminal, |output| output.contains(prompt)).await;
-                    let request = claim_next_supervisor_request(&db, &claim).unwrap().unwrap();
-                    let route: SupervisorReplyRoute = json::from_value(request.reply_to.as_ref().unwrap()).unwrap();
-                    assert_eq!(route.request_id, request_id);
+    for (request_id, prompt, covered) in [("visible", "Which color?", false), ("covered", "Which shade?", true)] {
+        terminal.borrow_mut().writes.clear();
+        let running = tokio::spawn(AskQuestionsTool::new().execute(
+            request_id.into(),
+            json!({"blocking":true,"questions":[{"question":prompt,"options":[{"label":"Blue"},{"label":"Red"}]}]}),
+            None,
+            None,
+            Some(context.clone()),
+            None,
+        ));
+        pump(&mode, &mut events, &terminal, |output| output.contains(prompt)).await;
+        let request = claim_next_supervisor_request(&db, &claim).unwrap().unwrap();
+        let route: SupervisorReplyRoute = json::from_value(request.reply_to.as_ref().unwrap()).unwrap();
+        assert_eq!(route.request_id, request_id);
 
-                    let cover = covered.then(|| ui.input(&"Unrelated input".into(), None, None));
-                    mode.handle_ui_requests().await;
-                    let top = mode.ui.get_focused_component().unwrap();
-                    mode.ui.render_now().unwrap();
-                    if covered {
-                        assert!(terminal.borrow().output().contains("Unrelated input"));
-                    }
+        let cover = covered.then(|| ui.input(&"Unrelated input".into(), None, None));
+        mode.handle_ui_requests().await;
+        let top = mode.ui.get_focused_component().unwrap();
+        mode.ui.render_now().unwrap();
+        if covered {
+            assert!(terminal.borrow().output().contains("Unrelated input"));
+        }
 
-                    let response = json!({"kind":"answer","answers":{(prompt):{"answer":"Blue","reason":"evidence"}}});
-                    complete_supervisor_request(&db, request.id, &claim, &response).unwrap();
-                    let reply = json!({"requestKind":"question","response":response}).into_object().unwrap();
-                    send_supervisor_reply(&db, &"test-supervisor".into(), &route, &reply).unwrap();
-                    let result = tokio::time::timeout(Duration::from_secs(5), running)
-                        .await
-                        .expect("Supervisor answer settled")
-                        .unwrap()
-                        .unwrap();
-                    assert_eq!(
-                        result.details.unwrap()["answers"],
-                        json!({(prompt):"Blue (Supervisor: evidence)"})
-                    );
+        let response = json!({"kind":"answer","answers":{(prompt):{"answer":"Blue","reason":"evidence"}}});
+        complete_supervisor_request(&db, request.id, &claim, &response).unwrap();
+        let reply = json!({"requestKind":"question","response":response})
+            .into_object()
+            .unwrap();
+        send_supervisor_reply(&db, &"test-supervisor".into(), &route, &reply).unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(5), running)
+            .await
+            .expect("Supervisor answer settled")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            result.details.unwrap()["answers"],
+            json!({(prompt):"Blue (Supervisor: evidence)"})
+        );
 
-                    mode.handle_ui_requests().await;
-                    mode.ui.render_now().unwrap();
-                    if let Some(cover) = cover {
-                        assert!(Rc::ptr_eq(&top, &mode.ui.get_focused_component().unwrap()));
-                        terminal.borrow_mut().send_input("unrelated answer");
-                        terminal.borrow_mut().send_input("\r");
-                        mode.ui.process_events();
-                        assert_eq!(cover.await.unwrap(), Some("unrelated answer".into()));
-                        mode.ui.render_now().unwrap();
-                    }
-                    assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-                    assert_eq!(mode.editor().borrow().get_text().unwrap(), "original draft");
-                }
-                mode.stop().unwrap();
-            })
-            .await;
+        mode.handle_ui_requests().await;
+        mode.ui.render_now().unwrap();
+        if let Some(cover) = cover {
+            assert!(Rc::ptr_eq(&top, &mode.ui.get_focused_component().unwrap()));
+            terminal.borrow_mut().send_input("unrelated answer");
+            terminal.borrow_mut().send_input("\r");
+            mode.ui.process_events();
+            assert_eq!(cover.await.unwrap(), Some("unrelated answer".into()));
+            mode.ui.render_now().unwrap();
+        }
+        assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
+        assert_eq!(mode.editor().borrow().get_text().unwrap(), "original draft");
+    }
+    mode.stop().unwrap();
 }
 
 fn signal_dialog_options(controller: &pi_js_compat::abort::AbortController) -> ExtensionUiDialogOptions {
@@ -4720,6 +4727,25 @@ async fn trust_selector_saves_decision_and_reports_status() {
 
 type GrantCalls = Arc<Mutex<Vec<(JsString, Value)>>>;
 
+fn network_grant_fixture_response() -> Value {
+    let destination = serde_json::json!({"kind":"host","host":"example.org"});
+    serde_json::json!({"status":"ok","rules":[{"id":3,"destination":destination,"port":443,"protocol":"tcp"}]})
+}
+
+fn grant_fixture_response(fields: &Value, network_available: bool) -> Value {
+    use serde_json::json;
+    match (fields["source"].as_str(), fields["action"].as_str()) {
+        (Some("broker"), Some("list")) => {
+            json!({"status":"ok","grants":[{"scope":"mysql:prod","label":"Production","grantedAt":22}]})
+        }
+        (Some("network"), Some("list")) if network_available => network_grant_fixture_response(),
+        (Some("network"), Some("list")) => json!({"status":"unavailable"}),
+        (Some("broker"), Some("revoke")) => json!({"status":"ok","scopes":["mysql:prod"]}),
+        (Some("network"), Some("revoke")) => json!({"status":"ok","removed":1}),
+        _ => panic!("unexpected grant request {fields}"),
+    }
+}
+
 async fn build_grants_mode(
     network_available: bool,
 ) -> (
@@ -4728,25 +4754,11 @@ async fn build_grants_mode(
     tempfile::TempDir,
     GrantCalls,
 ) {
-    use serde_json::json;
     let calls = Arc::new(Mutex::new(Vec::new()));
     let observed = Arc::clone(&calls);
     let provider: crate::bundled_extensions::session_grants::GrantProvider = Arc::new(move |session, fields| {
         observed.lock().unwrap().push((session, fields.clone()));
-        Box::pin(async move {
-            Ok(match (fields["source"].as_str(), fields["action"].as_str()) {
-                (Some("broker"), Some("list")) => {
-                    json!({"status":"ok","grants":[{"scope":"mysql:prod","label":"Production","grantedAt":22}]})
-                }
-                (Some("network"), Some("list")) if network_available => {
-                    json!({"status":"ok","rules":[{"id":3,"destination":{"kind":"host","host":"example.org"},"port":443,"protocol":"tcp"}]})
-                }
-                (Some("network"), Some("list")) => json!({"status":"unavailable"}),
-                (Some("broker"), Some("revoke")) => json!({"status":"ok","scopes":["mysql:prod"]}),
-                (Some("network"), Some("revoke")) => json!({"status":"ok","removed":1}),
-                _ => panic!("unexpected grant request {fields}"),
-            })
-        })
+        Box::pin(async move { Ok(grant_fixture_response(&fields, network_available)) })
     });
     let runtime = crate::core::extensions::create_extension_runtime();
     let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
@@ -5040,82 +5052,84 @@ async fn approval_selector_saves_preset_and_reports_status() {
 #[tokio::test(flavor = "current_thread")]
 async fn gap_interactive_resume_uses_caught_cwd_issue_after_transcript_changes() {
     tokio::task::LocalSet::new()
-        .run_until(async {
-            let (mode, _terminal, _faux, temp) = build_mode().await;
-            let file = temp.path().join("resume.jsonl");
-            let original_cwd = temp.path().join("original-missing");
-            let changed_cwd = temp.path().join("changed-missing");
-            let header = |cwd: &Path| {
-                format!(
-                    "{}\n",
-                    serde_json::json!({
-                        "type": "session", "version": 3, "id": "resume-id",
-                        "timestamp": "2025-01-01T00:00:00.000Z", "cwd": cwd
-                    })
-                )
-            };
-            std::fs::write(&file, header(&original_cwd)).unwrap();
-            let changed_header = header(&changed_cwd);
-            mode.runtime.set_host_transition_executor(Some(Arc::new({
-                let file = file.clone();
-                move |transition| {
-                    let file = file.clone();
-                    let changed_header = changed_header.clone();
-                    tokio::task::spawn_local(async move {
-                        // Publish the real switch error, then rewrite before its awaiting UI task can run.
-                        transition.await;
-                        std::fs::write(file, changed_header).unwrap();
-                    });
-                    Ok(())
-                }
-            })));
-            let prior_session = mode.session().session_id();
-            let prior_cwd = mode.cwd();
-            let resume = tokio::task::spawn_local({
-                let mode = mode.clone();
-                let path = js_path(&file);
-                async move { mode.handle_resume_session(&path, None).await.unwrap() }
-            });
-            let (title, message, respond) = tokio::time::timeout(Duration::from_secs(5), async {
-                loop {
-                    let request = mode.ui_requests.borrow_mut().as_mut().unwrap().try_recv();
-                    match request {
-                        Ok(UiRequest::Confirm {
-                            title,
-                            message,
-                            respond,
-                            ..
-                        }) => break (title, message, respond),
-                        Ok(_) => panic!("unexpected resume UI request"),
-                        Err(std::sync::mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
-                        Err(error) => panic!("resume UI closed: {error}"),
-                    }
-                }
-            })
-            .await
-            .unwrap();
-            assert_eq!(std::fs::read_to_string(&file).unwrap(), header(&changed_cwd));
-            assert_eq!(title, "Session cwd not found");
-            let expected = js_format!(
-                "cwd from session file does not exist\n{}\n\ncontinue in current cwd\n{}",
-                js_path(&original_cwd),
-                prior_cwd
-            );
-            assert_eq!(message, expected);
-            respond.send(false).unwrap();
-            let result = tokio::time::timeout(Duration::from_secs(5), resume)
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(result.cancelled);
-            assert_eq!(mode.session().session_id(), prior_session);
-            assert_eq!(mode.cwd(), prior_cwd);
-            let chat = chat_text(&mode);
-            assert!(chat.contains("Resume cancelled"), "{chat:?}");
-            assert!(!chat.contains("Resumed session"), "{chat:?}");
-            mode.stop().unwrap();
-        })
+        .run_until(exercise_gap_interactive_resume_uses_caught_cwd_issue_after_transcript_changes())
         .await;
+}
+
+async fn exercise_gap_interactive_resume_uses_caught_cwd_issue_after_transcript_changes() {
+    let (mode, _terminal, _faux, temp) = build_mode().await;
+    let file = temp.path().join("resume.jsonl");
+    let original_cwd = temp.path().join("original-missing");
+    let changed_cwd = temp.path().join("changed-missing");
+    let header = |cwd: &Path| {
+        format!(
+            "{}\n",
+            serde_json::json!({
+                "type": "session", "version": 3, "id": "resume-id",
+                "timestamp": "2025-01-01T00:00:00.000Z", "cwd": cwd
+            })
+        )
+    };
+    std::fs::write(&file, header(&original_cwd)).unwrap();
+    let changed_header = header(&changed_cwd);
+    mode.runtime.set_host_transition_executor(Some(Arc::new({
+        let file = file.clone();
+        move |transition| {
+            let file = file.clone();
+            let changed_header = changed_header.clone();
+            tokio::task::spawn_local(async move {
+                // Publish the real switch error, then rewrite before its awaiting UI task can run.
+                transition.await;
+                std::fs::write(file, changed_header).unwrap();
+            });
+            Ok(())
+        }
+    })));
+    let prior_session = mode.session().session_id();
+    let prior_cwd = mode.cwd();
+    let resume = tokio::task::spawn_local({
+        let mode = mode.clone();
+        let path = js_path(&file);
+        async move { mode.handle_resume_session(&path, None).await.unwrap() }
+    });
+    let (title, message, respond) = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let request = mode.ui_requests.borrow_mut().as_mut().unwrap().try_recv();
+            match request {
+                Ok(UiRequest::Confirm {
+                    title,
+                    message,
+                    respond,
+                    ..
+                }) => break (title, message, respond),
+                Ok(_) => panic!("unexpected resume UI request"),
+                Err(std::sync::mpsc::TryRecvError::Empty) => tokio::task::yield_now().await,
+                Err(error) => panic!("resume UI closed: {error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), header(&changed_cwd));
+    assert_eq!(title, "Session cwd not found");
+    let expected = js_format!(
+        "cwd from session file does not exist\n{}\n\ncontinue in current cwd\n{}",
+        js_path(&original_cwd),
+        prior_cwd
+    );
+    assert_eq!(message, expected);
+    respond.send(false).unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), resume)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(result.cancelled);
+    assert_eq!(mode.session().session_id(), prior_session);
+    assert_eq!(mode.cwd(), prior_cwd);
+    let chat = chat_text(&mode);
+    assert!(chat.contains("Resume cancelled"), "{chat:?}");
+    assert!(!chat.contains("Resumed session"), "{chat:?}");
+    mode.stop().unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -5411,82 +5425,83 @@ fn invoke_resume_test_context(
 #[tokio::test(flavor = "current_thread")]
 async fn session_transition_stops_outgoing_working_loader() {
     tokio::task::LocalSet::new()
-        .run_until(async {
-            let mut observations = Vec::new();
-            for resume in [false, true] {
-                let switch_entered = Arc::new(tokio::sync::Notify::new());
-                let switch_release = Arc::new(tokio::sync::Notify::new());
-                let loader = held_session_switch_loader(switch_entered.clone(), switch_release.clone()).await;
-                let (mode, terminal, faux, temp) = build_mode_with_loader(loader, None).await;
-                let mut events = start(&mode).await;
-                let model_entered = Arc::new(tokio::sync::Notify::new());
-                let model_release = Arc::new(tokio::sync::Notify::new());
-                faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new({
-                    let entered = model_entered.clone();
-                    let release = model_release.clone();
-                    move |_, _, _, _| {
-                        let entered = entered.clone();
-                        let release = release.clone();
-                        Box::pin(async move {
-                            entered.notify_one();
-                            release.notified().await;
-                            Ok(faux_assistant_message("outgoing response", Default::default()))
-                        })
-                    }
-                }))]);
-                let outgoing = mode.session();
-                let outgoing_id = outgoing.session_id();
-                let ctx = outgoing.extension_runner().create_command_context();
-                let prompt = tokio::task::spawn_local(async move {
-                    outgoing.prompt("start working", PromptOptions::default()).await
-                });
-                tokio::time::timeout(Duration::from_secs(5), model_entered.notified())
-                    .await
-                    .unwrap();
-                pump(&mode, &mut events, &terminal, |_| {
-                    status_text(&mode).contains("Thinking...")
+        .run_until(exercise_session_transition_stops_outgoing_working_loader())
+        .await;
+}
+
+async fn exercise_session_transition_stops_outgoing_working_loader() {
+    let mut observations = Vec::new();
+    for resume in [false, true] {
+        let switch_entered = Arc::new(tokio::sync::Notify::new());
+        let switch_release = Arc::new(tokio::sync::Notify::new());
+        let loader = held_session_switch_loader(switch_entered.clone(), switch_release.clone()).await;
+        let (mode, terminal, faux, temp) = build_mode_with_loader(loader, None).await;
+        let mut events = start(&mode).await;
+        let model_entered = Arc::new(tokio::sync::Notify::new());
+        let model_release = Arc::new(tokio::sync::Notify::new());
+        faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new({
+            let entered = model_entered.clone();
+            let release = model_release.clone();
+            move |_, _, _, _| {
+                let entered = entered.clone();
+                let release = release.clone();
+                Box::pin(async move {
+                    entered.notify_one();
+                    release.notified().await;
+                    Ok(faux_assistant_message("outgoing response", Default::default()))
                 })
-                .await;
-                assert!(mode.session().is_streaming());
-                let working_loader = mode.loading_animation.borrow().as_ref().unwrap().clone();
-                assert_eq!(working_loader_state(&mode, &working_loader), (false, false, false));
-
-                let transition = if resume {
-                    let target = write_resume_test_session(&mode.cwd(), &js_path(&temp.path().join("targets")), false);
-                    ctx.switch_session(target, None)
-                } else {
-                    ctx.new_session(None)
-                };
-                let transition = tokio::task::spawn_local(transition);
-                mode.handle_ui_requests().await;
-                tokio::time::timeout(Duration::from_secs(5), switch_entered.notified())
-                    .await
-                    .unwrap();
-                assert_eq!(mode.session().session_id(), outgoing_id);
-                let before = working_loader_state(&mode, &working_loader);
-                switch_release.notify_one();
-                pump(&mode, &mut events, &terminal, |_| transition.is_finished()).await;
-                assert!(!transition.await.unwrap().unwrap().cancelled);
-                assert_ne!(mode.session().session_id(), outgoing_id);
-                assert!(!mode.session().is_streaming());
-                let after = working_loader_state(&mode, &working_loader);
-                observations.push((if resume { "resume" } else { "new" }, before, after));
-
-                model_release.notify_one();
-                let _outgoing_result = tokio::time::timeout(Duration::from_secs(5), prompt)
-                    .await
-                    .unwrap()
-                    .unwrap();
-                mode.stop().unwrap();
             }
-            let cleared = (true, true, true);
-            assert_eq!(
-                observations,
-                [("new", cleared, cleared), ("resume", cleared, cleared)],
-                "status empty, loader stopped, reference cleared, before and after transition"
-            );
+        }))]);
+        let outgoing = mode.session();
+        let outgoing_id = outgoing.session_id();
+        let ctx = outgoing.extension_runner().create_command_context();
+        let prompt =
+            tokio::task::spawn_local(async move { outgoing.prompt("start working", PromptOptions::default()).await });
+        tokio::time::timeout(Duration::from_secs(5), model_entered.notified())
+            .await
+            .unwrap();
+        pump(&mode, &mut events, &terminal, |_| {
+            status_text(&mode).contains("Thinking...")
         })
         .await;
+        assert!(mode.session().is_streaming());
+        let working_loader = mode.loading_animation.borrow().as_ref().unwrap().clone();
+        assert_eq!(working_loader_state(&mode, &working_loader), (false, false, false));
+
+        let transition = if resume {
+            let target = write_resume_test_session(&mode.cwd(), &js_path(&temp.path().join("targets")), false);
+            ctx.switch_session(target, None)
+        } else {
+            ctx.new_session(None)
+        };
+        let transition = tokio::task::spawn_local(transition);
+        mode.handle_ui_requests().await;
+        tokio::time::timeout(Duration::from_secs(5), switch_entered.notified())
+            .await
+            .unwrap();
+        assert_eq!(mode.session().session_id(), outgoing_id);
+        let before = working_loader_state(&mode, &working_loader);
+        switch_release.notify_one();
+        pump(&mode, &mut events, &terminal, |_| transition.is_finished()).await;
+        assert!(!transition.await.unwrap().unwrap().cancelled);
+        assert_ne!(mode.session().session_id(), outgoing_id);
+        assert!(!mode.session().is_streaming());
+        let after = working_loader_state(&mode, &working_loader);
+        observations.push((if resume { "resume" } else { "new" }, before, after));
+
+        model_release.notify_one();
+        let _outgoing_result = tokio::time::timeout(Duration::from_secs(5), prompt)
+            .await
+            .unwrap()
+            .unwrap();
+        mode.stop().unwrap();
+    }
+    let cleared = (true, true, true);
+    assert_eq!(
+        observations,
+        [("new", cleared, cleared), ("resume", cleared, cleared)],
+        "status empty, loader stopped, reference cleared, before and after transition"
+    );
 }
 
 fn working_loader_state(mode: &Rc<InteractiveMode>, loader: &ComponentRef) -> (bool, bool, bool) {
@@ -7147,6 +7162,23 @@ async fn share_command_reports_missing_gist_id_with_failure_prefix() {
         .await;
 }
 
+fn observe_share_export_loader(mode_id: usize, loader_observations: &Mutex<Vec<bool>>) {
+    with_mode(mode_id, |mode| {
+        let frame = pi_tui::utils::strip_terminal_sequences(JsString::join(
+            mode.editor_container.borrow_mut().render(80),
+            "\n",
+        ));
+        let focus = mode.ui.get_focused_component().unwrap();
+        let loader_focused = !Rc::ptr_eq(&focus, &mode.editor_handle.borrow());
+        let visible = frame.contains("Creating gist...") && loader_focused;
+        loader_observations.lock().unwrap().push(visible);
+        if visible {
+            focus.borrow_mut().handle_input(&"\x1b".into());
+        }
+    })
+    .unwrap();
+}
+
 async fn share_export_probe_loader(
     mode_id: Arc<std::sync::atomic::AtomicUsize>,
     loader_observations: Arc<Mutex<Vec<bool>>>,
@@ -7172,20 +7204,7 @@ async fn share_export_probe_loader(
             execution_mode: None,
             execute: Arc::new(|_, _, _, _, _| Box::pin(async { Err(HandlerError::new("render-only fixture")) })),
             render_call: Some(Arc::new(move |_, _, _| {
-                with_mode(mode_id.load(Ordering::SeqCst), |mode| {
-                    let frame = pi_tui::utils::strip_terminal_sequences(JsString::join(
-                        mode.editor_container.borrow_mut().render(80),
-                        "\n",
-                    ));
-                    let focus = mode.ui.get_focused_component().unwrap();
-                    let loader_focused = !Rc::ptr_eq(&focus, &mode.editor_handle.borrow());
-                    let visible = frame.contains("Creating gist...") && loader_focused;
-                    loader_observations.lock().unwrap().push(visible);
-                    if visible {
-                        focus.borrow_mut().handle_input(&"\x1b".into());
-                    }
-                })
-                .unwrap();
+                observe_share_export_loader(mode_id.load(Ordering::SeqCst), &loader_observations);
                 Ok(component(Text::new("export probe", 0, 0)))
             })),
             render_result: None,
@@ -9975,75 +9994,81 @@ async fn assert_pending_factory_keeps_editor(
 #[tokio::test(flavor = "current_thread")]
 async fn extension_ui_retained_done_after_rejection_preserves_unrelated_overlay() {
     tokio::task::LocalSet::new()
-        .run_until(async {
-            let (mode, _terminal, _faux, _temp) = build_mode().await;
-            let _events = start(&mode).await;
-            for overlay in [false, true] {
-                for synchronous in [false, true] {
-                    mode.editor().borrow_mut().set_text(&JsString::from("before")).unwrap();
-                    let retained = Rc::new(RefCell::new(None::<ExtensionUiDone>));
-                    let saved = retained.clone();
-                    let (send, receive) = tokio::sync::oneshot::channel();
-                    mode.show_extension_custom(
-                        Rc::new(move |_, done| {
-                            *saved.borrow_mut() = Some(done);
-                            if synchronous {
-                                Err(JsString::from("rejected"))
-                            } else {
-                                Ok(Box::pin(async { Err(JsString::from("rejected")) }))
-                            }
-                        }),
-                        Some(ExtensionUiCustomOptions {
-                            overlay: Some(overlay),
-                            ..Default::default()
-                        }),
-                        send,
-                    )
-                    .unwrap();
-                    tokio::task::yield_now().await;
-                    assert_eq!(receive.await.unwrap(), Err(CallbackError::new("rejected")));
-                    mode.editor()
-                        .borrow_mut()
-                        .set_text(&JsString::from("after rejection"))
-                        .unwrap();
-                    let unrelated = if overlay {
-                        Some(
-                            mode.extension_factory_context()
-                                .tui
-                                .show_overlay(Box::new(StaticWidget), None),
-                        )
-                    } else {
-                        None
-                    };
-                    let done = retained.borrow().clone().unwrap();
-                    done.call(None);
-                    assert_eq!(
-                        mode.ui.has_overlay_entries(),
-                        overlay,
-                        "Done after rejection must preserve unrelated overlays"
-                    );
-                    if let Some(unrelated) = unrelated {
-                        assert!(unrelated.is_focused());
-                        unrelated.hide();
-                    }
-                    assert_eq!(
-                        mode.editor().borrow().get_text().unwrap(),
-                        if overlay { "after rejection" } else { "before" }
-                    );
-                    mode.editor()
-                        .borrow_mut()
-                        .set_text(&JsString::from("after close"))
-                        .unwrap();
-                    done.call(None);
-                    assert_eq!(
-                        mode.editor().borrow().get_text().unwrap(),
-                        "after close",
-                        "only the first Done closes"
-                    );
-                }
-            }
-        })
+        .run_until(exercise_extension_ui_retained_done_after_rejection_preserves_unrelated_overlay())
         .await;
+}
+
+async fn exercise_extension_ui_retained_done_after_rejection_preserves_unrelated_overlay() {
+    let (mode, _terminal, _faux, _temp) = build_mode().await;
+    let _events = start(&mode).await;
+    for overlay in [false, true] {
+        for synchronous in [false, true] {
+            assert_retained_done_after_rejection(&mode, overlay, synchronous).await;
+        }
+    }
+}
+
+async fn assert_retained_done_after_rejection(mode: &InteractiveMode, overlay: bool, synchronous: bool) {
+    mode.editor().borrow_mut().set_text(&JsString::from("before")).unwrap();
+    let retained = Rc::new(RefCell::new(None::<ExtensionUiDone>));
+    let saved = retained.clone();
+    let (send, receive) = tokio::sync::oneshot::channel();
+    mode.show_extension_custom(
+        Rc::new(move |_, done| {
+            *saved.borrow_mut() = Some(done);
+            if synchronous {
+                Err(JsString::from("rejected"))
+            } else {
+                Ok(Box::pin(async { Err(JsString::from("rejected")) }))
+            }
+        }),
+        Some(ExtensionUiCustomOptions {
+            overlay: Some(overlay),
+            ..Default::default()
+        }),
+        send,
+    )
+    .unwrap();
+    tokio::task::yield_now().await;
+    assert_eq!(receive.await.unwrap(), Err(CallbackError::new("rejected")));
+    mode.editor()
+        .borrow_mut()
+        .set_text(&JsString::from("after rejection"))
+        .unwrap();
+    let unrelated = if overlay {
+        Some(
+            mode.extension_factory_context()
+                .tui
+                .show_overlay(Box::new(StaticWidget), None),
+        )
+    } else {
+        None
+    };
+    let done = retained.borrow().clone().unwrap();
+    done.call(None);
+    assert_eq!(
+        mode.ui.has_overlay_entries(),
+        overlay,
+        "Done after rejection must preserve unrelated overlays"
+    );
+    if let Some(unrelated) = unrelated {
+        assert!(unrelated.is_focused());
+        unrelated.hide();
+    }
+    assert_eq!(
+        mode.editor().borrow().get_text().unwrap(),
+        if overlay { "after rejection" } else { "before" }
+    );
+    mode.editor()
+        .borrow_mut()
+        .set_text(&JsString::from("after close"))
+        .unwrap();
+    done.call(None);
+    assert_eq!(
+        mode.editor().borrow().get_text().unwrap(),
+        "after close",
+        "only the first Done closes"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -10982,51 +11007,53 @@ async fn rejected_child_steering_shows_the_coordinator_error() {
 #[tokio::test(flavor = "current_thread")]
 async fn escape_cancellation_reports_the_returned_child_outcome() {
     tokio::task::LocalSet::new()
-        .run_until(async {
-            for (outcome, expected) in [
-                (Ok(AgentLifecycle::Aborted), "Cancelled writer."),
-                (Ok(AgentLifecycle::Cancelling), "Cancellation requested for writer."),
-                (
-                    Err(JsString::from("mutation_rejected")),
-                    "Could not cancel writer: mutation_rejected",
-                ),
-            ] {
-                let store = test_store();
-                let id = spawn_agent(&store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
-                let mut child = store.get_agent(&id).unwrap();
-                child.parent_id = Some("main".into());
-                child.revision += 1;
-                store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
-                let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
-                    StaticResourceLoader::new(),
-                    None,
-                    SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
-                    Vec::new(),
-                    serde_json::Map::new(),
-                    false,
-                    TestModeSetup {
-                        multi_agent_store: Some(store.clone()),
-                        cancel_multi_agent: Some(Arc::new(move |_| {
-                            let outcome = outcome.clone();
-                            Box::pin(async move { Ok(outcome) })
-                        })),
-                        ..Default::default()
-                    },
-                )
-                .await;
-                assert!(matches!(
-                    store.select_agent_view_with_status(&id),
-                    crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
-                ));
-                assert!(mode.cancel_selected_agent_turn());
-                for _ in 0..20 {
-                    tokio::task::yield_now().await;
-                }
-                let shown = chat_text(&mode) + &status_text(&mode);
-                assert!(shown.contains(expected), "{expected}: {shown:?}");
-            }
-        })
+        .run_until(exercise_escape_cancellation_reports_the_returned_child_outcome())
         .await;
+}
+
+async fn exercise_escape_cancellation_reports_the_returned_child_outcome() {
+    for (outcome, expected) in [
+        (Ok(AgentLifecycle::Aborted), "Cancelled writer."),
+        (Ok(AgentLifecycle::Cancelling), "Cancellation requested for writer."),
+        (
+            Err(JsString::from("mutation_rejected")),
+            "Could not cancel writer: mutation_rejected",
+        ),
+    ] {
+        let store = test_store();
+        let id = spawn_agent(&store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
+        let mut child = store.get_agent(&id).unwrap();
+        child.parent_id = Some("main".into());
+        child.revision += 1;
+        store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+        let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
+            StaticResourceLoader::new(),
+            None,
+            SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+            Vec::new(),
+            serde_json::Map::new(),
+            false,
+            TestModeSetup {
+                multi_agent_store: Some(store.clone()),
+                cancel_multi_agent: Some(Arc::new(move |_| {
+                    let outcome = outcome.clone();
+                    Box::pin(async move { Ok(outcome) })
+                })),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(matches!(
+            store.select_agent_view_with_status(&id),
+            crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
+        ));
+        assert!(mode.cancel_selected_agent_turn());
+        for () in std::iter::repeat_n((), 20) {
+            tokio::task::yield_now().await;
+        }
+        let shown = chat_text(&mode) + &status_text(&mode);
+        assert!(shown.contains(expected), "{expected}: {shown:?}");
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -12644,77 +12671,79 @@ fn assert_header_expansion_children(mode: &InteractiveMode, expanded: bool) {
 #[tokio::test(flavor = "current_thread")]
 async fn registered_header_expands_with_resources_and_chat_and_restores_builtin() {
     tokio::task::LocalSet::new()
-        .run_until(async {
-            let (mode, _terminal, _faux, _temp) = build_mode().await;
-            mode.build_header();
-            let compact = mode.header_container.borrow_mut().render(100);
-            mode.loaded_resources_container
-                .borrow_mut()
-                .add_child(component(ExpandableText::new(
-                    || "resource-collapsed".into(),
-                    || "resource-expanded".into(),
-                    false,
-                    0,
-                    0,
-                )));
-            mode.chat_container
-                .borrow_mut()
-                .add_child(component(ExpandableText::new(
-                    || "chat-collapsed".into(),
-                    || "chat-expanded".into(),
-                    false,
-                    0,
-                    0,
-                )));
-            mode.chat_container
-                .borrow_mut()
-                .add_child(component(Text::new("plain child", 0, 0)));
-            mode.set_tools_expanded(true).unwrap();
-            let expanded = mode.header_container.borrow_mut().render(100);
-            assert_ne!(expanded, compact);
-            assert_header_expansion_children(&mode, true);
-            for expandable in [true, false] {
-                mode.set_tools_expanded(true).unwrap();
-                mode.set_extension_header(Some(Arc::new(move |_| {
-                    let expanded = Rc::new(Cell::new(false));
-                    let set_expanded: Option<HeaderExpansionHandler> = expandable.then(|| {
-                        let expanded = expanded.clone();
-                        let handler: HeaderExpansionHandler = Rc::new(move |value| {
-                            expanded.set(value);
-                            Ok(())
-                        });
-                        handler
-                    });
-                    Ok(crate::core::extensions::types::ExtensionUiHeader {
-                        component: Box::new(ExpansionHeaderFixture { expanded, expandable }),
-                        set_expanded,
-                    })
-                })))
-                .unwrap();
-                assert_registered_header_frame(&mode, if expandable { "custom-expanded" } else { "custom" });
-                for flag in [true, false, true] {
-                    mode.set_tools_expanded(flag).unwrap();
-                    let expected = match (expandable, flag) {
-                        (true, true) => "custom-expanded",
-                        (true, false) => "custom-collapsed",
-                        (false, _) => "custom",
-                    };
-                    assert_registered_header_frame(&mode, expected);
-                    assert_header_expansion_children(&mode, flag);
-                }
-            }
-            mode.set_extension_header(None).unwrap();
-            assert_eq!(mode.header_container.borrow_mut().render(100), expanded);
-            mode.set_tools_expanded(false).unwrap();
-            assert_eq!(mode.header_container.borrow_mut().render(100), compact);
-            assert_header_expansion_children(&mode, false);
-            assert_eq!(
-                mode.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_output_pad),
-                1
-            );
-            mode.stop().unwrap();
-        })
+        .run_until(exercise_registered_header_expands_with_resources_and_chat_and_restores_builtin())
         .await;
+}
+
+async fn exercise_registered_header_expands_with_resources_and_chat_and_restores_builtin() {
+    let (mode, _terminal, _faux, _temp) = build_mode().await;
+    mode.build_header();
+    let compact = mode.header_container.borrow_mut().render(100);
+    mode.loaded_resources_container
+        .borrow_mut()
+        .add_child(component(ExpandableText::new(
+            || "resource-collapsed".into(),
+            || "resource-expanded".into(),
+            false,
+            0,
+            0,
+        )));
+    mode.chat_container
+        .borrow_mut()
+        .add_child(component(ExpandableText::new(
+            || "chat-collapsed".into(),
+            || "chat-expanded".into(),
+            false,
+            0,
+            0,
+        )));
+    mode.chat_container
+        .borrow_mut()
+        .add_child(component(Text::new("plain child", 0, 0)));
+    mode.set_tools_expanded(true).unwrap();
+    let expanded = mode.header_container.borrow_mut().render(100);
+    assert_ne!(expanded, compact);
+    assert_header_expansion_children(&mode, true);
+    for expandable in [true, false] {
+        mode.set_tools_expanded(true).unwrap();
+        mode.set_extension_header(Some(Arc::new(move |_| {
+            let expanded = Rc::new(Cell::new(false));
+            let set_expanded: Option<HeaderExpansionHandler> = expandable.then(|| {
+                let expanded = expanded.clone();
+                let handler: HeaderExpansionHandler = Rc::new(move |value| {
+                    expanded.set(value);
+                    Ok(())
+                });
+                handler
+            });
+            Ok(crate::core::extensions::types::ExtensionUiHeader {
+                component: Box::new(ExpansionHeaderFixture { expanded, expandable }),
+                set_expanded,
+            })
+        })))
+        .unwrap();
+        assert_registered_header_frame(&mode, if expandable { "custom-expanded" } else { "custom" });
+        for flag in [true, false, true] {
+            mode.set_tools_expanded(flag).unwrap();
+            let expected = match (expandable, flag) {
+                (true, true) => "custom-expanded",
+                (true, false) => "custom-collapsed",
+                (false, _) => "custom",
+            };
+            assert_registered_header_frame(&mode, expected);
+            assert_header_expansion_children(&mode, flag);
+        }
+    }
+    mode.set_extension_header(None).unwrap();
+    assert_eq!(mode.header_container.borrow_mut().render(100), expanded);
+    mode.set_tools_expanded(false).unwrap();
+    assert_eq!(mode.header_container.borrow_mut().render(100), compact);
+    assert_header_expansion_children(&mode, false);
+    assert_eq!(
+        mode.settings(pi_coding_agent_core::core::settings_manager::SettingsManager::get_output_pad),
+        1
+    );
+    mode.stop().unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]

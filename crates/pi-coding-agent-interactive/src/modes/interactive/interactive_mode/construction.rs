@@ -273,6 +273,10 @@ impl InteractiveMode {
             .and_then(|result| result);
             Box::pin(async move { result })
         })));
+        self.install_session_rebind_hook(id);
+    }
+
+    fn install_session_rebind_hook(&self, id: usize) {
         self.runtime.set_rebind_session(Some(Arc::new(move |_| {
             let (respond, receiver) = tokio::sync::oneshot::channel();
             with_mode(id, |mode| {
@@ -280,13 +284,7 @@ impl InteractiveMode {
                     let result = mode.rebind_current_session(true).await;
                     mode.finish_footer_rebind().await;
                     if result.is_ok() {
-                        for diagnostic in mode.runtime.take_unreported_diagnostics() {
-                            match diagnostic.diagnostic_type.as_str() {
-                                "error" => mode.show_error(diagnostic.message),
-                                "warning" => mode.show_warning(diagnostic.message),
-                                _ => mode.show_status(diagnostic.message),
-                            }
-                        }
+                        mode.report_rebind_diagnostics();
                     }
                     let _ = respond.send(result);
                 });
@@ -298,6 +296,16 @@ impl InteractiveMode {
                     .map_err(|_| CallbackError::new("Agent session runtime is not available"))?
             })
         })));
+    }
+
+    fn report_rebind_diagnostics(&self) {
+        for diagnostic in self.runtime.take_unreported_diagnostics() {
+            match diagnostic.diagnostic_type.as_str() {
+                "error" => self.show_error(diagnostic.message),
+                "warning" => self.show_warning(diagnostic.message),
+                _ => self.show_status(diagnostic.message),
+            }
+        }
     }
 
     pub(super) fn spawn_pending_ui_requests(self: &Rc<Self>) -> Result<(), CallbackError> {

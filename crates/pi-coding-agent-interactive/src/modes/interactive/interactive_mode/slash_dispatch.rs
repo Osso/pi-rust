@@ -36,14 +36,26 @@ impl InteractiveMode {
         if clears_before {
             self.clear_editor()?;
         }
-        match command.as_str() {
-            "hotkeys" => self.handle_hotkeys_command(),
-            "settings" => {
-                self.show_settings_selector();
+        if command == "continue" {
+            if self.session().is_streaming() {
+                self.cancel_streaming_and_submit_queued_messages().await?;
+                return Ok(true);
             }
-            "scoped-models" => {
-                self.show_models_selector()?;
+            self.clear_editor()?;
+            if let Err(error) = self.session().continue_run().await {
+                self.show_error(error.message());
             }
+        } else if !self.dispatch_slash_command(&command, args).await? {
+            return Ok(false);
+        }
+        if !clears_before {
+            self.clear_editor()?;
+        }
+        Ok(true)
+    }
+
+    async fn dispatch_slash_command(&self, command: &str, args: &JsString) -> Result<bool, CallbackError> {
+        match command {
             "model" => {
                 let search = (!args.is_empty()).then(|| args.to_owned());
                 self.handle_model_command(search).await?;
@@ -54,25 +66,10 @@ impl InteractiveMode {
             "import" => {
                 self.handle_import_command(js_format!("/import {}", args)).await?;
             }
-            "share" => {
-                self.handle_share_command().await;
-            }
-            "copy" => {
-                self.handle_copy_command().await;
-            }
             "cd" => {
                 self.handle_cd_command(js_format!("/cd {}", args)).await;
             }
             "name" => self.handle_name_command(args)?,
-            "unname" => self.handle_unname_command()?,
-            "session" => self.handle_session_command(),
-            "tools" => self.handle_tools_command(),
-            "extensions" => self.handle_extensions_command(),
-            "changelog" => self.handle_changelog_command()?,
-            "fork" => self.show_user_message_selector(),
-            "clone" => self.handle_clone_command().await?,
-            "tree" => self.show_tree_selector(None, None),
-            "trust" => self.show_trust_selector(),
             "login" => {
                 if args.is_empty() {
                     self.show_oauth_selector(false);
@@ -80,35 +77,58 @@ impl InteractiveMode {
                     self.handle_login_command(args).await;
                 }
             }
-            "logout" => self.show_oauth_selector(true),
-            "new" => self.handle_clear_command().await,
-            "continue" => {
-                if self.session().is_streaming() {
-                    self.cancel_streaming_and_submit_queued_messages().await?;
-                    return Ok(true);
-                }
-                self.clear_editor()?;
-                if let Err(error) = self.session().continue_run().await {
-                    self.show_error(error.message());
-                }
-            }
             "compact" => {
                 let instructions = (!args.is_empty()).then(|| JsString::from(args));
                 self.handle_compact_command(instructions).await;
             }
+            _ => return self.dispatch_no_argument_command(command).await,
+        }
+        Ok(true)
+    }
+
+    async fn dispatch_no_argument_command(&self, command: &str) -> Result<bool, CallbackError> {
+        match command {
+            "share" => {
+                self.handle_share_command().await;
+            }
+            "copy" => {
+                self.handle_copy_command().await;
+            }
+            "unname" => self.handle_unname_command()?,
+            "clone" => self.handle_clone_command().await?,
+            "new" => self.handle_clear_command().await,
             "reload" => self.handle_reload_command().await,
+            "scoped-models" => {
+                self.show_models_selector()?;
+            }
+            "changelog" => self.handle_changelog_command()?,
+            _ => return Ok(self.dispatch_simple_slash_command(command)),
+        }
+        Ok(true)
+    }
+
+    fn dispatch_simple_slash_command(&self, command: &str) -> bool {
+        match command {
+            "hotkeys" => self.handle_hotkeys_command(),
+            "settings" => {
+                self.show_settings_selector();
+            }
+            "session" => self.handle_session_command(),
+            "tools" => self.handle_tools_command(),
+            "extensions" => self.handle_extensions_command(),
+            "fork" => self.show_user_message_selector(),
+            "tree" => self.show_tree_selector(None, None),
+            "trust" => self.show_trust_selector(),
+            "logout" => self.show_oauth_selector(true),
             "resume" => self.show_session_selector(),
             "agents" => self.show_agent_switcher(),
             "quit" => self.shutdown_requested.set(true),
             "arminsayshi" => self.handle_armin_says_hi(),
             "dementedelves" => self.handle_demented_delves(),
             // Extension commands and templates reach `session.prompt` like ordinary text.
-            _ => return Ok(false),
+            _ => return false,
         }
-        if !clears_before {
-            self.clear_editor()?;
-        }
-        Ok(true)
+        true
     }
 
     pub(super) fn to_settings_queue_mode(mode: QueueMode) -> SteeringMode {
