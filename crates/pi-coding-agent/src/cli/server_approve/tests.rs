@@ -66,6 +66,7 @@ fn server_state() -> ServerState {
         hub_request: Mutex::new(None),
         devices: None,
         crashed_sessions: None,
+        restoring: Default::default(),
     }
 }
 

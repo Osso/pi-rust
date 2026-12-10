@@ -40,6 +40,7 @@ impl Fixture {
             allow_remote_execution: false,
             hub_request: Mutex::new(hub_request),
             crashed_sessions: None,
+            restoring: Default::default(),
             devices: None,
         });
         Self {

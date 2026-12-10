@@ -316,6 +316,8 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
         shutdown_receiver,
     ));
     let load_task = tokio::spawn(load_timer(Arc::clone(&state)));
+    // Before any client is served: an attach to a session still waiting for its restore waits for it.
+    state.restoring.mark_recorded();
     let restore_task = tokio::spawn(reopen_server_sessions(Arc::clone(&state)));
     let crash_restart_task = tokio::spawn(restart_crashed_sessions(Arc::clone(&state), crashed_receiver));
     let spoke_link = launch_configured_spoke(&settings, &host_id, &state, &clients)?;
@@ -416,6 +418,7 @@ fn initialize_server_state(
         allow_remote_execution: settings.allow_remote_execution,
         hub_request: Mutex::new(None),
         crashed_sessions: Some(crashed_sessions),
+        restoring: Default::default(),
         devices: load_device_registry(settings, clients)?,
     });
     let local_request = create_local_hub_request(&state);
