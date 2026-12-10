@@ -262,44 +262,38 @@ pub fn format_package_list(packages: &[crate::core::package_manager::ConfiguredP
     if packages.is_empty() {
         return chalk.dim("No packages installed.");
     }
-    let mut lines: Vec<JsString> = Vec::new();
-    let user_packages: Vec<_> = packages
-        .iter()
-        .filter(|package| package.scope == crate::core::package_manager::InstalledScope::User)
-        .collect();
-    let project_packages: Vec<_> = packages
-        .iter()
-        .filter(|package| package.scope == crate::core::package_manager::InstalledScope::Project)
-        .collect();
+    use crate::core::package_manager::InstalledScope;
 
-    let format_package = |package: &crate::core::package_manager::ConfiguredPackage, lines: &mut Vec<JsString>| {
-        let display = if package.filtered {
-            pi_js_compat::js_format!("{} (filtered)", package.source)
-        } else {
-            package.source.clone()
-        };
-        lines.push(pi_js_compat::js_format!("  {}", display));
-        if let Some(installed_path) = &package.installed_path {
-            lines.push(chalk.dim(&pi_js_compat::js_format!("    {}", installed_path)));
+    let groups = [
+        (InstalledScope::User, "User packages:"),
+        (InstalledScope::Project, "Project packages:"),
+    ];
+    let sections = groups.into_iter().filter_map(|(scope, title)| {
+        let mut group = packages.iter().filter(|package| package.scope == scope).peekable();
+        group.peek()?;
+        let mut lines = vec![chalk.bold(title)];
+        for package in group {
+            append_package_lines(package, &chalk, &mut lines);
         }
+        Some(JsString::join(lines, "\n"))
+    });
+    JsString::join(sections.collect::<Vec<_>>(), "\n\n")
+}
+
+fn append_package_lines(
+    package: &crate::core::package_manager::ConfiguredPackage,
+    chalk: &Chalk,
+    lines: &mut Vec<JsString>,
+) {
+    let display = if package.filtered {
+        pi_js_compat::js_format!("{} (filtered)", package.source)
+    } else {
+        package.source.clone()
     };
-
-    if !user_packages.is_empty() {
-        lines.push(chalk.bold("User packages:"));
-        for package in &user_packages {
-            format_package(package, &mut lines);
-        }
+    lines.push(pi_js_compat::js_format!("  {}", display));
+    if let Some(installed_path) = &package.installed_path {
+        lines.push(chalk.dim(&pi_js_compat::js_format!("    {}", installed_path)));
     }
-    if !project_packages.is_empty() {
-        if !user_packages.is_empty() {
-            lines.push(JsString::default());
-        }
-        lines.push(chalk.bold("Project packages:"));
-        for package in &project_packages {
-            format_package(package, &mut lines);
-        }
-    }
-    JsString::join(lines, "\n")
 }
 
 /// `selectConfig` request handed to the config TUI.

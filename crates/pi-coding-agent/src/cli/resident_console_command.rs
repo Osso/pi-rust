@@ -339,21 +339,24 @@ impl ResidentConsoleUi {
             ResidentConsoleEvent::MessageEnd {
                 message,
                 runtime_message_marker,
-            } => {
-                if let AgentMessage::Assistant(assistant) = &message {
-                    if is_duplicate_turn_assistant_message(None, runtime_message_marker) {
-                        self.remove_streaming_assistant();
-                    } else {
-                        if self.streaming_assistant.borrow().is_none() {
-                            self.start_message(&message, runtime_message_marker);
-                        }
-                        self.update_streaming_assistant(assistant);
-                        *self.streaming_assistant.borrow_mut() = None;
-                    }
-                }
-            }
+            } => self.finish_assistant_message(&message, runtime_message_marker),
             ResidentConsoleEvent::Other => {}
         }
+    }
+
+    fn finish_assistant_message(&self, message: &AgentMessage, marker: Option<RuntimeMessageMarker>) {
+        let AgentMessage::Assistant(assistant) = message else {
+            return;
+        };
+        if is_duplicate_turn_assistant_message(None, marker) {
+            self.remove_streaming_assistant();
+            return;
+        }
+        if self.streaming_assistant.borrow().is_none() {
+            self.start_message(message, marker);
+        }
+        self.update_streaming_assistant(assistant);
+        *self.streaming_assistant.borrow_mut() = None;
     }
 
     fn start_message(&self, message: &AgentMessage, marker: Option<RuntimeMessageMarker>) {

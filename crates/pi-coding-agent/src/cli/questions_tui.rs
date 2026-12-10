@@ -407,37 +407,24 @@ impl QuestionsApp {
 
     fn handle_selected(&mut self, option: &JsString) {
         match self.view.clone() {
-            ViewState::AgentDetail(entry) => {
-                if option == BACK {
-                    self.show_list(false);
-                } else {
-                    self.show_answer_panel(entry);
-                }
-            }
-            ViewState::UserDetail(entry) => {
-                if option == ASK_FOLLOW_UP {
-                    self.show_input(
-                        &js_format!("Follow-up to {}", entry.ref_id),
-                        ViewState::FollowUpInput(entry),
-                    );
-                } else {
-                    self.show_list(false);
-                }
-            }
+            ViewState::AgentDetail(entry) if option != BACK => self.show_answer_panel(entry),
+            ViewState::UserDetail(entry) if option == ASK_FOLLOW_UP => self.show_input(
+                &js_format!("Follow-up to {}", entry.ref_id),
+                ViewState::FollowUpInput(entry),
+            ),
+            ViewState::TargetSelector(_) if option == MANUAL_TARGET => self.show_input(
+                &"Session (host:session-id, or session-id on this host)".into(),
+                ViewState::ManualTargetInput,
+            ),
             ViewState::TargetSelector(targets) => {
-                if option == MANUAL_TARGET {
-                    self.show_input(
-                        &"Session (host:session-id, or session-id on this host)".into(),
-                        ViewState::ManualTargetInput,
-                    );
-                } else if let Some(target) = targets.get(option) {
-                    self.show_input(
-                        &js_format!("Question for {}", describe_address(&target.session)),
-                        ViewState::AskInput(target.session.clone()),
-                    );
-                } else {
+                let Some(target) = targets.get(option) else {
                     self.show_list(false);
-                }
+                    return;
+                };
+                self.show_input(
+                    &js_format!("Question for {}", describe_address(&target.session)),
+                    ViewState::AskInput(target.session.clone()),
+                );
             }
             _ => self.show_list(false),
         }

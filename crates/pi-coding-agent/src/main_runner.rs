@@ -1459,36 +1459,39 @@ async fn handle_runtime_metadata_commands(
         return Ok(Some(0));
     }
 
-    if parsed.list_tools == Some(true) || parsed.list_extensions == Some(true) {
-        session
-            .bind_extensions(ExtensionBindings::default())
-            .await
-            .map_err(CallbackError::from)?;
-        // Binding can report diagnostics too, so collect them afterward.
-        write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
-        if startup_failed {
-            return Ok(Some(1));
-        }
-        if parsed.list_tools == Some(true) {
-            let tools: Vec<crate::core::extensions::types::ToolInfo> = session
-                .get_all_tools()
-                .into_iter()
-                .map(|tool| crate::core::extensions::types::ToolInfo {
-                    name: tool.name,
-                    description: tool.description,
-                    parameters: tool.parameters,
-                    prompt_guidelines: (!tool.prompt_guidelines.is_empty()).then_some(tool.prompt_guidelines),
-                    source_info: tool.source_info,
-                })
-                .collect();
-            write_stdout(list_tools(&tools, &session.get_active_tool_names()));
-        } else {
-            write_stdout(list_extensions(&resource_loader.get_extensions().extensions));
-        }
-        return Ok(Some(0));
+    if parsed.list_tools != Some(true) && parsed.list_extensions != Some(true) {
+        return Ok(None);
     }
+    session
+        .bind_extensions(ExtensionBindings::default())
+        .await
+        .map_err(CallbackError::from)?;
+    // Binding can report diagnostics too, so collect them afterward.
+    write_diagnostics_to_stderr(&take_unreported_diagnostics(runtime));
+    if startup_failed {
+        return Ok(Some(1));
+    }
+    if parsed.list_tools == Some(true) {
+        write_session_tool_list(session);
+    } else {
+        write_stdout(list_extensions(&resource_loader.get_extensions().extensions));
+    }
+    Ok(Some(0))
+}
 
-    Ok(None)
+fn write_session_tool_list(session: &crate::core::agent_session::AgentSession) {
+    let tools: Vec<_> = session
+        .get_all_tools()
+        .into_iter()
+        .map(|tool| crate::core::extensions::types::ToolInfo {
+            name: tool.name,
+            description: tool.description,
+            parameters: tool.parameters,
+            prompt_guidelines: (!tool.prompt_guidelines.is_empty()).then_some(tool.prompt_guidelines),
+            source_info: tool.source_info,
+        })
+        .collect();
+    write_stdout(list_tools(&tools, &session.get_active_tool_names()));
 }
 
 async fn prepare_main_input(
@@ -1531,13 +1534,6 @@ async fn dispatch_main_mode(
     orchestration: Option<FirstPartyOrchestration>,
     model_fallback_message: Option<JsString>,
 ) -> Result<Option<i32>, CallbackError> {
-    let StartedMainRuntime {
-        migrations,
-        control_db_path,
-        session_cwd,
-        control_message,
-        runtime,
-    } = started;
     if app_mode != AppMode::Interactive
         && app_mode != AppMode::Rpc
         && let Some(message) = model_fallback_message.as_ref()
@@ -1552,8 +1548,11 @@ async fn dispatch_main_mode(
         return Ok(Some(1));
     }
 
-    let controls =
-        create_interactive_orchestration_controls(orchestration.as_ref(), control_db_path.clone(), runtime.clone());
+    let controls = create_interactive_orchestration_controls(
+        orchestration.as_ref(),
+        started.control_db_path.clone(),
+        started.runtime.clone(),
+    );
     if app_mode == AppMode::Rpc {
         print_timings();
         let agents = orchestration.as_ref().map(|orchestration| RpcAgentControls {
@@ -1562,37 +1561,18 @@ async fn dispatch_main_mode(
             steer_multi_agent: Some(Arc::clone(&controls.steer_multi_agent)),
             wake_wait_agents_after_steering: controls.wake_wait_agents_after_steering.clone(),
         });
-        run_rpc_mode(runtime, agents).await?;
+        run_rpc_mode(started.runtime, agents).await?;
         return Ok(None);
     }
     if app_mode == AppMode::Interactive {
-        let auto_trust_on_reload_cwd = if parsed.project_trust_override.is_none()
-            && !has_trust_requiring_project_resources(&session_cwd).map_err(CallbackError::from)?
-        {
-            Some(session_cwd.clone())
-        } else {
-            None
-        };
-        let options = InteractiveModeOptions {
-            migrated_providers: migrations.migrated_auth_providers.clone(),
-            model_fallback_message: model_fallback_message.clone(),
-            auto_trust_on_reload_cwd,
-            initial_message: initial.initial_message.clone(),
-            initial_images: initial.initial_images.clone(),
-            initial_messages: parsed.messages.iter().map(JsString::from).collect(),
-            control_message,
-            verbose: parsed.verbose.is_some_and(|value| value),
-            control_db_path: Some(control_db_path.clone()),
-            multi_agent_store: orchestration
-                .as_ref()
-                .map(|orchestration| Arc::clone(&orchestration.store)),
-            multi_agent_runtime_handles: orchestration
-                .as_ref()
-                .map(|orchestration| orchestration.runtime_handles.clone()),
-            wake_wait_agents_after_steering: controls.wake_wait_agents_after_steering,
-            steer_multi_agent: Some(controls.steer_multi_agent),
-            cancel_multi_agent: controls.cancel_multi_agent,
-        };
+        let (runtime, options) = prepare_interactive_dispatch(
+            started,
+            parsed,
+            initial,
+            orchestration.as_ref(),
+            model_fallback_message,
+            controls,
+        )?;
         return run_main_interactive(runtime, options, orchestration, startup_benchmark).await;
     }
 
@@ -1602,7 +1582,7 @@ async fn dispatch_main_mode(
         _ => PrintMode::Text,
     };
     let result = run_print_mode(
-        runtime,
+        started.runtime,
         PrintModeOptions {
             mode: print_mode,
             messages: parsed.messages.iter().map(JsString::from).collect(),
@@ -1614,6 +1594,40 @@ async fn dispatch_main_mode(
     stop_theme_watcher();
     restore_stdout();
     Ok((result != 0).then_some(result))
+}
+
+fn prepare_interactive_dispatch(
+    started: StartedMainRuntime,
+    parsed: &Args,
+    initial: InitialMessageResult,
+    orchestration: Option<&FirstPartyOrchestration>,
+    model_fallback_message: Option<JsString>,
+    controls: InteractiveOrchestrationControls,
+) -> Result<(AgentSessionRuntime, InteractiveModeOptions), CallbackError> {
+    let auto_trust_on_reload_cwd = if parsed.project_trust_override.is_none()
+        && !has_trust_requiring_project_resources(&started.session_cwd).map_err(CallbackError::from)?
+    {
+        Some(started.session_cwd)
+    } else {
+        None
+    };
+    let options = InteractiveModeOptions {
+        migrated_providers: started.migrations.migrated_auth_providers,
+        model_fallback_message,
+        auto_trust_on_reload_cwd,
+        initial_message: initial.initial_message,
+        initial_images: initial.initial_images,
+        initial_messages: parsed.messages.iter().map(JsString::from).collect(),
+        control_message: started.control_message,
+        verbose: parsed.verbose.is_some_and(|value| value),
+        control_db_path: Some(started.control_db_path),
+        multi_agent_store: orchestration.map(|orchestration| Arc::clone(&orchestration.store)),
+        multi_agent_runtime_handles: orchestration.map(|orchestration| orchestration.runtime_handles.clone()),
+        wake_wait_agents_after_steering: controls.wake_wait_agents_after_steering,
+        steer_multi_agent: Some(controls.steer_multi_agent),
+        cancel_multi_agent: controls.cancel_multi_agent,
+    };
+    Ok((started.runtime, options))
 }
 
 async fn run_main_interactive(

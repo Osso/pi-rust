@@ -197,24 +197,32 @@ async fn write_stdin(
     while let Some(write) = lines.recv().await {
         let StdinWrite { line, written } = write;
         if let Err(error) = writer.write_all(line.as_bytes()).await {
-            let mut sync = inner.sync.lock().expect("sync state poisoned");
-            let failure = sync.exit_error.clone().unwrap_or_else(|| RpcClientError::StdinError {
-                message: encode_node_utf8(&pi_js_compat::node_fs::node_stream_error_record(&error, "write").message),
-                stderr: sync.stderr.clone(),
-            });
-            if let Some(written) = written {
-                let _ = written.send(Err(failure.clone()));
-            }
-            if sync.active_generation != Some(generation) {
-                return;
-            }
-            sync.exit_error = Some(failure.clone());
-            reject_pending(&mut sync, &failure);
+            reject_stdin_write(&inner, generation, &error, written);
             return;
         }
         if let Some(written) = written {
             let _ = written.send(Ok(()));
         }
+    }
+}
+
+fn reject_stdin_write(
+    inner: &ClientInner,
+    generation: u64,
+    error: &std::io::Error,
+    written: Option<oneshot::Sender<Result<(), RpcClientError>>>,
+) {
+    let mut sync = inner.sync.lock().expect("sync state poisoned");
+    let failure = sync.exit_error.clone().unwrap_or_else(|| RpcClientError::StdinError {
+        message: encode_node_utf8(&pi_js_compat::node_fs::node_stream_error_record(error, "write").message),
+        stderr: sync.stderr.clone(),
+    });
+    if let Some(written) = written {
+        let _ = written.send(Err(failure.clone()));
+    }
+    if sync.active_generation == Some(generation) {
+        sync.exit_error = Some(failure.clone());
+        reject_pending(&mut sync, &failure);
     }
 }
 

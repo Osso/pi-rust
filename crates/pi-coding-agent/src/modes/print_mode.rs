@@ -146,23 +146,26 @@ async fn run_print_body(state: &Arc<PrintState>, options: &PrintModeOptions) -> 
             write_json_line(&header);
         }
     }
-    match run_prompts(state, options).await {
-        Ok(last_prompt_added_messages) => {
-            let assistant_message = find_last_printable_assistant_message(&state.current_session().state().messages);
-            if assistant_message.as_ref().is_some_and(report_assistant_error) {
-                Ok(1)
-            } else if state.mode == PrintMode::Text && last_prompt_added_messages {
-                Ok(write_text_result(assistant_message))
-            } else {
-                Ok(0)
-            }
-        }
+    let last_prompt_added_messages = match run_prompts(state, options).await {
+        Ok(added) => added,
         Err(error) => {
             let message = error.error_or_string_message()?;
             eprintln!("{}", encode_node_utf8(&message));
-            Ok(1)
+            return Ok(1);
         }
+    };
+    Ok(write_print_outcome(state, last_prompt_added_messages))
+}
+
+fn write_print_outcome(state: &PrintState, last_prompt_added_messages: bool) -> i32 {
+    let assistant_message = find_last_printable_assistant_message(&state.current_session().state().messages);
+    if assistant_message.as_ref().is_some_and(report_assistant_error) {
+        return 1;
     }
+    if state.mode == PrintMode::Text && last_prompt_added_messages {
+        return write_text_result(assistant_message);
+    }
+    0
 }
 
 async fn run_prompts(state: &Arc<PrintState>, options: &PrintModeOptions) -> Result<bool, CallbackError> {
