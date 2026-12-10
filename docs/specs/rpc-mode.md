@@ -55,6 +55,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Emit exact fire-and-forget UI requests without retaining editor state; check asynchronous shutdown after command/prompt completion or agent settlement, defer while commands are in flight or the session is streaming, and let an active disposal finish on repeated requests.
 - [x] Send `questions` requests with blocking/tool-call options, preserve optional option `preview`, include `review: "supervisor"` if the questions were also posted to the Supervisor, and emit `extension_ui_update` with `review: "escalated"` when the Supervisor escalates while the dialog remains pending. Parse answers and emit `extension_ui_dismiss` when an abort or timeout settles the dialog.
 - [x] Emit `working_status` events for `setWorkingMessage` calls, including omission when the message is undefined.
+- [x] Shutdown (stdin EOF, `end_worker` on a tool session) aborts every running `call_tool`, so its tool stops its child process instead of keeping the worker and the child alive (live 2026-12-10: a hung `browser-cli` outlived its stopped tool-session worker).
 
 ## How it works
 - [Source/branch traceability](../porting/traceability/rpc-mode.md)
@@ -76,6 +77,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_mode_command_matrix`: command responses and events match the expected native wire frames.
 - `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_switch_session_restores_the_original_session_and_rebinds_events`: switching restores the session and event routing.
 - `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_startup_eof_cancels_pending_dialogs_and_shuts_down`: EOF cancels the startup dialog and ends the process.
+- `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_stdin_eof_stops_the_child_of_a_running_call_tool`: stdin EOF during a `bash` call_tool ends the worker and the tool's child.
 - `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_interrupt_preserves_queued_images`: interrupt preserves queued images.
 - `crates/pi-coding-agent/tests/main_process.rs`: `rpc_replies_to_final_state_query_at_stdin_eof` requires the final state response and exit 0 with and without a trailing newline.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: `rpc_agent_controls_accept_server_steering_and_a_shared_store`, `rpc_agent_store_updates_emit_the_current_snapshot`, `agent_commands_list_transcripts_and_route_steering`, `dialog_after_stdin_eof_returns_default_without_emitting_request`, and dialog behavior tests.

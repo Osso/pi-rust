@@ -20,7 +20,7 @@ use pi_agent_core::agent::types::AgentEvent;
 use pi_ai::request::{BoxFuture, CallbackError};
 use pi_ai::types::InputSource;
 use pi_ai::utils::random_uuid::random_uuid;
-use pi_js_compat::abort::AbortSignal;
+use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use serde::Serialize;
 use tokio::sync::oneshot;
@@ -94,6 +94,8 @@ struct RpcState {
     shutdown_wake: tokio::sync::Notify,
     subscriptions: Mutex<Option<Subscriptions>>,
     input: Mutex<Option<JsonlLineReader>>,
+    /// Aborted at shutdown so `call_tool` tools stop their children instead of keeping the process alive.
+    tool_calls: AbortController,
 }
 
 impl RpcState {
@@ -205,6 +207,7 @@ fn create_rpc_state(runtime: AgentSessionRuntime, agents: Option<RpcAgentControl
         shutdown_wake: tokio::sync::Notify::new(),
         subscriptions: Mutex::new(None),
         input: Mutex::new(None),
+        tool_calls: AbortController::new(),
     })
 }
 
@@ -579,6 +582,7 @@ async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
         return;
     }
     state.clear_subscriptions();
+    state.tool_calls.abort(None);
     state
         .runtime
         .clone()

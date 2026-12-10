@@ -136,6 +136,52 @@ fn rpc_call_tool_returns_success_and_inactive_responses() {
     s.finish("rpc_call_tool_returns_success_and_inactive_responses");
 }
 
+/// A remote tool session stops its worker by closing stdin; the running tool's child must not outlive the worker.
+#[test]
+fn rpc_stdin_eof_stops_the_child_of_a_running_call_tool() {
+    let mut s = Session::start_with(&[("PI_HARNESS_BASH_TOOL", "1")]);
+    let pid_file = s.root.path().join("tool-child.pid");
+    let command = format!("echo $$ > '{}'; exec sleep 300", pid_file.display());
+    s.rpc
+        .send(&json!({"id":"long","type":"call_tool","toolName":"bash","params":{"command":command}}).to_string());
+    let child_pid = wait_for_pid_file(&pid_file);
+
+    s.rpc.close_stdin();
+    let (_, code, error) = s.rpc.finish_with_exit_deadline(Duration::from_secs(10));
+
+    assert_eq!(code, 0, "{error}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while process_is_alive(child_pid) {
+        assert!(
+            Instant::now() < deadline,
+            "tool child {child_pid} outlived the RPC worker"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn wait_for_pid_file(path: &Path) -> u32 {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(pid) = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "tool child must write its pid");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Running or sleeping; a zombie has exited and only waits for its parent to reap it.
+fn process_is_alive(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat"))
+        .ok()
+        .and_then(|stat| stat.rsplit_once(") ").map(|(_, rest)| !rest.starts_with('Z')))
+        .unwrap_or(false)
+}
+
 #[test]
 fn rpc_cycle_model_backward_selects_previous_scoped_model() {
     let config = tempfile::tempdir().unwrap();

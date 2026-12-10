@@ -22,6 +22,8 @@ use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, Projec
 use crate::utils::changelog::{normalize_changelog_links_for_entry, parse_changelog};
 use crate::utils::paths::{PathInputOptions, resolve_path};
 
+use pi_js_compat::abort::AbortSignal;
+
 use super::RpcState;
 use super::input::{self, error_response, serialize};
 
@@ -32,7 +34,7 @@ pub(super) async fn dispatch_info(
     tag: &str,
 ) -> Result<Option<JsValue>, CallbackError> {
     let response = match tag {
-        "call_tool" => call_tool_response(command, session).await?,
+        "call_tool" => call_tool_response(command, session, state.tool_calls.signal()).await?,
         "get_tools" => get_tools_response(command, session)?,
         "get_extensions" => get_extensions_response(command, session)?,
         "get_changelog" => get_changelog_response(command)?,
@@ -66,7 +68,11 @@ async fn dispatch_lifecycle_info(
     Ok(Some(response))
 }
 
-async fn call_tool_response(command: &JsValue, session: &AgentSession) -> Result<JsValue, CallbackError> {
+async fn call_tool_response(
+    command: &JsValue,
+    session: &AgentSession,
+    signal: AbortSignal,
+) -> Result<JsValue, CallbackError> {
     let tool_name: String = input::core_field(command, "toolName", "call_tool.toolName", "a string")?;
     let params = command.get("params").cloned().unwrap_or(JsValue::Null);
     let id = command
@@ -79,7 +85,7 @@ async fn call_tool_response(command: &JsValue, session: &AgentSession) -> Result
         .to_utf8()
         .map_err(|error| CallbackError::from(error.to_string()))?;
     let result = session
-        .call_active_tool(&tool_name, params, None, Some(call_id.to_owned()))
+        .call_active_tool(&tool_name, params, Some(signal), Some(call_id.to_owned()))
         .await
         .map_err(|error| CallbackError::from(error.message))?;
     Ok(success_response(command, pi_js_compat::js_json!({"result": result})))
