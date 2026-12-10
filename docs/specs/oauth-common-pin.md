@@ -8,7 +8,7 @@ The [direct-provider removal decision](retired-direct-providers.md) excludes the
 
 - [x] Expose all frozen direct login/refresh helpers, method constants, builtin providers, registry operations and callbacks. Synchronous callback failures use Result and retain their rejection.
 - [x] Preserve first-value query parsing, two-part hash parsing, empty-manual second prompts, omitted-manual callback waiting, and manual non-Error wrapping.
-- [x] Close browser listeners before waiting for token exchange results, releasing the listening port before close returns without a scheduler turn; preserve Codex's classified onAuth-before-finally leak. Reject empty callback codes without settling the flow. Anthropic bind failures retain Node listen fields.
+- [x] Close browser listeners before waiting for token exchange results, releasing the listening port before close returns without a scheduler turn and when the Codex auth-URL callback rejects. Reject empty callback codes without settling the flow. Anthropic bind failures retain Node listen fields.
 - [x] Keep fetch, body-read and JSON rejection catches at their exact source boundaries, including recursive branded Anthropic causes, shared SyntaxErrors and Codex status-text error-body handling. Derive Codex expiry after the token response.
 - [x] Wrap legacy refresh rejection in an Error containing the provider ID and the rejection message, retaining the original cause (including default abort code, false, raw UTF-16 strings and native error fields). If string conversion itself throws, propagate that TypeError.
 

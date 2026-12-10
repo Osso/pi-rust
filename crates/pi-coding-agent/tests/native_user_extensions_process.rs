@@ -125,6 +125,10 @@ fn startup_claude_bridge_discovers_sdk_executable_from_installed_package() {
         include_str!("../../pi-coding-agent-extensions/src/native_user_extensions/claude_bridge/fixtures/claude.py"),
     );
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    write(
+        &agent.join("auth.json"),
+        r#"{"claude-bridge:default":{"type":"oauth","refresh":"fixture-refresh","access":"fixture-access","expires":4000000000000}}"#,
+    );
     write(&temp.path().join(".fixture-record-launch"), "");
     let install = temp.path().join("install");
     write(&install.join("package.json"), include_str!("../package.json"));

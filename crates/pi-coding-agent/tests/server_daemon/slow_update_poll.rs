@@ -25,6 +25,14 @@ fn seed_answered_questions(fixture: &RealDaemonFixture, count: usize) {
     db.execute_batch("COMMIT").unwrap();
 }
 
+/// Shutdown publishes once more; without the seeded rows that publish is fast, so stopping
+/// measures the daemon instead of this fixture's deliberately slow store.
+fn clear_seeded_questions(fixture: &RealDaemonFixture) {
+    let db = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&fixture.db())).unwrap();
+    db.execute("DELETE FROM supervisor_requests WHERE sender_session_id = 'asker'", [])
+        .unwrap();
+}
+
 /// 2026-12-10: Pi Desktop showed "Opening <session>…" for 4 to 40 s. Under host load one
 /// update poll took longer than its 500 ms interval; the timer then ran the missed polls back
 /// to back on the thread that answers clients, so each wait was longer than the last.
@@ -54,5 +62,6 @@ async fn requests_are_answered_between_update_polls_that_overrun_their_interval(
         *slowest < Duration::from_secs(10),
         "requests waited longer behind each poll: {waits:?}"
     );
+    clear_seeded_questions(&fixture);
     fixture.stop(&mut server).await;
 }

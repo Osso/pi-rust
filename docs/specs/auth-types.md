@@ -17,7 +17,7 @@ Auth contracts define request credentials and auth callbacks. Declarations live 
 - [x] Preserve native UTF-16 auth names, credentials, event text and callback values; expose only auth_url/device_code/progress event shapes and the four prompt kinds.
 - [x] Carry context env/file-existence rejections, notify throws and credential modifier failures through the shared native error carrier, without stringifying or silently discarding the reason.
 - [x] Preserve actual abort(undefined) defaulting to branded AbortError/code20, distinct from null and other falsy values.
-- [x] Preserve the classified Codex onAuth-before-try listener leak and caller rejection.
+- [x] When the Codex auth-URL callback rejects, login returns the caller's rejection and closes the callback listener before it returns (the TS-era listener leak is gone; a login inside `pi server` must not hold the port).
 - [x] When the outer login signal aborts during Codex manual input and the prompt callback rejects with that reason, login returns the branded rejection, aborts the manual-input signal and closes the listener before the runtime exits.
 
 ## How it works
@@ -41,7 +41,7 @@ Auth contracts define request credentials and auth callbacks. Declarations live 
 
 | Path | Contract |
 |---|---|
-| crates/pi-ai/tests/auth_types_contract.rs | Store API and optional callback, `context_and_notify_preserve_rejection_reasons`, `credential_store_keeps_original_modifier_rejection`, and `codex_auth_url_rejection_leaves_listener_until_process_exit`, and `codex_outer_abort_during_manual_input_closes_callback_listener`. |
+| crates/pi-ai/tests/auth_types_contract.rs | Store API and optional callback, `context_and_notify_preserve_rejection_reasons`, `credential_store_keeps_original_modifier_rejection`, and `codex_auth_url_rejection_closes_the_callback_listener`, and `codex_outer_abort_during_manual_input_closes_callback_listener`. |
 | crates/pi-ai/tests/{auth,models,provider_auth,lossless_auth_interaction}.rs | Auth values, callback/request consumers and native UTF-16. |
 | crates/pi-coding-agent/tests/{auth_storage,runtime_credentials}.rs | Backend rejection, persistence, lock protocol and runtime override behavior. |
 

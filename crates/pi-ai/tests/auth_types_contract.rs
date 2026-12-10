@@ -107,7 +107,7 @@ impl AuthInteraction for RejectingCallbacks {
         AbortSignal::default()
     }
     fn prompt(&self, prompt: AuthPrompt) -> BoxFuture<'_, Result<JsString, CallbackError>> {
-        if self.operation == "notify_codex_leak"
+        if self.operation == "notify_codex_listener"
             && let pi_ai::auth::AuthPromptKind::Select { options, .. } = prompt.kind
         {
             self.calls.lock().unwrap().push("select".into());
@@ -143,8 +143,8 @@ fn codex_listener_open() -> bool {
 }
 
 #[test]
-fn codex_listener_leak_probe_child() {
-    let Some(path) = std::env::var_os("PI_AUTH_CODEX_LEAK_RESULT") else {
+fn codex_listener_probe_child() {
+    let Some(path) = std::env::var_os("PI_AUTH_CODEX_LISTENER_RESULT") else {
         return;
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
@@ -153,7 +153,7 @@ fn codex_listener_leak_probe_child() {
         .unwrap();
     let snapshot = runtime.block_on(async {
         let callbacks = Arc::new(RejectingCallbacks {
-            operation: "notify_codex_leak",
+            operation: "notify_codex_listener",
             reason: AbortReason::Value(JsValue::Bool(false)),
             calls: Mutex::new(Vec::new()),
         });
@@ -163,7 +163,6 @@ fn codex_listener_leak_probe_child() {
         js_json!({"ok":false,"thrown":error.thrown_value().value(),"calls":callbacks.calls.lock().unwrap().clone(),"listenerOpen":codex_listener_open()})
     });
     std::fs::write(path, js_json::stringify_lossless(&snapshot)).unwrap();
-    // Dropping this isolated runtime closes the deliberately leaked source-bug listener.
 }
 
 #[tokio::test]
@@ -239,7 +238,7 @@ async fn context_and_notify_preserve_rejection_reasons() {
 }
 
 #[test]
-fn codex_auth_url_rejection_leaves_listener_until_process_exit() {
+fn codex_auth_url_rejection_closes_the_callback_listener() {
     assert!(
         !codex_listener_open(),
         "fixture requires the OAuth callback port to be available"
@@ -255,15 +254,15 @@ fn codex_auth_url_rejection_leaves_listener_until_process_exit() {
     std::fs::create_dir(&directory).unwrap();
     let result = directory.join("result.json");
     let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "codex_listener_leak_probe_child", "--nocapture"])
-        .env("PI_AUTH_CODEX_LEAK_RESULT", &result)
+        .args(["--exact", "codex_listener_probe_child", "--nocapture"])
+        .env("PI_AUTH_CODEX_LISTENER_RESULT", &result)
         .output()
         .unwrap();
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let actual = pi_js_compat::js_json::parse_lossless(std::fs::read_to_string(result).unwrap()).unwrap();
     assert_eq!(
         actual,
-        js_json!({"ok":false,"thrown":false,"calls":["select","auth_url"],"listenerOpen":true})
+        js_json!({"ok":false,"thrown":false,"calls":["select","auth_url"],"listenerOpen":false})
     );
     assert!(!codex_listener_open());
     std::fs::remove_dir_all(directory).unwrap();
@@ -304,7 +303,7 @@ async fn codex_outer_abort_during_manual_input_closes_callback_listener() {
     use std::net::TcpListener;
     use std::time::Duration;
 
-    // Separate loopback address avoids racing the fixed-port listener leak test.
+    // Separate loopback address avoids racing the fixed-port listener test.
     const CALLBACK_ADDRESS: (&str, u16) = ("127.0.0.2", 1455);
     let available = TcpListener::bind(CALLBACK_ADDRESS).unwrap();
     drop(available);
