@@ -20,7 +20,7 @@ use crate::core::session_control_db::{read_foreign_root_state, read_server_runne
 
 const LIMIT: usize = 4096;
 const DEADLINE: Duration = Duration::from_secs(2);
-type WorkerSnapshot = Arc<dyn Fn() -> Vec<(ProcessIdentity, JsString)> + Send + Sync>;
+pub(super) type WorkerSnapshot = Arc<dyn Fn() -> Vec<(ProcessIdentity, JsString)> + Send + Sync>;
 
 pub(super) fn launch(state: Arc<ServerState>, host: &JsString) -> Option<JoinHandle<()>> {
     let name = format!("pi-attest-{}", rustix::process::getuid().as_raw());
@@ -41,7 +41,17 @@ pub(super) fn launch(state: Arc<ServerState>, host: &JsString) -> Option<JoinHan
             return None;
         }
     };
-    let workers: WorkerSnapshot = Arc::new(move || {
+    Some(tokio::spawn(serve(
+        listener,
+        db,
+        host.to_utf8_lossy(),
+        worker_snapshot(state),
+    )))
+}
+
+/// Process identities of the live session workers, read when a request arrives.
+pub(super) fn worker_snapshot(state: Arc<ServerState>) -> WorkerSnapshot {
+    Arc::new(move || {
         state
             .workers
             .lock()
@@ -55,11 +65,10 @@ pub(super) fn launch(state: Arc<ServerState>, host: &JsString) -> Option<JoinHan
                 Some((worker.process_identity.clone()?, worker.session_id.clone()))
             })
             .collect()
-    });
-    Some(tokio::spawn(serve(listener, db, host.to_utf8_lossy(), workers)))
+    })
 }
 
-fn bind_listener(name: &str) -> io::Result<UnixListener> {
+pub(super) fn bind_listener(name: &str) -> io::Result<UnixListener> {
     let addr = SocketAddr::from_abstract_name(name)?;
     let listener = StdUnixListener::bind_addr(&addr)?;
     listener.set_nonblocking(true)?;
@@ -93,9 +102,9 @@ enum Request {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ProcessRequest {
-    pid: u32,
-    start_time: u64,
+pub(super) struct ProcessRequest {
+    pub(super) pid: u32,
+    pub(super) start_time: u64,
 }
 
 #[derive(Deserialize)]
@@ -159,7 +168,7 @@ fn database_error(error: crate::core::session_control_db::ControlDbError) -> Val
     json!({"status":"error"})
 }
 
-fn resolve_process(request: ProcessRequest, db: &JsString, workers: &WorkerSnapshot) -> Value {
+pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, workers: &WorkerSnapshot) -> Value {
     let mut registered = workers()
         .into_iter()
         .map(|(identity, session)| ((identity.pid, identity.start_time_ticks), session))

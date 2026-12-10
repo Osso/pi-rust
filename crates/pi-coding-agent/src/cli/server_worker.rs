@@ -881,7 +881,7 @@ fn append_worker_stderr(worker: &mut Worker, text: &str) {
     }
 }
 
-fn now_iso() -> JsString {
+pub(super) fn now_iso() -> JsString {
     JsString::from(format_iso_millis(pi_js_compat::date::js_now_millis() as i64))
 }
 

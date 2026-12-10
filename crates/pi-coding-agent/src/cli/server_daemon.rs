@@ -299,6 +299,8 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     crate::core::session_grants::install_server_grant_revoker(super::server_session_grants::revoke_root);
     #[cfg(target_os = "linux")]
     let attestation = super::server_attest::launch(Arc::clone(&state), &host_id);
+    #[cfg(target_os = "linux")]
+    super::server_approve::launch(&state);
     let (shutdown_sender, shutdown_receiver) = watch::channel(false);
     let update_task = tokio::spawn(update_timer(Arc::clone(&state)));
     let owner_task = tokio::spawn(tool_owner_timer(

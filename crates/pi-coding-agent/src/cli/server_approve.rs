@@ -1,0 +1,355 @@
+//! Secrets Broker approval prompts shown to pi server clients as a question of the attested session.
+//!
+//! Wire contract: `docs/specs/session-grants.md`, "Approval in Pi Desktop". A prompt is listed like a
+//! direct dialog of the attested session, so `list_questions`, `question_updated`, hub relay and
+//! device push carry it unchanged; `answer_question` resolves it here.
+
+use std::collections::HashSet;
+use std::io;
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::Duration;
+
+use indexmap::IndexMap;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+
+use super::server_attest::{ProcessRequest, WorkerSnapshot, bind_listener, resolve_process, worker_snapshot};
+use super::server_command::{DirectQuestion, PublishUpdates, ServerState};
+use super::server_question_handlers::direct_answered_summary;
+use super::server_question_utils::direct_question_summary;
+
+const BROKER_USER: &str = "secrets-broker";
+const LIMIT: usize = 16 * 1024;
+const REQUEST_DEADLINE: Duration = Duration::from_secs(2);
+const MAX_TIMEOUT_SECS: u64 = 600;
+
+/// Open and just-resolved approvals by question ID. One pi server daemon runs per process.
+static APPROVALS: LazyLock<Mutex<IndexMap<JsString, Approval>>> = LazyLock::new(Default::default);
+
+struct Approval {
+    session_id: JsString,
+    question: DirectQuestion,
+    text: JsString,
+    options: Vec<JsString>,
+    /// Taken by the first valid answer, or by the listener when the prompt ends without one.
+    decide: Option<oneshot::Sender<Decision>>,
+    /// The answered or cancelled summary, listed until the listener removes the prompt.
+    resolved: Option<JsObject>,
+}
+
+enum Decision {
+    Chosen(JsString),
+    Cancelled,
+}
+
+impl Decision {
+    fn reply(&self) -> Value {
+        match self {
+            Self::Chosen(choice) => json!({"status":"answered","choice":choice.to_utf8_lossy()}),
+            Self::Cancelled => json!({"status":"cancelled"}),
+        }
+    }
+}
+
+enum Ended {
+    Decided(Option<Decision>),
+    Timeout,
+    Disconnected,
+}
+
+struct Approver {
+    broker_uid: u32,
+    db: JsString,
+    workers: WorkerSnapshot,
+    publish: PublishUpdates,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ApprovalRequest {
+    pid: u32,
+    start_time: u64,
+    title: String,
+    message: String,
+    detail: String,
+    options: Vec<String>,
+    timeout_secs: u64,
+}
+
+impl ApprovalRequest {
+    fn is_valid(&self) -> bool {
+        let unique = self.options.iter().collect::<HashSet<_>>().len() == self.options.len();
+        (1..=MAX_TIMEOUT_SECS).contains(&self.timeout_secs)
+            && !self.options.is_empty()
+            && unique
+            && self.options.iter().all(|option| !option.is_empty())
+    }
+}
+
+/// Starts `@pi-approve-<uid>` for peers running as the `secrets-broker` user; without that user there is no listener.
+pub(super) fn launch(state: &Arc<ServerState>) {
+    let broker_uid = match nix::unistd::User::from_name(BROKER_USER) {
+        Ok(Some(user)) => user.uid.as_raw(),
+        Ok(None) => {
+            eprintln!("pi server: approval prompts unavailable: no user {BROKER_USER}");
+            return;
+        }
+        Err(error) => {
+            eprintln!("pi server: approval prompts unavailable: looking up {BROKER_USER}: {error}");
+            return;
+        }
+    };
+    let name = format!("pi-approve-{}", rustix::process::getuid().as_raw());
+    let listener = match bind_listener(&name) {
+        Ok(listener) => listener,
+        Err(error) => {
+            eprintln!("pi server: approval prompts unavailable at @{name}: {error}");
+            return;
+        }
+    };
+    let db = match super::server_worker::control_db_path() {
+        Ok(db) => db,
+        Err(error) => {
+            eprintln!(
+                "pi server: approval prompts unavailable: {}",
+                error.message().to_utf8_lossy()
+            );
+            return;
+        }
+    };
+    let approver = Approver {
+        broker_uid,
+        db,
+        workers: worker_snapshot(Arc::clone(state)),
+        publish: Arc::clone(&state.publish_updates),
+    };
+    tokio::spawn(serve(listener, Arc::new(approver)));
+}
+
+/// Summaries of every approval prompt, in the shape of a worker's direct dialogs.
+pub(super) fn question_summaries() -> Vec<JsObject> {
+    APPROVALS
+        .lock()
+        .expect("approval prompts lock")
+        .iter()
+        .map(|(question_id, approval)| {
+            approval
+                .resolved
+                .clone()
+                .unwrap_or_else(|| direct_question_summary(question_id, &approval.session_id, &approval.question))
+        })
+        .collect()
+}
+
+/// Resolves an approval prompt from an `answer_question` frame; `None` when `question_id` is not one.
+pub(super) fn resolve(
+    question_id: &JsString,
+    frame: &JsObject,
+) -> Option<Result<JsObject, (&'static str, &'static str)>> {
+    let mut approvals = APPROVALS.lock().expect("approval prompts lock");
+    let approval = approvals.get_mut(question_id)?;
+    Some(approval.resolve(question_id, frame))
+}
+
+impl Approval {
+    fn resolve(&mut self, question_id: &JsString, frame: &JsObject) -> Result<JsObject, (&'static str, &'static str)> {
+        let Some((decision, summary)) = self.read_decision(question_id, frame) else {
+            return Err(("invalid_request", "Answer with one of the approval options, or cancel"));
+        };
+        let Some(decide) = self.decide.take() else {
+            return Err(("already_resolved", "The approval is no longer pending"));
+        };
+        if decide.send(decision).is_err() {
+            return Err(("stale_runtime", "The approval request has ended"));
+        }
+        self.resolved = Some(summary.clone());
+        Ok(summary)
+    }
+
+    fn read_decision(&self, question_id: &JsString, frame: &JsObject) -> Option<(Decision, JsObject)> {
+        if frame.get("cancelled") == Some(&JsValue::Bool(true)) {
+            let mut summary = direct_question_summary(question_id, &self.session_id, &self.question);
+            summary.insert("state".into(), JsValue::String("cancelled".into()));
+            summary.insert("answerable".into(), JsValue::Bool(false));
+            return Some((Decision::Cancelled, summary));
+        }
+        let answers = frame.get("answers")?.as_object()?;
+        let choice = answers.get(&self.text)?.as_string()?;
+        if answers.len() != 1 || !self.options.contains(choice) {
+            return None;
+        }
+        let summary = direct_answered_summary(question_id, &self.session_id, &self.question, answers);
+        Some((Decision::Chosen(choice.clone()), summary))
+    }
+}
+
+async fn serve(listener: UnixListener, approver: Arc<Approver>) {
+    let mut clients = JoinSet::new();
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) if is_broker(&stream, approver.broker_uid) => {
+                    clients.spawn(serve_client(stream, Arc::clone(&approver)));
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    eprintln!("pi server: approval accept failed: {error}");
+                    return;
+                }
+            },
+            _ = clients.join_next(), if !clients.is_empty() => {}
+        }
+    }
+}
+
+fn is_broker(stream: &UnixStream, broker_uid: u32) -> bool {
+    match rustix::net::sockopt::socket_peercred(stream) {
+        Ok(peer) if peer.uid.as_raw() == broker_uid => true,
+        Ok(peer) => {
+            eprintln!("pi server: approval refused for uid {}", peer.uid.as_raw());
+            false
+        }
+        Err(error) => {
+            eprintln!("pi server: approval peer check failed: {error}");
+            false
+        }
+    }
+}
+
+async fn serve_client(mut stream: UnixStream, approver: Arc<Approver>) {
+    let reply = match read_request(&mut stream).await {
+        Some(request) => ask(&mut stream, request, &approver).await,
+        None => Some(json!({"status":"error"})),
+    };
+    let Some(reply) = reply else { return };
+    if let Err(error) = stream.write_all(format!("{reply}\n").as_bytes()).await
+        && error.kind() != io::ErrorKind::BrokenPipe
+        && error.kind() != io::ErrorKind::ConnectionReset
+    {
+        eprintln!("pi server: approval client: {error}");
+    }
+}
+
+async fn read_request(stream: &mut UnixStream) -> Option<ApprovalRequest> {
+    let mut bytes = Vec::with_capacity(1024);
+    let mut reader = BufReader::new(stream).take((LIMIT + 1) as u64);
+    let read = tokio::time::timeout(REQUEST_DEADLINE, reader.read_until(b'\n', &mut bytes)).await;
+    if !matches!(read, Ok(Ok(_))) || bytes.len() > LIMIT || bytes.last() != Some(&b'\n') {
+        return None;
+    }
+    serde_json::from_slice::<ApprovalRequest>(&bytes)
+        .ok()
+        .filter(ApprovalRequest::is_valid)
+}
+
+/// Shows the prompt until a decision, the timeout or the broker's disconnect; `None` means no reply.
+async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Approver) -> Option<Value> {
+    let session_id = match attested_session(&request, approver).await {
+        Ok(session_id) => session_id,
+        Err(reply) => return Some(reply),
+    };
+    let Ok(dialog_id) = pi_ai::utils::random_uuid::random_uuid() else {
+        eprintln!("pi server: approval prompt id: no randomness");
+        return Some(json!({"status":"error"}));
+    };
+    let timeout = Duration::from_secs(request.timeout_secs);
+    let (question_id, mut decided) = register(session_id, format!("approval-{dialog_id}").into(), request);
+    (approver.publish)();
+    let mut byte = [0];
+    let ended = tokio::select! {
+        decision = &mut decided => Ended::Decided(decision.ok()),
+        () = tokio::time::sleep(timeout) => Ended::Timeout,
+        _ = stream.read(&mut byte) => Ended::Disconnected,
+    };
+    let reply = closing_reply(&question_id, ended, &mut decided);
+    // Clients see the answered or cancelled state before the prompt is withdrawn.
+    (approver.publish)();
+    APPROVALS
+        .lock()
+        .expect("approval prompts lock")
+        .shift_remove(&question_id);
+    (approver.publish)();
+    reply
+}
+
+async fn attested_session(request: &ApprovalRequest, approver: &Approver) -> Result<JsString, Value> {
+    let process = ProcessRequest {
+        pid: request.pid,
+        start_time: request.start_time,
+    };
+    let db = approver.db.clone();
+    let workers = Arc::clone(&approver.workers);
+    let attested = tokio::task::spawn_blocking(move || resolve_process(process, &db, &workers))
+        .await
+        .map_err(|_| json!({"status":"error"}))?;
+    match (attested["status"].as_str(), attested["sessionId"].as_str()) {
+        (Some("known"), Some(session_id)) => Ok(session_id.into()),
+        (Some("unknown"), _) => Err(json!({"status":"unknown"})),
+        _ => Err(json!({"status":"error"})),
+    }
+}
+
+fn register(
+    session_id: JsString,
+    dialog_id: JsString,
+    request: ApprovalRequest,
+) -> (JsString, oneshot::Receiver<Decision>) {
+    let text = JsString::from(format!("{}\n\n{}", request.message, request.detail));
+    let options = request.options.into_iter().map(JsString::from).collect::<Vec<_>>();
+    let labels = options
+        .iter()
+        .map(|option| JsValue::object([("label", JsValue::String(option.clone()))]))
+        .collect();
+    let questions = JsValue::Array(vec![JsValue::object([
+        ("question", JsValue::String(text.clone())),
+        ("header", JsValue::String(request.title.into())),
+        ("options", JsValue::Array(labels)),
+        ("multiSelect", JsValue::Bool(false)),
+    ])]);
+    let question = DirectQuestion {
+        dialog_id: dialog_id.clone(),
+        tool_call_id: dialog_id.clone(),
+        blocking: true,
+        created_at: super::server_worker::now_iso(),
+        questions,
+        supervisor_review: false,
+        supervisor_escalated: false,
+    };
+    let question_id = super::server_worker::question_key(&session_id, &dialog_id);
+    let (decide, decided) = oneshot::channel();
+    let approval = Approval {
+        session_id,
+        question,
+        text,
+        options,
+        decide: Some(decide),
+        resolved: None,
+    };
+    APPROVALS
+        .lock()
+        .expect("approval prompts lock")
+        .insert(question_id.clone(), approval);
+    (question_id, decided)
+}
+
+/// The reply for how the prompt ended. A decision that raced the timer or the disconnect wins.
+fn closing_reply(question_id: &JsString, ended: Ended, decided: &mut oneshot::Receiver<Decision>) -> Option<Value> {
+    let fallback = match ended {
+        Ended::Decided(Some(decision)) => return Some(decision.reply()),
+        Ended::Decided(None) => Some(json!({"status":"error"})),
+        Ended::Timeout => Some(json!({"status":"timeout"})),
+        Ended::Disconnected => None,
+    };
+    if let Some(approval) = APPROVALS.lock().expect("approval prompts lock").get_mut(question_id) {
+        approval.decide = None;
+    }
+    decided.try_recv().map_or(fallback, |decision| Some(decision.reply()))
+}
+
+#[cfg(test)]
+mod tests;

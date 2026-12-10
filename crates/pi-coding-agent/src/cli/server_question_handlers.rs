@@ -79,6 +79,14 @@ pub async fn handle_answer_question(context: &mut CommandContext<'_>) -> Result<
         context.fail("invalid_request", "questionId and answers are required");
         return Ok(());
     };
+    #[cfg(target_os = "linux")]
+    if let Some(resolved) = super::server_approve::resolve(&question_id, context.frame) {
+        match resolved {
+            Ok(question) => context.respond(direct_answer_response(question)),
+            Err((code, message)) => context.fail(code, message),
+        }
+        return Ok(());
+    }
     let Some(answers) = validated_answers(context.frame.get("answers"), context) else {
         return Ok(());
     };
@@ -201,7 +209,7 @@ fn direct_answer_frame(question: &DirectQuestion, answers: &JsObject) -> JsValue
     ])
 }
 
-fn direct_answered_summary(
+pub(super) fn direct_answered_summary(
     question_id: &JsString,
     session_id: &JsString,
     direct: &DirectQuestion,

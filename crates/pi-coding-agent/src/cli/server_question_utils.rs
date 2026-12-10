@@ -114,8 +114,23 @@ pub fn poll_questions(workers: &[WorkerQuestionView<'_>], remote: &[JsValue]) ->
     let (stored, open_asks) = read_stored_questions(center.as_ref(), &live)?;
     let pending = pending_question_summaries(workers);
     let answered = answered_question_summaries(workers);
-    let questions = stored.into_iter().chain(pending).chain(answered).collect();
+    let questions = stored
+        .into_iter()
+        .chain(pending)
+        .chain(answered)
+        .chain(approval_summaries())
+        .collect();
     Ok(QuestionPoll { questions, open_asks })
+}
+
+#[cfg(target_os = "linux")]
+fn approval_summaries() -> Vec<JsObject> {
+    super::server_approve::question_summaries()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn approval_summaries() -> Vec<JsObject> {
+    Vec::new()
 }
 
 /// Lists stored and direct question summaries in source order.
