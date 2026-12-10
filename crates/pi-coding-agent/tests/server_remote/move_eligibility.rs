@@ -24,10 +24,7 @@ impl Machine {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
         }
         let server = match hub {
-            Some(hub) => {
-                let connector = hub.connector_argv(&hub.path("run"));
-                json!({"hub":hub.host,"hubCommand":recording_link_pid(&root.path().join("link.pid"), connector)})
-            }
+            Some(hub) => json!({"hub":hub.host,"hubCommand":hub.connector_argv(&hub.path("run"))}),
             None => json!({"hub":host}),
         };
         let settings = json!({
@@ -58,13 +55,6 @@ impl Machine {
                 .await
                 .expect("connect to daemon"),
         )
-    }
-
-    /// Kills this spoke's current hub link connector; the daemon relinks by itself.
-    pub(super) fn kill_hub_link(&self) {
-        let pid = std::fs::read_to_string(self.path("link.pid")).expect("recorded link PID");
-        let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
-        rustix::process::kill_process(pid, rustix::process::Signal::KILL).expect("kill hub link");
     }
 
     fn connector_argv(&self, runtime_dir: &Path) -> Vec<String> {
@@ -195,6 +185,26 @@ pub(super) struct Daemon {
 }
 
 impl Daemon {
+    /// Kills every hub connector this spoke daemon runs, as a hub outage would; the daemon relinks
+    /// by itself. Besides the link, the daemon keeps an owner-probe client connection through the
+    /// same connector command while it caches tool workers owned by remote sessions.
+    pub(super) fn kill_hub_connectors(&self) {
+        let daemon = self.process.id().expect("running daemon").to_string();
+        let connectors: Vec<i32> = std::fs::read_dir("/proc")
+            .unwrap()
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+            .filter(|pid| is_hub_connector(*pid, &daemon))
+            .collect();
+        assert!(!connectors.is_empty(), "the spoke daemon runs no hub connector");
+        for pid in connectors {
+            let pid = rustix::process::Pid::from_raw(pid).unwrap();
+            match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
+                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+                Err(error) => panic!("kill hub connector {pid:?}: {error}"),
+            }
+        }
+    }
+
     pub(super) async fn stop(mut self) {
         if self.process.try_wait().unwrap().is_none() {
             let pid = rustix::process::Pid::from_raw(i32::try_from(self.process.id().unwrap()).unwrap()).unwrap();
@@ -336,16 +346,17 @@ impl Session {
     }
 }
 
-/// Runs the connector as itself after writing its PID, so a test can drop the link.
-fn recording_link_pid(pid_file: &Path, connector: Vec<String>) -> Vec<String> {
-    let mut argv = vec![
-        "sh".to_owned(),
-        "-c".to_owned(),
-        r#"echo $$ > "$0"; exec "$@""#.to_owned(),
-    ];
-    argv.push(path_text(pid_file));
-    argv.extend(connector);
-    argv
+/// A live `pi server --link` child of `parent`; exited (zombie) processes have no command line.
+fn is_hub_connector(pid: i32, parent: &str) -> bool {
+    let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
+        return false;
+    };
+    // The parent PID is the second field after the parenthesized command name.
+    let ppid = stat
+        .rsplit_once(')')
+        .and_then(|(_, fields)| fields.split_whitespace().nth(1));
+    ppid == Some(parent)
+        && std::fs::read(format!("/proc/{pid}/cmdline")).is_ok_and(|argv| argv.ends_with(b"server\0--link\0"))
 }
 
 pub(super) async fn wait_online(hub: &mut Client, host: &str) {

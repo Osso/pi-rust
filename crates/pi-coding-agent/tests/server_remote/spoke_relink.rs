@@ -52,7 +52,7 @@ impl LinkedPair {
     }
 
     async fn drop_link(&mut self) {
-        self.spoke_machine.kill_hub_link();
+        self.spoke.kill_hub_connectors();
         self.watcher.wait_machine_status(SPOKE, "offline").await;
     }
 
