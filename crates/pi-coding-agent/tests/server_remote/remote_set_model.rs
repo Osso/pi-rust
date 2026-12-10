@@ -1,5 +1,6 @@
 //! `set_agent_model` on a child that runs on another host, across real daemons and workers.
 
+use pi_coding_agent::core::tools::end_turn::MISSING_VISIBLE_REPLY_ERROR;
 use serde_json::json;
 
 use super::move_eligibility::{Client, Machine, Session, wait_online};
@@ -28,14 +29,17 @@ fn spawned_agent_id(request: &ModelRequest) -> String {
         .unwrap_or_else(|| panic!("spawn result names no agent: {result}"))
 }
 
-/// The parent's next request and the child's first, in either order.
+/// One request from each session, in either order.
 async fn parent_and_child(model: &mut Model) -> (ModelRequest, ModelRequest) {
     let first = model.next().await;
     let second = model.next().await;
     match (is_parent(&first), is_parent(&second)) {
         (true, false) => (first, second),
         (false, true) => (second, first),
-        _ => panic!("expected one parent and one child request"),
+        _ => panic!(
+            "expected one parent and one child request: {}, {}",
+            first.body, second.body
+        ),
     }
 }
 
@@ -106,12 +110,20 @@ async fn set_agent_model_changes_the_next_request_of_a_child_on_another_host() {
     );
     refused.respond(None, "end_turn", json!({"reason":"done"})).await;
 
-    // The child's request in flight keeps its model; the next one uses the new model.
+    // The parent must retry end_turn with a visible reply. Independently, the
+    // child's request in flight keeps its model; the next one uses the new model.
     child_first.respond(None, "no_such_tool", json!({})).await;
-    let child_next = model.next().await;
-    assert!(!is_parent(&child_next), "the child's next request");
+    let (parent_retry, child_next) = parent_and_child(&mut model).await;
+    let rejection = parent_retry.body["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(rejection["role"], "tool");
+    assert_eq!(rejection["content"], MISSING_VISIBLE_REPLY_ERROR);
+    parent_retry
+        .respond(Some("Changed the child's model."), "end_turn", json!({"reason":"done"}))
+        .await;
     assert_eq!(child_next.body["model"], "remote-model-2");
-    child_next.respond(None, "end_turn", json!({"reason":"done"})).await;
+    child_next
+        .respond(Some("Child work complete."), "end_turn", json!({"reason":"done"}))
+        .await;
 
     let (mut hub_client, reply) = prompt.await.expect("prompt task");
     assert_eq!(reply["success"], true, "{reply}");
