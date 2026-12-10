@@ -6,6 +6,8 @@ mod info;
 mod input;
 mod selectors;
 mod sessions;
+mod ui;
+use ui::*;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -69,71 +71,6 @@ pub struct RpcAgentControls {
 pub type ChildSessions =
     Arc<Mutex<HashMap<JsString, Arc<dyn crate::bundled_extensions::agents_core::shared::ChildAgentSession>>>>;
 
-type PendingSender = oneshot::Sender<Option<JsValue>>;
-
-/// Pending extension UI requests awaiting a client response line.
-#[derive(Clone, Default)]
-struct DialogBroker {
-    input_closed: Arc<AtomicBool>,
-    pending: Arc<Mutex<HashMap<String, PendingSender>>>,
-}
-
-impl DialogBroker {
-    fn mark_input_closed(&self) -> bool {
-        self.input_closed.swap(true, Ordering::SeqCst)
-    }
-
-    fn input_closed(&self) -> bool {
-        self.input_closed.load(Ordering::SeqCst)
-    }
-
-    fn is_pending(&self, id: &str) -> bool {
-        lock(&self.pending).contains_key(id)
-    }
-
-    fn register(&self, id: String, sender: PendingSender) {
-        lock(&self.pending).insert(id, sender);
-    }
-
-    /// Routes a response line to its request; unknown or already-settled ids are ignored.
-    fn resolve(&self, response: JsValue) -> bool {
-        let Some(id) = response
-            .get("id")
-            .and_then(JsValue::as_string)
-            .and_then(|id| id.to_utf8().ok())
-        else {
-            return false;
-        };
-        self.settle(&id, Some(response))
-    }
-
-    fn settle(&self, id: &str, response: Option<JsValue>) -> bool {
-        let sender = lock(&self.pending).remove(id);
-        match sender {
-            Some(sender) => {
-                if response.is_none() {
-                    let dismiss = RpcExtensionUiDismiss {
-                        kind: "extension_ui_dismiss",
-                        id: id.into(),
-                    };
-                    let value = js_json::to_value(&dismiss).expect("extension UI dismissal must serialize");
-                    write_json_line(&value);
-                }
-                sender.send(response).is_ok()
-            }
-            None => false,
-        }
-    }
-
-    fn cancel_all(&self) {
-        let pending = std::mem::take(&mut *lock(&self.pending));
-        for (id, sender) in pending {
-            let response = pi_js_compat::js_json!({"type":"extension_ui_response","id":id,"cancelled":true});
-            let _ = sender.send(Some(response));
-        }
-    }
-}
-
 struct Subscriptions {
     owner: AgentSession,
     session_id: u64,
@@ -195,26 +132,7 @@ impl RpcState {
 /// Runs RPC mode until shutdown exits the process.
 pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentControls>) -> Result<(), CallbackError> {
     take_over_stdout();
-    let (session, agent_dir) = {
-        let runtime = runtime.clone();
-        (runtime.session(), Some(runtime.services().agent_dir))
-    };
-    let state = Arc::new(RpcState {
-        session: Mutex::new(session),
-        agent_dir,
-        agents,
-        agent_subscription: Mutex::new(None),
-        extension_statuses: Mutex::new(JsObject::new()),
-        runtime,
-        dialogs: DialogBroker::default(),
-        shutdown_requested: AtomicBool::new(false),
-        shutting_down: AtomicBool::new(false),
-        shutdown_signal_seen: AtomicBool::new(false),
-        commands_in_flight: AtomicUsize::new(0),
-        shutdown_wake: tokio::sync::Notify::new(),
-        subscriptions: Mutex::new(None),
-        input: Mutex::new(None),
-    });
+    let state = create_rpc_state(runtime, agents);
 
     set_rebind_session(&state);
 
@@ -255,6 +173,29 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
         task.abort();
     }
     Ok(())
+}
+
+fn create_rpc_state(runtime: AgentSessionRuntime, agents: Option<RpcAgentControls>) -> Arc<RpcState> {
+    let (session, agent_dir) = {
+        let runtime = runtime.clone();
+        (runtime.session(), Some(runtime.services().agent_dir))
+    };
+    Arc::new(RpcState {
+        session: Mutex::new(session),
+        agent_dir,
+        agents,
+        agent_subscription: Mutex::new(None),
+        extension_statuses: Mutex::new(JsObject::new()),
+        runtime,
+        dialogs: DialogBroker::default(),
+        shutdown_requested: AtomicBool::new(false),
+        shutting_down: AtomicBool::new(false),
+        shutdown_signal_seen: AtomicBool::new(false),
+        commands_in_flight: AtomicUsize::new(0),
+        shutdown_wake: tokio::sync::Notify::new(),
+        subscriptions: Mutex::new(None),
+        input: Mutex::new(None),
+    })
 }
 
 async fn receive_rpc_line(state: &Arc<RpcState>, line: Option<String>) {
@@ -465,26 +406,31 @@ fn start_prompt(
             && !error_flag.load(Ordering::SeqCst)
             && let Some(_state) = error_state.upgrade()
         {
-            let thrown = match CallbackError::from(error).thrown_value() {
-                pi_js_compat::abort::AbortReason::Error(error)
-                | pi_js_compat::abort::AbortReason::DomException(error) => error.value(),
-                pi_js_compat::abort::AbortReason::Value(value) => value,
-            };
-            let message = input::property(&thrown, "message")
-                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
-                .cloned();
-            write_json_line(&input::response(
-                error_id,
-                Some(JsValue::String("prompt".into())),
-                false,
-                message.map(|value| ("error", value)),
-            ));
+            write_prompt_failure(error_id, CallbackError::from(error));
         }
         if let Some(state) = task_state.upgrade() {
             state.commands_in_flight.fetch_sub(1, Ordering::SeqCst);
             check_shutdown_requested(&state).await;
         }
     });
+}
+
+fn write_prompt_failure(error_id: Option<JsValue>, error: CallbackError) {
+    let thrown = match error.thrown_value() {
+        pi_js_compat::abort::AbortReason::Error(error) | pi_js_compat::abort::AbortReason::DomException(error) => {
+            error.value()
+        }
+        pi_js_compat::abort::AbortReason::Value(value) => value,
+    };
+    let message = input::property(&thrown, "message")
+        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
+        .cloned();
+    write_json_line(&input::response(
+        error_id,
+        Some(JsValue::String("prompt".into())),
+        false,
+        message.map(|value| ("error", value)),
+    ));
 }
 
 fn subscribe_agent_updates(
@@ -542,39 +488,7 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
     write_diagnostics_to_stderr(&take_unreported_diagnostics(&state.runtime));
     state.clear_subscriptions();
 
-    let listener_state = Arc::downgrade(state);
-    let session_id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
-        let Some(state) = listener_state.upgrade() else {
-            return;
-        };
-        write_json_line(&js_json::to_value(event).expect("session event must serialize"));
-        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
-            state.shutdown_wake.notify_one();
-        } else if matches!(event, AgentSessionEvent::SteeringMessageQueued(_))
-            && let Some(wake) = state
-                .agents
-                .as_ref()
-                .and_then(|agents| agents.wake_wait_agents_after_steering.as_ref())
-        {
-            wake();
-        }
-    }));
-    let backpressure_state = Arc::downgrade(state);
-    let agent_id = session
-        .agent()
-        .subscribe(Arc::new(move |_event: AgentEvent, _signal: AbortSignal| {
-            let backpressure_state = backpressure_state.clone();
-            Box::pin(async move {
-                let _ = backpressure_state;
-                wait_for_raw_stdout_backpressure().await;
-                Ok(())
-            })
-        }));
-    *lock(&state.subscriptions) = Some(Subscriptions {
-        owner: session.clone(),
-        session_id,
-        agent_id,
-    });
+    subscribe_session_events(state, &session);
 
     state.clear_extension_statuses()?;
     let ui_state = Arc::downgrade(state);
@@ -613,6 +527,42 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
         .map_err(CallbackError::from)?;
 
     Ok(())
+}
+
+fn subscribe_session_events(state: &Arc<RpcState>, session: &AgentSession) {
+    let listener_state = Arc::downgrade(state);
+    let session_id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
+        let Some(state) = listener_state.upgrade() else {
+            return;
+        };
+        write_json_line(&js_json::to_value(event).expect("session event must serialize"));
+        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+            state.shutdown_wake.notify_one();
+        } else if matches!(event, AgentSessionEvent::SteeringMessageQueued(_))
+            && let Some(wake) = state
+                .agents
+                .as_ref()
+                .and_then(|agents| agents.wake_wait_agents_after_steering.as_ref())
+        {
+            wake();
+        }
+    }));
+    let backpressure_state = Arc::downgrade(state);
+    let agent_id = session
+        .agent()
+        .subscribe(Arc::new(move |_event: AgentEvent, _signal: AbortSignal| {
+            let backpressure_state = backpressure_state.clone();
+            Box::pin(async move {
+                let _ = backpressure_state;
+                wait_for_raw_stdout_backpressure().await;
+                Ok(())
+            })
+        }));
+    *lock(&state.subscriptions) = Some(Subscriptions {
+        owner: session.clone(),
+        session_id,
+        agent_id,
+    });
 }
 
 fn rpc_command_context_actions(
@@ -780,741 +730,5 @@ struct LastAssistantTextData {
     text: Option<JsString>,
 }
 
-/// RPC-backed extension UI context.
-struct RpcUiContext {
-    state: Weak<RpcState>,
-}
-
-impl RpcUiContext {
-    fn state(&self) -> Option<Arc<RpcState>> {
-        self.state.upgrade()
-    }
-}
-
-impl ExtensionUiContext for RpcUiContext {
-    // RPC sandbox selection reports this error after saving the profile.
-    fn theme(&self) -> Result<Arc<crate::modes::interactive::theme::Theme>, CallbackError> {
-        crate::modes::interactive::theme::try_current_theme().map_err(CallbackError::from)
-    }
-
-    fn select<'a>(
-        &'a self,
-        title: &JsString,
-        options: &[JsString],
-        opts: Option<&ExtensionUiDialogOptions>,
-    ) -> BoxFuture<'a, Result<Option<JsString>, CallbackError>> {
-        let state = self.state();
-        let request = RpcExtensionUiRequestPayload::Select {
-            title: title.clone(),
-            options: options.to_vec(),
-            timeout: opts.and_then(|opts| opts.timeout),
-        };
-        let opts = opts.cloned();
-        Box::pin(async move {
-            let Some(state) = state else {
-                return Ok(None);
-            };
-            create_dialog_promise(&state.dialogs, write_json_line, opts, Ok(None), request, |response| {
-                parse_dialog_value(response, "select")
-            })
-            .await?
-            .map_err(CallbackError::from)
-        })
-    }
-
-    fn confirm<'a>(
-        &'a self,
-        title: &JsString,
-        message: &JsString,
-        opts: Option<&ExtensionUiDialogOptions>,
-    ) -> BoxFuture<'a, Result<bool, CallbackError>> {
-        let state = self.state();
-        let request = RpcExtensionUiRequestPayload::Confirm {
-            title: title.clone(),
-            message: message.clone(),
-            timeout: opts.and_then(|opts| opts.timeout),
-        };
-        let opts = opts.cloned();
-        Box::pin(async move {
-            let Some(state) = state else {
-                return Ok(false);
-            };
-            create_dialog_promise(
-                &state.dialogs,
-                write_json_line,
-                opts,
-                Ok(false),
-                request,
-                parse_dialog_confirm,
-            )
-            .await?
-            .map_err(CallbackError::from)
-        })
-    }
-
-    fn input<'a>(
-        &'a self,
-        title: &JsString,
-        placeholder: Option<&JsString>,
-        opts: Option<&ExtensionUiDialogOptions>,
-    ) -> BoxFuture<'a, Result<Option<JsString>, CallbackError>> {
-        let state = self.state();
-        let request = RpcExtensionUiRequestPayload::Input {
-            title: title.clone(),
-            placeholder: placeholder.cloned(),
-            timeout: opts.and_then(|opts| opts.timeout),
-            secret: opts.and_then(|opts| opts.secret).filter(|secret| *secret),
-        };
-        let opts = opts.cloned();
-        Box::pin(async move {
-            let Some(state) = state else {
-                return Ok(None);
-            };
-            create_dialog_promise(&state.dialogs, write_json_line, opts, Ok(None), request, |response| {
-                parse_dialog_value(response, "input")
-            })
-            .await?
-            .map_err(CallbackError::from)
-        })
-    }
-
-    fn notify(
-        &self,
-        message: &JsString,
-        notify_type: Option<NotifyType>,
-    ) -> Result<(), pi_js_compat::callback_error::CallbackError> {
-        let Some(_state) = self.state() else {
-            return Ok(());
-        };
-        output_ui_request(RpcExtensionUiRequestPayload::Notify {
-            message: message.clone(),
-            notify_type,
-        })
-    }
-
-    fn set_status(&self, key: &JsString, text: Option<ExtensionStatus>) -> Result<(), CallbackError> {
-        let Some(state) = self.state() else {
-            return Ok(());
-        };
-        let text = text.map(|status| status.evaluate(None)).transpose()?.flatten();
-        let mut statuses = lock(&state.extension_statuses);
-        if let Some(text) = &text {
-            statuses.insert(key.clone(), JsValue::String(text.clone()));
-        } else {
-            statuses.shift_remove(key);
-        }
-        drop(statuses);
-        output_ui_request(RpcExtensionUiRequestPayload::SetStatus {
-            status_key: key.clone(),
-            status_text: text,
-        })
-    }
-
-    fn set_widget(
-        &self,
-        key: &JsString,
-        content: Option<&[JsString]>,
-        options: Option<&ExtensionWidgetOptions>,
-    ) -> Result<(), CallbackError> {
-        let Some(_state) = self.state() else {
-            return Ok(());
-        };
-        output_ui_request(RpcExtensionUiRequestPayload::SetWidget {
-            widget_key: key.clone(),
-            widget_lines: content.map(<[JsString]>::to_vec),
-            widget_placement: options.and_then(|options| options.placement),
-        })
-    }
-
-    fn set_title(&self, title: &JsString) -> Result<(), CallbackError> {
-        let Some(_state) = self.state() else {
-            return Ok(());
-        };
-        output_ui_request(RpcExtensionUiRequestPayload::SetTitle { title: title.clone() })
-    }
-
-    fn paste_to_editor(&self, text: &JsString) -> Result<(), CallbackError> {
-        self.set_editor_text(text)
-    }
-
-    fn set_editor_text(&self, text: &JsString) -> Result<(), CallbackError> {
-        let Some(_state) = self.state() else {
-            return Ok(());
-        };
-        output_ui_request(RpcExtensionUiRequestPayload::SetEditorText { text: text.clone() })
-    }
-
-    fn editor<'a>(
-        &'a self,
-        title: &JsString,
-        prefill: Option<&JsString>,
-    ) -> BoxFuture<'a, Result<Option<JsString>, CallbackError>> {
-        let state = self.state();
-        let request = RpcExtensionUiRequestPayload::Editor {
-            title: title.clone(),
-            prefill: prefill.cloned(),
-        };
-        Box::pin(async move {
-            let Some(state) = state else {
-                return Ok(None);
-            };
-            create_dialog_promise(&state.dialogs, write_json_line, None, Ok(None), request, |response| {
-                parse_dialog_value(response, "editor")
-            })
-            .await?
-            .map_err(CallbackError::from)
-        })
-    }
-
-    fn questions<'a>(
-        &'a self,
-        questions: &'a [ExtensionUiQuestion],
-        opts: Option<&ExtensionUiDialogOptions>,
-    ) -> BoxFuture<'a, Result<ExtensionUiQuestionsResult, CallbackError>> {
-        let state = self.state();
-        let request = RpcExtensionUiRequestPayload::Questions {
-            questions: questions.to_vec(),
-            blocking: opts.and_then(|opts| opts.blocking),
-            tool_call_id: opts.and_then(|opts| opts.tool_call_id.clone()),
-            review: opts.and_then(|opts| opts.review),
-        };
-        let opts = opts.cloned();
-        let default = ExtensionUiQuestionsResult {
-            answers: JsObject::new(),
-            cancelled: true,
-        };
-        Box::pin(async move {
-            let Some(state) = state else {
-                return Ok(default);
-            };
-            create_dialog_promise(
-                &state.dialogs,
-                write_json_line,
-                opts,
-                Ok(default),
-                request,
-                parse_dialog_questions,
-            )
-            .await?
-            .map_err(CallbackError::from)
-        })
-    }
-
-    fn supports_questions(&self) -> bool {
-        true
-    }
-
-    fn set_theme(&self, _theme: &JsString) -> ThemeSetResult {
-        reject_rpc_theme_switch()
-    }
-
-    fn set_theme_object(&self, _theme: Arc<crate::modes::interactive::theme::Theme>) -> ThemeSetResult {
-        reject_rpc_theme_switch()
-    }
-
-    fn set_working_message(&self, message: Option<&JsString>) {
-        let Some(_state) = self.state() else {
-            return;
-        };
-        output_working_status(message).unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-    }
-
-    fn set_working_visible(&self, _visible: bool) {}
-
-    fn set_working_indicator(&self, _options: Option<&WorkingIndicatorOptions>) {}
-
-    fn set_hidden_thinking_label(&self, _label: Option<&JsString>) {}
-
-    fn request_render(&self) {}
-}
-
-fn reject_rpc_theme_switch() -> ThemeSetResult {
-    ThemeSetResult {
-        success: false,
-        error: Some("Theme switching not supported in RPC mode".into()),
-    }
-}
-
-fn output_ui_request(payload: RpcExtensionUiRequestPayload) -> Result<(), CallbackError> {
-    let request = RpcExtensionUiRequest {
-        kind: ExtensionUiRequestTag::ExtensionUiRequest,
-        id: random_uuid()?.into(),
-        payload,
-    };
-    write_json_line(&js_json::to_value(&request).expect("extension UI request must serialize"));
-    Ok(())
-}
-
-fn parse_dialog_value(response: &JsValue, method: &str) -> Result<Option<JsString>, JsString> {
-    if response.get("cancelled").is_some_and(js_json::is_truthy) {
-        return Ok(None);
-    }
-    match response.get("value") {
-        None => Ok(None),
-        Some(JsValue::String(value)) => Ok(Some(value.clone())),
-        Some(_) => Err(format!(
-            "RPC field {method}.extension_ui_response.value requires a string at the typed core boundary"
-        )
-        .into()),
-    }
-}
-
-fn parse_dialog_confirm(response: &JsValue) -> Result<bool, JsString> {
-    if response.get("cancelled").is_some_and(js_json::is_truthy) {
-        return Ok(false);
-    }
-    match response.get("confirmed") {
-        None => Ok(false),
-        Some(JsValue::Bool(confirmed)) => Ok(*confirmed),
-        Some(_) => Err(
-            "RPC field confirm.extension_ui_response.confirmed requires a boolean at the typed core boundary".into(),
-        ),
-    }
-}
-
-fn parse_dialog_questions(response: &JsValue) -> Result<ExtensionUiQuestionsResult, JsString> {
-    match response.get("answers").and_then(JsValue::as_object) {
-        Some(answers) => Ok(ExtensionUiQuestionsResult {
-            answers: answers.clone(),
-            cancelled: false,
-        }),
-        None => Ok(ExtensionUiQuestionsResult {
-            answers: JsObject::new(),
-            cancelled: true,
-        }),
-    }
-}
-
-fn output_working_status(message: Option<&JsString>) -> Result<(), CallbackError> {
-    let event = RpcWorkingStatusEvent {
-        kind: "working_status",
-        message: message.cloned(),
-    };
-    let value = js_json::to_value(&event).map_err(|error| CallbackError::from(error.to_string()))?;
-    write_json_line(&value);
-    Ok(())
-}
-
-async fn create_dialog_promise<T, P, F>(
-    dialogs: &DialogBroker,
-    emit: F,
-    opts: Option<ExtensionUiDialogOptions>,
-    default: T,
-    request: RpcExtensionUiRequestPayload,
-    parse: P,
-) -> Result<T, CallbackError>
-where
-    P: FnOnce(&JsValue) -> T,
-    F: Fn(&JsValue),
-{
-    let (signal, timeout, escalated) = match opts {
-        Some(opts) => (opts.signal, opts.timeout, opts.escalated),
-        None => (None, None, None),
-    };
-    if signal.as_ref().is_some_and(AbortSignal::aborted) || dialogs.input_closed() {
-        return Ok(default);
-    }
-
-    let id = random_uuid()?;
-    let (sender, mut receiver) = oneshot::channel();
-    dialogs.register(id.clone(), sender);
-    let abort_subscription = subscribe_dialog_abort(dialogs, &id, signal.as_ref());
-    let timer = schedule_dialog_timeout(dialogs, &id, timeout);
-    let request = RpcExtensionUiRequest {
-        kind: ExtensionUiRequestTag::ExtensionUiRequest,
-        id: id.clone().into(),
-        payload: request,
-    };
-    emit(&js_json::to_value(&request).expect("extension UI request must serialize"));
-
-    let response = if let Some(escalated) = escalated {
-        let notified = escalated.notified();
-        tokio::pin!(notified);
-        tokio::select! {
-            response = &mut receiver => response,
-            _ = &mut notified => {
-                if dialogs.is_pending(&id) {
-                    let update = RpcExtensionUiUpdate {
-                        kind: "extension_ui_update",
-                        id: id.clone().into(),
-                        review: "escalated",
-                    };
-                    let update = js_json::to_value(&update)
-                        .map_err(|error| CallbackError::new(error.to_string()))?;
-                    emit(&update);
-                }
-                receiver.await
-            }
-        }
-    } else {
-        receiver.await
-    }
-    .expect("pending dialog retains its sender until settlement");
-    drop(abort_subscription);
-    if let Some(timer) = timer {
-        timer.abort();
-    }
-    Ok(match response {
-        Some(response) => parse(&response),
-        None => default,
-    })
-}
-
-fn subscribe_dialog_abort(
-    dialogs: &DialogBroker,
-    id: &str,
-    signal: Option<&AbortSignal>,
-) -> Option<pi_js_compat::abort::AbortSubscription> {
-    let signal = signal?;
-    let broker = dialogs.clone();
-    let request_id = id.to_owned();
-    if let Ok(subscription) = signal.subscribe(move |_| {
-        broker.settle(&request_id, None);
-    }) {
-        Some(subscription)
-    } else {
-        dialogs.settle(id, None);
-        None
-    }
-}
-
-fn schedule_dialog_timeout(dialogs: &DialogBroker, id: &str, timeout: Option<f64>) -> Option<JoinHandle<()>> {
-    let timeout = timeout.filter(|timeout| *timeout != 0.0 && !timeout.is_nan())?;
-    let delay = Duration::from_millis(pi_js_compat::node_timers::normalize_timeout_delay(timeout) as u64);
-    let broker = dialogs.clone();
-    let request_id = id.to_owned();
-    Some(tokio::spawn(async move {
-        tokio::time::sleep(delay).await;
-        broker.settle(&request_id, None);
-    }))
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Instant;
-
-    fn select_request() -> RpcExtensionUiRequestPayload {
-        RpcExtensionUiRequestPayload::Select {
-            title: "Pick".into(),
-            options: vec!["one".into(), "two".into()],
-            timeout: None,
-        }
-    }
-
-    fn value_response(id: &str, value: &str) -> JsValue {
-        pi_js_compat::js_json!({"type":"extension_ui_response","id":id,"value":value})
-    }
-
-    #[tokio::test]
-    async fn rpc_agent_controls_accept_server_steering_and_a_shared_store() {
-        let controls = RpcAgentControls {
-            store: Arc::new(crate::core::multi_agent_store::MultiAgentStore::new(Default::default())),
-            child_sessions: ChildSessions::default(),
-            steer_multi_agent: Some(Arc::new(|_, _, _| Box::pin(async { Ok(()) }))),
-            wake_wait_agents_after_steering: None,
-        };
-        assert!(controls.store.list_agents().is_empty());
-        (controls.steer_multi_agent.unwrap())("agent-1".into(), "hello".into(), "session-1".into())
-            .await
-            .unwrap();
-    }
-
-    #[test]
-    fn rpc_agent_store_updates_emit_the_current_snapshot() {
-        use crate::core::multi_agent_store::{AgentLifecycle, AgentPermission, AgentSnapshot};
-
-        let store = MultiAgentStore::new(Default::default());
-        let events = Arc::new(Mutex::new(Vec::new()));
-        let received = Arc::clone(&events);
-        let _subscription = subscribe_agent_updates(&store, move |event| lock(&received).push(event));
-        let id = store
-            .allocate_agent_id_for_lifecycle_coordinator("agent")
-            .expect("agent id");
-        let agent = AgentSnapshot {
-            key_order: Vec::new(),
-            copy_extras: Vec::new(),
-            id,
-            parent_id: Some("root".into()),
-            display_name: "helper".into(),
-            agent_type: "helper".into(),
-            origin: None,
-            lifecycle: AgentLifecycle::Running,
-            revision: 1,
-            created_at: "2026-11-27T00:00:00.000Z".into(),
-            updated_at: "2026-11-27T00:00:00.000Z".into(),
-            cwd: "/repo".into(),
-            worktree: None,
-            model: None,
-            account: None,
-            permission: AgentPermission {
-                policy: "on-request".into(),
-                inherited_from: None,
-                narrowed: true,
-            },
-            slot: None,
-            transcript: None,
-            event_stream: None,
-            worker: None,
-            detached: None,
-            current_activity: None,
-            last_activity: None,
-            result: None,
-            error: None,
-            extra: pi_js_compat::js_json::JsObject::new(),
-        };
-        store
-            .publish_lifecycle_coordinator_snapshot(&agent)
-            .expect("publish agent");
-        // An unchanged republish (terminal outbox delivery does this) emits nothing.
-        store
-            .publish_lifecycle_coordinator_snapshot(&agent)
-            .expect("republish agent");
-        store
-            .update_agent_transcript(
-                &agent.id,
-                &crate::core::multi_agent_store::AgentTranscriptMetadata {
-                    path: Some("/tmp/helper.jsonl".into()),
-                    session_id: "helper-session".into(),
-                    host: None,
-                },
-            )
-            .expect("update transcript");
-
-        let events = lock(&events);
-        assert_eq!(events.len(), 2);
-        assert_eq!(events[0]["type"], pi_js_compat::js_json!("agent_updated"));
-        assert_eq!(events[0]["agent"]["displayName"], pi_js_compat::js_json!("helper"));
-        assert_eq!(events[0]["agent"]["lifecycle"], pi_js_compat::js_json!("running"));
-        assert!(events[0]["agent"].get("transcript").is_none());
-        assert_eq!(
-            events[1]["agent"]["transcript"]["path"],
-            pi_js_compat::js_json!("/tmp/helper.jsonl")
-        );
-    }
-
-    #[tokio::test]
-    async fn dialog_resolves_the_parsed_client_response() {
-        let broker = DialogBroker::default();
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-        let emit = move |value: &JsValue| {
-            let _ = sender.send(value.clone());
-        };
-        let promise = create_dialog_promise(&broker, emit, None, None, select_request(), |response| {
-            response.get("value").and_then(JsValue::as_string).cloned()
-        });
-        let resolver = async {
-            let request = receiver.recv().await.expect("request line");
-            assert_eq!(request["type"], pi_js_compat::js_json!("extension_ui_request"));
-            assert_eq!(request["method"], pi_js_compat::js_json!("select"));
-            assert_eq!(request["title"], pi_js_compat::js_json!("Pick"));
-            assert_eq!(request["options"], pi_js_compat::js_json!(["one", "two"]));
-            let id = request["id"].as_string().expect("request id").to_utf8().unwrap();
-            assert!(broker.resolve(value_response(&id, "two")));
-        };
-        let (result, ()) = tokio::join!(promise, resolver);
-        assert_eq!(result.unwrap(), Some(JsString::from("two")));
-    }
-
-    #[tokio::test]
-    async fn dialog_times_out_to_the_default_value() {
-        let broker = DialogBroker::default();
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-        let emit = move |value: &JsValue| {
-            let _ = sender.send(value.clone());
-        };
-        let options = ExtensionUiDialogOptions {
-            timeout: Some(10.0),
-            ..ExtensionUiDialogOptions::default()
-        };
-        let started = Instant::now();
-        let result = create_dialog_promise(
-            &broker,
-            emit,
-            Some(options),
-            Some("default".to_owned()),
-            select_request(),
-            |_response| Some("answered".to_owned()),
-        )
-        .await;
-        assert_eq!(result.unwrap(), Some("default".to_owned()));
-        assert!(started.elapsed() >= Duration::from_millis(10));
-        let request = receiver.recv().await.expect("request line");
-        let id = request["id"].as_string().expect("request id").to_utf8().unwrap();
-        assert!(!broker.resolve(value_response(&id, "late")));
-    }
-
-    #[tokio::test]
-    async fn pre_cancelled_dialogs_resolve_without_emitting_a_request() {
-        let broker = DialogBroker::default();
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-        let emit = move |value: &JsValue| {
-            let _ = sender.send(value.clone());
-        };
-        let controller = pi_js_compat::abort::AbortController::new();
-        let signal = controller.signal();
-        controller.abort(None);
-        let options = ExtensionUiDialogOptions {
-            signal: Some(signal),
-            ..ExtensionUiDialogOptions::default()
-        };
-        let result = create_dialog_promise(&broker, emit, Some(options), false, select_request(), |_response| true)
-            .await
-            .unwrap();
-        assert!(!result);
-        assert!(receiver.try_recv().is_err());
-    }
-
-    #[tokio::test]
-    async fn dialog_after_stdin_eof_returns_default_without_emitting_request() {
-        const EOF_DIALOG_TIMEOUT: Duration = Duration::from_millis(100);
-
-        let broker = DialogBroker::default();
-        let (input_sender, _input_receiver) = tokio::sync::mpsc::unbounded_channel();
-        let startup_input = input::StartupInput::new(broker.clone(), input_sender);
-        startup_input.end();
-        startup_input.start().unwrap();
-
-        let (output_sender, mut output_receiver) = tokio::sync::mpsc::unbounded_channel();
-        let emit = move |value: &JsValue| {
-            let _ = output_sender.send(value.clone());
-        };
-        let result = tokio::time::timeout(
-            EOF_DIALOG_TIMEOUT,
-            create_dialog_promise(
-                &broker,
-                emit,
-                None,
-                Some("default".to_owned()),
-                select_request(),
-                |_response| Some("answered".to_owned()),
-            ),
-        )
-        .await;
-        broker.cancel_all();
-
-        let result = result
-            .expect("closed stdin must resolve the dialog without a client response")
-            .unwrap();
-        assert_eq!(result, Some("default".to_owned()));
-        assert!(
-            output_receiver.try_recv().is_err(),
-            "closed stdin must not emit a dialog request"
-        );
-    }
-
-    #[tokio::test]
-    async fn cancelled_dialogs_resolve_with_the_default_value() {
-        let broker = DialogBroker::default();
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
-        let emit = move |value: &JsValue| {
-            let _ = sender.send(value.clone());
-        };
-        let controller = pi_js_compat::abort::AbortController::new();
-        let signal = controller.signal();
-        let options = ExtensionUiDialogOptions {
-            signal: Some(signal.clone()),
-            ..ExtensionUiDialogOptions::default()
-        };
-        let promise = create_dialog_promise(
-            &broker,
-            emit,
-            Some(options),
-            "default",
-            select_request(),
-            |_response| "answered",
-        );
-        let resolver = async {
-            let _request = receiver.recv().await.expect("request line");
-            controller.abort(None);
-        };
-        let (result, ()) = tokio::join!(promise, resolver);
-        assert_eq!(result.unwrap(), "default");
-    }
-
-    #[tokio::test]
-    async fn dialog_settlement_follows_response_and_abort_notification_order() {
-        for (order, expected) in [
-            ("response-first", Some(JsString::from("answered"))),
-            ("abort-first", None),
-        ] {
-            let mut results = Vec::new();
-            for _ in 0..32 {
-                let broker = DialogBroker::default();
-                let controller = pi_js_compat::abort::AbortController::new();
-                let options = ExtensionUiDialogOptions {
-                    signal: Some(controller.signal()),
-                    ..Default::default()
-                };
-                let emit = |request: &JsValue| {
-                    let id = request["id"].as_string().unwrap().to_utf8().unwrap();
-                    if order == "response-first" {
-                        broker.resolve(value_response(&id, "answered"));
-                        controller.abort(None);
-                    } else {
-                        controller.abort(None);
-                        broker.resolve(value_response(&id, "answered"));
-                    }
-                };
-                results.push(
-                    create_dialog_promise(&broker, emit, Some(options), None, select_request(), |response| {
-                        response.get("value").and_then(JsValue::as_string).cloned()
-                    })
-                    .await
-                    .unwrap(),
-                );
-            }
-            assert!(results.iter().all(|result| result == &expected), "{order}: {results:?}");
-        }
-    }
-
-    #[test]
-    fn raw_dialog_return_boundaries_reject_unrepresentable_values_explicitly() {
-        for method in ["select", "input", "editor"] {
-            for value in [JsValue::Null, JsValue::Bool(false), pi_js_compat::js_json!({"x":1})] {
-                let response = pi_js_compat::js_json!({"value":value});
-                let error = parse_dialog_value(&response, method).unwrap_err();
-                assert!(
-                    error
-                        .to_utf8()
-                        .unwrap()
-                        .contains(&format!("{method}.extension_ui_response.value"))
-                );
-            }
-            assert_eq!(
-                parse_dialog_value(&pi_js_compat::js_json!({"cancelled":{},"value":null}), method),
-                Ok(None)
-            );
-        }
-        for value in [JsValue::Null, pi_js_compat::js_json!(17), pi_js_compat::js_json!("yes")] {
-            let error = parse_dialog_confirm(&pi_js_compat::js_json!({"confirmed":value})).unwrap_err();
-            assert!(
-                error
-                    .to_utf8()
-                    .unwrap()
-                    .contains("confirm.extension_ui_response.confirmed")
-            );
-        }
-        assert_eq!(
-            parse_dialog_confirm(&pi_js_compat::js_json!({"cancelled":[1],"confirmed":17})),
-            Ok(false)
-        );
-    }
-
-    #[test]
-    fn unknown_response_ids_are_ignored() {
-        let broker = DialogBroker::default();
-        assert!(!broker.resolve(value_response("missing", "value")));
-    }
-
-    #[test]
-    fn rpc_ui_context_theme_switching_is_rejected() {
-        let context = RpcUiContext { state: Weak::new() };
-        let result = context.set_theme(&"dark".into());
-        assert!(!result.success);
-        assert_eq!(
-            result.error,
-            Some(JsString::from("Theme switching not supported in RPC mode"))
-        );
-    }
-}
+mod tests;

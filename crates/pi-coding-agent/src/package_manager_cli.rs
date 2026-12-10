@@ -155,65 +155,10 @@ pub fn handle_package_command(args: &[JsString]) -> Option<CommandOutcome> {
         outcome.stdout.push(package_command_help(options.command));
         return Some(outcome);
     }
-    let chalk_stderr = Chalk::stdout();
-    let usage = package_command_usage(options.command);
-
-    if let Some(invalid_option) = &options.invalid_option {
-        outcome.stderr.push(chalk_stderr.red(&pi_js_compat::js_format!(
-            "Unknown option {} for \"{}\".",
-            invalid_option,
-            options.command.as_str()
-        )));
-        outcome.stderr.push(chalk_stderr.dim(&pi_js_compat::js_format!(
-            "Use \"{} --help\" or \"{}\".",
-            app_name(),
-            usage
-        )));
-        outcome.exit_code = Some(1);
+    if !validate_package_options(&options, &mut outcome) {
         return Some(outcome);
     }
-    if let Some(missing_option_value) = &options.missing_option_value {
-        outcome
-            .stderr
-            .push(chalk_stderr.red(&pi_js_compat::js_format!("Missing value for {}.", missing_option_value)));
-        outcome
-            .stderr
-            .push(chalk_stderr.dim(&pi_js_compat::js_format!("Usage: {}", usage)));
-        outcome.exit_code = Some(1);
-        return Some(outcome);
-    }
-    if let Some(invalid_argument) = options.invalid_argument.as_ref().filter(|arg| !arg.is_empty()) {
-        outcome
-            .stderr
-            .push(chalk_stderr.red(&pi_js_compat::js_format!("Unexpected argument {}.", invalid_argument)));
-        outcome
-            .stderr
-            .push(chalk_stderr.dim(&pi_js_compat::js_format!("Usage: {}", usage)));
-        outcome.exit_code = Some(1);
-        return Some(outcome);
-    }
-    if let Some(conflicting_options) = &options.conflicting_options {
-        outcome.stderr.push(chalk_stderr.red(conflicting_options));
-        outcome
-            .stderr
-            .push(chalk_stderr.dim(&pi_js_compat::js_format!("Usage: {}", usage)));
-        outcome.exit_code = Some(1);
-        return Some(outcome);
-    }
-
     let source = options.source.clone();
-    if matches!(options.command, PackageCommand::Install | PackageCommand::Remove) && source.is_none() {
-        outcome.stderr.push(chalk_stderr.red(&pi_js_compat::js_format!(
-            "Missing {} source.",
-            options.command.as_str()
-        )));
-        outcome
-            .stderr
-            .push(chalk_stderr.dim(&pi_js_compat::js_format!("Usage: {}", usage)));
-        outcome.exit_code = Some(1);
-        return Some(outcome);
-    }
-
     outcome.action = Some(match options.command {
         PackageCommand::Install => PackageAction::Install {
             source: source.unwrap_or_default(),
@@ -231,6 +176,52 @@ pub fn handle_package_command(args: &[JsString]) -> Option<CommandOutcome> {
         },
     });
     Some(outcome)
+}
+
+fn validate_package_options(options: &PackageCommandOptions, outcome: &mut CommandOutcome) -> bool {
+    let chalk_stderr = Chalk::stdout();
+    let usage = package_command_usage(options.command);
+
+    if let Some(invalid_option) = &options.invalid_option {
+        outcome.stderr.push(chalk_stderr.red(&pi_js_compat::js_format!(
+            "Unknown option {} for \"{}\".",
+            invalid_option,
+            options.command.as_str()
+        )));
+        outcome.stderr.push(chalk_stderr.dim(&pi_js_compat::js_format!(
+            "Use \"{} --help\" or \"{}\".",
+            app_name(),
+            usage
+        )));
+        outcome.exit_code = Some(1);
+        return false;
+    }
+    if let Some(message) = package_usage_error(options) {
+        outcome.stderr.push(chalk_stderr.red(&message));
+        outcome
+            .stderr
+            .push(chalk_stderr.dim(&pi_js_compat::js_format!("Usage: {}", usage)));
+        outcome.exit_code = Some(1);
+        return false;
+    }
+
+    true
+}
+
+fn package_usage_error(options: &PackageCommandOptions) -> Option<JsString> {
+    if let Some(missing_option_value) = &options.missing_option_value {
+        return Some(pi_js_compat::js_format!("Missing value for {}.", missing_option_value));
+    }
+    if let Some(invalid_argument) = options.invalid_argument.as_ref().filter(|arg| !arg.is_empty()) {
+        return Some(pi_js_compat::js_format!("Unexpected argument {}.", invalid_argument));
+    }
+    if let Some(conflicting_options) = &options.conflicting_options {
+        return Some(conflicting_options.clone());
+    }
+    if matches!(options.command, PackageCommand::Install | PackageCommand::Remove) && options.source.is_none() {
+        return Some(pi_js_compat::js_format!("Missing {} source.", options.command.as_str()));
+    }
+    None
 }
 
 /// `handleConfigCommand`: only trust overrides are parsed; all other arguments are ignored.

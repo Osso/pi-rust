@@ -329,31 +329,7 @@ async fn rebind_session(state: &Arc<PrintState>) -> Result<(), CallbackError> {
     let session = state.current_session();
     write_diagnostics_to_stderr(&take_unreported_diagnostics(&state.runtime));
     state.clear_subscriptions();
-    let json_mode = state.mode == PrintMode::Json;
-    let session_id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
-        if json_mode {
-            write_json_line(&to_json_print_mode_event(event));
-        }
-    }));
-    let agent_id = if json_mode {
-        Some(
-            session
-                .agent()
-                .subscribe(Arc::new(|_event: AgentEvent, _signal: AbortSignal| {
-                    Box::pin(async {
-                        wait_for_raw_stdout_backpressure().await;
-                        Ok(())
-                    })
-                })),
-        )
-    } else {
-        None
-    };
-    *lock(&state.subscription) = Some(PrintSubscriptions {
-        owner: session.clone(),
-        session_id,
-        agent_id,
-    });
+    subscribe_print_events(state, &session);
     let mode = if state.mode == PrintMode::Json {
         ExtensionMode::Json
     } else {
@@ -379,6 +355,34 @@ async fn rebind_session(state: &Arc<PrintState>) -> Result<(), CallbackError> {
         .map_err(CallbackError::from)?;
 
     Ok(())
+}
+
+fn subscribe_print_events(state: &Arc<PrintState>, session: &AgentSession) {
+    let json_mode = state.mode == PrintMode::Json;
+    let session_id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
+        if json_mode {
+            write_json_line(&to_json_print_mode_event(event));
+        }
+    }));
+    let agent_id = if json_mode {
+        Some(
+            session
+                .agent()
+                .subscribe(Arc::new(|_event: AgentEvent, _signal: AbortSignal| {
+                    Box::pin(async {
+                        wait_for_raw_stdout_backpressure().await;
+                        Ok(())
+                    })
+                })),
+        )
+    } else {
+        None
+    };
+    *lock(&state.subscription) = Some(PrintSubscriptions {
+        owner: session.clone(),
+        session_id,
+        agent_id,
+    });
 }
 
 fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

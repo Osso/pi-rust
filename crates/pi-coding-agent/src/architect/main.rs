@@ -453,14 +453,7 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
     };
     let control_db_path = get_control_db_path_default()?;
     let mut session_manager = open_architect_session(&agent_dir, &cwd, &control_db_path)?;
-    let model_registry = ModelRegistry::create(
-        crate::core::auth_storage::AuthStorage::create(Some(&crate::utils::paths::node_join(&agent_dir, "auth.json")))
-            .map_err(pi_ai::request::CallbackError::from)?,
-        Some(crate::utils::paths::node_join(&agent_dir, "models.json")),
-    )?;
-    let model = model_registry
-        .find("openai-codex", "gpt-5.6-sol")
-        .ok_or_else(|| JsString::from("Pi Architect requires openai-codex/gpt-5.6-sol"))?;
+    let (model_registry, model) = load_architect_model(&agent_dir)?;
     let settings_manager = Arc::new(Mutex::new(create_architect_settings_manager()));
     let store = Arc::new(create_architect_multi_agent_store(
         &mut session_manager,
@@ -468,26 +461,11 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
     )?);
     let observer = Arc::new(ArchitectObserver::new(&control_db_path, None)?);
 
-    let (mailbox_factory, architect_factory) = architect_extension_factories(&observer, &store);
-
     let result = create_agent_session(CreateAgentSessionOptions {
         agent_dir: Some(agent_dir),
         cwd: Some(cwd.clone()),
         disable_runtime_coordination_inbound: true,
-        extension_factories: vec![
-            InlineExtension::Factory {
-                extension_path: Some("<first-party:agents-mailbox>".into()),
-                factory: mailbox_factory,
-            },
-            InlineExtension::Factory {
-                extension_path: Some("<first-party:bwrap>".into()),
-                factory: bwrap_extension_factory(BwrapExtensionOptions::default()),
-            },
-            InlineExtension::Factory {
-                extension_path: Some("<architect>".into()),
-                factory: architect_factory,
-            },
-        ],
+        extension_factories: architect_extension_factories(&observer, &store),
         model: Some(model),
         model_registry: Some(model_registry),
         exclude_tools: Some(
@@ -507,6 +485,20 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
     .map_err(|error| error.message)?;
     let session = result.session;
     run_architect_console(session, control_db_path, cwd, observer).await
+}
+
+fn load_architect_model(
+    agent_dir: &JsString,
+) -> Result<(ModelRegistry, pi_ai::types::Model), pi_ai::request::CallbackError> {
+    let model_registry = ModelRegistry::create(
+        crate::core::auth_storage::AuthStorage::create(Some(&crate::utils::paths::node_join(agent_dir, "auth.json")))
+            .map_err(pi_ai::request::CallbackError::from)?,
+        Some(crate::utils::paths::node_join(agent_dir, "models.json")),
+    )?;
+    let model = model_registry
+        .find("openai-codex", "gpt-5.6-sol")
+        .ok_or_else(|| JsString::from("Pi Architect requires openai-codex/gpt-5.6-sol"))?;
+    Ok((model_registry, model))
 }
 
 async fn run_architect_console(
@@ -562,7 +554,7 @@ async fn run_architect_console(
 fn architect_extension_factories(
     observer: &Arc<ArchitectObserver>,
     store: &Arc<MultiAgentStore>,
-) -> (ExtensionFactory, ExtensionFactory) {
+) -> Vec<InlineExtension> {
     let mailbox_observer = Arc::clone(observer);
     let mailbox_options = MultiAgentExtensionOptions {
         on_session_message_sent: Some(Arc::new(move |message, to_session_id| {
@@ -589,7 +581,20 @@ fn architect_extension_factories(
         Box::pin(async move { result })
     });
 
-    (mailbox_factory, architect_factory)
+    vec![
+        InlineExtension::Factory {
+            extension_path: Some("<first-party:agents-mailbox>".into()),
+            factory: mailbox_factory,
+        },
+        InlineExtension::Factory {
+            extension_path: Some("<first-party:bwrap>".into()),
+            factory: bwrap_extension_factory(BwrapExtensionOptions::default()),
+        },
+        InlineExtension::Factory {
+            extension_path: Some("<architect>".into()),
+            factory: architect_factory,
+        },
+    ]
 }
 
 fn register_architect_hooks(api: &crate::core::extensions::types::ExtensionApi) -> Result<(), HandlerError> {

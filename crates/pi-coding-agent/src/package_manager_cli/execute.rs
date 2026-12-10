@@ -37,17 +37,10 @@ pub async fn execute_package_command(
             startup_ui: None,
         })
         .await?;
-    output.error_lines(report_project_trust_warnings_lines(&settings.project_trust_warnings));
-    let trusted = settings.store.with(|manager| manager.is_project_trusted());
-    if !trusted && writes_project_package_config {
-        output.error(chalk_err.red("Project is not trusted. Use --approve to modify local package config."));
-        return Ok(Some(1));
-    }
-    output.error_lines(report_settings_errors(&settings.store, "package command"));
-    if let PackageAction::Install { local, .. } | PackageAction::Remove { local, .. } = &action
-        && let Some(message) = unreadable_package_settings(&settings.store, *local)
+    if let Some(exit_code) =
+        report_package_settings_issues(output, &settings, writes_project_package_config, &action, &chalk_err)
     {
-        return Ok(Some(package_error(output, &message)));
+        return Ok(Some(exit_code));
     }
     let npm_command: Option<Vec<JsString>> = settings.store.with(|manager| {
         manager
@@ -56,14 +49,59 @@ pub async fn execute_package_command(
             .and_then(|value| pi_js_compat::js_json::from_value(value).ok())
     });
 
-    let exit_code = match action {
+    let exit_code = dispatch_package_action(
+        output,
+        effects,
+        &settings.store,
+        npm_command.as_deref(),
+        action,
+        &chalk_out,
+    )
+    .await;
+    // Node stays alive until queued settings writes finish; the detached drain worker does not
+    // keep this process alive, so settle the queue before the command returns.
+    settings.store.with(SettingsManager::flush);
+    Ok(Some(exit_code))
+}
+
+fn report_package_settings_issues(
+    output: &PackageCommandOutput,
+    settings: &CommandSettings,
+    writes_project_package_config: bool,
+    action: &PackageAction,
+    chalk_err: &Chalk,
+) -> Option<i32> {
+    output.error_lines(report_project_trust_warnings_lines(&settings.project_trust_warnings));
+    let trusted = settings.store.with(|manager| manager.is_project_trusted());
+    if !trusted && writes_project_package_config {
+        output.error(chalk_err.red("Project is not trusted. Use --approve to modify local package config."));
+        return Some(1);
+    }
+    output.error_lines(report_settings_errors(&settings.store, "package command"));
+    if let PackageAction::Install { local, .. } | PackageAction::Remove { local, .. } = action
+        && let Some(message) = unreadable_package_settings(&settings.store, *local)
+    {
+        return Some(package_error(output, &message));
+    }
+    None
+}
+
+async fn dispatch_package_action(
+    output: &PackageCommandOutput,
+    effects: &dyn PackageCommandEffects,
+    settings: &Arc<SettingsManagerStore>,
+    npm_command: Option<&[JsString]>,
+    action: PackageAction,
+    chalk_out: &Chalk,
+) -> i32 {
+    match action {
         PackageAction::Install { source, local } => {
-            execute_install_package_action(output, effects, &settings.store, &source, local).await
+            execute_install_package_action(output, effects, settings, &source, local).await
         }
         PackageAction::Remove { source, local } => {
-            execute_remove_package_action(output, effects, &settings.store, &source, local).await
+            execute_remove_package_action(output, effects, settings, &source, local).await
         }
-        PackageAction::List => match effects.list_packages(&settings.store) {
+        PackageAction::List => match effects.list_packages(settings) {
             Ok(packages) => {
                 output.log(format_package_list(&packages));
                 0
@@ -71,22 +109,10 @@ pub async fn execute_package_command(
             Err(message) => package_error(output, &message),
         },
         action @ PackageAction::Update { .. } => {
-            execute_update_package_action(
-                output,
-                effects,
-                &settings.store,
-                npm_command.as_deref(),
-                action,
-                &chalk_out,
-            )
-            .await
+            execute_update_package_action(output, effects, settings, npm_command, action, chalk_out).await
         }
         PackageAction::Config => 0,
-    };
-    // Node stays alive until queued settings writes finish; the detached drain worker does not
-    // keep this process alive, so settle the queue before the command returns.
-    settings.store.with(SettingsManager::flush);
-    Ok(Some(exit_code))
+    }
 }
 
 async fn execute_install_package_action(
@@ -255,36 +281,10 @@ async fn run_self_update_target(
     }
     let install_context = effects.install_context();
     let install_method = config::detect_install_method(&install_context);
-    if install_context.platform == "win32"
-        && install_method != config::InstallMethod::Npm
-        && install_method != config::InstallMethod::Pnpm
-    {
-        output.error(chalk_err.red(&pi_js_compat::js_format!(
-            "{} self-update on Windows is only supported for npm and pnpm installs.",
-            config::package_config().app_name
-        )));
-        output.error(chalk_err.dim(&pi_js_compat::js_format!(
-            "Detected install method: {}. Update {} manually.",
-            install_method.as_str(),
-            config::package_config().app_name
-        )));
+    if !check_self_update_platform(output, &install_context, install_method, &chalk_err) {
         return Ok(1);
     }
-    let package_name = config::package_config().package_name.clone();
-    let target = config::SelfUpdatePackageTarget {
-        package_name: plan.package_name.clone(),
-        install_spec: Some(plan.install_spec.clone()),
-    };
-    let Some(command) =
-        config::get_self_update_command(&install_context, &package_name.clone(), npm_command, Some(&target))
-            .map_err(|error| error.message().clone())?
-    else {
-        output.error_lines(self_update_unavailable_lines(
-            &install_context,
-            npm_command,
-            &target,
-            effects.entrypoint().as_ref(),
-        )?);
+    let Some(command) = resolve_self_update_command(output, effects, &install_context, npm_command, &plan)? else {
         return Ok(1);
     };
     if let Some(note) = &plan.note {
@@ -317,6 +317,57 @@ async fn run_self_update_target(
             Ok(1)
         }
     }
+}
+
+fn resolve_self_update_command(
+    output: &PackageCommandOutput,
+    effects: &dyn PackageCommandEffects,
+    install_context: &config::InstallContext,
+    npm_command: Option<&[JsString]>,
+    plan: &SelfUpdatePlan,
+) -> Result<Option<config::SelfUpdateCommand>, JsString> {
+    let package_name = config::package_config().package_name.clone();
+    let target = config::SelfUpdatePackageTarget {
+        package_name: plan.package_name.clone(),
+        install_spec: Some(plan.install_spec.clone()),
+    };
+    let Some(command) =
+        config::get_self_update_command(install_context, &package_name.clone(), npm_command, Some(&target))
+            .map_err(|error| error.message().clone())?
+    else {
+        output.error_lines(self_update_unavailable_lines(
+            install_context,
+            npm_command,
+            &target,
+            effects.entrypoint().as_ref(),
+        )?);
+        return Ok(None);
+    };
+    Ok(Some(command))
+}
+
+fn check_self_update_platform(
+    output: &PackageCommandOutput,
+    install_context: &config::InstallContext,
+    install_method: config::InstallMethod,
+    chalk_err: &Chalk,
+) -> bool {
+    if install_context.platform == "win32"
+        && install_method != config::InstallMethod::Npm
+        && install_method != config::InstallMethod::Pnpm
+    {
+        output.error(chalk_err.red(&pi_js_compat::js_format!(
+            "{} self-update on Windows is only supported for npm and pnpm installs.",
+            config::package_config().app_name
+        )));
+        output.error(chalk_err.dim(&pi_js_compat::js_format!(
+            "Detected install method: {}. Update {} manually.",
+            install_method.as_str(),
+            config::package_config().app_name
+        )));
+        return false;
+    }
+    true
 }
 
 /// `prepareWindowsNpmSelfUpdate`: no-op outside Windows.

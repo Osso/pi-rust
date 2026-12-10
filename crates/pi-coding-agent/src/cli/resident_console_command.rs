@@ -106,13 +106,7 @@ pub async fn run_resident_console_command(command: ResidentConsoleCommand) -> Re
         return Err(js_format!("--{} requires an interactive terminal", command.service.as_str()).into());
     }
     let agent_dir = get_agent_dir().map_err(CallbackError::from)?;
-    let socket_path = js_format!(
-        "{}.{}-console.sock",
-        get_control_db_path(&get_user_state_root().map_err(CallbackError::from)?),
-        command.service.as_str()
-    );
-    let client =
-        ResidentConsoleClient::<SessionEntry, ResidentConsoleEvent>::connect(socket_path, command.service).await?;
+    let client = connect_resident_console(command.service).await?;
     let cwd = process_cwd().map_err(CallbackError::from)?;
     let settings_manager = SettingsManager::create(
         &cwd,
@@ -160,6 +154,19 @@ pub async fn run_resident_console_command(command: ResidentConsoleCommand) -> Re
     ui.stop()?;
     client.close().await;
     Ok(())
+}
+
+async fn connect_resident_console(
+    service: ResidentConsoleService,
+) -> Result<ResidentConsoleClient<SessionEntry, ResidentConsoleEvent>, CallbackError> {
+    let socket_path = js_format!(
+        "{}.{}-console.sock",
+        get_control_db_path(&get_user_state_root().map_err(CallbackError::from)?),
+        service.as_str()
+    );
+    ResidentConsoleClient::<SessionEntry, ResidentConsoleEvent>::connect(socket_path, service)
+        .await
+        .map_err(CallbackError::from)
 }
 
 async fn pump_console(

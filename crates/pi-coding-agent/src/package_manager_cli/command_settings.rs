@@ -84,7 +84,7 @@ pub(super) fn process_command_app_mode() -> AppMode {
 
 /// `createCommandSettingsManager`.
 pub async fn create_command_settings_manager(
-    options: CreateCommandSettingsOptions,
+    mut options: CreateCommandSettingsOptions,
     extensions_loader: &dyn ProjectTrustExtensionsLoader,
 ) -> Result<CommandSettings, CallbackError> {
     let settings_manager = Arc::new(std::sync::Mutex::new(
@@ -114,6 +114,68 @@ pub async fn create_command_settings_manager(
     }
 
     let app_mode = process_command_app_mode();
+    let extensions_result =
+        load_command_trust_extensions(&options, extensions_loader, &settings_manager, &project_trust_warnings).await?;
+    let project_trusted = resolve_command_project_trust(
+        &mut options,
+        &trust_store,
+        &settings_manager,
+        &project_trust_warnings,
+        app_mode,
+        extensions_result.as_ref(),
+    )
+    .await?;
+    settings_manager.lock().unwrap().set_project_trusted(project_trusted);
+    Ok(CommandSettings {
+        store: Arc::new(SettingsManagerStore::from_shared(settings_manager)),
+        project_trust_warnings: project_trust_warnings.lock().unwrap().clone(),
+    })
+}
+
+async fn resolve_command_project_trust(
+    options: &mut CreateCommandSettingsOptions,
+    trust_store: &ProjectTrustStore,
+    settings_manager: &Mutex<SettingsManager>,
+    project_trust_warnings: &Arc<Mutex<Vec<JsString>>>,
+    app_mode: AppMode,
+    extensions_result: Option<&LoadExtensionsResult>,
+) -> Result<bool, CallbackError> {
+    let trust_context = crate::cli::project_trust::create_project_trust_context(
+        crate::cli::project_trust::CreateProjectTrustContextOptions {
+            cwd: options.cwd.clone(),
+            mode: app_mode,
+            has_ui: app_mode == AppMode::Interactive,
+            startup_ui: options.startup_ui.take().or_else(|| {
+                Some(Arc::new(crate::cli::project_trust::TerminalProjectTrustStartupUi {
+                    settings: settings_manager.lock().unwrap().get_merged_settings(),
+                }))
+            }),
+        },
+    );
+    let default_project_trust = settings_manager.lock().unwrap().get_default_project_trust();
+    let warnings_for_trust = Arc::clone(project_trust_warnings);
+    let on_extension_error = move |message: JsString| {
+        warnings_for_trust.lock().unwrap().push(message);
+    };
+    resolve_project_trusted(ResolveProjectTrustedOptions {
+        cwd: &options.cwd,
+        trust_store,
+        trust_override: options.project_trust_override,
+        default_project_trust: Some(default_project_trust),
+        extensions_result,
+        project_trust_context: &trust_context,
+        on_extension_error: Some(&on_extension_error),
+    })
+    .await
+    .map_err(|error| CallbackError::from(error.message().clone()))
+}
+
+async fn load_command_trust_extensions(
+    options: &CreateCommandSettingsOptions,
+    extensions_loader: &dyn ProjectTrustExtensionsLoader,
+    settings_manager: &Arc<Mutex<SettingsManager>>,
+    project_trust_warnings: &Mutex<Vec<JsString>>,
+) -> Result<Option<LoadExtensionsResult>, CallbackError> {
     let extensions_result = if options.project_trust_override.is_none()
         && has_trust_requiring_project_resources(&options.cwd).map_err(|error| error.message().clone())?
     {
@@ -121,7 +183,7 @@ pub async fn create_command_settings_manager(
             .load(
                 &options.cwd,
                 &options.agent_dir,
-                &settings_manager,
+                settings_manager,
                 &options.extension_factories,
             )
             .await?
@@ -138,39 +200,7 @@ pub async fn create_command_settings_manager(
         }
     }
 
-    let trust_context = crate::cli::project_trust::create_project_trust_context(
-        crate::cli::project_trust::CreateProjectTrustContextOptions {
-            cwd: options.cwd.clone(),
-            mode: app_mode,
-            has_ui: app_mode == AppMode::Interactive,
-            startup_ui: options.startup_ui.or_else(|| {
-                Some(Arc::new(crate::cli::project_trust::TerminalProjectTrustStartupUi {
-                    settings: settings_manager.lock().unwrap().get_merged_settings(),
-                }))
-            }),
-        },
-    );
-    let default_project_trust = settings_manager.lock().unwrap().get_default_project_trust();
-    let warnings_for_trust = Arc::clone(&project_trust_warnings);
-    let on_extension_error = move |message: JsString| {
-        warnings_for_trust.lock().unwrap().push(message);
-    };
-    let project_trusted = resolve_project_trusted(ResolveProjectTrustedOptions {
-        cwd: &options.cwd,
-        trust_store: &trust_store,
-        trust_override: options.project_trust_override,
-        default_project_trust: Some(default_project_trust),
-        extensions_result: extensions_result.as_ref(),
-        project_trust_context: &trust_context,
-        on_extension_error: Some(&on_extension_error),
-    })
-    .await
-    .map_err(|error| error.message().clone())?;
-    settings_manager.lock().unwrap().set_project_trusted(project_trusted);
-    Ok(CommandSettings {
-        store: Arc::new(SettingsManagerStore::from_shared(settings_manager)),
-        project_trust_warnings: project_trust_warnings.lock().unwrap().clone(),
-    })
+    Ok(extensions_result)
 }
 
 /// `reportSettingsErrors`.

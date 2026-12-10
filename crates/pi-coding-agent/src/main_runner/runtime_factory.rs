@@ -209,7 +209,45 @@ async fn create_runtime(
     let (session_options, cli_thinking_from_model) =
         resolve_runtime_session_options(parsed, &services, &session_manager, &mut diagnostics)?;
 
-    let result = create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
+    let result = create_agent_session_from_services(build_runtime_session_request(
+        options,
+        &services,
+        session_manager,
+        session_options,
+        request.session_start_event,
+    ))
+    .await?;
+
+    if is_initial_runtime {
+        validate_cli_tool_names(parsed, &result.session)?;
+    }
+    bind_main_runtime_mutation_target(&result.session, options.orchestration.clone());
+
+    if parsed.thinking.is_some() || cli_thinking_from_model {
+        persist_started_thinking_level(&result.session)?;
+    }
+
+    let model_fallback_message = result.model_fallback_message;
+    if !is_initial_runtime && let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref()) {
+        diagnostics.push(diagnostic);
+    }
+    Ok(CreateAgentSessionRuntimeResult {
+        session: result.session,
+        services,
+        diagnostics,
+        model_fallback_message,
+    })
+}
+
+fn build_runtime_session_request(
+    options: &RuntimeFactoryOptions,
+    services: &AgentSessionServices,
+    session_manager: SessionManager,
+    session_options: CreateAgentSessionOptions,
+    session_start_event: Option<SessionStartEvent>,
+) -> CreateAgentSessionFromServicesOptions {
+    let parsed = &options.parsed;
+    CreateAgentSessionFromServicesOptions {
         no_supervisor: options.parsed.no_supervisor,
         services: AgentSessionServices {
             cwd: services.cwd.clone(),
@@ -241,29 +279,8 @@ async fn create_runtime(
             .orchestration
             .as_ref()
             .map(wake_waiting_agents_on_channel_message),
-        session_start_event: request.session_start_event,
-    })
-    .await?;
-
-    if is_initial_runtime {
-        validate_cli_tool_names(parsed, &result.session)?;
+        session_start_event,
     }
-    bind_main_runtime_mutation_target(&result.session, options.orchestration.clone());
-
-    if parsed.thinking.is_some() || cli_thinking_from_model {
-        persist_started_thinking_level(&result.session)?;
-    }
-
-    let model_fallback_message = result.model_fallback_message;
-    if !is_initial_runtime && let Some(diagnostic) = model_fallback_diagnostic(model_fallback_message.as_ref()) {
-        diagnostics.push(diagnostic);
-    }
-    Ok(CreateAgentSessionRuntimeResult {
-        session: result.session,
-        services,
-        diagnostics,
-        model_fallback_message,
-    })
 }
 
 fn validate_cli_tool_names(
@@ -315,22 +332,7 @@ async fn load_runtime_services(
     project_trust_diagnostics: &Arc<Mutex<Vec<AgentSessionRuntimeDiagnostic>>>,
 ) -> Result<AgentSessionServices, CallbackError> {
     let parsed = &options.parsed;
-    let cached_project_trust = options
-        .project_trust_by_cwd
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(cwd)
-        .copied();
-    let has_trust_requiring_resources = has_trust_requiring_project_resources(cwd).map_err(CallbackError::from)?;
-    let should_resolve_project_trust =
-        parsed.project_trust_override.is_none() && cached_project_trust.is_none() && has_trust_requiring_resources;
-    let project_trusted = startup_project_trusted(
-        &options.trust_store,
-        cwd,
-        should_resolve_project_trust,
-        cached_project_trust.or(parsed.project_trust_override),
-        has_trust_requiring_resources,
-    )?;
+    let (project_trusted, should_resolve_project_trust) = read_runtime_project_trust(options, cwd)?;
 
     let mut runtime_settings_manager = SettingsManager::create(
         cwd,
@@ -353,29 +355,8 @@ async fn load_runtime_services(
         project_trust_diagnostics,
     );
 
-    let resource_loader_options = DefaultResourceLoaderOptions {
-        additional_extension_paths: options.additional_extension_paths.clone(),
-        additional_skill_paths: options.additional_skill_paths.clone(),
-        additional_prompt_template_paths: options.additional_prompt_template_paths.clone(),
-        additional_theme_paths: options.additional_theme_paths.clone(),
-        extension_factories: options.extension_factories.clone(),
-        extension_registry: Some(native_user_extension_registry()),
-        rules_scope: Some(crate::core::sdk::cli_session_rules_scope(
-            &runtime_settings_manager,
-            session_manager,
-        )),
-        no_extensions: parsed.no_extensions.is_some_and(|value| value),
-        no_skills: parsed.no_skills.is_some_and(|value| value),
-        no_prompt_templates: parsed.no_prompt_templates.is_some_and(|value| value),
-        no_themes: parsed.no_themes.is_some_and(|value| value),
-        no_context_files: parsed.no_context_files.is_some_and(|value| value),
-        system_prompt: parsed.system_prompt.as_deref().map(JsString::from),
-        append_system_prompt: parsed
-            .append_system_prompt
-            .as_ref()
-            .map(|prompts| prompts.iter().map(|prompt| JsString::from(prompt.as_str())).collect()),
-        ..Default::default()
-    };
+    let resource_loader_options =
+        build_runtime_resource_loader_options(options, &runtime_settings_manager, session_manager);
 
     create_agent_session_services(CreateAgentSessionServicesOptions {
         cwd: cwd.clone(),
@@ -389,6 +370,59 @@ async fn load_runtime_services(
         resource_loader_reload_options: reload_options,
     })
     .await
+}
+
+fn read_runtime_project_trust(options: &RuntimeFactoryOptions, cwd: &JsString) -> Result<(bool, bool), CallbackError> {
+    let parsed = &options.parsed;
+    let cached_project_trust = options
+        .project_trust_by_cwd
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get(cwd)
+        .copied();
+    let has_trust_requiring_resources = has_trust_requiring_project_resources(cwd).map_err(CallbackError::from)?;
+    let should_resolve_project_trust =
+        parsed.project_trust_override.is_none() && cached_project_trust.is_none() && has_trust_requiring_resources;
+    let project_trusted = startup_project_trusted(
+        &options.trust_store,
+        cwd,
+        should_resolve_project_trust,
+        cached_project_trust.or(parsed.project_trust_override),
+        has_trust_requiring_resources,
+    )?;
+
+    Ok((project_trusted, should_resolve_project_trust))
+}
+
+fn build_runtime_resource_loader_options(
+    options: &RuntimeFactoryOptions,
+    runtime_settings_manager: &SettingsManager,
+    session_manager: &SessionManager,
+) -> DefaultResourceLoaderOptions {
+    let parsed = &options.parsed;
+    DefaultResourceLoaderOptions {
+        additional_extension_paths: options.additional_extension_paths.clone(),
+        additional_skill_paths: options.additional_skill_paths.clone(),
+        additional_prompt_template_paths: options.additional_prompt_template_paths.clone(),
+        additional_theme_paths: options.additional_theme_paths.clone(),
+        extension_factories: options.extension_factories.clone(),
+        extension_registry: Some(native_user_extension_registry()),
+        rules_scope: Some(crate::core::sdk::cli_session_rules_scope(
+            runtime_settings_manager,
+            session_manager,
+        )),
+        no_extensions: parsed.no_extensions.is_some_and(|value| value),
+        no_skills: parsed.no_skills.is_some_and(|value| value),
+        no_prompt_templates: parsed.no_prompt_templates.is_some_and(|value| value),
+        no_themes: parsed.no_themes.is_some_and(|value| value),
+        no_context_files: parsed.no_context_files.is_some_and(|value| value),
+        system_prompt: parsed.system_prompt.as_deref().map(JsString::from),
+        append_system_prompt: parsed
+            .append_system_prompt
+            .as_ref()
+            .map(|prompts| prompts.iter().map(|prompt| JsString::from(prompt.as_str())).collect()),
+        ..Default::default()
+    }
 }
 
 fn make_runtime_trust_resolver(
@@ -408,8 +442,12 @@ fn make_runtime_trust_resolver(
     let trust_override = options.parsed.project_trust_override;
     let default_project_trust = options.startup_default_project_trust;
     let startup_ui = options.startup_ui.clone();
-    let trust_prompt_mode = options.trust_prompt_mode;
-    let app_mode = options.app_mode;
+    let mode = if is_initial_runtime {
+        options.trust_prompt_mode
+    } else {
+        options.app_mode
+    };
+    let has_ui = is_initial_runtime && options.trust_prompt_mode == AppMode::Interactive;
     let resolver_cwd = cwd.clone();
     Some(Arc::new(
         move |extensions_result: crate::core::extensions::types::LoadExtensionsResult| {
@@ -420,28 +458,9 @@ fn make_runtime_trust_resolver(
             let provided_trust_context = provided_trust_context.clone();
             let startup_ui = startup_ui.clone();
             Box::pin(async move {
-                let mode = if is_initial_runtime {
-                    trust_prompt_mode
-                } else {
-                    app_mode
-                };
-                let context = provided_trust_context.unwrap_or_else(|| {
-                    project_trust_context(
-                        &cwd,
-                        mode,
-                        is_initial_runtime && trust_prompt_mode == AppMode::Interactive,
-                        startup_ui,
-                    )
-                });
-                let on_extension_error = |message: JsString| {
-                    diagnostics
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .push(AgentSessionRuntimeDiagnostic {
-                            diagnostic_type: "warning".to_owned(),
-                            message,
-                        });
-                };
+                let context =
+                    provided_trust_context.unwrap_or_else(|| project_trust_context(&cwd, mode, has_ui, startup_ui));
+                let on_extension_error = |message: JsString| report_project_trust_warning(&diagnostics, message);
                 let trusted = resolve_project_trusted(ResolveProjectTrustedOptions {
                     cwd: &cwd,
                     trust_store: &trust_store,
@@ -461,6 +480,16 @@ fn make_runtime_trust_resolver(
             }) as pi_ai::request::BoxFuture<'static, Result<bool, JsString>>
         },
     ) as crate::core::resource_loader::ResolveProjectTrust)
+}
+
+fn report_project_trust_warning(diagnostics: &Mutex<Vec<AgentSessionRuntimeDiagnostic>>, message: JsString) {
+    diagnostics
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(AgentSessionRuntimeDiagnostic {
+            diagnostic_type: "warning".to_owned(),
+            message,
+        });
 }
 
 fn collect_runtime_creation_diagnostics(
@@ -519,39 +548,7 @@ fn resolve_runtime_session_options(
 ) -> Result<(CreateAgentSessionOptions, bool), CallbackError> {
     let settings_manager = Arc::clone(&services.settings_manager);
     let model_registry = services.model_registry.clone();
-    let model_patterns = parsed
-        .models
-        .as_ref()
-        .map(|models| models.iter().map(|model| JsString::from(model.as_str())).collect())
-        .or_else(|| {
-            settings_manager
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_enabled_models()
-        });
-    let scoped_models = match model_patterns.filter(|patterns| !patterns.is_empty()) {
-        Some(patterns) => {
-            let scope = resolve_model_scope_with_diagnostics(
-                &patterns,
-                &model_registry,
-                Some(ResolveModelScopeOptions {
-                    include_unauthenticated: parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()),
-                }),
-            )
-            .map_err(|error| error.message)?;
-            diagnostics.extend(
-                scope
-                    .diagnostics
-                    .into_iter()
-                    .map(|diagnostic| AgentSessionRuntimeDiagnostic {
-                        diagnostic_type: diagnostic.diagnostic_type.to_owned(),
-                        message: diagnostic.message,
-                    }),
-            );
-            scope.scoped_models
-        }
-        None => Vec::new(),
-    };
+    let scoped_models = resolve_runtime_model_scope(parsed, &model_registry, &settings_manager, diagnostics)?;
 
     let has_existing_session = !session_manager.build_session_context().messages.is_empty();
     let (session_options, cli_thinking_from_model, option_diagnostics) = {
@@ -586,6 +583,49 @@ fn resolve_runtime_session_options(
     }
 
     Ok((session_options, cli_thinking_from_model))
+}
+
+fn resolve_runtime_model_scope(
+    parsed: &Args,
+    model_registry: &ModelRegistry,
+    settings_manager: &Mutex<SettingsManager>,
+    diagnostics: &mut Vec<AgentSessionRuntimeDiagnostic>,
+) -> Result<Vec<crate::core::model_resolver::ScopedModel>, CallbackError> {
+    let model_patterns = parsed
+        .models
+        .as_ref()
+        .map(|models| models.iter().map(|model| JsString::from(model.as_str())).collect())
+        .or_else(|| {
+            settings_manager
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get_enabled_models()
+        });
+    let scoped_models = match model_patterns.filter(|patterns| !patterns.is_empty()) {
+        Some(patterns) => {
+            let scope = resolve_model_scope_with_diagnostics(
+                &patterns,
+                model_registry,
+                Some(ResolveModelScopeOptions {
+                    include_unauthenticated: parsed.api_key.as_deref().is_some_and(|key| !key.is_empty()),
+                }),
+            )
+            .map_err(|error| error.message)?;
+            diagnostics.extend(
+                scope
+                    .diagnostics
+                    .into_iter()
+                    .map(|diagnostic| AgentSessionRuntimeDiagnostic {
+                        diagnostic_type: diagnostic.diagnostic_type.to_owned(),
+                        message: diagnostic.message,
+                    }),
+            );
+            scope.scoped_models
+        }
+        None => Vec::new(),
+    };
+
+    Ok(scoped_models)
 }
 
 /// Builds the `createRuntime` factory captured by `main`.
