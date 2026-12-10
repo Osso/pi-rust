@@ -28,7 +28,6 @@ const DETACHED_ARTIFACT_MAX_AGE_MS: f64 = (24 * 60 * 60 * 1_000) as f64;
 const DETACHED_ARTIFACT_MAX_BYTES: f64 = (2_u64 * 1024 * 1024 * 1024) as f64;
 const ALL_TERMINAL_AGENTS_CUTOFF: &str = "9999-12-31T23:59:59.999Z";
 const DETACHED_OUTPUT_LABELS: [&str; 2] = ["Bash output", "Pyrun output"];
-const DELETED_PATH_SUFFIX: &str = " (deleted)";
 const FOREGROUND_COMPLETION_MARKER: &str = "foreground-completed";
 const QUARANTINE_PREFIX: &str = ".cleanup-";
 
@@ -693,146 +692,9 @@ fn filesystem_path_text(path: &Path) -> JsString {
     path.to_string_lossy().into_owned().into()
 }
 
-fn read_directory_byte_size(directory: &JsString, errors: &mut Vec<JsString>) -> Option<i64> {
-    let mut bytes = 0_i64;
-    let mut pending = vec![PathBuf::from(encode_node_utf8(directory))];
-    while let Some(current) = pending.pop() {
-        let entries = match fs::read_dir(&current) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-            Err(error) => {
-                let current_path = filesystem_path_text(&current);
-                let message = node_fs_error(&error, "scandir", &current_path);
-                errors.push(js_format!(
-                    "Could not measure detached artifact directory {}: {}",
-                    directory,
-                    message
-                ));
-                return None;
-            }
-        };
-        for entry in entries {
-            let (path, metadata) = read_artifact_entry_metadata(entry, directory, errors)?;
-            if metadata.is_dir() {
-                pending.push(path);
-            } else {
-                bytes += metadata.len() as i64;
-            }
-        }
-    }
-    Some(bytes)
-}
+mod process_references;
+use process_references::directory_has_live_reference;
+pub use process_references::read_linux_process_references;
 
-fn read_artifact_entry_metadata(
-    entry: io::Result<fs::DirEntry>,
-    directory: &JsString,
-    errors: &mut Vec<JsString>,
-) -> Option<(PathBuf, fs::Metadata)> {
-    let entry = entry
-        .map_err(|error| report_artifact_measure_error(directory, errors, &error))
-        .ok()?;
-    let path = entry.path();
-    match fs::symlink_metadata(&path) {
-        Ok(metadata) => Some((path, metadata)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-        Err(error) => {
-            report_artifact_measure_error(directory, errors, &error);
-            None
-        }
-    }
-}
-
-fn report_artifact_measure_error(directory: &JsString, errors: &mut Vec<JsString>, error: &io::Error) {
-    errors.push(js_format!(
-        "Could not measure detached artifact directory {}: {}",
-        directory,
-        error.to_string()
-    ));
-}
-
-pub fn read_linux_process_references() -> Result<Option<HashSet<JsString>>, JsString> {
-    if !cfg!(target_os = "linux") || !Path::new("/proc").exists() {
-        return Ok(None);
-    }
-    let mut references = HashSet::new();
-    let entries = match fs::read_dir("/proc") {
-        Ok(entries) => entries,
-        Err(error) if is_expected_process_read_error(&error) => return Ok(Some(references)),
-        Err(error) => return Err(error.to_string().into()),
-    };
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) if is_expected_process_read_error(&error) => continue,
-            Err(error) => return Err(error.to_string().into()),
-        };
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !name.chars().all(|ch| ch.is_ascii_digit()) {
-            continue;
-        }
-        let directory = Path::new("/proc").join(name.as_ref());
-        add_link_reference(&mut references, &directory.join("cwd"))?;
-        add_link_reference(&mut references, &directory.join("exe"))?;
-        add_descriptor_references(&mut references, &directory.join("fd"))?;
-    }
-    Ok(Some(references))
-}
-
-fn add_link_reference(references: &mut HashSet<JsString>, path: &Path) -> Result<(), JsString> {
-    match fs::read_link(path) {
-        Ok(target) => add_absolute_reference(references, &filesystem_path_text(&target)),
-        Err(error) if is_expected_process_read_error(&error) => Ok(()),
-        Err(error) => Err(error.to_string().into()),
-    }
-}
-
-fn add_descriptor_references(references: &mut HashSet<JsString>, directory: &Path) -> Result<(), JsString> {
-    let entries = match fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if is_expected_process_read_error(&error) => return Ok(()),
-        Err(error) => return Err(error.to_string().into()),
-    };
-    for entry in entries {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) if is_expected_process_read_error(&error) => continue,
-            Err(error) => return Err(error.to_string().into()),
-        };
-        add_link_reference(references, &entry.path())?;
-    }
-    Ok(())
-}
-
-fn add_absolute_reference(references: &mut HashSet<JsString>, value: &JsString) -> Result<(), JsString> {
-    let path = value.strip_suffix(DELETED_PATH_SUFFIX).unwrap_or_else(|| value.clone());
-    if !path.starts_with("/") {
-        return Ok(());
-    }
-    match fs::canonicalize(encode_node_utf8(&path)) {
-        Ok(canonical) => {
-            references.insert(filesystem_path_text(&canonical));
-            Ok(())
-        }
-        Err(error) if error.raw_os_error() == Some(36) => Ok(()),
-        Err(error) if is_expected_reference_resolution_error(&error) => {
-            references.insert(resolve_path(&path)?);
-            Ok(())
-        }
-        Err(error) => Err(error.to_string().into()),
-    }
-}
-
-fn directory_has_live_reference(directory: &JsString, references: &HashSet<JsString>) -> bool {
-    let prefix = directory.clone() + "/";
-    references
-        .iter()
-        .any(|reference| reference == directory || reference.starts_with(&prefix))
-}
-
-fn is_expected_reference_resolution_error(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(13 | 2 | 20 | 1))
-}
-fn is_expected_process_read_error(error: &io::Error) -> bool {
-    matches!(error.raw_os_error(), Some(13 | 2 | 1 | 3))
-}
+mod measurement;
+use measurement::read_directory_byte_size;

@@ -278,13 +278,7 @@ fn prepare_detached_job_finalization(
         )?))));
     };
     let terminal = &input.terminal;
-    let row: Option<String> = db
-        .query_row(
-            "SELECT data FROM multi_agent_agents WHERE session_path = ? AND agent_id = ?",
-            params![session_path, terminal.job_id],
-            |row| row.get(0),
-        )
-        .optional()?;
+    let row = read_detached_job_agent_data(db, &session_path, &terminal.job_id)?;
     let Some(agent_data) = row else {
         return Ok(Some(detached_job_preflight_error(
             FinalizeDetachedJobError::AgentNotFound,
@@ -293,7 +287,6 @@ fn prepare_detached_job_finalization(
     let context = js_format!("multi_agent_agents:{}#{}", session_path, terminal.job_id);
     let agent = parse_stored_json_object_lossless(&agent_data, &context)?;
     let terminal_lifecycle = resolve_detached_job_terminal_lifecycle(&agent, terminal);
-    let event_kind = format!("detached_job_{terminal_lifecycle}");
     let ownership = read_multi_agent_runtime_ownership_row(db, &session_path, &terminal.job_id)?;
     let Some(ownership) = ownership
         .filter(|ownership| detached_job_ownership_matches(ownership, &JsString::from(&session_path), terminal))
@@ -323,12 +316,48 @@ fn prepare_detached_job_finalization(
             FinalizeDetachedJobError::InvalidTransition,
         )));
     }
-    let (terminal_agent_data, terminal_agent_snapshot) =
-        serialize_detached_job_terminal_agent(&agent, terminal, terminal_lifecycle, terminal_revision, &context)?;
-    let terminal_transport = prepare_detached_job_owner_transport(
-        &session_path,
+    build_detached_job_finalization_plan(
+        session_path,
+        agent_data,
         &agent,
         &ownership,
+        terminal,
+        terminal_lifecycle,
+        terminal_revision,
+    )
+}
+
+fn read_detached_job_agent_data(
+    db: &Connection,
+    session_path: &str,
+    job_id: &JsString,
+) -> Result<Option<String>, ControlDbError> {
+    Ok(db
+        .query_row(
+            "SELECT data FROM multi_agent_agents WHERE session_path = ? AND agent_id = ?",
+            params![session_path, job_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn build_detached_job_finalization_plan(
+    session_path: String,
+    agent_data: String,
+    agent: &JsObject,
+    ownership: &MultiAgentRuntimeOwnershipRow,
+    terminal: &DetachedJobTerminalInput,
+    terminal_lifecycle: &'static str,
+    terminal_revision: i64,
+) -> Result<Option<FinalizePreflight>, ControlDbError> {
+    let context = js_format!("multi_agent_agents:{}#{}", session_path, terminal.job_id);
+    let event_kind = format!("detached_job_{terminal_lifecycle}");
+    let (terminal_agent_data, terminal_agent_snapshot) =
+        serialize_detached_job_terminal_agent(agent, terminal, terminal_lifecycle, terminal_revision, &context)?;
+    let terminal_transport = prepare_detached_job_owner_transport(
+        &session_path,
+        agent,
+        ownership,
         terminal,
         terminal_revision,
         &event_kind,

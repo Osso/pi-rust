@@ -1,6 +1,7 @@
 //! Quiescence-gated lifecycle protocol migrations: legacy multi-agent payloads, session names, terminal outbox, runtime owners and lifecycle rows.
 
 use super::*;
+use pi_js_compat::js_json::JsObject;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum LifecycleMigrationOwnerTableKind {
@@ -307,61 +308,77 @@ fn migrate_legacy_lifecycle_rows(db: &Connection, now_iso: &str) -> Result<(), C
         })?
         .collect::<Result<Vec<_>, _>>()?;
     for (session_path, agent_id, data) in rows {
-        let context = js_format!("multi_agent_agents:{}#{}", session_path, agent_id);
-        let agent = parse_stored_json_object_lossless(&data, &context)?;
-        let lifecycle = agent.get("lifecycle").and_then(Value::as_string);
-        if lifecycle.is_some_and(|value| value == "queued") {
-            db.execute(
-                "INSERT OR IGNORE INTO multi_agent_runtime_owners (session_path, agent_id) VALUES (?, ?)",
-                params![session_path, agent_id],
-            )?;
-            continue;
-        }
-        if !lifecycle.is_some_and(|value| {
-            [
-                "starting",
-                "running",
-                "waiting_for_input",
-                "steering_pending",
-                "cancelling",
-            ]
-            .iter()
-            .any(|candidate| value == *candidate)
-        }) {
-            continue;
-        }
-        let terminal_revision = agent
-            .get("revision")
-            .and_then(Value::as_f64)
-            .map(|value| value as i64)
-            .map_or(1, |revision| revision + 1);
-        let mut updated = agent.clone();
-        updated.insert(
-            "error".into(),
-            pi_js_compat::js_json!({
-                "code": "lost_runtime",
-                "message": "Legacy active agent had no fenced runtime ownership during protocol migration.",
-            }),
-        );
-        updated.insert("lifecycle".into(), Value::String("failed".into()));
-        updated.insert("revision".into(), Value::Number(terminal_revision as f64));
-        updated.insert("updatedAt".into(), Value::String(now_iso.into()));
-        updated.shift_remove("worker");
-        db.execute(
-            "UPDATE multi_agent_agents SET data = ?, updated_at = ? WHERE session_path = ? AND agent_id = ?",
-            params![
-                js_json::stringify_lossless(&Value::Object(updated)),
-                now_iso,
-                session_path,
-                agent_id
-            ],
-        )?;
-        db.execute(
-            "INSERT INTO multi_agent_terminal_outbox (session_path, agent_id, terminal_revision, event_kind, status, attempt_count, updated_at) VALUES (?, ?, ?, 'lost_runtime', 'pending', 0, ?)",
-            params![session_path, agent_id, terminal_revision, now_iso],
-        )?;
+        migrate_legacy_lifecycle_row(db, &session_path, &agent_id, &data, now_iso)?;
     }
     Ok(())
+}
+
+fn migrate_legacy_lifecycle_row(
+    db: &Connection,
+    session_path: &str,
+    agent_id: &str,
+    data: &str,
+    now_iso: &str,
+) -> Result<(), ControlDbError> {
+    let context = js_format!("multi_agent_agents:{}#{}", session_path, agent_id);
+    let agent = parse_stored_json_object_lossless(data, &context)?;
+    let lifecycle = agent.get("lifecycle").and_then(Value::as_string);
+    if lifecycle.is_some_and(|value| value == "queued") {
+        db.execute(
+            "INSERT OR IGNORE INTO multi_agent_runtime_owners (session_path, agent_id) VALUES (?, ?)",
+            params![session_path, agent_id],
+        )?;
+        return Ok(());
+    }
+    if !lifecycle.is_some_and(|value| {
+        [
+            "starting",
+            "running",
+            "waiting_for_input",
+            "steering_pending",
+            "cancelling",
+        ]
+        .iter()
+        .any(|candidate| value == *candidate)
+    }) {
+        return Ok(());
+    }
+    let (updated, terminal_revision) = fail_legacy_runtime_agent(&agent, now_iso);
+    db.execute(
+        "UPDATE multi_agent_agents SET data = ?, updated_at = ? WHERE session_path = ? AND agent_id = ?",
+        params![
+            js_json::stringify_lossless(&Value::Object(updated)),
+            now_iso,
+            session_path,
+            agent_id
+        ],
+    )?;
+    db.execute(
+        "INSERT INTO multi_agent_terminal_outbox (session_path, agent_id, terminal_revision, event_kind, status, attempt_count, updated_at) VALUES (?, ?, ?, 'lost_runtime', 'pending', 0, ?)",
+        params![session_path, agent_id, terminal_revision, now_iso],
+    )?;
+    Ok(())
+}
+
+fn fail_legacy_runtime_agent(agent: &JsObject, now_iso: &str) -> (JsObject, i64) {
+    let terminal_revision = agent
+        .get("revision")
+        .and_then(Value::as_f64)
+        .map(|value| value as i64)
+        .map_or(1, |revision| revision + 1);
+    let mut updated = agent.clone();
+    updated.insert(
+        "error".into(),
+        pi_js_compat::js_json!({
+            "code": "lost_runtime",
+            "message": "Legacy active agent had no fenced runtime ownership during protocol migration.",
+        }),
+    );
+    updated.insert("lifecycle".into(), Value::String("failed".into()));
+    updated.insert("revision".into(), Value::Number(terminal_revision as f64));
+    updated.insert("updatedAt".into(), Value::String(now_iso.into()));
+    updated.shift_remove("worker");
+    (updated, terminal_revision)
 }
 
 fn drop_lifecycle_access_control_triggers(db: &Connection) -> Result<(), ControlDbError> {

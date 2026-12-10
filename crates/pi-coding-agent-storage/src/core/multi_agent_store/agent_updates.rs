@@ -233,23 +233,7 @@ impl MultiAgentStore {
                 target: Box::new(copy_agent(&target)),
             });
         }
-        let timestamp = self.now()?;
-        let message = AgentMailboxMessage {
-            extra: JsObject::new(),
-            id: self.create_message_id()?,
-            thread_id: input.thread_id.clone(),
-            from_agent_id: MAIN_THREAD_AGENT_ID.to_owned().into(),
-            to_agent_id: target.id.clone(),
-            kind: MailboxMessageKindValue::Message,
-            status: MailboxMessageStatusValue::Pending,
-            created_at: timestamp.clone(),
-            updated_at: Some(timestamp),
-            body: Some(input.body.clone()),
-            file_refs: validate_mailbox_file_refs(input.file_refs.as_ref(), "send_agent_message")?,
-            target_checkpoint: None,
-            from_user: None,
-            error: None,
-        };
+        let message = self.create_direct_mailbox_message(input, &MAIN_THREAD_AGENT_ID.into(), &target.id)?;
         self.put_mailbox_message(&message, DIRECT_MESSAGE_FIELDS)?;
         let updated = self.update_agent_metadata(
             &target,
@@ -299,23 +283,7 @@ impl MultiAgentStore {
                 target: Box::new(copy_agent(target)),
             });
         }
-        let timestamp = self.now()?;
-        let message = AgentMailboxMessage {
-            extra: JsObject::new(),
-            id: self.create_message_id()?,
-            thread_id: input.thread_id.clone(),
-            from_agent_id: current.id.clone(),
-            to_agent_id: input.to_agent_id.clone(),
-            kind: MailboxMessageKindValue::Message,
-            status: MailboxMessageStatusValue::Pending,
-            created_at: timestamp.clone(),
-            updated_at: Some(timestamp),
-            body: Some(input.body.clone()),
-            file_refs: validate_mailbox_file_refs(input.file_refs.as_ref(), "send_agent_message")?,
-            target_checkpoint: None,
-            from_user: None,
-            error: None,
-        };
+        let message = self.create_direct_mailbox_message(input, &current.id, &input.to_agent_id)?;
         self.put_mailbox_message(&message, DIRECT_MESSAGE_FIELDS)?;
         let updated = self.update_agent_metadata(
             &current,
@@ -331,6 +299,31 @@ impl MultiAgentStore {
         Ok(MailboxMessageCommandResult::Ok {
             agent: Box::new(copy_agent(&updated)),
             message: Box::new(copy_message(&message)?),
+        })
+    }
+
+    fn create_direct_mailbox_message(
+        &self,
+        input: &SendMailboxMessageInput,
+        from_agent_id: &JsString,
+        to_agent_id: &JsString,
+    ) -> Result<AgentMailboxMessage, MultiAgentStoreError> {
+        let timestamp = self.now()?;
+        Ok(AgentMailboxMessage {
+            extra: JsObject::new(),
+            id: self.create_message_id()?,
+            thread_id: input.thread_id.clone(),
+            from_agent_id: from_agent_id.clone(),
+            to_agent_id: to_agent_id.clone(),
+            kind: MailboxMessageKindValue::Message,
+            status: MailboxMessageStatusValue::Pending,
+            created_at: timestamp.clone(),
+            updated_at: Some(timestamp),
+            body: Some(input.body.clone()),
+            file_refs: validate_mailbox_file_refs(input.file_refs.as_ref(), "send_agent_message")?,
+            target_checkpoint: None,
+            from_user: None,
+            error: None,
         })
     }
 

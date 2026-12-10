@@ -517,45 +517,45 @@ fn list_runtime_mailbox_listeners_matching(
         let rows = statement
             .query_map(
                 rusqlite::params_from_iter(main_session_id.map(encode_node_utf8)),
-                |row| {
-                    Ok((
-                        row.get::<_, JsString>(0)?,
-                        row.get::<_, JsString>(1)?,
-                        row.get::<_, u32>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, Option<String>>(4)?,
-                        row.get::<_, Option<String>>(5)?,
-                        row.get::<_, String>(6)?,
-                    ))
-                },
+                decode_listed_runtime_mailbox_listener,
             )?
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(session_id, agent_id_key, pid, _, session_path, asserted_at, updated_at)| {
-                    let listener_row = RuntimeMailboxListenerRow {
-                        pid,
-                        runtime_instance_id: None,
-                        session_path,
-                        session_path_asserted_at: asserted_at,
-                        updated_at: updated_at.clone(),
-                    };
-                    RuntimeMailboxListener {
-                        agent_id: if agent_id_key.is_empty() {
-                            None
-                        } else {
-                            Some(agent_id_key)
-                        },
-                        session_id,
-                        pid,
-                        session_path: trusted_runtime_mailbox_session_path(&listener_row),
-                        updated_at,
-                    }
-                },
-            )
-            .collect())
+        Ok(rows.into_iter().map(project_runtime_mailbox_listener).collect())
     })
+}
+
+fn decode_listed_runtime_mailbox_listener(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<(JsString, JsString, RuntimeMailboxListenerRow)> {
+    let session_id = row.get(0)?;
+    let agent_id_key = row.get(1)?;
+    let pid = row.get(2)?;
+    // The list projection does not expose the runtime instance ID.
+    let _: Option<String> = row.get(3)?;
+    let listener_row = RuntimeMailboxListenerRow {
+        pid,
+        runtime_instance_id: None,
+        session_path: row.get(4)?,
+        session_path_asserted_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    };
+    Ok((session_id, agent_id_key, listener_row))
+}
+
+fn project_runtime_mailbox_listener(
+    (session_id, agent_id_key, listener_row): (JsString, JsString, RuntimeMailboxListenerRow),
+) -> RuntimeMailboxListener {
+    RuntimeMailboxListener {
+        agent_id: if agent_id_key.is_empty() {
+            None
+        } else {
+            Some(agent_id_key)
+        },
+        session_id,
+        pid: listener_row.pid,
+        session_path: trusted_runtime_mailbox_session_path(&listener_row),
+        updated_at: listener_row.updated_at,
+    }
 }
 
 pub(super) fn notify_local_runtime_mailbox_listener(

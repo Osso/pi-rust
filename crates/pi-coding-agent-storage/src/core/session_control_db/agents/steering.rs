@@ -378,31 +378,7 @@ pub fn commit_multi_agent_detach_mark(
                     agent: Box::new(agent_snapshot),
                 });
             }
-            agent_snapshot.detached = Some(true);
-            agent_snapshot.revision += 1;
-            agent_snapshot.updated_at = input.updated_at.clone().into();
-            let updated_data = super::super::serialize_agent(&agent_snapshot)?;
-            let persisted = db.execute(
-                "UPDATE multi_agent_agents SET data = ?, updated_at = ?
-				 WHERE session_path = ? AND agent_id = ? AND data = ?
-				 AND EXISTS (
-					SELECT 1 FROM multi_agent_runtime_owners
-					WHERE session_path = ? AND agent_id = ? AND process_identity = ?
-					AND owner_session_id = ? AND owner_agent_id IS ?
-				 )",
-                params![
-                    updated_data,
-                    input.updated_at,
-                    input.session_path,
-                    input.agent_id,
-                    data,
-                    input.session_path,
-                    input.agent_id,
-                    serialize_process_identity(&input.process_identity),
-                    input.owner.session_id,
-                    input.owner.agent_id
-                ],
-            )? == 1;
+            let persisted = persist_detach_mark(db, input, &data, &mut agent_snapshot)?;
             if persisted {
                 return Ok(CommitMultiAgentDetachMarkResult::Ok {
                     agent: Box::new(agent_snapshot),
@@ -413,6 +389,39 @@ pub fn commit_multi_agent_detach_mark(
             error: LifecycleCommandError::MutationMismatch,
         })
     })
+}
+
+fn persist_detach_mark(
+    db: &Connection,
+    input: &CommitMultiAgentDetachMarkInput,
+    data: &str,
+    agent_snapshot: &mut AgentSnapshot,
+) -> Result<bool, ControlDbError> {
+    agent_snapshot.detached = Some(true);
+    agent_snapshot.revision += 1;
+    agent_snapshot.updated_at = input.updated_at.clone().into();
+    let updated_data = super::super::serialize_agent(agent_snapshot)?;
+    Ok(db.execute(
+        "UPDATE multi_agent_agents SET data = ?, updated_at = ?
+				 WHERE session_path = ? AND agent_id = ? AND data = ?
+				 AND EXISTS (
+					SELECT 1 FROM multi_agent_runtime_owners
+					WHERE session_path = ? AND agent_id = ? AND process_identity = ?
+					AND owner_session_id = ? AND owner_agent_id IS ?
+				 )",
+        params![
+            updated_data,
+            input.updated_at,
+            input.session_path,
+            input.agent_id,
+            data,
+            input.session_path,
+            input.agent_id,
+            serialize_process_identity(&input.process_identity),
+            input.owner.session_id,
+            input.owner.agent_id
+        ],
+    )? == 1)
 }
 
 // ---------------------------------------------------------------------------

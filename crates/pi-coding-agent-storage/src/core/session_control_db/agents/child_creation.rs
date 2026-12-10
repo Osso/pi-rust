@@ -193,25 +193,7 @@ pub fn create_multi_agent_child_with_runtime_ownership(
     input: &CreateMultiAgentChildWithRuntimeOwnershipInput,
 ) -> Result<CreateMultiAgentChildWithRuntimeOwnershipResult, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let context = js_format!("multi_agent_agents:{}#{}", input.session_path, input.agent_id);
-    let agent_value = super::super::agent_value(&input.agent)?;
-    let Value::Object(agent_object) = &agent_value else {
-        return Err(ControlDbError::new(js_format!(
-            "Invalid persisted agent payload at {}",
-            context
-        )));
-    };
-    validate_persisted_agent_payload(agent_object, &context)?;
-    if input.agent.id != input.agent_id {
-        return Err(ControlDbError::new(
-            "Child agent payload ID does not match runtime ownership identity",
-        ));
-    }
-    if input.agent.lifecycle != AgentLifecycle::Running || input.agent.revision != 1 {
-        return Err(ControlDbError::new(
-            "Child runtime ownership requires running revision 1",
-        ));
-    }
+    let agent_value = validate_child_creation_payload(input)?;
     let Some(parent_id) = input.agent.parent_id.clone().filter(|parent| !parent.is_empty()) else {
         return Ok(CreateMultiAgentChildWithRuntimeOwnershipResult::Err {
             error: CreateChildError::ParentNotFound,
@@ -254,6 +236,31 @@ pub fn create_multi_agent_child_with_runtime_ownership(
     })
 }
 
+fn validate_child_creation_payload(
+    input: &CreateMultiAgentChildWithRuntimeOwnershipInput,
+) -> Result<JsValue, ControlDbError> {
+    let context = js_format!("multi_agent_agents:{}#{}", input.session_path, input.agent_id);
+    let agent_value = super::super::agent_value(&input.agent)?;
+    let Value::Object(agent_object) = &agent_value else {
+        return Err(ControlDbError::new(js_format!(
+            "Invalid persisted agent payload at {}",
+            context
+        )));
+    };
+    validate_persisted_agent_payload(agent_object, &context)?;
+    if input.agent.id != input.agent_id {
+        return Err(ControlDbError::new(
+            "Child agent payload ID does not match runtime ownership identity",
+        ));
+    }
+    if input.agent.lifecycle != AgentLifecycle::Running || input.agent.revision != 1 {
+        return Err(ControlDbError::new(
+            "Child runtime ownership requires running revision 1",
+        ));
+    }
+    Ok(agent_value)
+}
+
 pub(super) fn insert_child_with_ownership(
     db: &Connection,
     input: &CreateMultiAgentChildWithRuntimeOwnershipInput,
@@ -288,28 +295,7 @@ pub fn create_multi_agent_attachment(
     input: &CreateMultiAgentAttachmentInput,
 ) -> Result<CreateMultiAgentAttachmentResult, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let context = js_format!("multi_agent_agents:{}#{}", input.session_path, input.agent_id);
-    let agent_value = super::super::agent_value(&input.agent)?;
-    let Value::Object(agent_object) = &agent_value else {
-        return Err(ControlDbError::new(js_format!(
-            "Invalid persisted agent payload at {}",
-            context
-        )));
-    };
-    validate_persisted_agent_payload(agent_object, &context)?;
-    if input.agent.id != input.agent_id {
-        return Err(ControlDbError::new(
-            "Attached agent payload ID does not match command identity",
-        ));
-    }
-    if input.agent.origin != Some(crate::core::multi_agent_store::AgentOrigin::Attached)
-        || input.agent.lifecycle != AgentLifecycle::WaitingForInput
-        || input.agent.revision != 1
-    {
-        return Err(ControlDbError::new(
-            "Attached agent creation requires waiting_for_input revision 1",
-        ));
-    }
+    let agent_value = validate_attachment_creation_payload(input)?;
     let serialized_agent = js_json::stringify_lossless(&agent_value);
     with_control_db(&control_db_path, |db| {
         for _ in 0..MULTI_AGENT_CREATION_MAX_ATTEMPTS {
@@ -341,6 +327,32 @@ pub fn create_multi_agent_attachment(
             input.agent_id
         )))
     })
+}
+
+fn validate_attachment_creation_payload(input: &CreateMultiAgentAttachmentInput) -> Result<JsValue, ControlDbError> {
+    let context = js_format!("multi_agent_agents:{}#{}", input.session_path, input.agent_id);
+    let agent_value = super::super::agent_value(&input.agent)?;
+    let Value::Object(agent_object) = &agent_value else {
+        return Err(ControlDbError::new(js_format!(
+            "Invalid persisted agent payload at {}",
+            context
+        )));
+    };
+    validate_persisted_agent_payload(agent_object, &context)?;
+    if input.agent.id != input.agent_id {
+        return Err(ControlDbError::new(
+            "Attached agent payload ID does not match command identity",
+        ));
+    }
+    if input.agent.origin != Some(crate::core::multi_agent_store::AgentOrigin::Attached)
+        || input.agent.lifecycle != AgentLifecycle::WaitingForInput
+        || input.agent.revision != 1
+    {
+        return Err(ControlDbError::new(
+            "Attached agent creation requires waiting_for_input revision 1",
+        ));
+    }
+    Ok(agent_value)
 }
 
 pub(super) fn read_attachment_parent_snapshot(
