@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use super::input::{Input, InputOptions};
 use crate::fuzzy::fuzzy_filter;
-use crate::keybindings::get_keybindings;
+use crate::keybindings::{KeybindingsManager, get_keybindings};
 use crate::tui::{Component, ComponentRef};
 use crate::utils::{truncate_to_width, truncate_to_width_with, visible_width, wrap_text_with_ansi_signed};
 
@@ -259,36 +259,10 @@ impl SettingsList {
                     .search_input
                     .as_ref()
                     .is_some_and(|search_input| search_input.get_value().is_empty()));
-        if keybindings.matches(data, "tui.select.up") {
-            if display_indices.is_empty() {
-                return;
-            }
-            let mut state = self.state.borrow_mut();
-            state.selected_index = if state.selected_index == 0 {
-                display_indices.len() - 1
-            } else {
-                state.selected_index - 1
-            };
-        } else if keybindings.matches(data, "tui.select.down") {
-            if display_indices.is_empty() {
-                return;
-            }
-            let mut state = self.state.borrow_mut();
-            state.selected_index = if state.selected_index == display_indices.len() - 1 {
-                0
-            } else {
-                state.selected_index + 1
-            };
-        } else if keybindings.matches(data, "tui.select.pageUp") {
-            let mut state = self.state.borrow_mut();
-            state.selected_index = state.selected_index.saturating_sub(self.max_visible);
-        } else if keybindings.matches(data, "tui.select.pageDown") {
-            let mut state = self.state.borrow_mut();
-            state.selected_index = state
-                .selected_index
-                .saturating_add(self.max_visible)
-                .min(display_indices.len().saturating_sub(1));
-        } else if keybindings.matches(data, "tui.select.cancel") {
+        if self.move_selection(data, &keybindings, display_indices.len()) {
+            return;
+        }
+        if keybindings.matches(data, "tui.select.cancel") {
             (self.on_cancel)();
         } else if keybindings.matches(data, "tui.select.confirm") || space_activates {
             self.activate_item();
@@ -302,6 +276,47 @@ impl SettingsList {
                 self.apply_filter(&query);
             }
         }
+    }
+
+    fn move_selection(&self, data: &JsString, keybindings: &KeybindingsManager, count: usize) -> bool {
+        let mut state = self.state.borrow_mut();
+        let index = state.selected_index;
+        state.selected_index = if keybindings.matches(data, "tui.select.up") {
+            if count == 0 {
+                return true;
+            }
+            if index == 0 { count - 1 } else { index - 1 }
+        } else if keybindings.matches(data, "tui.select.down") {
+            if count == 0 {
+                return true;
+            }
+            if index == count - 1 { 0 } else { index + 1 }
+        } else if keybindings.matches(data, "tui.select.pageUp") {
+            index.saturating_sub(self.max_visible)
+        } else if keybindings.matches(data, "tui.select.pageDown") {
+            index.saturating_add(self.max_visible).min(count.saturating_sub(1))
+        } else {
+            return false;
+        };
+        true
+    }
+
+    fn submenu_done(&self, id: JsString) -> SubmenuDone {
+        let state = Rc::clone(&self.state);
+        let on_change = Rc::clone(&self.on_change);
+        let done_id = id;
+        Rc::new(move |selected_value| {
+            if let Some(value) = selected_value {
+                {
+                    let mut state = state.borrow_mut();
+                    if let Some(item) = state.items.iter_mut().find(|item| item.id == done_id) {
+                        item.current_value = value.clone();
+                    }
+                }
+                on_change(&done_id, &value);
+            }
+            close_submenu(&state);
+        })
     }
 
     fn activate_item(&self) {
@@ -323,21 +338,7 @@ impl SettingsList {
         };
 
         if let Some(submenu) = submenu {
-            let state = Rc::clone(&self.state);
-            let on_change = Rc::clone(&self.on_change);
-            let done_id = id;
-            let done: SubmenuDone = Rc::new(move |selected_value| {
-                if let Some(value) = selected_value {
-                    {
-                        let mut state = state.borrow_mut();
-                        if let Some(item) = state.items.iter_mut().find(|item| item.id == done_id) {
-                            item.current_value = value.clone();
-                        }
-                    }
-                    on_change(&done_id, &value);
-                }
-                close_submenu(&state);
-            });
+            let done = self.submenu_done(id);
             self.state.borrow_mut().submenu_item_index = Some(selected_index);
             let component = submenu(&current_value, done);
             self.state.borrow_mut().submenu = Some(component);

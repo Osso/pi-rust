@@ -122,6 +122,33 @@ fn find_closing_bracket(value: &JsString, brackets: &str) -> isize {
 fn split_cells(table_row: impl Into<JsString>, count: Option<usize>) -> Vec<JsString> {
     let table_row = table_row.into();
     let rules = rules();
+    let spaced = space_cell_separators(&table_row);
+
+    let mut cells = Vec::new();
+    let mut start = 0;
+    while let Some(end) = spaced.find_from(" |", start) {
+        cells.push(spaced.slice(start, end));
+        start = end + 2;
+    }
+    cells.push(spaced.slice(start, spaced.len()));
+    if cells.first().is_none_or(|cell| trim(cell).is_empty()) {
+        cells.remove(0);
+    }
+    if cells.last().is_some_and(|cell| trim(cell).is_empty()) {
+        cells.pop();
+    }
+
+    if let Some(count) = count {
+        cells.resize(count, JsString::default());
+    }
+
+    cells
+        .into_iter()
+        .map(|cell| rules.slash_pipe.replace_all(trim(&cell), "|"))
+        .collect()
+}
+
+fn space_cell_separators(table_row: &JsString) -> JsString {
     let mut spaced = JsString::default();
     for (offset, ch) in table_row.units().iter().copied().enumerate() {
         if ch != 124 {
@@ -144,34 +171,7 @@ fn split_cells(table_row: impl Into<JsString>, count: Option<usize>) -> Vec<JsSt
         }
     }
 
-    let mut cells = Vec::new();
-    let mut start = 0;
-    while let Some(end) = spaced.find_from(" |", start) {
-        cells.push(spaced.slice(start, end));
-        start = end + 2;
-    }
-    cells.push(spaced.slice(start, spaced.len()));
-    if cells.first().is_none_or(|cell| trim(cell).is_empty()) {
-        cells.remove(0);
-    }
-    if cells.last().is_some_and(|cell| trim(cell).is_empty()) {
-        cells.pop();
-    }
-
-    if let Some(count) = count {
-        if cells.len() > count {
-            cells.truncate(count);
-        } else {
-            while cells.len() < count {
-                cells.push(JsString::default());
-            }
-        }
-    }
-
-    cells
-        .into_iter()
-        .map(|cell| rules.slash_pipe.replace_all(trim(&cell), "|"))
-        .collect()
+    spaced
 }
 
 pub(super) fn type_name(token: &Token) -> &'static str {
@@ -188,6 +188,12 @@ pub(super) fn type_name(token: &Token) -> &'static str {
         Token::Table { .. } => "table",
         Token::Paragraph { .. } => "paragraph",
         Token::Text { .. } => "text",
+        inline => inline_type_name(inline),
+    }
+}
+
+fn inline_type_name(token: &Token) -> &'static str {
+    match token {
         Token::Escape { .. } => "escape",
         Token::Br { .. } => "br",
         Token::Codespan { .. } => "codespan",
@@ -196,6 +202,7 @@ pub(super) fn type_name(token: &Token) -> &'static str {
         Token::Del { .. } => "del",
         Token::Link { .. } => "link",
         Token::Image { .. } => "image",
+        _ => unreachable!("block tokens are handled by type_name"),
     }
 }
 
@@ -280,20 +287,20 @@ impl Lexer {
                     }
                 }
                 Token::Table { header, rows, .. } => {
-                    for cell in header {
-                        if let Some(source) = cell.inline_source.take() {
-                            cell.tokens = self.inline_tokens(&source);
-                        }
-                    }
+                    self.resolve_table_cells(header);
                     for row in rows {
-                        for cell in row {
-                            if let Some(source) = cell.inline_source.take() {
-                                cell.tokens = self.inline_tokens(&source);
-                            }
-                        }
+                        self.resolve_table_cells(row);
                     }
                 }
                 _ => {}
+            }
+        }
+    }
+
+    fn resolve_table_cells(&mut self, cells: &mut [TableCell]) {
+        for cell in cells {
+            if let Some(source) = cell.inline_source.take() {
+                cell.tokens = self.inline_tokens(&source);
             }
         }
     }

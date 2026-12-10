@@ -115,20 +115,7 @@ impl CombinedAutocompleteProvider {
             return Vec::new();
         }
 
-        let mut scored_entries: Vec<(FdEntry, i64)> = entries
-            .into_iter()
-            .map(|entry| {
-                let score = if fd_query.is_empty() {
-                    1
-                } else {
-                    Self::score_entry(&entry.path, &fd_query, entry.is_directory)
-                };
-                (entry, score)
-            })
-            .filter(|(_, score)| *score > 0)
-            .collect();
-        scored_entries.sort_by_key(|entry| std::cmp::Reverse(entry.1));
-        scored_entries.truncate(20);
+        let scored_entries = Self::rank_fuzzy_entries(entries, &fd_query);
 
         scored_entries
             .into_iter()
@@ -160,6 +147,25 @@ impl CombinedAutocompleteProvider {
                 }
             })
             .collect()
+    }
+
+    fn rank_fuzzy_entries(entries: Vec<FdEntry>, fd_query: &JsString) -> Vec<(FdEntry, i64)> {
+        let mut scored_entries: Vec<(FdEntry, i64)> = entries
+            .into_iter()
+            .map(|entry| {
+                let score = if fd_query.is_empty() {
+                    1
+                } else {
+                    Self::score_entry(&entry.path, fd_query, entry.is_directory)
+                };
+                (entry, score)
+            })
+            .filter(|(_, score)| *score > 0)
+            .collect();
+        scored_entries.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+        scored_entries.truncate(20);
+
+        scored_entries
     }
 
     /// A shell does not expand a quoted `~`, so a `~/` path that must be quoted in a shell command

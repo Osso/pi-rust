@@ -542,34 +542,25 @@ impl FlowRenderRegion {
         }
     }
 
-    pub fn clear(&self) {
+    fn as_render_region(&self) -> RenderRegion {
         RenderRegion {
             state: Rc::clone(&self.state),
             writer: match &self.writer {
                 RegionWriter::Immediate(renderer) => RegionWriter::Immediate(renderer.clone()),
             },
         }
-        .clear();
+    }
+
+    pub fn clear(&self) {
+        self.as_render_region().clear();
     }
 
     pub fn request_render(&self) -> Result<bool, CallbackError> {
-        RenderRegion {
-            state: Rc::clone(&self.state),
-            writer: match &self.writer {
-                RegionWriter::Immediate(renderer) => RegionWriter::Immediate(renderer.clone()),
-            },
-        }
-        .request_render()
+        self.as_render_region().request_render()
     }
 
     pub fn dispose(&self) {
-        RenderRegion {
-            state: Rc::clone(&self.state),
-            writer: match &self.writer {
-                RegionWriter::Immediate(renderer) => RegionWriter::Immediate(renderer.clone()),
-            },
-        }
-        .dispose();
+        self.as_render_region().dispose();
     }
 }
 
@@ -1507,14 +1498,8 @@ impl TuiRenderer {
     }
 
     pub fn create_flow_render_region(self: &Rc<Self>, component: ComponentRef) -> FlowRenderRegion {
-        let state = Rc::new(RefCell::new(RenderRegionState {
-            component: Some(component),
-            ..RenderRegionState::default()
-        }));
-        FlowRenderRegion {
-            state,
-            writer: RegionWriter::Immediate(Rc::downgrade(self)),
-        }
+        let RenderRegion { state, writer } = self.create_render_region(component);
+        FlowRenderRegion { state, writer }
     }
 
     /// Request a render that rebuilds terminal scrollback if its rows changed.

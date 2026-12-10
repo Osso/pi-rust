@@ -33,30 +33,34 @@ fn format_parsed_key(codepoint: i64, modifier: i64, base_layout_key: Option<u32>
         return format_key_name_with_modifiers(&function_key, modifier);
     }
 
-    let key_name = match effective_codepoint {
-        CP_ESCAPE => "escape",
-        CP_TAB => "tab",
-        CP_ENTER | CP_KP_ENTER => "enter",
-        CP_SPACE => "space",
-        CP_BACKSPACE => "backspace",
-        CP_DELETE => "delete",
-        CP_INSERT => "insert",
-        CP_HOME => "home",
-        CP_END => "end",
-        CP_PAGE_UP => "pageUp",
-        CP_PAGE_DOWN => "pageDown",
-        CP_UP => "up",
-        CP_DOWN => "down",
-        CP_LEFT => "left",
-        CP_RIGHT => "right",
-        value if (48..=57).contains(&value) || (97..=122).contains(&value) => {
-            return format_character_key(value, modifier);
-        }
-        value if is_symbol_codepoint(value) => return format_symbol_key(value, modifier),
-        _ => return None,
-    };
-
-    format_key_name_with_modifiers(key_name, modifier)
+    const NAMES: &[(i64, &str)] = &[
+        (CP_ESCAPE, "escape"),
+        (CP_TAB, "tab"),
+        (CP_ENTER, "enter"),
+        (CP_KP_ENTER, "enter"),
+        (CP_SPACE, "space"),
+        (CP_BACKSPACE, "backspace"),
+        (CP_DELETE, "delete"),
+        (CP_INSERT, "insert"),
+        (CP_HOME, "home"),
+        (CP_END, "end"),
+        (CP_PAGE_UP, "pageUp"),
+        (CP_PAGE_DOWN, "pageDown"),
+        (CP_UP, "up"),
+        (CP_DOWN, "down"),
+        (CP_LEFT, "left"),
+        (CP_RIGHT, "right"),
+    ];
+    if let Some((_, name)) = NAMES.iter().find(|(code, _)| *code == effective_codepoint) {
+        return format_key_name_with_modifiers(name, modifier);
+    }
+    if (48..=57).contains(&effective_codepoint) || (97..=122).contains(&effective_codepoint) {
+        return format_character_key(effective_codepoint, modifier);
+    }
+    if is_symbol_codepoint(effective_codepoint) {
+        return format_symbol_key(effective_codepoint, modifier);
+    }
+    None
 }
 
 fn format_character_key(codepoint: i64, modifier: i64) -> Option<String> {
@@ -111,33 +115,41 @@ fn parse_ascii_key(data: &str) -> Option<String> {
 
 /// Byte sequences with one fixed key id (some depend on the Kitty protocol or Windows Terminal).
 fn fixed_sequence_key(data: &str) -> Option<&'static str> {
+    const FIXED: &[(&str, &str)] = &[
+        ("\x1b", "escape"),
+        ("\x1c", "ctrl+\\"),
+        ("\x1d", "ctrl+]"),
+        ("\x1f", "ctrl+-"),
+        ("\x1b\x1b", "ctrl+alt+["),
+        ("\x1b\x1c", "ctrl+alt+\\"),
+        ("\x1b\x1d", "ctrl+alt+]"),
+        ("\x1b\x1f", "ctrl+alt+-"),
+        ("\t", "tab"),
+        ("\r", "enter"),
+        ("\x00", "ctrl+space"),
+        (" ", "space"),
+        ("\x7f", "backspace"),
+        ("\x1b[Z", "shift+tab"),
+        ("\x1b\x7f", "alt+backspace"),
+        ("\x1b\x08", "alt+backspace"),
+        ("\x1b[A", "up"),
+        ("\x1b[B", "down"),
+        ("\x1b[C", "right"),
+        ("\x1b[D", "left"),
+        ("\x1b[H", "home"),
+        ("\x1bOH", "home"),
+        ("\x1b[F", "end"),
+        ("\x1bOF", "end"),
+        ("\x1b[3~", "delete"),
+        ("\x1b[5~", "pageUp"),
+        ("\x1b[6~", "pageDown"),
+        ("\x1bOM", "enter"),
+    ];
+    if let Some((_, key)) = FIXED.iter().find(|(sequence, _)| *sequence == data) {
+        return Some(key);
+    }
     match data {
-        "\x1b" => Some("escape"),
-        "\x1c" => Some("ctrl+\\"),
-        "\x1d" => Some("ctrl+]"),
-        "\x1f" => Some("ctrl+-"),
-        "\x1b\x1b" => Some("ctrl+alt+["),
-        "\x1b\x1c" => Some("ctrl+alt+\\"),
-        "\x1b\x1d" => Some("ctrl+alt+]"),
-        "\x1b\x1f" => Some("ctrl+alt+-"),
-        "\t" => Some("tab"),
-        "\r" => Some("enter"),
-        "\x00" => Some("ctrl+space"),
-        " " => Some("space"),
-        "\x7f" => Some("backspace"),
-        "\x1b[Z" => Some("shift+tab"),
-        "\x1b\x7f" | "\x1b\x08" => Some("alt+backspace"),
-        "\x1b[A" => Some("up"),
-        "\x1b[B" => Some("down"),
-        "\x1b[C" => Some("right"),
-        "\x1b[D" => Some("left"),
-        "\x1b[H" | "\x1bOH" => Some("home"),
-        "\x1b[F" | "\x1bOF" => Some("end"),
-        "\x1b[3~" => Some("delete"),
-        "\x1b[5~" => Some("pageUp"),
-        "\x1b[6~" => Some("pageDown"),
         "\n" if !is_kitty_protocol_active() => Some("enter"),
-        "\x1bOM" => Some("enter"),
         "\x1b\r" if !is_kitty_protocol_active() => Some("alt+enter"),
         "\x1b " if !is_kitty_protocol_active() => Some("alt+space"),
         "\x1bB" if !is_kitty_protocol_active() => Some("alt+left"),
@@ -243,26 +255,22 @@ fn native_codepoint(codepoint: i64) -> Option<JsString> {
 
 /// Check if the input contains a Kitty key-release event.
 pub fn is_key_release(data: impl Into<JsString>) -> bool {
-    let data = data.into();
-    if data.contains("\x1b[200~") {
-        return false;
-    }
-    [
-        ":3u", ":3~", ":3A", ":3B", ":3C", ":3D", ":3H", ":3F", ":3P", ":3Q", ":3S",
-    ]
-    .iter()
-    .any(|marker| data.contains(*marker))
+    contains_key_event(&data.into(), b'3')
 }
 
 /// Check if the input contains a Kitty key-repeat event.
 pub fn is_key_repeat(data: impl Into<JsString>) -> bool {
-    let data = data.into();
+    contains_key_event(&data.into(), b'2')
+}
+
+fn contains_key_event(data: &JsString, event: u8) -> bool {
     if data.contains("\x1b[200~") {
         return false;
     }
-    [
-        ":2u", ":2~", ":2A", ":2B", ":2C", ":2D", ":2H", ":2F", ":2P", ":2Q", ":2S",
-    ]
-    .iter()
-    .any(|marker| data.contains(*marker))
+    const SUFFIXES: &[u8] = b"u~ABCDHFPQS";
+    data.units().windows(3).any(|units| {
+        units[0] == u16::from(b':')
+            && units[1] == u16::from(event)
+            && SUFFIXES.iter().any(|suffix| u16::from(*suffix) == units[2])
+    })
 }

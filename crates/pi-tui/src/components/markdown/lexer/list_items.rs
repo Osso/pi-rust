@@ -5,23 +5,7 @@ use super::*;
 
 impl Lexer {
     pub(super) fn list(&mut self, source: &JsString) -> Option<Token> {
-        let caps = self.rules.list.captures(source)?;
-        let bull_raw = trim(caps.get(1)?.text());
-        let is_ordered = bull_raw.len() > 1;
-        let start = if is_ordered {
-            ListStart::Number(
-                bull_raw.units()[..bull_raw.len() - 1]
-                    .iter()
-                    .fold(0u64, |n, u| n * 10 + u64::from(*u - 48)),
-            )
-        } else {
-            ListStart::Empty(JsString::default())
-        };
-        let bull = if is_ordered {
-            format!(r"\d{{1,9}}\{}", char::from_u32(u32::from(*bull_raw.units().last()?))?)
-        } else {
-            format!(r"\{}", char::from_u32(u32::from(bull_raw.units()[0]))?)
-        };
+        let (is_ordered, start, bull) = self.list_marker(source)?;
         let item_pattern = "^( {0,3}{bull})((?:[\\t ][^\\n]*)?(?:\\n|$))".replace("{bull}", &bull);
         let item_regex = rx(&item_pattern);
 
@@ -39,12 +23,10 @@ impl Lexer {
 
             let (raw, item_contents) = self.consume_list_item(&mut source, &cap)?;
 
-            if !loose {
-                if ends_with_blank_line {
-                    loose = true;
-                } else if is_match(&self.rules.double_blank_line, &raw) {
-                    ends_with_blank_line = true;
-                }
+            if !loose && ends_with_blank_line {
+                loose = true;
+            } else if !loose && is_match(&self.rules.double_blank_line, &raw) {
+                ends_with_blank_line = true;
             }
 
             items.push(ListItem {
@@ -81,6 +63,27 @@ impl Lexer {
             loose,
             items,
         })
+    }
+
+    fn list_marker(&self, source: &JsString) -> Option<(bool, ListStart, String)> {
+        let caps = self.rules.list.captures(source)?;
+        let bull_raw = trim(caps.get(1)?.text());
+        let is_ordered = bull_raw.len() > 1;
+        let start = if is_ordered {
+            ListStart::Number(
+                bull_raw.units()[..bull_raw.len() - 1]
+                    .iter()
+                    .fold(0u64, |n, u| n * 10 + u64::from(*u - 48)),
+            )
+        } else {
+            ListStart::Empty(JsString::default())
+        };
+        let bull = if is_ordered {
+            format!(r"\d{{1,9}}\{}", char::from_u32(u32::from(*bull_raw.units().last()?))?)
+        } else {
+            format!(r"\{}", char::from_u32(u32::from(bull_raw.units()[0]))?)
+        };
+        Some((is_ordered, start, bull))
     }
 
     fn consume_list_item(&self, source: &mut JsString, cap: &Captures) -> Option<(JsString, JsString)> {
@@ -195,58 +198,7 @@ impl Lexer {
             self.block_tokens(&item.text.clone(), &mut item_tokens, false);
             item.tokens = item_tokens;
 
-            if item.task
-                && item
-                    .tokens
-                    .first()
-                    .is_some_and(|token| matches!(token, Token::Text { .. } | Token::Paragraph { .. }))
-            {
-                item.text = self.rules.list_replace_task.replace_all(&item.text, "");
-                let first = item.tokens.first_mut().expect("checked above");
-                first.replace_raw_and_text(&self.rules.list_replace_task);
-                replace_last_inline_task(&mut item.tokens, &self.rules.list_replace_task);
-
-                if let Some(task_raw) = self.rules.list_task_checkbox.find(&item.raw) {
-                    let checkbox_raw = task_raw.text() + JsString::from(" ");
-                    let checked = task_raw.text() != "[ ]";
-                    item.checked = Some(checked);
-                    let checkbox = Token::Checkbox {
-                        raw: checkbox_raw.clone(),
-                        checked,
-                    };
-                    if loose {
-                        let first = item.tokens.first_mut().expect("checked above");
-                        match first {
-                            Token::Paragraph { raw, text, tokens, .. }
-                            | Token::Text {
-                                raw,
-                                text,
-                                tokens: Some(tokens),
-                                ..
-                            } => {
-                                *raw = checkbox_raw.clone() + &*raw;
-                                *text = checkbox_raw + &*text;
-                                tokens.insert(0, checkbox);
-                            }
-                            _ => {
-                                item.tokens.insert(
-                                    0,
-                                    Token::Paragraph {
-                                        raw: checkbox_raw.clone(),
-                                        text: checkbox_raw,
-                                        tokens: vec![checkbox],
-                                        inline_source: None,
-                                    },
-                                );
-                            }
-                        }
-                    } else {
-                        item.tokens.insert(0, checkbox);
-                    }
-                }
-            } else if item.task {
-                item.task = false;
-            }
+            self.lex_task_checkbox(item, loose);
 
             if !loose {
                 let spacers: Vec<&Token> = item
@@ -260,34 +212,97 @@ impl Lexer {
         loose
     }
 
+    fn lex_task_checkbox(&self, item: &mut ListItem, loose: bool) {
+        if item.task
+            && item
+                .tokens
+                .first()
+                .is_some_and(|token| matches!(token, Token::Text { .. } | Token::Paragraph { .. }))
+        {
+            item.text = self.rules.list_replace_task.replace_all(&item.text, "");
+            let first = item.tokens.first_mut().expect("checked above");
+            first.replace_raw_and_text(&self.rules.list_replace_task);
+            replace_last_inline_task(&mut item.tokens, &self.rules.list_replace_task);
+
+            if let Some(task_raw) = self.rules.list_task_checkbox.find(&item.raw) {
+                let checkbox_raw = task_raw.text() + JsString::from(" ");
+                let checked = task_raw.text() != "[ ]";
+                item.checked = Some(checked);
+                let checkbox = Token::Checkbox {
+                    raw: checkbox_raw.clone(),
+                    checked,
+                };
+                Self::insert_task_checkbox(item, loose, checkbox_raw, checkbox);
+            }
+        } else if item.task {
+            item.task = false;
+        }
+    }
+
+    fn insert_task_checkbox(item: &mut ListItem, loose: bool, checkbox_raw: JsString, checkbox: Token) {
+        if loose {
+            let first = item.tokens.first_mut().expect("checked above");
+            match first {
+                Token::Paragraph { raw, text, tokens, .. }
+                | Token::Text {
+                    raw,
+                    text,
+                    tokens: Some(tokens),
+                    ..
+                } => {
+                    *raw = checkbox_raw.clone() + &*raw;
+                    *text = checkbox_raw + &*text;
+                    tokens.insert(0, checkbox);
+                }
+                _ => {
+                    item.tokens.insert(
+                        0,
+                        Token::Paragraph {
+                            raw: checkbox_raw.clone(),
+                            text: checkbox_raw,
+                            tokens: vec![checkbox],
+                            inline_source: None,
+                        },
+                    );
+                }
+            }
+        } else {
+            item.tokens.insert(0, checkbox);
+        }
+    }
+
     fn wrap_loose_list_items(items: &mut [ListItem]) {
         for item in items {
             item.loose = true;
             for token in &mut item.tokens {
                 if matches!(token, Token::Text { .. }) {
-                    let replacement = match std::mem::replace(
-                        token,
-                        Token::Space {
-                            raw: JsString::default(),
-                        },
-                    ) {
-                        Token::Text {
-                            raw,
-                            text,
-                            tokens,
-                            inline_source,
-                            ..
-                        } => Token::Paragraph {
-                            raw,
-                            text,
-                            tokens: tokens.unwrap_or_default(),
-                            inline_source,
-                        },
-                        other => other,
-                    };
-                    *token = replacement;
+                    Self::wrap_loose_text(token);
                 }
             }
         }
+    }
+
+    fn wrap_loose_text(token: &mut Token) {
+        let replacement = match std::mem::replace(
+            token,
+            Token::Space {
+                raw: JsString::default(),
+            },
+        ) {
+            Token::Text {
+                raw,
+                text,
+                tokens,
+                inline_source,
+                ..
+            } => Token::Paragraph {
+                raw,
+                text,
+                tokens: tokens.unwrap_or_default(),
+                inline_source,
+            },
+            other => other,
+        };
+        *token = replacement;
     }
 }

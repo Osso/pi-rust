@@ -2,28 +2,11 @@ use super::*;
 
 impl Editor {
     pub(super) fn handle_autocomplete_key(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
-        if self.autocomplete_state.is_some() && self.autocomplete_list.is_some() {
-            if keybindings.matches(data, "tui.select.cancel") {
-                self.cancel_autocomplete();
-                return true;
-            }
-            if keybindings.matches(data, "tui.select.up") || keybindings.matches(data, "tui.select.down") {
-                if let Some(list) = self.autocomplete_list.as_mut() {
-                    list.handle_input(data);
-                }
-                return true;
-            }
-            if keybindings.matches(data, "tui.input.tab") {
-                if self.apply_selected_completion() {
-                    self.emit_change();
-                }
-                return true;
-            }
-            if keybindings.matches(data, "tui.select.confirm")
-                && self.confirm_autocomplete() == AutocompleteConfirm::Applied
-            {
-                return true;
-            }
+        if self.autocomplete_state.is_some()
+            && self.autocomplete_list.is_some()
+            && self.handle_open_completion_key(data, keybindings)
+        {
+            return true;
         }
 
         if keybindings.matches(data, "tui.input.tab") && self.autocomplete_state.is_none() {
@@ -31,6 +14,26 @@ impl Editor {
             return true;
         }
         false
+    }
+
+    fn handle_open_completion_key(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
+        if keybindings.matches(data, "tui.select.cancel") {
+            self.cancel_autocomplete();
+            return true;
+        }
+        if keybindings.matches(data, "tui.select.up") || keybindings.matches(data, "tui.select.down") {
+            if let Some(list) = self.autocomplete_list.as_mut() {
+                list.handle_input(data);
+            }
+            return true;
+        }
+        if keybindings.matches(data, "tui.input.tab") {
+            if self.apply_selected_completion() {
+                self.emit_change();
+            }
+            return true;
+        }
+        keybindings.matches(data, "tui.select.confirm") && self.confirm_autocomplete() == AutocompleteConfirm::Applied
     }
 
     pub(super) fn handle_editing_key(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
@@ -121,25 +124,11 @@ impl Editor {
 
     pub(super) fn handle_navigation_key(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
         if keybindings.matches(data, "tui.editor.cursorUp") {
-            if self.is_on_first_visual_line()
-                && (self.is_editor_empty() || self.history_index > -1 || self.state.cursor_col == 0)
-            {
-                self.navigate_history(-1);
-            } else if self.is_on_first_visual_line() {
-                self.move_to_line_start();
-            } else {
-                self.move_cursor(-1, 0);
-            }
+            self.navigate_up();
             return true;
         }
         if keybindings.matches(data, "tui.editor.cursorDown") {
-            if self.history_index > -1 && self.is_on_last_visual_line() {
-                self.navigate_history(1);
-            } else if self.is_on_last_visual_line() {
-                self.move_to_line_end();
-            } else {
-                self.move_cursor(1, 0);
-            }
+            self.navigate_down();
             return true;
         }
         if keybindings.matches(data, "tui.editor.cursorRight") {
@@ -167,6 +156,28 @@ impl Editor {
             return true;
         }
         false
+    }
+
+    fn navigate_up(&mut self) {
+        if self.is_on_first_visual_line()
+            && (self.is_editor_empty() || self.history_index > -1 || self.state.cursor_col == 0)
+        {
+            self.navigate_history(-1);
+        } else if self.is_on_first_visual_line() {
+            self.move_to_line_start();
+        } else {
+            self.move_cursor(-1, 0);
+        }
+    }
+
+    fn navigate_down(&mut self) {
+        if self.history_index > -1 && self.is_on_last_visual_line() {
+            self.navigate_history(1);
+        } else if self.is_on_last_visual_line() {
+            self.move_to_line_end();
+        } else {
+            self.move_cursor(1, 0);
+        }
     }
 }
 

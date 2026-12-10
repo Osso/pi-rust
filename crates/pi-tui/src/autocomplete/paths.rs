@@ -7,33 +7,37 @@ pub(super) fn relative_completion_path(display_prefix: &JsString, name: &JsStrin
         return display_prefix.clone() + name;
     }
     if display_prefix.contains("/") || display_prefix.contains('\\') {
-        if let Some(home_relative_dir) = display_prefix.strip_prefix("~/") {
-            let dir = posix_dirname(home_relative_dir);
-            return if dir == "." {
-                JsString::from("~/") + name
-            } else {
-                JsString::from("~/") + posix_join(&[dir, name.clone()])
-            };
-        }
-        if display_prefix.starts_with("/") {
-            let dir = posix_dirname(display_prefix);
-            return if dir == "/" {
-                JsString::from("/") + name
-            } else {
-                dir + "/" + name
-            };
-        }
-        let relative_path = posix_join(&[posix_dirname(display_prefix), name.clone()]);
-        return if display_prefix.starts_with("./") && !relative_path.starts_with("./") {
-            JsString::from("./") + relative_path
-        } else {
-            relative_path
-        };
+        return completion_path_with_directory(display_prefix, name);
     }
     if display_prefix.starts_with("~") {
         return JsString::from("~/") + name;
     }
     name.clone()
+}
+
+fn completion_path_with_directory(display_prefix: &JsString, name: &JsString) -> JsString {
+    if let Some(home_relative_dir) = display_prefix.strip_prefix("~/") {
+        let dir = posix_dirname(home_relative_dir);
+        return if dir == "." {
+            JsString::from("~/") + name
+        } else {
+            JsString::from("~/") + posix_join(&[dir, name.clone()])
+        };
+    }
+    if display_prefix.starts_with("/") {
+        let dir = posix_dirname(display_prefix);
+        return if dir == "/" {
+            JsString::from("/") + name
+        } else {
+            dir + "/" + name
+        };
+    }
+    let relative_path = posix_join(&[posix_dirname(display_prefix), name.clone()]);
+    if display_prefix.starts_with("./") && !relative_path.starts_with("./") {
+        JsString::from("./") + relative_path
+    } else {
+        relative_path
+    }
 }
 
 pub(super) fn compare_suggestions(left: &AutocompleteItem, right: &AutocompleteItem) -> std::cmp::Ordering {
@@ -60,6 +64,25 @@ fn normalize_path(path: &JsString) -> JsString {
     }
     let is_absolute = path.starts_with("/");
     let trailing_separator = path.ends_with("/");
+    let segments = normalize_path_segments(path, is_absolute);
+    let mut normalized = JsString::join(segments.iter(), "/");
+    if normalized.is_empty() {
+        if is_absolute {
+            return JsString::from("/");
+        }
+        return JsString::from(if trailing_separator { "./" } else { "." });
+    }
+    if trailing_separator {
+        normalized.push_str("/");
+    }
+    if is_absolute {
+        JsString::from("/") + normalized
+    } else {
+        normalized
+    }
+}
+
+fn normalize_path_segments(path: &JsString, is_absolute: bool) -> Vec<JsString> {
     let mut segments: Vec<JsString> = Vec::new();
     for segment in path.split('/') {
         if segment.is_empty() || segment == "." {
@@ -78,21 +101,7 @@ fn normalize_path(path: &JsString) -> JsString {
             segments.push(segment);
         }
     }
-    let mut normalized = JsString::join(segments.iter(), "/");
-    if normalized.is_empty() {
-        if is_absolute {
-            return JsString::from("/");
-        }
-        return JsString::from(if trailing_separator { "./" } else { "." });
-    }
-    if trailing_separator {
-        normalized.push_str("/");
-    }
-    if is_absolute {
-        JsString::from("/") + normalized
-    } else {
-        normalized
-    }
+    segments
 }
 
 pub(super) fn posix_join(parts: &[JsString]) -> JsString {

@@ -307,32 +307,7 @@ impl Component for SelectList {
 
     fn handle_input(&mut self, data: &JsString) {
         let keybindings = get_keybindings();
-        if keybindings.matches(data, "tui.select.up") {
-            if !self.filtered_indices.is_empty() {
-                self.selected_index = if self.selected_index == 0 {
-                    self.filtered_indices.len() - 1
-                } else {
-                    self.selected_index - 1
-                };
-            }
-            self.notify_selection_change();
-        } else if keybindings.matches(data, "tui.select.down") {
-            if !self.filtered_indices.is_empty() {
-                self.selected_index = if self.selected_index == self.filtered_indices.len() - 1 {
-                    0
-                } else {
-                    self.selected_index + 1
-                };
-            }
-            self.notify_selection_change();
-        } else if keybindings.matches(data, "tui.select.pageUp") {
-            self.selected_index = self.selected_index.saturating_sub(self.max_visible);
-            self.notify_selection_change();
-        } else if keybindings.matches(data, "tui.select.pageDown") {
-            self.selected_index = self
-                .selected_index
-                .saturating_add(self.max_visible)
-                .min(self.filtered_indices.len().saturating_sub(1));
+        if self.move_selection(data, &keybindings) {
             self.notify_selection_change();
         } else if keybindings.matches(data, "tui.select.confirm") {
             if let (Some(item), Some(callback)) = (self.get_selected_item(), &self.on_select) {
@@ -343,6 +318,44 @@ impl Component for SelectList {
         {
             callback();
         }
+    }
+}
+
+impl SelectList {
+    fn move_selection(&mut self, data: &JsString, keybindings: &crate::keybindings::KeybindingsManager) -> bool {
+        if keybindings.matches(data, "tui.select.up") {
+            self.move_selection_by_one(false);
+        } else if keybindings.matches(data, "tui.select.down") {
+            self.move_selection_by_one(true);
+        } else if keybindings.matches(data, "tui.select.pageUp") {
+            self.selected_index = self.selected_index.saturating_sub(self.max_visible);
+        } else if keybindings.matches(data, "tui.select.pageDown") {
+            self.selected_index = self
+                .selected_index
+                .saturating_add(self.max_visible)
+                .min(self.filtered_indices.len().saturating_sub(1));
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn move_selection_by_one(&mut self, down: bool) {
+        let count = self.filtered_indices.len();
+        if count == 0 {
+            return;
+        }
+        self.selected_index = if down {
+            if self.selected_index == count - 1 {
+                0
+            } else {
+                self.selected_index + 1
+            }
+        } else if self.selected_index == 0 {
+            count - 1
+        } else {
+            self.selected_index - 1
+        };
     }
 }
 

@@ -98,21 +98,22 @@ fn ansi_end_at(units: &[u16], pos: usize) -> Option<usize> {
             }
             None
         }
-        Some(0x5d) | Some(0x5f) => {
-            let mut end = pos + 2;
-            while let Some(byte) = units.get(end) {
-                if *byte == 0x07 {
-                    return Some(end + 1);
-                }
-                if *byte == 0x1b && units.get(end + 1) == Some(&0x5c) {
-                    return Some(end + 2);
-                }
-                end += 1;
-            }
-            None
-        }
+        Some(0x5d) | Some(0x5f) => terminated_escape_end(units, pos + 2),
         _ => None,
     }
+}
+
+fn terminated_escape_end(units: &[u16], mut end: usize) -> Option<usize> {
+    while let Some(byte) = units.get(end) {
+        if *byte == 0x07 {
+            return Some(end + 1);
+        }
+        if *byte == 0x1b && units.get(end + 1) == Some(&0x5c) {
+            return Some(end + 2);
+        }
+        end += 1;
+    }
+    None
 }
 
 /// Unrecognized ESC units remain part of the visible text run.

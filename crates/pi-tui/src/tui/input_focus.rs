@@ -45,19 +45,23 @@ impl TuiBase {
 
         self.restore_overlay_focus_for_input();
 
-        let focused = self.inner.focused_component.borrow().clone();
-        if let Some(focused) = focused {
-            let wants_input = focused.borrow().wants_input();
-            if wants_input {
-                let wants_release = focused.borrow().wants_key_release();
-                if is_key_release(data) && !wants_release {
-                    return;
-                }
-                focused.borrow_mut().handle_input(data);
-                self.apply_deferred_focus_updates();
-                self.request_immediate_render();
-            }
+        self.dispatch_focused_input(data);
+    }
+
+    fn dispatch_focused_input(&self, data: &JsString) {
+        let Some(focused) = self.inner.focused_component.borrow().clone() else {
+            return;
+        };
+        if !focused.borrow().wants_input() {
+            return;
         }
+        let wants_release = focused.borrow().wants_key_release();
+        if is_key_release(data) && !wants_release {
+            return;
+        }
+        focused.borrow_mut().handle_input(data);
+        self.apply_deferred_focus_updates();
+        self.request_immediate_render();
     }
 
     pub(super) fn restore_overlay_focus_for_input(&self) {

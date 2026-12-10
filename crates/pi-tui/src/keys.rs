@@ -94,36 +94,39 @@ struct ParsedKeyId {
 }
 
 fn normalize_kitty_functional_codepoint(codepoint: i64) -> i64 {
-    match codepoint {
-        57399 => 48,
-        57400 => 49,
-        57401 => 50,
-        57402 => 51,
-        57403 => 52,
-        57404 => 53,
-        57405 => 54,
-        57406 => 55,
-        57407 => 56,
-        57408 => 57,
-        57409 => 46,
-        57410 => 47,
-        57411 => 42,
-        57412 => 45,
-        57413 => 43,
-        57415 => 61,
-        57416 => 44,
-        57417 => CP_LEFT,
-        57418 => CP_RIGHT,
-        57419 => CP_UP,
-        57420 => CP_DOWN,
-        57421 => CP_PAGE_UP,
-        57422 => CP_PAGE_DOWN,
-        57423 => CP_HOME,
-        57424 => CP_END,
-        57425 => CP_INSERT,
-        57426 => CP_DELETE,
-        _ => codepoint,
-    }
+    const KEYPAD_CODES: &[(i64, i64)] = &[
+        (57399, 48),
+        (57400, 49),
+        (57401, 50),
+        (57402, 51),
+        (57403, 52),
+        (57404, 53),
+        (57405, 54),
+        (57406, 55),
+        (57407, 56),
+        (57408, 57),
+        (57409, 46),
+        (57410, 47),
+        (57411, 42),
+        (57412, 45),
+        (57413, 43),
+        (57415, 61),
+        (57416, 44),
+        (57417, CP_LEFT),
+        (57418, CP_RIGHT),
+        (57419, CP_UP),
+        (57420, CP_DOWN),
+        (57421, CP_PAGE_UP),
+        (57422, CP_PAGE_DOWN),
+        (57423, CP_HOME),
+        (57424, CP_END),
+        (57425, CP_INSERT),
+        (57426, CP_DELETE),
+    ];
+    KEYPAD_CODES
+        .iter()
+        .find(|(key, _)| *key == codepoint)
+        .map_or(codepoint, |(_, value)| *value)
 }
 
 fn normalize_shifted_letter_identity_codepoint(codepoint: i64, modifier: i64) -> i64 {
@@ -216,14 +219,15 @@ fn parse_kitty_sequence(data: &str) -> Option<ParsedKittySequence> {
         return Some(parsed);
     }
 
-    if let Some(body) = strip_ascii_suffix(data, "\x1b[1;", b"ABCD") {
-        let (mod_value, _event) = split_modifier_and_event(body)?;
-        let direction = data.as_bytes()[data.len() - 1];
-        let codepoint = match direction {
+    if let Some(body) = strip_ascii_suffix(data, "\x1b[1;", b"ABCDHF") {
+        let (mod_value, _) = split_modifier_and_event(body)?;
+        let codepoint = match data.as_bytes().last()? {
             b'A' => CP_UP,
             b'B' => CP_DOWN,
             b'C' => CP_RIGHT,
-            _ => CP_LEFT,
+            b'D' => CP_LEFT,
+            b'H' => CP_HOME,
+            _ => CP_END,
         };
         return Some(ParsedKittySequence {
             codepoint,
@@ -234,45 +238,39 @@ fn parse_kitty_sequence(data: &str) -> Option<ParsedKittySequence> {
     }
 
     if let Some(body) = strip_ascii_suffix(data, "\x1b[", b"~") {
-        let (key_number, rest) = match body.split_once(';') {
-            Some((key_number, rest)) => (key_number.parse::<u32>().ok()?, Some(rest)),
-            None => (body.parse::<u32>().ok()?, None),
-        };
-        let (mod_value, _event) = match rest {
-            Some(rest) => split_modifier_and_event(rest)?,
-            None => (1, None),
-        };
-        let codepoint = match key_number {
-            2 => Some(CP_INSERT),
-            3 => Some(CP_DELETE),
-            5 => Some(CP_PAGE_UP),
-            6 => Some(CP_PAGE_DOWN),
-            7 => Some(CP_HOME),
-            8 => Some(CP_END),
-            _ => None,
-        };
+        let (codepoint, modifier) = parse_navigation_tilde(body)?;
         if let Some(codepoint) = codepoint {
             return Some(ParsedKittySequence {
                 codepoint,
                 shifted_key: None,
                 base_layout_key: None,
-                modifier: mod_value - 1,
+                modifier,
             });
         }
     }
 
-    if let Some(body) = strip_ascii_suffix(data, "\x1b[1;", b"HF") {
-        let (mod_value, _event) = split_modifier_and_event(body)?;
-        let codepoint = if data.ends_with('H') { CP_HOME } else { CP_END };
-        return Some(ParsedKittySequence {
-            codepoint,
-            shifted_key: None,
-            base_layout_key: None,
-            modifier: mod_value - 1,
-        });
-    }
-
     parse_function_key_sequence(data)
+}
+
+fn parse_navigation_tilde(body: &str) -> Option<(Option<i64>, i64)> {
+    let (key_number, rest) = match body.split_once(';') {
+        Some((key_number, rest)) => (key_number.parse::<u32>().ok()?, Some(rest)),
+        None => (body.parse::<u32>().ok()?, None),
+    };
+    let (mod_value, _event) = match rest {
+        Some(rest) => split_modifier_and_event(rest)?,
+        None => (1, None),
+    };
+    let codepoint = match key_number {
+        2 => Some(CP_INSERT),
+        3 => Some(CP_DELETE),
+        5 => Some(CP_PAGE_UP),
+        6 => Some(CP_PAGE_DOWN),
+        7 => Some(CP_HOME),
+        8 => Some(CP_END),
+        _ => None,
+    };
+    Some((codepoint, mod_value - 1))
 }
 
 fn parse_function_key_sequence(data: &str) -> Option<ParsedKittySequence> {
@@ -280,10 +278,10 @@ fn parse_function_key_sequence(data: &str) -> Option<ParsedKittySequence> {
     let final_byte = *body.as_bytes().last()?;
     let parameters = body.strip_suffix(char::from(final_byte))?;
     let (function_index, modifier) = match final_byte {
-        b'P' => (Some(0), parse_function_key_modifier(parameters, true)?),
-        b'Q' => (Some(1), parse_function_key_modifier(parameters, true)?),
-        b'R' => (Some(2), parse_function_key_modifier(parameters, true)?),
-        b'S' => (Some(3), parse_function_key_modifier(parameters, true)?),
+        b'P'..=b'S' => (
+            Some(usize::from(final_byte - b'P')),
+            parse_function_key_modifier(parameters, true)?,
+        ),
         b'~' => {
             let (tilde_code, modifier) = match parameters.split_once(';') {
                 Some((code, modifier_event)) => {
@@ -545,6 +543,45 @@ fn matches_ascii_key(data: &str, key_id: &str) -> bool {
         return false;
     };
 
+    let modifier = key_id_modifier(&parsed);
+    match parsed.key.as_str() {
+        "escape" | "esc" => {
+            (modifier == 0 && data == "\x1b")
+                || matches_kitty_sequence(data, CP_ESCAPE, modifier)
+                || matches_modify_other_keys(data, CP_ESCAPE, modifier)
+        }
+        "space" => matches_space_key(data, modifier),
+        "tab" => matches_tab_key(data, modifier),
+        "enter" | "return" => matches_enter_key(data, modifier),
+        "backspace" => matches_backspace_key(data, modifier),
+        "insert" => matches_navigation_key(data, modifier, LEGACY_INSERT, CP_INSERT, LegacyModifierKey::Insert),
+        "delete" => matches_navigation_key(data, modifier, LEGACY_DELETE, CP_DELETE, LegacyModifierKey::Delete),
+        "clear" => matches_clear_key(data, modifier),
+        "home" => matches_navigation_key(data, modifier, LEGACY_HOME, CP_HOME, LegacyModifierKey::Home),
+        "end" => matches_navigation_key(data, modifier, LEGACY_END, CP_END, LegacyModifierKey::End),
+        "pageup" => matches_navigation_key(data, modifier, LEGACY_PAGE_UP, CP_PAGE_UP, LegacyModifierKey::PageUp),
+        "pagedown" => matches_navigation_key(
+            data,
+            modifier,
+            LEGACY_PAGE_DOWN,
+            CP_PAGE_DOWN,
+            LegacyModifierKey::PageDown,
+        ),
+        "up" | "down" | "left" | "right" => matches_arrow_key(data, &parsed.key, modifier),
+        key if FUNCTION_KEYS.contains(&key) => matches_function_key(data, key, modifier),
+        _ => match_single_key(data, &parsed, modifier),
+    }
+}
+
+fn matches_clear_key(data: &str, modifier: i64) -> bool {
+    if modifier == 0 {
+        matches_legacy_sequence(data, LEGACY_CLEAR)
+    } else {
+        matches_legacy_modifier_sequence(data, LegacyModifierKey::Clear, modifier)
+    }
+}
+
+fn key_id_modifier(parsed: &ParsedKeyId) -> i64 {
     let mut modifier = 0;
     if parsed.shift {
         modifier |= MOD_SHIFT;
@@ -559,56 +596,23 @@ fn matches_ascii_key(data: &str, key_id: &str) -> bool {
         modifier |= MOD_SUPER;
     }
 
-    match parsed.key.as_str() {
-        "escape" | "esc" => {
-            (modifier == 0 && data == "\x1b")
-                || matches_kitty_sequence(data, CP_ESCAPE, modifier)
-                || matches_modify_other_keys(data, CP_ESCAPE, modifier)
-        }
-        "space" => matches_space_key(data, modifier),
-        "tab" => matches_tab_key(data, modifier),
-        "enter" | "return" => matches_enter_key(data, modifier),
-        "backspace" => matches_backspace_key(data, modifier),
-        "insert" => matches_navigation_key(data, modifier, LEGACY_INSERT, CP_INSERT, LegacyModifierKey::Insert),
-        "delete" => matches_navigation_key(data, modifier, LEGACY_DELETE, CP_DELETE, LegacyModifierKey::Delete),
-        "clear" => {
-            if modifier == 0 {
-                return matches_legacy_sequence(data, LEGACY_CLEAR);
-            }
-            matches_legacy_modifier_sequence(data, LegacyModifierKey::Clear, modifier)
-        }
-        "home" => matches_navigation_key(data, modifier, LEGACY_HOME, CP_HOME, LegacyModifierKey::Home),
-        "end" => matches_navigation_key(data, modifier, LEGACY_END, CP_END, LegacyModifierKey::End),
-        "pageup" => matches_navigation_key(data, modifier, LEGACY_PAGE_UP, CP_PAGE_UP, LegacyModifierKey::PageUp),
-        "pagedown" => matches_navigation_key(
-            data,
-            modifier,
-            LEGACY_PAGE_DOWN,
-            CP_PAGE_DOWN,
-            LegacyModifierKey::PageDown,
-        ),
-        "up" | "down" | "left" | "right" => matches_arrow_key(data, &parsed.key, modifier),
-        "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f7" | "f8" | "f9" | "f10" | "f11" | "f12" => {
-            let sequences = match parsed.key.as_str() {
-                "f1" => LEGACY_F1,
-                "f2" => LEGACY_F2,
-                "f3" => LEGACY_F3,
-                "f4" => LEGACY_F4,
-                "f5" => LEGACY_F5,
-                "f6" => LEGACY_F6,
-                "f7" => LEGACY_F7,
-                "f8" => LEGACY_F8,
-                "f9" => LEGACY_F9,
-                "f10" => LEGACY_F10,
-                "f11" => LEGACY_F11,
-                _ => LEGACY_F12,
-            };
-            (modifier == 0 && matches_legacy_sequence(data, sequences))
-                || function_key_codepoint(&parsed.key)
-                    .is_some_and(|codepoint| matches_kitty_sequence(data, codepoint, modifier))
-        }
-        _ => match_single_key(data, &parsed, modifier),
-    }
+    modifier
+}
+
+const FUNCTION_KEYS: &[&str] = &[
+    "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+];
+
+fn matches_function_key(data: &str, key: &str, modifier: i64) -> bool {
+    let legacy = [
+        LEGACY_F1, LEGACY_F2, LEGACY_F3, LEGACY_F4, LEGACY_F5, LEGACY_F6, LEGACY_F7, LEGACY_F8, LEGACY_F9, LEGACY_F10,
+        LEGACY_F11, LEGACY_F12,
+    ];
+    let Some(index) = FUNCTION_KEYS.iter().position(|name| *name == key) else {
+        return false;
+    };
+    (modifier == 0 && matches_legacy_sequence(data, legacy[index]))
+        || function_key_codepoint(key).is_some_and(|codepoint| matches_kitty_sequence(data, codepoint, modifier))
 }
 
 fn matches_space_key(data: &str, modifier: i64) -> bool {
@@ -641,45 +645,15 @@ fn matches_tab_key(data: &str, modifier: i64) -> bool {
 }
 
 fn matches_enter_key(data: &str, modifier: i64) -> bool {
-    match modifier {
-        MOD_SHIFT => {
-            if matches_kitty_sequence(data, CP_ENTER, MOD_SHIFT) || matches_kitty_sequence(data, CP_KP_ENTER, MOD_SHIFT)
-            {
-                return true;
-            }
-            if matches_modify_other_keys(data, CP_ENTER, MOD_SHIFT) {
-                return true;
-            }
-            if is_kitty_protocol_active() {
-                return data == "\x1b\r" || data == "\n";
-            }
-            false
-        }
-        MOD_ALT => {
-            if matches_kitty_sequence(data, CP_ENTER, MOD_ALT) || matches_kitty_sequence(data, CP_KP_ENTER, MOD_ALT) {
-                return true;
-            }
-            if matches_modify_other_keys(data, CP_ENTER, MOD_ALT) {
-                return true;
-            }
-            if !is_kitty_protocol_active() {
-                return data == "\x1b\r";
-            }
-            false
-        }
-        0 => {
-            data == "\r"
-                || (!is_kitty_protocol_active() && data == "\n")
-                || data == "\x1bOM"
-                || matches_kitty_sequence(data, CP_ENTER, 0)
-                || matches_kitty_sequence(data, CP_KP_ENTER, 0)
-        }
-        _ => {
-            matches_kitty_sequence(data, CP_ENTER, modifier)
-                || matches_kitty_sequence(data, CP_KP_ENTER, modifier)
-                || matches_modify_other_keys(data, CP_ENTER, modifier)
-        }
-    }
+    let raw = match modifier {
+        MOD_SHIFT => is_kitty_protocol_active() && matches!(data, "\x1b\r" | "\n"),
+        MOD_ALT => !is_kitty_protocol_active() && data == "\x1b\r",
+        0 => matches!(data, "\r" | "\x1bOM") || (!is_kitty_protocol_active() && data == "\n"),
+        _ => false,
+    };
+    raw || matches_kitty_sequence(data, CP_ENTER, modifier)
+        || matches_kitty_sequence(data, CP_KP_ENTER, modifier)
+        || (modifier != 0 && matches_modify_other_keys(data, CP_ENTER, modifier))
 }
 
 fn matches_backspace_key(data: &str, modifier: i64) -> bool {
@@ -727,61 +701,25 @@ fn matches_navigation_key(
 }
 
 fn matches_arrow_key(data: &str, key: &str, modifier: i64) -> bool {
-    match key {
-        "up" => match modifier {
-            MOD_ALT => data == "\x1bp" || matches_kitty_sequence(data, CP_UP, MOD_ALT),
-            0 => matches_legacy_sequence(data, LEGACY_UP) || matches_kitty_sequence(data, CP_UP, 0),
-            _ => {
-                matches_legacy_modifier_sequence(data, LegacyModifierKey::Up, modifier)
-                    || matches_kitty_sequence(data, CP_UP, modifier)
-            }
-        },
-        "down" => match modifier {
-            MOD_ALT => data == "\x1bn" || matches_kitty_sequence(data, CP_DOWN, MOD_ALT),
-            0 => matches_legacy_sequence(data, LEGACY_DOWN) || matches_kitty_sequence(data, CP_DOWN, 0),
-            _ => {
-                matches_legacy_modifier_sequence(data, LegacyModifierKey::Down, modifier)
-                    || matches_kitty_sequence(data, CP_DOWN, modifier)
-            }
-        },
-        "left" => match modifier {
-            MOD_ALT => {
-                data == "\x1b[1;3D"
-                    || (!is_kitty_protocol_active() && data == "\x1bB")
-                    || data == "\x1bb"
-                    || matches_kitty_sequence(data, CP_LEFT, MOD_ALT)
-            }
-            MOD_CTRL => {
-                data == "\x1b[1;5D"
-                    || matches_legacy_modifier_sequence(data, LegacyModifierKey::Left, MOD_CTRL)
-                    || matches_kitty_sequence(data, CP_LEFT, MOD_CTRL)
-            }
-            0 => matches_legacy_sequence(data, LEGACY_LEFT) || matches_kitty_sequence(data, CP_LEFT, 0),
-            _ => {
-                matches_legacy_modifier_sequence(data, LegacyModifierKey::Left, modifier)
-                    || matches_kitty_sequence(data, CP_LEFT, modifier)
-            }
-        },
-        "right" => match modifier {
-            MOD_ALT => {
-                data == "\x1b[1;3C"
-                    || (!is_kitty_protocol_active() && data == "\x1bF")
-                    || data == "\x1bf"
-                    || matches_kitty_sequence(data, CP_RIGHT, MOD_ALT)
-            }
-            MOD_CTRL => {
-                data == "\x1b[1;5C"
-                    || matches_legacy_modifier_sequence(data, LegacyModifierKey::Right, MOD_CTRL)
-                    || matches_kitty_sequence(data, CP_RIGHT, MOD_CTRL)
-            }
-            0 => matches_legacy_sequence(data, LEGACY_RIGHT) || matches_kitty_sequence(data, CP_RIGHT, 0),
-            _ => {
-                matches_legacy_modifier_sequence(data, LegacyModifierKey::Right, modifier)
-                    || matches_kitty_sequence(data, CP_RIGHT, modifier)
-            }
-        },
+    let (legacy, codepoint, modified_key, alt) = match key {
+        "up" => (LEGACY_UP, CP_UP, LegacyModifierKey::Up, "\x1bp"),
+        "down" => (LEGACY_DOWN, CP_DOWN, LegacyModifierKey::Down, "\x1bn"),
+        "left" => (LEGACY_LEFT, CP_LEFT, LegacyModifierKey::Left, "\x1bb"),
+        "right" => (LEGACY_RIGHT, CP_RIGHT, LegacyModifierKey::Right, "\x1bf"),
         _ => unreachable!(),
+    };
+    if modifier == MOD_ALT {
+        return data == alt
+            || matches_alt_horizontal_arrow(data, key)
+            || matches_kitty_sequence(data, codepoint, modifier);
     }
+    let raw_ctrl = modifier == MOD_CTRL && matches!((key, data), ("left", "\x1b[1;5D") | ("right", "\x1b[1;5C"));
+    raw_ctrl || matches_navigation_key(data, modifier, legacy, codepoint, modified_key)
+}
+
+fn matches_alt_horizontal_arrow(data: &str, key: &str) -> bool {
+    matches!((key, data), ("left", "\x1b[1;3D") | ("right", "\x1b[1;3C"))
+        || (!is_kitty_protocol_active() && matches!((key, data), ("left", "\x1bB") | ("right", "\x1bF")))
 }
 
 fn is_single_character_key(key: &str) -> bool {
@@ -795,54 +733,27 @@ fn match_single_key(data: &str, parsed: &ParsedKeyId, modifier: i64) -> bool {
     }
 
     let codepoint = key.chars().next().map_or(0, |character| character as i64);
-    let raw_ctrl = raw_ctrl_char(key);
-    let is_letter = is_letter_key(key);
-    let is_digit = is_digit_key(key);
-
-    if modifier == MOD_CTRL + MOD_ALT
-        && !is_kitty_protocol_active()
-        && let Some(raw_ctrl) = raw_ctrl
-        && data == format!("\x1b{raw_ctrl}")
-    {
+    if matches_raw_single_key(data, key, modifier) {
         return true;
     }
+    matches_kitty_sequence(data, codepoint, modifier)
+        || (modifier != 0 && matches_printable_modify_other_keys(data, codepoint, modifier))
+}
 
-    if modifier == MOD_ALT
-        && (is_digit || (!is_kitty_protocol_active() && (is_letter || SYMBOL_KEYS.contains(key))))
-        && data == format!("\x1b{key}")
-    {
-        return true;
-    }
-
-    if modifier == MOD_CTRL {
-        if let Some(raw_ctrl) = raw_ctrl
-            && data == raw_ctrl.to_string()
-        {
-            return true;
+fn matches_raw_single_key(data: &str, key: &str, modifier: i64) -> bool {
+    match modifier {
+        value if value == MOD_CTRL + MOD_ALT => {
+            !is_kitty_protocol_active() && raw_ctrl_char(key).is_some_and(|raw| data == format!("\x1b{raw}"))
         }
-        return matches_kitty_sequence(data, codepoint, MOD_CTRL)
-            || matches_printable_modify_other_keys(data, codepoint, MOD_CTRL);
-    }
-
-    if modifier == MOD_SHIFT + MOD_CTRL {
-        return matches_kitty_sequence(data, codepoint, MOD_SHIFT + MOD_CTRL)
-            || matches_printable_modify_other_keys(data, codepoint, MOD_SHIFT + MOD_CTRL);
-    }
-
-    if modifier == MOD_SHIFT {
-        if is_letter && data == key.to_uppercase() {
-            return true;
+        MOD_ALT => {
+            (is_digit_key(key) || (!is_kitty_protocol_active() && (is_letter_key(key) || SYMBOL_KEYS.contains(key))))
+                && data == format!("\x1b{key}")
         }
-        return matches_kitty_sequence(data, codepoint, MOD_SHIFT)
-            || matches_printable_modify_other_keys(data, codepoint, MOD_SHIFT);
+        MOD_CTRL => raw_ctrl_char(key).is_some_and(|raw| data == raw.to_string()),
+        MOD_SHIFT => is_letter_key(key) && data == key.to_uppercase(),
+        0 => data == key,
+        _ => false,
     }
-
-    if modifier != 0 {
-        return matches_kitty_sequence(data, codepoint, modifier)
-            || matches_printable_modify_other_keys(data, codepoint, modifier);
-    }
-
-    data == key || matches_kitty_sequence(data, codepoint, 0)
 }
 
 #[cfg(test)]

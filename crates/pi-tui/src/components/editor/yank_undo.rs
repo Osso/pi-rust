@@ -113,23 +113,27 @@ impl Editor {
                 .filter(|segment| segment.text.starts_with(character))
                 .map(|segment| segment.index)
                 .collect();
-            let match_index = if forward {
-                let minimum = if is_current { self.state.cursor_col + 1 } else { 0 };
-                starts.into_iter().find(|start| *start >= minimum)
-            } else {
-                let maximum = if is_current {
-                    self.state.cursor_col.checked_sub(1)
-                } else {
-                    Some(line.len())
-                };
-                maximum.and_then(|maximum| starts.into_iter().rfind(|start| *start <= maximum))
-            };
+            let match_index = self.find_jump_index(starts, forward, is_current, line.len());
             if let Some(index) = match_index {
                 self.state.cursor_line = current_index;
                 self.set_cursor_col(index);
                 return;
             }
             line_index += step;
+        }
+    }
+
+    fn find_jump_index(&self, starts: Vec<usize>, forward: bool, is_current: bool, line_len: usize) -> Option<usize> {
+        if forward {
+            let minimum = if is_current { self.state.cursor_col + 1 } else { 0 };
+            starts.into_iter().find(|start| *start >= minimum)
+        } else {
+            let maximum = if is_current {
+                self.state.cursor_col.checked_sub(1)
+            } else {
+                Some(line_len)
+            };
+            maximum.and_then(|maximum| starts.into_iter().rfind(|start| *start <= maximum))
         }
     }
 }

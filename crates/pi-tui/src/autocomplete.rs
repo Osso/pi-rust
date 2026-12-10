@@ -213,20 +213,8 @@ impl CombinedAutocompleteProvider {
         let command_text = text_before_cursor.trim_start();
         if command_text.starts_with("/") {
             if let Some(space_index) = command_text.find(" ") {
-                let command_name = command_text.slice(1, space_index);
-                let argument_text = command_text.slice(space_index + 1, command_text.len());
-                let command = self.commands.iter().find(|command| *command.name() == command_name);
-                if let Some(CommandEntry::Command(command)) = command
-                    && let Some(completions) = &command.get_argument_completions
-                {
-                    let argument_suggestions = completions(&argument_text);
-                    if argument_suggestions.as_ref().is_none_or(std::vec::Vec::is_empty) {
-                        return None;
-                    }
-                    return Some(AutocompleteSuggestions {
-                        items: argument_suggestions.unwrap_or_default(),
-                        prefix: argument_text,
-                    });
+                if let Some(suggestions) = self.command_argument_suggestions(&command_text, space_index) {
+                    return suggestions;
                 }
                 if !options.force {
                     return None;
@@ -245,6 +233,30 @@ impl CombinedAutocompleteProvider {
             items: suggestions,
             prefix: path_match,
         })
+    }
+
+    // Outer None means the command has no argument completer; inner None means it returned no matches.
+    fn command_argument_suggestions(
+        &self,
+        command_text: &JsString,
+        space_index: usize,
+    ) -> Option<Option<AutocompleteSuggestions>> {
+        let command_name = command_text.slice(1, space_index);
+        let argument_text = command_text.slice(space_index + 1, command_text.len());
+        let command = self.commands.iter().find(|command| *command.name() == command_name);
+        if let Some(CommandEntry::Command(command)) = command
+            && let Some(completions) = &command.get_argument_completions
+        {
+            let argument_suggestions = completions(&argument_text);
+            if argument_suggestions.as_ref().is_none_or(std::vec::Vec::is_empty) {
+                return Some(None);
+            }
+            return Some(Some(AutocompleteSuggestions {
+                items: argument_suggestions.unwrap_or_default(),
+                prefix: argument_text,
+            }));
+        }
+        None
     }
 
     fn command_name_suggestions(&self, text_before_cursor: &JsString) -> Option<AutocompleteSuggestions> {

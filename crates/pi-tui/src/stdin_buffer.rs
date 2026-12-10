@@ -225,10 +225,7 @@ impl Default for StdinBuffer {
 fn parse_unmodified_kitty_printable_codepoint(sequence: &JsString) -> Option<u32> {
     let body = sequence.strip_prefix("\x1b[")?.strip_suffix('u')?;
     let bytes = body.units();
-    let mut index = 0;
-    while index < bytes.len() && (48..=57).contains(&bytes[index]) {
-        index += 1;
-    }
+    let mut index = ascii_digit_end(bytes, 0);
     if index == 0 {
         return None;
     }
@@ -238,15 +235,11 @@ fn parse_unmodified_kitty_printable_codepoint(sequence: &JsString) -> Option<u32
 
     if bytes.get(index) == Some(&58) {
         index += 1;
-        while index < bytes.len() && (48..=57).contains(&bytes[index]) {
-            index += 1;
-        }
+        index = ascii_digit_end(bytes, index);
         if bytes.get(index) == Some(&58) {
             index += 1;
             let start = index;
-            while index < bytes.len() && (48..=57).contains(&bytes[index]) {
-                index += 1;
-            }
+            index = ascii_digit_end(bytes, index);
             if index == start {
                 return None;
             }
@@ -257,6 +250,10 @@ fn parse_unmodified_kitty_printable_codepoint(sequence: &JsString) -> Option<u32
         return None;
     }
     (codepoint >= 32).then_some(codepoint)
+}
+
+fn ascii_digit_end(units: &[u16], start: usize) -> usize {
+    start + units[start..].iter().take_while(|unit| is_ascii_digit(**unit)).count()
 }
 
 fn is_ascii_digit(unit: u16) -> bool {
@@ -376,36 +373,28 @@ fn is_complete_sequence(data: &JsString) -> SequenceStatus {
     }
 
     let after_escape = data.slice(1, data.len());
-    if after_escape.starts_with('[') {
-        if after_escape.starts_with("[M") {
-            return if data.len() >= 6 {
-                SequenceStatus::Complete
-            } else {
-                SequenceStatus::Incomplete
-            };
-        }
-        return is_complete_csi_sequence(data);
+    match after_escape
+        .units()
+        .first()
+        .copied()
+        .and_then(|unit| u8::try_from(unit).ok())
+    {
+        Some(b'[') if after_escape.starts_with("[M") => sequence_status_for_length(data.len(), 6),
+        Some(b'[') => is_complete_csi_sequence(data),
+        Some(b']') => is_complete_terminated_sequence(data, ESC, "\x1b\\", true),
+        Some(b'P') => is_complete_terminated_sequence(data, "\x1bP", "\x1b\\", false),
+        Some(b'_') => is_complete_terminated_sequence(data, "\x1b_", "\x1b\\", false),
+        Some(b'O') => sequence_status_for_length(after_escape.len(), 2),
+        _ => SequenceStatus::Complete,
     }
-    if after_escape.starts_with(']') {
-        return is_complete_terminated_sequence(data, ESC, "\x1b\\", true);
+}
+
+fn sequence_status_for_length(length: usize, required: usize) -> SequenceStatus {
+    if length >= required {
+        SequenceStatus::Complete
+    } else {
+        SequenceStatus::Incomplete
     }
-    if after_escape.starts_with('P') {
-        return is_complete_terminated_sequence(data, "\x1bP", "\x1b\\", false);
-    }
-    if after_escape.starts_with('_') {
-        return is_complete_terminated_sequence(data, "\x1b_", "\x1b\\", false);
-    }
-    if after_escape.starts_with('O') {
-        return if after_escape.len() >= 2 {
-            SequenceStatus::Complete
-        } else {
-            SequenceStatus::Incomplete
-        };
-    }
-    if after_escape.len() == 1 {
-        return SequenceStatus::Complete;
-    }
-    SequenceStatus::Complete
 }
 
 fn is_complete_terminated_sequence(data: &JsString, prefix: &str, terminator: &str, allow_bel: bool) -> SequenceStatus {

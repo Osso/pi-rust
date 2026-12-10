@@ -50,15 +50,12 @@ fn extract_kitty_image_rows(line: &JsString) -> usize {
 }
 
 pub(super) fn collect_kitty_image_ids(lines: &[JsString]) -> Vec<u32> {
-    let mut ids = Vec::new();
-    for line in lines {
-        for id in extract_kitty_image_ids(line) {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-    }
-    ids
+    let mut seen = std::collections::HashSet::new();
+    lines
+        .iter()
+        .flat_map(extract_kitty_image_ids)
+        .filter(|id| seen.insert(*id))
+        .collect()
 }
 
 pub(super) fn delete_kitty_images(ids: &[u32]) -> JsString {
@@ -117,15 +114,8 @@ pub(super) fn delete_changed_kitty_images(
     if last_changed < first_changed || first_changed >= previous_lines.len() {
         return JsString::default();
     }
-    let mut ids = Vec::new();
     let max_line = last_changed.min(previous_lines.len() - 1);
-    for line in &previous_lines[first_changed..=max_line] {
-        for id in extract_kitty_image_ids(line) {
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-    }
+    let ids = collect_kitty_image_ids(&previous_lines[first_changed..=max_line]);
     delete_kitty_images(&ids)
 }
 

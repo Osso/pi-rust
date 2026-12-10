@@ -406,52 +406,7 @@ impl Component for Input {
             return vec![prompt.slice(0, width)];
         };
 
-        let display_value = if self.mask {
-            self.get_masked_value()
-        } else {
-            self.value.clone()
-        };
-        let initial_cursor = if self.mask {
-            self.get_masked_cursor()
-        } else {
-            self.cursor
-        };
-        let total_width = visible_width(&display_value);
-
-        let (visible_text, cursor_display) = if total_width < available_width {
-            (display_value, initial_cursor)
-        } else {
-            let scroll_width = if self.cursor == self.value.len() {
-                available_width.saturating_sub(1)
-            } else {
-                available_width
-            };
-            let cursor_col = visible_width(display_value.slice(0, initial_cursor));
-            if scroll_width > 0 {
-                let half_width = scroll_width / 2;
-                let start_col = if cursor_col < half_width {
-                    0
-                } else if cursor_col > total_width.saturating_sub(half_width) {
-                    total_width.saturating_sub(scroll_width)
-                } else {
-                    cursor_col.saturating_sub(half_width)
-                };
-                let cursor_tail = display_value.slice(initial_cursor, display_value.len());
-                let cursor_grapheme_width = graphemes(&cursor_tail)
-                    .next()
-                    .map_or(0, |grapheme| visible_width(&grapheme));
-                let minimum_start_col = cursor_col
-                    .saturating_add(cursor_grapheme_width)
-                    .saturating_sub(scroll_width);
-                let start_col = start_col.max(minimum_start_col);
-                let before_cursor =
-                    slice_by_column(&display_value, start_col, cursor_col.saturating_sub(start_col), true);
-                let visible_text = slice_by_column(&display_value, start_col, scroll_width, true);
-                (visible_text, before_cursor.len())
-            } else {
-                (JsString::default(), 0)
-            }
-        };
+        let (visible_text, cursor_display) = self.visible_input(available_width);
 
         let cursor_tail = visible_text.slice(cursor_display, visible_text.len());
         let at_cursor = graphemes(&cursor_tail).next().unwrap_or_else(|| JsString::from(" "));
@@ -477,6 +432,54 @@ impl Component for Input {
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
+    }
+}
+
+impl Input {
+    fn visible_input(&self, available_width: usize) -> (JsString, usize) {
+        let display_value = if self.mask {
+            self.get_masked_value()
+        } else {
+            self.value.clone()
+        };
+        let initial_cursor = if self.mask {
+            self.get_masked_cursor()
+        } else {
+            self.cursor
+        };
+        let total_width = visible_width(&display_value);
+
+        if total_width < available_width {
+            return (display_value, initial_cursor);
+        }
+        let scroll_width = if self.cursor == self.value.len() {
+            available_width.saturating_sub(1)
+        } else {
+            available_width
+        };
+        let cursor_col = visible_width(display_value.slice(0, initial_cursor));
+        if scroll_width == 0 {
+            return (JsString::default(), 0);
+        }
+        let half_width = scroll_width / 2;
+        let start_col = if cursor_col < half_width {
+            0
+        } else if cursor_col > total_width.saturating_sub(half_width) {
+            total_width.saturating_sub(scroll_width)
+        } else {
+            cursor_col.saturating_sub(half_width)
+        };
+        let cursor_tail = display_value.slice(initial_cursor, display_value.len());
+        let cursor_grapheme_width = graphemes(&cursor_tail)
+            .next()
+            .map_or(0, |grapheme| visible_width(&grapheme));
+        let minimum_start_col = cursor_col
+            .saturating_add(cursor_grapheme_width)
+            .saturating_sub(scroll_width);
+        let start_col = start_col.max(minimum_start_col);
+        let before_cursor = slice_by_column(&display_value, start_col, cursor_col.saturating_sub(start_col), true);
+        let visible_text = slice_by_column(&display_value, start_col, scroll_width, true);
+        (visible_text, before_cursor.len())
     }
 }
 

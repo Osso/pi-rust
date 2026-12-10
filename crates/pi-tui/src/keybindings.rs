@@ -145,13 +145,12 @@ fn usable_user_keys(keys: &Vec<KeyId>) -> Vec<KeyId> {
 }
 
 fn normalize_keys(keys: Option<&Vec<KeyId>>) -> Vec<KeyId> {
-    let mut result = Vec::new();
-    for key in keys.into_iter().flatten() {
-        if !result.contains(key) {
-            result.push(key.clone());
-        }
-    }
-    result
+    let mut seen = std::collections::HashSet::new();
+    keys.into_iter()
+        .flatten()
+        .filter(|key| seen.insert((*key).clone()))
+        .cloned()
+        .collect()
 }
 
 /// Shared manager identity; cloning preserves mutations like a JS object reference.
@@ -192,29 +191,7 @@ impl KeybindingsManager {
         state.keys_by_id.clear();
         state.conflicts.clear();
 
-        // User claim order follows the config insertion order, matching `Map` order in the source.
-        let mut user_claims: Vec<(KeyId, Vec<JsString>)> = Vec::new();
-        for (keybinding, keys) in &state.user_bindings {
-            if !self.definitions.iter().any(|(id, _)| id == keybinding) {
-                continue;
-            }
-            for key in usable_user_keys(keys).into_iter().map(canonical_key_id) {
-                match user_claims.iter_mut().find(|(claimed, _)| *claimed == key) {
-                    Some((_, claimants)) => {
-                        if !claimants.contains(keybinding) {
-                            claimants.push(keybinding.clone());
-                        }
-                    }
-                    None => user_claims.push((key, vec![keybinding.clone()])),
-                }
-            }
-        }
-
-        for (key, keybindings) in user_claims {
-            if keybindings.len() > 1 {
-                state.conflicts.push(KeybindingConflict { key, keybindings });
-            }
-        }
+        state.conflicts = self.collect_conflicts(&state.user_bindings);
 
         for (id, definition) in self.definitions.iter() {
             let keys = match state
@@ -228,6 +205,32 @@ impl KeybindingsManager {
             };
             state.keys_by_id.push((id.clone(), keys));
         }
+    }
+
+    fn collect_conflicts(&self, bindings: &KeybindingsConfig) -> Vec<KeybindingConflict> {
+        let mut user_claims: Vec<(KeyId, Vec<JsString>)> = Vec::new();
+        let mut positions = std::collections::HashMap::new();
+        let mut seen = std::collections::HashSet::new();
+        for (keybinding, keys) in bindings {
+            if !self.definitions.iter().any(|(id, _)| id == keybinding) {
+                continue;
+            }
+            for key in usable_user_keys(keys).into_iter().map(canonical_key_id) {
+                if !seen.insert((key.clone(), keybinding.clone())) {
+                    continue;
+                }
+                let pos = *positions.entry(key.clone()).or_insert_with(|| {
+                    user_claims.push((key, Vec::new()));
+                    user_claims.len() - 1
+                });
+                user_claims[pos].1.push(keybinding.clone());
+            }
+        }
+        user_claims
+            .into_iter()
+            .filter(|(_, claims)| claims.len() > 1)
+            .map(|(key, keybindings)| KeybindingConflict { key, keybindings })
+            .collect()
     }
 
     pub fn matches(&self, data: impl Into<JsString>, keybinding: impl Into<JsString>) -> bool {

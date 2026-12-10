@@ -194,24 +194,7 @@ impl Lexer {
     }
 
     fn em_strong(&mut self, source: &JsString, masked: &JsString, prev_char: &JsString) -> Option<Token> {
-        let caps = self.rules.em_strong_l_delim.captures(source)?;
-        if caps.get(1).is_none() && caps.get(2).is_none() && caps.get(3).is_none() && caps.get(4).is_none() {
-            return None;
-        }
-        if caps.get(4).is_some() && is_match(&self.rules.unicode_alpha_numeric, prev_char) {
-            return None;
-        }
-
-        let next_char = caps
-            .get(1)
-            .or_else(|| caps.get(3))
-            .map(|m| m.text())
-            .unwrap_or_default();
-        if !next_char.is_empty() && !prev_char.is_empty() && !is_match(&self.rules.punctuation, prev_char) {
-            return None;
-        }
-
-        let matched = caps.get(0)?.text();
+        let matched = self.find_emphasis_opening(source, prev_char)?;
         let l_length = char::decode_utf16(matched.units().iter().copied()).count() - 1;
         let mut delim_total = l_length as isize;
         let mut mid_delim_total = 0isize;
@@ -272,6 +255,27 @@ impl Lexer {
             let tokens = self.inline_tokens(&text);
             return Some(Token::Strong { raw, text, tokens });
         }
+    }
+
+    fn find_emphasis_opening(&self, source: &JsString, prev_char: &JsString) -> Option<JsString> {
+        let caps = self.rules.em_strong_l_delim.captures(source)?;
+        if caps.get(1).is_none() && caps.get(2).is_none() && caps.get(3).is_none() && caps.get(4).is_none() {
+            return None;
+        }
+        if caps.get(4).is_some() && is_match(&self.rules.unicode_alpha_numeric, prev_char) {
+            return None;
+        }
+
+        let next_char = caps
+            .get(1)
+            .or_else(|| caps.get(3))
+            .map(|m| m.text())
+            .unwrap_or_default();
+        if !next_char.is_empty() && !prev_char.is_empty() && !is_match(&self.rules.punctuation, prev_char) {
+            return None;
+        }
+
+        Some(caps.get(0)?.text())
     }
 
     fn codespan(&self, source: &JsString) -> Option<Token> {

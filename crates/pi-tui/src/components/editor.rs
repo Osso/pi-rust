@@ -797,44 +797,12 @@ impl Component for Editor {
             return;
         }
 
-        if let Some(jump_mode) = self.jump_mode {
-            if keybindings.matches(data, "tui.editor.jumpForward")
-                || keybindings.matches(data, "tui.editor.jumpBackward")
-            {
-                self.jump_mode = None;
-                return;
-            }
-            if let Some(printable) = decode_typed_text(data) {
-                self.jump_mode = None;
-                self.jump_to_char(&printable, jump_mode);
-                return;
-            }
-            self.jump_mode = None;
-        }
-
-        let mut data = data.clone();
-        if data.contains("\x1b[200~") {
-            self.is_in_paste = true;
-            clear(&mut self.paste_buffer);
-            data = remove_first(&data, "\x1b[200~");
-        }
-        if self.is_in_paste {
-            self.paste_buffer.push_str(&data);
-            if let Some(end_index) = self.paste_buffer.find("\x1b[201~") {
-                let paste_content = self.paste_buffer.slice(0, end_index);
-                if !paste_content.is_empty() {
-                    self.handle_paste(&paste_content);
-                }
-                self.is_in_paste = false;
-                let remaining = self.paste_buffer.slice(end_index + 6, self.paste_buffer.len());
-                clear(&mut self.paste_buffer);
-                if !remaining.is_empty() {
-                    self.handle_input(&remaining);
-                }
-                return;
-            }
+        if self.handle_jump_input(data, &keybindings) {
             return;
         }
+        let Some(data) = self.consume_paste_input(data) else {
+            return;
+        };
 
         if keybindings.matches(&data, "tui.input.copy") {
             return;
@@ -871,6 +839,47 @@ impl Component for Editor {
 
     fn as_focusable_mut(&mut self) -> Option<&mut dyn Focusable> {
         Some(self)
+    }
+}
+
+impl Editor {
+    fn handle_jump_input(&mut self, data: &JsString, keybindings: &KeybindingsManager) -> bool {
+        let Some(jump_mode) = self.jump_mode.take() else {
+            return false;
+        };
+        if keybindings.matches(data, "tui.editor.jumpForward") || keybindings.matches(data, "tui.editor.jumpBackward") {
+            return true;
+        }
+        if let Some(printable) = decode_typed_text(data) {
+            self.jump_to_char(&printable, jump_mode);
+            return true;
+        }
+        false
+    }
+
+    fn consume_paste_input(&mut self, data: &JsString) -> Option<JsString> {
+        let mut data = data.clone();
+        if data.contains("\x1b[200~") {
+            self.is_in_paste = true;
+            clear(&mut self.paste_buffer);
+            data = remove_first(&data, "\x1b[200~");
+        }
+        if !self.is_in_paste {
+            return Some(data);
+        }
+        self.paste_buffer.push_str(&data);
+        let end_index = self.paste_buffer.find("\x1b[201~")?;
+        let paste_content = self.paste_buffer.slice(0, end_index);
+        if !paste_content.is_empty() {
+            self.handle_paste(&paste_content);
+        }
+        self.is_in_paste = false;
+        let remaining = self.paste_buffer.slice(end_index + 6, self.paste_buffer.len());
+        clear(&mut self.paste_buffer);
+        if !remaining.is_empty() {
+            self.handle_input(&remaining);
+        }
+        None
     }
 }
 

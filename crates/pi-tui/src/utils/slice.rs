@@ -29,12 +29,13 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
 
     while index < line.len() {
         if let Some(ansi) = ansi_code_at(line, index) {
-            if current_col >= start_col && current_col < end_col {
-                result.append(&mut pending_ansi);
-                result.extend_from_slice(ansi.code.units());
-            } else if current_col < start_col && !is_apc_sequence(&ansi.code) {
-                pending_ansi.extend_from_slice(ansi.code.units());
-            }
+            append_slice_ansi(
+                &mut result,
+                &mut pending_ansi,
+                &ansi.code,
+                current_col,
+                start_col..end_col,
+            );
             index += ansi.length;
             continue;
         }
@@ -42,8 +43,8 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
         let text_end = text_run_end(line.units(), index);
 
         for (segment, width) in measured_graphemes(&line.units()[index..text_end]) {
-            let in_range = current_col >= start_col && current_col < end_col;
-            let fits = !strict || current_col + width <= end_col;
+            let in_range = (start_col..end_col).contains(&current_col);
+            let fits = grapheme_fits_slice(strict, current_col, width, end_col);
             if in_range && fits {
                 result.append(&mut pending_ansi);
                 result.extend_from_slice(segment);
@@ -63,6 +64,25 @@ fn slice_text_with_width(line: &JsString, start_col: usize, length: usize, stric
     SliceWithWidth {
         text: JsString::from_utf16(result),
         width: result_width,
+    }
+}
+
+fn grapheme_fits_slice(strict: bool, col: usize, width: usize, end: usize) -> bool {
+    !strict || col + width <= end
+}
+
+fn append_slice_ansi(
+    result: &mut Vec<u16>,
+    pending: &mut Vec<u16>,
+    code: &JsString,
+    col: usize,
+    range: std::ops::Range<usize>,
+) {
+    if range.contains(&col) {
+        result.append(pending);
+        result.extend_from_slice(code.units());
+    } else if col < range.start && !is_apc_sequence(code) {
+        pending.extend_from_slice(code.units());
     }
 }
 

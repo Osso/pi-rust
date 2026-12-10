@@ -763,16 +763,7 @@ fn append_changed_frame_rows(
             1
         };
         if image_reserved_rows > 1 {
-            if image_reserved_rows > height {
-                return Err(FrameRowIssue::ImageTooTall(image_reserved_rows));
-            }
-            buffer.push_str("\x1b[2K");
-            for _ in 1..image_reserved_rows {
-                buffer.push_str("\r\n\x1b[2K");
-            }
-            buffer.push_str(format!("\x1b[{}A", image_reserved_rows - 1));
-            buffer.push_str(line);
-            buffer.push_str(format!("\x1b[{}B", image_reserved_rows - 1));
+            append_reserved_image_rows(buffer, line, image_reserved_rows, height)?;
             index += image_reserved_rows as i64;
             continue;
         }
@@ -783,6 +774,25 @@ fn append_changed_frame_rows(
         buffer.push_str(line);
         index += 1;
     }
+    Ok(())
+}
+
+fn append_reserved_image_rows(
+    buffer: &mut JsString,
+    line: &JsString,
+    image_reserved_rows: usize,
+    height: usize,
+) -> Result<(), FrameRowIssue> {
+    if image_reserved_rows > height {
+        return Err(FrameRowIssue::ImageTooTall(image_reserved_rows));
+    }
+    buffer.push_str("\x1b[2K");
+    for _ in 1..image_reserved_rows {
+        buffer.push_str("\r\n\x1b[2K");
+    }
+    buffer.push_str(format!("\x1b[{}A", image_reserved_rows - 1));
+    buffer.push_str(line);
+    buffer.push_str(format!("\x1b[{}B", image_reserved_rows - 1));
     Ok(())
 }
 

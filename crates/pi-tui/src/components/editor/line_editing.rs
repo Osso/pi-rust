@@ -132,32 +132,31 @@ impl Editor {
         logical_line: &JsString,
     ) {
         let segments = self.segment_graphemes(logical_line);
-        for segment in &segments {
-            if segment.index > self.state.cursor_col || segment.text.len() <= 1 {
-                continue;
+        let Some(segment) = segments.iter().find(|segment| {
+            segment.index <= self.state.cursor_col
+                && segment.text.len() > 1
+                && self.state.cursor_col < segment.index + segment.text.len()
+        }) else {
+            self.snapped_from_cursor_col = None;
+            return;
+        };
+        let is_continuation = segment.index < target_vl.start_col;
+        let is_moving_down = target_visual_line > current_visual_line;
+        if is_continuation && is_moving_down {
+            let segment_end = segment.index + segment.text.len();
+            let next = visual_lines[target_visual_line + 1..]
+                .iter()
+                .position(|line| line.logical_line != target_vl.logical_line || line.start_col >= segment_end)
+                .map_or(visual_lines.len(), |offset| target_visual_line + 1 + offset);
+            if next < visual_lines.len() {
+                self.move_to_visual_line(visual_lines, current_visual_line, next);
+            } else {
+                self.set_cursor_col(segment_end);
             }
-            if self.state.cursor_col < segment.index + segment.text.len() {
-                let is_continuation = segment.index < target_vl.start_col;
-                let is_moving_down = target_visual_line > current_visual_line;
-                if is_continuation && is_moving_down {
-                    let segment_end = segment.index + segment.text.len();
-                    let next = visual_lines[target_visual_line + 1..]
-                        .iter()
-                        .position(|line| line.logical_line != target_vl.logical_line || line.start_col >= segment_end)
-                        .map_or(visual_lines.len(), |offset| target_visual_line + 1 + offset);
-                    if next < visual_lines.len() {
-                        self.move_to_visual_line(visual_lines, current_visual_line, next);
-                    } else {
-                        self.set_cursor_col(segment_end);
-                    }
-                    return;
-                }
-                self.snapped_from_cursor_col = Some(self.state.cursor_col);
-                self.state.cursor_col = segment.index;
-                return;
-            }
+            return;
         }
-        self.snapped_from_cursor_col = None;
+        self.snapped_from_cursor_col = Some(self.state.cursor_col);
+        self.state.cursor_col = segment.index;
     }
 
     pub(super) fn compute_vertical_move_column(

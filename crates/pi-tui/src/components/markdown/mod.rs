@@ -516,16 +516,18 @@ impl Markdown {
         }
         if !has_border {
             lines.extend(rendered_quote_lines);
-        } else {
-            for quote_line in rendered_quote_lines {
-                let styled = apply_quote_style(&quote_line);
-                for wrapped in wrap_text_with_ansi(&styled, quote_content_width) {
-                    lines.push(self.theme.quote_border(&"│ ".into()) + wrapped);
-                }
-            }
-            if next_token_type.is_some_and(|next| next != "space") {
-                lines.push(JsString::default());
-            }
+            return;
+        }
+        for quote_line in rendered_quote_lines {
+            let styled = apply_quote_style(&quote_line);
+            lines.extend(
+                wrap_text_with_ansi(&styled, quote_content_width)
+                    .into_iter()
+                    .map(|wrapped| self.theme.quote_border(&"│ ".into()) + wrapped),
+            );
+        }
+        if next_token_type.is_some_and(|next| next != "space") {
+            lines.push(JsString::default());
         }
     }
 
@@ -558,67 +560,9 @@ impl Markdown {
             };
             &default_context
         };
-        let apply_text = context.apply_text;
-        let apply_text_with_newlines =
-            |text: &JsString| JsString::join(text.split('\n').map(|line| apply_text(&line)), "\n");
-
         let mut result = JsString::default();
         for token in tokens {
-            match token {
-                Token::Escape { raw, text } => {
-                    result.push_str(apply_text_with_newlines(if self.options.preserve_backslash_escapes {
-                        raw
-                    } else {
-                        text
-                    }));
-                }
-                Token::Text { text, tokens, .. } => {
-                    if let Some(nested) = tokens.as_ref().filter(|nested| !nested.is_empty()) {
-                        result.push_str(self.render_inline_tokens(nested, Some(context)));
-                    } else {
-                        result.push_str(apply_text_with_newlines(text));
-                    }
-                }
-                Token::Paragraph { tokens, .. } => {
-                    result.push_str(self.render_inline_tokens(tokens, Some(context)));
-                }
-                Token::Strong { tokens, .. } => {
-                    let content = self.render_inline_tokens(tokens, Some(context));
-                    result.push_str(self.theme.bold(&content));
-                    result.push_str(&context.style_prefix);
-                }
-                Token::Em { tokens, .. } => {
-                    let content = self.render_inline_tokens(tokens, Some(context));
-                    result.push_str(self.theme.italic(&content));
-                    result.push_str(&context.style_prefix);
-                }
-                Token::Codespan { text, .. } => {
-                    result.push_str(self.theme.code(text));
-                    result.push_str(&context.style_prefix);
-                }
-                Token::Link { href, text, tokens, .. } => {
-                    let link_text = self.render_inline_tokens(tokens, Some(context));
-                    result.push_str(self.render_link(&link_text, text, href));
-                    result.push_str(&context.style_prefix);
-                }
-                Token::Br { .. } => result.push_str("\n"),
-                Token::Del { tokens, .. } => {
-                    let content = self.render_inline_tokens(tokens, Some(context));
-                    result.push_str(self.theme.strikethrough(&content));
-                    result.push_str(&context.style_prefix);
-                }
-                Token::Html { raw, .. } => {
-                    let visible_html = strip_html_comments(raw);
-                    if !visible_html.is_empty() {
-                        result.push_str(apply_text_with_newlines(&visible_html));
-                    }
-                }
-                _ => {
-                    if let Some(text) = token.has_text() {
-                        result.push_str(apply_text_with_newlines(text));
-                    }
-                }
-            }
+            self.append_inline_token(&mut result, token, context);
         }
 
         let prefix = &context.style_prefix;
@@ -626,6 +570,77 @@ impl Markdown {
             result = result.slice(0, result.len() - prefix.len());
         }
         result
+    }
+
+    fn append_inline_token(&self, result: &mut JsString, token: &Token, context: &InlineStyleContext) {
+        let apply_text = context.apply_text;
+        let apply_text_with_newlines =
+            |text: &JsString| JsString::join(text.split('\n').map(|line| apply_text(&line)), "\n");
+
+        match token {
+            Token::Escape { raw, text } => {
+                result.push_str(apply_text_with_newlines(if self.options.preserve_backslash_escapes {
+                    raw
+                } else {
+                    text
+                }));
+            }
+            Token::Text { text, tokens, .. } => {
+                if let Some(nested) = tokens.as_ref().filter(|nested| !nested.is_empty()) {
+                    result.push_str(self.render_inline_tokens(nested, Some(context)));
+                } else {
+                    result.push_str(apply_text_with_newlines(text));
+                }
+            }
+            Token::Paragraph { tokens, .. } => {
+                result.push_str(self.render_inline_tokens(tokens, Some(context)));
+            }
+            Token::Strong { .. }
+            | Token::Em { .. }
+            | Token::Codespan { .. }
+            | Token::Link { .. }
+            | Token::Del { .. } => {
+                self.append_styled_inline(result, token, context);
+            }
+            Token::Br { .. } => result.push_str("\n"),
+            Token::Html { raw, .. } => {
+                let visible_html = strip_html_comments(raw);
+                if !visible_html.is_empty() {
+                    result.push_str(apply_text_with_newlines(&visible_html));
+                }
+            }
+            _ => {
+                if let Some(text) = token.has_text() {
+                    result.push_str(apply_text_with_newlines(text));
+                }
+            }
+        }
+    }
+
+    fn append_styled_inline(&self, result: &mut JsString, token: &Token, context: &InlineStyleContext) {
+        match token {
+            Token::Strong { tokens, .. } => {
+                let content = self.render_inline_tokens(tokens, Some(context));
+                result.push_str(self.theme.bold(&content));
+            }
+            Token::Em { tokens, .. } => {
+                let content = self.render_inline_tokens(tokens, Some(context));
+                result.push_str(self.theme.italic(&content));
+            }
+            Token::Codespan { text, .. } => {
+                result.push_str(self.theme.code(text));
+            }
+            Token::Link { href, text, tokens, .. } => {
+                let link_text = self.render_inline_tokens(tokens, Some(context));
+                result.push_str(self.render_link(&link_text, text, href));
+            }
+            Token::Del { tokens, .. } => {
+                let content = self.render_inline_tokens(tokens, Some(context));
+                result.push_str(self.theme.strikethrough(&content));
+            }
+            _ => unreachable!(),
+        }
+        result.push_str(&context.style_prefix);
     }
 }
 

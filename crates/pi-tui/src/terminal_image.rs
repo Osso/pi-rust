@@ -215,6 +215,21 @@ fn true_color_terminal(images: Option<ImageProtocol>, hyperlinks: bool) -> Termi
     }
 }
 
+fn supports_kitty_graphics(environment: &TerminalEnvironment, term_program: &str, term: &str) -> bool {
+    environment.kitty_window_id
+        || term_program == "kitty"
+        || term_program == "ghostty"
+        || term.contains("ghostty")
+        || environment.ghostty_resources_dir
+        || environment.wezterm_pane
+        || term_program == "wezterm"
+        // Rio supports the Kitty graphics protocol and OSC 8 hyperlinks.
+        || term_program == "rio"
+        || term_program == "warpterminal"
+        || environment.warp_session_id
+        || environment.warp_terminal_session_uuid
+}
+
 /// Detect capabilities from an explicit environment snapshot.
 pub fn detect_capabilities_in(
     environment: &TerminalEnvironment,
@@ -240,18 +255,7 @@ pub fn detect_capabilities_in(
             hyperlinks: false,
         };
     }
-    let kitty_graphics = environment.kitty_window_id
-        || term_program == "kitty"
-        || term_program == "ghostty"
-        || term.contains("ghostty")
-        || environment.ghostty_resources_dir
-        || environment.wezterm_pane
-        || term_program == "wezterm"
-        // Rio supports the Kitty graphics protocol and OSC 8 hyperlinks.
-        || term_program == "rio"
-        || term_program == "warpterminal"
-        || environment.warp_session_id
-        || environment.warp_terminal_session_uuid;
+    let kitty_graphics = supports_kitty_graphics(environment, term_program, term);
     if kitty_graphics {
         return true_color_terminal(Some(ImageProtocol::Kitty), true);
     }

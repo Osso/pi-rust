@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use super::text::StyleFn;
 use crate::terminal_image::{
-    ImageDimensions, ImageRenderOptions, allocate_image_id, get_capabilities, get_cell_dimensions,
+    ImageDimensions, ImageProtocol, ImageRenderOptions, allocate_image_id, get_capabilities, get_cell_dimensions,
     get_image_dimensions, image_fallback, render_image,
 };
 use crate::tui::Component;
@@ -77,16 +77,8 @@ impl Image {
         let fallback = truncate_to_width(fallback, width);
         (self.theme.fallback_color)(&fallback)
     }
-}
 
-impl Component for Image {
-    fn render(&mut self, width: usize) -> Vec<JsString> {
-        if let (Some(lines), Some(cached_width)) = (&self.cached_lines, self.cached_width)
-            && cached_width == width
-        {
-            return lines.clone();
-        }
-
+    fn render_uncached(&mut self, width: usize) -> Vec<JsString> {
         let max_width = js_math_max(
             1.0,
             js_math_min(
@@ -101,54 +93,56 @@ impl Component for Image {
         );
         let max_height = self.options.max_height_cells.unwrap_or(default_max_height);
 
-        let capabilities = get_capabilities();
-        let lines = match capabilities.images {
-            Some(protocol) => {
-                if protocol == crate::terminal_image::ImageProtocol::Kitty && self.image_id.is_none() {
-                    self.image_id = Some(allocate_image_id());
-                }
-                let rendered = render_image(
-                    &self.base64_data,
-                    self.dimensions,
-                    &ImageRenderOptions {
-                        max_width_cells: Some(max_width),
-                        max_height_cells: Some(max_height),
-                        preserve_aspect_ratio: None,
-                        image_id: self.image_id,
-                        move_cursor: Some(false),
-                    },
-                );
-                match rendered {
-                    Some(result) => {
-                        if result.image_id.is_some_and(|id| id != 0) {
-                            self.image_id = result.image_id;
-                        }
-                        if protocol == crate::terminal_image::ImageProtocol::Kitty {
-                            let mut lines = vec![result.sequence];
-                            for _ in 0..(result.rows - 1.0).ceil() as usize {
-                                lines.push(JsString::default());
-                            }
-                            lines
-                        } else {
-                            let mut lines = Vec::new();
-                            for _ in 0..(result.rows - 1.0).ceil() as usize {
-                                lines.push(JsString::default());
-                            }
-                            let row_offset = result.rows - 1.0;
-                            let move_up = if row_offset > 0.0 {
-                                JsString::from(format!("\x1b[{}A", js_number_to_string(row_offset)))
-                            } else {
-                                JsString::default()
-                            };
-                            lines.push(move_up + result.sequence);
-                            lines
-                        }
-                    }
-                    None => vec![self.fallback_line(width)],
-                }
-            }
-            None => vec![self.fallback_line(width)],
+        let Some(protocol) = get_capabilities().images else {
+            return vec![self.fallback_line(width)];
         };
+        if protocol == ImageProtocol::Kitty && self.image_id.is_none() {
+            self.image_id = Some(allocate_image_id());
+        }
+        let rendered = render_image(
+            &self.base64_data,
+            self.dimensions,
+            &ImageRenderOptions {
+                max_width_cells: Some(max_width),
+                max_height_cells: Some(max_height),
+                preserve_aspect_ratio: None,
+                image_id: self.image_id,
+                move_cursor: Some(false),
+            },
+        );
+        let Some(result) = rendered else {
+            return vec![self.fallback_line(width)];
+        };
+        if result.image_id.is_some_and(|id| id != 0) {
+            self.image_id = result.image_id;
+        }
+        let blank_count = (result.rows - 1.0).ceil() as usize;
+        if protocol == ImageProtocol::Kitty {
+            let mut lines = vec![result.sequence];
+            lines.extend(std::iter::repeat_n(JsString::default(), blank_count));
+            return lines;
+        }
+        let row_offset = result.rows - 1.0;
+        let move_up = if row_offset > 0.0 {
+            JsString::from(format!("\x1b[{}A", js_number_to_string(row_offset)))
+        } else {
+            JsString::default()
+        };
+        let mut lines = vec![JsString::default(); blank_count];
+        lines.push(move_up + result.sequence);
+        lines
+    }
+}
+
+impl Component for Image {
+    fn render(&mut self, width: usize) -> Vec<JsString> {
+        if let (Some(lines), Some(cached_width)) = (&self.cached_lines, self.cached_width)
+            && cached_width == width
+        {
+            return lines.clone();
+        }
+
+        let lines = self.render_uncached(width);
 
         self.cached_lines = Some(lines.clone());
         self.cached_width = Some(width);

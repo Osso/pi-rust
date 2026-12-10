@@ -463,35 +463,7 @@ fn parse_node(chars: &[char], start: usize, graph: &mut Graph) -> Option<(usize,
     }
     let id: String = chars[id_start..i].iter().collect();
 
-    let (shape, label, after, unclosed) = match chars.get(i) {
-        Some('[') => {
-            if chars.get(i + 1) == Some(&'[') {
-                read_shape(chars, i + 2, "]]", Shape::Rect)
-            } else if chars.get(i + 1) == Some(&'(') {
-                read_shape(chars, i + 2, ")]", Shape::Round)
-            } else {
-                read_shape(chars, i + 1, "]", Shape::Rect)
-            }
-        }
-        Some('(') => {
-            if chars.get(i + 1) == Some(&'(') {
-                read_shape(chars, i + 2, "))", Shape::Round)
-            } else if chars.get(i + 1) == Some(&'[') {
-                read_shape(chars, i + 2, "])", Shape::Round)
-            } else {
-                read_shape(chars, i + 1, ")", Shape::Round)
-            }
-        }
-        Some('{') => {
-            if chars.get(i + 1) == Some(&'{') {
-                read_shape(chars, i + 2, "}}", Shape::Diamond)
-            } else {
-                read_shape(chars, i + 1, "}", Shape::Diamond)
-            }
-        }
-        Some('>') => read_shape(chars, i + 1, "]", Shape::Rect),
-        _ => (None, None, i, None),
-    };
+    let (shape, label, after, unclosed) = read_node_shape(chars, i);
 
     if let Some(closer) = unclosed {
         graph
@@ -502,6 +474,22 @@ fn parse_node(chars: &[char], start: usize, graph: &mut Graph) -> Option<(usize,
     let label = label.as_deref();
     let idx = graph.node_index(&id, label, shape)?;
     Some((idx, after))
+}
+
+fn read_node_shape(chars: &[char], i: usize) -> (Option<Shape>, Option<String>, usize, Option<&'static str>) {
+    let (offset, closer, shape) = match (chars.get(i), chars.get(i + 1)) {
+        (Some('['), Some('[')) => (2, "]]", Shape::Rect),
+        (Some('['), Some('(')) => (2, ")]", Shape::Round),
+        (Some('['), _) => (1, "]", Shape::Rect),
+        (Some('('), Some('(')) => (2, "))", Shape::Round),
+        (Some('('), Some('[')) => (2, "])", Shape::Round),
+        (Some('('), _) => (1, ")", Shape::Round),
+        (Some('{'), Some('{')) => (2, "}}", Shape::Diamond),
+        (Some('{'), _) => (1, "}", Shape::Diamond),
+        (Some('>'), _) => (1, "]", Shape::Rect),
+        _ => return (None, None, i, None),
+    };
+    read_shape(chars, i + offset, closer, shape)
 }
 
 fn read_shape<'a>(
@@ -723,17 +711,8 @@ fn parse_link(chars: &[char], start: usize) -> Option<(Head, Head, LineKind, Opt
         i = ni;
     }
 
-    if chars.get(i) == Some(&'|') {
-        i += 1;
-        let l_start = i;
-        while i < chars.len() && chars[i] != '|' {
-            i += 1;
-        }
-        let label = clean_label(&chars[l_start..i].iter().collect::<String>());
-        if chars.get(i) == Some(&'|') {
-            i += 1;
-        }
-        return Some((left, right, line, non_empty(label), i));
+    if let Some((label, end)) = parse_pipe_link_label(chars, i) {
+        return Some((left, right, line, label, end));
     }
 
     if right == Head::None
@@ -743,6 +722,22 @@ fn parse_link(chars: &[char], start: usize) -> Option<(Head, Head, LineKind, Opt
     }
 
     Some((left, right, line, None, i))
+}
+
+fn parse_pipe_link_label(chars: &[char], mut i: usize) -> Option<(Option<String>, usize)> {
+    if chars.get(i) != Some(&'|') {
+        return None;
+    }
+    i += 1;
+    let l_start = i;
+    while i < chars.len() && chars[i] != '|' {
+        i += 1;
+    }
+    let label = clean_label(&chars[l_start..i].iter().collect::<String>());
+    if chars.get(i) == Some(&'|') {
+        i += 1;
+    }
+    Some((non_empty(label), i))
 }
 
 fn parse_inline_link_label(
@@ -803,6 +798,15 @@ fn non_empty(s: String) -> Option<String> {
     if s.is_empty() { None } else { Some(s) }
 }
 
+fn statement_direction(st: &str) -> Dir {
+    match st.split_whitespace().nth(1).unwrap_or("").to_ascii_uppercase().as_str() {
+        "LR" => Dir::Right,
+        "RL" => Dir::Left,
+        "BT" => Dir::Up,
+        _ => Dir::Down,
+    }
+}
+
 fn parse_state(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> Option<Graph> {
     let mut statements: Vec<String> = Vec::new();
     for raw_line in src.lines() {
@@ -839,31 +843,7 @@ fn parse_state(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> Opti
             }
             continue;
         }
-        let first = st.split_whitespace().next().unwrap_or("");
-        match first.to_ascii_lowercase().as_str() {
-            "direction" => {
-                graph.dir = match st.split_whitespace().nth(1).unwrap_or("").to_ascii_uppercase().as_str() {
-                    "LR" => Dir::Right,
-                    "RL" => Dir::Left,
-                    "BT" => Dir::Up,
-                    _ => Dir::Down,
-                };
-            }
-            "note" => {
-                if !st.contains(':') {
-                    in_note = true;
-                }
-            }
-            "state" => parse_state_decl(st, &mut graph)?,
-            "classdef" | "class" | "hide" | "scale" | "}" | "--" => {}
-            _ => {
-                if st.contains("-->") {
-                    parse_transition(st, &mut graph)?;
-                } else {
-                    parse_state_desc(st, &mut graph)?;
-                }
-            }
-        }
+        parse_state_statement(st, &mut graph, &mut in_note)?;
         if graph.over_cap {
             return None;
         }
@@ -873,6 +853,30 @@ fn parse_state(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> Opti
         return None;
     }
     Some(graph)
+}
+
+fn parse_state_statement(st: &str, graph: &mut Graph, in_note: &mut bool) -> Option<()> {
+    let first = st.split_whitespace().next().unwrap_or("");
+    match first.to_ascii_lowercase().as_str() {
+        "direction" => {
+            graph.dir = statement_direction(st);
+        }
+        "note" => {
+            if !st.contains(':') {
+                *in_note = true;
+            }
+        }
+        "state" => parse_state_decl(st, graph)?,
+        "classdef" | "class" | "hide" | "scale" | "}" | "--" => {}
+        _ => {
+            if st.contains("-->") {
+                parse_transition(st, graph)?;
+            } else {
+                parse_state_desc(st, graph)?;
+            }
+        }
+    }
+    Some(())
 }
 
 fn parse_state_decl(st: &str, graph: &mut Graph) -> Option<()> {
@@ -910,17 +914,7 @@ fn parse_transition(st: &str, graph: &mut Graph) -> Option<()> {
     let mut prev: Option<usize> = None;
     while let Some((lhs, rhs)) = rest.split_once("-->") {
         let from_id = lhs.trim_end().trim_end_matches('-').trim();
-        let from = if let Some(p) = prev {
-            if !from_id.is_empty() {
-                return None;
-            }
-            p
-        } else {
-            if from_id.is_empty() {
-                return None;
-            }
-            state_endpoint(graph, from_id, true)?
-        };
+        let from = transition_source(graph, from_id, prev)?;
         let (to_part, tail) = match rhs.split_once("-->") {
             Some((t, _)) => (t, &rhs[t.len()..]),
             None => (rhs, ""),
@@ -956,6 +950,14 @@ fn parse_transition(st: &str, graph: &mut Graph) -> Option<()> {
         rest = tail;
     }
     Some(())
+}
+
+fn transition_source(graph: &mut Graph, from_id: &str, previous: Option<usize>) -> Option<usize> {
+    match previous {
+        Some(previous) => from_id.is_empty().then_some(previous),
+        None if !from_id.is_empty() => state_endpoint(graph, from_id, true),
+        None => None,
+    }
 }
 
 fn state_endpoint(graph: &mut Graph, id: &str, is_source: bool) -> Option<usize> {
@@ -1065,33 +1067,13 @@ fn parse_class_statement(
     let first = st.split_whitespace().next().unwrap_or("");
     match first.to_ascii_lowercase().as_str() {
         "direction" => {
-            graph.dir = match st.split_whitespace().nth(1).unwrap_or("").to_ascii_uppercase().as_str() {
-                "LR" => Dir::Right,
-                "RL" => Dir::Left,
-                "BT" => Dir::Up,
-                _ => Dir::Down,
-            };
+            graph.dir = statement_direction(st);
             return Some(());
         }
         "note" | "callback" | "click" | "link" | "style" | "cssclass" | "classdef" | "namespace" | "}" => {
             return Some(());
         }
-        "class" => {
-            let rest = st["class".len()..].trim();
-            let (name, open) = match rest.strip_suffix('{') {
-                Some(n) => (n.trim(), true),
-                None => (rest, false),
-            };
-            if name.is_empty() || name.contains(char::is_whitespace) {
-                return None;
-            }
-            let idx = graph.node_index(name, None, Shape::Rect)?;
-            sync_infos(graph, infos);
-            if open {
-                *cur_class = Some(idx);
-            }
-            return Some(());
-        }
+        "class" => return parse_class_declaration(st, graph, infos, cur_class),
         _ => {}
     }
     if let Some(ann) = st.strip_prefix("<<") {
@@ -1105,24 +1087,8 @@ fn parse_class_statement(
         infos[idx].annotation = Some(ann.trim().to_string());
         return Some(());
     }
-    if let Some((from, to, head_from, head_to, line, label)) = parse_class_relation(st) {
-        let f = graph.node_index(&from, None, Shape::Rect)?;
-        sync_infos(graph, infos);
-        let t = graph.node_index(&to, None, Shape::Rect)?;
-        sync_infos(graph, infos);
-        if graph.edges.len() >= MAX_EDGES {
-            graph.exceeded.set(true);
-            return None;
-        }
-        graph.edges.push(Edge {
-            from: f,
-            to: t,
-            label,
-            head_to,
-            head_from,
-            line,
-        });
-        return Some(());
+    if let Some(relation) = parse_class_relation(st) {
+        return push_class_relation(graph, infos, relation);
     }
     if let Some((id, member)) = st.split_once(':') {
         let id = id.trim();
@@ -1136,6 +1102,52 @@ fn parse_class_statement(
         return Some(());
     }
     None
+}
+
+fn push_class_relation(graph: &mut Graph, infos: &mut Vec<ClassInfo>, relation: ClassRelation) -> Option<()> {
+    let (from, to, head_from, head_to, line, label) = relation;
+    let f = graph.node_index(&from, None, Shape::Rect)?;
+    sync_infos(graph, infos);
+    let t = graph.node_index(&to, None, Shape::Rect)?;
+    sync_infos(graph, infos);
+    if graph.edges.len() >= MAX_EDGES {
+        graph.exceeded.set(true);
+        return None;
+    }
+    graph.edges.push(Edge {
+        from: f,
+        to: t,
+        label,
+        head_to,
+        head_from,
+        line,
+    });
+    Some(())
+}
+
+fn split_declaration_brace(declaration: &str) -> (&str, bool) {
+    declaration
+        .strip_suffix('{')
+        .map_or((declaration, false), |name| (name.trim(), true))
+}
+
+fn parse_class_declaration(
+    st: &str,
+    graph: &mut Graph,
+    infos: &mut Vec<ClassInfo>,
+    cur_class: &mut Option<usize>,
+) -> Option<()> {
+    let rest = st["class".len()..].trim();
+    let (name, open) = split_declaration_brace(rest);
+    if name.is_empty() || name.contains(char::is_whitespace) {
+        return None;
+    }
+    let idx = graph.node_index(name, None, Shape::Rect)?;
+    sync_infos(graph, infos);
+    if open {
+        *cur_class = Some(idx);
+    }
+    Some(())
 }
 
 fn sync_infos(graph: &Graph, infos: &mut Vec<ClassInfo>) {
@@ -1164,24 +1176,10 @@ fn push_member(info: &mut ClassInfo, raw: &str) {
     }
 }
 
-fn parse_class_relation(st: &str) -> Option<(String, String, Head, Head, LineKind, Option<String>)> {
-    let chars: Vec<char> = st.chars().collect();
-    let mut found: Option<(usize, &str, Head, Head, LineKind)> = None;
-    'outer: for pos in 0..chars.len() {
-        for &(op, hf, ht, line) in CLASS_OPS {
-            if st[char_byte(st, pos)..].starts_with(op) {
-                if op.starts_with('o') && pos > 0 && is_id_char(chars[pos - 1]) {
-                    continue;
-                }
-                if op.ends_with('o') && chars.get(pos + op.chars().count()).is_some_and(|&c| is_id_char(c)) {
-                    continue;
-                }
-                found = Some((pos, op, hf, ht, line));
-                break 'outer;
-            }
-        }
-    }
-    let (pos, op, head_from, head_to, line) = found?;
+type ClassRelation = (String, String, Head, Head, LineKind, Option<String>);
+
+fn parse_class_relation(st: &str) -> Option<ClassRelation> {
+    let (pos, op, head_from, head_to, line) = find_class_operator(st)?;
     let lhs = st[..char_byte(st, pos)].trim();
     let rhs = st[char_byte(st, pos) + op.len()..].trim();
 
@@ -1203,6 +1201,27 @@ fn parse_class_relation(st: &str) -> Option<(String, String, Head, Head, LineKin
             .join(" "),
     );
     Some((lhs.to_string(), to_id.to_string(), head_from, head_to, line, label))
+}
+
+fn find_class_operator(st: &str) -> Option<(usize, &'static str, Head, Head, LineKind)> {
+    let chars: Vec<char> = st.chars().collect();
+    for (pos, _) in chars.iter().enumerate() {
+        for &(op, hf, ht, line) in CLASS_OPS {
+            if st[char_byte(st, pos)..].starts_with(op) {
+                if class_operator_overlaps_id(op, &chars, pos) {
+                    continue;
+                }
+                return Some((pos, op, hf, ht, line));
+            }
+        }
+    }
+    None
+}
+
+fn class_operator_overlaps_id(op: &str, chars: &[char], pos: usize) -> bool {
+    let overlaps_left = op.starts_with('o') && pos > 0 && is_id_char(chars[pos - 1]);
+    let overlaps_right = op.ends_with('o') && chars.get(pos + op.chars().count()).is_some_and(|&c| is_id_char(c));
+    overlaps_left || overlaps_right
 }
 
 fn char_byte(s: &str, char_pos: usize) -> usize {
@@ -1295,10 +1314,7 @@ fn parse_er_statements(graph: &mut Graph, infos: &mut Vec<ClassInfo>, statements
 }
 
 fn parse_er_declaration(graph: &mut Graph, infos: &mut Vec<ClassInfo>, st: &str) -> Option<Option<usize>> {
-    let (decl, open) = match st.strip_suffix('{') {
-        Some(d) => (d.trim(), true),
-        None => (st, false),
-    };
+    let (decl, open) = split_declaration_brace(st);
     if decl.is_empty() || decl.split_whitespace().count() != 1 {
         return None;
     }
@@ -1520,11 +1536,8 @@ impl Canvas {
         if self.occupied[i] {
             return;
         }
-        self.mask[i] |= bits;
         self.style[i] |= self.cur_style;
-        if self.cls[i] != Cls::Border {
-            self.cls[i] = Cls::Edge;
-        }
+        self.mark_junction(i, bits);
     }
 
     fn blit(&mut self, sub: &Canvas, ox: usize, oy: usize) {
@@ -1550,6 +1563,10 @@ impl Canvas {
             return;
         }
         let i = self.idx(x, y);
+        self.mark_junction(i, bits);
+    }
+
+    fn mark_junction(&mut self, i: usize, bits: u8) {
         self.mask[i] |= bits;
         if self.cls[i] != Cls::Border {
             self.cls[i] = Cls::Edge;
@@ -1629,6 +1646,10 @@ impl Canvas {
         for c in self.ch.iter_mut() {
             *c = flip_glyph_h(*c);
         }
+        self.restore_horizontal_text_runs();
+    }
+
+    fn restore_horizontal_text_runs(&mut self) {
         for y in 0..self.h {
             let mut x = 0;
             while x < self.w {
@@ -1652,43 +1673,48 @@ impl Canvas {
         let mut styled = Vec::with_capacity(self.h);
         let mut plain = Vec::with_capacity(self.h);
         for y in 0..self.h {
-            let mut last = self.w;
-            for x in (0..self.w).rev() {
-                let c = self.ch[self.idx(x, y)];
-                if c != ' ' && c != CONT {
-                    last = x + 1;
-                    break;
-                }
-            }
-            let mut spans: Vec<Span> = Vec::new();
-            let mut plain_row = String::new();
-            let mut run = String::new();
-            let mut run_cls = Cls::Empty;
-            for x in 0..last {
-                let i = self.idx(x, y);
-                let c = self.ch[i];
-                if c == CONT {
-                    continue;
-                }
-                let cls = self.cls[i];
-                plain_row.push(c);
-                plain_row.push_str(&self.suffix[i]);
-                if cls != run_cls && !run.is_empty() {
-                    spans.push(Span::styled(std::mem::take(&mut run), style_for(run_cls, styles)));
-                }
-                run_cls = cls;
-                run.push(c);
-                run.push_str(&self.suffix[i]);
-            }
-            if !run.is_empty() {
-                spans.push(Span::styled(run, style_for(run_cls, styles)));
-            }
-            styled.push(Line::from(spans));
-            plain.push(plain_row.trim_end_matches(' ').to_string());
+            let (line, text) = self.render_row(y, styles);
+            styled.push(line);
+            plain.push(text);
         }
         let first = plain.iter().position(|line| !line.is_empty()).unwrap_or(plain.len());
         let end = plain.iter().rposition(|line| !line.is_empty()).map_or(first, |i| i + 1);
         (styled[first..end].to_vec(), plain[first..end].to_vec())
+    }
+
+    fn render_row(&self, y: usize, styles: &MermaidStyles) -> (Line, String) {
+        let mut last = self.w;
+        for x in (0..self.w).rev() {
+            let c = self.ch[self.idx(x, y)];
+            if c != ' ' && c != CONT {
+                last = x + 1;
+                break;
+            }
+        }
+        let mut spans: Vec<Span> = Vec::new();
+        let mut plain_row = String::new();
+        let mut run = String::new();
+        let mut run_cls = Cls::Empty;
+        for (x, _) in self.ch[y * self.w..y * self.w + last].iter().enumerate() {
+            let i = self.idx(x, y);
+            let c = self.ch[i];
+            if c == CONT {
+                continue;
+            }
+            let cls = self.cls[i];
+            plain_row.push(c);
+            plain_row.push_str(&self.suffix[i]);
+            if cls != run_cls && !run.is_empty() {
+                spans.push(Span::styled(std::mem::take(&mut run), style_for(run_cls, styles)));
+            }
+            run_cls = cls;
+            run.push(c);
+            run.push_str(&self.suffix[i]);
+        }
+        if !run.is_empty() {
+            spans.push(Span::styled(run, style_for(run_cls, styles)));
+        }
+        (Line::from(spans), plain_row.trim_end_matches(' ').to_string())
     }
 }
 
@@ -1703,20 +1729,27 @@ fn style_for(cls: Cls, styles: &MermaidStyles) -> Style {
 }
 
 fn mask_char(mask: u8) -> char {
-    match mask {
-        0 => ' ',
-        m if m == U || m == D || m == U | D => '│',
-        m if m == L || m == R || m == L | R => '─',
-        m if m == D | R => '┌',
-        m if m == D | L => '┐',
-        m if m == U | R => '└',
-        m if m == U | L => '┘',
-        m if m == U | D | R => '├',
-        m if m == U | D | L => '┤',
-        m if m == D | L | R => '┬',
-        m if m == U | L | R => '┴',
-        _ => '┼',
-    }
+    const GLYPHS: &[(u8, char)] = &[
+        (0, ' '),
+        (U, '│'),
+        (D, '│'),
+        (U | D, '│'),
+        (L, '─'),
+        (R, '─'),
+        (L | R, '─'),
+        (D | R, '┌'),
+        (D | L, '┐'),
+        (U | R, '└'),
+        (U | L, '┘'),
+        (U | D | R, '├'),
+        (U | D | L, '┤'),
+        (D | L | R, '┬'),
+        (U | L | R, '┴'),
+    ];
+    GLYPHS
+        .iter()
+        .find(|(bits, _)| *bits == mask)
+        .map_or('┼', |(_, glyph)| *glyph)
 }
 
 fn dotted_char(c: char) -> char {
@@ -1745,55 +1778,61 @@ fn thick_char(c: char) -> char {
 }
 
 fn flip_glyph_v(c: char) -> char {
-    match c {
-        '┌' => '└',
-        '└' => '┌',
-        '┐' => '┘',
-        '┘' => '┐',
-        '┏' => '┗',
-        '┗' => '┏',
-        '┓' => '┛',
-        '┛' => '┓',
-        '╭' => '╰',
-        '╰' => '╭',
-        '╮' => '╯',
-        '╯' => '╮',
-        '┬' => '┴',
-        '┴' => '┬',
-        '┳' => '┻',
-        '┻' => '┳',
-        '▼' => '▲',
-        '▲' => '▼',
-        '▽' => '△',
-        '△' => '▽',
-        other => other,
-    }
+    const GLYPHS: &[(char, char)] = &[
+        ('┌', '└'),
+        ('└', '┌'),
+        ('┐', '┘'),
+        ('┘', '┐'),
+        ('┏', '┗'),
+        ('┗', '┏'),
+        ('┓', '┛'),
+        ('┛', '┓'),
+        ('╭', '╰'),
+        ('╰', '╭'),
+        ('╮', '╯'),
+        ('╯', '╮'),
+        ('┬', '┴'),
+        ('┴', '┬'),
+        ('┳', '┻'),
+        ('┻', '┳'),
+        ('▼', '▲'),
+        ('▲', '▼'),
+        ('▽', '△'),
+        ('△', '▽'),
+    ];
+    GLYPHS
+        .iter()
+        .find(|(glyph, _)| *glyph == c)
+        .map_or(c, |(_, flipped)| *flipped)
 }
 
 fn flip_glyph_h(c: char) -> char {
-    match c {
-        '┌' => '┐',
-        '┐' => '┌',
-        '└' => '┘',
-        '┘' => '└',
-        '┏' => '┓',
-        '┓' => '┏',
-        '┗' => '┛',
-        '┛' => '┗',
-        '╭' => '╮',
-        '╮' => '╭',
-        '╰' => '╯',
-        '╯' => '╰',
-        '├' => '┤',
-        '┤' => '├',
-        '┣' => '┫',
-        '┫' => '┣',
-        '▶' => '◄',
-        '◄' => '▶',
-        '▷' => '◁',
-        '◁' => '▷',
-        other => other,
-    }
+    const GLYPHS: &[(char, char)] = &[
+        ('┌', '┐'),
+        ('┐', '┌'),
+        ('└', '┘'),
+        ('┘', '└'),
+        ('┏', '┓'),
+        ('┓', '┏'),
+        ('┗', '┛'),
+        ('┛', '┗'),
+        ('╭', '╮'),
+        ('╮', '╭'),
+        ('╰', '╯'),
+        ('╯', '╰'),
+        ('├', '┤'),
+        ('┤', '├'),
+        ('┣', '┫'),
+        ('┫', '┣'),
+        ('▶', '◄'),
+        ('◄', '▶'),
+        ('▷', '◁'),
+        ('◁', '▷'),
+    ];
+    GLYPHS
+        .iter()
+        .find(|(glyph, _)| *glyph == c)
+        .map_or(c, |(_, flipped)| *flipped)
 }
 
 struct Placed {
@@ -1838,6 +1877,26 @@ enum NodeExtra {
     Compartments(Vec<Vec<String>>),
 }
 
+fn measure_self_loops(graph: &Graph, box_w: &mut [usize]) -> (Vec<usize>, Vec<usize>) {
+    let n = graph.nodes.len();
+    let mut extra_h = vec![0usize; n];
+    let mut self_label_w = vec![0usize; n];
+    for e in &graph.edges {
+        if e.from == e.to {
+            extra_h[e.from] = 2;
+            if let Some(l) = &e.label {
+                self_label_w[e.from] = self_label_w[e.from].max(l.width().min(MAX_LABEL));
+            }
+        }
+    }
+    for (width, height) in box_w.iter_mut().zip(&extra_h) {
+        if *height > 0 {
+            *width = (*width).max(7);
+        }
+    }
+    (extra_h, self_label_w)
+}
+
 fn measure_node_sizes(graph: &Graph, extras: &[NodeExtra], wrapped: &[Vec<String>]) -> NodeSizes {
     let n = graph.nodes.len();
     let mut box_w: Vec<usize> = (0..n)
@@ -1863,21 +1922,7 @@ fn measure_node_sizes(graph: &Graph, extras: &[NodeExtra], wrapped: &[Vec<String
         })
         .collect();
 
-    let mut extra_h = vec![0usize; n];
-    let mut self_label_w = vec![0usize; n];
-    for e in &graph.edges {
-        if e.from == e.to {
-            extra_h[e.from] = 2;
-            if let Some(l) = &e.label {
-                self_label_w[e.from] = self_label_w[e.from].max(l.width().min(MAX_LABEL));
-            }
-        }
-    }
-    for i in 0..n {
-        if extra_h[i] > 0 {
-            box_w[i] = box_w[i].max(7);
-        }
-    }
+    let (extra_h, self_label_w) = measure_self_loops(graph, &mut box_w);
     let lay_w: Vec<usize> = (0..n)
         .map(|i| {
             box_w[i]
@@ -2010,7 +2055,7 @@ enum Item {
     Group(usize),
 }
 
-fn render_grouped(graph: &Graph, styles: &MermaidStyles, max_width: Option<usize>) -> Result<MermaidArt, Oversize> {
+fn group_proxies(graph: &Graph) -> HashMap<usize, usize> {
     let mut proxy: HashMap<usize, usize> = HashMap::new();
     for (gi, g) in graph.groups.iter().enumerate() {
         if let Some(&ni) = graph.index.get(&g.id) {
@@ -2018,6 +2063,12 @@ fn render_grouped(graph: &Graph, styles: &MermaidStyles, max_width: Option<usize
         }
     }
 
+    proxy
+}
+
+type ScopedEdges = HashMap<Option<usize>, Vec<(Item, Item, usize)>>;
+
+fn scope_group_edges(graph: &Graph, proxy: &HashMap<usize, usize>) -> (ScopedEdges, Vec<bool>) {
     let group_chain = |g: Option<usize>| -> Vec<usize> {
         let mut chain = Vec::new();
         let mut cur = g;
@@ -2041,17 +2092,9 @@ fn render_grouped(graph: &Graph, styles: &MermaidStyles, max_width: Option<usize
         let (item_f, chain_f) = endpoint(e.from);
         let (item_t, chain_t) = endpoint(e.to);
         let k = chain_f.iter().zip(&chain_t).take_while(|(a, b)| a == b).count();
-        let scope = if k == 0 { None } else { Some(chain_f[k - 1]) };
-        let f = if chain_f.len() > k {
-            Item::Group(chain_f[k])
-        } else {
-            item_f
-        };
-        let t = if chain_t.len() > k {
-            Item::Group(chain_t[k])
-        } else {
-            item_t
-        };
+        let scope = k.checked_sub(1).map(|index| chain_f[index]);
+        let f = chain_f.get(k).copied().map_or(item_f, Item::Group);
+        let t = chain_t.get(k).copied().map_or(item_t, Item::Group);
         if let Item::Group(gi) = f {
             referenced[gi] = true;
         }
@@ -2061,6 +2104,12 @@ fn render_grouped(graph: &Graph, styles: &MermaidStyles, max_width: Option<usize
         scope_edges.entry(scope).or_default().push((f, t, ei));
     }
 
+    (scope_edges, referenced)
+}
+
+fn render_grouped(graph: &Graph, styles: &MermaidStyles, max_width: Option<usize>) -> Result<MermaidArt, Oversize> {
+    let proxy = group_proxies(graph);
+    let (scope_edges, referenced) = scope_group_edges(graph, &proxy);
     let mut direct_nodes: HashMap<Option<usize>, Vec<usize>> = HashMap::new();
     for (ni, g) in graph.node_group.iter().enumerate() {
         if !proxy.contains_key(&ni) {
@@ -2706,6 +2755,12 @@ fn relax_rank(nodes: &[usize], neigh: &[Vec<usize>], pos: &mut [f64], size: &[us
     for i in 0..n {
         pos[nodes[i]] = (left[i] + right[i]) / 2.0;
     }
+    enforce_rank_spacing(nodes, pos, size, sep);
+}
+
+fn enforce_rank_spacing(nodes: &[usize], pos: &mut [f64], size: &[usize], sep: usize) {
+    let half = |i: usize| size[nodes[i]] as f64 / 2.0;
+    let n = nodes.len();
     for i in 1..n {
         let min_p = pos[nodes[i - 1]] + half(i - 1) + sep as f64 + half(i);
         if pos[nodes[i]] < min_p {
@@ -3182,6 +3237,19 @@ impl Sequence {
     }
 }
 
+const SEQUENCE_IGNORED_COMMANDS: &[&str] = &[
+    "activate",
+    "deactivate",
+    "create",
+    "destroy",
+    "title",
+    "acctitle",
+    "accdescr",
+    "links",
+    "link",
+    "properties",
+];
+
 fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> Option<Sequence> {
     let mut statements: Vec<String> = Vec::new();
     for raw_line in src.lines() {
@@ -3210,19 +3278,10 @@ fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> O
         let first = st.split_whitespace().next().unwrap_or("");
         match first.to_ascii_lowercase().as_str() {
             "participant" | "actor" => {
-                let rest = st[first.len()..].trim();
-                if rest.is_empty() {
-                    return None;
-                }
-                let (id, label) = match rest.split_once(" as ") {
-                    Some((id, label)) => (id.trim(), Some(clean_label(label))),
-                    None => (rest, None),
-                };
-                seq.participant(id, label.as_deref())?;
+                register_sequence_participant(&mut seq, st[first.len()..].trim())?;
             }
             "autonumber" => autonumber = true,
-            "activate" | "deactivate" | "create" | "destroy" | "title" | "acctitle" | "accdescr" | "links" | "link"
-            | "properties" => {}
+            command if SEQUENCE_IGNORED_COMMANDS.contains(&command) => {}
             "note" => {
                 let rest = st[first.len()..].trim();
                 let (text_part, anchor) = parse_note_anchor(rest, &mut seq)?;
@@ -3232,21 +3291,7 @@ fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> O
                     text: text_part,
                 });
             }
-            "loop" | "alt" | "opt" | "par" | "critical" | "break" => {
-                blocks.push(true);
-                append_sequence_divider(&mut seq, st)?;
-            }
-            "else" | "and" | "option" => {
-                if blocks.last() == Some(&true) {
-                    append_sequence_divider(&mut seq, st)?;
-                }
-            }
-            "rect" | "box" => blocks.push(false),
-            "end" => {
-                if blocks.pop() == Some(true) {
-                    append_sequence_divider(&mut seq, "end")?;
-                }
-            }
+            command if apply_sequence_block(&mut seq, &mut blocks, command, st)? => {}
             _ => append_sequence_message(&mut seq, st, autonumber, &mut msg_count)?,
         }
     }
@@ -3255,6 +3300,40 @@ fn parse_sequence(src: &str, exceeded: &std::rc::Rc<std::cell::Cell<bool>>) -> O
         return None;
     }
     Some(seq)
+}
+
+fn apply_sequence_block(seq: &mut Sequence, blocks: &mut Vec<bool>, command: &str, st: &str) -> Option<bool> {
+    match command {
+        "loop" | "alt" | "opt" | "par" | "critical" | "break" => {
+            blocks.push(true);
+            append_sequence_divider(seq, st)?;
+        }
+        "else" | "and" | "option" => {
+            if blocks.last() == Some(&true) {
+                append_sequence_divider(seq, st)?;
+            }
+        }
+        "rect" | "box" => blocks.push(false),
+        "end" => {
+            if blocks.pop() == Some(true) {
+                append_sequence_divider(seq, "end")?;
+            }
+        }
+        _ => return Some(false),
+    }
+    Some(true)
+}
+
+fn register_sequence_participant(seq: &mut Sequence, rest: &str) -> Option<()> {
+    if rest.is_empty() {
+        return None;
+    }
+    let (id, label) = match rest.split_once(" as ") {
+        Some((id, label)) => (id.trim(), Some(clean_label(label))),
+        None => (rest, None),
+    };
+    seq.participant(id, label.as_deref())?;
+    Some(())
 }
 
 fn append_sequence_divider(seq: &mut Sequence, text: &str) -> Option<()> {
@@ -3512,22 +3591,7 @@ fn sequence_positions(seq: &Sequence, box_w: &[usize]) -> Vec<usize> {
                 }
             }
             SeqItem::Note { anchor, text } => {
-                let tw = text.width();
-                match *anchor {
-                    NoteAnchor::Over(l, r) if l < r => reqs.push((l, r, tw.saturating_sub(1))),
-                    NoteAnchor::Over(i, _) => {
-                        let half = (tw + 4).div_ceil(2) + 2;
-                        if i > 0 {
-                            reqs.push((i - 1, i, half));
-                        }
-                        if i + 1 < n {
-                            reqs.push((i, i + 1, half));
-                        }
-                    }
-                    NoteAnchor::Left(i) if i > 0 => reqs.push((i - 1, i, tw + 7)),
-                    NoteAnchor::Right(i) if i + 1 < n => reqs.push((i, i + 1, tw + 7)),
-                    _ => {}
-                }
+                append_note_gap_requirements(&mut reqs, anchor, text.width(), n);
             }
             SeqItem::Divider { .. } => {}
         }
@@ -3547,6 +3611,24 @@ fn sequence_positions(seq: &Sequence, box_w: &[usize]) -> Vec<usize> {
     }
 
     xs
+}
+
+fn append_note_gap_requirements(reqs: &mut Vec<(usize, usize, usize)>, anchor: &NoteAnchor, tw: usize, n: usize) {
+    match *anchor {
+        NoteAnchor::Over(l, r) if l < r => reqs.push((l, r, tw.saturating_sub(1))),
+        NoteAnchor::Over(i, _) => {
+            let half = (tw + 4).div_ceil(2) + 2;
+            if i > 0 {
+                reqs.push((i - 1, i, half));
+            }
+            if i + 1 < n {
+                reqs.push((i, i + 1, half));
+            }
+        }
+        NoteAnchor::Left(i) if i > 0 => reqs.push((i - 1, i, tw + 7)),
+        NoteAnchor::Right(i) if i + 1 < n => reqs.push((i, i + 1, tw + 7)),
+        _ => {}
+    }
 }
 
 fn draw_sequence_items(canvas: &mut Canvas, seq: &Sequence, xs: &[usize], rows: &[usize]) {

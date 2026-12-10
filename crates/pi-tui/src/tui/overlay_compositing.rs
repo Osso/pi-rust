@@ -37,26 +37,34 @@ impl TuiBase {
             rendered.push((overlay_lines, layout.row, layout.col, first.width));
         }
         let working_height = result.len().max(term_height).max(min_lines_needed);
-        while result.len() < working_height {
-            result.push(JsString::default());
-        }
+        result.resize(working_height, JsString::default());
         let viewport_start = working_height.saturating_sub(term_height);
-        for (overlay_lines, row, col, width) in rendered {
-            for (index, line) in overlay_lines.into_iter().enumerate() {
-                let target = viewport_start as i64 + row + index as i64;
-                if target < 0 || target as usize >= result.len() {
-                    continue;
-                }
-                let truncated = if visible_width(&line) > width {
-                    slice_by_column(&line, 0, width, true)
-                } else {
-                    line
-                };
-                let target = target as usize;
-                result[target] = composite_tui_line(&result[target], &truncated, col as usize, width, term_width);
-            }
+        for overlay in rendered {
+            Self::composite_overlay_rows(&mut result, overlay, viewport_start, term_width);
         }
         result
+    }
+
+    fn composite_overlay_rows(
+        result: &mut [JsString],
+        overlay: (Vec<JsString>, i64, i64, usize),
+        viewport_start: usize,
+        term_width: usize,
+    ) {
+        let (overlay_lines, row, col, width) = overlay;
+        for (index, line) in overlay_lines.into_iter().enumerate() {
+            let target = viewport_start as i64 + row + index as i64;
+            if target < 0 || target as usize >= result.len() {
+                continue;
+            }
+            let truncated = if visible_width(&line) > width {
+                slice_by_column(&line, 0, width, true)
+            } else {
+                line
+            };
+            let target = target as usize;
+            result[target] = composite_tui_line(&result[target], &truncated, col as usize, width, term_width);
+        }
     }
 
     pub(super) fn resolve_overlay_layout(
