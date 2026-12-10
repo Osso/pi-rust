@@ -94,3 +94,56 @@ fn write_owned_sessions(path: &JsString, sessions: Vec<JsObject>) -> Result<(), 
     fs::rename(encode_node_utf8(&temp), encode_node_utf8(path))
         .map_err(|error| node_fs_dest_error(&error, "rename", &temp, path))
 }
+
+/// Owned sessions the daemon will reopen at startup but has not reopened yet. An attach to
+/// one of them waits for its restore instead of reporting the session as not running.
+#[derive(Default)]
+pub struct RestoringSessions {
+    pending: Mutex<std::collections::HashSet<JsString>>,
+    finished: tokio::sync::Notify,
+}
+
+impl RestoringSessions {
+    /// Marks every recorded owned session pending. Call before serving clients; a manifest
+    /// that cannot be read marks nothing, and the restore reports it.
+    pub fn mark_recorded(&self) {
+        let Ok(records) = owned_sessions_path().and_then(|path| read_owned_sessions(&path)) else {
+            return;
+        };
+        let mut pending = self.pending.lock().expect("restoring sessions lock");
+        pending.extend(
+            records
+                .iter()
+                .filter_map(|record| record.get("sessionId")?.as_string().cloned()),
+        );
+    }
+
+    pub fn finish(&self, session_id: &JsString) {
+        self.pending.lock().expect("restoring sessions lock").remove(session_id);
+        self.finished.notify_waiters();
+    }
+
+    pub fn finish_all(&self) {
+        self.pending.lock().expect("restoring sessions lock").clear();
+        self.finished.notify_waiters();
+    }
+
+    /// Waits until `session_id` is not pending; true if it was.
+    pub async fn wait_for(&self, session_id: &JsString) -> bool {
+        let mut waited = false;
+        loop {
+            // Created before the check, so a restore finishing in between still wakes it.
+            let finished = self.finished.notified();
+            if !self
+                .pending
+                .lock()
+                .expect("restoring sessions lock")
+                .contains(session_id)
+            {
+                return waited;
+            }
+            waited = true;
+            finished.await;
+        }
+    }
+}

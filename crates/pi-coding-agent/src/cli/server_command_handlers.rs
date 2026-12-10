@@ -1039,13 +1039,24 @@ fn remove_owned_worker(workers: &mut IndexMap<JsString, SharedWorker>, session_i
 }
 
 /// Reopen up to four recorded sessions at a time; each RPC worker resumes its interrupted turn.
+/// Every session marked as restoring is finished when this returns, whatever the outcome.
 pub async fn restore_owned_sessions(state: &ServerState) -> Result<(), JsString> {
+    let result = restore_recorded_sessions(state).await;
+    state.restoring.finish_all();
+    result
+}
+
+async fn restore_recorded_sessions(state: &ServerState) -> Result<(), JsString> {
     let path = owned_sessions_path()?;
     let records = read_owned_sessions(&path)?;
     let path = &path;
-    let restores = records
-        .into_iter()
-        .map(|record| async move { restore_owned_record(state, path, &record).await });
+    let restores = records.into_iter().map(|record| async move {
+        let result = restore_owned_record(state, path, &record).await;
+        if let Some(session_id) = record.get("sessionId").and_then(JsValue::as_string) {
+            state.restoring.finish(session_id);
+        }
+        result
+    });
     // Drain even after a manifest write error so in-flight workers finish their registration.
     stream::iter(restores)
         .buffer_unordered(OWNED_SESSION_RESTORE_CONCURRENCY)
@@ -1171,7 +1182,7 @@ async fn handle_delete_session(context: &CommandContext<'_>) -> Result<(), JsStr
 
 async fn handle_attach_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     let lookup_id = frame_string(context.frame.get("sessionId"))?;
-    let Some(worker) = find_attachable_worker(context, &lookup_id)? else {
+    let Some(worker) = find_attachable_worker(context, &lookup_id).await? else {
         return Ok(());
     };
     let Some(mode) = requested_attachment_mode(context) else {
@@ -1189,11 +1200,16 @@ async fn handle_attach_session(context: &CommandContext<'_>) -> Result<(), JsStr
     Ok(())
 }
 
-fn find_attachable_worker(
+async fn find_attachable_worker(
     context: &CommandContext<'_>,
     lookup_id: &JsString,
 ) -> Result<Option<SharedWorker>, JsString> {
     if let Some(worker) = find_worker(context.state, lookup_id) {
+        return Ok(Some(worker));
+    }
+    if context.state.restoring.wait_for(lookup_id).await
+        && let Some(worker) = find_worker(context.state, lookup_id)
+    {
         return Ok(Some(worker));
     }
     let is_ended = find_session_summary(context.state, lookup_id)?

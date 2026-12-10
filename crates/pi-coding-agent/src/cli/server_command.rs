@@ -101,6 +101,8 @@ pub struct ServerState {
     pub devices: Option<DeviceRegistry>,
     /// Receives owned sessions whose worker crashed so the daemon can restart them; `None` disables restarts.
     pub crashed_sessions: Option<tokio::sync::mpsc::UnboundedSender<CrashedSession>>,
+    /// Owned sessions not reopened yet after startup.
+    pub restoring: super::server_restore::RestoringSessions,
 }
 
 /// An owned session whose worker exited with a failure status while the server still owned it.
