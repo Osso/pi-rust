@@ -34,7 +34,7 @@ use crate::core::{
     },
     model_registry::ProviderModelInput,
 };
-use pi_js_compat::js_json::JsValue;
+use pi_js_compat::js_json::{JsString, JsValue};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -103,7 +103,30 @@ fn activate_with_paths(
     register_owned_bridge_provider(pi, &ownership, &bridge, provider_config)?;
     lifecycle::register(pi, bridge.clone())?;
     usage::register(pi, bridge.clone())?;
+    register_login_providers(pi, &settings)?;
     register_end_turn(pi, bridge)
+}
+
+/// Lists every account's login in `/login`. Model-registry refreshes reset OAuth
+/// registrations, so they are repeated at each session start.
+fn register_login_providers(pi: &ExtensionApi, settings: &JsValue) -> Result<(), HandlerError> {
+    let accounts = match account_profiles::configured_names(settings).map_err(HandlerError::from)? {
+        Some(names) => names.iter().map(JsString::to_utf8_lossy).collect(),
+        None => vec![credentials::DEFAULT_ACCOUNT.to_owned()],
+    };
+    let register = move || {
+        accounts
+            .iter()
+            .for_each(|account| credentials::register_oauth_provider(account))
+    };
+    register();
+    pi.on_session_start(
+        move |_, _| -> crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            register();
+            Box::pin(async { Ok(None) })
+        },
+    )
+    .map_err(HandlerError::new)
 }
 
 fn load_bridge_config(pi: &ExtensionApi, agent_dir: &std::path::Path) -> Result<JsValue, HandlerError> {

@@ -198,3 +198,54 @@ async fn claude_bridge_settings_package_loads_hidden_native_factory_and_register
     }
     assert!(provider.config.stream_simple.is_some());
 }
+
+#[tokio::test]
+async fn claude_bridge_accounts_are_offered_by_login_after_a_registry_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join(".pi")).unwrap();
+    std::fs::write(
+        dir.path().join(".pi/claude-bridge.json"),
+        r#"{"provider":{"accountProfiles":["login-work","login-gc"]}}"#,
+    )
+    .unwrap();
+    let mut registry = ExtensionRegistry::new();
+    register(&mut registry);
+    let cwd = JsString::from(dir.path().to_str().unwrap());
+    let loaded = registry
+        .load_extensions(&["<native:pi-claude-bridge>".into()], &cwd, None, None)
+        .await
+        .unwrap();
+    assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+    let login_ids = || {
+        pi_ai::oauth::get_oauth_providers()
+            .iter()
+            .map(|provider| (provider.id().to_owned(), provider.name().to_owned()))
+            .filter(|(id, _)| id.starts_with("claude-bridge:login-"))
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![
+        (
+            "claude-bridge:login-work".to_owned(),
+            "Claude subscription (claude-bridge login-work)".to_owned(),
+        ),
+        (
+            "claude-bridge:login-gc".to_owned(),
+            "Claude subscription (claude-bridge login-gc)".to_owned(),
+        ),
+    ];
+    assert_eq!(login_ids(), expected);
+
+    for id in ["claude-bridge:login-work", "claude-bridge:login-gc"] {
+        pi_ai::oauth::unregister_oauth_provider(id);
+    }
+    assert!(login_ids().is_empty());
+    let runner = lifecycle_tests::runner(dir.path(), loaded, None);
+    let mut start = crate::core::extensions::types::ExtensionEvent::SessionStart(
+        crate::core::extensions::types::SessionStartEvent {
+            reason: crate::core::extensions::types::SessionStartReason::Startup,
+            previous_session_file: None,
+        },
+    );
+    runner.emit(&mut start).await;
+    assert_eq!(login_ids(), expected);
+}
