@@ -1,5 +1,17 @@
 use super::*;
 
+fn local_extension_enabled(
+    path: &JsString,
+    filter: Option<&PackageFilter>,
+    base_dir: &JsString,
+) -> Result<bool, PackageManagerError> {
+    let Some(patterns) = filter.and_then(|filter| filter.extensions.as_ref()) else {
+        return Ok(true);
+    };
+    let enabled = apply_patterns(std::slice::from_ref(path), patterns, base_dir)?;
+    Ok(!patterns.is_empty() && enabled.contains(path))
+}
+
 impl DefaultPackageManager {
     pub(super) async fn resolve_package_sources(
         &self,
@@ -24,55 +36,76 @@ impl DefaultPackageManager {
                 continue;
             }
 
-            let install_missing = |source_str: JsString, parsed: ParsedSource, scope: SourceScope| async move {
-                if is_offline_mode_enabled() {
-                    return Ok(false);
-                }
-                if let Some(handler) = on_missing {
-                    let action = handler(source_str.clone()).await?;
-                    if action == MissingSourceAction::Skip {
-                        return Ok(false);
-                    }
-                    if action == MissingSourceAction::Error {
-                        return Err(PackageManagerError::new(js_format!("Missing source: {}", source_str)));
-                    }
-                }
-                self.install_parsed_source(&parsed, scope).await?;
-                Ok(true)
+            let Some(installed_path) = self.ensure_package_path(&parsed, &metadata, on_missing).await? else {
+                continue;
             };
-
-            match parsed.clone() {
-                ParsedSource::Npm(npm) => {
-                    let mut installed_path = self.get_npm_install_path(&npm, *scope)?;
-                    let needs_install = !exists_sync(&installed_path)
-                        || !Self::installed_npm_matches_configured_version(&npm, &installed_path);
-                    if needs_install {
-                        let installed = install_missing(source_str, parsed.clone(), *scope).await?;
-                        if !installed {
-                            continue;
-                        }
-                        installed_path = self.get_npm_install_path(&npm, *scope)?;
-                    }
-                    metadata.base_dir = Some(installed_path.clone());
-                    Self::collect_package_resources(&installed_path, accumulator, filter, &metadata)?;
-                }
-                ParsedSource::Git(git) => {
-                    let installed_path = self.get_git_install_path(&git, *scope)?;
-                    if !exists_sync(&installed_path) {
-                        let installed = install_missing(source_str, parsed.clone(), *scope).await?;
-                        if !installed {
-                            continue;
-                        }
-                    } else if *scope == SourceScope::Temporary && !git.pinned && !is_offline_mode_enabled() {
-                        self.refresh_temporary_git_source(&git, &source_str).await;
-                    }
-                    metadata.base_dir = Some(installed_path.clone());
-                    Self::collect_package_resources(&installed_path, accumulator, filter, &metadata)?;
-                }
-                ParsedSource::Local(_) => {}
-            }
+            metadata.base_dir = Some(installed_path.clone());
+            Self::collect_package_resources(&installed_path, accumulator, filter, &metadata)?;
         }
         Ok(())
+    }
+
+    async fn install_missing_source(
+        &self,
+        parsed: &ParsedSource,
+        metadata: &PathMetadata,
+        on_missing: Option<&MissingSourceHandler<'_>>,
+    ) -> Result<bool, PackageManagerError> {
+        if is_offline_mode_enabled() {
+            return Ok(false);
+        }
+        if let Some(handler) = on_missing {
+            match handler(metadata.source.clone()).await? {
+                MissingSourceAction::Skip => return Ok(false),
+                MissingSourceAction::Error => {
+                    return Err(PackageManagerError::new(js_format!(
+                        "Missing source: {}",
+                        metadata.source
+                    )));
+                }
+                MissingSourceAction::Install => {}
+            }
+        }
+        self.install_parsed_source(parsed, metadata.scope).await?;
+        Ok(true)
+    }
+
+    async fn ensure_package_path(
+        &self,
+        parsed: &ParsedSource,
+        metadata: &PathMetadata,
+        on_missing: Option<&MissingSourceHandler<'_>>,
+    ) -> Result<Option<JsString>, PackageManagerError> {
+        let scope = metadata.scope;
+        let (path, needs_install) = match parsed {
+            ParsedSource::Npm(npm) => {
+                let path = self.get_npm_install_path(npm, scope)?;
+                let needs_install = !exists_sync(&path) || !Self::installed_npm_matches_configured_version(npm, &path);
+                (path, needs_install)
+            }
+            ParsedSource::Git(git) => {
+                let path = self.get_git_install_path(git, scope)?;
+                let needs_install = !exists_sync(&path);
+                (path, needs_install)
+            }
+            ParsedSource::Local(_) => return Ok(None),
+        };
+        if needs_install {
+            if !self.install_missing_source(parsed, metadata, on_missing).await? {
+                return Ok(None);
+            }
+            // npm can change its installation path after an install.
+            if let ParsedSource::Npm(npm) = parsed {
+                return self.get_npm_install_path(npm, scope).map(Some);
+            }
+        } else if let ParsedSource::Git(git) = parsed
+            && scope == SourceScope::Temporary
+            && !git.pinned
+            && !is_offline_mode_enabled()
+        {
+            self.refresh_temporary_git_source(git, &metadata.source).await;
+        }
+        Ok(Some(path))
     }
 
     pub(super) fn resolve_local_extension_source(
@@ -86,41 +119,33 @@ impl DefaultPackageManager {
         let Ok(stat) = std::fs::metadata(encode_node_utf8(&resolved)) else {
             return Ok(());
         };
-        if stat.is_file() {
-            metadata.base_dir = Some(node_dirname(&resolved));
+        let enabled = if stat.is_file() {
             let base_dir = node_dirname(&resolved);
-            let enabled = match filter.and_then(|filter| filter.extensions.as_ref()) {
-                None => true,
-                Some(patterns) => match apply_patterns(std::slice::from_ref(&resolved), patterns, &base_dir) {
-                    Ok(enabled) => !patterns.is_empty() && enabled.contains(&resolved),
-                    // Discovery and filtering failures are handled per source.
-                    Err(_) => return Ok(()),
-                },
-            };
-            add_resource(
-                accumulator.target(ResourceType::Extensions),
-                &resolved,
-                metadata.clone(),
-                enabled,
-            );
-            return Ok(());
-        }
-        if stat.is_dir() {
-            metadata.base_dir = Some(resolved.clone());
-            let resources = match Self::collect_package_resources(&resolved, accumulator, filter, metadata) {
-                Ok(resources) => resources,
+            metadata.base_dir = Some(base_dir.clone());
+            let Ok(enabled) = local_extension_enabled(&resolved, filter, &base_dir) else {
                 // Discovery and filtering failures are handled per source.
-                Err(_) => return Ok(()),
+                return Ok(());
             };
-            if !resources {
-                add_resource(
-                    accumulator.target(ResourceType::Extensions),
-                    &resolved,
-                    metadata.clone(),
-                    true,
-                );
+            enabled
+        } else if stat.is_dir() {
+            metadata.base_dir = Some(resolved.clone());
+            // Only directories without a package layout are standalone extensions.
+            if !matches!(
+                Self::collect_package_resources(&resolved, accumulator, filter, metadata),
+                Ok(false)
+            ) {
+                return Ok(());
             }
-        }
+            true
+        } else {
+            return Ok(());
+        };
+        add_resource(
+            accumulator.target(ResourceType::Extensions),
+            &resolved,
+            metadata.clone(),
+            enabled,
+        );
         Ok(())
     }
 

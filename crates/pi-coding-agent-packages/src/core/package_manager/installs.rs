@@ -146,19 +146,7 @@ impl DefaultPackageManager {
     pub(super) async fn install_git(&self, source: &GitSource, scope: SourceScope) -> Result<(), PackageManagerError> {
         let target_dir = self.get_git_install_path(source, scope)?;
         if exists_sync(&target_dir) {
-            if let Some(reference) = &source.reference {
-                return self
-                    .ensure_git_ref(
-                        &target_dir,
-                        &[JsString::from("fetch"), JsString::from("origin"), reference.clone()],
-                        &"FETCH_HEAD".into(),
-                    )
-                    .await;
-            }
-            let target = self.get_local_git_update_target(&target_dir).await?;
-            return self
-                .ensure_git_ref(&target_dir, &target.fetch_args, &target.reference)
-                .await;
+            return self.fetch_git_source_ref(source, &target_dir).await;
         }
         if let Some(git_root) = self.get_git_install_root(scope)? {
             Self::ensure_git_ignore(&git_root)?;
@@ -192,17 +180,21 @@ impl DefaultPackageManager {
         if !exists_sync(&target_dir) {
             return self.install_git(source, scope).await;
         }
+        self.fetch_git_source_ref(source, &target_dir).await
+    }
+
+    async fn fetch_git_source_ref(&self, source: &GitSource, target_dir: &JsString) -> Result<(), PackageManagerError> {
         if let Some(reference) = &source.reference {
             return self
                 .ensure_git_ref(
-                    &target_dir,
+                    target_dir,
                     &[JsString::from("fetch"), JsString::from("origin"), reference.clone()],
                     &"FETCH_HEAD".into(),
                 )
                 .await;
         }
-        let target = self.get_local_git_update_target(&target_dir).await?;
-        self.ensure_git_ref(&target_dir, &target.fetch_args, &target.reference)
+        let target = self.get_local_git_update_target(target_dir).await?;
+        self.ensure_git_ref(target_dir, &target.fetch_args, &target.reference)
             .await
     }
 

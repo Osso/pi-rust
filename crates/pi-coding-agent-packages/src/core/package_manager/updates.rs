@@ -50,28 +50,59 @@ impl DefaultPackageManager {
             return Ok(());
         }
 
+        let (npm_candidates, git_candidates) = self.collect_update_candidates(sources);
+        let (user_updates, project_updates) = self.check_npm_candidates(npm_candidates).await?;
+        let mut tasks: Vec<PackageUpdateTask> = Vec::new();
+        for (updates, scope) in [
+            (user_updates, InstalledScope::User),
+            (project_updates, InstalledScope::Project),
+        ] {
+            if updates.is_empty() {
+                continue;
+            }
+            let manager = self.clone();
+            tasks.push(Box::pin(async move { manager.update_npm_batch(updates, scope).await }));
+        }
+        if !git_candidates.is_empty() {
+            let manager = self.clone();
+            tasks.push(Box::pin(
+                async move { manager.update_git_candidates(git_candidates).await },
+            ));
+        }
+
+        let limit = tasks.len();
+        let tasks = tasks.into_iter().map(|task| move || task).collect();
+        run_with_concurrency(tasks, limit).await.map(|_| ())
+    }
+
+    fn collect_update_candidates(
+        &self,
+        sources: Vec<ConfiguredUpdateSource>,
+    ) -> (Vec<NpmUpdateTarget>, Vec<GitUpdateTarget>) {
         let mut npm_candidates = Vec::new();
         let mut git_candidates = Vec::new();
         for entry in sources {
             match self.parse_source(&entry.source) {
-                ParsedSource::Npm(parsed) => {
-                    if !parsed.pinned {
-                        npm_candidates.push(NpmUpdateTarget {
-                            source: entry.source,
-                            scope: entry.scope,
-                            parsed,
-                        });
-                    }
-                }
+                ParsedSource::Npm(parsed) if !parsed.pinned => npm_candidates.push(NpmUpdateTarget {
+                    source: entry.source,
+                    scope: entry.scope,
+                    parsed,
+                }),
                 ParsedSource::Git(parsed) => git_candidates.push(GitUpdateTarget {
                     source: entry.source,
                     scope: entry.scope,
                     parsed,
                 }),
-                ParsedSource::Local(_) => {}
+                _ => {}
             }
         }
+        (npm_candidates, git_candidates)
+    }
 
+    async fn check_npm_candidates(
+        &self,
+        npm_candidates: Vec<NpmUpdateTarget>,
+    ) -> Result<(Vec<NpmUpdateTarget>, Vec<NpmUpdateTarget>), PackageManagerError> {
         let npm_checks = npm_candidates
             .into_iter()
             .map(|entry| {
@@ -83,56 +114,28 @@ impl DefaultPackageManager {
             })
             .collect::<Vec<_>>();
         let npm_results = run_with_concurrency(npm_checks, UPDATE_CHECK_CONCURRENCY).await?;
-        let mut user_updates = Vec::new();
-        let mut project_updates = Vec::new();
-        for (entry, should_update) in npm_results {
-            if !should_update {
-                continue;
-            }
-            match entry.scope {
-                InstalledScope::User => user_updates.push(entry),
-                InstalledScope::Project => project_updates.push(entry),
-            }
-        }
+        let updates = npm_results
+            .into_iter()
+            .filter_map(|(entry, should_update)| should_update.then_some(entry));
+        Ok(updates.partition(|entry| entry.scope == InstalledScope::User))
+    }
 
-        let mut tasks: Vec<PackageUpdateTask> = Vec::new();
-        if !user_updates.is_empty() {
-            let manager = self.clone();
-            tasks.push(Box::pin(async move {
-                manager.update_npm_batch(user_updates, InstalledScope::User).await
-            }));
-        }
-        if !project_updates.is_empty() {
-            let manager = self.clone();
-            tasks.push(Box::pin(async move {
-                manager.update_npm_batch(project_updates, InstalledScope::Project).await
-            }));
-        }
-        if !git_candidates.is_empty() {
-            let git_tasks = git_candidates
-                .into_iter()
-                .map(|entry| {
-                    let manager = self.clone();
-                    move || async move {
-                        let message = js_format!("Updating {}...", entry.source);
-                        manager
-                            .with_progress(ProgressAction::Update, &entry.source, message, async {
-                                manager.update_git(&entry.parsed, entry.scope.into()).await
-                            })
-                            .await
-                    }
-                })
-                .collect::<Vec<_>>();
-            tasks.push(Box::pin(async move {
-                run_with_concurrency(git_tasks, GIT_UPDATE_CONCURRENCY)
-                    .await
-                    .map(|_| ())
-            }));
-        }
-
-        let limit = tasks.len();
-        let tasks = tasks.into_iter().map(|task| move || task).collect();
-        run_with_concurrency(tasks, limit).await.map(|_| ())
+    async fn update_git_candidates(&self, candidates: Vec<GitUpdateTarget>) -> Result<(), PackageManagerError> {
+        let tasks = candidates
+            .into_iter()
+            .map(|entry| {
+                let manager = self.clone();
+                move || async move {
+                    let message = js_format!("Updating {}...", entry.source);
+                    manager
+                        .with_progress(ProgressAction::Update, &entry.source, message, async {
+                            manager.update_git(&entry.parsed, entry.scope.into()).await
+                        })
+                        .await
+                }
+            })
+            .collect();
+        run_with_concurrency(tasks, GIT_UPDATE_CONCURRENCY).await.map(|_| ())
     }
 
     pub(super) async fn should_update_npm_source(

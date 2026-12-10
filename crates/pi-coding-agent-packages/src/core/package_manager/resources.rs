@@ -8,14 +8,7 @@ impl DefaultPackageManager {
         metadata: &PathMetadata,
     ) -> Result<bool, PackageManagerError> {
         if let Some(filter) = filter {
-            for resource_type in accumulator.resource_types() {
-                let patterns = filter_patterns(filter, resource_type);
-                if let Some(patterns) = patterns {
-                    Self::apply_package_filter(package_root, patterns, resource_type, accumulator, metadata)?;
-                } else {
-                    Self::collect_default_resources(package_root, resource_type, accumulator, metadata)?;
-                }
-            }
+            Self::collect_filtered_resources(package_root, accumulator, filter, metadata)?;
             return Ok(true);
         }
 
@@ -32,6 +25,30 @@ impl DefaultPackageManager {
             return Ok(true);
         }
 
+        Ok(Self::collect_convention_resources(package_root, accumulator, metadata))
+    }
+
+    fn collect_filtered_resources(
+        package_root: &JsString,
+        accumulator: &mut ResourceAccumulator,
+        filter: &PackageFilter,
+        metadata: &PathMetadata,
+    ) -> Result<(), PackageManagerError> {
+        for resource_type in accumulator.resource_types() {
+            if let Some(patterns) = filter_patterns(filter, resource_type) {
+                Self::apply_package_filter(package_root, patterns, resource_type, accumulator, metadata)?;
+            } else {
+                Self::collect_default_resources(package_root, resource_type, accumulator, metadata)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn collect_convention_resources(
+        package_root: &JsString,
+        accumulator: &mut ResourceAccumulator,
+        metadata: &PathMetadata,
+    ) -> bool {
         let mut has_any_dir = false;
         for resource_type in ResourceType::ALL {
             let dir = node_join(package_root, resource_type.directory_name());
@@ -40,14 +57,22 @@ impl DefaultPackageManager {
             }
             // Recognize the package layout even if this resource type is disabled.
             has_any_dir = true;
-            if !accumulator.discovers(resource_type) {
-                continue;
-            }
-            for file in collect_resource_files(&dir, resource_type) {
-                add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
+            if accumulator.discovers(resource_type) {
+                Self::add_directory_resources(&dir, resource_type, accumulator, metadata);
             }
         }
-        Ok(has_any_dir)
+        has_any_dir
+    }
+
+    fn add_directory_resources(
+        dir: &JsString,
+        resource_type: ResourceType,
+        accumulator: &mut ResourceAccumulator,
+        metadata: &PathMetadata,
+    ) {
+        for file in collect_resource_files(dir, resource_type) {
+            add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
+        }
     }
 
     pub(super) fn collect_default_resources(
@@ -68,9 +93,7 @@ impl DefaultPackageManager {
         }
         let dir = node_join(package_root, resource_type.directory_name());
         if exists_sync(&dir) {
-            for file in collect_resource_files(&dir, resource_type) {
-                add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
-            }
+            Self::add_directory_resources(&dir, resource_type, accumulator, metadata);
         }
         Ok(())
     }

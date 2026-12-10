@@ -98,8 +98,16 @@ fn read_dir_entries(dir: &JsString) -> Vec<std::fs::DirEntry> {
 /// Reads a visible directory entry, skipping dotfiles, `node_modules`, and
 /// entries whose metadata cannot be read.
 fn read_visible_entry(dir: &JsString, entry: &std::fs::DirEntry) -> Option<(JsString, JsString, std::fs::Metadata)> {
+    read_resource_entry(dir, entry, true)
+}
+
+fn read_resource_entry(
+    dir: &JsString,
+    entry: &std::fs::DirEntry,
+    skip_node_modules: bool,
+) -> Option<(JsString, JsString, std::fs::Metadata)> {
     let name = pi_js_compat::node_fs::decode_node_path(&entry.file_name());
-    if name.starts_with('.') || name == "node_modules" {
+    if name.starts_with('.') || (skip_node_modules && name == "node_modules") {
         return None;
     }
     let path = node_join(dir, &name);
@@ -121,15 +129,7 @@ fn collect_files(
     add_ignore_rules(ignore, dir, root_dir);
 
     for entry in read_dir_entries(dir) {
-        let name = pi_js_compat::node_fs::decode_node_path(&entry.file_name());
-        if name.starts_with('.') {
-            continue;
-        }
-        if skip_node_modules && name == "node_modules" {
-            continue;
-        }
-        let full_path = node_join(dir, &name);
-        let Ok(metadata) = std::fs::metadata(encode_node_utf8(&full_path)) else {
+        let Some((name, full_path, metadata)) = read_resource_entry(dir, &entry, skip_node_modules) else {
             continue;
         };
         let rel_path = to_posix_path(&relative_path(root_dir, &full_path).expect("resolved discovery paths"));
@@ -164,43 +164,40 @@ fn collect_skill_entries(
     add_ignore_rules(ignore, dir, root_dir);
     let dir_entries = read_dir_entries(dir);
 
-    for entry in &dir_entries {
-        if pi_js_compat::node_fs::decode_node_path(&entry.file_name()) != "SKILL.md" {
-            continue;
-        }
-        let full_path = node_join(dir, pi_js_compat::node_fs::decode_node_path(&entry.file_name()));
-        let Ok(metadata) = std::fs::metadata(encode_node_utf8(&full_path)) else {
-            continue;
-        };
-        let rel_path = to_posix_path(&relative_path(root_dir, &full_path).expect("resolved discovery paths"));
-        if metadata.is_file() && !ignore.ignores(&rel_path, false) {
-            entries.push(full_path);
-            return entries;
-        }
+    if let Some(skill) = find_skill_manifest(dir, &dir_entries, ignore, root_dir) {
+        return vec![skill];
     }
 
+    let markdown_here = match mode {
+        SkillDiscoveryMode::Pi => dir == root_dir,
+        SkillDiscoveryMode::Agents => dir != root_dir,
+    };
     for entry in &dir_entries {
         let Some((name, full_path, metadata)) = read_visible_entry(dir, entry) else {
             continue;
         };
         let rel_path = to_posix_path(&relative_path(root_dir, &full_path).expect("resolved discovery paths"));
-        let markdown_here = match mode {
-            SkillDiscoveryMode::Pi => dir == root_dir,
-            SkillDiscoveryMode::Agents => dir != root_dir,
-        };
-        if markdown_here && metadata.is_file() && name.ends_with(".md") && !ignore.ignores(&rel_path, false) {
+        if metadata.is_dir() && !ignore.ignores(&rel_path, true) {
+            entries.extend(collect_skill_entries(&full_path, mode, ignore, root_dir));
+        } else if markdown_here && metadata.is_file() && name.ends_with(".md") && !ignore.ignores(&rel_path, false) {
             entries.push(full_path);
-            continue;
         }
-        if !metadata.is_dir() {
-            continue;
-        }
-        if ignore.ignores(&rel_path, true) {
-            continue;
-        }
-        entries.extend(collect_skill_entries(&full_path, mode, ignore, root_dir));
     }
     entries
+}
+
+fn find_skill_manifest(
+    dir: &JsString,
+    entries: &[std::fs::DirEntry],
+    ignore: &IgnoreState,
+    root_dir: &JsString,
+) -> Option<JsString> {
+    let entry = entries
+        .iter()
+        .find(|entry| pi_js_compat::node_fs::decode_node_path(&entry.file_name()) == "SKILL.md")?;
+    let (_, path, metadata) = read_visible_entry(dir, entry)?;
+    let relative = to_posix_path(&relative_path(root_dir, &path).expect("resolved discovery paths"));
+    (metadata.is_file() && !ignore.ignores(&relative, false)).then_some(path)
 }
 
 pub(super) fn collect_auto_skill_entries(dir: &JsString, mode: SkillDiscoveryMode) -> Vec<JsString> {
@@ -447,25 +444,15 @@ pub(super) fn apply_patterns(
     patterns: &[JsString],
     base_dir: &JsString,
 ) -> Result<HashSet<JsString>, PackageManagerError> {
-    let mut includes = Vec::new();
-    let mut excludes = Vec::new();
-    let mut force_includes = Vec::new();
-    let mut force_excludes = Vec::new();
-    for pattern in patterns {
-        if let Some(rest) = pattern.strip_prefix('+') {
-            force_includes.push(rest);
-        } else if let Some(rest) = pattern.strip_prefix('-') {
-            force_excludes.push(rest);
-        } else if let Some(rest) = pattern.strip_prefix('!') {
-            excludes.push(rest);
-        } else {
-            includes.push(pattern.clone());
-        }
-    }
+    let includes: Vec<_> = patterns
+        .iter()
+        .filter(|pattern| !is_override_pattern(pattern))
+        .cloned()
+        .collect();
     let includes = normalize_patterns(&includes, false)?;
-    let excludes = normalize_patterns(&excludes, false)?;
-    let force_includes = normalize_patterns(&force_includes, true)?;
-    let force_excludes = normalize_patterns(&force_excludes, true)?;
+    let excludes = normalize_override_patterns(patterns, '!', false)?;
+    let force_includes = normalize_override_patterns(patterns, '+', true)?;
+    let force_excludes = normalize_override_patterns(patterns, '-', true)?;
 
     let mut result: Vec<JsString> = if includes.is_empty() {
         all_paths.to_vec()
@@ -481,19 +468,19 @@ pub(super) fn apply_patterns(
         result.retain(|path| !matches_any_pattern(path, &excludes, base_dir));
     }
 
+    let mut enabled: HashSet<_> = result.into_iter().collect();
     if !force_includes.is_empty() {
-        for path in all_paths {
-            if !result.contains(path) && matches_any_exact_pattern(path, &force_includes, base_dir) {
-                result.push(path.clone());
-            }
-        }
+        enabled.extend(
+            all_paths
+                .iter()
+                .filter(|path| matches_any_exact_pattern(path, &force_includes, base_dir))
+                .cloned(),
+        );
     }
-
     if !force_excludes.is_empty() {
-        result.retain(|path| !matches_any_exact_pattern(path, &force_excludes, base_dir));
+        enabled.retain(|path| !matches_any_exact_pattern(path, &force_excludes, base_dir));
     }
-
-    Ok(result.into_iter().collect())
+    Ok(enabled)
 }
 
 /// node-semver `validRange` text for the range forms npm packages use.

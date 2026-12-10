@@ -383,52 +383,50 @@ fn caret_upper(version: &PartialVersion) -> JsString {
 // classes/range.js:398-466.
 fn replace_xrange(captures: &JsCaptures) -> JsString {
     let version = PartialVersion::from_captures(captures, 2);
-    let mut operator = capture(captures, 1).expect("XRANGE operator capture");
-    let major_x = is_x(version.major.as_ref());
-    let minor_x = major_x || is_x(version.minor.as_ref());
-    let patch_x = minor_x || is_x(version.patch.as_ref());
-    if operator == "=" && patch_x {
-        operator = JsString::default();
-    }
-    if major_x {
+    let operator = capture(captures, 1).expect("XRANGE operator capture");
+    if is_x(version.major.as_ref()) {
         return if operator == ">" || operator == "<" {
             "<0.0.0-0".into()
         } else {
             "*".into()
         };
     }
-    if !operator.is_empty() && patch_x {
+    let minor_x = is_x(version.minor.as_ref());
+    let patch_x = minor_x || is_x(version.patch.as_ref());
+    if !patch_x {
+        return capture(captures, 0).expect("whole XRANGE match");
+    }
+    if !operator.is_empty() && operator != "=" {
         return xrange_operator(&version, &operator, minor_x);
     }
     if minor_x {
         return js_format!(">={}.0.0 <{}.0.0-0", version.major(), increment(version.major()));
     }
-    if patch_x {
-        return js_format!(
-            ">={}.{}.0 <{}.{}.0-0",
-            version.major(),
-            version.minor(),
-            version.major(),
-            increment(version.minor())
-        );
-    }
-    capture(captures, 0).expect("whole XRANGE match")
+    js_format!(
+        ">={}.{}.0 <{}.{}.0-0",
+        version.major(),
+        version.minor(),
+        version.major(),
+        increment(version.minor())
+    )
 }
 fn xrange_operator(version: &PartialVersion, operator: &JsString, minor_x: bool) -> JsString {
-    let major = version.major().clone();
-    let minor = if minor_x { "0".into() } else { version.minor().clone() };
-    let (operator, major, minor) = if operator == ">" || operator == "<=" {
-        let bound = if minor_x {
-            (increment(&major), "0".into())
-        } else {
-            (major, increment(&minor))
-        };
-        (if operator == ">" { ">=" } else { "<" }, bound.0, bound.1)
+    let next_bound = operator == ">" || operator == "<=";
+    let bound = xrange_bound(version, minor_x, next_bound);
+    if operator == "<" || operator == "<=" {
+        js_format!("<{}-0", bound)
     } else {
-        (if operator == "<" { "<" } else { ">=" }, major, minor)
-    };
-    let suffix = if operator == "<" { "-0" } else { "" };
-    js_format!("{}{}.{}.0{}", operator, major, minor, suffix)
+        js_format!(">={}", bound)
+    }
+}
+
+fn xrange_bound(version: &PartialVersion, minor_x: bool, next_bound: bool) -> JsString {
+    match (minor_x, next_bound) {
+        (true, true) => js_format!("{}.0.0", increment(version.major())),
+        (true, false) => js_format!("{}.0.0", version.major()),
+        (false, true) => js_format!("{}.{}.0", version.major(), increment(version.minor())),
+        (false, false) => js_format!("{}.{}.0", version.major(), version.minor()),
+    }
 }
 // classes/range.js:495-533 (includePrerelease=false).
 fn replace_hyphen(captures: &JsCaptures) -> JsString {
