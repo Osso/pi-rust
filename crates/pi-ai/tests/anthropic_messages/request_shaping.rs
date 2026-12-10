@@ -34,6 +34,44 @@ async fn normalizes_tool_call_ids_in_request_messages() {
     assert_eq!(body["messages"][2]["content"][0]["tool_use_id"], json!("call_1"));
 }
 
+/// 2026-12-10: Opus 5.5 emitted a client tool call followed by a hosted web search that never
+/// ran. Its replayed summary sat after the tool_use, and Anthropic rejected every later request
+/// with "does not support assistant message prefill". Text must precede the turn's tool_use.
+#[tokio::test]
+async fn text_replayed_after_a_tool_call_is_sent_before_it() {
+    let (_events, _result, requests) = run_stream(
+        model("anthropic", "claude-haiku-4-5", None),
+        context(
+            json!([
+                user(json!("check the lamp")),
+                {"role": "assistant", "content": [
+                    {"type": "toolCall", "id": "call_1", "name": "bash", "arguments": {}},
+                    {"type": "anthropicHostedTool", "raw": {"type": "server_tool_use", "id": "srvtoolu_1",
+                        "name": "web_search", "input": {"query": "floor lamp"}}}
+                ], "api": "anthropic-messages", "provider": "anthropic", "model": "claude-haiku-4-5",
+                 "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+                           "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}},
+                 "stopReason": "toolUse", "timestamp": 2},
+                {"role": "toolResult", "toolCallId": "call_1", "toolName": "bash",
+                 "content": [{"type": "text", "text": "ok"}], "isError": false, "timestamp": 3}
+            ]),
+            None,
+            None,
+        ),
+        json!({"apiKey": "test-key", "cacheRetention": "none"}),
+        vec![sse_response(sse(&minimal_events(None)))],
+        None,
+    )
+    .await;
+
+    let body: Value = serde_json::from_str(requests[0]["body"].as_str().expect("body")).expect("json");
+    let blocks = &body["messages"][1]["content"];
+    assert_eq!(blocks[0]["type"], "text", "{blocks}");
+    assert!(blocks[0]["text"].as_str().unwrap().contains("floor lamp"), "{blocks}");
+    assert_eq!(blocks[1]["type"], "tool_use", "{blocks}");
+    assert_eq!(blocks.as_array().unwrap().len(), 2, "{blocks}");
+}
+
 #[tokio::test]
 async fn errored_tool_images_follow_grouped_results_in_order() {
     let result = |id: &str, error: bool, content: Value| {

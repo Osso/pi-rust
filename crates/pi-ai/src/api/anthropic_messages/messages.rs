@@ -198,7 +198,23 @@ fn convert_assistant_content(
             AssistantContent::HostedTool(_) => unreachable!("hosted blocks must be transformed for Anthropic"),
         })
         .collect();
-    (!blocks.is_empty()).then(|| JsValue::Array(blocks))
+    (!blocks.is_empty()).then(|| JsValue::Array(move_text_before_tool_uses(blocks)))
+}
+
+/// Anthropic rejects an assistant turn with text after its tool_use ("does not support
+/// assistant message prefill"). A replayed hosted-tool summary can land there, so later text
+/// moves before the first tool_use; thinking keeps its place for its signature.
+fn move_text_before_tool_uses(blocks: Vec<JsValue>) -> Vec<JsValue> {
+    let is_kind = |block: &JsValue, kind: &str| block["type"].as_string().is_some_and(|value| value == kind);
+    let Some(first_tool_use) = blocks.iter().position(|block| is_kind(block, "tool_use")) else {
+        return blocks;
+    };
+    let mut blocks = blocks;
+    let tail = blocks.split_off(first_tool_use);
+    let (late_text, rest): (Vec<_>, Vec<_>) = tail.into_iter().partition(|block| is_kind(block, "text"));
+    blocks.extend(late_text);
+    blocks.extend(rest);
+    blocks
 }
 
 fn assistant_text_block(text: &JsString) -> JsValue {

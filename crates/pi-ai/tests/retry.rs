@@ -51,6 +51,27 @@ fn classifies_new_pinned_transient_provider_messages() {
     }
 }
 
+/// 2026-12-10: a deterministic 400 was retried 30 times because CLIProxyAPI appends the state
+/// of its other accounts ("[credential errors: ...: rate_limit_error ...]") to every error.
+#[test]
+fn proxy_credential_error_list_does_not_classify_the_response() {
+    let others = " [credential errors: claude-a: rate_limit_error: This request would exceed your account's rate limit. Please try again later.; claude-b: rate_limit_error: (cooling down, 19m1s left)]";
+    let prefill = format!(
+        r#"400 {{"type":"error","error":{{"type":"invalid_request_error","message":"This model does not support assistant message prefill. The conversation must end with a user message.{others}"}}}}"#
+    );
+    assert_eq!(
+        classify_provider_error(&error(&prefill)),
+        expected(ProviderErrorKind::Unknown, false, false, false)
+    );
+    let cooldown = format!(
+        "429 All credentials for model claude-opus-5-5 are cooling down via provider claude (last error: rate_limit_error: Please try again later.){others}"
+    );
+    assert_eq!(
+        classify_provider_error(&error(&cooldown)),
+        expected(ProviderErrorKind::RateLimited, true, true, false)
+    );
+}
+
 #[test]
 fn classifies_upstream_sse_stream_failure() {
     let transient = expected(ProviderErrorKind::Transient, true, false, false);

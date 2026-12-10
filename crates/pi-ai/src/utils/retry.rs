@@ -215,13 +215,29 @@ pub fn is_codex_cybersecurity_restriction(message: &AssistantMessage) -> bool {
         || error_message.starts_with(format!("Codex error: {CODEX_CYBERSECURITY_RESTRICTION}"))
 }
 
+/// CLIProxyAPI appends " [credential errors: <account>: <error>; ...]" describing its other
+/// accounts. That list says nothing about this response, so it never decides the category.
+fn without_proxy_credential_errors(error_text: &JsString) -> JsString {
+    let marker: Vec<u16> = " [credential errors:".encode_utf16().collect();
+    let units = error_text.units();
+    let Some(start) = units.windows(marker.len()).position(|window| window == marker) else {
+        return error_text.clone();
+    };
+    let end = units[start..]
+        .iter()
+        .rposition(|&unit| unit == u16::from(b']'))
+        .map_or(units.len(), |offset| start + offset + 1);
+    JsString::from_utf16([&units[..start], &units[end..]].concat())
+}
+
 /// Classifies a provider error string and optional HTTP status into one category.
 pub fn classify_provider_error_text(error_text: &JsString, status: Option<f64>) -> ProviderErrorClassification {
     if error_text.is_empty() && status.is_none() {
         return NONE;
     }
 
-    let folded = super::error_body::fold_ascii_error_text(error_text);
+    let own_error = without_proxy_credential_errors(error_text);
+    let folded = super::error_body::fold_ascii_error_text(&own_error);
     if contains(quota_exhaustion_pattern(), &folded) {
         return QUOTA_EXHAUSTED;
     }
