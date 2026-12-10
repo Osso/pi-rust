@@ -79,7 +79,7 @@ impl OAuthLoginCallbacks for LoginCallbacks {
         Box::pin(async move {
             Err(CallbackError::new(format!(
                 "Unsupported login prompt: {}",
-                prompt.message
+                prompt.message.to_utf8_lossy()
             )))
         })
     }
