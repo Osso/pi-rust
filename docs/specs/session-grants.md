@@ -15,15 +15,15 @@ Session grants let one approval of a Secrets Broker scope (for example `mysql-gc
 ### Identity (pi-rust)
 - [x] Each session records its root session reference `<host>/<session id>`: itself for a main session; the dispatcher's root for a hub-dispatched child (carried in the dispatch request as an optional `rootRef` field; an older sender without it falls back to the direct parent). Stored in the control DB with an additive migration. Tests: `session_control_db::session_root_reference_survives_metadata_refresh_and_archive`, `session_attestation::dispatch_root_is_persisted_across_two_generations_and_legacy_sender`, `remote_child_grants::remote_child_grants_follow_exact_delivery_and_revocation_lifecycle`.
 - [x] `pi server` answers attestation requests on a dedicated socket: given `pid` + process start time, return `{session id, root session ref, session label, state}` when the pid is a live worker of this server, a detached runner recorded for one of its sessions, or a descendant of either; otherwise `unknown`. State is `active`, `archived` or `deleted`. The reply never depends on the requester's environment. Tests: `server_attest::tests::attestation_listener_checks_live_processes_and_untrusted_frames`, `server_attest::tests::detached_runner_and_its_descendant_are_attested_without_a_live_worker`.
-- [ ] Attestation clients verify the server through `SO_PEERCRED`: uid of the session user, `/proc/<pid>/exe` equal to the installed pi binary, argv `server`.
+- [x] Attestation clients verify the server through `SO_PEERCRED`: uid of the session user, `/proc/<pid>/exe` equal to the installed pi binary, argv `server`. Broker: `verified_pi_server` before the request and after the reply (secrets-broker `src/attestation.rs:83-90,167-195`); `pi_binary` must be the path `/proc/<pid>/exe` reports (`~/.local/bin/pi-rust`, not the libexec symlink).
 - [x] Wire: abstract Unix stream socket `@pi-attest-<uid>` (the broker user cannot reach `$XDG_RUNTIME_DIR/pi`). One JSON request line `{"pid":<u32>,"startTime":<u64 clock ticks, /proc/<pid>/stat field 22>}`, one reply line `{"status":"known","sessionId":"…","rootRef":"<host>/<session id>","label":"…","state":"active|archived|deleted"}` or `{"status":"unknown"}`; a second request form `{"rootRef":"…"}` returns `{"state":…}` for grant re-checks. For a root on another host (a hub-dispatched tree) the state comes from this host's sessions of that tree: `active` while one is not archived, `archived` when all are, `deleted` when there are none (test `session_control_db::foreign_root_state_follows_the_local_sessions_of_the_tree`). Malformed or oversized requests return `{"status":"error"}`. Bounded: 4 KiB request, 2 s timeout. Test: `server_attest::tests::attestation_listener_checks_live_processes_and_untrusted_frames`.
 
 ### Secrets Broker (secrets-broker, authd, session-dialog)
-- [ ] When the requester descends from a pi process, the broker asks pi server for attestation. A known session makes the principal `PiSession{root ref}`; `unknown` keeps today's process principal.
+- [x] When the requester descends from a pi process, the broker asks pi server for attestation. A known session makes the principal `PiSession{root ref}`; `unknown` keeps today's process principal (secrets-broker `src/caller.rs:119-125`, `src/attestation.rs:197-221`).
 - [x] The approval dialog offers: allow once (today's process grant), allow for this pi session (labelled with the session name and root ref), deny. Live check on aso 2026-12-09: the user ran the requested test (session choice, repeat run, /grants list and revoke) and reported "it works".
-- [ ] Session grants are persisted by the broker (state file, mode 0600, owner secrets-broker) keyed by root ref and scope, and survive broker, pi server and worker restarts.
-- [ ] A session grant is removed when pi reports the root `archived` or `deleted`, or on revoke. The broker re-checks the root state before using a grant.
-- [ ] New broker operations for pi server (verified as above): list session grants for a root, revoke one or all.
+- [x] Session grants are persisted by the broker (state file, mode 0600, owner secrets-broker) keyed by root ref and scope, and survive broker, pi server and worker restarts (secrets-broker `src/session_grants.rs:13-54,138-150`).
+- [x] A session grant is removed when pi reports the root `archived` or `deleted`, or on revoke. The broker re-checks the root state before using a grant (`revalidate_session_or_expire`, secrets-broker `src/engine/sessions.rs:41-54`; there is no periodic sweep).
+- [x] New broker operations for pi server (verified as above): list session grants for a root, revoke one or all (secrets-broker `src/daemon.rs:150-168`). Any verified pi server may name any root; acceptable for this single-user host.
 
 ### Network (appfw, session-dialog)
 - [ ] appfw asks pi server for attestation of the connecting process (same rule as the broker).
@@ -40,6 +40,12 @@ Server JSONL request: `{"type":"session_grants","id":"request-id","sessionId":"s
 ## Open points
 - A same-user process could bind the attestation socket name first; clients reject it by the peer check, so attestation fails closed (falls back to per-process grants).
 
-## Open
+## Cross-host (agent-server)
 
-- [ ] agent-server has no broker, authd, appfw or session-dialog, so agents there cannot get grants yet. The cross-host design is waiting for the user's decision (asked 2026-12-09).
+agent-server has no broker, authd, appfw or session-dialog. User decision 2026-12-09: the broker stays on aso and agent-server tools reach it through the pi hub link; no daemons are installed on agent-server.
+
+- [ ] agent-server pi server serves a local broker relay socket that speaks the broker client protocol. It identifies the caller from `SO_PEERCRED` and its own attestation (session, root ref); a caller-supplied root ref is ignored. An unattested caller is refused.
+- [ ] The request goes to aso's pi server over the hub link (`hostId` of the broker host from settings) with its own deadline. aso's pi server, a verified broker peer, sends a relayed operation carrying the remote host, root ref, session label, consumer executable path and the inner request. aso accepts only root refs whose host is the linked agent-server.
+- [ ] The broker treats a relayed request as `PiSession{root ref}` asserted by the verified pi server, checks the scope consumer path against the claimed executable, never auto-approves it, and shows host, root ref, session label and consumer in the dialog. Audit records the remote identity.
+- [ ] Open user decisions (asked 2026-12-09): whether MySQL/SimpleFIN secrets cross the SSH link to a new sealed handle on agent-server, and what "allow once" means for a relayed request.
+- Consumers on agent-server find the relay through the client's default socket path or an environment override; bwrap sandboxes need the socket bound in.
