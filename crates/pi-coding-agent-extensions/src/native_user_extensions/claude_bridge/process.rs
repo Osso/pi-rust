@@ -25,7 +25,7 @@ pub struct LaunchOptions {
     pub effort: Option<String>,
     pub resume: Option<String>,
     pub preserve_shared_session: bool,
-    pub claude_dir: Option<PathBuf>,
+    pub oauth_token: JsString,
     pub account_profile: Option<String>,
     pub isolated: bool,
     pub mcp_manifest: Option<JsValue>,
@@ -52,6 +52,12 @@ impl LaunchOptions {
             .current_dir(&self.cwd)
             .env_clear()
             .envs(env)
+            .env(
+                "CLAUDE_CODE_OAUTH_TOKEN",
+                self.oauth_token
+                    .to_utf8()
+                    .map_err(|e| CallbackError::new(e.to_string()))?,
+            )
             .env(DISABLE_NONESSENTIAL_TRAFFIC.0, DISABLE_NONESSENTIAL_TRAFFIC.1)
             .env("ENABLE_CLAUDEAI_MCP_SERVERS", "0")
             .env("DISABLE_AUTO_COMPACT", "1")
@@ -59,9 +65,6 @@ impl LaunchOptions {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        if let Some(dir) = &self.claude_dir {
-            command.env("CLAUDE_CONFIG_DIR", dir);
-        }
         Ok(command)
     }
 

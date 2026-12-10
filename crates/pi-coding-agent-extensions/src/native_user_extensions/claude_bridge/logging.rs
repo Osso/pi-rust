@@ -319,7 +319,7 @@ impl Logs {
             std::env::var("HOME").unwrap_or_else(|_| "(unset)".into())
         ))
     }
-    pub fn cli(&self, tag: &str, profile: Option<super::auth_trace::AuthProfile>) -> Result<CliDebug, CallbackError> {
+    pub fn cli(&self, tag: &str) -> Result<CliDebug, CallbackError> {
         let seq = self.next_cli.fetch_add(1, Ordering::Relaxed);
         let debug_file = if self.enabled {
             let dir = debug_path()?
@@ -339,8 +339,6 @@ impl Logs {
             tag: tag.into(),
             seq,
             debug_file,
-            profile,
-            pending: Arc::new(std::sync::Mutex::new(JsString::default())),
         })
     }
 }
@@ -404,29 +402,9 @@ pub(super) struct CliDebug {
     tag: String,
     seq: u64,
     pub debug_file: Option<PathBuf>,
-    pub profile: Option<super::auth_trace::AuthProfile>,
-    pending: Arc<std::sync::Mutex<JsString>>,
 }
 impl CliDebug {
     pub fn stderr(&self, text: &str) -> Result<(), CallbackError> {
-        if let Some(profile) = &self.profile {
-            let mut pending = self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let combined = pending.clone() + text;
-            let mut lines = combined.split('\n').collect::<Vec<_>>();
-            let tail = lines.pop().unwrap_or_default();
-            for line in lines {
-                let line = if line.ends_with("\r") {
-                    line.slice(0, line.len() - 1)
-                } else {
-                    line
-                };
-                super::auth_trace::record_failure(profile, &line);
-            }
-            if !tail.is_empty() {
-                super::auth_trace::record_failure(profile, &tail);
-            }
-            *pending = tail.slice(tail.len().saturating_sub(4096), tail.len());
-        }
         // index.ts:109 `data.split(/\r?\n/)`: a bare CR stays inside the record.
         for line in text
             .split('\n')

@@ -84,16 +84,8 @@ pub(super) fn model(config: &ProviderConfig) -> pi_ai::types::Model {
 
 fn fixture_account_provider(dir: &tempfile::TempDir, ordered: &[&str], logged_in: &[&str]) -> provider::BridgeProvider {
     let home = dir.path().join("home");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    for name in ordered {
-        let credentials = if logged_in.contains(name) {
-            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#
-        } else {
-            "{}"
-        };
-        std::fs::write(home.join(format!(".claude/{name}.credentials.json")), credentials).unwrap();
-    }
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.credentials = Ok(credentials::test_credentials(logged_in));
     let profiles = ordered.iter().map(|name| (*name).into()).collect();
     *bridge.accounts.lock().unwrap() = Ok(Some(account_state::AccountManager::new(home, profiles).unwrap()));
     bridge

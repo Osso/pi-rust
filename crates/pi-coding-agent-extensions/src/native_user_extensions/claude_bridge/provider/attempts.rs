@@ -111,22 +111,6 @@ pub(super) fn persist_query_session(
     Ok(())
 }
 
-fn record_query_attempt_auth(launch: &LaunchOptions, actor: &QueryActor, attempt: &Result<(), CallbackError>) {
-    let Some(profile) = launch.cli_debug.as_ref().and_then(|debug| debug.profile.as_ref()) else {
-        return;
-    };
-    let error = actor
-        .decoder
-        .output
-        .error_message
-        .as_ref()
-        .or_else(|| attempt.as_ref().err().map(|error| &error.message));
-    super::super::auth_trace::record(profile, "settled", Some("isolated"));
-    if let Some(error) = error {
-        super::super::auth_trace::record_failure(profile, error);
-    }
-}
-
 fn can_replay_quota_rejection(actor: &QueryActor, options: &SimpleStreamOptions) -> bool {
     if actor.quota_retry_profile.is_none() || actor.decoder.has_started() || actor.stop.aborted() {
         return false;
@@ -194,7 +178,6 @@ pub(super) async fn run_with_quota_replay(
 
     loop {
         let attempt = actor.run(&launch, context, options).await;
-        record_query_attempt_auth(&launch, actor, &attempt);
         if !can_replay_quota_rejection(actor, options) {
             return (attempt, launch.preserve_shared_session);
         }

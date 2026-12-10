@@ -49,11 +49,14 @@ impl BridgeProvider {
         options: &SimpleStreamOptions,
         cwd: PathBuf,
     ) -> Result<LaunchOptions, CallbackError> {
-        match self.launch_options(model, context, options, cwd.clone(), "provider") {
+        match self
+            .launch_options(model, context, options, cwd.clone(), "provider")
+            .await
+        {
             Err(error) if error.message == super::super::account_state::ACCOUNTS_EXHAUSTED => {
                 let signal = options.stream.request.signal.clone().unwrap_or_default();
                 self.recheck_accounts(&model.id, &signal).await?;
-                self.launch_options(model, context, options, cwd, "provider")
+                self.launch_options(model, context, options, cwd, "provider").await
             }
             other => other,
         }
@@ -64,20 +67,8 @@ impl BridgeProvider {
         model: &str,
         signal: &pi_js_compat::abort::AbortSignal,
     ) -> Result<(), CallbackError> {
-        let home = {
-            let accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            accounts
-                .as_ref()
-                .map_err(std::clone::Clone::clone)?
-                .as_ref()
-                .ok_or_else(|| CallbackError::new(super::super::account_state::ACCOUNTS_EXHAUSTED))?
-                .home()
-                .to_path_buf()
-        };
         super::super::usage::UsageService {
             bridge: self.clone(),
-            home,
-            config_dir: None,
             runtime: self.usage_runtime.clone(),
         }
         .recheck(model, signal)
@@ -106,7 +97,7 @@ impl BridgeProvider {
         ])))
     }
 
-    pub fn launch_options(
+    pub async fn launch_options(
         &self,
         model: &Model,
         context: &Context,
@@ -115,15 +106,11 @@ impl BridgeProvider {
         tag: &str,
     ) -> Result<LaunchOptions, CallbackError> {
         let logs = self.logs.as_ref().map_err(std::clone::Clone::clone)?;
-        let account = self.prepare_selected_account(logs)?;
-        let profile = match &account {
-            Some((name, _)) => self.account_auth_profile(name)?,
-            None => None,
-        };
+        let (account_profile, oauth_token) = self.prepare_selected_account(logs).await?;
         Ok(LaunchOptions {
             append: self.project_prompt_append(context)?,
             mcp_manifest: Self::mcp_manifest(context)?,
-            cli_debug: Some(logs.cli(tag, profile)?),
+            cli_debug: Some(logs.cli(tag)?),
             executable: self.executable.clone()?,
             cwd,
             model: super::super::models::cli_model_id(&model.id, &self.settings),
@@ -133,36 +120,55 @@ impl BridgeProvider {
             summary: false,
             resume: None,
             preserve_shared_session: false,
-            claude_dir: account.as_ref().map(|(_, dir)| dir.clone()),
-            account_profile: account.map(|(name, _)| name),
+            oauth_token,
+            account_profile,
             isolated: false,
         })
     }
 
-    /// The selected account's (name, Claude directory), or `None` without account management.
-    fn prepare_selected_account(
+    /// Resolve a login without holding the account manager mutex during renewal.
+    async fn prepare_selected_account(
         &self,
         logs: &super::super::logging::Logs,
-    ) -> Result<Option<(String, PathBuf)>, CallbackError> {
-        let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        match accounts.as_mut().map_err(|e| e.clone())? {
-            Some(manager) => Ok(Some(
-                manager.prepare_selected(super::super::account_state::now_seconds()?, |line| logs.debug(line))?,
-            )),
-            None => Ok(None),
+    ) -> Result<(Option<String>, JsString), CallbackError> {
+        use super::super::account_state::{ACCOUNTS_EXHAUSTED, now_seconds};
+        use super::super::credentials::{AccessToken, DEFAULT_ACCOUNT};
+        let credentials = self.credentials.as_ref().map_err(Clone::clone)?;
+        let selected = {
+            let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            accounts
+                .as_mut()
+                .map_err(|e| e.clone())?
+                .as_mut()
+                .map(|manager| manager.select(now_seconds()?))
+                .transpose()?
+        };
+        let Some(mut selected) = selected else {
+            return match credentials.access_token(DEFAULT_ACCOUNT).await? {
+                AccessToken::Ready(token) => Ok((None, token)),
+                AccessToken::LoginRequired(message) => Err(CallbackError::new(message)),
+            };
+        };
+        loop {
+            let name = selected.ok_or_else(|| CallbackError::new(ACCOUNTS_EXHAUSTED))?;
+            match credentials.access_token(&name).await? {
+                AccessToken::Ready(token) => return Ok((Some(name), token)),
+                AccessToken::LoginRequired(message) => {
+                    logs.debug(
+                        JsString::from(format!("provider: {name} has no usable credentials ("))
+                            + message
+                            + "); using the next account",
+                    )?;
+                    let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    selected = accounts
+                        .as_mut()
+                        .map_err(|e| e.clone())?
+                        .as_mut()
+                        .ok_or_else(|| CallbackError::new(ACCOUNTS_EXHAUSTED))?
+                        .reject(&name, None, now_seconds()?)?;
+                }
+            }
         }
-    }
-
-    fn account_auth_profile(&self, name: &str) -> Result<Option<super::super::auth_trace::AuthProfile>, CallbackError> {
-        let accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(accounts
-            .as_ref()
-            .map_err(std::clone::Clone::clone)?
-            .as_ref()
-            .map(|manager| super::super::auth_trace::AuthProfile {
-                home: manager.home().into(),
-                name: name.to_owned(),
-            }))
     }
 
     fn project_prompt_append(&self, context: &Context) -> Result<Option<JsString>, CallbackError> {

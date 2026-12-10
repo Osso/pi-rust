@@ -8,21 +8,14 @@ async fn claude_bridge_one_off_summary_uses_executable_from_summary_cwd_config()
         "pathToClaudeCodeExecutable",
         JsValue::String(activation_executable.to_str().unwrap().into()),
     )]);
-    let bridge = provider::BridgeProvider::with_ownership(
+    let mut bridge = provider::BridgeProvider::with_ownership(
         activation_settings,
         Ok(activation_executable),
         Some(dir.path().join("extensions/claude-bridge/index.ts")),
         std::sync::Arc::new(ownership::Ownership::default()),
     );
     let home = dir.path().join("summary-profile-home");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    for name in ["a", "b"] {
-        std::fs::write(
-            home.join(format!(".claude/{name}.credentials.json")),
-            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-        )
-        .unwrap();
-    }
+    bridge.credentials = Ok(credentials::test_credentials(&["a", "b"]));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap(),
     ));
@@ -70,15 +63,8 @@ async fn claude_bridge_one_off_summary_rotates_after_nonzero_exit_after_quota_re
     let (dir, config, _) = setup().await;
     std::fs::write(dir.path().join(".fixture-summary-quota-throws"), "").unwrap();
     let home = dir.path().join("summary-rotation-home");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    for name in ["a", "b"] {
-        std::fs::write(
-            home.join(format!(".claude/{name}.credentials.json")),
-            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-        )
-        .unwrap();
-    }
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.credentials = Ok(credentials::test_credentials(&["a", "b"]));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home.clone(), vec!["a".into(), "b".into()]).unwrap(),
     ));
@@ -125,13 +111,8 @@ async fn claude_bridge_one_off_summary_omits_retry_after_when_accounts_are_exhau
     let (dir, config, _) = setup().await;
     std::fs::write(dir.path().join(".fixture-summary-quota-throws"), "").unwrap();
     let home = dir.path().join("summary-exhaustion-home");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    std::fs::write(
-        home.join(".claude/a.credentials.json"),
-        r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-    )
-    .unwrap();
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.credentials = Ok(credentials::test_credentials(&["a", "b"]));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home, vec!["a".into()]).unwrap(),
     ));

@@ -460,14 +460,9 @@ async fn claude_bridge_stream_debug_call_sites_keep_source_names_and_field_order
 async fn claude_bridge_auth_stderr_is_observed_before_a_running_query_exits() {
     let (dir, config, _) = setup().await;
     let home = dir.path().join("stderr-home");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    std::fs::write(
-        home.join(".claude/live-stderr.credentials.json"),
-        r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-    )
-    .unwrap();
     let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
     bridge.logs.as_mut().unwrap().enabled = true;
+    bridge.credentials = Ok(credentials::test_credentials(&["live-stderr"]));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home, vec!["live-stderr".into()]).unwrap(),
     ));
@@ -477,23 +472,12 @@ async fn claude_bridge_auth_stderr_is_observed_before_a_running_query_exits() {
     let stream = bridge
         .stream(model(&config), context("auth-stderr-wait"), Some(options))
         .unwrap();
-    let log = super::super::logging::agent_dir()
-        .unwrap()
-        .join("claude-bridge-auth.jsonl");
+    let log = logging::debug_path().unwrap();
     let observed = tokio::time::timeout(std::time::Duration::from_secs(1), async {
         loop {
             let found = std::fs::read_to_string(&log).ok().is_some_and(|text| {
                 text.lines()
-                    .filter_map(|line| js_json::parse_lossless(line).ok())
-                    .any(|row| {
-                        row.get("profile")
-                            .and_then(JsValue::as_string)
-                            .is_some_and(|s| s == "live-stderr")
-                            && row
-                                .get("event")
-                                .and_then(JsValue::as_string)
-                                .is_some_and(|s| s == "oauth_failure")
-                    })
+                    .any(|line| line.contains(&bridge.logs.as_ref().unwrap().module_id) && line.contains("401"))
             });
             if found {
                 break;

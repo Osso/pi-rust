@@ -80,28 +80,113 @@ async fn claude_bridge_usage_retries_transient_responses_with_jitter_and_retry_a
     );
 }
 #[tokio::test]
-async fn claude_bridge_usage_refreshes_expired_grants_even_when_inference_exits_nonzero() {
-    let home = tempfile::tempdir().unwrap();
-    std::fs::create_dir(home.path().join(".claude")).unwrap();
-    std::fs::write(
-        home.path().join(".claude/a.credentials.json"),
-        r#"{"claudeAiOauth":{"accessToken":"expired","expiresAt":-1}}"#,
+async fn claude_bridge_usage_and_launch_share_a_renewed_persisted_login() {
+    use super::super::{
+        credentials::{self, Credentials},
+        integration_tests::{rerun_fixture_test, setup},
+    };
+    use crate::core::auth_storage::AuthStorage;
+    const PROBE: &str = "PI_TEST_CLAUDE_BRIDGE_REFRESH";
+    if std::env::var_os(PROBE).is_none() {
+        let output = rerun_fixture_test(
+            module_path!(),
+            "claude_bridge_usage_and_launch_share_a_renewed_persisted_login",
+        )
+        .env(PROBE, "1")
+        .output()
+        .unwrap();
+        assert!(output.stdout.starts_with(b"\nrunning 1 test\n"), "{output:?}");
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let (dir, config, _) = setup().await;
+    let auth_path = JsString::from(dir.path().join("auth.json").to_str().unwrap());
+    let storage = AuthStorage::create(Some(&auth_path)).unwrap();
+    storage
+        .set(
+            credentials::auth_key("default"),
+            credentials::test_login("expired", 0.0),
+        )
+        .unwrap();
+    let fetch = Arc::new(FixtureFetch::default());
+    fetch.responses.lock().unwrap().extend([
+        (
+            200,
+            None,
+            r#"{"access_token":"renewed-access","refresh_token":"renewed-refresh","expires_in":86400}"#,
+        ),
+        (200, None, WINDOWS),
+    ]);
+    pi_ai::http::install_default_fetch(fetch.clone());
+    let mut bridge = BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.credentials = Ok(Credentials::new(storage));
+    std::fs::write(dir.path().join(".fixture-record-launch"), "").unwrap();
+    let model = super::super::integration_tests::model(&config);
+    let context = js_json::from_value(
+        &js_json::parse_lossless(r#"{"messages":[{"role":"user","content":"record","timestamp":1}]}"#).unwrap(),
     )
     .unwrap();
-    std::fs::write(
-        home.path().join(".claude/b.credentials.json"),
-        r#"{"claudeAiOauth":{"accessToken":"b-token"}}"#,
-    )
-    .unwrap();
-    let executable = home.path().join("claude");
-    crate::executable_script::write_executable_script(&executable, include_str!("../fixtures/claude.py"));
-    let bridge = BridgeProvider::new(
-        js_json::parse_lossless(r#"{"accountProfiles":["a","b"]}"#).unwrap(),
-        Ok(executable),
+    let mut options = pi_ai::request::SimpleStreamOptions::default();
+    options.stream.cwd = Some(dir.path().to_str().unwrap().into());
+    let output = bridge
+        .stream(model, context, Some(options))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(
+        output.stop_reason,
+        pi_ai::types::StopReason::Stop,
+        "{:?}",
+        output.error_message
     );
-    *bridge.accounts.lock().unwrap() = Ok(Some(
-        super::super::account_state::AccountManager::new(home.path().into(), vec!["a".into(), "b".into()]).unwrap(),
-    ));
+    let record =
+        js_json::parse_lossless(std::fs::read_to_string(dir.path().join(".fixture-launch.json")).unwrap()).unwrap();
+    assert_eq!(
+        record
+            .get("env")
+            .unwrap()
+            .get("CLAUDE_CODE_OAUTH_TOKEN")
+            .unwrap()
+            .as_string()
+            .unwrap(),
+        "renewed-access"
+    );
+    let stored = AuthStorage::create(Some(&auth_path))
+        .unwrap()
+        .get(credentials::auth_key("default"))
+        .unwrap();
+    assert_eq!(stored.get("access").unwrap().as_string().unwrap(), "renewed-access");
+    assert_eq!(stored.get("refresh").unwrap().as_string().unwrap(), "renewed-refresh");
+    assert!(stored.get("expires").unwrap().as_f64().unwrap() > pi_ai::request::now_millis() as f64);
+    let service = UsageService {
+        bridge,
+        runtime: runtime(fetch.clone(), Arc::new(Mutex::new(Vec::new()))),
+    };
+    assert_eq!(service.current_account().unwrap().unwrap().name, "default");
+    let result = service.all().await.unwrap();
+    assert_eq!(result, js_json::parse_lossless(r#"[{"account":"default","selected":true,"fiveHour":{"percent":12.5,"resetsAt":"2026-10-25T10:00:00.000Z"},"weekly":{"percent":40,"resetsAt":null}}]"#).unwrap());
+    let requests = fetch.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].method, "POST");
+    assert_eq!(requests[1].headers[0].1, "Bearer renewed-access");
+}
+
+#[tokio::test]
+async fn claude_bridge_usage_all_uses_each_stored_profile_login() {
+    let home = tempfile::tempdir().unwrap();
+    let mut bridge = BridgeProvider::new(
+        js_json::parse_lossless(r#"{"accountProfiles":["personal","work","missing"]}"#).unwrap(),
+        Err(CallbackError::new("usage must not spawn Claude")),
+    );
+    bridge.credentials = Ok(super::super::credentials::test_credentials(&["personal", "work"]));
+    let mut manager = super::super::account_state::AccountManager::new(
+        home.path().into(),
+        vec!["personal".into(), "work".into(), "missing".into()],
+    )
+    .unwrap();
+    assert_eq!(manager.select(1.0).unwrap().as_deref(), Some("personal"));
+    *bridge.accounts.lock().unwrap() = Ok(Some(manager));
     let fetch = Arc::new(FixtureFetch::default());
     fetch
         .responses
@@ -110,33 +195,27 @@ async fn claude_bridge_usage_refreshes_expired_grants_even_when_inference_exits_
         .extend([(200, None, WINDOWS), (403, None, "never expose me")]);
     let service = UsageService {
         bridge,
-        home: home.path().into(),
-        config_dir: None,
         runtime: runtime(fetch.clone(), Arc::new(Mutex::new(Vec::new()))),
     };
     let result = service.all().await.unwrap();
-    let expected = js_json::parse_lossless(r#"[{"account":"a","selected":true,"fiveHour":{"percent":12.5,"resetsAt":"2026-10-25T10:00:00.000Z"},"weekly":{"percent":40,"resetsAt":null}},{"account":"b","selected":false,"error":"Claude usage HTTP 403: token not authorized to read usage (inference-only setup-token? full `claude auth login` grants user:profile)"}]"#).unwrap();
+    let expected = js_json::parse_lossless(r#"[{"account":"personal","selected":true,"fiveHour":{"percent":12.5,"resetsAt":"2026-10-25T10:00:00.000Z"},"weekly":{"percent":40,"resetsAt":null}},{"account":"work","selected":false,"error":"Claude usage HTTP 403: token not authorized to read usage (full Claude subscription login in Pi grants user:profile)"},{"account":"missing","selected":false,"error":"Claude subscription login required for claude-bridge account missing: log in from the Logins page in pi-desktop or with /login in pi"}]"#).unwrap();
     assert_eq!(result, expected);
     let requests = fetch.requests.lock().unwrap();
-    assert_eq!(requests[0].headers[0].1, "Bearer refreshed-for-usage");
-    assert_eq!(requests[1].headers[0].1, "Bearer b-token");
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].headers[0].1, "Bearer personal");
+    assert_eq!(requests[1].headers[0].1, "Bearer work");
 }
 
 #[tokio::test]
 async fn claude_bridge_usage_rechecks_exhausted_accounts_before_provider_launch() {
     let home = tempfile::tempdir().unwrap();
-    std::fs::create_dir(home.path().join(".claude")).unwrap();
-    std::fs::write(
-        home.path().join(".claude/a.credentials.json"),
-        r#"{"claudeAiOauth":{"accessToken":"a-token"}}"#,
-    )
-    .unwrap();
     let executable = home.path().join("claude");
     crate::executable_script::write_executable_script(&executable, include_str!("../fixtures/claude.py"));
     let mut bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a"]}"#).unwrap(),
         Ok(executable),
     );
+    bridge.credentials = Ok(super::super::credentials::test_credentials(&["a"]));
     let mut manager = super::super::account_state::AccountManager::new(home.path().into(), vec!["a".into()]).unwrap();
     manager.reject("a", None, 0.0).unwrap();
     *bridge.accounts.lock().unwrap() = Ok(Some(manager));
@@ -170,20 +249,13 @@ async fn claude_bridge_usage_rechecks_exhausted_accounts_before_provider_launch(
 #[tokio::test]
 async fn claude_bridge_usage_throttling_reports_exhaustion_without_false_recovery() {
     let home = tempfile::tempdir().unwrap();
-    std::fs::create_dir(home.path().join(".claude")).unwrap();
-    for name in ["a", "b"] {
-        std::fs::write(
-            home.path().join(format!(".claude/{name}.credentials.json")),
-            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-        )
-        .unwrap();
-    }
     let executable = home.path().join("claude");
     crate::executable_script::write_executable_script(&executable, include_str!("../fixtures/claude.py"));
     let mut bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a","b"]}"#).unwrap(),
         Ok(executable),
     );
+    bridge.credentials = Ok(super::super::credentials::test_credentials(&["a", "b"]));
     let mut manager =
         super::super::account_state::AccountManager::new(home.path().into(), vec!["a".into(), "b".into()]).unwrap();
     manager.reject("a", None, 0.0).unwrap();
@@ -285,18 +357,13 @@ async fn claude_bridge_usage_does_not_retry_permanent_errors_or_exceed_wait_budg
 #[tokio::test]
 async fn claude_bridge_usage_cancelled_capacity_probe_preserves_quota_evidence_and_reports_aborted() {
     let home = tempfile::tempdir().unwrap();
-    std::fs::create_dir(home.path().join(".claude")).unwrap();
-    std::fs::write(
-        home.path().join(".claude/a.credentials.json"),
-        r#"{"claudeAiOauth":{"accessToken":"a-token"}}"#,
-    )
-    .unwrap();
     let executable = home.path().join("claude");
     crate::executable_script::write_executable_script(&executable, include_str!("../fixtures/claude.py"));
     let mut bridge = BridgeProvider::new(
         js_json::parse_lossless(r#"{"accountProfiles":["a"]}"#).unwrap(),
         Ok(executable),
     );
+    bridge.credentials = Ok(super::super::credentials::test_credentials(&["a"]));
     let mut manager = super::super::account_state::AccountManager::new(home.path().into(), vec!["a".into()]).unwrap();
     manager.reject("a", None, 0.0).unwrap();
     *bridge.accounts.lock().unwrap() = Ok(Some(manager));

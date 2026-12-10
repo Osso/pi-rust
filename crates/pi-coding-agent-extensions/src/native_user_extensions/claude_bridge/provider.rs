@@ -191,6 +191,7 @@ pub struct BridgeProvider {
     pub(super) extension_path: Option<PathBuf>,
     pub captures: Arc<Mutex<super::prompt_capture::PromptCaptures>>,
     pub accounts: SharedAccounts,
+    pub(super) credentials: Result<super::credentials::Credentials, CallbackError>,
     pub(super) usage_runtime: super::usage::UsageRuntime,
 }
 
@@ -235,6 +236,12 @@ impl BridgeProvider {
             steer_write_fault: Arc::new(Mutex::new(None)),
             ownership,
             accounts: Arc::new(Mutex::new(accounts)),
+            #[cfg(not(test))]
+            credentials: super::credentials::Credentials::from_auth_file(),
+            #[cfg(test)]
+            credentials: Ok(super::credentials::test_credentials(&[
+                super::credentials::DEFAULT_ACCOUNT,
+            ])),
             usage_runtime: super::usage::UsageRuntime::default(),
             settings,
             sessions: Arc::new(Mutex::new(super::sessions::SessionStore::from_environment())),

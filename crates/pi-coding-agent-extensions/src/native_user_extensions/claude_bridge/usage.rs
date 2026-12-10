@@ -1,5 +1,9 @@
-//! Subscription usage HTTP, idle-grant refresh and native claimable event handlers.
-use super::{account_profiles, provider::BridgeProvider};
+//! Subscription usage HTTP and native claimable event handlers.
+use super::{
+    account_profiles,
+    credentials::{AccessToken, DEFAULT_ACCOUNT},
+    provider::BridgeProvider,
+};
 use crate::core::extensions::types::{
     CustomMessageContent, CustomMessagePayload, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError,
     NotifyType,
@@ -9,27 +13,11 @@ use pi_js_compat::{
     abort::AbortSignal,
     js_json::{self, JsString, JsValue},
 };
-use std::path::PathBuf;
 use std::sync::Arc;
 
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const MAX_ATTEMPTS: usize = 3;
 const MAX_WAIT_MS: f64 = 5000.0;
-const REFRESH_ARGS: [&str; 12] = [
-    "-p",
-    "Reply: ok",
-    "--model",
-    "haiku",
-    "--max-turns",
-    "1",
-    "--tools",
-    "",
-    "--no-session-persistence",
-    "--setting-sources",
-    "project",
-    "--strict-mcp-config",
-];
-
 #[derive(Clone)]
 pub(super) struct UsageRuntime {
     pub fetch: Arc<dyn Fetch>,
@@ -57,35 +45,17 @@ impl Default for UsageRuntime {
 #[derive(Clone, Debug)]
 pub(super) struct UsageError {
     pub message: JsString,
-    unexpected: bool,
 }
 impl UsageError {
     fn new(message: impl Into<JsString>) -> Self {
         Self {
             message: message.into(),
-            unexpected: false,
-        }
-    }
-    fn unexpected() -> Self {
-        Self {
-            message: JsString::default(),
-            unexpected: true,
-        }
-    }
-    fn report_message(&self, generic: &str) -> JsString {
-        if self.unexpected {
-            generic.into()
-        } else {
-            self.message.clone()
         }
     }
 }
 #[derive(Clone)]
 pub(super) struct UsageAccount {
-    pub home: PathBuf,
     pub name: String,
-    pub profile: Option<String>,
-    pub config_dir: Option<PathBuf>,
 }
 
 fn retry_after_ms(value: &str, now: f64) -> Option<f64> {
@@ -102,7 +72,7 @@ fn http_error(status: u16, delay: Option<f64>, now: f64) -> UsageError {
     }
     if status == 403 {
         return UsageError::new(
-            "Claude usage HTTP 403: token not authorized to read usage (inference-only setup-token? full `claude auth login` grants user:profile)",
+            "Claude usage HTTP 403: token not authorized to read usage (full Claude subscription login in Pi grants user:profile)",
         );
     }
     let retry = delay
@@ -171,78 +141,19 @@ pub(super) async fn fetch_subscription(token: &JsString, runtime: &UsageRuntime)
     }
     Err(UsageError::new("Claude usage request failed"))
 }
-fn current_token(account: &UsageAccount, now: f64) -> Result<Option<JsString>, UsageError> {
-    let credentials = account_profiles::read_usage_credentials(
-        &account.home,
-        account.profile.as_deref(),
-        account.config_dir.as_deref(),
-    )
-    .map_err(|e| UsageError::new(e.message))?;
-    let oauth = credentials
-        .get("claudeAiOauth")
-        .filter(|v| v.as_object().is_some())
-        .ok_or_else(|| UsageError::new("Missing Claude OAuth access token for current account"))?;
-    let token = oauth
-        .get("accessToken")
-        .and_then(JsValue::as_string)
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| UsageError::new("Missing Claude OAuth access token for current account"))?;
-    if let Some(expiry) = oauth.get("expiresAt") {
-        let expiry = expiry
-            .as_f64()
-            .filter(|n| n.is_finite())
-            .ok_or_else(|| UsageError::new("Invalid Claude credentials: access token expiry"))?;
-        if expiry <= now {
-            return Ok(None);
-        }
+async fn read_access_token(account: &UsageAccount, bridge: &BridgeProvider) -> Result<JsString, UsageError> {
+    let credentials = bridge
+        .credentials
+        .as_ref()
+        .map_err(|error| UsageError::new(error.message.clone()))?;
+    match credentials
+        .access_token(&account.name)
+        .await
+        .map_err(|error| UsageError::new(error.message))?
+    {
+        AccessToken::Ready(token) => Ok(token),
+        AccessToken::LoginRequired(message) => Err(UsageError::new(message)),
     }
-    Ok(Some(token.clone()))
-}
-async fn refresh_token(account: &UsageAccount, bridge: &BridgeProvider) -> Result<bool, UsageError> {
-    let executable = bridge.executable.clone().map_err(|_| {
-        UsageError::new(format!(
-            "Expired Claude OAuth access token for current account; no bundled Claude binary for {}-{}",
-            if cfg!(target_os = "linux") { "linux" } else { "darwin" },
-            if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" }
-        ))
-    })?;
-    let config_dir = match &account.profile {
-        Some(name) => {
-            Some(account_profiles::prepare_profile(&account.home, name).map_err(|_| UsageError::unexpected())?)
-        }
-        None => account.config_dir.clone(),
-    };
-    let mut command = tokio::process::Command::from(pi_js_compat::node_child_process::node_command(executable));
-    command
-        .args(REFRESH_ARGS)
-        .current_dir(std::env::temp_dir())
-        .env(
-            super::process::DISABLE_NONESSENTIAL_TRAFFIC.0,
-            super::process::DISABLE_NONESSENTIAL_TRAFFIC.1,
-        )
-        .kill_on_drop(true)
-        .stdin(std::process::Stdio::null());
-    if let Some(dir) = config_dir {
-        command.env("CLAUDE_CONFIG_DIR", dir);
-    }
-    let result = tokio::time::timeout(std::time::Duration::from_secs(120), command.output()).await;
-    Ok(matches!(result,Ok(Ok(output)) if output.status.success()))
-}
-async fn read_access_token(
-    account: &UsageAccount,
-    bridge: &BridgeProvider,
-    runtime: &UsageRuntime,
-) -> Result<JsString, UsageError> {
-    if let Some(token) = current_token(account, (runtime.now)())? {
-        return Ok(token);
-    }
-    let succeeded = refresh_token(account, bridge).await?;
-    current_token(account, (runtime.now)())?.ok_or_else(|| {
-        UsageError::new(format!(
-            "Expired Claude OAuth access token for current account; claude CLI refresh {}",
-            if succeeded { "did not renew it" } else { "failed" }
-        ))
-    })
 }
 fn window_percent(window: &JsValue) -> Result<f64, UsageError> {
     if window.as_object().is_none() {
@@ -337,8 +248,6 @@ fn render_window_line(label: &str, window: &JsValue) -> Result<JsString, UsageEr
 #[derive(Clone)]
 pub(super) struct UsageService {
     pub bridge: BridgeProvider,
-    pub home: PathBuf,
-    pub config_dir: Option<PathBuf>,
     pub runtime: UsageRuntime,
 }
 impl UsageService {
@@ -361,21 +270,11 @@ impl UsageService {
             })
             .transpose()
     }
-    fn account(&self, name: String, profile: bool) -> UsageAccount {
-        UsageAccount {
-            home: self.home.clone(),
-            profile: profile.then(|| name.clone()),
-            name,
-            config_dir: if profile { None } else { self.config_dir.clone() },
-        }
-    }
     fn current_account(&self) -> Result<Option<UsageAccount>, JsString> {
         if self.configured_names()?.is_none() {
-            let name = account_profiles::read_active_profile(&self.home, self.config_dir.as_deref())
-                .map_err(|e| e.message)?
-                .filter(|s| !s.is_empty())
-                .unwrap_or_else(|| "current".into());
-            return Ok(Some(self.account(name, false)));
+            return Ok(Some(UsageAccount {
+                name: DEFAULT_ACCOUNT.into(),
+            }));
         }
         let mut accounts = self
             .bridge
@@ -390,17 +289,17 @@ impl UsageService {
             .transpose()
             .map_err(|e| e.message)?
             .flatten();
-        Ok(selected.map(|name| self.account(name, true)))
+        Ok(selected.map(|name| UsageAccount { name }))
     }
     async fn response(&self, account: &UsageAccount) -> Result<JsValue, UsageError> {
-        let token = read_access_token(account, &self.bridge, &self.runtime).await?;
+        let token = read_access_token(account, &self.bridge).await?;
         fetch_subscription(&token, &self.runtime).await
     }
     pub async fn all(&self) -> Result<JsValue, JsString> {
         let names = self.configured_names()?;
         let current = self.current_account()?;
         let accounts = match names {
-            Some(names) => names.into_iter().map(|name| self.account(name, true)).collect(),
+            Some(names) => names.into_iter().map(|name| UsageAccount { name }).collect(),
             None => vec![
                 current
                     .clone()
@@ -418,10 +317,7 @@ impl UsageService {
             ];
             match self.five_hour_and_weekly(&account).await {
                 Ok((five, weekly)) => row.extend([("fiveHour", five), ("weekly", weekly)]),
-                Err(e) => row.push((
-                    "error",
-                    JsValue::String(e.report_message("Cannot read Claude account for subscription usage")),
-                )),
+                Err(e) => row.push(("error", JsValue::String(e.message))),
             }
             results.push(JsValue::object(row));
         }
@@ -448,7 +344,7 @@ impl UsageService {
             assert_recheck_active(signal)?;
             let checked_at = (self.runtime.now)() / 1000.0;
             let result = self
-                .response(&self.account(name.clone(), true))
+                .response(&UsageAccount { name: name.clone() })
                 .await
                 .and_then(|response| has_capacity(&response, model));
             assert_recheck_active(signal)?;
@@ -467,11 +363,7 @@ impl UsageService {
                 }
                 Ok(false) => {}
                 Err(error) => {
-                    failures.push(pi_js_compat::js_format!(
-                        "{}: {}",
-                        name,
-                        error.report_message("Cannot read subscription usage")
-                    ));
+                    failures.push(pi_js_compat::js_format!("{}: {}", name, error.message));
                 }
             }
         }
@@ -512,10 +404,7 @@ impl UsageService {
             Err(error) => ctx
                 .ui()
                 .map_err(|e| e.caught_message())?
-                .notify(
-                    &error.report_message("Cannot read Claude current account for subscription usage"),
-                    Some(NotifyType::Error),
-                )
+                .notify(&error.message, Some(NotifyType::Error))
                 .map_err(|e| e.message),
         }
     }
@@ -551,11 +440,8 @@ fn has_capacity(response: &JsValue, model: &str) -> Result<bool, UsageError> {
 }
 
 pub(super) fn register(pi: &ExtensionApi, bridge: BridgeProvider) -> Result<(), HandlerError> {
-    let home = pi_js_compat::node_os::homedir().map_err(|e| HandlerError::new(e.to_string()))?;
     let service = UsageService {
         bridge,
-        home: PathBuf::from(home.to_utf8().map_err(|e| HandlerError::new(e.to_string()))?),
-        config_dir: std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from),
         runtime: UsageRuntime::default(),
     };
     let all_service = service.clone();

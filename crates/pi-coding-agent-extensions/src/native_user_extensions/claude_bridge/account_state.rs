@@ -1,7 +1,6 @@
 //! Cross-process account selection and dated subscription quota evidence.
 use indexmap::IndexMap;
 use pi_js_compat::callback_error::CallbackError;
-use pi_js_compat::js_json::JsString;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -240,22 +239,12 @@ pub struct AccountManager {
 impl AccountManager {
     pub fn new(home: PathBuf, names: Vec<String>) -> Result<Self, CallbackError> {
         super::account_profiles::validate_names(&names.iter().map(|n| n.as_str().into()).collect::<Vec<_>>())?;
-        let active = super::account_profiles::read_active_profile(&home, None)?;
-        let current = active
-            .filter(|name| names.contains(name))
-            .or_else(|| names.first().cloned());
         Ok(Self {
             home,
             names,
-            state: AccountState {
-                current,
-                ..Default::default()
-            },
+            state: AccountState::default(),
             blocked: IndexMap::new(),
         })
-    }
-    pub fn home(&self) -> &Path {
-        &self.home
     }
 
     pub fn selected_profile(&mut self) -> Result<Option<String>, CallbackError> {
@@ -359,30 +348,6 @@ impl AccountManager {
             manager.state.current = Some(name.into());
             true
         })
-    }
-    /// An account without a usable login is rejected without a reset time and the next
-    /// account is tried; `on_skip` receives the debug message.
-    pub fn prepare_selected(
-        &mut self,
-        now: f64,
-        mut on_skip: impl FnMut(JsString) -> Result<(), CallbackError>,
-    ) -> Result<(String, PathBuf), CallbackError> {
-        let mut name = self.select(now)?;
-        loop {
-            let current = name.ok_or_else(|| CallbackError::new(ACCOUNTS_EXHAUSTED))?;
-            match super::account_profiles::prepare_profile(&self.home, &current) {
-                Ok(dir) => return Ok((current, dir)),
-                Err(super::account_profiles::PrepareProfileError::InvalidCredentials(error)) => {
-                    on_skip(
-                        JsString::from(format!("provider: {current} has no usable credentials ("))
-                            + error.message
-                            + "); using the next account",
-                    )?;
-                    name = self.reject(&current, None, now_seconds()?)?;
-                }
-                Err(error) => return Err(error.into()),
-            }
-        }
     }
 }
 

@@ -29,7 +29,7 @@ pub fn auth_key(account: &str) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub enum AccessToken {
     Ready(JsString),
-    /// No login is stored, or its renewal failed; the account needs `/claude-login`.
+    /// No login is stored, or its renewal failed; the account needs a new login.
     LoginRequired(JsString),
 }
 
@@ -89,12 +89,9 @@ impl Credentials {
 }
 
 fn login_required_message(account: &str, cause: Option<&JsString>) -> JsString {
-    let command = if account == DEFAULT_ACCOUNT {
-        "/claude-login".to_owned()
-    } else {
-        format!("/claude-login {account}")
-    };
-    let mut message = format!("Claude subscription login required for claude-bridge account {account}: run {command}");
+    let mut message = format!(
+        "Claude subscription login required for claude-bridge account {account}: log in from the Logins page in pi-desktop or with /login in pi"
+    );
     if let Some(cause) = cause {
         message.push_str(&format!(" ({})", cause.to_utf8_lossy()));
     }
@@ -129,7 +126,10 @@ impl OAuthProviderInterface for BridgeOAuth {
         Some(true)
     }
 
-    fn login(&self, callbacks: Arc<dyn OAuthLoginCallbacks>) -> BoxFuture<'static, Result<OAuthCredentials, AuthError>> {
+    fn login(
+        &self,
+        callbacks: Arc<dyn OAuthLoginCallbacks>,
+    ) -> BoxFuture<'static, Result<OAuthCredentials, AuthError>> {
         Box::pin(async move { pi_ai::oauth::login_anthropic(callbacks).await.map(renew_early) })
     }
 
@@ -149,4 +149,21 @@ impl OAuthProviderInterface for BridgeOAuth {
 fn renew_early(mut credentials: OAuthCredentials) -> OAuthCredentials {
     credentials.expires -= REFRESH_AHEAD_MS;
     credentials
+}
+
+#[cfg(test)]
+pub(super) fn test_credentials(names: &[&str]) -> Credentials {
+    Credentials::new(AuthStorage::in_memory(
+        names
+            .iter()
+            .map(|name| (auth_key(name), test_login(name, 4_000_000_000_000.0))),
+    ))
+}
+
+#[cfg(test)]
+pub(super) fn test_login(token: &str, expires: f64) -> pi_js_compat::js_json::JsValue {
+    pi_js_compat::js_json::to_value(
+        &serde_json::json!({"type":"oauth", "refresh":"fixture-refresh", "access":token, "expires":expires}),
+    )
+    .unwrap()
 }

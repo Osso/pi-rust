@@ -55,15 +55,8 @@ async fn claude_bridge_mcp_schema_validation_matches_source_for_null_and_whitesp
 async fn claude_bridge_profile_quota_rejection_replays_same_request_and_keeps_selection() {
     let (dir, config, _) = setup().await;
     let home = dir.path().join("home");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    for name in ["a", "b"] {
-        std::fs::write(
-            home.join(format!(".claude/{name}.credentials.json")),
-            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-        )
-        .unwrap();
-    }
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.credentials = Ok(credentials::test_credentials(&["a", "b"]));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home.clone(), vec!["a".into(), "b".into()]).unwrap(),
     ));
@@ -78,17 +71,6 @@ async fn claude_bridge_profile_quota_rejection_replays_same_request_and_keeps_se
         panic!("account response");
     };
     assert_eq!(text.text, "account b");
-    assert_eq!(
-        account_profiles::read_usage_credentials(&home, Some("b"), None)
-            .unwrap()
-            .get("claudeAiOauth")
-            .unwrap()
-            .get("accessToken")
-            .unwrap()
-            .as_string()
-            .unwrap(),
-        "refreshed"
-    );
     let mut peer = account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap();
     assert_eq!(peer.selected_profile().unwrap().as_deref(), Some("b"));
 }
@@ -115,16 +97,9 @@ async fn claude_bridge_nonzero_exit_keeps_the_structured_result_error() {
 async fn claude_bridge_quota_replay_uses_continuation_for_empty_prompt() {
     let (dir, config, _) = setup().await;
     let home = dir.path().join("empty-prompt-home");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    for name in ["a", "b"] {
-        std::fs::write(
-            home.join(format!(".claude/{name}.credentials.json")),
-            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-        )
-        .unwrap();
-    }
     std::fs::write(dir.path().join(".fixture-account-quota-empty-retry"), "").unwrap();
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.credentials = Ok(credentials::test_credentials(&["a", "b"]));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap(),
     ));
@@ -145,16 +120,9 @@ async fn claude_bridge_quota_replay_uses_continuation_for_empty_prompt() {
 async fn claude_bridge_exhausted_quota_retry_uses_continuation_for_empty_prompt() {
     let (dir, config, _) = setup().await;
     let home = dir.path().join("exhausted-empty-prompt-home");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    for name in ["a", "b"] {
-        std::fs::write(
-            home.join(format!(".claude/{name}.credentials.json")),
-            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-        )
-        .unwrap();
-    }
     std::fs::write(dir.path().join(".fixture-account-quota-empty-retry"), "").unwrap();
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.credentials = Ok(credentials::test_credentials(&["a", "b"]));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home.clone(), vec!["a".into()]).unwrap(),
     ));
@@ -188,15 +156,8 @@ async fn claude_bridge_exhausted_quota_retry_uses_continuation_for_empty_prompt(
 async fn claude_bridge_quota_rejection_after_output_does_not_replay() {
     let (dir, config, _) = setup().await;
     let home = dir.path().join("output-profile-home");
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    for name in ["a", "b"] {
-        std::fs::write(
-            home.join(format!(".claude/{name}.credentials.json")),
-            r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-        )
-        .unwrap();
-    }
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.credentials = Ok(credentials::test_credentials(&["a", "b"]));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home, vec!["a".into(), "b".into()]).unwrap(),
     ));
@@ -227,21 +188,18 @@ async fn claude_bridge_quota_rejection_after_output_does_not_replay() {
 }
 
 #[tokio::test]
-async fn claude_bridge_named_profile_launches_from_its_profile_but_mirrors_history_in_parent_config() {
+async fn claude_bridge_named_profile_launches_with_stored_token_and_normal_config() {
     let (dir, config, _) = setup().await;
     let home = dir.path().join("profile-home");
-    let original = home.join(".claude");
-    std::fs::create_dir_all(&original).unwrap();
-    std::fs::write(
-        original.join("work.credentials.json"),
-        r#"{"claudeAiOauth":{"accessToken":"fixture"}}"#,
-    )
-    .unwrap();
-    std::fs::write(original.join(".active-profile"), "work").unwrap();
     let parent_config = dir.path().join("parent-claude");
     std::fs::create_dir_all(&parent_config).unwrap();
     let cwd = dir.path().to_path_buf();
-    let bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    let storage = crate::core::auth_storage::AuthStorage::in_memory([(
+        credentials::auth_key("work"),
+        credentials::test_login("work-access-token", 4_000_000_000_000.0),
+    )]);
+    bridge.credentials = Ok(credentials::Credentials::new(storage));
     *bridge.accounts.lock().unwrap() = Ok(Some(
         account_state::AccountManager::new(home.clone(), vec!["work".into()]).unwrap(),
     ));
@@ -256,14 +214,25 @@ async fn claude_bridge_named_profile_launches_from_its_profile_but_mirrors_histo
         .unwrap(),
     )
     .unwrap();
-    let launch = bridge
-        .launch_options(&model(&config), &history, &options(&dir), cwd.clone(), "provider")
+    std::fs::write(cwd.join(".fixture-record-launch"), "").unwrap();
+    let result = bridge
+        .stream(model(&config), history.clone(), Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
         .unwrap();
-    let selected_profile = launch.claude_dir.unwrap();
-    assert_eq!(selected_profile, home.join(".config/pi-claude-bridge/profiles/work"));
+    assert_eq!(result.stop_reason, StopReason::Stop, "{:?}", result.error_message);
+    let record = js_json::parse_lossless(std::fs::read_to_string(cwd.join(".fixture-launch.json")).unwrap()).unwrap();
+    let env = record.get("env").unwrap();
     assert_eq!(
-        std::fs::read_link(selected_profile.join("projects")).unwrap(),
-        original.join("projects")
+        env.get("CLAUDE_CODE_OAUTH_TOKEN").unwrap().as_string().unwrap(),
+        "work-access-token"
+    );
+    assert_eq!(
+        env.get("CLAUDE_CONFIG_DIR")
+            .and_then(JsValue::as_string)
+            .map(JsString::to_utf8_lossy),
+        std::env::var("CLAUDE_CONFIG_DIR").ok()
     );
 
     let session_id = bridge
@@ -276,7 +245,42 @@ async fn claude_bridge_named_profile_launches_from_its_profile_but_mirrors_histo
         .unwrap()
         .unwrap();
     let parent_path = session_records::session_path(&parent_config, &cwd, &session_id).unwrap();
-    let profile_path = session_records::session_path(&selected_profile, &cwd, &session_id).unwrap();
     assert!(parent_path.is_file());
-    assert!(!profile_path.exists());
+    assert!(!home.join(".config/pi-claude-bridge/profiles").exists());
+}
+
+#[tokio::test]
+async fn claude_bridge_missing_profile_login_is_skipped() {
+    let (dir, config, _) = setup().await;
+    let bridge = fixture_account_provider(&dir, &["missing", "b"], &["b"]);
+    let output = bridge
+        .stream(model(&config), context("account-quota"), Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(output.stop_reason, StopReason::Stop, "{:?}", output.error_message);
+    let [AssistantContent::Text(text)] = output.content.as_slice() else {
+        panic!("expected account response");
+    };
+    assert_eq!(text.text, "account b");
+}
+
+#[tokio::test]
+async fn claude_bridge_missing_default_login_reports_login_instructions_without_spawning() {
+    let (dir, config, _) = setup().await;
+    let mut bridge = provider::BridgeProvider::new(JsValue::Null, Ok(dir.path().join("claude")));
+    bridge.credentials = Ok(credentials::test_credentials(&[]));
+    let output = bridge
+        .stream(model(&config), context("hello"), Some(options(&dir)))
+        .unwrap()
+        .result()
+        .await
+        .unwrap();
+    assert_eq!(output.stop_reason, StopReason::Error);
+    assert_eq!(
+        output.error_message.unwrap(),
+        "Claude subscription login required for claude-bridge account default: log in from the Logins page in pi-desktop or with /login in pi"
+    );
+    assert!(!dir.path().join(".fixture-pid").exists());
 }

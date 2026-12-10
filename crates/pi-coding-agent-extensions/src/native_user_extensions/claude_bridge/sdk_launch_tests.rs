@@ -75,8 +75,14 @@ async fn capture_default_provider_launch() -> JsValue {
             dir.path().into(),
             "provider",
         )
+        .await
         .unwrap();
-    capture(&launch).await
+    let record = capture(&launch).await;
+    assert_eq!(
+        stream::string(record.get("env").unwrap(), "CLAUDE_CODE_OAUTH_TOKEN"),
+        "default"
+    );
+    record
 }
 
 #[tokio::test]
@@ -202,6 +208,7 @@ async fn claude_bridge_sdk_launch_matches_offline_sdk_captures() {
                 dir.path().into(),
                 "provider",
             )
+            .await
             .unwrap();
         launch.append = Some(
             js_json::parse_lossless(r#""append \ud800""#)
@@ -212,7 +219,6 @@ async fn claude_bridge_sdk_launch_matches_offline_sdk_captures() {
         );
         launch.resume = Some("existing".into());
         launch.effort = Some("xhigh".into());
-        launch.claude_dir = Some(dir.path().join("profile"));
         if mode.starts_with("summary") {
             launch.summary = true;
             launch.summary_system_prompt = Some(
@@ -319,8 +325,8 @@ fn expected_sdk_child_env(launch: &process::LaunchOptions) -> serde_json::Map<St
     env.insert("ENABLE_CLAUDEAI_MCP_SERVERS".into(), "0".into());
     env.insert("DISABLE_AUTO_COMPACT".into(), "1".into());
     env.insert(
-        "CLAUDE_CONFIG_DIR".into(),
-        launch.claude_dir.as_ref().unwrap().to_str().unwrap().into(),
+        "CLAUDE_CODE_OAUTH_TOKEN".into(),
+        launch.oauth_token.to_utf8().unwrap().into(),
     );
     env.remove("NODE_OPTIONS");
     env.remove("DEBUG");
@@ -357,6 +363,7 @@ async fn claude_bridge_sdk_runs_configured_js_cli_with_node() {
             dir.path().into(),
             "provider",
         )
+        .await
         .unwrap();
     let actual = capture(&launch).await;
     assert_eq!(

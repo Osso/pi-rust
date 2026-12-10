@@ -56,13 +56,6 @@ if os.path.exists(".fixture-record-launch"):
         json.dump(user, record, ensure_ascii=True)
     answer("launch recorded", "launch-msg")
     sys.exit(0)
-if args[:1] == ["-p"]:
-    assert args == ["-p", "Reply: ok", "--model", "haiku", "--max-turns", "1", "--tools", "", "--no-session-persistence", "--setting-sources", "project", "--strict-mcp-config"], args
-    assert os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") == "1"
-    root = os.environ["CLAUDE_CONFIG_DIR"]
-    with open(os.path.join(root, ".credentials.json"), "w", encoding="utf-8") as saved:
-        json.dump({"claudeAiOauth": {"accessToken": "refreshed-for-usage", "expiresAt": 8640000000000}}, saved)
-    sys.exit(1)  # Inference fails after persisting a successfully renewed grant.
 if "--debug-file" in args:
     assert "--debug" not in args, args
     print("fixture debug\rline\r\nsecond line", file=sys.stderr, flush=True)
@@ -116,8 +109,7 @@ if "--max-turns" in args:
         send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
         sys.exit(1)
     elif "summary-quota" in text or text == "summary-skip-invalid-account":
-        root = os.environ["CLAUDE_CONFIG_DIR"]
-        profile = os.path.basename(root)
+        profile = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
         if profile == "a":
             import time
             send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": time.time() + 3600}})
@@ -126,7 +118,7 @@ if "--max-turns" in args:
                 sys.exit(1)
         else:
             expected = "c" if text == "summary-skip-invalid-account" else "b"
-            assert profile == expected, root
+            assert profile == expected, profile
             answer("Claude: " + text, "summary-msg")
     elif text == "output-after-result":
         send({"type": "result", "subtype": "success", "is_error": False, "result": ""})
@@ -140,14 +132,13 @@ if "--max-turns" in args:
     else:
         answer("Claude: " + text, "summary-msg")
 elif os.path.exists(".fixture-account-quota-empty-retry"):
-    root = os.environ["CLAUDE_CONFIG_DIR"]
-    name = os.path.basename(root)
+    name = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
     if name == "a":
         import time
         send({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "rateLimitType": "five_hour", "resetsAt": time.time() + 3600}})
         send({"type": "result", "subtype": "success", "is_error": True, "result": "Rate limited"})
     else:
-        assert name == "b", root
+        assert name == "b", name
         expected = "[Your context was compacted. What precedes this is a summary plus the most recent messages, ending with the tool result you were waiting for. Continue the task from there.]"
         assert text == expected, text
         answer("account b", "empty-prompt-account-msg")
@@ -164,8 +155,7 @@ elif text in ["assert-lifecycle-rebuild", "assert-session-cleared"]:
     assert records[1]["message"]["content"][0]["text"] == "Claude: hello", records
     answer("rebuilt", "rebuild-msg")
 elif text in ["account-quota", "account-quota-after-output", "account-quota-nonzero-exit"]:
-    root = os.environ["CLAUDE_CONFIG_DIR"]
-    name = os.path.basename(root)
+    name = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
     if name == "a":
         if text == "account-quota-after-output":
             event({"type": "message_start", "message": {"id": "quota-partial"}})
@@ -181,9 +171,7 @@ elif text in ["account-quota", "account-quota-after-output", "account-quota-nonz
             print("fixture exit diagnostic", file=sys.stderr, flush=True)
             sys.exit(1)
     else:
-        assert name == "b", root
-        with open(os.path.join(root, ".credentials.json"), "w", encoding="utf-8") as saved:
-            json.dump({"claudeAiOauth": {"accessToken": "refreshed"}}, saved)
+        assert name == "b", name
         answer("account b", "account-msg")
 elif text == "assert-history":
     resume = next((arg.split("=", 1)[1] for arg in args if arg.startswith("--resume=")), None)

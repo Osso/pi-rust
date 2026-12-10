@@ -399,11 +399,12 @@ async fn run_summary(
         }
         log_summary_spawn(bridge, &launch, model, &prompt)?;
         let attempt = consume(&launch, &prompt, &signal, model, terminal_logged).await;
-        trace_summary_attempt(&launch, &attempt);
         let attempt = attempt?;
         if let (Some(error), Some(reset), Some(name)) = (&attempt.error, attempt.quota, &launch.account_profile) {
             reject_summary_account(bridge, name, reset, error, terminal_logged)?;
-            launch = bridge.launch_options(model, &unprojected, options, cwd.clone(), "compact-summary")?;
+            launch = bridge
+                .launch_options(model, &unprojected, options, cwd.clone(), "compact-summary")
+                .await?;
             launch.executable = executable.clone();
             continue;
         }
@@ -420,10 +421,15 @@ async fn launch_with_account_recheck(
     cwd: &Path,
     signal: &pi_js_compat::abort::AbortSignal,
 ) -> Result<LaunchOptions, SummaryFailure> {
-    match bridge.launch_options(model, context, options, cwd.to_path_buf(), "compact-summary") {
+    match bridge
+        .launch_options(model, context, options, cwd.to_path_buf(), "compact-summary")
+        .await
+    {
         Err(error) if error.message == super::account_state::ACCOUNTS_EXHAUSTED => {
             bridge.recheck_accounts(&model.id, signal).await?;
-            Ok(bridge.launch_options(model, context, options, cwd.to_path_buf(), "compact-summary")?)
+            Ok(bridge
+                .launch_options(model, context, options, cwd.to_path_buf(), "compact-summary")
+                .await?)
         }
         other => Ok(other?),
     }
@@ -486,19 +492,6 @@ fn reject_summary_account(
         return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED).into());
     }
     Ok(())
-}
-
-fn trace_summary_attempt(launch: &LaunchOptions, attempt: &Result<Attempt, CallbackError>) {
-    if let Some(profile) = launch.cli_debug.as_ref().and_then(|d| d.profile.as_ref()) {
-        let error = match attempt {
-            Ok(attempt) => attempt.error.as_ref(),
-            Err(error) => Some(&error.message),
-        };
-        if let Some(error) = error {
-            super::auth_trace::record_failure(profile, error);
-        }
-        super::auth_trace::record(profile, "settled", Some("isolated"));
-    }
 }
 
 fn finish_summary_attempt(

@@ -1,7 +1,6 @@
 //! Native pi-claude-bridge extension.
 pub mod account_profiles;
 pub mod account_state;
-mod auth_trace;
 pub mod config;
 pub mod convert;
 pub mod credentials;
@@ -233,8 +232,6 @@ fn register_bridge_provider_if_missing(
     Ok(())
 }
 
-#[cfg(test)]
-mod account_profile_tests;
 #[cfg(test)]
 mod integration_tests;
 #[cfg(test)]
