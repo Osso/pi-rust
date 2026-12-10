@@ -138,3 +138,78 @@ async fn native_gap_remote_tool_sender_grant_only_on_fresh_start() {
     assert_connection(&reopened, &id, None, &["no held grant"]);
     std::fs::remove_file(socket).unwrap();
 }
+
+/// A host that restarted keeps answering the hub but has lost the cached tool worker.
+fn reply_after_worker_loss(frame: &Value) -> Value {
+    let command = frame["type"].as_str().unwrap();
+    let code = match command {
+        "session_rpc" => "not_attached",
+        "attach_session" => "not_attachable",
+        _ => return reply(frame),
+    };
+    json!({"type":"response","id":frame["id"],"command":command,"success":false,
+           "error":{"code":code,"message":"Session is not an RPC worker owned by this server"}})
+}
+
+/// Serves `served` frames normally, then answers as a host that lost its worker.
+async fn serve_until_worker_loss(socket: UnixStream, served: usize) -> Vec<Value> {
+    let (read, mut write) = socket.into_split();
+    let mut lines = BufReader::new(read).lines();
+    let mut frames = Vec::new();
+    while let Some(line) = lines.next_line().await.unwrap() {
+        let frame: Value = serde_json::from_str(&line).unwrap();
+        let answer = if frames.len() < served {
+            reply(&frame)
+        } else {
+            reply_after_worker_loss(&frame)
+        };
+        write.write_all(format!("{answer}\n").as_bytes()).await.unwrap();
+        frames.push(frame);
+    }
+    frames
+}
+
+fn frame_types(frames: &[Value]) -> Vec<&str> {
+    frames.iter().map(|frame| frame["type"].as_str().unwrap()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_tool_call_after_the_host_lost_its_worker_runs_once_on_a_new_worker() {
+    let socket = socket_path().unwrap();
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(&socket).unwrap();
+    let peer = tokio::spawn(async move {
+        // hello, start_session, attach_session and the first call succeed.
+        let lost = serve_until_worker_loss(listener.accept().await.unwrap().0, 4).await;
+        let replaced = serve_connection(listener.accept().await.unwrap().0).await;
+        (lost, replaced)
+    });
+    let (caller, _) = caller();
+    call_inert_tool(&caller, "before restart").await;
+    call_inert_tool(&caller, "after restart").await;
+    tokio::time::timeout(TIMEOUT, stop_remote_tool_sessions())
+        .await
+        .unwrap();
+    let (lost, replaced) = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();
+    let expected_lost = [
+        "hello",
+        "start_session",
+        "attach_session",
+        "session_rpc",
+        "session_rpc",
+        "attach_session",
+        "stop_session",
+    ];
+    assert_eq!(frame_types(&lost), expected_lost);
+    assert_eq!(lost[4]["command"]["params"], json!({"text":"after restart"}));
+    let expected_replaced = [
+        "hello",
+        "start_session",
+        "attach_session",
+        "session_rpc",
+        "stop_session",
+    ];
+    assert_eq!(frame_types(&replaced), expected_replaced);
+    assert_eq!(replaced[3]["command"]["params"], json!({"text":"after restart"}));
+    std::fs::remove_file(socket).unwrap();
+}

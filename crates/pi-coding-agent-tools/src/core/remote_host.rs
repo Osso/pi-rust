@@ -30,6 +30,11 @@ const HUB_CLOSED: &str = "Connection to pi server hub closed";
 const CALL_ABORTED: &str = "Remote tool call aborted";
 /// `hub_response` text for a request from a client the target server no longer has attached.
 const NOT_ATTACHED: &str = "session_rpc failed: not_attached:";
+/// Reattach errors after the host restarted: its tool worker is gone, so the tool never ran.
+const WORKER_GONE: [&str; 2] = [
+    "attach_session failed: not_attachable:",
+    "attach_session failed: not_running:",
+];
 type RequestReply = Result<JsValue, JsString>;
 type FrameListener = Arc<dyn Fn(&JsValue) + Send + Sync>;
 
@@ -646,13 +651,35 @@ pub async fn run_remote_tool(
         return Err(HandlerError::new(CALL_ABORTED));
     }
     let key = remote_tool_session_key(ctx, target, cwd)?;
-    let entry = acquire_remote_tool_session(ctx, &key);
+    let result = call_cached_remote_tool(ctx, &key, tool_name, params.clone(), signal).await;
+    let result = match result {
+        // The host restarted and dropped the cached worker before the tool ran: run it once on a new worker.
+        Err(error) if is_worker_gone(&error) => call_cached_remote_tool(ctx, &key, tool_name, params, signal).await,
+        result => result,
+    };
+    result.map_err(HandlerError::new)
+}
+
+fn is_worker_gone(error: &JsString) -> bool {
+    let error = error.to_utf8_lossy();
+    WORKER_GONE.iter().any(|prefix| error.starts_with(prefix))
+}
+
+/// Calls through the cached worker for `key`; a failed call closes and forgets that worker.
+async fn call_cached_remote_tool(
+    ctx: &ExtensionContext,
+    key: &CacheKey,
+    tool_name: &str,
+    params: JsValue,
+    signal: Option<&AbortSignal>,
+) -> Result<Option<AgentToolResult>, JsString> {
+    let entry = acquire_remote_tool_session(ctx, key);
     let result = call_or_abort(&entry, tool_name, params, signal).await;
     if result.is_err() {
-        forget_session(&key, &entry);
+        forget_session(key, &entry);
         close_remote_tool_session(entry).await;
     }
-    result.map_err(HandlerError::new)
+    result
 }
 
 async fn call_or_abort(
