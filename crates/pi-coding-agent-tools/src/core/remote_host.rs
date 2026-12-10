@@ -414,18 +414,24 @@ fn nonempty_session_field<'a>(session: Option<&'a JsValue>, key: &str) -> Option
         .filter(|id| !id.is_empty())
 }
 
+/// The calling agent, so the remote host can mail it when a detached job finishes.
+fn tool_session_caller(key: &CacheKey) -> JsValue {
+    pi_js_compat::js_json!({"hostId":server_host_id(),"sessionId":key.session_id,"agentId":key.agent_id})
+}
+
 async fn start_remote_tool_session(
     hub: &HubConnection,
     ctx: &ExtensionContext,
-    host: &JsString,
-    cwd: &JsString,
+    key: &CacheKey,
 ) -> Result<RemoteToolSession, JsString> {
+    let (host, cwd) = (&key.host, &key.cwd);
     let root_ref = ctx
         .session_manager()
         .map_err(|error| error.message)?
         .get_session_root_ref()
         .map_err(|error| error.message().clone())?;
     let mut fields = pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true,"rootRef":root_ref});
+    fields["caller"] = tool_session_caller(key);
     if cfg!(target_os = "linux") {
         fields["toolOwner"] = current_tool_owner()?;
     }
@@ -574,14 +580,13 @@ fn remote_tool_session_key(ctx: &ExtensionContext, host: JsString, cwd: JsString
 
 async fn open_cached_remote_tool_session(
     ctx: ExtensionContext,
-    host: JsString,
-    cwd: JsString,
+    key: CacheKey,
 ) -> Result<Arc<CachedRemoteToolSession>, JsString> {
     let hub = HubConnection::open(&ctx).await?;
-    match start_remote_tool_session(&hub, &ctx, &host, &cwd).await {
+    match start_remote_tool_session(&hub, &ctx, &key).await {
         Ok(session) => Ok(Arc::new(CachedRemoteToolSession {
             hub,
-            host,
+            host: key.host,
             session: Mutex::new(session),
         })),
         Err(error) => {
@@ -596,9 +601,8 @@ fn acquire_remote_tool_session(ctx: &ExtensionContext, key: &CacheKey) -> CacheE
     if let Some(existing) = sessions.get(key) {
         return Arc::clone(existing);
     }
-    let open: BoxFuture<'static, Result<Arc<CachedRemoteToolSession>, JsString>> = Box::pin(
-        open_cached_remote_tool_session(ctx.clone(), key.host.clone(), key.cwd.clone()),
-    );
+    let open: BoxFuture<'static, Result<Arc<CachedRemoteToolSession>, JsString>> =
+        Box::pin(open_cached_remote_tool_session(ctx.clone(), key.clone()));
     let entry = Arc::new(open.shared());
     sessions.insert(key.clone(), Arc::clone(&entry));
     tokio::spawn(forget_closed_session(key.clone(), Arc::clone(&entry)));

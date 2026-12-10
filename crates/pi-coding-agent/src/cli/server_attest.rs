@@ -244,7 +244,7 @@ mod tests {
             conn.execute("INSERT INTO session_metadata (session_path,id,cwd,name,root_ref,created_at,modified_at,message_count,first_message,updated_at) VALUES (?,?,'/tmp','Test label','test-host/root','now','now',0,'','now')", [format!("/{id}.jsonl"), id.to_owned()])?;
             Ok(())
         }).unwrap();
-        register_server_session(db, &format!("/{id}.jsonl").into(), None, false).unwrap();
+        register_server_session(db, &format!("/{id}.jsonl").into(), None, false, None).unwrap();
     }
 
     fn connect(name: &str) -> UnixStream {

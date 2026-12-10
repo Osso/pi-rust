@@ -91,6 +91,9 @@ fn assert_connection(frames: &[Value], caller_id: &str, grant: Option<&str>, tex
     // The remote tool worker attests as the caller's root session (session-grants spec).
     let root = format!("{}/{caller_id}", server_host_id().to_utf8_lossy());
     assert_eq!(frames[1]["rootRef"], root.as_str());
+    // The caller's address receives the notice of a remote job that moved to the background.
+    let caller = json!({"hostId":server_host_id().to_utf8_lossy(),"sessionId":caller_id,"agentId":"main"});
+    assert_eq!(frames[1]["caller"], caller);
     assert_eq!(frames[1].get("grant"), grant.map(|text| json!(text)).as_ref());
     for (frame, text) in frames[3..3 + texts.len()].iter().zip(texts) {
         assert_eq!(frame["command"]["params"], json!({"text":text}));

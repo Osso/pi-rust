@@ -64,7 +64,7 @@ fn recover_dead_multi_agent_runtime_in_db(
                 return Ok(RecoverDeadMultiAgentRuntimeResult::Err { error });
             }
         };
-        let plan = prepare_dead_runtime_recovery(recoverable, &input.expected_owner, &input.now_iso)?;
+        let plan = prepare_dead_runtime_recovery(db, recoverable, &input.expected_owner, &input.now_iso)?;
         if let Some(result) =
             persist_dead_runtime_recovery(db, &input.expected_owner, &plan, Some(&supervisor_authority))?
         {
@@ -264,6 +264,7 @@ pub(super) fn parse_lifecycle(value: &JsString) -> Option<AgentLifecycle> {
 }
 
 pub(super) fn prepare_dead_runtime_recovery(
+    db: &Connection,
     recoverable: (Map, String),
     expected_owner: &MultiAgentRuntimeOwnershipIdentity,
     now_iso: &str,
@@ -312,18 +313,8 @@ pub(super) fn prepare_dead_runtime_recovery(
     updated_agent.insert("revision".into(), Value::Number(terminal_revision as f64));
     updated_agent.insert("updatedAt".into(), Value::String(now_iso.into()));
     updated_agent.shift_remove("worker");
-    let terminal_transport = if should_notify_detached_job_owner(&agent) {
-        Some(prepare_detached_agent_terminal_transport(
-            &expected_owner.session_path,
-            &expected_owner.agent_id,
-            &expected_owner.owner,
-            terminal_revision,
-            "lost_runtime",
-            &JsString::from(now_iso),
-        )?)
-    } else {
-        None
-    };
+    let terminal_transport =
+        prepare_lost_runtime_transport(db, &agent, expected_owner, terminal_revision, &JsString::from(now_iso))?;
     Ok(DeadRuntimeRecoveryPlan {
         agent_data,
         process_identity_data: serialize_process_identity(&expected_owner.process_identity),
@@ -332,6 +323,34 @@ pub(super) fn prepare_dead_runtime_recovery(
         updated_agent_data: js_json::stringify_object_lossless(&updated_agent),
         updated_agent,
     })
+}
+
+fn prepare_lost_runtime_transport(
+    db: &Connection,
+    agent: &Map,
+    expected_owner: &MultiAgentRuntimeOwnershipIdentity,
+    terminal_revision: i64,
+    terminal_at: &JsString,
+) -> Result<Option<PreparedTerminalTransport>, ControlDbError> {
+    if !should_notify_detached_job_owner(agent) {
+        return Ok(None);
+    }
+    let notice = DetachedJobTerminalNotice {
+        session_path: &expected_owner.session_path,
+        agent_id: &expected_owner.agent_id,
+        owner: &expected_owner.owner,
+        terminal_revision,
+        event_kind: "lost_runtime",
+        terminal_at,
+        output_path: first_result_file_path(agent),
+    };
+    Ok(Some(prepare_detached_agent_terminal_transport(db, &notice)?))
+}
+
+/// A detached job lists its output file first among its result file references.
+fn first_result_file_path(agent: &Map) -> Option<&JsString> {
+    let file_refs = agent.get("result")?.get("fileRefs")?.as_array()?;
+    file_refs.first()?.get("path")?.as_string()
 }
 
 pub(super) fn persist_dead_runtime_recovery(
@@ -479,70 +498,88 @@ pub(in super::super) fn should_notify_detached_job_owner(agent: &Map) -> bool {
         && agent.get("suppressTerminalNotification").and_then(Value::as_bool) != Some(true)
 }
 
+/// A detached job's terminal event and the session that owns the job.
+pub(crate) struct DetachedJobTerminalNotice<'a> {
+    pub(crate) session_path: &'a JsString,
+    pub(crate) agent_id: &'a JsString,
+    pub(crate) owner: &'a MultiAgentRuntimeOwnerIdentity,
+    pub(crate) terminal_revision: i64,
+    pub(crate) event_kind: &'a str,
+    pub(crate) terminal_at: &'a JsString,
+    /// The job's output file on this host, when known.
+    pub(crate) output_path: Option<&'a JsString>,
+}
+
+/// Mail for the owner session, or for the remote caller when the owner is a tool session.
 pub(crate) fn prepare_detached_agent_terminal_transport(
-    session_path: impl Into<JsString>,
-    agent_id: &JsString,
-    owner: &MultiAgentRuntimeOwnerIdentity,
-    terminal_revision: i64,
-    event_kind: &str,
-    terminal_at: &JsString,
+    db: &Connection,
+    notice: &DetachedJobTerminalNotice<'_>,
 ) -> Result<PreparedTerminalTransport, ControlDbError> {
-    let session_path: &JsString = &session_path.into();
-    let owner_session_id = &owner.session_id;
-    if owner_session_id.is_empty() {
+    if notice.owner.session_id.is_empty() {
         return Err(ControlDbError::new(js_format!(
             "Detached job {} ownership has no owner session",
-            agent_id
+            notice.agent_id
         )));
     }
-    let message_id = js_format!("terminal:{}:{}:{}", agent_id, terminal_revision.to_string(), event_kind);
-    let message =
-        build_terminal_mailbox_message(agent_id, owner, terminal_revision, event_kind, terminal_at, &message_id);
-    let input = EnqueueStoredRuntimeMailboxMessageInput {
-        recipient_host: None,
-        kind: RuntimeMailboxMessageKind::System,
-        message,
-        recipient: RuntimeMailboxAddress {
-            agent_id: owner.agent_id.clone(),
-            session_id: owner_session_id.clone(),
-        },
-        sender: RuntimeMailboxAddress {
-            agent_id: Some(agent_id.clone()),
-            session_id: owner_session_id.clone(),
-        },
-        store_ref: super::super::RuntimeMailboxStoreRef {
-            message_id,
-            session_path: session_path.clone(),
-        },
-        updated_at: Some(encode_node_utf8(terminal_at)),
+    let tool_caller =
+        super::super::session_roots::read_tool_session_caller(db, &encode_node_utf8(notice.session_path))?;
+    let caller = tool_caller
+        .as_deref()
+        .and_then(super::super::session_roots::parse_remote_agent_ref);
+    let input = match caller {
+        Some(caller) => super::remote_job_notice::build_remote_job_notice_input(notice, &caller),
+        None => build_local_terminal_notice_input(notice),
     };
     let prepared = prepare_stored_runtime_mailbox_message(&input)?;
     Ok(PreparedTerminalTransport { input, prepared })
 }
 
-fn build_terminal_mailbox_message(
-    agent_id: &JsString,
-    owner: &MultiAgentRuntimeOwnerIdentity,
-    terminal_revision: i64,
-    event_kind: &str,
-    terminal_at: &JsString,
-    message_id: &JsString,
-) -> JsValue {
+fn build_local_terminal_notice_input(
+    notice: &DetachedJobTerminalNotice<'_>,
+) -> EnqueueStoredRuntimeMailboxMessageInput {
+    let owner = notice.owner;
+    let message_id = js_format!(
+        "terminal:{}:{}:{}",
+        notice.agent_id,
+        notice.terminal_revision.to_string(),
+        notice.event_kind
+    );
+    EnqueueStoredRuntimeMailboxMessageInput {
+        recipient_host: None,
+        kind: RuntimeMailboxMessageKind::System,
+        message: build_terminal_mailbox_message(notice, &message_id),
+        recipient: RuntimeMailboxAddress {
+            agent_id: owner.agent_id.clone(),
+            session_id: owner.session_id.clone(),
+        },
+        sender: RuntimeMailboxAddress {
+            agent_id: Some(notice.agent_id.clone()),
+            session_id: owner.session_id.clone(),
+        },
+        store_ref: super::super::RuntimeMailboxStoreRef {
+            message_id,
+            session_path: notice.session_path.clone(),
+        },
+        updated_at: Some(encode_node_utf8(notice.terminal_at)),
+    }
+}
+
+fn build_terminal_mailbox_message(notice: &DetachedJobTerminalNotice<'_>, message_id: &JsString) -> JsValue {
     let body = js_json::stringify_lossless(&pi_js_compat::js_json!({
-        "agentId": agent_id,
-        "eventKind": event_kind,
-        "terminalRevision": terminal_revision,
+        "agentId": notice.agent_id,
+        "eventKind": notice.event_kind,
+        "terminalRevision": notice.terminal_revision,
         "type": "multi_agent_terminal",
     }));
     pi_js_compat::js_json!({
         "body": body,
-        "createdAt": terminal_at,
-        "fromAgentId": agent_id,
+        "createdAt": notice.terminal_at,
+        "fromAgentId": notice.agent_id,
         "id": message_id,
         "kind": "system",
         "status": "pending",
-        "toAgentId": owner.agent_id.clone().unwrap_or_else(|| "main".into()),
-        "updatedAt": terminal_at,
+        "toAgentId": notice.owner.agent_id.clone().unwrap_or_else(|| "main".into()),
+        "updatedAt": notice.terminal_at,
     })
 }
 
@@ -612,7 +649,7 @@ pub(super) fn reconcile_dead_detached_agent_runtime(
             RecoverableMultiAgentRuntime::Ok { agent, agent_data } => (agent, agent_data),
             RecoverableMultiAgentRuntime::Err(_) => return Ok(0),
         };
-        let plan = prepare_dead_runtime_recovery((agent, agent_data), expected_owner, now_iso)?;
+        let plan = prepare_dead_runtime_recovery(db, (agent, agent_data), expected_owner, now_iso)?;
         if let Some(result) = persist_dead_runtime_recovery(db, expected_owner, &plan, None)? {
             return Ok(i64::from(matches!(
                 result,

@@ -277,6 +277,7 @@ struct SessionStartRequest {
     resume_path: Option<JsString>,
     subagent_of: Option<JsString>,
     root_ref: Option<String>,
+    tool_caller: Option<String>,
 }
 
 fn validate_session_start(
@@ -294,6 +295,9 @@ fn validate_session_start(
         Ok(root) => root,
         Err(()) => return Ok(None),
     };
+    let Ok(tool_caller) = requested_tool_caller(context, tool_session) else {
+        return Ok(None);
+    };
     if context.frame.get("resumeSessionId").is_none() {
         return Ok(Some(SessionStartRequest {
             cwd,
@@ -301,6 +305,7 @@ fn validate_session_start(
             resume_path: None,
             subagent_of,
             root_ref,
+            tool_caller,
         }));
     }
     let resume_session_id = match requested_resume_session_id(context) {
@@ -316,7 +321,23 @@ fn validate_session_start(
         resume_path: Some(resume_path),
         subagent_of: None,
         root_ref: None,
+        tool_caller: None,
     }))
+}
+
+/// The remote agent whose tool calls a tool session runs; it is mailed when a detached job ends.
+fn requested_tool_caller(context: &CommandContext<'_>, tool_session: bool) -> Result<Option<String>, ()> {
+    let Some(caller) = context.frame.get("caller") else {
+        return Ok(None);
+    };
+    if tool_session && let Ok(Some(caller)) = remote_parent_ref(Some(caller)) {
+        return Ok(Some(encode_node_utf8(&caller)));
+    }
+    context.fail(
+        "invalid_request",
+        "caller requires a tool session and must be { hostId, sessionId, agentId } with non-empty strings without '/'",
+    );
+    Err(())
 }
 
 /// A dispatched child or a caller's tool session inherits the caller's root session.
@@ -510,11 +531,15 @@ async fn handle_start_session(context: &CommandContext<'_>) -> Result<(), JsStri
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remote_tool_grant_hash = grant_hash;
     }
+    let identity = ServerSessionIdentity {
+        root_ref: request.root_ref.as_deref(),
+        tool_caller: request.tool_caller.as_deref(),
+    };
     let session_id = register_started_worker(
         context.state,
         Arc::clone(&worker),
         request.resume_session_id.as_ref(),
-        request.root_ref.as_deref(),
+        identity,
     )
     .await?;
     if tool_session {
@@ -739,7 +764,13 @@ async fn start_branched_worker(
         None,
     )
     .await?;
-    let session_id = register_started_worker(context.state, worker, Some(&session_id), None).await?;
+    let session_id = register_started_worker(
+        context.state,
+        worker,
+        Some(&session_id),
+        ServerSessionIdentity::default(),
+    )
+    .await?;
     let session = find_session_summary(context.state, &session_id)?.ok_or("Started session was not listed")?;
     let mut data = JsObject::new();
     data.insert("session".into(), JsValue::Object(session));
@@ -751,11 +782,18 @@ async fn start_branched_worker(
     Ok(())
 }
 
+/// The tree root and remote caller a started session is registered with.
+#[derive(Clone, Copy, Default)]
+struct ServerSessionIdentity<'a> {
+    root_ref: Option<&'a str>,
+    tool_caller: Option<&'a str>,
+}
+
 async fn register_started_worker(
     state: &ServerState,
     worker: SharedWorker,
     resume_session_id: Option<&JsString>,
-    root_ref: Option<&str>,
+    identity: ServerSessionIdentity<'_>,
 ) -> Result<JsString, JsString> {
     let reservation = match reserve_starting_worker(state, &worker, resume_session_id) {
         Ok(reservation) => reservation,
@@ -764,7 +802,7 @@ async fn register_started_worker(
             return Err(error);
         }
     };
-    let result = register_ready_worker(state, &reservation, &worker, resume_session_id, root_ref).await;
+    let result = register_ready_worker(state, &reservation, &worker, resume_session_id, identity).await;
     if result.is_err() {
         remove_starting_worker(state, &reservation, &worker).await;
     }
@@ -776,7 +814,7 @@ async fn register_ready_worker(
     reservation: &JsString,
     worker: &SharedWorker,
     resume_session_id: Option<&JsString>,
-    root_ref: Option<&str>,
+    identity: ServerSessionIdentity<'_>,
 ) -> Result<JsString, JsString> {
     let session_id = verify_worker_start(worker, resume_session_id).await?;
     let (path, tool_session) = {
@@ -785,9 +823,15 @@ async fn register_ready_worker(
     };
     if let Some(path) = path {
         let db = super::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-        crate::core::session_control_db::register_server_session(&db, &path, root_ref, tool_session)
-            .map_err(|error| error.message().clone())?;
-    } else if root_ref.is_some() {
+        crate::core::session_control_db::register_server_session(
+            &db,
+            &path,
+            identity.root_ref,
+            tool_session,
+            identity.tool_caller,
+        )
+        .map_err(|error| error.message().clone())?;
+    } else if identity.root_ref.is_some() || identity.tool_caller.is_some() {
         return Err("Started session has no path".into());
     }
     install_started_worker(state, reservation, &session_id, Arc::clone(worker))?;
@@ -1107,7 +1151,7 @@ async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &
         executable.map(|p| (p.as_path(), MappedLaunch::Restore)),
     )
     .await?;
-    register_started_worker(state, worker, Some(session_id), None).await?;
+    register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;
     Ok(())
 }
 

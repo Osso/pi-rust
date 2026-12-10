@@ -31,7 +31,7 @@ fn fixture(broker_uid: u32) -> Fixture {
         conn.execute("INSERT INTO session_metadata (session_path,id,cwd,name,root_ref,created_at,modified_at,message_count,first_message,updated_at) VALUES (?,?,'/tmp','Test label','test-host/root','now','now',0,'','now')", [format!("/{session}.jsonl"), session.clone()])?;
         Ok(())
     }).unwrap();
-    register_server_session(&db, &format!("/{session}.jsonl").into(), None, false).unwrap();
+    register_server_session(&db, &format!("/{session}.jsonl").into(), None, false, None).unwrap();
     let identity = read_process_identity(std::process::id()).unwrap();
     let start = identity.start_time_ticks;
     let worker = JsString::from(session.as_str());

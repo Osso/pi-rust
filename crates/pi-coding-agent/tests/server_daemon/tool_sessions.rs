@@ -182,6 +182,46 @@ async fn start_tool_session(
     daemon_data(daemon_request(client, request).await)["session"].clone()
 }
 
+fn stored_tool_caller(fixture: &RealDaemonFixture, session_id: &str) -> Option<String> {
+    let connection = rusqlite::Connection::open(fixture.db().to_utf8_lossy()).unwrap();
+    connection
+        .query_row(
+            "SELECT tool_caller FROM session_metadata WHERE id = ?",
+            [session_id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// The caller is stored so the tool session's detached jobs can mail it when they finish.
+#[tokio::test]
+async fn a_tool_session_stores_its_caller_and_refuses_a_malformed_one() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let malformed = [
+        json!({"hostId":"laptop","sessionId":"a/b","agentId":"main"}),
+        json!({"hostId":"","sessionId":"caller","agentId":"main"}),
+        json!({"hostId":"laptop","sessionId":"caller"}),
+    ];
+    for caller in malformed {
+        let request =
+            json!({"id":"bad","type":"start_session","cwd":fixture.path("work"),"toolSession":true,"caller":caller});
+        let reply = daemon_request(&mut client, request).await;
+        assert_eq!(reply["error"]["code"], "invalid_request", "{caller}: {reply}");
+    }
+    let caller = json!({"hostId":"laptop","sessionId":"caller","agentId":"main"});
+    let request =
+        json!({"id":"good","type":"start_session","cwd":fixture.path("work"),"toolSession":true,"caller":caller});
+    let session = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    let session_id = session["sessionId"].as_str().unwrap();
+    assert_eq!(
+        stored_tool_caller(&fixture, session_id).as_deref(),
+        Some("pi-host://laptop/caller/main")
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 /// A live tool worker is not an abandoned empty session: the startup sweep of the next worker keeps its row.
 #[tokio::test]
 async fn a_running_tool_session_stays_live_and_keeps_its_row_when_another_worker_starts() {

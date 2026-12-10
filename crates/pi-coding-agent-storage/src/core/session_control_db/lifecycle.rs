@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use super::agents::{
-    PreparedTerminalTransport, TerminalAgentCasInput, has_active_persisted_descendant,
+    DetachedJobTerminalNotice, PreparedTerminalTransport, TerminalAgentCasInput, has_active_persisted_descendant,
     persist_prepared_terminal_transport, prepare_detached_agent_terminal_transport, update_terminal_agent_if_current,
 };
 use super::{
@@ -321,7 +321,6 @@ fn plan_detached_job_transition(
             stored_agent_revision(agent),
         )?))));
     }
-    let terminal_revision = stored_agent_revision(agent) + 1;
     let can_finalize = current_lifecycle == "running" || current_lifecycle == "cancelling";
     if !can_finalize || has_active_persisted_descendant(db, &session_path, &terminal.job_id)? {
         return Ok(Some(detached_job_preflight_error(
@@ -329,13 +328,13 @@ fn plan_detached_job_transition(
         )));
     }
     build_detached_job_finalization_plan(
+        db,
         session_path,
         agent_data,
         agent,
         ownership,
         terminal,
         terminal_lifecycle,
-        terminal_revision,
     )
 }
 
@@ -354,19 +353,21 @@ fn read_detached_job_agent_data(
 }
 
 fn build_detached_job_finalization_plan(
+    db: &Connection,
     session_path: String,
     agent_data: String,
     agent: &JsObject,
     ownership: &MultiAgentRuntimeOwnershipRow,
     terminal: &DetachedJobTerminalInput,
     terminal_lifecycle: &'static str,
-    terminal_revision: i64,
 ) -> Result<Option<FinalizePreflight>, ControlDbError> {
+    let terminal_revision = stored_agent_revision(agent) + 1;
     let context = js_format!("multi_agent_agents:{}#{}", session_path, terminal.job_id);
     let event_kind = format!("detached_job_{terminal_lifecycle}");
     let (terminal_agent_data, terminal_agent_snapshot) =
         serialize_detached_job_terminal_agent(agent, terminal, terminal_lifecycle, terminal_revision, &context)?;
     let terminal_transport = prepare_detached_job_owner_transport(
+        db,
         &session_path,
         agent,
         ownership,
@@ -400,6 +401,7 @@ fn serialize_detached_job_terminal_agent(
 }
 
 fn prepare_detached_job_owner_transport(
+    db: &Connection,
     session_path: &str,
     agent: &JsObject,
     ownership: &MultiAgentRuntimeOwnershipRow,
@@ -414,14 +416,16 @@ fn prepare_detached_job_owner_transport(
         agent_id: ownership.owner_agent_id.clone(),
         session_id: ownership.owner_session_id.clone().unwrap_or_default(),
     };
-    Ok(Some(prepare_detached_agent_terminal_transport(
-        session_path,
-        &terminal.job_id,
-        &owner,
+    let notice = DetachedJobTerminalNotice {
+        session_path: &JsString::from(session_path),
+        agent_id: &terminal.job_id,
+        owner: &owner,
         terminal_revision,
         event_kind,
-        &terminal.terminal_at,
-    )?))
+        terminal_at: &terminal.terminal_at,
+        output_path: Some(&terminal.output.path),
+    };
+    Ok(Some(prepare_detached_agent_terminal_transport(db, &notice)?))
 }
 
 fn stored_agent_revision(agent: &JsObject) -> i64 {

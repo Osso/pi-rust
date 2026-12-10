@@ -53,7 +53,7 @@ fn tool_session_rows_are_hidden_from_listings_but_found_by_id() {
     let js_db = JsString::from(db.as_str());
     write_session_metadata(db.as_str(), &metadata("/normal.jsonl", "normal", Some("shared"))).unwrap();
     write_session_metadata(db.as_str(), &metadata("/tool.jsonl", "tool", Some("shared"))).unwrap();
-    dbops::register_server_session(&js_db, &"/tool.jsonl".into(), None, true).unwrap();
+    dbops::register_server_session(&js_db, &"/tool.jsonl".into(), None, true, None).unwrap();
     // The worker keeps writing its own metadata; that upsert must not clear the marker.
     write_session_metadata(db.as_str(), &metadata("/tool.jsonl", "tool", Some("shared"))).unwrap();
 

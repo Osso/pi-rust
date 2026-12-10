@@ -8,13 +8,26 @@ use super::{ControlDbError, with_control_db, with_immediate_transaction};
 use pi_coding_agent_base::server_wire::server_host_id;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
-pub fn direct_remote_root(parent: &str) -> Option<String> {
-    let mut parts = parent.strip_prefix("pi-host://")?.split('/');
+/// An agent on another host, written as `pi-host://<host>/<session>/<agent>`.
+pub(crate) struct RemoteAgentRef<'a> {
+    pub(crate) host: &'a str,
+    pub(crate) session: &'a str,
+    pub(crate) agent: &'a str,
+}
+
+pub(crate) fn parse_remote_agent_ref(reference: &str) -> Option<RemoteAgentRef<'_>> {
+    let mut parts = reference.strip_prefix("pi-host://")?.split('/');
     let (host, session, agent) = (parts.next()?, parts.next()?, parts.next()?);
-    if host.is_empty() || session.is_empty() || agent.is_empty() || parts.next().is_some() {
+    let has_empty_part = host.is_empty() || session.is_empty() || agent.is_empty();
+    if has_empty_part || parts.next().is_some() {
         return None;
     }
-    Some(format!("{host}/{session}"))
+    Some(RemoteAgentRef { host, session, agent })
+}
+
+fn direct_remote_root(parent: &str) -> Option<String> {
+    let parent = parse_remote_agent_ref(parent)?;
+    Some(format!("{}/{}", parent.host, parent.session))
 }
 
 pub(super) fn resolve_metadata_root(db: &Connection, id: &str, parent: Option<&str>) -> Result<String, ControlDbError> {
@@ -91,16 +104,19 @@ pub fn read_session_root_ref(db_path: &JsString, id: &JsString) -> Result<Option
 }
 
 /// Marks a session as owned by `pi server`; a tool session is also hidden from session listings.
+/// A tool session also stores `tool_caller`, the `pi-host://` agent whose tool calls it runs;
+/// that agent receives the notices of the session's detached jobs.
 pub fn register_server_session(
     db_path: &JsString,
     path: &JsString,
     root: Option<&str>,
     tool_session: bool,
+    tool_caller: Option<&str>,
 ) -> Result<(), ControlDbError> {
     with_control_db(db_path, |db| {
         let changed = db.execute(
-            "UPDATE session_metadata SET root_ref = COALESCE(?, root_ref), server_managed = 1, tool_session = ? WHERE session_path = ?",
-            params![root, tool_session, encode_node_utf8(path)],
+            "UPDATE session_metadata SET root_ref = COALESCE(?, root_ref), server_managed = 1, tool_session = ?, tool_caller = ? WHERE session_path = ?",
+            params![root, tool_session, tool_caller, encode_node_utf8(path)],
         )?;
         if changed != 1 && (root.is_some() || tool_session) {
             return Err(ControlDbError::new(
@@ -109,6 +125,18 @@ pub fn register_server_session(
         }
         Ok(())
     })
+}
+
+/// The `pi-host://` caller stored for the tool session at `session_path`, if any.
+pub(crate) fn read_tool_session_caller(db: &Connection, session_path: &str) -> Result<Option<String>, ControlDbError> {
+    Ok(db
+        .query_row(
+            "SELECT tool_caller FROM session_metadata WHERE session_path = ? AND tool_session = 1",
+            [session_path],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten())
 }
 
 #[derive(Debug, serde::Serialize)]

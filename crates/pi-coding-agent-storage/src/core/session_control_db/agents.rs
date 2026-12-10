@@ -453,6 +453,7 @@ mod child_creation;
 mod dead_runtime_recovery;
 mod lifecycle;
 mod mailbox;
+mod remote_job_notice;
 mod runtime_ownership;
 mod state_reads;
 mod steering;

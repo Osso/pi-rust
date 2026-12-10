@@ -794,3 +794,7 @@ path = "tests/example_sdk_full_control.rs"
 [[test]]
 name = "example_sdk_skills"
 path = "tests/example_sdk_skills.rs"
+
+[[test]]
+name = "remote_job_notice"
+path = "tests/remote_job_notice.rs"

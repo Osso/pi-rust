@@ -9,6 +9,7 @@ This spec covers frozen `packages/coding-agent/src/core/agent-session-detached-t
 - [x] Build a completion entry only for a terminal agent with an originating tool-call ID. Prefer the worker ID, then use the persisted result ID; include summary and error only when present.
 - [x] Record the completion after an accepted runtime-mailbox message from that agent. Do not record a duplicate with the same agent and tool-call IDs.
 - [x] Preserve the existing custom-entry type, property order, optional fields, and JSONL data when writing and reopening persisted sessions.
+- [x] (2026-12-10, user-approved) A `host=<other machine>` bash call that is moved to the background on the remote tool worker notifies the calling session when it finishes: the remote host mails the caller's host, session and agent a plain-text system notice with the job ID, the outcome and the remote output path, as a local detached job notifies its owner session. Remote Pyrun `call_tool` never detaches and is out of scope. See [server](server.md) and [host relay](host-relay.md) for the `caller` field and the notice.
 
 ## How it works
 
