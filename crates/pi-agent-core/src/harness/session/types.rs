@@ -149,22 +149,14 @@ fn project_known_entry(raw: &JsObject) -> Option<KnownSessionEntry> {
                 active_tool_names,
             }
         }
-        Ok("compaction") => KnownSessionEntry::Compaction {
-            base,
-            summary: text("summary")?,
-            first_kept_entry_id: text("firstKeptEntryId")?,
-            tokens_before: raw.get("tokensBefore")?.as_f64()?,
-            duration_ms: raw.get("durationMs").and_then(JsValue::as_f64),
-            details: raw.get("details").cloned(),
-            from_hook: raw.get("fromHook").and_then(JsValue::as_bool),
-        },
-        Ok("branch_summary") => KnownSessionEntry::BranchSummary {
-            base,
-            from_id: text("fromId")?,
-            summary: text("summary")?,
-            details: raw.get("details").cloned(),
-            from_hook: raw.get("fromHook").and_then(JsValue::as_bool),
-        },
+        _ => return project_metadata_entry(raw, base, &kind),
+    })
+}
+
+fn project_metadata_entry(raw: &JsObject, base: SessionTreeEntryBase, kind: &JsString) -> Option<KnownSessionEntry> {
+    let text = |key: &str| raw.get(key).and_then(JsValue::as_string).cloned();
+    Some(match kind.to_utf8().as_deref() {
+        Ok("compaction" | "branch_summary") => return project_summary_entry(raw, base, kind),
         Ok("custom") => KnownSessionEntry::Custom {
             base,
             custom_type: text("customType")?,
@@ -189,6 +181,29 @@ fn project_known_entry(raw: &JsObject) -> Option<KnownSessionEntry> {
         Ok("leaf") => KnownSessionEntry::Leaf {
             base,
             target_id: text("targetId"),
+        },
+        _ => return None,
+    })
+}
+
+fn project_summary_entry(raw: &JsObject, base: SessionTreeEntryBase, kind: &JsString) -> Option<KnownSessionEntry> {
+    let text = |key: &str| raw.get(key).and_then(JsValue::as_string).cloned();
+    Some(match kind.to_utf8().as_deref() {
+        Ok("compaction") => KnownSessionEntry::Compaction {
+            base,
+            summary: text("summary")?,
+            first_kept_entry_id: text("firstKeptEntryId")?,
+            tokens_before: raw.get("tokensBefore")?.as_f64()?,
+            duration_ms: raw.get("durationMs").and_then(JsValue::as_f64),
+            details: raw.get("details").cloned(),
+            from_hook: raw.get("fromHook").and_then(JsValue::as_bool),
+        },
+        Ok("branch_summary") => KnownSessionEntry::BranchSummary {
+            base,
+            from_id: text("fromId")?,
+            summary: text("summary")?,
+            details: raw.get("details").cloned(),
+            from_hook: raw.get("fromHook").and_then(JsValue::as_bool),
         },
         _ => return None,
     })

@@ -153,17 +153,16 @@ async fn execute_tool_calls_sequential(
                 is_error,
             },
             Preparation::Prepared(prepared) => {
-                if is_aborted(signal) {
-                    FinalizedToolCallOutcome {
-                        tool_call: tool_call.clone(),
-                        result: create_error_tool_result("Operation aborted"),
-                        is_error: true,
-                    }
-                } else {
-                    let executed = execute_prepared_tool_call(prepared.clone(), signal, emit, started_at).await?;
-                    finalize_executed_tool_call(current_context, assistant_message, prepared, executed, config, signal)
-                        .await
-                }
+                execute_and_finalize_prepared(
+                    current_context,
+                    assistant_message,
+                    prepared,
+                    config,
+                    signal,
+                    emit,
+                    started_at,
+                )
+                .await?
             }
         };
         let finalized = cap_finalized_tool_call_outcome(finalized);
@@ -235,31 +234,42 @@ async fn build_parallel_entry(
             let signal = signal.cloned();
             let emit = Arc::clone(emit);
             Ok(FinalizedEntry::Pending(Box::pin(async move {
-                let finalized = if is_aborted(signal.as_ref()) {
-                    FinalizedToolCallOutcome {
-                        tool_call: prepared.tool_call.clone(),
-                        result: create_error_tool_result("Operation aborted"),
-                        is_error: true,
-                    }
-                } else {
-                    let executed =
-                        execute_prepared_tool_call(prepared.clone(), signal.as_ref(), &emit, started_at).await?;
-                    finalize_executed_tool_call(
-                        &current_context,
-                        &assistant_message,
-                        prepared,
-                        executed,
-                        &config,
-                        signal.as_ref(),
-                    )
-                    .await
-                };
+                let finalized = execute_and_finalize_prepared(
+                    &current_context,
+                    &assistant_message,
+                    prepared,
+                    &config,
+                    signal.as_ref(),
+                    &emit,
+                    started_at,
+                )
+                .await?;
                 let finalized = cap_finalized_tool_call_outcome(finalized);
                 emit_tool_execution_end(&finalized, started_at, &emit).await?;
                 Ok(finalized)
             })))
         }
     }
+}
+
+async fn execute_and_finalize_prepared(
+    current_context: &AgentContext,
+    assistant_message: &AssistantMessage,
+    prepared: PreparedToolCall,
+    config: &AgentLoopConfig,
+    signal: Option<&AbortSignal>,
+    emit: &FinalizingEventSink,
+    started_at: f64,
+) -> Result<FinalizedToolCallOutcome, AgentError> {
+    if is_aborted(signal) {
+        return Ok(FinalizedToolCallOutcome {
+            tool_call: prepared.tool_call.clone(),
+            result: create_error_tool_result("Operation aborted"),
+            is_error: true,
+        });
+    }
+    let executed = execute_prepared_tool_call(prepared.clone(), signal, emit, started_at).await?;
+    Ok(finalize_executed_tool_call(current_context, assistant_message, prepared, executed, config, signal).await)
 }
 
 async fn join_finalized_entries(entries: Vec<FinalizedEntry>) -> Result<Vec<FinalizedToolCallOutcome>, AgentError> {
@@ -530,13 +540,15 @@ async fn await_tool_execution<T: Send + 'static>(
     match await_with_abort(&mut task, signal).await {
         Ok(joined) => joined.map_err(|error| AgentError::new(error.to_string())),
         Err(error) => {
-            tokio::spawn(async move {
-                if let Err(error) = task.await {
-                    eprintln!("Detached tool execution failed: {error}");
-                }
-            });
+            tokio::spawn(observe_detached_tool(task));
             Err(error)
         }
+    }
+}
+
+async fn observe_detached_tool<T>(task: tokio::task::JoinHandle<T>) {
+    if let Err(error) = task.await {
+        eprintln!("Detached tool execution failed: {error}");
     }
 }
 

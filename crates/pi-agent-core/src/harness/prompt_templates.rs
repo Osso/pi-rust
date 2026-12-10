@@ -90,34 +90,30 @@ pub async fn load_prompt_templates(
     env: &dyn ExecutionEnv,
     paths: &[&JsString],
 ) -> Result<PromptTemplateLoadResult, NodeRejection> {
-    Ok({
-        let mut result = PromptTemplateLoadResult::default();
-        for path in paths {
-            let info = match separate_rejection(env.file_info(path).await)? {
-                Ok(info) => info,
-                Err(error) => {
-                    push_file_info_diagnostic(&mut result.diagnostics, &error, path);
-                    continue;
-                }
-            };
-            match resolve_kind(env, &info, &mut result.diagnostics).await? {
-                Some(FileKind::Directory) => {
-                    let directory = load_templates_from_dir(env, &info.path).await?;
-                    result.prompt_templates.extend(directory.prompt_templates);
-                    result.diagnostics.extend(directory.diagnostics);
-                }
-                Some(FileKind::File) if info.name.ends_with(".md") => {
-                    let (prompt_template, diagnostics) = load_template_from_file(env, &info.path, &info.name).await?;
-                    if let Some(prompt_template) = prompt_template {
-                        result.prompt_templates.push(prompt_template);
-                    }
-                    result.diagnostics.extend(diagnostics);
-                }
-                _ => {}
+    let mut result = PromptTemplateLoadResult::default();
+    for path in paths {
+        let info = match separate_rejection(env.file_info(path).await)? {
+            Ok(info) => info,
+            Err(error) => {
+                push_file_info_diagnostic(&mut result.diagnostics, &error, path);
+                continue;
             }
+        };
+        match resolve_kind(env, &info, &mut result.diagnostics).await? {
+            Some(FileKind::Directory) => {
+                let directory = load_templates_from_dir(env, &info.path).await?;
+                result.prompt_templates.extend(directory.prompt_templates);
+                result.diagnostics.extend(directory.diagnostics);
+            }
+            Some(FileKind::File) if info.name.ends_with(".md") => {
+                let (prompt_template, diagnostics) = load_template_from_file(env, &info.path, &info.name).await?;
+                result.prompt_templates.extend(prompt_template);
+                result.diagnostics.extend(diagnostics);
+            }
+            _ => {}
         }
-        result
-    })
+    }
+    Ok(result)
 }
 
 /// Load prompt templates from source-tagged paths.

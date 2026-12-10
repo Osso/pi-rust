@@ -111,55 +111,84 @@ fn decode_content_index(value: Option<&JsValue>) -> Result<usize, serde_json::Er
 fn decode_proxy_event(value: &JsValue) -> Result<ProxyAssistantMessageEvent, serde_json::Error> {
     use ProxyAssistantMessageEvent as Event;
     let kind: JsString = proxy_field(value, "type")?;
+    match kind.to_utf8().as_deref() {
+        Ok("start") => Ok(Event::Start),
+        Ok(kind @ ("text_start" | "text_delta" | "text_end")) => decode_proxy_text_event(value, kind),
+        Ok(kind @ ("thinking_start" | "thinking_delta" | "thinking_end")) => decode_proxy_thinking_event(value, kind),
+        Ok(kind @ ("toolcall_start" | "toolcall_delta" | "toolcall_end")) => decode_proxy_tool_event(value, kind),
+        Ok("done") => Ok(Event::Done {
+            reason: proxy_field(value, "reason")?,
+            usage: proxy_field(value, "usage")?,
+        }),
+        Ok("error") => Ok(Event::Error {
+            reason: proxy_field(value, "reason")?,
+            error_message: optional_proxy_field(value, "errorMessage")?,
+            usage: proxy_field(value, "usage")?,
+        }),
+        _ => Ok(Event::Unknown { kind }),
+    }
+}
+
+fn decode_proxy_text_event(value: &JsValue, kind: &str) -> Result<ProxyAssistantMessageEvent, serde_json::Error> {
+    use ProxyAssistantMessageEvent as Event;
     let index = || decode_content_index(value.get("contentIndex"));
     let delta = || proxy_field(value, "delta");
     let signature = || optional_proxy_field(value, "contentSignature");
-    Ok(match kind.to_utf8().as_deref() {
-        Ok("start") => Event::Start,
-        Ok("text_start") => Event::TextStart {
+    Ok(match kind {
+        "text_start" => Event::TextStart {
             content_index: index()?,
         },
-        Ok("text_delta") => Event::TextDelta {
-            content_index: index()?,
-            delta: delta()?,
-        },
-        Ok("text_end") => Event::TextEnd {
-            content_index: index()?,
-            content_signature: signature()?,
-        },
-        Ok("thinking_start") => Event::ThinkingStart {
-            content_index: index()?,
-        },
-        Ok("thinking_delta") => Event::ThinkingDelta {
+        "text_delta" => Event::TextDelta {
             content_index: index()?,
             delta: delta()?,
         },
-        Ok("thinking_end") => Event::ThinkingEnd {
+        "text_end" => Event::TextEnd {
             content_index: index()?,
             content_signature: signature()?,
         },
-        Ok("toolcall_start") => Event::ToolcallStart {
+        _ => unreachable!("text event"),
+    })
+}
+
+fn decode_proxy_thinking_event(value: &JsValue, kind: &str) -> Result<ProxyAssistantMessageEvent, serde_json::Error> {
+    use ProxyAssistantMessageEvent as Event;
+    let index = || decode_content_index(value.get("contentIndex"));
+    let delta = || proxy_field(value, "delta");
+    let signature = || optional_proxy_field(value, "contentSignature");
+    Ok(match kind {
+        "thinking_start" => Event::ThinkingStart {
+            content_index: index()?,
+        },
+        "thinking_delta" => Event::ThinkingDelta {
+            content_index: index()?,
+            delta: delta()?,
+        },
+        "thinking_end" => Event::ThinkingEnd {
+            content_index: index()?,
+            content_signature: signature()?,
+        },
+        _ => unreachable!("thinking event"),
+    })
+}
+
+fn decode_proxy_tool_event(value: &JsValue, kind: &str) -> Result<ProxyAssistantMessageEvent, serde_json::Error> {
+    use ProxyAssistantMessageEvent as Event;
+    let index = || decode_content_index(value.get("contentIndex"));
+    let delta = || proxy_field(value, "delta");
+    Ok(match kind {
+        "toolcall_start" => Event::ToolcallStart {
             content_index: index()?,
             id: proxy_field(value, "id")?,
             tool_name: proxy_field(value, "toolName")?,
         },
-        Ok("toolcall_delta") => Event::ToolcallDelta {
+        "toolcall_delta" => Event::ToolcallDelta {
             content_index: index()?,
             delta: delta()?,
         },
-        Ok("toolcall_end") => Event::ToolcallEnd {
+        "toolcall_end" => Event::ToolcallEnd {
             content_index: index()?,
         },
-        Ok("done") => Event::Done {
-            reason: proxy_field(value, "reason")?,
-            usage: proxy_field(value, "usage")?,
-        },
-        Ok("error") => Event::Error {
-            reason: proxy_field(value, "reason")?,
-            error_message: optional_proxy_field(value, "errorMessage")?,
-            usage: proxy_field(value, "usage")?,
-        },
-        _ => Event::Unknown { kind },
+        _ => unreachable!("tool event"),
     })
 }
 
