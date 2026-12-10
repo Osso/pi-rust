@@ -386,7 +386,28 @@ pub struct MultiAgentRuntimeOwnershipIdentity {
 
 /// `getControlDbPath(directory = getUserStateRoot())`.
 pub fn get_control_db_path(directory: impl Into<JsString>) -> JsString {
-    crate::utils::paths::node_join(directory, "control.sqlite")
+    let path = crate::utils::paths::node_join(directory, "control.sqlite");
+    assert_test_avoids_real_control_db(&path);
+    path
+}
+
+/// A unit test, or any process under the cargo test runner (`scripts/test-sandbox.py` sets
+/// `PI_TEST_GUARD_NESTED` for every test binary and the `pi` children it spawns), must not
+/// resolve the user's real control DB. The real home comes from the passwd entry, so a test
+/// that only overrides `HOME` still trips.
+fn assert_test_avoids_real_control_db(path: &JsString) {
+    if !cfg!(test) && std::env::var_os("PI_TEST_GUARD_NESTED").is_none() {
+        return;
+    }
+    let Ok(Some(user)) = nix::unistd::User::from_uid(nix::unistd::Uid::current()) else {
+        return;
+    };
+    let real = user.dir.join(".local/state/pi/control.sqlite");
+    assert!(
+        std::path::Path::new(&encode_node_utf8(path)) != real,
+        "test resolved the real control DB {}; set PI_CODING_AGENT_STATE_DIR or pass a temporary path",
+        real.display()
+    );
 }
 
 pub(crate) fn runtime_mailbox_agent_id_key(agent_id: Option<&JsString>) -> JsString {
@@ -485,5 +506,26 @@ mod tests {
         assert_eq!(&incarnation[14..15], "4");
         assert!(matches!(&incarnation[19..20], "8" | "9" | "a" | "b"));
         assert_eq!(get_runtime_process_instance_id().unwrap(), instance);
+    }
+
+    fn real_state_root() -> String {
+        let user = nix::unistd::User::from_uid(nix::unistd::Uid::current())
+            .expect("passwd lookup")
+            .expect("passwd entry");
+        user.dir.join(".local/state/pi").display().to_string()
+    }
+
+    #[test]
+    #[should_panic(expected = "test resolved the real control DB")]
+    fn test_guard_rejects_the_real_control_db() {
+        get_control_db_path(real_state_root());
+    }
+
+    #[test]
+    fn test_guard_allows_a_temporary_control_db() {
+        assert_eq!(
+            get_control_db_path("/tmp/pi-guard/state"),
+            "/tmp/pi-guard/state/control.sqlite"
+        );
     }
 }

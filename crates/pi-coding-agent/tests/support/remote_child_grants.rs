@@ -365,7 +365,7 @@ async fn exercise_root_dispatch(listener: &UnixListener, agent_dir: &Path) {
         .set_metadata_control_db_path(Some(&db), Default::default())
         .unwrap();
     let persisted_root = "original-host/original-root";
-    register_server_session(&db, manager.get_session_file().unwrap(), Some(persisted_root)).unwrap();
+    register_server_session(&db, manager.get_session_file().unwrap(), Some(persisted_root), false).unwrap();
     let parent_id = manager.get_session_id().to_utf8_lossy();
     let (_runner, ctx) = fixture_context(&test, manager);
     let case = Scenario {

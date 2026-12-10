@@ -119,6 +119,8 @@ pub struct Args {
     pub subagent_of: Option<String>,
     pub no_session: Option<bool>,
     pub no_supervisor: Option<bool>,
+    /// Hidden RPC worker started by `pi server` for remote tool calls; it never starts model turns on its own.
+    pub tool_session: bool,
     /// Native because the self-restart handoff replaces it with a persisted session path.
     pub session: Option<JsString>,
     pub session_id: Option<String>,
@@ -319,6 +321,7 @@ fn parse_session_flags(arg: &str, next: Option<&str>, index: &mut usize, result:
         "--resume" | "-r" => result.resume = Some(true),
         "--no-session" => result.no_session = Some(true),
         "--no-supervisor" => result.no_supervisor = Some(true),
+        "--tool-session" => result.tool_session = true,
         _ => return parse_session_value(arg, next, index, result),
     }
     true
@@ -677,6 +680,7 @@ fn render_help(extension_flags: &[ExtensionFlag], chalk: &Chalk) -> String {
   --no-supervisor                Standalone worker; requires --no-session; no orchestration or Supervisor
   --name, -n <name>              Set session display name
   --subagent-of <ref>            Start the new session as a sub-agent of <ref>, hidden from -r (used by pi server)
+  --tool-session                 Remote tool worker; ignores mailbox and channel wakes (used by pi server)
   --models <patterns>            Comma-separated model patterns for Ctrl+P cycling
                                  Supports globs (anthropic/*, *sonnet*) and fuzzy matching
   --no-tools, -nt                Disable all tools except end_turn by default (built-in and extension)

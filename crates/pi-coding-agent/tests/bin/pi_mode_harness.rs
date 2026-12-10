@@ -425,6 +425,7 @@ async fn build_runtime(
             multi_agent_store: None,
             on_shared_channel_message_delivered: None,
             session_start_event: None,
+            disable_runtime_coordination_inbound: false,
         })
         .await
         .expect("session");
@@ -549,6 +550,7 @@ fn replacement_runtime_factory(
                         multi_agent_store: None,
                         on_shared_channel_message_delivered: None,
                         session_start_event: options.session_start_event,
+                        disable_runtime_coordination_inbound: false,
                     })
                     .await?;
                     (created.session, created.model_fallback_message)

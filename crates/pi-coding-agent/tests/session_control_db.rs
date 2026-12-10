@@ -134,6 +134,103 @@ fn session_root_reference_survives_metadata_refresh_and_archive() {
     assert_eq!(root("/main.jsonl"), format!("{host}/main"));
 }
 
+fn metadata_ids(rows: Vec<dbops::SessionMetadata>) -> Vec<String> {
+    rows.into_iter().map(|row| row.id.to_utf8_lossy()).collect()
+}
+
+#[test]
+fn tool_session_rows_are_hidden_from_listings_but_found_by_id() {
+    let (_directory, db) = temp_db();
+    let js_db = JsString::from(db.as_str());
+    write_session_metadata(db.as_str(), &metadata("/normal.jsonl", "normal", Some("shared"))).unwrap();
+    write_session_metadata(db.as_str(), &metadata("/tool.jsonl", "tool", Some("shared"))).unwrap();
+    dbops::register_server_session(&js_db, &"/tool.jsonl".into(), None, true).unwrap();
+    // The worker keeps writing its own metadata; that upsert must not clear the marker.
+    write_session_metadata(db.as_str(), &metadata("/tool.jsonl", "tool", Some("shared"))).unwrap();
+
+    let main = dbops::ResumeSessionMetadataOptions {
+        archived: false,
+        cwd: None,
+        session_path_prefix: None,
+    };
+    let normal_only = vec!["normal".to_owned()];
+    assert_eq!(
+        metadata_ids(dbops::list_resume_session_metadata(db.as_str(), &main).unwrap()),
+        normal_only
+    );
+    let main_ids = dbops::list_active_main_session_ids(db.as_str()).unwrap();
+    assert_eq!(main_ids, vec![JsString::from("normal")]);
+    assert_eq!(
+        metadata_ids(list_active_session_metadata(db.as_str()).unwrap()),
+        normal_only
+    );
+    assert_eq!(
+        metadata_ids(dbops::find_active_session_metadata_by_id(db.as_str(), "tool").unwrap()),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        metadata_ids(dbops::find_active_session_metadata_by_name(db.as_str(), "shared").unwrap()),
+        normal_only
+    );
+    assert_eq!(
+        archive_sessions_older_than(db.as_str(), "2027-01-01T00:00:00.000Z").unwrap(),
+        vec![JsString::from("/normal.jsonl")]
+    );
+    // Exact-ID and unfiltered reads keep the tool session for attach, attestation and inspection.
+    assert_eq!(
+        metadata_ids(dbops::list_active_session_metadata_by_id(&js_db, &"tool".into()).unwrap()),
+        vec!["tool"]
+    );
+    assert_eq!(metadata_ids(list_session_metadata(db.as_str()).unwrap()).len(), 2);
+
+    archive_session(db.as_str(), "/normal.jsonl").unwrap();
+    archive_session(db.as_str(), "/tool.jsonl").unwrap();
+    assert_eq!(
+        metadata_ids(list_archived_session_metadata(db.as_str()).unwrap()),
+        normal_only
+    );
+    let archived = dbops::ResumeSessionMetadataOptions { archived: true, ..main };
+    assert_eq!(
+        metadata_ids(dbops::list_resume_session_metadata(db.as_str(), &archived).unwrap()),
+        normal_only
+    );
+}
+
+#[test]
+fn an_old_control_db_gains_the_tool_session_column() {
+    let (_directory, db) = temp_db();
+    write_session_metadata(db.as_str(), &metadata("/old.jsonl", "old", None)).unwrap();
+    let connection = rusqlite::Connection::open(&db).unwrap();
+    connection
+        .execute_batch("ALTER TABLE session_metadata DROP COLUMN tool_session;")
+        .unwrap();
+    let has_column = || -> bool {
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('session_metadata') WHERE name = 'tool_session'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .unwrap()
+            == 1
+    };
+    assert!(!has_column());
+
+    assert_eq!(
+        metadata_ids(list_active_session_metadata(db.as_str()).unwrap()),
+        vec!["old"]
+    );
+    assert!(has_column());
+    let marker: i64 = connection
+        .query_row(
+            "SELECT tool_session FROM session_metadata WHERE id = 'old'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(marker, 0);
+}
+
 #[test]
 fn foreign_root_state_follows_the_local_sessions_of_the_tree() {
     let (_directory, db) = temp_db();

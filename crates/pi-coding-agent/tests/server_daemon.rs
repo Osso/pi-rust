@@ -19,6 +19,8 @@ mod device_push;
 mod session_attestation;
 #[path = "server_daemon/slow_update_poll.rs"]
 mod slow_update_poll;
+#[path = "server_daemon/tool_sessions.rs"]
+mod tool_sessions;
 
 struct RealDaemonFixture {
     root: tempfile::TempDir,
@@ -313,7 +315,6 @@ async fn crashed_session_workers_are_logged_restarted_and_then_given_up() {
 #[tokio::test]
 async fn native_gap_tool_owner_stop_finishes_before_daemon_shutdown() {
     use pi_coding_agent::core::runtime_process::{read_process_identity, read_process_identity_liveness};
-    use pi_coding_agent::core::session_control_db::{RuntimeMailboxAddress, read_runtime_mailbox_listener};
     use rustix::process::{Pid, Signal, kill_process};
     use serde_json::json;
 
@@ -346,28 +347,20 @@ async fn native_gap_tool_owner_stop_finishes_before_daemon_shutdown() {
         .await,
     )["session"]
         .clone();
-    let address = RuntimeMailboxAddress {
-        session_id: worker["sessionId"].as_str().unwrap().into(),
-        agent_id: None,
-    };
-    let listener = read_runtime_mailbox_listener(fixture.db(), &address).unwrap().unwrap();
-    let identity = read_process_identity(listener.pid).unwrap();
-    let pid = Pid::from_raw(listener.pid as i32).unwrap();
+    let worker_pid = worker_child_pid(&daemon);
+    let identity = read_process_identity(worker_pid as u32).unwrap();
+    let pid = Pid::from_raw(worker_pid).unwrap();
     kill_process(pid, Signal::STOP).unwrap();
     let resume = ResumeOnDrop(pid);
     owner.kill().await.unwrap();
-    // The worker becomes external when the daemon starts stopping it. SIGSTOP keeps it alive.
+    // The daemon drops the worker from its map when it starts stopping it. SIGSTOP keeps it alive.
+    // A tool session is never listed, so ask the one command that reports a worker the daemon no longer owns.
+    let probe = json!({
+        "id":"probe","type":"store_remote_grant","sessionId":worker["sessionId"],
+        "grantorHostId":"probe-host","token":"probe-token"
+    });
     tokio::time::timeout(Duration::from_secs(20), async {
-        loop {
-            let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_sessions"})).await);
-            if list["sessions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|session| session["sessionId"] == worker["sessionId"] && session["owner"] == "external")
-            {
-                break;
-            }
+        while daemon_request(&mut client, probe.clone()).await["error"]["code"] != "not_managed" {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })

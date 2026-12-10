@@ -307,6 +307,7 @@ async fn services_and_from_services_create_a_working_session() {
         multi_agent_store: None,
         on_shared_channel_message_delivered: None,
         session_start_event: None,
+        disable_runtime_coordination_inbound: false,
     })
     .await
     .expect("session");

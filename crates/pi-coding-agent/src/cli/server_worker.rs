@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdout, Command};
@@ -174,11 +174,10 @@ fn summarize_entries(
         .collect())
 }
 
-/// Directory entries that `list_sessions` must not show.
+/// Directory entries that `list_sessions` must not show. Tool sessions are absent from the
+/// directory itself: their persisted `tool_session` marker excludes them from listings.
 #[derive(Default)]
 struct HiddenSessions {
-    /// Remote tool workers.
-    tool_session_ids: IndexSet<JsString>,
     /// Workers still starting: their session ID is unknown until `get_state` answers,
     /// so their directory entry is matched by process ID instead of shown as external.
     starting_pids: HashSet<u32>,
@@ -186,8 +185,7 @@ struct HiddenSessions {
 
 impl HiddenSessions {
     fn hides(&self, entry: &SessionDirectoryEntry) -> bool {
-        self.tool_session_ids.contains(&entry.session_id)
-            || entry.pid.is_some_and(|pid| self.starting_pids.contains(&pid))
+        entry.pid.is_some_and(|pid| self.starting_pids.contains(&pid))
     }
 }
 
@@ -195,9 +193,6 @@ fn hidden_sessions(workers: &IndexMap<JsString, SharedWorker>) -> HiddenSessions
     let mut hidden = HiddenSessions::default();
     for worker in workers.values() {
         let worker = worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if worker.tool_session {
-            hidden.tool_session_ids.insert(worker.session_id.clone());
-        }
         if worker.session_id.is_empty()
             && let Some(pid) = worker.pid
         {
@@ -665,12 +660,14 @@ pub enum MappedLaunch {
 }
 
 /// Starts a native `pi --mode rpc` worker and supervises its standard streams and exit.
+/// A tool session worker gets `--tool-session`, so it never starts a model turn on its own.
 pub async fn start_worker(
     default_executable: &std::path::Path,
     cwd: JsString,
     resume_path: Option<JsString>,
     name: Option<JsString>,
     subagent_of: Option<JsString>,
+    tool_session: bool,
     mapped: Option<(&std::path::Path, MappedLaunch)>,
 ) -> Result<SharedWorker, JsString> {
     let executable = mapped.map_or(default_executable, |(path, _)| path);
@@ -694,8 +691,12 @@ pub async fn start_worker(
     if let Some(parent) = subagent_of.as_ref().filter(|parent| !parent.is_empty()) {
         command.arg("--subagent-of").arg(encode_node_utf8(parent));
     }
-
-    spawn_worker_command(&mut command, cwd, name, mapped.map(|(_, launch)| launch))
+    if tool_session {
+        command.arg("--tool-session");
+    }
+    let worker = spawn_worker_command(&mut command, cwd, name, mapped.map(|(_, launch)| launch))?;
+    worker.lock().expect("worker state lock").tool_session = tool_session;
+    Ok(worker)
 }
 
 fn spawn_worker_command(

@@ -1,0 +1,174 @@
+//! Tool sessions stay out of every session listing once their worker has stopped.
+
+use super::*;
+use pi_coding_agent::core::session_control_db::{
+    EnqueueStoredRuntimeMailboxMessageInput, PostSharedChannelMessageInput, RuntimeMailboxAddress, SessionMetadata,
+    enqueue_stored_runtime_mailbox_message, list_active_session_metadata_by_id, notify_runtime_mailbox_recipient,
+    post_shared_channel_message,
+};
+use pi_coding_agent::core::session_directory::{SessionDirectoryOptions, list_sessions};
+use pi_coding_agent::core::session_manager::SessionManager;
+use serde_json::json;
+
+/// Runs one model turn so the transcript persists, then stops the worker.
+async fn start_prompt_and_stop(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+    provider: &MockProvider,
+    name: &str,
+    tool_session: bool,
+) -> SessionMetadata {
+    let request = json!({"id":name,"type":"start_session","cwd":fixture.path("work"),"toolSession":tool_session});
+    let session = daemon_data(daemon_request(client, request).await)["session"].clone();
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"});
+    daemon_data(daemon_request(client, attach).await);
+    worker_rpc(client, &session, json!({"type":"prompt","message":"Run a tool"})).await;
+    let (stream, _) = provider.request().await;
+    reply_with_tool(stream, "done", "end_turn", json!({"reason":"done"}), Some("Done.")).await;
+    daemon_event(client, |frame| frame["event"]["type"] == "agent_settled").await;
+    let stop = json!({
+        "id":format!("stop-{name}"),"type":"stop_session","sessionId":session["sessionId"],
+        "runtimeInstanceId":session["runtimeInstanceId"]
+    });
+    daemon_data(daemon_request(client, stop).await);
+    let id = session["sessionId"].as_str().unwrap();
+    // Exact-ID lookups still find a tool session, so attach and attestation keep working.
+    let mut rows = list_active_session_metadata_by_id(&fixture.db(), &id.into()).unwrap();
+    assert_eq!(rows.len(), 1, "{name} has one metadata row");
+    rows.remove(0)
+}
+
+async fn listed_server_ids(client: &mut tokio::io::BufReader<UnixStream>, expected: &str) -> Vec<String> {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let data = daemon_data(daemon_request(client, json!({"id":"list","type":"list_sessions"})).await);
+            let ids = data["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|session| session["sessionId"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            if ids.iter().any(|id| id == expected) {
+                return ids;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the normal session is listed")
+}
+
+fn directory_ids(fixture: &RealDaemonFixture, include_subagents: bool) -> Vec<String> {
+    let options = SessionDirectoryOptions {
+        include_ended: Some(true),
+        include_subagents: Some(include_subagents),
+        ..SessionDirectoryOptions::default()
+    };
+    list_sessions(&fixture.db(), &options)
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.session_id.to_utf8_lossy())
+        .collect()
+}
+
+fn session_manager_ids(fixture: &RealDaemonFixture, session: &SessionMetadata) -> Vec<String> {
+    let path = std::path::PathBuf::from(session.session_path.to_utf8_lossy());
+    let session_dir: pi_js_compat::js_json::JsString = path.parent().unwrap().to_str().unwrap().into();
+    SessionManager::list(&session.cwd, Some(&session_dir), None, Some(&fixture.db()))
+        .unwrap()
+        .into_iter()
+        .map(|info| info.id.to_utf8_lossy())
+        .collect()
+}
+
+fn assert_only_normal_listed(ids: &[String], normal: &SessionMetadata, tool: &SessionMetadata, listing: &str) {
+    assert!(
+        ids.contains(&normal.id.to_utf8_lossy()),
+        "{listing} lists the normal session: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&tool.id.to_utf8_lossy()),
+        "{listing} hides the tool session: {ids:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_stopped_tool_session_stays_out_of_listings_after_a_daemon_restart() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let normal = start_prompt_and_stop(&fixture, &mut client, &provider, "normal", false).await;
+    let tool = start_prompt_and_stop(&fixture, &mut client, &provider, "tool", true).await;
+
+    let ids = listed_server_ids(&mut client, &normal.id.to_utf8_lossy()).await;
+    assert_only_normal_listed(&ids, &normal, &tool, "server list_sessions");
+    assert_only_normal_listed(&directory_ids(&fixture, false), &normal, &tool, "session directory");
+    assert_only_normal_listed(
+        &directory_ids(&fixture, true),
+        &normal,
+        &tool,
+        "directory with sub-agents",
+    );
+    assert_only_normal_listed(
+        &session_manager_ids(&fixture, &normal),
+        &normal,
+        &tool,
+        "SessionManager::list",
+    );
+
+    drop(client);
+    fixture.stop(&mut server).await;
+    let (mut server, mut client) = fixture.start().await;
+    let ids = listed_server_ids(&mut client, &normal.id.to_utf8_lossy()).await;
+    assert_only_normal_listed(&ids, &normal, &tool, "server list_sessions after restart");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+/// Mail and a channel post for `session_id`, then the signal a sender uses to wake an idle recipient.
+fn wake_with_mail_and_channel_post(fixture: &RealDaemonFixture, session_id: &str) {
+    let recipient = RuntimeMailboxAddress {
+        session_id: session_id.into(),
+        agent_id: None,
+    };
+    let mail: EnqueueStoredRuntimeMailboxMessageInput = serde_json::from_value(json!({
+        "kind":"reply","recipient":{"sessionId":session_id,"agentId":null},
+        "sender":{"sessionId":"sender","agentId":null},
+        "storeRef":{"sessionPath":"/sender.jsonl","messageId":"job-done"},
+        "message":{"id":"job-done","kind":"reply","status":"pending","fromAgentId":"main","toAgentId":"main",
+            "body":"Background job finished","createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}
+    }))
+    .unwrap();
+    enqueue_stored_runtime_mailbox_message(fixture.db(), &mail).unwrap();
+    let post = PostSharedChannelMessageInput {
+        sender: RuntimeMailboxAddress {
+            session_id: "sender".into(),
+            agent_id: None,
+        },
+        body: "restart after build".into(),
+    };
+    post_shared_channel_message(fixture.db(), &post).unwrap();
+    notify_runtime_mailbox_recipient(fixture.db(), &recipient).unwrap();
+}
+
+#[tokio::test]
+async fn a_tool_session_worker_ignores_mailbox_and_channel_wakes() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    std::fs::write(fixture.path("work/note.txt"), "tool output\n").unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let request = json!({"id":"tool","type":"start_session","cwd":fixture.path("work"),"toolSession":true});
+    let tool = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":tool["sessionId"],"mode":"control"});
+    daemon_data(daemon_request(&mut client, attach).await);
+
+    wake_with_mail_and_channel_post(&fixture, tool["sessionId"].as_str().unwrap());
+    let model_request = tokio::time::timeout(Duration::from_secs(5), provider.listener.accept()).await;
+    assert!(model_request.is_err(), "a tool session started a model turn");
+
+    let call = json!({"type":"call_tool","toolName":"read","params":{"path":fixture.path("work/note.txt")}});
+    let result = worker_rpc(&mut client, &tool, call).await;
+    assert_eq!(result["result"]["content"][0]["text"], "tool output\n", "{result}");
+    drop(client);
+    fixture.stop(&mut server).await;
+}

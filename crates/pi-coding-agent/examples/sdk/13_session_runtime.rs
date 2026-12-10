@@ -65,6 +65,7 @@ fn create_factory(options: CreateAgentSessionOptions) -> CreateAgentSessionRunti
                 multi_agent_store: None,
                 on_shared_channel_message_delivered: None,
                 session_start_event: request.session_start_event,
+                disable_runtime_coordination_inbound: false,
             })
             .await?;
             Ok(CreateAgentSessionRuntimeResult {

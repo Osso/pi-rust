@@ -131,6 +131,7 @@ pub fn read_architect_snapshot(control_db_path: &JsString) -> Result<ArchitectSn
 					AND health.checked_generation = health.agent_generation
 					AND julianday(health.last_active_at) >= julianday('now', '-5 minutes')
 					AND metadata.is_subagent = 0
+					AND metadata.tool_session = 0
 					AND metadata.id <> ?
 			)
 			SELECT id, cwd, name, goal_json, is_subagent

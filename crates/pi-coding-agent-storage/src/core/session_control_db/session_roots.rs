@@ -90,14 +90,22 @@ pub fn read_session_root_ref(db_path: &JsString, id: &JsString) -> Result<Option
     })
 }
 
-pub fn register_server_session(db_path: &JsString, path: &JsString, root: Option<&str>) -> Result<(), ControlDbError> {
+/// Marks a session as owned by `pi server`; a tool session is also hidden from session listings.
+pub fn register_server_session(
+    db_path: &JsString,
+    path: &JsString,
+    root: Option<&str>,
+    tool_session: bool,
+) -> Result<(), ControlDbError> {
     with_control_db(db_path, |db| {
         let changed = db.execute(
-            "UPDATE session_metadata SET root_ref = COALESCE(?, root_ref), server_managed = 1 WHERE session_path = ?",
-            params![root, encode_node_utf8(path)],
+            "UPDATE session_metadata SET root_ref = COALESCE(?, root_ref), server_managed = 1, tool_session = ? WHERE session_path = ?",
+            params![root, tool_session, encode_node_utf8(path)],
         )?;
-        if changed != 1 && root.is_some() {
-            return Err(ControlDbError::new("Session metadata is missing for root reference"));
+        if changed != 1 && (root.is_some() || tool_session) {
+            return Err(ControlDbError::new(
+                "Session metadata is missing for root reference or tool session",
+            ));
         }
         Ok(())
     })

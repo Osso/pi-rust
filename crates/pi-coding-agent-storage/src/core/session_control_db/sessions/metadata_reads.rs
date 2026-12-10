@@ -208,6 +208,7 @@ fn query_resume_session_metadata(
             "archived_at IS NULL"
         },
         "is_subagent = 0",
+        "tool_session = 0",
     ];
     // Sorting archived main rows is cheaper than walking the global time index, which includes subagents.
     let index = if options.archived {
@@ -235,7 +236,7 @@ fn query_resume_session_metadata(
     Ok(rows.into_iter().map(session_metadata_from_row).collect())
 }
 
-/// `listActiveSessionMetadata`.
+/// `listActiveSessionMetadata`: non-archived main and sub-agent sessions, without tool sessions.
 pub fn list_active_session_metadata(
     control_db_path: impl Into<JsString>,
 ) -> Result<Vec<SessionMetadata>, ControlDbError> {
@@ -279,7 +280,7 @@ pub fn list_active_main_session_ids(control_db_path: impl Into<JsString>) -> Res
     with_control_db(&control_db_path.into(), |db| {
         let mut statement = db.prepare(
             "SELECT id FROM session_metadata INDEXED BY session_metadata_main_idx
-             WHERE archived_at IS NULL AND is_subagent = 0",
+             WHERE archived_at IS NULL AND is_subagent = 0 AND tool_session = 0",
         )?;
         Ok(statement
             .query_map([], |row| row.get::<_, String>(0).map(JsString::from))?
@@ -287,7 +288,7 @@ pub fn list_active_main_session_ids(control_db_path: impl Into<JsString>) -> Res
     })
 }
 
-/// `listArchivedSessionMetadata`.
+/// `listArchivedSessionMetadata`: archived sessions, without tool sessions.
 pub fn list_archived_session_metadata(
     control_db_path: impl Into<JsString>,
 ) -> Result<Vec<SessionMetadata>, ControlDbError> {
@@ -301,8 +302,8 @@ fn list_session_metadata_by_archive_state(
     with_control_db(control_db_path, |db| {
         let archive_clause = match archived {
             None => "",
-            Some(true) => "WHERE archived_at IS NOT NULL",
-            Some(false) => "WHERE archived_at IS NULL",
+            Some(true) => "WHERE archived_at IS NOT NULL AND tool_session = 0",
+            Some(false) => "WHERE archived_at IS NULL AND tool_session = 0",
         };
         let mut statement = db.prepare(&format!(
             "{SESSION_METADATA_SELECT}
@@ -346,7 +347,7 @@ fn find_active_session_metadata(
         };
         let mut statement = db.prepare(&format!(
             "{SESSION_METADATA_SELECT}
-				WHERE archived_at IS NULL AND is_subagent = 0 AND {match_clause}
+				WHERE archived_at IS NULL AND is_subagent = 0 AND tool_session = 0 AND {match_clause}
 				ORDER BY modified_at DESC, updated_at DESC, session_path DESC"
         ))?;
         let rows = statement

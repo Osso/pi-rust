@@ -500,15 +500,15 @@ async fn handle_start_session(context: &CommandContext<'_>) -> Result<(), JsStri
         request.resume_path,
         name,
         request.subagent_of,
+        tool_session,
         executable.map(|p| (p.as_path(), MappedLaunch::Request)),
     )
     .await?;
-    {
-        let mut worker = worker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        worker.tool_session = tool_session;
-        if tool_session {
-            worker.remote_tool_grant_hash = grant_hash;
-        }
+    if tool_session {
+        worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remote_tool_grant_hash = grant_hash;
     }
     let session_id = register_started_worker(
         context.state,
@@ -735,6 +735,7 @@ async fn start_branched_worker(
         manager.get_session_file().cloned(),
         None,
         None,
+        false,
         None,
     )
     .await?;
@@ -778,10 +779,13 @@ async fn register_ready_worker(
     root_ref: Option<&str>,
 ) -> Result<JsString, JsString> {
     let session_id = verify_worker_start(worker, resume_session_id).await?;
-    let path = worker.lock().expect("worker state lock").session_path.clone();
+    let (path, tool_session) = {
+        let worker = worker.lock().expect("worker state lock");
+        (worker.session_path.clone(), worker.tool_session)
+    };
     if let Some(path) = path {
         let db = super::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-        crate::core::session_control_db::register_server_session(&db, &path, root_ref)
+        crate::core::session_control_db::register_server_session(&db, &path, root_ref, tool_session)
             .map_err(|error| error.message().clone())?;
     } else if root_ref.is_some() {
         return Err("Started session has no path".into());
@@ -1088,6 +1092,7 @@ async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &
         Some(resume_path),
         None,
         None,
+        false,
         executable.map(|p| (p.as_path(), MappedLaunch::Restore)),
     )
     .await?;

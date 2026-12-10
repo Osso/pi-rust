@@ -200,7 +200,7 @@ pub fn archive_sessions_older_than(
     with_control_db(&control_db_path.into(), |db| {
         let mut statement = db.prepare(
             "SELECT session_path, modified_at FROM session_metadata
-             WHERE archived_at IS NULL AND is_subagent = 0 AND modified_at < ?",
+             WHERE archived_at IS NULL AND is_subagent = 0 AND tool_session = 0 AND modified_at < ?",
         )?;
         let mut rows = statement
             .query_map(params![cutoff_iso], |row| {

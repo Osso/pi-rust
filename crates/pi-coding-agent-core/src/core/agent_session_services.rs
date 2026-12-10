@@ -65,6 +65,8 @@ pub struct CreateAgentSessionFromServicesOptions {
     pub multi_agent_store: Option<Arc<crate::core::multi_agent_store::MultiAgentStore>>,
     pub on_shared_channel_message_delivered: Option<Arc<dyn Fn(pi_js_compat::js_json::JsString) + Send + Sync>>,
     pub session_start_event: Option<crate::core::extensions::types::SessionStartEvent>,
+    /// Ignore mailbox and shared-channel wakes, as a `pi server` tool session worker does.
+    pub disable_runtime_coordination_inbound: bool,
 }
 
 /// Coherent cwd-bound runtime services for one effective session cwd.
@@ -278,6 +280,7 @@ pub async fn create_agent_session_from_services(
         multi_agent_store: options.multi_agent_store,
         on_shared_channel_message_delivered: options.on_shared_channel_message_delivered,
         session_start_event: options.session_start_event,
+        disable_runtime_coordination_inbound: options.disable_runtime_coordination_inbound,
         ..Default::default()
     })
     .await
