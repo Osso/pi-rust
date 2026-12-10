@@ -439,18 +439,19 @@ fn select_authenticated_raw_cli_model(
             JsString::from(&candidate.id).to_lowercase() == raw_id && !models_are_equal(Some(candidate), Some(model))
         })
         .collect();
-    if !raw_exact_matches.is_empty() && !has_cli_selection_auth(model, registry, inline_api_key)? {
-        let mut authenticated = Vec::new();
-        for candidate in &raw_exact_matches {
-            if has_cli_selection_auth(candidate, registry, inline_api_key)? {
-                authenticated.push(candidate);
-            }
-        }
-        if authenticated.len() == 1 {
-            return Ok(Some((*authenticated[0]).clone()));
+    if raw_exact_matches.is_empty() || has_cli_selection_auth(model, registry, inline_api_key)? {
+        return Ok(None);
+    }
+    let mut authenticated = Vec::new();
+    for candidate in raw_exact_matches {
+        if has_cli_selection_auth(candidate, registry, inline_api_key)? {
+            authenticated.push(candidate);
         }
     }
-    Ok(None)
+    Ok(match authenticated.as_slice() {
+        [only] => Some((*only).clone()),
+        _ => None,
+    })
 }
 
 fn resolve_inferred_provider_fallback(

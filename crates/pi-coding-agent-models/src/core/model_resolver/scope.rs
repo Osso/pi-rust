@@ -40,50 +40,12 @@ pub fn resolve_model_scope_from_models(patterns: &[JsString], models: &[Model]) 
 
     for pattern in patterns {
         if contains_glob_characters(pattern) {
-            let colon_index = pattern.units().iter().rposition(|unit| *unit == b':' as u16);
-            let suffix = colon_index.map(|colon| pattern.slice(colon + 1, pattern.len()));
-            let level_suffix = suffix.as_ref().and_then(parse_thinking_level);
-            let exact_model = find_exact_model_reference_match(pattern, models);
-            let exact_base = if exact_model.is_none() && level_suffix.is_some() {
-                colon_index
-                    .map(|colon| pattern.slice(0, colon))
-                    .and_then(|base| find_exact_model_reference_match(&base, models))
-            } else {
-                None
-            };
-            let mut thinking_level = if exact_base.is_some() { level_suffix } else { None };
-            let mut matching = if let Some(model) = exact_model.as_ref() {
-                vec![model]
-            } else if let Some(model) = exact_base.as_ref() {
-                vec![model]
-            } else {
-                matching_glob_models(models, pattern)
-            };
-            if matching.is_empty()
-                && let (Some(colon), Some(suffix)) = (colon_index, suffix.as_ref())
-            {
-                matching = matching_glob_models(models, &pattern.slice(0, colon));
-                if !matching.is_empty() {
-                    thinking_level = level_suffix;
-                    if thinking_level.is_none() {
-                        diagnostics.push(ModelScopeDiagnostic {
-                            diagnostic_type: "warning",
-                            message: js_format!(
-                                "Invalid thinking level \"{}\" in pattern \"{}\". Using default instead.",
-                                suffix,
-                                pattern
-                            ),
-                            pattern: pattern.clone(),
-                        });
-                    }
-                }
-            }
+            let (matching, thinking_level) = resolve_glob_pattern(pattern, models, &mut diagnostics);
             if matching.is_empty() {
                 diagnostics.push(no_match_diagnostic(pattern));
-                continue;
             }
             for model in matching {
-                push_unique(&mut scoped_models, model.clone(), thinking_level);
+                push_unique(&mut scoped_models, model, thinking_level);
             }
             continue;
         }
@@ -106,6 +68,48 @@ pub fn resolve_model_scope_from_models(patterns: &[JsString], models: &[Model]) 
         scoped_models,
         diagnostics,
     }
+}
+
+fn resolve_glob_pattern(
+    pattern: &JsString,
+    models: &[Model],
+    diagnostics: &mut Vec<ModelScopeDiagnostic>,
+) -> (Vec<Model>, Option<ThinkingLevel>) {
+    if let Some(model) = find_exact_model_reference_match(pattern, models) {
+        return (vec![model], None);
+    }
+    let split = pattern.units().iter().rposition(|unit| *unit == b':' as u16);
+    let suffix = split.map(|colon| pattern.slice(colon + 1, pattern.len()));
+    let level = suffix.as_ref().and_then(parse_thinking_level);
+    if let Some(colon) = split
+        && level.is_some()
+        && let Some(model) = find_exact_model_reference_match(&pattern.slice(0, colon), models)
+    {
+        return (vec![model], level);
+    }
+    let matching: Vec<_> = matching_glob_models(models, pattern).into_iter().cloned().collect();
+    if !matching.is_empty() {
+        return (matching, None);
+    }
+    let (Some(colon), Some(suffix)) = (split, suffix) else {
+        return (matching, None);
+    };
+    let matching: Vec<_> = matching_glob_models(models, &pattern.slice(0, colon))
+        .into_iter()
+        .cloned()
+        .collect();
+    if !matching.is_empty() && level.is_none() {
+        diagnostics.push(ModelScopeDiagnostic {
+            diagnostic_type: "warning",
+            message: js_format!(
+                "Invalid thinking level \"{}\" in pattern \"{}\". Using default instead.",
+                suffix,
+                pattern
+            ),
+            pattern: pattern.clone(),
+        });
+    }
+    (matching, level)
 }
 
 fn no_match_diagnostic(pattern: &JsString) -> ModelScopeDiagnostic {

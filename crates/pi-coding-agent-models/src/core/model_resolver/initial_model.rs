@@ -47,29 +47,12 @@ pub fn find_initial_model(
     options: &FindInitialModelOptions,
     registry: &dyn ModelResolverRegistry,
 ) -> Result<InitialModelResult, NativeNodeError> {
-    if let (Some(cli_provider), Some(cli_model)) = (
-        options.cli_provider.as_ref().filter(|provider| !provider.is_empty()),
-        options.cli_model.as_ref().filter(|model| !model.is_empty()),
-    ) {
-        let resolved = resolve_cli_model(
-            &ResolveCliModelOptions {
-                cli_provider: Some(cli_provider.clone()),
-                cli_model: Some(cli_model.clone()),
-                cli_thinking: None,
-                inline_api_key: false,
-            },
-            registry,
-        )?;
-        if let Some(error) = resolved.error {
-            return Err(NativeNodeError::from_constructor(NativeErrorClass::Error, error));
-        }
-        if let Some(model) = resolved.model {
-            return Ok(InitialModelResult {
-                model: Some(model),
-                thinking_level: DEFAULT_THINKING_LEVEL,
-                fallback_message: None,
-            });
-        }
+    if let Some(model) = resolve_initial_cli_model(options, registry)? {
+        return Ok(InitialModelResult {
+            model: Some(model),
+            thinking_level: DEFAULT_THINKING_LEVEL,
+            fallback_message: None,
+        });
     }
 
     if let Some(first) = options.scoped_models.first()
@@ -105,19 +88,36 @@ pub fn find_initial_model(
     }
 
     let available = registry.get_available()?;
-    if let Some(model) = preferred_available_model(&available) {
-        return Ok(InitialModelResult {
-            model: Some(model),
-            thinking_level: DEFAULT_THINKING_LEVEL,
-            fallback_message: None,
-        });
-    }
-
     Ok(InitialModelResult {
-        model: None,
+        model: preferred_available_model(&available),
         thinking_level: DEFAULT_THINKING_LEVEL,
         fallback_message: None,
     })
+}
+
+fn resolve_initial_cli_model(
+    options: &FindInitialModelOptions,
+    registry: &dyn ModelResolverRegistry,
+) -> Result<Option<Model>, NativeNodeError> {
+    let (Some(cli_provider), Some(cli_model)) = (
+        options.cli_provider.as_ref().filter(|provider| !provider.is_empty()),
+        options.cli_model.as_ref().filter(|model| !model.is_empty()),
+    ) else {
+        return Ok(None);
+    };
+    let resolved = resolve_cli_model(
+        &ResolveCliModelOptions {
+            cli_provider: Some(cli_provider.clone()),
+            cli_model: Some(cli_model.clone()),
+            cli_thinking: None,
+            inline_api_key: false,
+        },
+        registry,
+    )?;
+    if let Some(error) = resolved.error {
+        return Err(NativeNodeError::from_constructor(NativeErrorClass::Error, error));
+    }
+    Ok(resolved.model)
 }
 
 fn preferred_available_model(available: &[Model]) -> Option<Model> {

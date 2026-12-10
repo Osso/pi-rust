@@ -33,84 +33,108 @@ impl ModelRegistry {
         provider: &str,
         config: &ProviderConfigInput,
     ) -> Result<(), CallbackError> {
-        if let Some(oauth) = &config.oauth {
-            pi_ai::oauth::register_oauth_provider(Arc::new(RegisteredOAuth {
-                id: provider.into(),
-                config: oauth.clone(),
-            }));
-        }
-        if let Some(stream) = &config.stream_simple {
-            let raw_stream = Arc::clone(stream);
-            let simple_stream = Arc::clone(stream);
-            compat::register_api_provider(
-                ApiProvider::new(
-                    config.api.as_deref().expect("validated api"),
-                    move |model, context, options| {
-                        raw_stream(
-                            model,
-                            context,
-                            Some(SimpleStreamOptions {
-                                stream: options,
-                                ..Default::default()
-                            }),
-                        )
-                    },
-                    move |model, context, options| simple_stream(model, context, Some(options)),
-                ),
-                Some(format!("provider:{provider}")),
-            );
-        }
+        register_provider_callbacks(provider, config);
         let mut state = lock(&self.state);
-        if config.api_key.as_ref().is_some_and(|key| !key.is_empty())
-            || config.headers.is_some()
-            || config.auth_header == Some(true)
-        {
-            state.provider_requests.insert(
-                provider.into(),
-                ProviderRequestConfig {
-                    api_key: config.api_key.clone(),
-                    headers: config.headers.clone(),
-                    auth_header: config.auth_header.unwrap_or(false),
-                },
-            );
-        }
-        if let Some(models) = config.models.as_ref().filter(|models| !models.is_empty()) {
-            state.catalog_models.retain(|model| model.provider != provider);
-            for model in models {
-                let registered = create_registered_model(provider, model, config)?;
-                let headers = model.headers.as_ref().map(|headers| {
-                    headers
-                        .iter()
-                        .map(|(key, value)| (key.clone(), value.clone()))
-                        .collect()
-                });
-                store_typed_model_headers(&mut state, provider, &model.id, headers);
-                state.catalog_models.push(registered);
-            }
-            let Some(modify) = config.oauth.as_ref().and_then(|oauth| oauth.modify_models.as_ref()) else {
-                return Ok(());
-            };
-            let Some(credential) = oauth_credential(&self.auth_storage, provider) else {
-                return Ok(());
-            };
-            // Frozen957 keeps the newly installed models visible during reentry.
-            // Owned callback arguments follow the approved value-copy boundary.
-            let models = state.catalog_models.clone();
-            drop(state);
-            let models = modify(models, &credential)?;
-            lock(&self.state).catalog_models = models;
-        } else if config.base_url.as_ref().is_some_and(|url| !url.is_empty()) || config.headers.is_some() {
-            // Frozen960 gates on truthiness; an empty URL only applies when
-            // a present headers object enters this branch, then966 uses ??.
-            for model in &mut state.catalog_models {
-                if model.provider == provider
-                    && let Some(url) = &config.base_url
-                {
-                    model.base_url = url.clone();
-                }
-            }
-        }
+        store_registered_request_config(&mut state, provider, config);
+        let Some(models) = config.models.as_ref().filter(|models| !models.is_empty()) else {
+            update_registered_base_urls(&mut state, provider, config);
+            return Ok(());
+        };
+        replace_registered_models(&mut state, provider, models, config)?;
+        let Some(modify) = config.oauth.as_ref().and_then(|oauth| oauth.modify_models.as_ref()) else {
+            return Ok(());
+        };
+        let Some(credential) = oauth_credential(&self.auth_storage, provider) else {
+            return Ok(());
+        };
+        // The newly installed models remain visible during callback reentry.
+        let models = state.catalog_models.clone();
+        drop(state);
+        let models = modify(models, &credential)?;
+        lock(&self.state).catalog_models = models;
         Ok(())
+    }
+}
+
+fn register_provider_callbacks(provider: &str, config: &ProviderConfigInput) {
+    if let Some(oauth) = &config.oauth {
+        pi_ai::oauth::register_oauth_provider(Arc::new(RegisteredOAuth {
+            id: provider.into(),
+            config: oauth.clone(),
+        }));
+    }
+    if let Some(stream) = &config.stream_simple {
+        let raw_stream = Arc::clone(stream);
+        let simple_stream = Arc::clone(stream);
+        compat::register_api_provider(
+            ApiProvider::new(
+                config.api.as_deref().expect("validated api"),
+                move |model, context, options| {
+                    raw_stream(
+                        model,
+                        context,
+                        Some(SimpleStreamOptions {
+                            stream: options,
+                            ..Default::default()
+                        }),
+                    )
+                },
+                move |model, context, options| simple_stream(model, context, Some(options)),
+            ),
+            Some(format!("provider:{provider}")),
+        );
+    }
+}
+
+fn store_registered_request_config(state: &mut RegistryState, provider: &str, config: &ProviderConfigInput) {
+    if config.api_key.as_ref().is_some_and(|key| !key.is_empty())
+        || config.headers.is_some()
+        || config.auth_header == Some(true)
+    {
+        state.provider_requests.insert(
+            provider.into(),
+            ProviderRequestConfig {
+                api_key: config.api_key.clone(),
+                headers: config.headers.clone(),
+                auth_header: config.auth_header.unwrap_or(false),
+            },
+        );
+    }
+}
+
+fn replace_registered_models(
+    state: &mut RegistryState,
+    provider: &str,
+    models: &[ProviderModelInput],
+    config: &ProviderConfigInput,
+) -> Result<(), CallbackError> {
+    state.catalog_models.retain(|model| model.provider != provider);
+    for model in models {
+        let registered = create_registered_model(provider, model, config)?;
+        let headers = model.headers.as_ref().map(|headers| {
+            headers
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        });
+        store_typed_model_headers(state, provider, &model.id, headers);
+        state.catalog_models.push(registered);
+    }
+    Ok(())
+}
+
+fn update_registered_base_urls(state: &mut RegistryState, provider: &str, config: &ProviderConfigInput) {
+    let Some(url) = &config.base_url else { return };
+    // An empty URL only applies when a headers object is present.
+    if url.is_empty() && config.headers.is_none() {
+        return;
+    }
+    for model in state
+        .catalog_models
+        .iter_mut()
+        .filter(|model| model.provider == provider)
+    {
+        model.base_url = url.clone();
     }
 }
 

@@ -308,23 +308,14 @@ pub(super) fn validate_config(providers: &JsObject) -> Result<(), JsString> {
             .and_then(JsValue::as_array)
             .map(Vec::as_slice)
             .unwrap_or_default();
-        if models.is_empty() {
-            if config.get("disabled").and_then(JsValue::as_bool) != Some(true)
-                && ["baseUrl", "headers", "apiKey", "compat"]
-                    .iter()
-                    .all(|key| config.get(key).is_none())
-                && config.get("disabledModels").is_none()
-                && config
-                    .get("modelOverrides")
-                    .and_then(JsValue::as_object)
-                    .is_none_or(indexmap::IndexMap::is_empty)
-            {
-                return Err(js_format!(
-                    "Provider {}: must specify \"disabled\", \"disabledModels\", \"baseUrl\", \"headers\", \"apiKey\", \"compat\", \"modelOverrides\", or \"models\".",
-                    provider
-                ));
-            }
-        } else if !builtins.contains(&provider_id) && config.get("baseUrl").is_none() {
+        let builtin = builtins.contains(&provider_id);
+        if models.is_empty() && !has_provider_settings(config) {
+            return Err(js_format!(
+                "Provider {}: must specify \"disabled\", \"disabledModels\", \"baseUrl\", \"headers\", \"apiKey\", \"compat\", \"modelOverrides\", or \"models\".",
+                provider
+            ));
+        }
+        if !models.is_empty() && !builtin && config.get("baseUrl").is_none() {
             return Err(js_format!(
                 "Provider {}: \"baseUrl\" is required when defining custom models.",
                 provider
@@ -336,28 +327,46 @@ pub(super) fn validate_config(providers: &JsObject) -> Result<(), JsString> {
                 validate_model_header_names(&provider_id, id, model.get("headers"))?;
             }
         }
+        let requires_model_api = !builtin && config.get("api").is_none();
         for model in models {
-            let id = model.get("id").and_then(JsValue::as_string).expect("validated id");
-            if id.to_utf8().is_err() {
-                return Err("model ID contains an unpaired UTF-16 unit".into());
-            }
-            validate_model_header_names(&provider_id, id, model.get("headers"))?;
-            if config.get("api").is_none() && model.get("api").is_none() && !builtins.contains(&provider_id) {
-                return Err(js_format!(
-                    "Provider {}, model {}: no \"api\" specified. Set at provider or model level.",
-                    provider,
-                    id
-                ));
-            }
-            for field in ["contextWindow", "maxTokens"] {
-                if model
-                    .get(field)
-                    .and_then(JsValue::as_f64)
-                    .is_some_and(|value| value <= 0.0)
-                {
-                    return Err(js_format!("Provider {}, model {}: invalid {}", provider, id, field));
-                }
-            }
+            validate_custom_model(&provider_id, model, requires_model_api)?;
+        }
+    }
+    Ok(())
+}
+
+fn has_provider_settings(config: &JsValue) -> bool {
+    if config.get("disabled").and_then(JsValue::as_bool) == Some(true) {
+        return true;
+    }
+    let settings = ["baseUrl", "headers", "apiKey", "compat", "disabledModels"];
+    settings.iter().any(|key| config.get(key).is_some())
+        || config
+            .get("modelOverrides")
+            .and_then(JsValue::as_object)
+            .is_some_and(|overrides| !overrides.is_empty())
+}
+
+fn validate_custom_model(provider: &str, model: &JsValue, requires_model_api: bool) -> Result<(), JsString> {
+    let id = model.get("id").and_then(JsValue::as_string).expect("validated id");
+    if id.to_utf8().is_err() {
+        return Err("model ID contains an unpaired UTF-16 unit".into());
+    }
+    validate_model_header_names(provider, id, model.get("headers"))?;
+    if requires_model_api && model.get("api").is_none() {
+        return Err(js_format!(
+            "Provider {}, model {}: no \"api\" specified. Set at provider or model level.",
+            provider,
+            id
+        ));
+    }
+    for field in ["contextWindow", "maxTokens"] {
+        if model
+            .get(field)
+            .and_then(JsValue::as_f64)
+            .is_some_and(|value| value <= 0.0)
+        {
+            return Err(js_format!("Provider {}, model {}: invalid {}", provider, id, field));
         }
     }
     Ok(())

@@ -468,43 +468,8 @@ impl AuthStorage {
             .storage
             .with_lock_async(Box::new(move |current| {
                 Box::pin(async move {
-                    let mut data = parse_auth_data(current.as_deref())?;
-                    {
-                        let mut state = lock(&source);
-                        state.data = data.clone();
-                        state.load_error = None;
-                    }
-                    let Some(value) = data.get(&JsString::from(&id)) else {
-                        return Ok(None);
-                    };
-                    if !credential_type(value).is_some_and(|tag| tag == "oauth") {
-                        return Ok(None);
-                    }
-                    let credential = to_credential(value)?.into_oauth().expect("checked OAuth");
-                    if source_now_millis() < credential.expires {
-                        *lock(&captured_result) = Some(pi_ai::oauth::OAuthApiKey {
-                            api_key: provider.get_api_key(&credential).map_err(StorageError::from_callback)?,
-                            new_credentials: credential,
-                        });
-                        return Ok(None);
-                    }
-                    let credentials = std::collections::HashMap::from([(id.clone(), credential)]);
-                    let Some(refreshed) = pi_ai::oauth::get_oauth_api_key(&id, &credentials)
+                    refresh_locked_credentials(current.as_deref(), &id, &provider, &source, &captured, &captured_result)
                         .await
-                        .map_err(StorageError::from_auth)?
-                    else {
-                        return Ok(None);
-                    };
-                    *lock(&captured) = Some(refreshed.clone());
-                    data.insert(id.into(), oauth_value(&refreshed.new_credentials));
-                    let content = js_json::stringify_lossless_pretty(&JsValue::Object(data.clone()));
-                    {
-                        let mut state = lock(&source);
-                        state.data = data;
-                        state.load_error = None;
-                    }
-                    *lock(&captured_result) = Some(refreshed);
-                    Ok(Some(content))
                 })
             }))
             .await;
@@ -620,6 +585,51 @@ impl AuthStorage {
         }
         Self::get_api_key_fallback(provider_id, &options)
     }
+}
+
+async fn refresh_locked_credentials(
+    current: Option<&str>,
+    id: &str,
+    provider: &Arc<dyn pi_ai::oauth::OAuthProviderInterface>,
+    source: &Mutex<SourceAuthState>,
+    rotated: &Mutex<Option<pi_ai::oauth::OAuthApiKey>>,
+    result: &Mutex<Option<pi_ai::oauth::OAuthApiKey>>,
+) -> Result<Option<String>, StorageError> {
+    let mut data = parse_auth_data(current)?;
+    update_loaded_credentials(source, data.clone());
+    let Some(value) = data
+        .get(&JsString::from(id))
+        .filter(|value| credential_type(value).is_some_and(|tag| tag == "oauth"))
+    else {
+        return Ok(None);
+    };
+    let credential = to_credential(value)?.into_oauth().expect("checked OAuth");
+    if source_now_millis() < credential.expires {
+        *lock(result) = Some(pi_ai::oauth::OAuthApiKey {
+            api_key: provider.get_api_key(&credential).map_err(StorageError::from_callback)?,
+            new_credentials: credential,
+        });
+        return Ok(None);
+    }
+    let credentials = std::collections::HashMap::from([(id.to_owned(), credential)]);
+    let Some(refreshed) = pi_ai::oauth::get_oauth_api_key(id, &credentials)
+        .await
+        .map_err(StorageError::from_auth)?
+    else {
+        return Ok(None);
+    };
+    *lock(rotated) = Some(refreshed.clone());
+    data.insert(id.into(), oauth_value(&refreshed.new_credentials));
+    let content = js_json::stringify_lossless_pretty(&JsValue::Object(data.clone()));
+    update_loaded_credentials(source, data);
+    *lock(result) = Some(refreshed);
+    Ok(Some(content))
+}
+
+fn update_loaded_credentials(source: &Mutex<SourceAuthState>, data: AuthStorageData) {
+    let mut state = lock(source);
+    state.data = data;
+    state.load_error = None;
 }
 
 pub fn ordered_provider_ids(data: &AuthStorageData) -> Vec<JsString> {

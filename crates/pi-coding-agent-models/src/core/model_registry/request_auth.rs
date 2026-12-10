@@ -113,33 +113,7 @@ impl ModelRegistry {
             .model_headers
             .get(&(model.provider.clone(), model.id.clone()))
             .cloned();
-        let mut headers: ProviderHeaders = model
-            .headers
-            .clone()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, value)| (name, Some(value)))
-            .collect();
-        let resolved_model_headers = resolve_headers_or_throw(
-            model_headers.as_ref(),
-            &js_format!("model \"{}/{}\"", model.provider, model.id),
-            env.as_ref(),
-            None,
-        )
-        .map_err(|error| CallbackError::new(error.message().clone()))?;
-        let resolved_provider_headers = resolve_headers_or_throw(
-            config.headers.as_ref(),
-            &js_format!("provider \"{}\"", model.provider),
-            env.as_ref(),
-            model_headers.as_ref(),
-        )
-        .map_err(|error| CallbackError::new(error.message().clone()))?;
-        if let Some(provider_headers) = resolved_provider_headers {
-            headers.extend(provider_headers.into_iter().map(|(name, value)| (name, Some(value))));
-        }
-        if let Some(model_headers) = resolved_model_headers {
-            headers.extend(model_headers.into_iter().map(|(name, value)| (name, Some(value))));
-        }
+        let mut headers = resolve_request_headers(model, &config, model_headers.as_ref(), env.as_ref())?;
         if config.auth_header {
             let Some(key) = key.as_ref().filter(|key| !key.is_empty()) else {
                 return Ok(ResolvedRequestAuth::Err {
@@ -154,4 +128,40 @@ impl ModelRegistry {
             env: env.filter(|env| !env.is_empty()).map(|env| env.into_iter().collect()),
         })
     }
+}
+
+fn resolve_request_headers(
+    model: &Model,
+    config: &ProviderRequestConfig,
+    model_headers: Option<&IndexMap<String, JsString>>,
+    env: Option<&HashMap<String, JsString>>,
+) -> Result<ProviderHeaders, CallbackError> {
+    let mut headers: ProviderHeaders = model
+        .headers
+        .clone()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, value)| (name, Some(value)))
+        .collect();
+    let resolved_model_headers = resolve_headers_or_throw(
+        model_headers,
+        &js_format!("model \"{}/{}\"", model.provider, model.id),
+        env,
+        None,
+    )
+    .map_err(|error| CallbackError::new(error.message().clone()))?;
+    let resolved_provider_headers = resolve_headers_or_throw(
+        config.headers.as_ref(),
+        &js_format!("provider \"{}\"", model.provider),
+        env,
+        model_headers,
+    )
+    .map_err(|error| CallbackError::new(error.message().clone()))?;
+    for resolved in [resolved_provider_headers, resolved_model_headers]
+        .into_iter()
+        .flatten()
+    {
+        headers.extend(resolved.into_iter().map(|(name, value)| (name, Some(value))));
+    }
+    Ok(headers)
 }

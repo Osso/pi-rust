@@ -587,46 +587,56 @@ async fn write_cached_catalog(path: &Path, now: f64, models: &[JsValue]) -> Resu
     catalog.insert("fetchedAt".into(), JsValue::String(fetched_at.into()));
     catalog.insert("models".into(), JsValue::Array(models.to_vec()));
     let bytes = format!("{}\n", js_json::stringify_lossless_pretty(&JsValue::Object(catalog)));
-    let result = async {
-        tokio::fs::create_dir_all(parent)
-            .await
-            .map_err(|error| fs_error(&error, "mkdir", parent))?;
-        tokio::fs::write(&temporary, bytes)
-            .await
-            .map_err(|error| fs_error(&error, "open", &temporary))?;
-        tokio::fs::rename(&temporary, path).await.map_err(|error| {
-            let source = JsString::from(temporary.display().to_string());
-            let destination = JsString::from(path.display().to_string());
-            let mut native = fs_error(&error, "rename", &temporary);
-            native.message = pi_js_compat::node_fs::node_fs_dest_error(&error, "rename", &source, &destination);
-            native.with_property("dest", JsValue::String(destination))
-        })?;
-        Ok::<_, NativeNodeError>(())
+    match replace_cached_catalog(parent, &temporary, path, bytes).await {
+        Ok(()) => Ok(()),
+        Err(primary) => Err(cleanup_failed_catalog_write(path, &temporary, primary).await),
     }
-    .await;
-    if let Err(primary) = result {
-        let mut wrapped = catalog_error(pi_js_compat::js_format!(
-            "Cannot write OpenRouter model catalog cache {}: {}",
-            path.display().to_string(),
-            primary.message
-        ));
-        wrapped = wrapped.with_cause(primary.clone().into());
-        if let Err(cleanup) = tokio::fs::remove_file(&temporary).await
-            && cleanup.kind() != std::io::ErrorKind::NotFound
-        {
-            let cleanup = fs_error(&cleanup, "unlink", &temporary);
-            if cleanup.message != primary.message {
-                wrapped.message = pi_js_compat::js_format!(
-                    "{}; cannot remove temporary cache {}: {}",
-                    wrapped.message,
-                    temporary.display().to_string(),
-                    cleanup.message
-                );
-            }
-        }
-        return Err(wrapped);
+}
+
+async fn replace_cached_catalog(
+    parent: &Path,
+    temporary: &Path,
+    path: &Path,
+    bytes: String,
+) -> Result<(), NativeNodeError> {
+    tokio::fs::create_dir_all(parent)
+        .await
+        .map_err(|error| fs_error(&error, "mkdir", parent))?;
+    tokio::fs::write(temporary, bytes)
+        .await
+        .map_err(|error| fs_error(&error, "open", temporary))?;
+    tokio::fs::rename(temporary, path).await.map_err(|error| {
+        let source = JsString::from(temporary.display().to_string());
+        let destination = JsString::from(path.display().to_string());
+        let mut native = fs_error(&error, "rename", temporary);
+        native.message = pi_js_compat::node_fs::node_fs_dest_error(&error, "rename", &source, &destination);
+        native.with_property("dest", JsValue::String(destination))
+    })
+}
+
+async fn cleanup_failed_catalog_write(path: &Path, temporary: &Path, primary: NativeNodeError) -> NativeNodeError {
+    let mut wrapped = catalog_error(pi_js_compat::js_format!(
+        "Cannot write OpenRouter model catalog cache {}: {}",
+        path.display().to_string(),
+        primary.message
+    ))
+    .with_cause(primary.clone().into());
+    let Err(cleanup) = tokio::fs::remove_file(temporary).await else {
+        return wrapped;
+    };
+    if cleanup.kind() == std::io::ErrorKind::NotFound {
+        return wrapped;
     }
-    Ok(())
+    let cleanup = fs_error(&cleanup, "unlink", temporary);
+    if cleanup.message != primary.message {
+        wrapped.message = pi_js_compat::js_format!(
+            "{}; cannot remove temporary cache {}: {}",
+            wrapped.message,
+            temporary.display().to_string(),
+            cleanup.message
+        );
+    }
+    wrapped
 }
 
 fn fs_error(error: &std::io::Error, operation: &str, path: &Path) -> NativeNodeError {

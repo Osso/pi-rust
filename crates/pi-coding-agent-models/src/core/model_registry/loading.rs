@@ -17,16 +17,21 @@ impl ModelRegistry {
         state.disabled_providers = disabled_providers_from_config(providers);
         state.disabled_models = disabled_models_from_config(providers);
         state.pool_configs = pool_configs;
-        for (provider, config) in js_json::object_entries_lossless(providers) {
-            let provider = provider.to_utf8().expect("provider identity validated");
-            store_request_config(&mut state, &provider, config);
-            if let Some(overrides) = config.get("modelOverrides").and_then(JsValue::as_object) {
-                for (id, value) in js_json::object_entries_lossless(overrides) {
-                    store_model_headers(&mut state, &provider, id, value.get("headers"));
-                }
+        store_provider_request_configs(&mut state, providers);
+        let mut models = Self::load_catalog_models(providers, &mut state);
+        self.merge_custom_models(providers, &mut state, &mut models);
+        drop(state);
+        for oauth in self.auth_storage.get_oauth_providers() {
+            if let Some(credential) = oauth_credential(&self.auth_storage, oauth.id()) {
+                models = oauth.modify_models(models, &credential)?;
             }
         }
-        let mut models = Self::load_catalog_models(providers, &mut state);
+        lock(&self.state).catalog_models = models;
+        self.rebuild_pools();
+        Ok(())
+    }
+
+    fn merge_custom_models(&self, providers: &JsObject, state: &mut RegistryState, models: &mut Vec<Model>) {
         for (provider, config) in js_json::object_entries_lossless(providers) {
             let provider = provider.to_utf8().expect("provider identity validated");
             let Some(definitions) = config.get("models").and_then(JsValue::as_array) else {
@@ -37,34 +42,18 @@ impl ModelRegistry {
                 match parse_custom_model(&provider, definition, config, defaults.as_ref()) {
                     Ok(Some(model)) => {
                         store_model_headers(
-                            &mut state,
+                            state,
                             &provider,
                             &JsString::from(model.id.as_str()),
                             definition.get("headers"),
                         );
-                        if let Some(index) = models
-                            .iter()
-                            .position(|existing: &Model| existing.provider == provider && existing.id == model.id)
-                        {
-                            models[index] = model;
-                        } else {
-                            models.push(model);
-                        }
+                        replace_or_append_model(models, model);
                     }
                     Ok(None) => {}
                     Err(error) => state.error = Some(self.load_error(&error)),
                 }
             }
         }
-        drop(state);
-        for oauth in self.auth_storage.get_oauth_providers() {
-            if let Some(credential) = oauth_credential(&self.auth_storage, oauth.id()) {
-                models = oauth.modify_models(models, &credential)?;
-            }
-        }
-        lock(&self.state).catalog_models = models;
-        self.rebuild_pools();
-        Ok(())
     }
     fn load_catalog_models(providers: &JsObject, state: &mut RegistryState) -> Vec<Model> {
         let mut models = Vec::new();
@@ -84,49 +73,9 @@ impl ModelRegistry {
                     .and_then(JsValue::as_string)
                     .expect("catalog model id")
                     .clone();
-                if provider == "openrouter"
-                    && let Err(error) = validate_cached_compat(&value)
-                {
-                    state.error = Some(js_format!(
-                        "Invalid OpenRouter catalog model \"{}\": {}",
-                        model_id,
-                        error
-                    ));
-                    continue;
-                }
-                if let Some(config) = config {
-                    if config.get("baseUrl").is_some() || config.get("compat").is_some() {
-                        let object = value.as_object_mut().expect("model object");
-                        if let Some(base_url) = config.get("baseUrl") {
-                            object.insert("baseUrl".into(), base_url.clone());
-                        }
-                        merge_model_compat(object, config.get("compat"));
-                    }
-                    if let Some(model_override) = config
-                        .get("modelOverrides")
-                        .and_then(JsValue::as_object)
-                        .and_then(|overrides| overrides.get(&model_id))
-                    {
-                        apply_model_override(&mut value, model_override);
-                    }
-                }
-                if let Err(error) = validate_model_header_names(&provider, &model_id, value.get("headers")) {
-                    state.error = Some(error.into());
-                    continue;
-                }
-                match js_json::from_value(&value) {
+                match decode_catalog_model(&provider, &model_id, &mut value, config) {
                     Ok(model) => models.push(model),
-                    Err(error) => {
-                        state.error = Some(if provider == "openrouter" {
-                            js_format!(
-                                "Invalid OpenRouter catalog model \"{}\": {}",
-                                model_id,
-                                error.to_string()
-                            )
-                        } else {
-                            error.to_string().into()
-                        });
-                    }
+                    Err(error) => state.error = Some(error),
                 }
             }
         }
@@ -190,5 +139,68 @@ impl ModelRegistry {
             error,
             self.models_path.as_ref().expect("custom models have a path")
         )
+    }
+}
+
+fn store_provider_request_configs(state: &mut RegistryState, providers: &JsObject) {
+    for (provider, config) in js_json::object_entries_lossless(providers) {
+        let provider = provider.to_utf8().expect("provider identity validated");
+        store_request_config(state, &provider, config);
+        if let Some(overrides) = config.get("modelOverrides").and_then(JsValue::as_object) {
+            for (id, value) in js_json::object_entries_lossless(overrides) {
+                store_model_headers(state, &provider, id, value.get("headers"));
+            }
+        }
+    }
+}
+
+fn replace_or_append_model(models: &mut Vec<Model>, model: Model) {
+    if let Some(existing) = models
+        .iter_mut()
+        .find(|existing| existing.provider == model.provider && existing.id == model.id)
+    {
+        *existing = model;
+    } else {
+        models.push(model);
+    }
+}
+
+fn decode_catalog_model(
+    provider: &str,
+    model_id: &JsString,
+    value: &mut JsValue,
+    config: Option<&JsValue>,
+) -> Result<Model, JsString> {
+    let catalog_error = |error: String| {
+        if provider == "openrouter" {
+            js_format!("Invalid OpenRouter catalog model \"{}\": {}", model_id, error)
+        } else {
+            error.into()
+        }
+    };
+    if provider == "openrouter" {
+        validate_cached_compat(value).map_err(catalog_error)?;
+    }
+    if let Some(config) = config {
+        apply_catalog_config(value, model_id, config);
+    }
+    validate_model_header_names(provider, model_id, value.get("headers"))?;
+    js_json::from_value(value).map_err(|error| catalog_error(error.to_string()))
+}
+
+fn apply_catalog_config(value: &mut JsValue, model_id: &JsString, config: &JsValue) {
+    if config.get("baseUrl").is_some() || config.get("compat").is_some() {
+        let object = value.as_object_mut().expect("model object");
+        if let Some(base_url) = config.get("baseUrl") {
+            object.insert("baseUrl".into(), base_url.clone());
+        }
+        merge_model_compat(object, config.get("compat"));
+    }
+    if let Some(model_override) = config
+        .get("modelOverrides")
+        .and_then(JsValue::as_object)
+        .and_then(|overrides| overrides.get(model_id))
+    {
+        apply_model_override(value, model_override);
     }
 }
