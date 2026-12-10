@@ -307,7 +307,7 @@ async fn services_and_from_services_create_a_working_session() {
         multi_agent_store: None,
         on_shared_channel_message_delivered: None,
         session_start_event: None,
-        disable_runtime_coordination_inbound: false,
+        tool_session: false,
     })
     .await
     .expect("session");
@@ -1299,6 +1299,7 @@ async fn create_agent_session_forwards_observer_coordination_options() {
         session_manager: Some(session_manager),
         multi_agent_store: Some(store),
         disable_runtime_coordination_inbound: true,
+        keep_runtime_liveness: false,
         ..Default::default()
     })
     .await

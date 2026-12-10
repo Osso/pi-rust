@@ -81,6 +81,7 @@ pub async fn fixture() -> (tempfile::TempDir, CreateAgentSessionOptions, Arc<Mut
         )))),
         control_db_path: Some(JsString::from(home.path().join("control.sqlite").display().to_string())),
         disable_runtime_coordination_inbound: true,
+        keep_runtime_liveness: false,
         ..Default::default()
     };
     (home, options, requests)

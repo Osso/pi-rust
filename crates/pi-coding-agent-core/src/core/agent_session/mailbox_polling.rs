@@ -64,8 +64,10 @@ impl AgentSession {
 
     /// The first registration can throw (for example
     /// `SessionOpenElsewhereError`); only heartbeat refreshes are reported and ignored.
+    /// A tool session keeps its listener, heartbeat and SIGUSR2 handler so it stays live and a
+    /// wake signal cannot kill it; its disabled inbound coordination makes every drain a no-op.
     pub(super) fn start_runtime_mailbox_signal_wake(&self) -> Result<(), AgentSessionError> {
-        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) && !self.inner.keep_runtime_liveness {
             return Ok(());
         }
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {

@@ -191,6 +191,7 @@ pub struct AgentSessionConfig {
     pub multi_agent_parent_session_id: Option<JsString>,
     pub multi_agent_requires_agent_id: bool,
     pub disable_runtime_coordination_inbound: bool,
+    pub keep_runtime_liveness: bool,
     pub on_shared_channel_message_delivered: Option<Arc<dyn Fn(JsString) + Send + Sync>>,
     pub extension_runner_ref: Option<Arc<Mutex<Option<ExtensionRunner>>>>,
     pub session_start_event: Option<SessionStartEvent>,

@@ -280,7 +280,7 @@ fn build_runtime_session_request(
             .as_ref()
             .map(wake_waiting_agents_on_channel_message),
         session_start_event,
-        disable_runtime_coordination_inbound: parsed.tool_session,
+        tool_session: parsed.tool_session,
     }
 }
 

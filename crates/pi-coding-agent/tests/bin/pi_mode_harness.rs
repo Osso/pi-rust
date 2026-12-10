@@ -344,6 +344,7 @@ fn build_timed_session(
         multi_agent_parent_session_id: None,
         multi_agent_requires_agent_id: false,
         disable_runtime_coordination_inbound: false,
+        keep_runtime_liveness: false,
         on_shared_channel_message_delivered: None,
         extension_runner_ref: None,
         session_start_event,
@@ -425,7 +426,7 @@ async fn build_runtime(
             multi_agent_store: None,
             on_shared_channel_message_delivered: None,
             session_start_event: None,
-            disable_runtime_coordination_inbound: false,
+            tool_session: false,
         })
         .await
         .expect("session");
@@ -550,7 +551,7 @@ fn replacement_runtime_factory(
                         multi_agent_store: None,
                         on_shared_channel_message_delivered: None,
                         session_start_event: options.session_start_event,
-                        disable_runtime_coordination_inbound: false,
+                        tool_session: false,
                     })
                     .await?;
                     (created.session, created.model_fallback_message)

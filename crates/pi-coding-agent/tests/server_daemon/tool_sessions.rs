@@ -172,3 +172,28 @@ async fn a_tool_session_worker_ignores_mailbox_and_channel_wakes() {
     drop(client);
     fixture.stop(&mut server).await;
 }
+
+async fn start_tool_session(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+    name: &str,
+) -> serde_json::Value {
+    let request = json!({"id":name,"type":"start_session","cwd":fixture.path("work"),"toolSession":true});
+    daemon_data(daemon_request(client, request).await)["session"].clone()
+}
+
+/// A live tool worker is not an abandoned empty session: the startup sweep of the next worker keeps its row.
+#[tokio::test]
+async fn a_running_tool_session_stays_live_and_keeps_its_row_when_another_worker_starts() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let first = start_tool_session(&fixture, &mut client, "first").await;
+    assert_eq!(first["status"], "running", "{first}");
+    let second = start_tool_session(&fixture, &mut client, "second").await;
+    assert_eq!(second["status"], "running", "{second}");
+    let first_id = first["sessionId"].as_str().unwrap();
+    let rows = list_active_session_metadata_by_id(&fixture.db(), &first_id.into()).unwrap();
+    assert_eq!(rows.len(), 1, "the first tool worker keeps its metadata row");
+    drop(client);
+    fixture.stop(&mut server).await;
+}

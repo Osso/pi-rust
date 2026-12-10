@@ -112,6 +112,9 @@ pub struct CreateAgentSessionOptions {
     /// Whether this runtime must have an explicit multi-agent identity to send agent messages.
     pub multi_agent_requires_agent_id: bool,
     pub disable_runtime_coordination_inbound: bool,
+    /// With inbound coordination disabled, still register the mailbox listener and heartbeat
+    /// so the session directory sees the session as live.
+    pub keep_runtime_liveness: bool,
     pub on_shared_channel_message_delivered: Option<Arc<dyn Fn(JsString) + Send + Sync>>,
     pub session_start_event: Option<crate::core::extensions::types::SessionStartEvent>,
     pub supervisor_decision_requester: Option<crate::core::agent_session::SupervisorDecisionRequester>,
@@ -251,6 +254,7 @@ async fn create_agent_session_internal(
         multi_agent_parent_session_id: options.multi_agent_parent_session_id,
         multi_agent_requires_agent_id: options.multi_agent_requires_agent_id,
         disable_runtime_coordination_inbound: options.disable_runtime_coordination_inbound,
+        keep_runtime_liveness: options.keep_runtime_liveness,
         on_shared_channel_message_delivered: options.on_shared_channel_message_delivered,
         extension_runner_ref: Some(Arc::clone(&provider_runtime.extension_runner_ref)),
         session_start_event: options.session_start_event,

@@ -127,6 +127,7 @@ async fn main() {
         session_manager: Some(manager),
         tools: Some(vec![]),
         disable_runtime_coordination_inbound: true,
+        keep_runtime_liveness: false,
         session_start_event: Some(SessionStartEvent {
             reason,
             previous_session_file: None,
@@ -154,6 +155,7 @@ async fn main() {
                 session_manager: Some(input.session_manager),
                 tools: Some(vec![]),
                 disable_runtime_coordination_inbound: true,
+                keep_runtime_liveness: false,
                 session_start_event: input.session_start_event,
                 ..Default::default()
             })

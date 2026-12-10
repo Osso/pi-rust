@@ -111,6 +111,7 @@ async fn live_fixture() -> LiveFixture {
         multi_agent_store: Some(store.clone()),
         multi_agent_agent_id: Some("child".into()),
         disable_runtime_coordination_inbound: true,
+        keep_runtime_liveness: false,
         ..Default::default()
     })
     .await

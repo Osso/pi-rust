@@ -465,6 +465,7 @@ pub async fn run_architect_service() -> Result<(), pi_ai::request::CallbackError
         agent_dir: Some(agent_dir),
         cwd: Some(cwd.clone()),
         disable_runtime_coordination_inbound: true,
+        keep_runtime_liveness: false,
         extension_factories: architect_extension_factories(&observer, &store),
         model: Some(model),
         model_registry: Some(model_registry),

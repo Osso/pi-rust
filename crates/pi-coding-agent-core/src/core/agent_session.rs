@@ -252,6 +252,7 @@ struct Inner {
     idle_compaction_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     thinking_phase_timeout_error: Mutex<Option<AgentSessionError>>,
     disable_runtime_coordination_inbound: AtomicBool,
+    keep_runtime_liveness: bool,
     on_shared_channel_message_delivered: Option<Arc<dyn Fn(JsString) + Send + Sync>>,
     terminal_outbox_claim_id: String,
     terminal_outbox_last_cleanup_at: Mutex<Option<i64>>,

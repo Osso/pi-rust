@@ -115,6 +115,7 @@ async fn create_skill_session(
         no_tools: Some(pi_coding_agent::core::sdk::NoTools::All),
         control_db_path: Some(cwd.clone() + "/control.db"),
         disable_runtime_coordination_inbound: true,
+        keep_runtime_liveness: false,
         ..Default::default()
     })
     .await

@@ -63,6 +63,7 @@ struct InnerParts {
 }
 
 fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<Arc<Inner>, AgentSessionError> {
+    let inbound_disabled = config.no_supervisor.unwrap_or(false) || config.disable_runtime_coordination_inbound;
     Ok(Arc::new(Inner {
         agent: config.agent,
         session_manager: config.session_manager,
@@ -150,9 +151,8 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         thinking_phase_timer: Mutex::new(None),
         idle_compaction_timer: Mutex::new(None),
         thinking_phase_timeout_error: Mutex::new(None),
-        disable_runtime_coordination_inbound: AtomicBool::new(
-            config.no_supervisor.unwrap_or(false) || config.disable_runtime_coordination_inbound,
-        ),
+        disable_runtime_coordination_inbound: AtomicBool::new(inbound_disabled),
+        keep_runtime_liveness: config.keep_runtime_liveness,
         on_shared_channel_message_delivered: config.on_shared_channel_message_delivered,
         terminal_outbox_claim_id: pi_ai::utils::random_uuid::random_uuid()?,
         terminal_outbox_last_cleanup_at: Mutex::new(None),
