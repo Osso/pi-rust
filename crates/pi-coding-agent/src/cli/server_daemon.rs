@@ -280,6 +280,11 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let default_worker_executable = std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?;
     let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
     let mut settings = load_server_settings()?;
+    // One connection for the daemon's lifetime: opening one runs the database setup,
+    // which costs CPU and waits for the write lock that session workers hold.
+    let _control_db = super::server_worker::control_db_path()
+        .and_then(crate::core::session_control_db::retain_control_db_connection)
+        .map_err(|error| error.message().clone())?;
     let host_id = server_host_id();
     let clients: ServerClients = Arc::new(Mutex::new(Vec::new()));
     let (crashed_sender, crashed_receiver) = tokio::sync::mpsc::unbounded_channel();
