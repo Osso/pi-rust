@@ -215,6 +215,19 @@ fn web_search_abort_error(reason: &pi_js_compat::abort::AbortReason) -> HandlerE
     }
 }
 
+fn hosted_web_search_provider_options(request: &WebSearchRequest) -> ProviderRequestOptions {
+    ProviderRequestOptions {
+        signal: request.signal.clone(),
+        api_key: request.api_key.clone(),
+        headers: request.headers.clone(),
+        env: request.env.clone(),
+        on_payload: Some(Arc::new(|payload, _model| {
+            Box::pin(async move { Ok(add_web_search_tool_to_payload(&payload)) })
+        })),
+        ..Default::default()
+    }
+}
+
 async fn run_hosted_web_search(request: WebSearchRequest) -> Result<JsString, JsString> {
     let context = Context {
         system_prompt: Some(
@@ -231,18 +244,10 @@ async fn run_hosted_web_search(request: WebSearchRequest) -> Result<JsString, Js
         })],
         tools: None,
     };
+    let provider_options = hosted_web_search_provider_options(&request);
     let options = SimpleStreamOptions {
         stream: StreamOptions {
-            request: ProviderRequestOptions {
-                signal: request.signal.clone(),
-                api_key: request.api_key.clone(),
-                headers: request.headers.clone(),
-                env: request.env.clone(),
-                on_payload: Some(Arc::new(|payload, _model| {
-                    Box::pin(async move { Ok(add_web_search_tool_to_payload(&payload)) })
-                })),
-                ..Default::default()
-            },
+            request: provider_options,
             ..Default::default()
         },
         ..Default::default()

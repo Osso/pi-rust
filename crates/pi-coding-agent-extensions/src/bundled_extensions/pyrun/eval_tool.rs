@@ -488,26 +488,13 @@ pub fn create_pyrun_eval_executor(
         let dispatch_pi_request = dispatch_pi_request.clone();
         let enable_pi_bridge = options.enable_pi_bridge.unwrap_or(true);
         Box::pin(async move {
-            let on_pi_request: Option<PyrunPiRequestHandler> = if enable_pi_bridge {
-                let dispatch_pi_request = dispatch_pi_request.clone();
-                let ctx = ctx.clone();
-                let signal = signal.clone();
-                let active_tool_call_id = active_tool_call_id.clone();
-                Some(Arc::new(move |request: PiRequest| {
-                    let Some(dispatch) = dispatch_pi_request.clone() else {
-                        let method = request.method;
-                        return Box::pin(async move {
-                            Err(HandlerError::new(pi_js_compat::js_format!(
-                                "Pi capability is unavailable: {}",
-                                method
-                            )))
-                        }) as BoxFuture<'static, Result<Option<Value>, HandlerError>>;
-                    };
-                    dispatch(request, ctx.clone(), signal.clone(), active_tool_call_id.clone())
-                }))
-            } else {
-                None
-            };
+            let on_pi_request = create_pyrun_request_handler(
+                enable_pi_bridge,
+                dispatch_pi_request,
+                ctx.clone(),
+                signal.clone(),
+                active_tool_call_id,
+            );
             let eval_context = eval_context(&ctx)?;
             let canonical_params = create_canonical_pyrun_eval_params(&params, &eval_context, enable_pi_bridge)?;
             let report_progress = create_pyrun_progress_reporter(on_update);
@@ -528,4 +515,28 @@ pub fn create_pyrun_eval_executor(
             Ok(format_streamed_pyrun_eval_result(&params, result, &report_progress))
         })
     })
+}
+
+fn create_pyrun_request_handler(
+    enable_pi_bridge: bool,
+    dispatch_pi_request: Option<PyrunPiRequestDispatcher>,
+    ctx: ExtensionContext,
+    signal: Option<AbortSignal>,
+    active_tool_call_id: Option<String>,
+) -> Option<PyrunPiRequestHandler> {
+    if !enable_pi_bridge {
+        return None;
+    }
+    Some(Arc::new(move |request: PiRequest| {
+        let Some(dispatch) = dispatch_pi_request.clone() else {
+            let method = request.method;
+            return Box::pin(async move {
+                Err(HandlerError::new(pi_js_compat::js_format!(
+                    "Pi capability is unavailable: {}",
+                    method
+                )))
+            }) as BoxFuture<'static, Result<Option<Value>, HandlerError>>;
+        };
+        dispatch(request, ctx.clone(), signal.clone(), active_tool_call_id.clone())
+    }))
 }

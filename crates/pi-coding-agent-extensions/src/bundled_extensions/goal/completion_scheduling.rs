@@ -235,13 +235,7 @@ pub fn create_goal_completion_scheduler(
             Ok(goal_matches_review(current.as_ref(), &waiting.goal))
         }),
         on_complete: Arc::new(move |waiting, ctx| {
-            let goal = mark_goal_complete(&ctx.cwd()?, &ctx.session_manager()?, &waiting.completion_report)?;
-            if let Some(goal) = goal {
-                ctx.ui()?.notify(
-                    &(JsString::from("Goal complete: ") + &goal.objective),
-                    Some(crate::core::extensions::types::NotifyType::Info),
-                )?;
-            }
+            complete_goal_and_notify(&ctx, &waiting.completion_report)?;
             mission_on_complete.continue_mission(&ctx, &work_on_complete)
         }),
         on_continue: Arc::new(move |ctx, instructions, display_id| {
@@ -260,4 +254,15 @@ pub fn create_goal_completion_scheduler(
             }
         }),
     })
+}
+
+fn complete_goal_and_notify(ctx: &ExtensionContext, completion_report: &JsString) -> Result<(), HandlerError> {
+    let goal = mark_goal_complete(&ctx.cwd()?, &ctx.session_manager()?, completion_report)?;
+    if let Some(goal) = goal {
+        ctx.ui()?.notify(
+            &(JsString::from("Goal complete: ") + &goal.objective),
+            Some(crate::core::extensions::types::NotifyType::Info),
+        )?;
+    }
+    Ok(())
 }

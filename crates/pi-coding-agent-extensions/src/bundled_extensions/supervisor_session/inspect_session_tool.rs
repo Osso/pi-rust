@@ -33,39 +33,44 @@ pub fn create_inspect_session_tool() -> ToolDefinition {
         prepare_execution: None,
         execution_mode: None,
         execute: Arc::new(|_tool_call_id, params, signal, _on_update, context| {
-            Box::pin(async move {
-                let context = require_extension_context(context)?;
-                let control_db_path = context
-                    .control_db_path()?
-                    .ok_or_else(|| HandlerError::new("inspect_session requires the Pi control database"))?;
-                let session_id = required_string(&params, "sessionId")?;
-                let host = optional_string(&params, "host")?;
-                let text = if is_remote_host(host.as_ref()) {
-                    let inspector_session_id = context.session_manager()?.get_session_id();
-                    inspect_remote_session(InspectRemoteSessionInput {
-                        control_db_path,
-                        inspector_session_id,
-                        target_session_id: session_id,
-                        target_host: host.unwrap_or_default(),
-                        signal,
-                    })
-                    .await
-                    .map_err(|error| HandlerError::new(error.to_string()))?
-                } else {
-                    describe_session(&control_db_path, &session_id)
-                        .map_err(|error| HandlerError::new(error.to_string()))?
-                };
-                Ok(AgentToolResult {
-                    content: vec![TextOrImageContent::Text(TextContent::new(text))],
-                    details: Some(JsValue::Object(JsObject::new())),
-                    is_error: None,
-                    terminate: None,
-                })
-            })
+            Box::pin(inspect_session(params, signal, context))
         }),
         render_call: None,
         render_result: None,
     }
+}
+
+async fn inspect_session(
+    params: JsValue,
+    signal: Option<pi_js_compat::abort::AbortSignal>,
+    context: Option<crate::core::extensions::types::ExtensionContext>,
+) -> Result<AgentToolResult, HandlerError> {
+    let context = require_extension_context(context)?;
+    let control_db_path = context
+        .control_db_path()?
+        .ok_or_else(|| HandlerError::new("inspect_session requires the Pi control database"))?;
+    let session_id = required_string(&params, "sessionId")?;
+    let host = optional_string(&params, "host")?;
+    let text = if is_remote_host(host.as_ref()) {
+        let inspector_session_id = context.session_manager()?.get_session_id();
+        inspect_remote_session(InspectRemoteSessionInput {
+            control_db_path,
+            inspector_session_id,
+            target_session_id: session_id,
+            target_host: host.unwrap_or_default(),
+            signal,
+        })
+        .await
+        .map_err(|error| HandlerError::new(error.to_string()))?
+    } else {
+        describe_session(&control_db_path, &session_id).map_err(|error| HandlerError::new(error.to_string()))?
+    };
+    Ok(AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(text))],
+        details: Some(JsValue::Object(JsObject::new())),
+        is_error: None,
+        terminate: None,
+    })
 }
 
 fn inspect_session_parameters() -> Value {

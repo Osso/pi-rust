@@ -213,7 +213,16 @@ pub fn read_detached_pyrun_launch_manifest(path: &JsString) -> Result<DetachedPy
     let valid = version == Some(DETACHED_PYRUN_LAUNCH_VERSION)
         && checksum.as_ref().is_some_and(|checksum| !checksum.is_empty())
         && started_at.is_some_and(f64::is_finite)
-        && is_manifest_string(object.get("activationPath"))
+        && valid_launch_manifest_fields(object)
+        && checksum.as_ref() == Some(&JsString::from(hash_json(&unsigned)));
+    if !valid {
+        return Err(js_format!("Invalid detached Pyrun launch manifest: {}", path));
+    }
+    js_json::from_value(&original).map_err(|error| JsString::from(error.to_string()))
+}
+
+fn valid_launch_manifest_fields(object: &pi_js_compat::js_json::JsObject) -> bool {
+    is_manifest_string(object.get("activationPath"))
         && is_manifest_object(object.get("artifacts"), &["directory", "outputPath"])
         && is_manifest_string(object.get("bridgeRequestPath"))
         && is_manifest_string(object.get("bridgeResponsePath"))
@@ -227,11 +236,6 @@ pub fn read_detached_pyrun_launch_manifest(path: &JsString) -> Result<DetachedPy
         && object.get("sessionSocketPath").is_none_or(Value::is_string)
         && is_manifest_object(object.get("supervisorProcessIdentity"), &[])
         && object.get("toolCallId").is_none_or(Value::is_string)
-        && checksum.as_ref() == Some(&JsString::from(hash_json(&unsigned)));
-    if !valid {
-        return Err(js_format!("Invalid detached Pyrun launch manifest: {}", path));
-    }
-    js_json::from_value(&original).map_err(|error| JsString::from(error.to_string()))
 }
 
 /// Construct the invocation of [`DETACHED_PYRUN_RUNNER_MODE`] in the pi binary.

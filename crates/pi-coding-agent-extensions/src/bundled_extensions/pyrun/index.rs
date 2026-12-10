@@ -166,29 +166,40 @@ pub fn create_pyrun_pi_dispatcher(pi: &ExtensionApi, options: &PyrunExtensionOpt
             {
                 return Ok(Some(result));
             }
-            if let Some(required) = required_agent_bridge_tool(&request.method)
-                && !pi.get_active_tools()?.iter().any(|tool| tool == required)
-            {
-                return Err(HandlerError::new(format!("Tool is not active: {required}")));
-            }
-            for handler in &handlers {
-                let result = (handler.dispatch)(
-                    request.clone(),
-                    ctx.clone(),
-                    signal.clone(),
-                    active_tool_call_id.clone(),
-                )
-                .await?;
-                if result.is_some() {
-                    return Ok(result);
-                }
-            }
-            Err(HandlerError::new(pi_js_compat::js_format!(
-                "Pi capability is unavailable: {}",
-                request.method
-            )))
+            dispatch_registered_pyrun_request(&pi, &handlers, request, ctx, signal, active_tool_call_id).await
         }) as BoxFuture<'static, Result<Option<Value>, HandlerError>>
     })
+}
+
+async fn dispatch_registered_pyrun_request(
+    pi: &ExtensionApi,
+    handlers: &[PyrunPiRequestHandler],
+    request: PiRequest,
+    ctx: ExtensionContext,
+    signal: Option<pi_js_compat::abort::AbortSignal>,
+    active_tool_call_id: Option<String>,
+) -> Result<Option<Value>, HandlerError> {
+    if let Some(required) = required_agent_bridge_tool(&request.method)
+        && !pi.get_active_tools()?.iter().any(|tool| tool == required)
+    {
+        return Err(HandlerError::new(format!("Tool is not active: {required}")));
+    }
+    for handler in handlers {
+        let result = (handler.dispatch)(
+            request.clone(),
+            ctx.clone(),
+            signal.clone(),
+            active_tool_call_id.clone(),
+        )
+        .await?;
+        if result.is_some() {
+            return Ok(result);
+        }
+    }
+    Err(HandlerError::new(pi_js_compat::js_format!(
+        "Pi capability is unavailable: {}",
+        request.method
+    )))
 }
 
 fn pyrun_parameters() -> serde_json::Value {
@@ -425,7 +436,16 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
         }) as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
     });
     pi.register_tool(create_pyrun_tool_definition(evaluate, Default::default()))?;
-    let slot_for_shutdown = Arc::clone(&slot);
+    register_pyrun_shutdown(pi, &slot, &options)?;
+    Ok(())
+}
+
+fn register_pyrun_shutdown(
+    pi: &ExtensionApi,
+    slot: &Arc<ExecutorSlot>,
+    options: &PyrunExtensionOptions,
+) -> Result<(), HandlerError> {
+    let slot_for_shutdown = Arc::clone(slot);
     let handlers_for_shutdown = options.pi_request_handlers.clone();
     pi.on_session_shutdown(
         move |event: crate::core::extensions::types::SessionShutdownEvent, _ctx| {

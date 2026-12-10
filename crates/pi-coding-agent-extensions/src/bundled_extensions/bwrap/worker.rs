@@ -157,15 +157,19 @@ fn resolve_workspace_path(
             if !allow_missing || !is_missing_path_error(&error) {
                 return Err(fs_error("realpath", &resolved)(error));
             }
-            let target = follow_dangling_symlinks(&resolved)?;
-            let real_parent = read_nearest_existing_real_path(&target)?;
-            if !is_inside_workspace(&real_parent, &real_workspace) {
-                let kind = if target == resolved { "parent" } else { "symlink" };
-                return Err(format!("sandbox path {kind} escapes workspace: {display}"));
-            }
-            Ok(resolved)
+            resolve_missing_workspace_path(resolved, &real_workspace, &display)
         }
     }
+}
+
+fn resolve_missing_workspace_path(resolved: PathBuf, real_workspace: &Path, display: &str) -> Result<PathBuf, String> {
+    let target = follow_dangling_symlinks(&resolved)?;
+    let real_parent = read_nearest_existing_real_path(&target)?;
+    if !is_inside_workspace(&real_parent, real_workspace) {
+        let kind = if target == resolved { "parent" } else { "symlink" };
+        return Err(format!("sandbox path {kind} escapes workspace: {display}"));
+    }
+    Ok(resolved)
 }
 
 fn symlink_stays_in_workspace(link_path: &Path, workspace: &Path) -> bool {
@@ -489,27 +493,9 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
                 .is_some_and(|path| path.exists());
             Ok(json!({"exists": exists}))
         }
-        "readFile" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
-            reject_named_pipe(&path)?;
-            let content = std::fs::read(&path).map_err(promises_read_error(&path))?;
-            Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(&content)}))
-        }
-        "readRange" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
-            reject_named_pipe(&path)?;
-            let start = payload_usize(payload, "start").unwrap_or(0);
-            let end = payload_usize(payload, "end").unwrap_or(0);
-            let content = read_file_range(&path, start, end.saturating_sub(start))?;
-            Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(&content)}))
-        }
-        "writeFile" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, true, read_only_skill.as_ref())?;
-            reject_named_pipe(&path)?;
-            let content = payload_string(payload, "content").unwrap_or_default();
-            std::fs::write(&path, encode_node_utf8(&content)).map_err(fs_error("open", &path))?;
-            Ok(json!({"ok": true}))
-        }
+        "readFile" => read_worker_file(path_value.as_ref(), workspace, read_only_skill.as_ref()),
+        "readRange" => read_worker_range(path_value.as_ref(), workspace, read_only_skill.as_ref(), payload),
+        "writeFile" => write_worker_file(path_value.as_ref(), workspace, read_only_skill.as_ref(), payload),
         "mkdir" => {
             let path = resolve_workspace_path(path_value.as_ref(), workspace, true, read_only_skill.as_ref())?;
             std::fs::create_dir_all(&path).map_err(fs_error("mkdir", &path))?;
@@ -520,33 +506,83 @@ fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path) -> R
             let metadata = std::fs::metadata(&path).map_err(fs_error("stat", &path))?;
             Ok(json!({"isDirectory": metadata.is_dir(), "size": metadata.len()}))
         }
-        "readdir" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
-            let mut entries = Vec::new();
-            for entry in std::fs::read_dir(&path).map_err(fs_error("scandir", &path))? {
-                entries.push(
-                    entry
-                        .map_err(fs_error("scandir", &path))?
-                        .file_name()
-                        .to_string_lossy()
-                        .into_owned(),
-                );
-            }
-            entries.sort();
-            Ok(json!({"entries": entries}))
-        }
+        "readdir" => read_worker_directory(path_value.as_ref(), workspace, read_only_skill.as_ref()),
         "find" => run_worker_find(payload, workspace, read_only_skill.as_ref()).map_err(CallbackError::from),
         "grep" => run_worker_grep(payload, workspace, path_value.as_ref(), read_only_skill.as_ref()),
-        "readText" => {
-            let path = resolve_workspace_path(path_value.as_ref(), workspace, false, read_only_skill.as_ref())?;
-            reject_named_pipe(&path)?;
-            // readFile(filePath, "utf8")
-            let bytes = std::fs::read(&path).map_err(promises_read_error(&path))?;
-            let text = String::from_utf8_lossy(&bytes);
-            Ok(json!({"text": text.as_ref()}))
-        }
+        "readText" => read_worker_text(path_value.as_ref(), workspace, read_only_skill.as_ref()),
         other => Err(format!("unknown op: {other}").into()),
     }
+}
+
+fn read_worker_file(
+    path_value: Option<&JsString>,
+    workspace: &Path,
+    read_only_skill: Option<&JsString>,
+) -> Result<Value, CallbackError> {
+    let path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
+    reject_named_pipe(&path)?;
+    let content = std::fs::read(&path).map_err(promises_read_error(&path))?;
+    Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(&content)}))
+}
+
+fn read_worker_range(
+    path_value: Option<&JsString>,
+    workspace: &Path,
+    read_only_skill: Option<&JsString>,
+    payload: &Value,
+) -> Result<Value, CallbackError> {
+    let path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
+    reject_named_pipe(&path)?;
+    let start = payload_usize(payload, "start").unwrap_or(0);
+    let end = payload_usize(payload, "end").unwrap_or(0);
+    let content = read_file_range(&path, start, end.saturating_sub(start))?;
+    Ok(json!({"data": pi_js_compat::base64::buffer_to_base64(&content)}))
+}
+
+fn write_worker_file(
+    path_value: Option<&JsString>,
+    workspace: &Path,
+    read_only_skill: Option<&JsString>,
+    payload: &Value,
+) -> Result<Value, CallbackError> {
+    let path = resolve_workspace_path(path_value, workspace, true, read_only_skill)?;
+    reject_named_pipe(&path)?;
+    let content = payload_string(payload, "content").unwrap_or_default();
+    std::fs::write(&path, encode_node_utf8(&content)).map_err(fs_error("open", &path))?;
+    Ok(json!({"ok": true}))
+}
+
+fn read_worker_directory(
+    path_value: Option<&JsString>,
+    workspace: &Path,
+    read_only_skill: Option<&JsString>,
+) -> Result<Value, CallbackError> {
+    let path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
+    let mut entries = Vec::new();
+    for entry in std::fs::read_dir(&path).map_err(fs_error("scandir", &path))? {
+        entries.push(
+            entry
+                .map_err(fs_error("scandir", &path))?
+                .file_name()
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    entries.sort();
+    Ok(json!({"entries": entries}))
+}
+
+fn read_worker_text(
+    path_value: Option<&JsString>,
+    workspace: &Path,
+    read_only_skill: Option<&JsString>,
+) -> Result<Value, CallbackError> {
+    let path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
+    reject_named_pipe(&path)?;
+    // readFile(filePath, "utf8")
+    let bytes = std::fs::read(&path).map_err(promises_read_error(&path))?;
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(json!({"text": text.as_ref()}))
 }
 
 fn run_worker_find(payload: &Value, workspace: &Path, read_only_skill: Option<&JsString>) -> Result<Value, JsString> {

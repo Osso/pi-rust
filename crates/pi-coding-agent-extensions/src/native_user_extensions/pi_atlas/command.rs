@@ -125,26 +125,7 @@ async fn run_atlas(ctx: ExtensionCommandContext, paths: Paths) -> Result<(), Han
             return Ok(());
         }
     };
-    let sessions = values
-        .iter()
-        .map(js_json::from_value::<Session>)
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| HandlerError::new(error.to_string()))?;
-    let mut summaries = Vec::new();
-    for range in ui::RANGES {
-        summaries.push(
-            compute::summarize_stats(
-                &sessions,
-                &range.into(),
-                &JsValue::Null,
-                pi_js_compat::date::js_now_millis(),
-            )
-            .map_err(HandlerError::from)?,
-        );
-    }
-    let summaries: [StatsSummary; 4] = summaries
-        .try_into()
-        .map_err(|_| HandlerError::new("Invalid atlas range count"))?;
+    let summaries = summarize_ranges(&values)?;
     ui.custom(
         Arc::new(move |context, done| {
             let rows = context.tui.terminal_rows();
@@ -164,6 +145,29 @@ async fn run_atlas(ctx: ExtensionCommandContext, paths: Paths) -> Result<(), Han
     )
     .await?;
     Ok(())
+}
+
+fn summarize_ranges(values: &[JsValue]) -> Result<[StatsSummary; 4], HandlerError> {
+    let sessions = values
+        .iter()
+        .map(js_json::from_value::<Session>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| HandlerError::new(error.to_string()))?;
+    let mut summaries = Vec::new();
+    for range in ui::RANGES {
+        summaries.push(
+            compute::summarize_stats(
+                &sessions,
+                &range.into(),
+                &JsValue::Null,
+                pi_js_compat::date::js_now_millis(),
+            )
+            .map_err(HandlerError::from)?,
+        );
+    }
+    summaries
+        .try_into()
+        .map_err(|_| HandlerError::new("Invalid atlas range count"))
 }
 
 fn start_loading(
@@ -195,23 +199,29 @@ fn start_loading(
         loop {
             tokio::select! {
                 result = &mut worker => {
-                    let values = match result { Ok(Ok(values)) => values, Ok(Err(_)) | Err(_) => Vec::new() };
+                    let values = unwrap_loaded_logs(result);
                     done.call(Some(JsValue::Array(values)));
                     break;
                 },
                 result = receiver.changed() => {
-                    if result.is_ok() {
-                        *progress.borrow_mut() = receiver.borrow_and_update().clone();
-                        tui.request_render();
-                    } else {
-                        let values = match worker.await { Ok(Ok(values)) => values, Ok(Err(_)) | Err(_) => Vec::new() };
+                    if result.is_err() {
+                        let values = unwrap_loaded_logs(worker.await);
                         done.call(Some(JsValue::Array(values)));
                         break;
                     }
+                    *progress.borrow_mut() = receiver.borrow_and_update().clone();
+                    tui.request_render();
                 }
             }
         }
     });
+}
+
+fn unwrap_loaded_logs(result: Result<Result<Vec<JsValue>, JsString>, tokio::task::JoinError>) -> Vec<JsValue> {
+    match result {
+        Ok(Ok(values)) => values,
+        Ok(Err(_)) | Err(_) => Vec::new(),
+    }
 }
 
 struct Loading {

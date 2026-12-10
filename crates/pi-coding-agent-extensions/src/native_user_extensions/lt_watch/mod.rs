@@ -75,13 +75,14 @@ fn spawn_timer(watch: Watch, period: Duration) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             ticks.tick().await;
-            if let Ok(mut poll) = watch.clone().try_lock_owned() {
-                tokio::spawn(async move {
-                    if let Err(error) = poll.poll().await {
-                        crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
-                    }
-                });
-            }
+            let Ok(mut poll) = watch.clone().try_lock_owned() else {
+                continue;
+            };
+            tokio::spawn(async move {
+                if let Err(error) = poll.poll().await {
+                    crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message);
+                }
+            });
         }
     })
 }

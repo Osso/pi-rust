@@ -160,17 +160,15 @@ pub(super) fn resolve_child_agent_tools(agent: &AgentSnapshot, tools: Option<Vec
     }
     let agent_type = &agent.agent_type;
     let tools = tools?;
-    let mut resolved: Vec<String> = Vec::new();
-    for name in tools
-        .into_iter()
-        .chain(CHILD_AGENT_CONTROL_TOOL_NAMES.iter().map(|name| (*name).to_owned()))
-        .chain((agent_type == "browser").then(|| "read".to_owned()))
-    {
-        if !resolved.contains(&name) {
-            resolved.push(name);
-        }
-    }
-    Some(resolved)
+    Some(
+        tools
+            .into_iter()
+            .chain(CHILD_AGENT_CONTROL_TOOL_NAMES.iter().map(|name| (*name).to_owned()))
+            .chain((agent_type == "browser").then(|| "read".to_owned()))
+            .collect::<indexmap::IndexSet<_>>()
+            .into_iter()
+            .collect(),
+    )
 }
 
 fn create_child_tools(

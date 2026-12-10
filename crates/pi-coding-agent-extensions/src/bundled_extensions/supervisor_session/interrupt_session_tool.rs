@@ -33,60 +33,74 @@ pub fn create_interrupt_session_tool() -> ToolDefinition {
         prepare_execution: None,
         execution_mode: None,
         execute: Arc::new(|_tool_call_id, params, _signal, _on_update, context| {
-            Box::pin(async move {
-                let context = require_extension_context(context)?;
-                let control_db_path = context
-                    .control_db_path()?
-                    .ok_or_else(|| HandlerError::new("interrupt_session requires the Pi control database"))?;
-                let session_id = required_string(&params, "sessionId")?;
-                let host = optional_string(&params, "host")?;
-                let reason = required_string(&params, "reason")?;
-                if reason.trim().is_empty() {
-                    return Err(HandlerError::new("interrupt_session requires a reason"));
-                }
-
-                let supervisor_session_id = context.session_manager()?.get_session_id();
-                let remote = is_remote_host(host.as_ref());
-                if !remote && session_id == supervisor_session_id {
-                    return Err(HandlerError::new("The Supervisor cannot interrupt itself"));
-                }
-                if !remote {
-                    let pid = read_session_health(control_db_path.clone(), &session_id)
-                        .map_err(|error| HandlerError::new(error.to_string()))?
-                        .and_then(|health| health.pid);
-                    if !pid.is_some_and(is_verified_pi_runtime_process) {
-                        return Err(HandlerError::new(js_format!(
-                            "Session {} is not running here",
-                            session_id
-                        )));
-                    }
-                }
-
-                let target = SupervisorAddress {
-                    session_id: session_id.clone(),
-                    host: host.clone(),
-                };
-                send_supervisor_interrupt(&control_db_path, &supervisor_session_id, &target, &reason)
-                    .map_err(|error| HandlerError::new(error.to_string()))?;
-                let text = match host.as_ref() {
-                    Some(host) if remote => js_format!(
-                        "Interrupt queued for session {} on host {}; the relay delivers it.",
-                        session_id,
-                        host
-                    ),
-                    _ => js_format!("Interrupt sent to session {}.", session_id),
-                };
-                Ok(AgentToolResult {
-                    content: vec![TextOrImageContent::Text(TextContent::new(text))],
-                    details: Some(JsValue::Object(JsObject::new())),
-                    is_error: None,
-                    terminate: None,
-                })
-            })
+            Box::pin(interrupt_session(params, context))
         }),
         render_call: None,
         render_result: None,
     }
+}
+
+async fn interrupt_session(
+    params: JsValue,
+    context: Option<crate::core::extensions::types::ExtensionContext>,
+) -> Result<AgentToolResult, HandlerError> {
+    let context = require_extension_context(context)?;
+    let control_db_path = context
+        .control_db_path()?
+        .ok_or_else(|| HandlerError::new("interrupt_session requires the Pi control database"))?;
+    let session_id = required_string(&params, "sessionId")?;
+    let host = optional_string(&params, "host")?;
+    let reason = required_string(&params, "reason")?;
+    if reason.trim().is_empty() {
+        return Err(HandlerError::new("interrupt_session requires a reason"));
+    }
+
+    let supervisor_session_id = context.session_manager()?.get_session_id();
+    let remote = is_remote_host(host.as_ref());
+    if !remote {
+        validate_local_interrupt(&control_db_path, &session_id, &supervisor_session_id)?;
+    }
+
+    let target = SupervisorAddress {
+        session_id: session_id.clone(),
+        host: host.clone(),
+    };
+    send_supervisor_interrupt(&control_db_path, &supervisor_session_id, &target, &reason)
+        .map_err(|error| HandlerError::new(error.to_string()))?;
+    let text = match host.as_ref() {
+        Some(host) if remote => js_format!(
+            "Interrupt queued for session {} on host {}; the relay delivers it.",
+            session_id,
+            host
+        ),
+        _ => js_format!("Interrupt sent to session {}.", session_id),
+    };
+    Ok(AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(text))],
+        details: Some(JsValue::Object(JsObject::new())),
+        is_error: None,
+        terminate: None,
+    })
+}
+
+fn validate_local_interrupt(
+    control_db_path: &JsString,
+    session_id: &JsString,
+    supervisor_session_id: &JsString,
+) -> Result<(), HandlerError> {
+    if session_id == supervisor_session_id {
+        return Err(HandlerError::new("The Supervisor cannot interrupt itself"));
+    }
+    let pid = read_session_health(control_db_path.clone(), session_id)
+        .map_err(|error| HandlerError::new(error.to_string()))?
+        .and_then(|health| health.pid);
+    if !pid.is_some_and(is_verified_pi_runtime_process) {
+        return Err(HandlerError::new(js_format!(
+            "Session {} is not running here",
+            session_id
+        )));
+    }
+    Ok(())
 }
 
 fn interrupt_session_parameters() -> Value {

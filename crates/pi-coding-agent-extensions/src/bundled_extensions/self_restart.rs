@@ -45,23 +45,23 @@ pub fn self_restart_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
              _params: pi_js_compat::js_json::JsValue,
              _signal: Option<pi_js_compat::abort::AbortSignal>,
              _on_update: Option<AgentToolUpdateCallback>,
-             ctx: Option<ExtensionContext>| {
-                Box::pin(async move {
-                    let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
-                    ctx.restart(Some(restart_options()))?.await?;
-                    Ok(AgentToolResult {
-                        content: vec![TextOrImageContent::Text(TextContent::new(
-                            "Restart requested. Current session was reloaded.",
-                        ))],
-                        details: Some(json!({"restarted": true}).into()),
-                        is_error: None,
-                        terminate: None,
-                    })
-                })
-            },
+             ctx: Option<ExtensionContext>| { Box::pin(execute_restart(ctx)) },
         ),
         render_call: None,
         render_result: None,
+    })
+}
+
+async fn execute_restart(ctx: Option<ExtensionContext>) -> Result<AgentToolResult, HandlerError> {
+    let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
+    ctx.restart(Some(restart_options()))?.await?;
+    Ok(AgentToolResult {
+        content: vec![TextOrImageContent::Text(TextContent::new(
+            "Restart requested. Current session was reloaded.",
+        ))],
+        details: Some(json!({"restarted": true}).into()),
+        is_error: None,
+        terminate: None,
     })
 }
 

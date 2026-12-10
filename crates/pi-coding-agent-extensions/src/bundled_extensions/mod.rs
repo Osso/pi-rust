@@ -338,3 +338,10 @@ pub fn register_bundled_extensions(registry: &mut ExtensionRegistry) {
     goal::register(registry);
     pyrun::register(registry);
 }
+
+fn append_cleanup_error(reason: &str, cleanup: Result<(), String>) -> String {
+    match cleanup {
+        Ok(()) => reason.to_owned(),
+        Err(error) => format!("{reason}; {error}"),
+    }
+}

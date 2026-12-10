@@ -130,15 +130,7 @@ fn create_attached_agent(
     let Some(coordinator) = create_lifecycle_coordinator(store) else {
         return Ok(Err(("lifecycle_coordinator_unavailable".into(), None)));
     };
-    let display_name = trimmed_nonblank(params.display_name.as_ref())
-        .or_else(|| {
-            target
-                .name
-                .as_ref()
-                .map(|name| blank_control_characters_and_line_separators(name).trim())
-                .filter(|name| !name.is_empty())
-        })
-        .unwrap_or_else(|| JsString::from("Session ") + &target.session_id);
+    let display_name = attached_agent_display_name(params, target);
     let profile_model = resolve_configured_agent_profile(&agent_type, ctx)?.and_then(|profile| profile.model_metadata);
     let control_db_path = ctx.control_db_path()?;
     let stored_model = read_stored_session_model(control_db_path.as_ref(), &target.path)?;
@@ -181,6 +173,18 @@ fn create_attached_agent(
     }
 }
 
+fn attached_agent_display_name(params: &AttachSessionAgentParams, target: &AttachSessionTarget) -> JsString {
+    trimmed_nonblank(params.display_name.as_ref())
+        .or_else(|| {
+            target
+                .name
+                .as_ref()
+                .map(|name| blank_control_characters_and_line_separators(name).trim())
+                .filter(|name| !name.is_empty())
+        })
+        .unwrap_or_else(|| JsString::from("Session ") + &target.session_id)
+}
+
 fn build_attached_session_permission(store: &MultiAgentStore, parent_id: Option<&JsString>) -> AgentPermission {
     let Some(parent_id) = parent_id else {
         return AgentPermission {
@@ -220,37 +224,7 @@ async fn load_attach_session_target(
     let session_manager = ctx.session_manager()?;
     let session_dir = session_manager.get_session_dir();
     if let Some(path) = selectors.1 {
-        let control_db_path = ctx.control_db_path()?;
-        let restored_path = match control_db_path.as_ref() {
-            Some(db) => crate::core::session_archive_storage::restore_archived_session(db, &path)
-                .map_err(|error| HandlerError::new(error.message().clone()))?,
-            None => path.clone(),
-        };
-        if std::fs::metadata(pi_js_compat::js_json::encode_node_utf8(&restored_path)).is_err() {
-            return Ok(Err(js_format!("Could not attach session: no transcript at {}.", path)));
-        }
-        let session = SessionManager::open(&restored_path, Some(&session_dir), None)
-            .map_err(|error| HandlerError::new(error.message().clone()))?;
-        let path = session.get_session_file().unwrap_or(&restored_path).clone();
-        let metadata = control_db_path
-            .as_ref()
-            .map(|db| crate::core::session_control_db::read_session_metadata(db, &path))
-            .transpose()
-            .map_err(|error| HandlerError::new(error.message()))?
-            .flatten();
-        let cwd = metadata
-            .as_ref()
-            .map(|metadata| metadata.cwd.clone())
-            .filter(|cwd| !cwd.is_empty())
-            .unwrap_or_else(|| session.get_cwd().to_owned());
-        let name =
-            metadata.and_then(|metadata| metadata.name.filter(|name| !name.is_empty()).or(metadata.subagent_name));
-        return Ok(Ok(AttachSessionTarget {
-            cwd,
-            name,
-            path,
-            session_id: session.get_session_id().to_owned(),
-        }));
+        return load_attach_path_target(ctx, &session_dir, path);
     }
     let control_db_path = ctx.control_db_path()?;
     let sessions = if let Some(session_id) = selectors.2.as_ref() {
@@ -261,21 +235,7 @@ async fn load_attach_session_target(
         .await
         .map_err(|error| HandlerError::new(error.to_string()))??
     } else {
-        let cwd = ctx.cwd()?;
-        tokio::task::spawn_blocking(move || -> Result<_, HandlerError> {
-            let local_sessions = SessionManager::list(&cwd, Some(&session_dir), None, control_db_path.as_ref())
-                .map_err(|error| HandlerError::new(error.to_string()))?;
-            let all_sessions = SessionManager::list_all(Some(&session_dir), None, control_db_path.as_ref())
-                .map_err(|error| HandlerError::new(error.to_string()))?;
-            Ok(dedupe_sessions_by_path(
-                local_sessions
-                    .into_iter()
-                    .chain(all_sessions)
-                    .map(AttachSessionInfo::from),
-            ))
-        })
-        .await
-        .map_err(|error| HandlerError::new(error.to_string()))??
+        list_attach_sessions(ctx, session_dir, control_db_path).await?
     };
     Ok(
         match find_matching_session(&sessions, selectors.0.as_ref(), selectors.2.as_ref()) {
@@ -286,6 +246,65 @@ async fn load_attach_session_target(
             SessionMatch::NotFound => Err("Could not attach session: session not found.".into()),
         },
     )
+}
+
+async fn list_attach_sessions(
+    ctx: &ExtensionContext,
+    session_dir: JsString,
+    control_db_path: Option<JsString>,
+) -> Result<Vec<AttachSessionInfo>, HandlerError> {
+    let cwd = ctx.cwd()?;
+    tokio::task::spawn_blocking(move || -> Result<_, HandlerError> {
+        let local_sessions = SessionManager::list(&cwd, Some(&session_dir), None, control_db_path.as_ref())
+            .map_err(|error| HandlerError::new(error.to_string()))?;
+        let all_sessions = SessionManager::list_all(Some(&session_dir), None, control_db_path.as_ref())
+            .map_err(|error| HandlerError::new(error.to_string()))?;
+        Ok(dedupe_sessions_by_path(
+            local_sessions
+                .into_iter()
+                .chain(all_sessions)
+                .map(AttachSessionInfo::from),
+        ))
+    })
+    .await
+    .map_err(|error| HandlerError::new(error.to_string()))?
+}
+
+fn load_attach_path_target(
+    ctx: &ExtensionContext,
+    session_dir: &JsString,
+    path: JsString,
+) -> Result<Result<AttachSessionTarget, JsString>, HandlerError> {
+    let control_db_path = ctx.control_db_path()?;
+    let restored_path = match control_db_path.as_ref() {
+        Some(db) => crate::core::session_archive_storage::restore_archived_session(db, &path)
+            .map_err(|error| HandlerError::new(error.message().clone()))?,
+        None => path.clone(),
+    };
+    if std::fs::metadata(pi_js_compat::js_json::encode_node_utf8(&restored_path)).is_err() {
+        return Ok(Err(js_format!("Could not attach session: no transcript at {}.", path)));
+    }
+    let session = SessionManager::open(&restored_path, Some(session_dir), None)
+        .map_err(|error| HandlerError::new(error.message().clone()))?;
+    let path = session.get_session_file().unwrap_or(&restored_path).clone();
+    let metadata = control_db_path
+        .as_ref()
+        .map(|db| crate::core::session_control_db::read_session_metadata(db, &path))
+        .transpose()
+        .map_err(|error| HandlerError::new(error.message()))?
+        .flatten();
+    let cwd = metadata
+        .as_ref()
+        .map(|metadata| metadata.cwd.clone())
+        .filter(|cwd| !cwd.is_empty())
+        .unwrap_or_else(|| session.get_cwd().to_owned());
+    let name = metadata.and_then(|metadata| metadata.name.filter(|name| !name.is_empty()).or(metadata.subagent_name));
+    Ok(Ok(AttachSessionTarget {
+        cwd,
+        name,
+        path,
+        session_id: session.get_session_id().to_owned(),
+    }))
 }
 
 enum SessionMatch<'a> {

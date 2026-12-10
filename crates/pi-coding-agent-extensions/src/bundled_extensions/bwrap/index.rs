@@ -205,45 +205,51 @@ fn register_bwrap_session_start(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Re
     let bwrap_command = runtime.bwrap_command.clone();
     pi.on_session_start(move |_event, ctx| {
         let bwrap_command = bwrap_command.clone();
-        Box::pin(async move {
-            let profile = read_sandbox_profile(&ctx);
-            // `ctx.ui.theme` throws before `initTheme`; the source's runner
-            // records the error, so surface it as a handler error.
-            let theme = crate::modes::interactive::theme::try_current_theme()
-                .map_err(|error| HandlerError::new(error.message()))?;
-            let Some(profile) = profile else {
-                if let Ok(ui) = ctx.ui() {
-                    ui.set_status(
-                        &"bwrap".into(),
-                        Some(crate::core::footer_data_provider::ExtensionStatus::Text(
-                            theme.fg(ThemeColor::Muted, "bwrap: full access"),
-                        )),
-                    )?;
-                }
-                return Ok(None);
-            };
-            if let Ok(ui) = ctx.ui() {
-                match run_bwrap_availability_check(&bwrap_command) {
-                    Ok(()) => ui.set_status(
-                        &"bwrap".into(),
-                        Some(crate::core::footer_data_provider::ExtensionStatus::Text(
-                            theme.fg(ThemeColor::Accent, &js_format!("bwrap: {}", profile.as_str())),
-                        )),
-                    )?,
-                    Err(message) => {
-                        ui.set_status(
-                            &"bwrap".into(),
-                            Some(crate::core::footer_data_provider::ExtensionStatus::Text(
-                                theme.fg(ThemeColor::Error, "bwrap unavailable"),
-                            )),
-                        )?;
-                        ui.notify(&message, Some(NotifyType::Error))?;
-                    }
-                }
-            }
-            Ok(None)
-        }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
+        Box::pin(publish_bwrap_session_status(ctx, bwrap_command))
+            as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })
+}
+
+async fn publish_bwrap_session_status(
+    ctx: ExtensionContext,
+    bwrap_command: JsString,
+) -> Result<Option<()>, HandlerError> {
+    let profile = read_sandbox_profile(&ctx);
+    // `ctx.ui.theme` throws before `initTheme`; the source's runner
+    // records the error, so surface it as a handler error.
+    let theme =
+        crate::modes::interactive::theme::try_current_theme().map_err(|error| HandlerError::new(error.message()))?;
+    let Some(profile) = profile else {
+        if let Ok(ui) = ctx.ui() {
+            ui.set_status(
+                &"bwrap".into(),
+                Some(crate::core::footer_data_provider::ExtensionStatus::Text(
+                    theme.fg(ThemeColor::Muted, "bwrap: full access"),
+                )),
+            )?;
+        }
+        return Ok(None);
+    };
+    if let Ok(ui) = ctx.ui() {
+        match run_bwrap_availability_check(&bwrap_command) {
+            Ok(()) => ui.set_status(
+                &"bwrap".into(),
+                Some(crate::core::footer_data_provider::ExtensionStatus::Text(
+                    theme.fg(ThemeColor::Accent, &js_format!("bwrap: {}", profile.as_str())),
+                )),
+            )?,
+            Err(message) => {
+                ui.set_status(
+                    &"bwrap".into(),
+                    Some(crate::core::footer_data_provider::ExtensionStatus::Text(
+                        theme.fg(ThemeColor::Error, "bwrap unavailable"),
+                    )),
+                )?;
+                ui.notify(&message, Some(NotifyType::Error))?;
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn register_bwrap_tool_gate(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), String> {
@@ -323,36 +329,41 @@ fn register_bwrap_status_command(pi: &ExtensionApi, runtime: &BwrapRuntime) -> R
         None,
         Arc::new(move |_args, ctx| {
             let bwrap_command = bwrap_command.clone();
-            Box::pin(async move {
-                let profile = read_sandbox_profile(&ctx);
-                let (mode, notify_type) = match profile {
-                    Some(profile) => match run_bwrap_availability_check(&bwrap_command) {
-                        Ok(()) => (js_format!("sandboxed ({})", profile.as_str()), NotifyType::Info),
-                        Err(reason) => (
-                            js_format!("{}: {}; tools blocked", profile.as_str(), reason),
-                            NotifyType::Error,
-                        ),
-                    },
-                    None => (JsString::from("unsandboxed/full-access"), NotifyType::Info),
-                };
-                if let Ok(ui) = ctx.ui() {
-                    let cwd = ctx.cwd()?;
-                    ui.notify(
-                        &JsString::join(
-                            [
-                                js_format!("bwrap backend: {}", mode),
-                                js_format!("cwd: {}", cwd),
-                                js_format!("bwrap: {}", bwrap_command),
-                            ],
-                            "\n",
-                        ),
-                        Some(notify_type),
-                    )?;
-                }
-                Ok(())
-            }) as BoxFuture<'static, Result<(), HandlerError>>
+            Box::pin(show_bwrap_status(ctx, bwrap_command)) as BoxFuture<'static, Result<(), HandlerError>>
         }),
     )
+}
+
+async fn show_bwrap_status(
+    ctx: crate::core::extensions::types::ExtensionCommandContext,
+    bwrap_command: JsString,
+) -> Result<(), HandlerError> {
+    let profile = read_sandbox_profile(&ctx);
+    let (mode, notify_type) = match profile {
+        Some(profile) => match run_bwrap_availability_check(&bwrap_command) {
+            Ok(()) => (js_format!("sandboxed ({})", profile.as_str()), NotifyType::Info),
+            Err(reason) => (
+                js_format!("{}: {}; tools blocked", profile.as_str(), reason),
+                NotifyType::Error,
+            ),
+        },
+        None => (JsString::from("unsandboxed/full-access"), NotifyType::Info),
+    };
+    if let Ok(ui) = ctx.ui() {
+        let cwd = ctx.cwd()?;
+        ui.notify(
+            &JsString::join(
+                [
+                    js_format!("bwrap backend: {}", mode),
+                    js_format!("cwd: {}", cwd),
+                    js_format!("bwrap: {}", bwrap_command),
+                ],
+                "\n",
+            ),
+            Some(notify_type),
+        )?;
+    }
+    Ok(())
 }
 
 /// `bwrapExtension`.

@@ -139,6 +139,11 @@ pub fn browser_cli_session(ctx: Option<&ExtensionContext>) -> Result<JsString, H
 }
 
 fn browser_cli_schema() -> serde_json::Value {
+    let command_schema = json!({
+        "type": "array",
+        "items": {"type": "string", "description": "One browser-cli argument."},
+        "minItems": 1
+    });
     json!({
         "type": "object",
         "required": ["commands"],
@@ -146,11 +151,7 @@ fn browser_cli_schema() -> serde_json::Value {
             "host": {"type":"string", "description":"pi server host ID; omit to run on this machine."},
             "commands": {
                 "type": "array",
-                "items": {
-                    "type": "array",
-                    "items": {"type": "string", "description": "One browser-cli argument."},
-                    "minItems": 1
-                },
+                "items": command_schema,
                 "description": "Ordered browser-cli argv commands to execute sequentially.",
                 "minItems": 1
             }

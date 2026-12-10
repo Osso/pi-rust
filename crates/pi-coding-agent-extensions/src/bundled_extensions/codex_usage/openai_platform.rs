@@ -62,13 +62,7 @@ fn openai_platform_providers(ctx: &ExtensionCommandContext) -> Result<Vec<String
         })
         .map(|model| model.provider)
         .filter(|provider| registry.auth_storage().has(provider.as_str()));
-    let mut unique = Vec::new();
-    for provider in providers {
-        if !unique.contains(&provider) {
-            unique.push(provider);
-        }
-    }
-    Ok(unique)
+    Ok(providers.collect::<indexmap::IndexSet<_>>().into_iter().collect())
 }
 
 pub(super) async fn read_openai_platform_rows(

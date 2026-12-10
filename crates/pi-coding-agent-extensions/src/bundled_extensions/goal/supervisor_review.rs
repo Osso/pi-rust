@@ -125,25 +125,29 @@ pub fn review_goal_with_resident_supervisor(
             })
             .await
             .map_err(|error| HandlerError::new(error.to_string()))?;
-            match response {
-                SupervisorResponseKind::Complete { .. }
-                | SupervisorResponseKind::Continue { .. }
-                | SupervisorResponseKind::Pause { .. }
-                | SupervisorResponseKind::Wait { .. }
-                | SupervisorResponseKind::Set { .. }
-                | SupervisorResponseKind::Error { .. } => {
-                    let value = pi_js_compat::js_json::to_value(&response)
-                        .map_err(|error| HandlerError::new(error.to_string()))?;
-                    pi_js_compat::js_json::from_value(&value).map_err(|error| HandlerError::new(error.to_string()))
-                }
-                _ => Ok(GoalSupervisorResponse::Error {
-                    reason: format!("Invalid goal review response: {}", response.kind_name()).into(),
-                    display_id: None,
-                }),
-            }
+            decode_goal_review_response(response)
         }
         .await;
         unregister();
         result
     })
+}
+
+fn decode_goal_review_response(response: SupervisorResponseKind) -> Result<GoalSupervisorResponse, HandlerError> {
+    match response {
+        SupervisorResponseKind::Complete { .. }
+        | SupervisorResponseKind::Continue { .. }
+        | SupervisorResponseKind::Pause { .. }
+        | SupervisorResponseKind::Wait { .. }
+        | SupervisorResponseKind::Set { .. }
+        | SupervisorResponseKind::Error { .. } => {
+            let value =
+                pi_js_compat::js_json::to_value(&response).map_err(|error| HandlerError::new(error.to_string()))?;
+            pi_js_compat::js_json::from_value(&value).map_err(|error| HandlerError::new(error.to_string()))
+        }
+        _ => Ok(GoalSupervisorResponse::Error {
+            reason: format!("Invalid goal review response: {}", response.kind_name()).into(),
+            display_id: None,
+        }),
+    }
 }

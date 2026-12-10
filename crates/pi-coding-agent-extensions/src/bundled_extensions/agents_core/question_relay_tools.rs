@@ -495,12 +495,17 @@ pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentSto
     });
     pi.register_tool(ask).map_err(handler)?;
     pi.register_tool(tool_definition("answer_question", "Answer Question", "Answer questions a direct child agent sent with ask_questions. A blocking child resumes with these answers as its ask_questions result.", None,
-        json!({"type":"object","required":["agentId","requestId","answers"],"properties":{
-            "agentId":{"type":"string","description":"Direct child agent that asked the questions."},
-            "requestId":{"type":"string","description":"requestId from the child's question message."},
-            "answers":{"type":"object","patternProperties":{"^.*$":{"type":"string"}},"description":"Answers keyed by exact question text. Omit unanswered questions."},
-            "cancelled":{"type":"boolean","description":"True when declining to answer; the child receives a cancelled result."}},"additionalProperties":false}),
+        answer_question_schema(),
         Arc::new(move |_id, params, _signal, _update, ctx| { let store = store.clone(); Box::pin(async move {
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?; answer_question(&store, &js_json::from_value(&params).map_err(handler)?, &ctx) }) })
     )).map_err(handler)
+}
+
+fn answer_question_schema() -> serde_json::Value {
+    let answers_schema = json!({"type":"object","patternProperties":{"^.*$":{"type":"string"}},"description":"Answers keyed by exact question text. Omit unanswered questions."});
+    json!({"type":"object","required":["agentId","requestId","answers"],"properties":{
+            "agentId":{"type":"string","description":"Direct child agent that asked the questions."},
+            "requestId":{"type":"string","description":"requestId from the child's question message."},
+            "answers":answers_schema,
+            "cancelled":{"type":"boolean","description":"True when declining to answer; the child receives a cancelled result."}},"additionalProperties":false})
 }

@@ -297,12 +297,7 @@ async fn wait_for_bwrap_child(
                     terminate_child_process(child_pid);
                     (wait.await, true)
                 }
-                _ = async {
-                    match signal {
-                        Some(signal) => { signal.wait().await; },
-                        None => std::future::pending::<()>().await,
-                    }
-                } => {
+                _ = wait_for_bwrap_abort(signal) => {
                     terminate_child_process(child_pid);
                     (wait.await, false)
                 }
@@ -310,16 +305,20 @@ async fn wait_for_bwrap_child(
         }
         (None, signal) => tokio::select! {
             status = &mut wait => (status, false),
-            _ = async {
-                match signal {
-                    Some(signal) => { signal.wait().await; },
-                    None => std::future::pending::<()>().await,
-                }
-            } => {
+            _ = wait_for_bwrap_abort(signal) => {
                 terminate_child_process(child_pid);
                 (wait.await, false)
             }
         },
+    }
+}
+
+async fn wait_for_bwrap_abort(signal: Option<AbortSignal>) {
+    match signal {
+        Some(signal) => {
+            signal.wait().await;
+        }
+        None => std::future::pending::<()>().await,
     }
 }
 
@@ -535,11 +534,11 @@ fn runner_read_only_paths(
     if let Some(python_path) = env.and_then(|env| env.get("PYTHONPATH")) {
         candidates.extend(python_path.split(':').filter(|path| !path.is_empty()));
     }
-    let mut unique = Vec::new();
+    let mut unique = indexmap::IndexSet::new();
     for candidate in candidates {
         let path = resolve_sandbox_path(&candidate, &workspace)?;
-        if !is_sandbox_mount_unnecessary(&path, &workspace) && !unique.contains(&path) {
-            unique.push(path);
+        if !is_sandbox_mount_unnecessary(&path, &workspace) {
+            unique.insert(path);
         }
     }
     Ok(unique

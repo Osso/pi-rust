@@ -115,7 +115,7 @@ async fn run_github_cli(
         Ok(status) => status,
         Err(reason) => {
             let cleanup = cancel_capture_tasks(stdout_task, stderr_task).await;
-            return Err(append_cleanup_error(&reason, cleanup));
+            return Err(crate::bundled_extensions::append_cleanup_error(&reason, cleanup));
         }
     };
     let output = join_capture_tasks(stdout_task, stderr_task).await?;
@@ -176,13 +176,6 @@ where
         if length > remaining && !overflowed.swap(true, Ordering::AcqRel) {
             overflow.notify_one();
         }
-    }
-}
-
-fn append_cleanup_error(reason: &str, cleanup: Result<(), String>) -> String {
-    match cleanup {
-        Ok(()) => reason.to_owned(),
-        Err(error) => format!("{reason}; {error}"),
     }
 }
 

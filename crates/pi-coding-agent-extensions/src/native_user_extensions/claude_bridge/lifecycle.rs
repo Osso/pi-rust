@@ -21,35 +21,7 @@ fn isolated_stream(bridge: BridgeProvider, cwd: JsString) -> StreamFn {
     })
 }
 pub(super) fn register(pi: &ExtensionApi, bridge: BridgeProvider) -> Result<(), HandlerError> {
-    let start_bridge = bridge.clone();
-    pi.on_session_start(
-        move |event: SessionStartEvent,
-              ctx: ExtensionContext|
-              -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let ui = ctx.ui();
-            if let Ok(ui) = &ui {
-                *start_bridge
-                    .ui
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ui.clone());
-            }
-            let result = ui.and_then(|_| ctx.mode()).and_then(|mode| {
-                *start_bridge
-                    .mode
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mode);
-                match event.reason {
-                    SessionStartReason::New => start_bridge.clear_sessions("session_start:new"),
-                    SessionStartReason::Resume => start_bridge.clear_sessions("session_start:resume"),
-                    SessionStartReason::Fork => start_bridge.clear_sessions("session_start:fork"),
-                    _ => Ok(()),
-                }
-                .map_err(HandlerError::from)
-            });
-            Box::pin(async { result.map(|()| None) })
-        },
-    )
-    .map_err(HandlerError::new)?;
+    register_session_start(pi, &bridge)?;
     let compact_bridge = bridge.clone();
     pi.on_session_compact(
         move |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
@@ -104,6 +76,38 @@ pub(super) fn register(pi: &ExtensionApi, bridge: BridgeProvider) -> Result<(), 
               -> BoxFuture<'static, Result<Option<SessionBeforeTreeResult>, HandlerError>> {
             let bridge = bridge.clone();
             Box::pin(async move { take_over_branch_summary(bridge, event, ctx).await })
+        },
+    )
+    .map_err(HandlerError::new)?;
+    Ok(())
+}
+fn register_session_start(pi: &ExtensionApi, bridge: &BridgeProvider) -> Result<(), HandlerError> {
+    let start_bridge = bridge.clone();
+    pi.on_session_start(
+        move |event: SessionStartEvent,
+              ctx: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let ui = ctx.ui();
+            if let Ok(ui) = &ui {
+                *start_bridge
+                    .ui
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ui.clone());
+            }
+            let result = ui.and_then(|_| ctx.mode()).and_then(|mode| {
+                *start_bridge
+                    .mode
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mode);
+                match event.reason {
+                    SessionStartReason::New => start_bridge.clear_sessions("session_start:new"),
+                    SessionStartReason::Resume => start_bridge.clear_sessions("session_start:resume"),
+                    SessionStartReason::Fork => start_bridge.clear_sessions("session_start:fork"),
+                    _ => Ok(()),
+                }
+                .map_err(HandlerError::from)
+            });
+            Box::pin(async { result.map(|()| None) })
         },
     )
     .map_err(HandlerError::new)?;

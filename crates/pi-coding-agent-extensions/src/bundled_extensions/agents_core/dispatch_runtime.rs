@@ -291,13 +291,14 @@ pub fn track_agent_dispatch(
             Ok(agent) => Ok(agent),
             Err(error) => {
                 let current = store.get_agent(&agent.id).unwrap_or_else(|| agent.clone());
+                let agent_error = AgentError {
+                    message: error,
+                    code: None,
+                };
                 finalize_reserved_runtime(FinalizeReservedRuntimeInput {
                     agent: current,
                     expected_restore_generation: Some(restore_generation),
-                    error: Some(AgentError {
-                        message: error,
-                        code: None,
-                    }),
+                    error: Some(agent_error),
                     result: None,
                     reserved_runtime,
                     store: Arc::clone(&store),

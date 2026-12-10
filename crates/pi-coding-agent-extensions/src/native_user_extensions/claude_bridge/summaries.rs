@@ -258,19 +258,7 @@ async fn consume_query(
             .map_err(|e| CallbackError::new(e.to_string()))?
             .as_str()
         {
-            "assistant" => {
-                if let Some(content) = frame
-                    .get("message")
-                    .and_then(|m| m.get("content"))
-                    .and_then(JsValue::as_array)
-                {
-                    for block in content {
-                        if string(block, "type") == "text" {
-                            assistant.push_str(string(block, "text"));
-                        }
-                    }
-                }
-            }
+            "assistant" => append_summary_text(&mut assistant, &frame),
             "rate_limit_event" => {
                 if let Some(info) = frame.get("rate_limit_info")
                     && string(info, "status") == "rejected"
@@ -294,6 +282,21 @@ async fn consume_query(
         attempt.text = assistant;
     }
     Ok(attempt)
+}
+
+fn append_summary_text(assistant: &mut JsString, frame: &JsValue) {
+    let Some(content) = frame
+        .get("message")
+        .and_then(|m| m.get("content"))
+        .and_then(JsValue::as_array)
+    else {
+        return;
+    };
+    for block in content {
+        if string(block, "type") == "text" {
+            assistant.push_str(string(block, "text"));
+        }
+    }
 }
 
 impl Attempt {

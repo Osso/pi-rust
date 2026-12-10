@@ -229,6 +229,19 @@ fn save_generated_image(image: &ImageContent, cwd: &JsString) -> Result<JsString
     Ok(output_path)
 }
 
+fn hosted_image_generation_provider_options(request: &ImageGenerationRequest) -> ProviderRequestOptions {
+    ProviderRequestOptions {
+        signal: request.signal.clone(),
+        api_key: request.api_key.clone(),
+        headers: request.headers.clone(),
+        env: request.env.clone(),
+        on_payload: Some(Arc::new(|payload, _model| {
+            Box::pin(async move { Ok(add_image_generation_tool_to_payload(&payload)) })
+        })),
+        ..Default::default()
+    }
+}
+
 async fn run_hosted_image_generation(request: ImageGenerationRequest) -> Result<ImageContent, JsString> {
     let context = Context {
         system_prompt: Some(
@@ -245,18 +258,10 @@ async fn run_hosted_image_generation(request: ImageGenerationRequest) -> Result<
         })],
         tools: None,
     };
+    let provider_options = hosted_image_generation_provider_options(&request);
     let options = SimpleStreamOptions {
         stream: StreamOptions {
-            request: ProviderRequestOptions {
-                signal: request.signal.clone(),
-                api_key: request.api_key.clone(),
-                headers: request.headers.clone(),
-                env: request.env.clone(),
-                on_payload: Some(Arc::new(|payload, _model| {
-                    Box::pin(async move { Ok(add_image_generation_tool_to_payload(&payload)) })
-                })),
-                ..Default::default()
-            },
+            request: provider_options,
             ..Default::default()
         },
         ..Default::default()

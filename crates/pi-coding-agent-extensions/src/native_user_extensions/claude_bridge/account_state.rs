@@ -125,22 +125,7 @@ fn parse_process_state(bytes: &[u8], path: &Path) -> Result<ProcessState, Callba
     Ok(process)
 }
 fn read_merged_state(home: &Path) -> Result<(Option<AccountState>, MergedFiles), CallbackError> {
-    let entries = match std::fs::read_dir(state_dir(home)) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok((None, Vec::new())),
-        Err(e) => return Err(CallbackError::new(e.to_string())),
-    };
-    let mut paths = entries
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<std::io::Result<Vec<_>>>()
-        .map_err(|e| CallbackError::new(e.to_string()))?;
-    paths.retain(|path| {
-        path.file_name()
-            .and_then(|s| s.to_str())
-            .and_then(|s| s.strip_suffix(".json"))
-            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-    });
-    paths.sort();
+    let paths = list_account_state_paths(home)?;
     let any = !paths.is_empty();
     let mut merged = Vec::new();
     let mut combined = AccountState::default();
@@ -165,6 +150,25 @@ fn read_merged_state(home: &Path) -> Result<(Option<AccountState>, MergedFiles),
     }
     combined.current = newest.map(|(_, name)| name);
     Ok((any.then_some(combined), merged))
+}
+fn list_account_state_paths(home: &Path) -> Result<Vec<PathBuf>, CallbackError> {
+    let entries = match std::fs::read_dir(state_dir(home)) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(CallbackError::new(e.to_string())),
+    };
+    let mut paths = entries
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<std::io::Result<Vec<_>>>()
+        .map_err(|e| CallbackError::new(e.to_string()))?;
+    paths.retain(|path| {
+        path.file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_suffix(".json"))
+            .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    });
+    paths.sort();
+    Ok(paths)
 }
 pub fn read_state(home: &Path) -> Result<Option<AccountState>, CallbackError> {
     read_merged_state(home).map(|(state, _)| state)

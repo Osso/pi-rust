@@ -107,17 +107,8 @@ pub fn load_aggregate_with_progress(
     on_progress: &mut dyn FnMut(LoadingProgress),
     on_log: &mut dyn FnMut(JsString) -> Result<(), JsString>,
 ) -> Result<Vec<JsValue>, JsString> {
-    let force_cache = pi_js_compat::process_env::get("PI_ATLAS_FORCE_CACHE")
-        .and_then(|value| value.parse::<f64>().ok())
-        .is_some_and(|value| value != 0.0 && !value.is_nan());
-    if !force
-        && !force_cache
-        && let Some(cached) = read_cache(cache)
-        && cached["version"].as_string().is_some_and(|version| version == VERSION)
-        && let Some(second_read) = read_cache(cache)
-        && second_read["signature"].as_string() == Some(&compute_signature(sessions)?)
-    {
-        return Ok(cached["sessions"].as_array().expect("validated cache sessions").clone());
+    if let Some(sessions) = read_current_aggregate(cache, sessions, force)? {
+        return Ok(sessions);
     }
     let mut files = Vec::new();
     find_logs(sessions, &mut files)?;
@@ -156,6 +147,24 @@ pub fn load_aggregate_with_progress(
     });
     write_cache(cache, &compute_signature(sessions)?, &result, clock())?;
     Ok(result)
+}
+
+fn read_current_aggregate(cache: &Path, sessions: &Path, force: bool) -> Result<Option<Vec<JsValue>>, JsString> {
+    let force_cache = pi_js_compat::process_env::get("PI_ATLAS_FORCE_CACHE")
+        .and_then(|value| value.parse::<f64>().ok())
+        .is_some_and(|value| value != 0.0 && !value.is_nan());
+    if !force
+        && !force_cache
+        && let Some(cached) = read_cache(cache)
+        && cached["version"].as_string().is_some_and(|version| version == VERSION)
+        && let Some(second_read) = read_cache(cache)
+        && second_read["signature"].as_string() == Some(&compute_signature(sessions)?)
+    {
+        return Ok(Some(
+            cached["sessions"].as_array().expect("validated cache sessions").clone(),
+        ));
+    }
+    Ok(None)
 }
 
 fn compare_text(left: &JsValue, right: &JsValue, key: &str) -> std::cmp::Ordering {

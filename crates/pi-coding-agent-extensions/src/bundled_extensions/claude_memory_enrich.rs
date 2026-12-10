@@ -45,36 +45,42 @@ pub fn claude_memory_enrich_extension(pi: &ExtensionApi) -> Result<(), HandlerEr
               ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
             let runtime = runtime.clone();
-            Box::pin(async move {
-                let prompt = event.prompt.trim().to_owned();
-                if prompt.is_empty() {
-                    return Ok(None);
-                }
-
-                let Some(command) = resolve_claude_memory_command() else {
-                    return Ok(None);
-                };
-
-                let _queue = runtime.queue.lock().await;
-                let shutdown = runtime.shutdown.signal();
-                if shutdown.aborted() {
-                    return Ok(None);
-                }
-                match run_enrich(&command, &prompt, ctx.signal()?, shutdown).await {
-                    Ok(Some(additional_context)) => Ok(Some(BeforeAgentStartEventResult {
-                        message: None,
-                        system_prompt: Some(append_enrichment(&event.system_prompt, &additional_context)),
-                    })),
-                    Ok(None) => Ok(None),
-                    Err(error) => {
-                        eprintln!("claude-memory-enrich: {error}");
-                        Ok(None)
-                    }
-                }
-            })
+            Box::pin(enrich_before_agent_start(runtime, event, ctx))
         },
     )
     .map_err(HandlerError::new)
+}
+
+async fn enrich_before_agent_start(
+    runtime: Arc<EnrichRuntime>,
+    event: BeforeAgentStartEvent,
+    ctx: ExtensionContext,
+) -> Result<Option<BeforeAgentStartEventResult>, HandlerError> {
+    let prompt = event.prompt.trim().to_owned();
+    if prompt.is_empty() {
+        return Ok(None);
+    }
+
+    let Some(command) = resolve_claude_memory_command() else {
+        return Ok(None);
+    };
+
+    let _queue = runtime.queue.lock().await;
+    let shutdown = runtime.shutdown.signal();
+    if shutdown.aborted() {
+        return Ok(None);
+    }
+    match run_enrich(&command, &prompt, ctx.signal()?, shutdown).await {
+        Ok(Some(additional_context)) => Ok(Some(BeforeAgentStartEventResult {
+            message: None,
+            system_prompt: Some(append_enrichment(&event.system_prompt, &additional_context)),
+        })),
+        Ok(None) => Ok(None),
+        Err(error) => {
+            eprintln!("claude-memory-enrich: {error}");
+            Ok(None)
+        }
+    }
 }
 
 fn resolve_claude_memory_command() -> Option<String> {

@@ -199,31 +199,30 @@ fn kill_and_reap_git(child: &mut Child) -> Result<(), String> {
         .map_err(|error| format!("failed to reap Git process: {error}"))
 }
 
-fn append_cleanup_error(reason: &str, cleanup: Result<(), String>) -> String {
-    match cleanup {
-        Ok(()) => reason.to_owned(),
-        Err(error) => format!("{reason}; {error}"),
-    }
-}
-
 fn wait_for_git(child: &mut Child, overflow: &AtomicBool) -> Result<std::process::ExitStatus, String> {
     let deadline = StdInstant::now() + GIT_TIMEOUT;
     loop {
         if overflow.load(Ordering::Relaxed) {
             let cleanup = kill_and_reap_git(child);
-            return Err(append_cleanup_error("spawnSync git ENOBUFS", cleanup));
+            return Err(crate::bundled_extensions::append_cleanup_error(
+                "spawnSync git ENOBUFS",
+                cleanup,
+            ));
         }
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) if StdInstant::now() < deadline => thread::sleep(Duration::from_millis(10)),
             Ok(None) => {
                 let cleanup = kill_and_reap_git(child);
-                return Err(append_cleanup_error("spawnSync git ETIMEDOUT", cleanup));
+                return Err(crate::bundled_extensions::append_cleanup_error(
+                    "spawnSync git ETIMEDOUT",
+                    cleanup,
+                ));
             }
             Err(error) => {
                 let reason = format!("spawnSync git {error}");
                 let cleanup = kill_and_reap_git(child);
-                return Err(append_cleanup_error(&reason, cleanup));
+                return Err(crate::bundled_extensions::append_cleanup_error(&reason, cleanup));
             }
         }
     }

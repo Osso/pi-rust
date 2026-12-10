@@ -346,22 +346,7 @@ fn consume_non_agent_wake(
     match wake {
         WaitNotificationsWake::Agent { .. } => unreachable!("agent wakes are handled separately"),
         WaitNotificationsWake::Cancelled => Ok(tool_result("Wait cancelled.", json!({}))),
-        WaitNotificationsWake::Coordination { prompt } => {
-            if let Some(prompt) = prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
-                return Ok(tool_result(prompt.clone(), json!({})));
-            }
-            let coordination = take_pending_wait_coordination(runtime_coordination_recipient(ctx)?)?;
-            Ok(match coordination {
-                Some((prompt, delivery)) => tool_result(
-                    prompt,
-                    match delivery {
-                        Some(delivery) => json!({"runtimeMailboxDelivery": delivery}),
-                        None => json!({}),
-                    },
-                ),
-                None => tool_result("Coordination input changed before delivery.", json!({})),
-            })
-        }
+        WaitNotificationsWake::Coordination { prompt } => consume_coordination_wake(prompt.as_ref(), ctx),
         WaitNotificationsWake::Error { message } => Ok(tool_result(js_format!("Wait failed: {}", message), json!({}))),
         WaitNotificationsWake::None => Ok(empty_tool_result()),
         WaitNotificationsWake::Timeout => Ok(tool_result(
@@ -380,6 +365,23 @@ fn consume_non_agent_wake(
             Ok(tool_result(text, json!({"wakeUp": wake_up})))
         }
     }
+}
+
+fn consume_coordination_wake(
+    prompt: Option<&pi_js_compat::js_json::JsString>,
+    ctx: Option<&ExtensionContext>,
+) -> Result<AgentToolResult, HandlerError> {
+    if let Some(prompt) = prompt.filter(|prompt| !prompt.is_empty()) {
+        return Ok(tool_result(prompt.clone(), json!({})));
+    }
+    let coordination = take_pending_wait_coordination(runtime_coordination_recipient(ctx)?)?;
+    Ok(match coordination {
+        Some((prompt, delivery)) => {
+            let details = delivery.map_or_else(|| json!({}), |delivery| json!({"runtimeMailboxDelivery": delivery}));
+            tool_result(prompt, details)
+        }
+        None => tool_result("Coordination input changed before delivery.", json!({})),
+    })
 }
 
 fn consume_agent_wake(

@@ -96,22 +96,7 @@ impl Logs {
             return Ok(());
         };
         if string(message, "model") == "<synthetic>" {
-            if decoder.streamed && decoder.stream_open {
-                self.discarded(decoder, &"synthetic failure report".into())?;
-            }
-            self.debug(format!(
-                "processAssistantMessage: <synthetic> message, keeping {} block(s) off the stream",
-                blocks.len()
-            ))?;
-            for block in blocks {
-                if string(block, "type") != "text" || string(block, "text").is_empty() {
-                    self.debug(pi_js_compat::js_format!(
-                        "processAssistantMessage: unhandled <synthetic> block type {}",
-                        string(block, "type")
-                    ))?;
-                }
-            }
-            return Ok(());
+            return self.synthetic_assistant_frame(blocks, decoder);
         }
         let id = string(message, "id");
         if decoder.streamed {
@@ -135,6 +120,24 @@ impl Logs {
                 self.debug(pi_js_compat::js_format!(
                     "processAssistantMessage: unhandled block type {}",
                     kind
+                ))?;
+            }
+        }
+        Ok(())
+    }
+    fn synthetic_assistant_frame(&self, blocks: &[JsValue], decoder: &StreamDecoder) -> Result<(), CallbackError> {
+        if decoder.streamed && decoder.stream_open {
+            self.discarded(decoder, &"synthetic failure report".into())?;
+        }
+        self.debug(format!(
+            "processAssistantMessage: <synthetic> message, keeping {} block(s) off the stream",
+            blocks.len()
+        ))?;
+        for block in blocks {
+            if string(block, "type") != "text" || string(block, "text").is_empty() {
+                self.debug(pi_js_compat::js_format!(
+                    "processAssistantMessage: unhandled <synthetic> block type {}",
+                    string(block, "type")
                 ))?;
             }
         }

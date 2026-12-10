@@ -76,20 +76,7 @@ pub fn contact_parent_schema() -> serde_json::Value {
             },
             "fileRefs": {
                 "type": "array",
-                "items": {
-                    "type": "object",
-                    "required": [
-                        "path"
-                    ],
-                    "properties": {
-                        "path": {
-                            "type": "string"
-                        },
-                        "label": {
-                            "type": "string"
-                        }
-                    }
-                },
+                "items": file_reference_schema(),
                 "description": "Optional file references to attach."
             },
             "threadId": {
@@ -98,6 +85,23 @@ pub fn contact_parent_schema() -> serde_json::Value {
             }
         },
         "additionalProperties": false
+    })
+}
+
+fn file_reference_schema() -> serde_json::Value {
+    schema_json!({
+        "type": "object",
+        "required": [
+            "path"
+        ],
+        "properties": {
+            "path": {
+                "type": "string"
+            },
+            "label": {
+                "type": "string"
+            }
+        }
     })
 }
 

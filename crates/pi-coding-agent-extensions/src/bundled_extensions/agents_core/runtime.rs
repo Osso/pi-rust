@@ -346,26 +346,7 @@ impl MultiAgentPiRequestHandler {
     ) -> Result<Value, HandlerError> {
         // A method name with unpaired surrogates matches no route, as in JavaScript.
         match method.to_utf8().as_deref() {
-            Ok("agents.spawn") => {
-                let result =
-                    super::spawn_attach_runtime::spawn_agent(super::spawn_attach_runtime::SpawnAgentRuntimeInput {
-                        active_tool_call_id,
-                        // Aborting the Pyrun evaluation does not interrupt an in-flight spawn.
-                        signal: None,
-                        create_child_session: self.runtime.options.create_child_session.clone(),
-                        ctx: ctx.clone(),
-                        desktop_notifier: Arc::clone(&self.runtime.desktop_notifier),
-                        dispatches: Arc::clone(&self.runtime.runtime_handles.dispatches),
-                        handles: Some(Arc::clone(&self.runtime.runtime_handles.sessions)),
-                        ownerships: Arc::clone(&self.runtime.runtime_handles.ownerships),
-                        params,
-                        store: Arc::clone(&self.runtime.store),
-                        waiting_desktop_notifications: Arc::clone(&self.runtime.waiting_desktop_notifications),
-                        _marker: std::marker::PhantomData,
-                    })
-                    .await?;
-                Ok(result.details.unwrap_or(Value::Null))
-            }
+            Ok("agents.spawn") => self.dispatch_spawn(params, ctx, active_tool_call_id).await,
             Ok("agents.wait") => {
                 assert_no_wait_agents_params(&params, "pi.agents.wait")?;
                 let wake =
@@ -375,34 +356,8 @@ impl MultiAgentPiRequestHandler {
                 }
                 Ok(Value::Null)
             }
-            Ok("agents.attachSession") => {
-                let params: super::spawn_attach_runtime::AttachSessionAgentParams =
-                    js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
-                let result = super::spawn_attach_runtime::attach_session_agent(
-                    &super::spawn_attach_runtime::AttachSessionAgentRuntimeInput {
-                        create_attached_session: self.runtime.options.create_attached_session.clone(),
-                        ctx: ctx.clone(),
-                        desktop_notifier: Arc::clone(&self.runtime.desktop_notifier),
-                        dispatches: Arc::clone(&self.runtime.runtime_handles.dispatches),
-                        handles: Some(Arc::clone(&self.runtime.runtime_handles.sessions)),
-                        params,
-                        ownerships: Arc::clone(&self.runtime.runtime_handles.ownerships),
-                        store: Arc::clone(&self.runtime.store),
-                        waiting_desktop_notifications: Arc::clone(&self.runtime.waiting_desktop_notifications),
-                    },
-                )
-                .await?;
-                Ok(result.details.unwrap_or(Value::Null))
-            }
-            Ok("agents.list") => {
-                let params: super::viewer::ListAgentsParams = if params.is_null() {
-                    Default::default()
-                } else {
-                    js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?
-                };
-                let result = super::viewer::list_agents(&self.runtime.store, &params)?;
-                Ok(result.details.unwrap_or(Value::Null))
-            }
+            Ok("agents.attachSession") => self.dispatch_attach(params, ctx).await,
+            Ok("agents.list") => self.dispatch_list(params),
             Ok("agents.current") => Ok(select_current_agent(&self.runtime.store)),
             Ok("agents.select") => {
                 let view_is_user_owned = self.runtime.options.is_agent_view_user_owned.load(Ordering::SeqCst);
@@ -421,6 +376,61 @@ impl MultiAgentPiRequestHandler {
             }
             _ => Ok(Value::Null),
         }
+    }
+
+    fn dispatch_list(&self, params: Value) -> Result<Value, HandlerError> {
+        let params: super::viewer::ListAgentsParams = if params.is_null() {
+            Default::default()
+        } else {
+            js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?
+        };
+        let result = super::viewer::list_agents(&self.runtime.store, &params)?;
+        Ok(result.details.unwrap_or(Value::Null))
+    }
+
+    async fn dispatch_spawn(
+        &self,
+        params: Value,
+        ctx: &ExtensionContext,
+        active_tool_call_id: Option<String>,
+    ) -> Result<Value, HandlerError> {
+        let result = super::spawn_attach_runtime::spawn_agent(super::spawn_attach_runtime::SpawnAgentRuntimeInput {
+            active_tool_call_id,
+            // Aborting the Pyrun evaluation does not interrupt an in-flight spawn.
+            signal: None,
+            create_child_session: self.runtime.options.create_child_session.clone(),
+            ctx: ctx.clone(),
+            desktop_notifier: Arc::clone(&self.runtime.desktop_notifier),
+            dispatches: Arc::clone(&self.runtime.runtime_handles.dispatches),
+            handles: Some(Arc::clone(&self.runtime.runtime_handles.sessions)),
+            ownerships: Arc::clone(&self.runtime.runtime_handles.ownerships),
+            params,
+            store: Arc::clone(&self.runtime.store),
+            waiting_desktop_notifications: Arc::clone(&self.runtime.waiting_desktop_notifications),
+            _marker: std::marker::PhantomData,
+        })
+        .await?;
+        Ok(result.details.unwrap_or(Value::Null))
+    }
+
+    async fn dispatch_attach(&self, params: Value, ctx: &ExtensionContext) -> Result<Value, HandlerError> {
+        let params: super::spawn_attach_runtime::AttachSessionAgentParams =
+            js_json::from_value(&params).map_err(|error| HandlerError::new(error.to_string()))?;
+        let result = super::spawn_attach_runtime::attach_session_agent(
+            &super::spawn_attach_runtime::AttachSessionAgentRuntimeInput {
+                create_attached_session: self.runtime.options.create_attached_session.clone(),
+                ctx: ctx.clone(),
+                desktop_notifier: Arc::clone(&self.runtime.desktop_notifier),
+                dispatches: Arc::clone(&self.runtime.runtime_handles.dispatches),
+                handles: Some(Arc::clone(&self.runtime.runtime_handles.sessions)),
+                params,
+                ownerships: Arc::clone(&self.runtime.runtime_handles.ownerships),
+                store: Arc::clone(&self.runtime.store),
+                waiting_desktop_notifications: Arc::clone(&self.runtime.waiting_desktop_notifications),
+            },
+        )
+        .await?;
+        Ok(result.details.unwrap_or(Value::Null))
     }
 }
 

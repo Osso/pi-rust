@@ -330,42 +330,10 @@ impl SessionStore {
             start -= 1;
         }
         let prior = &context.messages[..start];
-        let mirror = self.mirrors.get(key);
-        let mirror_in_cwd = mirror.filter(|mirror| mirror.cwd == cwd);
-        if let Some(mirror) = mirror_in_cwd.filter(|mirror| !mirror.rebuild && prior.len() >= mirror.cursor) {
-            let missed = &prior[mirror.cursor..];
-            if missed.is_empty() || matches!(missed, [Message::Assistant(_)]) {
-                let id = mirror.id.clone();
-                if let Some(logs) = &self.verification_logs {
-                    logs.debug(if missed.is_empty() {
-                        pi_js_compat::js_format!(
-                            "Case 3: resuming session {}, cursor={}",
-                            super::logging::truncate_session_id(&id),
-                            mirror.cursor
-                        )
-                    } else {
-                        pi_js_compat::js_format!(
-                            "Case 3: advanced cursor past trailing assistant, resuming session {}, cursor={}",
-                            super::logging::truncate_session_id(&id),
-                            prior.len()
-                        )
-                    })?;
-                }
-                if let Some(logs) = &self.verification_logs {
-                    logs.debug(format!(
-                        "syncResult: path=reuse sessionId={} cursor={}",
-                        id,
-                        prior.len()
-                    ))?;
-                }
-                if !missed.is_empty()
-                    && let Some(mirror) = self.mirrors.get_mut(key)
-                {
-                    mirror.cursor = prior.len();
-                }
-                return Ok(Some(id));
-            }
+        if let Some(id) = self.reuse_session(key, prior, cwd)? {
+            return Ok(Some(id));
         }
+        let mirror = self.mirrors.get(key);
         if key == "(none)" && mirror.is_some_and(|m| !m.rebuild && prior.len() < m.cursor) {
             if let (Some(logs), Some(mirror)) = (&self.verification_logs, mirror) {
                 logs.debug(pi_js_compat::js_format!(
@@ -391,6 +359,51 @@ impl SessionStore {
             return Ok(None);
         }
         self.rebuild_session(key, context, prior, cwd, model)
+    }
+
+    fn reuse_session(
+        &mut self,
+        key: &JsString,
+        prior: &[Message],
+        cwd: &Path,
+    ) -> Result<Option<String>, CallbackError> {
+        let mirror_in_cwd = self.mirrors.get(key).filter(|mirror| mirror.cwd == cwd);
+        let Some(mirror) = mirror_in_cwd.filter(|mirror| !mirror.rebuild && prior.len() >= mirror.cursor) else {
+            return Ok(None);
+        };
+        let missed = &prior[mirror.cursor..];
+        if !(missed.is_empty() || matches!(missed, [Message::Assistant(_)])) {
+            return Ok(None);
+        }
+        let id = mirror.id.clone();
+        if let Some(logs) = &self.verification_logs {
+            logs.debug(if missed.is_empty() {
+                pi_js_compat::js_format!(
+                    "Case 3: resuming session {}, cursor={}",
+                    super::logging::truncate_session_id(&id),
+                    mirror.cursor
+                )
+            } else {
+                pi_js_compat::js_format!(
+                    "Case 3: advanced cursor past trailing assistant, resuming session {}, cursor={}",
+                    super::logging::truncate_session_id(&id),
+                    prior.len()
+                )
+            })?;
+        }
+        if let Some(logs) = &self.verification_logs {
+            logs.debug(format!(
+                "syncResult: path=reuse sessionId={} cursor={}",
+                id,
+                prior.len()
+            ))?;
+        }
+        if !missed.is_empty()
+            && let Some(mirror) = self.mirrors.get_mut(key)
+        {
+            mirror.cursor = prior.len();
+        }
+        Ok(Some(id))
     }
 
     fn rebuild_session(
@@ -429,9 +442,28 @@ impl SessionStore {
             remove_session_companion_dir(&path)?;
         }
         session_records::write_records(&path, &writer.records)?;
-        for warning in super::session_verify::verify_written_session(&path, &id, writer.records.len())? {
+        self.verify_rebuilt_session(&path, &id, cwd, writer.records.len())?;
+        if let Some(logs) = &self.verification_logs {
+            log_rebuild_case(logs, mirror, old_id.as_deref(), &id, prior.len(), writer.records.len())?;
+            logs.debug_session_paths(&super::logging::truncate_session_id(&id), cwd, &path)?;
+        }
+        if let Some(logs) = &self.verification_logs {
+            log_rebuild_result(logs, mirror, &id, prior.len())?;
+        }
+        self.record(key, id.clone(), prior.len(), cwd)?;
+        Ok(Some(id))
+    }
+
+    fn verify_rebuilt_session(
+        &self,
+        path: &Path,
+        id: &str,
+        cwd: &Path,
+        record_count: usize,
+    ) -> Result<(), CallbackError> {
+        for warning in super::session_verify::verify_written_session(path, id, record_count)? {
             if let Some(logs) = &self.verification_logs {
-                logs.session_warning(&path, cwd, &warning)?;
+                logs.session_warning(path, cwd, &warning)?;
             }
             if let Some(ui) = &self.verification_ui {
                 let cwd: JsString = cwd
@@ -444,30 +476,7 @@ impl SessionStore {
                 )?;
             }
         }
-        if let Some(logs) = &self.verification_logs {
-            match mirror {
-                None => logs.debug(pi_js_compat::js_format!("Case 2: first turn with {} prior messages → session {}{}, {} records", prior.len(), super::logging::truncate_session_id(&id), old_id.as_ref().map(|old| pi_js_compat::js_format!(" seeded from recorded session {}", super::logging::truncate_session_id(old))).unwrap_or_default(), writer.records.len()))?,
-                Some(m) if !m.rotate => logs.debug(pi_js_compat::js_format!("Case 4: {} missed messages, {} total → rewrote session {} (same id), {} records", (prior.len() as i64 - m.cursor as i64), prior.len(), super::logging::truncate_session_id(&id), writer.records.len()))?,
-                Some(m) => logs.debug(pi_js_compat::js_format!("Case 4 post-abort: {} total → new session {} (was {}, rotated to avoid race with orphan writer), {} records", prior.len(), super::logging::truncate_session_id(&id), super::logging::truncate_session_id(&m.id), writer.records.len()))?,
-            }
-            logs.debug_session_paths(&super::logging::truncate_session_id(&id), cwd, &path)?;
-        }
-        if let Some(logs) = &self.verification_logs {
-            logs.debug(format!(
-                "syncResult: path=rebuild sessionId={} priors={} {}",
-                id,
-                prior.len(),
-                if mirror.is_none() {
-                    "first"
-                } else if mirror.is_some_and(|m| !m.rotate) {
-                    "preserved"
-                } else {
-                    "rotated-post-abort"
-                }
-            ))?;
-        }
-        self.record(key, id.clone(), prior.len(), cwd)?;
-        Ok(Some(id))
+        Ok(())
     }
 
     fn import_session_records(
@@ -538,6 +547,42 @@ impl SessionStore {
         }
         Ok(writer)
     }
+}
+
+fn log_rebuild_case(
+    logs: &super::logging::Logs,
+    mirror: Option<&Mirror>,
+    old_id: Option<&str>,
+    id: &str,
+    prior_count: usize,
+    record_count: usize,
+) -> Result<(), CallbackError> {
+    match mirror {
+        None => logs.debug(pi_js_compat::js_format!("Case 2: first turn with {} prior messages → session {}{}, {} records", prior_count, super::logging::truncate_session_id(id), old_id.map(|old| pi_js_compat::js_format!(" seeded from recorded session {}", super::logging::truncate_session_id(old))).unwrap_or_default(), record_count))?,
+        Some(m) if !m.rotate => logs.debug(pi_js_compat::js_format!("Case 4: {} missed messages, {} total → rewrote session {} (same id), {} records", (prior_count as i64 - m.cursor as i64), prior_count, super::logging::truncate_session_id(id), record_count))?,
+        Some(m) => logs.debug(pi_js_compat::js_format!("Case 4 post-abort: {} total → new session {} (was {}, rotated to avoid race with orphan writer), {} records", prior_count, super::logging::truncate_session_id(id), super::logging::truncate_session_id(&m.id), record_count))?,
+    }
+    Ok(())
+}
+
+fn log_rebuild_result(
+    logs: &super::logging::Logs,
+    mirror: Option<&Mirror>,
+    id: &str,
+    prior_count: usize,
+) -> Result<(), CallbackError> {
+    logs.debug(format!(
+        "syncResult: path=rebuild sessionId={} priors={} {}",
+        id,
+        prior_count,
+        if mirror.is_none() {
+            "first"
+        } else if mirror.is_some_and(|m| !m.rotate) {
+            "preserved"
+        } else {
+            "rotated-post-abort"
+        }
+    ))
 }
 
 #[cfg(test)]

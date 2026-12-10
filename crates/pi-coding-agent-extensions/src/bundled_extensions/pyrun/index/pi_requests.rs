@@ -366,13 +366,7 @@ pub(super) async fn dispatch_builtin_pyrun_request(
     match request.method.to_utf8().as_deref() {
         Ok("models.scoped") => Ok(Some(list_scoped_models(ctx)?)),
         Ok("models.set") => Ok(Some(set_session_model(Some(&request.params), pi, ctx).await?)),
-        Ok("tools.call") => {
-            let (name, params) = normalize_tool_call_params(Some(&request.params))?;
-            let result = pi
-                .call_tool(name, params, signal, active_tool_call_id.map(str::to_owned))
-                .await?;
-            Ok(Some(js_json::to_value(&result).unwrap_or(Value::Null)))
-        }
+        Ok("tools.call") => call_pyrun_tool(request, pi, signal, active_tool_call_id).await,
         Ok("commands.list") => Ok(Some(js_json::to_value(&pi.get_commands()?).unwrap_or(Value::Null))),
         Ok("compact") => {
             ctx.compact(Some(normalize_compact_params(Some(&request.params))?))?;
@@ -394,22 +388,41 @@ pub(super) async fn dispatch_builtin_pyrun_request(
             future.await?;
             Ok(Some(json!({"started": true})))
         }
-        Ok("sessions.resume") => {
-            let params = normalize_resume_session_params(Some(&request.params))?;
-            let session_file = resolve_resume_session_file(&params, ctx)?;
-            let options = crate::core::extensions::types::SwitchSessionOptions {
-                with_session: None,
-                source_tool_result: active_tool_call_id
-                    .map(|tool_call_id| session_switch_tool_result(tool_call_id, &session_file)),
-            };
-            let result = ctx.switch_session(session_file, Some(options)).await?;
-            Ok(Some(json!({
-                "cancelled": result.cancelled,
-                "resumed": !result.cancelled
-            })))
-        }
+        Ok("sessions.resume") => resume_pyrun_session(request, ctx, active_tool_call_id).await,
         _ => Ok(None),
     }
+}
+
+async fn call_pyrun_tool(
+    request: &PiRequest,
+    pi: &ExtensionApi,
+    signal: Option<pi_js_compat::abort::AbortSignal>,
+    active_tool_call_id: Option<&str>,
+) -> Result<Option<Value>, HandlerError> {
+    let (name, params) = normalize_tool_call_params(Some(&request.params))?;
+    let result = pi
+        .call_tool(name, params, signal, active_tool_call_id.map(str::to_owned))
+        .await?;
+    Ok(Some(js_json::to_value(&result).unwrap_or(Value::Null)))
+}
+
+async fn resume_pyrun_session(
+    request: &PiRequest,
+    ctx: &ExtensionContext,
+    active_tool_call_id: Option<&str>,
+) -> Result<Option<Value>, HandlerError> {
+    let params = normalize_resume_session_params(Some(&request.params))?;
+    let session_file = resolve_resume_session_file(&params, ctx)?;
+    let options = crate::core::extensions::types::SwitchSessionOptions {
+        with_session: None,
+        source_tool_result: active_tool_call_id
+            .map(|tool_call_id| session_switch_tool_result(tool_call_id, &session_file)),
+    };
+    let result = ctx.switch_session(session_file, Some(options)).await?;
+    Ok(Some(json!({
+        "cancelled": result.cancelled,
+        "resumed": !result.cancelled
+    })))
 }
 
 /// The pyrun_eval result recorded in the outgoing transcript when `pi.sessions.resume` commits a

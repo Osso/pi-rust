@@ -100,19 +100,27 @@ pub(super) async fn run_json_in_sandbox(
             return Err("Operation aborted".into());
         }
     };
-    let stdout_bytes = stdout_task
-        .await
-        .map_err(|error| JsString::from(error.to_string()))?
-        .map_err(|error| JsString::from(error.to_string()))?;
-    let stderr_bytes = stderr_task
-        .await
-        .map_err(|error| JsString::from(error.to_string()))?
-        .map_err(|error| JsString::from(error.to_string()))?;
+    let stdout_bytes = join_worker_capture(stdout_task).await?;
+    let stderr_bytes = join_worker_capture(stderr_task).await?;
     if signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err("Operation aborted".into());
     }
-    let stdout_text = JsString::from(String::from_utf8_lossy(&stdout_bytes).into_owned());
-    let stderr_text = JsString::from(String::from_utf8_lossy(&stderr_bytes).into_owned());
+    decode_worker_response(status, &stdout_bytes, &stderr_bytes)
+}
+
+async fn join_worker_capture(task: tokio::task::JoinHandle<std::io::Result<Vec<u8>>>) -> Result<Vec<u8>, JsString> {
+    task.await
+        .map_err(|error| JsString::from(error.to_string()))?
+        .map_err(|error| JsString::from(error.to_string()))
+}
+
+fn decode_worker_response(
+    status: std::process::ExitStatus,
+    stdout_bytes: &[u8],
+    stderr_bytes: &[u8],
+) -> Result<Value, JsString> {
+    let stdout_text = JsString::from(String::from_utf8_lossy(stdout_bytes).into_owned());
+    let stderr_text = JsString::from(String::from_utf8_lossy(stderr_bytes).into_owned());
     if status.code() != Some(0) {
         let trimmed = stderr_text.trim();
         return Err(if trimmed.is_empty() {

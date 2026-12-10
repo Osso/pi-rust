@@ -371,6 +371,22 @@ fn open_attached_session_manager(
     input: &AttachedSessionDispatchInput,
     options: &SharedProductionSessionOptions,
 ) -> Result<SessionManager, JsString> {
+    let (session_path, control_db_path) = resolve_attached_session_paths(input)?;
+    let session_manager = input.ctx.session_manager().map_err(|error| error.message)?;
+    let parent_session_dir = session_manager.get_session_dir();
+    let session_dir = options.session_dir.clone().or_else(|| non_empty(&parent_session_dir));
+    let mut session_manager = SessionManager::open(&session_path, session_dir.as_ref(), Some(&input.agent.cwd))
+        .map_err(|error| error.message().clone())?;
+    validate_attached_session_identity(&input.agent, &session_manager)?;
+    session_manager
+        .set_metadata_control_db_path(control_db_path.as_ref(), Default::default())
+        .map_err(|error| error.message().clone())?;
+    Ok(session_manager)
+}
+
+fn resolve_attached_session_paths(
+    input: &AttachedSessionDispatchInput,
+) -> Result<(JsString, Option<JsString>), JsString> {
     if input.session_path.is_empty() {
         return Err("Cannot resume attached session without a session path".into());
     }
@@ -391,16 +407,7 @@ fn open_attached_session_manager(
             input.agent.cwd
         ));
     }
-    let session_manager = input.ctx.session_manager().map_err(|error| error.message)?;
-    let parent_session_dir = session_manager.get_session_dir();
-    let session_dir = options.session_dir.clone().or_else(|| non_empty(&parent_session_dir));
-    let mut session_manager = SessionManager::open(&session_path, session_dir.as_ref(), Some(&input.agent.cwd))
-        .map_err(|error| error.message().clone())?;
-    validate_attached_session_identity(&input.agent, &session_manager)?;
-    session_manager
-        .set_metadata_control_db_path(control_db_path.as_ref(), Default::default())
-        .map_err(|error| error.message().clone())?;
-    Ok(session_manager)
+    Ok((session_path, control_db_path))
 }
 
 async fn create_production_attached_session(

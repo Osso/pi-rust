@@ -116,29 +116,33 @@ fn render_bars(
         )
     });
     result.push(JsString::from(" ".repeat(label_width + 1)) + "└─" + JsString::join(labels, ""));
-    let granularity = if plot.len() == source.len() {
-        if hourly { "Hourly".into() } else { "Daily".into() }
-    } else {
-        format!(
-            "~{}{} avg",
-            pi_js_compat::number::to_fixed(
-                if hourly {
-                    24.0 / plot.len() as f64
-                } else {
-                    source.len() as f64 / plot.len() as f64
-                },
-                1
-            ),
-            if hourly { "h" } else { "d" }
-        )
-        .into()
-    };
+    let granularity = describe_granularity(plot.len(), source.len(), hourly);
     let granularity = paint.italic(granularity);
     result.push(paint.fg(
         ThemeColor::Dim,
         JsString::from(" ".repeat(width.saturating_sub(visible_width(&granularity)))) + granularity,
     ));
     result
+}
+
+fn describe_granularity(plot_len: usize, source_len: usize, hourly: bool) -> JsString {
+    if plot_len == source_len {
+        if hourly { "Hourly".into() } else { "Daily".into() }
+    } else {
+        format!(
+            "~{}{} avg",
+            pi_js_compat::number::to_fixed(
+                if hourly {
+                    24.0 / plot_len as f64
+                } else {
+                    source_len as f64 / plot_len as f64
+                },
+                1
+            ),
+            if hourly { "h" } else { "d" }
+        )
+        .into()
+    }
 }
 
 fn aggregate(source: &[Bucket], target: usize) -> Vec<Bucket> {

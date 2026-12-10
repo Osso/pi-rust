@@ -378,33 +378,7 @@ fn register_session_goal_handlers(
     evidence: &GoalReviewEvidenceController,
     runtime: &GoalExtensionRuntime,
 ) -> Result<(), String> {
-    let status = Arc::clone(&runtime.status);
-    let mission = runtime.mission.clone();
-    let pi_for_start = pi.clone();
-    pi.on_session_start(move |event: SessionStartEvent, ctx: ExtensionContext| {
-        let status = Arc::clone(&status);
-        let mission = mission.clone();
-        let pi = pi_for_start.clone();
-        Box::pin(async move {
-            inherit_previous_session_goal(&event, &ctx)?;
-            mission.restore_to_goal(&ctx)?;
-            let cwd = ctx.cwd()?;
-            let session = ctx.session_manager()?;
-            let goal = load_or_migrate_active_goal(&cwd, &session)?;
-            mission.update_footer_status(&ctx)?;
-            status.restore(ctx.clone())?;
-            if let Some(goal) = &goal
-                && goal.paused_at.is_none()
-            {
-                let _ = pi.request_resume_continuation();
-            }
-            if let Some(goal) = &goal {
-                let ui = ctx.ui()?;
-                ui.notify(&goal_startup_message(goal), Some(NotifyType::Info))?;
-            }
-            Ok(None)
-        }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
-    })?;
+    register_goal_session_start(pi, runtime)?;
     let clear_all = Arc::clone(&runtime.clear_all_goal_schedules);
     pi.on_session_shutdown(move |_event, _ctx| {
         let clear_all = Arc::clone(&clear_all);
@@ -456,6 +430,37 @@ fn register_session_goal_handlers(
             Ok(None)
         })
             as BoxFuture<'static, Result<Option<crate::core::extensions::types::ToolResultEventResult>, HandlerError>>
+    })?;
+    Ok(())
+}
+
+fn register_goal_session_start(pi: &ExtensionApi, runtime: &GoalExtensionRuntime) -> Result<(), String> {
+    let status = Arc::clone(&runtime.status);
+    let mission = runtime.mission.clone();
+    let pi_for_start = pi.clone();
+    pi.on_session_start(move |event: SessionStartEvent, ctx: ExtensionContext| {
+        let status = Arc::clone(&status);
+        let mission = mission.clone();
+        let pi = pi_for_start.clone();
+        Box::pin(async move {
+            inherit_previous_session_goal(&event, &ctx)?;
+            mission.restore_to_goal(&ctx)?;
+            let cwd = ctx.cwd()?;
+            let session = ctx.session_manager()?;
+            let goal = load_or_migrate_active_goal(&cwd, &session)?;
+            mission.update_footer_status(&ctx)?;
+            status.restore(ctx.clone())?;
+            if let Some(goal) = &goal
+                && goal.paused_at.is_none()
+            {
+                let _ = pi.request_resume_continuation();
+            }
+            if let Some(goal) = &goal {
+                let ui = ctx.ui()?;
+                ui.notify(&goal_startup_message(goal), Some(NotifyType::Info))?;
+            }
+            Ok(None)
+        }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })?;
     Ok(())
 }
@@ -584,16 +589,12 @@ fn idle_goal_selector(
                 let delay_ms = empty_for_retry.schedule(ctx.clone(), goal, retry)?;
                 if matches!(retry, GoalRetry::Provider(_)) {
                     let seconds = delay_ms.div_ceil(1000);
-                    status.append(
-                        &ctx,
-                        format!(
-                            "Goal continuation paused: provider rate limited; retrying in {}m {}s",
-                            seconds / 60,
-                            seconds % 60
-                        ),
-                        None,
-                        None,
-                    )?;
+                    let message = format!(
+                        "Goal continuation paused: provider rate limited; retrying in {}m {}s",
+                        seconds / 60,
+                        seconds % 60
+                    );
+                    status.append(&ctx, message, None, None)?;
                 }
                 Ok(())
             },

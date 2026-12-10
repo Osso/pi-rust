@@ -435,22 +435,34 @@ impl StreamDecoder {
             self.stream_open = false;
         }
         self.output.stop_reason = stop_reason(&string(message, "stop_reason"));
-        if let Some(blocks) = message.get("content").and_then(JsValue::as_array) {
-            for block in blocks {
-                if synthetic {
-                    if string(block, "type") == "text" && !string(block, "text").is_empty() {
-                        self.output
-                            .content
-                            .push(AssistantContent::Text(TextContent::new(string(block, "text"))));
-                    }
-                } else if string(block, "type") != "text" || !string(block, "text").is_empty() {
-                    self.append_complete_block(block, events)?;
-                }
-            }
-        }
+        self.append_assistant_blocks(message, synthetic, events)?;
         self.update_usage(message.get("usage"));
         if !synthetic {
             self.park_tools(events);
+        }
+        Ok(())
+    }
+
+    fn append_assistant_blocks(
+        &mut self,
+        message: &JsValue,
+        synthetic: bool,
+        events: &mut Vec<AssistantMessageEvent>,
+    ) -> Result<(), CallbackError> {
+        let Some(blocks) = message.get("content").and_then(JsValue::as_array) else {
+            return Ok(());
+        };
+        for block in blocks {
+            let has_text = string(block, "type") == "text";
+            if synthetic {
+                if has_text && !string(block, "text").is_empty() {
+                    self.output
+                        .content
+                        .push(AssistantContent::Text(TextContent::new(string(block, "text"))));
+                }
+            } else if !has_text || !string(block, "text").is_empty() {
+                self.append_complete_block(block, events)?;
+            }
         }
         Ok(())
     }

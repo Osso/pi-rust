@@ -143,20 +143,25 @@ pub fn create_ask_secret_tool_definition(options: AskSecretToolOptions) -> ToolD
 }
 
 fn ask_secret_schema() -> serde_json::Value {
+    let field_schema = ask_secret_field_schema();
     json!({
         "type":"object",
         "properties":{
             "path":{"type":"string","description":"File secret: absolute destination path. Use with label, not record/fields."},
             "label":{"type":"string","description":"File secret: non-empty user-facing label for the masked secret prompt."},
             "record":{"type":"string","description":"Browser credentials: Secrets Broker record path. Use with fields, not path/label."},
-            "fields":{"type":"array","items":{
-                "type":"object","required":["type","name","selector"],
-                "properties":{
-                    "type":{"anyOf":[{"type":"string","const":"text"},{"type":"string","const":"email"},{"type":"string","const":"password"}]},
-                    "name":{"type":"string","description":"Non-empty user-facing credential field name."},
-                    "selector":{"type":"string","description":"CSS selector for the browser field."}
-                },"additionalProperties":false
-            },"minItems":1}
+            "fields":{"type":"array","items":field_schema,"minItems":1}
+        },"additionalProperties":false
+    })
+}
+
+fn ask_secret_field_schema() -> serde_json::Value {
+    json!({
+        "type":"object","required":["type","name","selector"],
+        "properties":{
+            "type":{"anyOf":[{"type":"string","const":"text"},{"type":"string","const":"email"},{"type":"string","const":"password"}]},
+            "name":{"type":"string","description":"Non-empty user-facing credential field name."},
+            "selector":{"type":"string","description":"CSS selector for the browser field."}
         },"additionalProperties":false
     })
 }

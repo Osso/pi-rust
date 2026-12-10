@@ -55,40 +55,46 @@ pub fn safe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         Some(completions),
         Arc::new(move |args: JsString, ctx: ExtensionCommandContext| {
             let enabled = Arc::clone(&command_enabled);
-            Box::pin(async move {
-                let args = if args.is_empty() { "status".into() } else { args };
-                let action = parse_safe_command(&args);
-                let Some(action) = action else {
-                    ctx.ui()?
-                        .notify(&"Usage: /safe on|off|status".into(), Some(NotifyType::Error))?;
-                    return Ok(());
-                };
-
-                if action == "status" {
-                    ctx.ui()?.notify(
-                        &safe_mode_status(enabled.load(Ordering::SeqCst)).into(),
-                        Some(NotifyType::Info),
-                    )?;
-                    return Ok(());
-                }
-
-                let next = action == "on";
-                enabled.store(next, Ordering::SeqCst);
-                update_safe_status(&ctx, next)?;
-                ctx.ui()?.notify(
-                    &if next {
-                        "Safe mode enabled".into()
-                    } else {
-                        "Safe mode disabled".into()
-                    },
-                    Some(NotifyType::Info),
-                )?;
-                ctx.ui()?.set_editor_text(&JsString::default())?;
-                Ok(())
-            })
+            Box::pin(run_safe_command(args, ctx, enabled))
         }),
     )
     .map_err(HandlerError::new)
+}
+
+async fn run_safe_command(
+    args: JsString,
+    ctx: ExtensionCommandContext,
+    enabled: Arc<AtomicBool>,
+) -> Result<(), HandlerError> {
+    let args = if args.is_empty() { "status".into() } else { args };
+    let action = parse_safe_command(&args);
+    let Some(action) = action else {
+        ctx.ui()?
+            .notify(&"Usage: /safe on|off|status".into(), Some(NotifyType::Error))?;
+        return Ok(());
+    };
+
+    if action == "status" {
+        ctx.ui()?.notify(
+            &safe_mode_status(enabled.load(Ordering::SeqCst)).into(),
+            Some(NotifyType::Info),
+        )?;
+        return Ok(());
+    }
+
+    let next = action == "on";
+    enabled.store(next, Ordering::SeqCst);
+    update_safe_status(&ctx, next)?;
+    ctx.ui()?.notify(
+        &if next {
+            "Safe mode enabled".into()
+        } else {
+            "Safe mode disabled".into()
+        },
+        Some(NotifyType::Info),
+    )?;
+    ctx.ui()?.set_editor_text(&JsString::default())?;
+    Ok(())
 }
 
 fn safe_mode_status(enabled: bool) -> &'static str {
