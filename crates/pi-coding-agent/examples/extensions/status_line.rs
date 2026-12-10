@@ -21,6 +21,11 @@ pub fn status_line_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         },
     )?;
+    register_turn_start(pi, &turns)?;
+    register_turn_end(pi, turns)
+}
+
+fn register_turn_start(pi: &ExtensionApi, turns: &Arc<Mutex<f64>>) -> Result<(), HandlerError> {
     let started = turns.clone();
     pi.on_turn_start(
         move |_event, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
@@ -43,6 +48,10 @@ pub fn status_line_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         },
     )?;
+    Ok(())
+}
+
+fn register_turn_end(pi: &ExtensionApi, turns: Arc<Mutex<f64>>) -> Result<(), HandlerError> {
     pi.on_turn_end(
         move |_event, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let turns = turns.clone();

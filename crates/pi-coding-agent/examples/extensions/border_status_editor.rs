@@ -138,6 +138,12 @@ impl ExtensionUiComponent for EmptyFooter {
 
 pub fn border_status_editor_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let state = Arc::new(Mutex::new(State::default()));
+    register_spinner_start(pi, &state)?;
+    register_spinner_stop(pi, &state)?;
+    register_status_editor_ui(pi, state)
+}
+
+fn register_spinner_start(pi: &ExtensionApi, state: &Arc<Mutex<State>>) -> Result<(), HandlerError> {
     let started = state.clone();
     pi.on_agent_start(
         move |_, _: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
@@ -162,6 +168,10 @@ pub fn border_status_editor_extension(pi: &ExtensionApi) -> Result<(), HandlerEr
             })
         },
     )?;
+    Ok(())
+}
+
+fn register_spinner_stop(pi: &ExtensionApi, state: &Arc<Mutex<State>>) -> Result<(), HandlerError> {
     let ended = state.clone();
     pi.on_agent_end(
         move |_, _: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
@@ -187,7 +197,7 @@ pub fn border_status_editor_extension(pi: &ExtensionApi) -> Result<(), HandlerEr
             })
         },
     )?;
-    register_status_editor_ui(pi, state)
+    Ok(())
 }
 
 fn register_status_editor_ui(pi: &ExtensionApi, state: Arc<Mutex<State>>) -> Result<(), HandlerError> {

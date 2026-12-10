@@ -7,6 +7,11 @@ use pi_coding_agent::core::session_manager::SessionEntry;
 use pi_js_compat::{date::js_now_millis, number::js_number_to_string};
 
 pub fn bookmark_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
+    register_bookmark(pi)?;
+    register_unbookmark(pi)
+}
+
+fn register_bookmark(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let api = pi.clone();
     pi.register_command(
         "bookmark",
@@ -40,6 +45,10 @@ pub fn bookmark_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         }),
     )?;
+    Ok(())
+}
+
+fn register_unbookmark(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let api = pi.clone();
     pi.register_command(
         "unbookmark",

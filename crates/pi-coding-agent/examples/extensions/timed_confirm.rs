@@ -5,6 +5,18 @@ use pi_js_compat::js_json::JsString;
 use std::{sync::Arc, time::Duration};
 
 pub fn timed_confirm_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
+    register_timed_confirm(pi)?;
+    register_timed_select(pi)?;
+    pi.register_command(
+        "timed-signal",
+        Some("Show a timed confirm using AbortSignal (manual approach)".into()),
+        None,
+        Arc::new(|_args, ctx| Box::pin(confirm_with_signal(ctx))),
+    )
+    .map_err(HandlerError::new)
+}
+
+fn register_timed_confirm(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.register_command(
         "timed",
         Some("Show a timed confirmation dialog (auto-cancels in 5s with countdown)".into()),
@@ -35,6 +47,10 @@ pub fn timed_confirm_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         }),
     )?;
+    Ok(())
+}
+
+fn register_timed_select(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.register_command(
         "timed-select",
         Some("Show a timed select dialog (auto-cancels in 10s with countdown)".into()),
@@ -62,13 +78,7 @@ pub fn timed_confirm_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         }),
     )?;
-    pi.register_command(
-        "timed-signal",
-        Some("Show a timed confirm using AbortSignal (manual approach)".into()),
-        None,
-        Arc::new(|_args, ctx| Box::pin(confirm_with_signal(ctx))),
-    )
-    .map_err(HandlerError::new)
+    Ok(())
 }
 
 async fn confirm_with_signal(ctx: ExtensionCommandContext) -> Result<(), HandlerError> {

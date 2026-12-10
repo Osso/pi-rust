@@ -24,58 +24,60 @@ pub fn github_issue_autocomplete_extension(pi: &ExtensionApi) -> Result<(), Hand
     pi.on_session_start(
         move |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
             let api = api.clone();
-            Box::pin(async move {
-                let ui = ctx.ui()?;
-                let result = api
-                    .exec(
-                        "git".into(),
-                        vec!["remote".into(), "-v".into()],
-                        Some(exec_options(&ctx.cwd()?)),
-                    )
-                    .await?;
-                if result.code != 0 {
-                    ui.notify(
-                        &JsString::from("github-issue-autocomplete: cwd is not a git repository"),
-                        Some(NotifyType::Error),
-                    )?;
-                    return Ok(None);
-                }
-                let repo = result
-                    .stdout
-                    .lines()
-                    .find_map(|line| line.split_whitespace().nth(1).and_then(parse_repo));
-                let Some(repo) = repo else {
-                    ui.notify(
-                        &JsString::from("github-issue-autocomplete: cwd is not a GitHub repository"),
-                        Some(NotifyType::Error),
-                    )?;
-                    return Ok(None);
-                };
-                let cwd = ctx.cwd()?;
-                let notify = ui.clone();
-                let issues: Issues = async move { load_issues(api, cwd, repo, notify).await }
-                    .boxed()
-                    .shared();
-                let preload = issues.clone();
-                tokio::spawn(async move {
-                    // Requests share the eager preload's outcome; preload failures also
-                    // reach the uncaught callback handler.
-                    preload
-                        .await
-                        .unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));
-                });
-                ui.add_autocomplete_provider(Arc::new(move |current| {
-                    Rc::new(Provider {
-                        current,
-                        issues: issues.clone(),
-                    })
-                }));
-                Ok(None)
-            })
+            Box::pin(async move { install_issue_provider(api, ctx).await })
         },
     )
     .map_err(HandlerError::new)
 }
+async fn install_issue_provider(api: ExtensionApi, ctx: ExtensionContext) -> Result<Option<()>, HandlerError> {
+    let ui = ctx.ui()?;
+    let result = api
+        .exec(
+            "git".into(),
+            vec!["remote".into(), "-v".into()],
+            Some(exec_options(&ctx.cwd()?)),
+        )
+        .await?;
+    if result.code != 0 {
+        ui.notify(
+            &JsString::from("github-issue-autocomplete: cwd is not a git repository"),
+            Some(NotifyType::Error),
+        )?;
+        return Ok(None);
+    }
+    let repo = result
+        .stdout
+        .lines()
+        .find_map(|line| line.split_whitespace().nth(1).and_then(parse_repo));
+    let Some(repo) = repo else {
+        ui.notify(
+            &JsString::from("github-issue-autocomplete: cwd is not a GitHub repository"),
+            Some(NotifyType::Error),
+        )?;
+        return Ok(None);
+    };
+    let cwd = ctx.cwd()?;
+    let notify = ui.clone();
+    let issues: Issues = async move { load_issues(api, cwd, repo, notify).await }
+        .boxed()
+        .shared();
+    let preload = issues.clone();
+    tokio::spawn(async move {
+        // Requests share the eager preload's outcome; preload failures also
+        // reach the uncaught callback handler.
+        preload
+            .await
+            .unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));
+    });
+    ui.add_autocomplete_provider(Arc::new(move |current| {
+        Rc::new(Provider {
+            current,
+            issues: issues.clone(),
+        })
+    }));
+    Ok(None)
+}
+
 fn exec_options(cwd: &JsString) -> ExtensionExecOptions {
     ExtensionExecOptions {
         cwd: Some(cwd.into()),

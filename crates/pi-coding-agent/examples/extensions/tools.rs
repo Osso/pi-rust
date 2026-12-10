@@ -16,6 +16,11 @@ use std::{
 
 pub fn tools_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let enabled = Arc::new(Mutex::new(IndexSet::<String>::new()));
+    register_tool_restore(pi, &enabled)?;
+    register_tool_selector(pi, enabled)
+}
+
+fn register_tool_restore(pi: &ExtensionApi, enabled: &Arc<Mutex<IndexSet<String>>>) -> Result<(), HandlerError> {
     let api = pi.clone();
     let start = enabled.clone();
     pi.on_session_start(
@@ -40,6 +45,10 @@ pub fn tools_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         },
     )?;
+    Ok(())
+}
+
+fn register_tool_selector(pi: &ExtensionApi, enabled: Arc<Mutex<IndexSet<String>>>) -> Result<(), HandlerError> {
     let api = pi.clone();
     pi.register_command(
         "tools",

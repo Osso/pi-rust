@@ -51,6 +51,10 @@ pub(crate) fn register_with_clock(
             })
         }),
     })?;
+    register_read_log(pi, log)
+}
+
+fn register_read_log(pi: &ExtensionApi, log: JsString) -> Result<(), HandlerError> {
     pi.register_command(
         "read-log",
         Some("View the file access log".into()),

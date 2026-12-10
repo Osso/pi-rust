@@ -91,6 +91,22 @@ fn register_plan_controls(pi: &ExtensionApi, state: &Shared) -> Result<(), Handl
             Box::pin(async move { toggle(&api, &shared, &ctx) })
         }),
     )?;
+    register_todos_command(pi, state)?;
+    let api = pi.clone();
+    let shared = state.clone();
+    pi.register_shortcut(
+        "ctrl+alt+p".into(),
+        Some("Toggle plan mode".into()),
+        Arc::new(move |ctx| {
+            let api = api.clone();
+            let shared = shared.clone();
+            Box::pin(async move { toggle(&api, &shared, &ctx) })
+        }),
+    )?;
+    Ok(())
+}
+
+fn register_todos_command(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let shared = state.clone();
     pi.register_command(
         "todos",
@@ -118,17 +134,6 @@ fn register_plan_controls(pi: &ExtensionApi, state: &Shared) -> Result<(), Handl
                 }
                 Ok(())
             })
-        }),
-    )?;
-    let api = pi.clone();
-    let shared = state.clone();
-    pi.register_shortcut(
-        "ctrl+alt+p".into(),
-        Some("Toggle plan mode".into()),
-        Arc::new(move |ctx| {
-            let api = api.clone();
-            let shared = shared.clone();
-            Box::pin(async move { toggle(&api, &shared, &ctx) })
         }),
     )?;
     Ok(())

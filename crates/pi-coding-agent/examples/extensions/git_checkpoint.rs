@@ -13,6 +13,11 @@ struct Checkpoints {
 
 pub fn git_checkpoint_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let state = Arc::new(Mutex::new(Checkpoints::default()));
+    register_checkpoint_capture(pi, &state)?;
+    register_checkpoint_restore(pi, state)
+}
+
+fn register_checkpoint_capture(pi: &ExtensionApi, state: &Arc<Mutex<Checkpoints>>) -> Result<(), HandlerError> {
     let tool_state = state.clone();
     pi.on_tool_result(
         move |_: ToolResultEvent,
@@ -50,6 +55,10 @@ pub fn git_checkpoint_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         },
     )?;
+    Ok(())
+}
+
+fn register_checkpoint_restore(pi: &ExtensionApi, state: Arc<Mutex<Checkpoints>>) -> Result<(), HandlerError> {
     let fork_state = state.clone();
     let api = pi.clone();
     pi.on_session_before_fork(

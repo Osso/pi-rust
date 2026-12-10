@@ -63,19 +63,7 @@ async fn request_project_trust(
         .await?;
     let result = match choice.as_ref() {
         Some(choice) if choice == "Trust with note and remember" => {
-            let note = ctx
-                .ui
-                .input(
-                    &JsString::from("Project trust note"),
-                    Some(&JsString::from("Optional note for this demo")),
-                    None,
-                )
-                .await?;
-            let message = note.filter(|n| !n.is_empty()).map_or_else(
-                || "No demo note entered".into(),
-                |n| js_format!("Recorded demo note: {}", n),
-            );
-            ctx.ui.notify(&JsString::from(&message), Some(NotifyType::Info))?;
+            request_trust_note(&ctx).await?;
             ProjectTrustEventResult {
                 trusted: ProjectTrustEventDecision::Yes,
                 remember: Some(true),
@@ -96,4 +84,21 @@ async fn request_project_trust(
         _ => undecided,
     };
     Ok(result)
+}
+
+async fn request_trust_note(ctx: &ProjectTrustContext) -> Result<(), HandlerError> {
+    let note = ctx
+        .ui
+        .input(
+            &JsString::from("Project trust note"),
+            Some(&JsString::from("Optional note for this demo")),
+            None,
+        )
+        .await?;
+    let message = note.filter(|n| !n.is_empty()).map_or_else(
+        || "No demo note entered".into(),
+        |n| js_format!("Recorded demo note: {}", n),
+    );
+    ctx.ui.notify(&JsString::from(&message), Some(NotifyType::Info))?;
+    Ok(())
 }

@@ -87,7 +87,11 @@ async fn execute(params: Value, ctx: ExtensionContext) -> Result<AgentToolResult
     if details["cancelled"] == pi_js_compat::js_json!(true) {
         return Ok(result("User cancelled the questionnaire".into(), details));
     }
-    let message = JsString::join(
+    let message = summarize_answers(&questions, &details);
+    Ok(result(message, details))
+}
+fn summarize_answers(questions: &[Value], details: &Value) -> JsString {
+    JsString::join(
         details["answers"].as_array().unwrap().iter().map(|answer| {
             let label = questions
                 .iter()
@@ -107,9 +111,9 @@ async fn execute(params: Value, ctx: ExtensionContext) -> Result<AgentToolResult
             }
         }),
         "\n",
-    );
-    Ok(result(message, details))
+    )
 }
+
 struct State {
     tab: usize,
     option: i64,
@@ -126,6 +130,29 @@ struct Questionnaire {
     state: RefCell<State>,
 }
 impl Questionnaire {
+    fn render_current_question(&self, lines: &mut Vec<JsString>, width: usize, state: &mut State, q: &Value) {
+        let theme = &self.theme;
+        wrap_prefixed(lines, width, " ", theme.fg(C::Text, q["prompt"].as_string().unwrap()));
+        lines.push(JsString::default());
+        let options = self
+            .options(state.tab)
+            .iter()
+            .map(|o| {
+                (
+                    o["label"].as_string().unwrap().to_owned(),
+                    o["description"].as_string().cloned(),
+                    o["isOther"] == pi_js_compat::js_json!(true),
+                )
+            })
+            .collect::<Vec<_>>();
+        option_lines(lines, width, theme, &options, state.option, state.input_id.is_some());
+        if state.input_id.is_some() {
+            editor_lines(lines, width, theme, &mut state.editor.editor);
+            lines.push(JsString::default());
+            wrap_prefixed(lines, width, " ", theme.fg(C::Dim, "Enter to submit • Esc to cancel"));
+        }
+    }
+
     fn refresh(&self, state: &mut State) {
         state.cache = None;
         self.tui.request_render();
@@ -338,42 +365,7 @@ impl ExtensionUiComponent for Questionnaire {
             self.render_tabs(&mut lines, width, &state);
         }
         if let Some(q) = self.questions.get(state.tab) {
-            wrap_prefixed(
-                &mut lines,
-                width,
-                " ",
-                theme.fg(C::Text, q["prompt"].as_string().unwrap()),
-            );
-            lines.push(JsString::default());
-            let options = self
-                .options(state.tab)
-                .iter()
-                .map(|o| {
-                    (
-                        o["label"].as_string().unwrap().to_owned(),
-                        o["description"].as_string().cloned(),
-                        o["isOther"] == pi_js_compat::js_json!(true),
-                    )
-                })
-                .collect::<Vec<_>>();
-            option_lines(
-                &mut lines,
-                width,
-                theme,
-                &options,
-                state.option,
-                state.input_id.is_some(),
-            );
-            if state.input_id.is_some() {
-                editor_lines(&mut lines, width, theme, &mut state.editor.editor);
-                lines.push(JsString::default());
-                wrap_prefixed(
-                    &mut lines,
-                    width,
-                    " ",
-                    theme.fg(C::Dim, "Enter to submit • Esc to cancel"),
-                );
-            }
+            self.render_current_question(&mut lines, width, &mut state, q);
         } else {
             self.render_submit(&mut lines, width, &state);
         }

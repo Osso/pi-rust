@@ -49,31 +49,7 @@ pub fn rpc_demo_extension(pi: &ExtensionApi, turns: Arc<AtomicU64>) -> Result<()
     .map_err(HandlerError::new)
 }
 fn register_lifecycle(pi: &ExtensionApi, turns: Arc<AtomicU64>) -> Result<(), HandlerError> {
-    let count = turns.clone();
-    pi.on_session_start(move |event: SessionStartEvent, ctx: ExtensionContext| {
-        let count = count.clone();
-        Box::pin(async move {
-            let ui = ctx.ui()?;
-            ui.set_title(&JsString::from(if event.reason == SessionStartReason::New {
-                "pi RPC Demo (new session)"
-            } else {
-                "pi RPC Demo"
-            }))?;
-            ui.set_widget(
-                &"rpc-demo".into(),
-                Some(&["--- RPC Extension UI Demo ---".into(), "Loaded and ready.".into()]),
-                None,
-            )?;
-            ui.set_status(
-                &"rpc-demo".into(),
-                Some(ExtensionStatus::Text(js_format!(
-                    "Turns: {}",
-                    count.load(Ordering::Relaxed)
-                ))),
-            )?;
-            Ok(None)
-        }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
-    })?;
+    register_session_start(pi, &turns)?;
     let count = turns.clone();
     pi.on_turn_start(move |_, ctx: ExtensionContext| {
         let count = count.clone();
@@ -100,6 +76,34 @@ fn register_lifecycle(pi: &ExtensionApi, turns: Arc<AtomicU64>) -> Result<(), Ha
         }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })
     .map_err(HandlerError::new)
+}
+fn register_session_start(pi: &ExtensionApi, turns: &Arc<AtomicU64>) -> Result<(), HandlerError> {
+    let count = turns.clone();
+    pi.on_session_start(move |event: SessionStartEvent, ctx: ExtensionContext| {
+        let count = count.clone();
+        Box::pin(async move {
+            let ui = ctx.ui()?;
+            ui.set_title(&JsString::from(if event.reason == SessionStartReason::New {
+                "pi RPC Demo (new session)"
+            } else {
+                "pi RPC Demo"
+            }))?;
+            ui.set_widget(
+                &"rpc-demo".into(),
+                Some(&["--- RPC Extension UI Demo ---".into(), "Loaded and ready.".into()]),
+                None,
+            )?;
+            ui.set_status(
+                &"rpc-demo".into(),
+                Some(ExtensionStatus::Text(js_format!(
+                    "Turns: {}",
+                    count.load(Ordering::Relaxed)
+                ))),
+            )?;
+            Ok(None)
+        }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
+    })?;
+    Ok(())
 }
 async fn confirm_clear(
     event: SessionBeforeSwitchEvent,

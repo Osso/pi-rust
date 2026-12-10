@@ -77,8 +77,11 @@ async fn execute(params: &Value, cwd: &JsString) -> Result<AgentToolResult, Hand
         details["matchCount"] = json!(0);
         return Ok(result("No matches found".into(), details));
     }
+    summarize_matches(output.as_ref(), details).await
+}
+async fn summarize_matches(output: &str, mut details: Value) -> Result<AgentToolResult, HandlerError> {
     let truncation = truncate_head(
-        JsString::from(output.as_ref()),
+        JsString::from(output),
         TruncationOptions {
             max_lines: DEFAULT_MAX_LINES as f64,
             max_bytes: DEFAULT_MAX_BYTES as f64,
@@ -92,7 +95,7 @@ async fn execute(params: &Value, cwd: &JsString) -> Result<AgentToolResult, Hand
     );
     let mut text = truncation.content.clone();
     if truncation.truncated {
-        let path = save_full_output(output.as_ref()).await?;
+        let path = save_full_output(output).await?;
         details["truncation"] =
             JsValue::from(serde_json::to_value(&truncation).map_err(|e| HandlerError::new(e.to_string()))?);
         details["fullOutputPath"] = json!(path);
@@ -100,6 +103,7 @@ async fn execute(params: &Value, cwd: &JsString) -> Result<AgentToolResult, Hand
     }
     Ok(result(text, details))
 }
+
 fn result(text: JsString, details: Value) -> AgentToolResult {
     AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(text))],

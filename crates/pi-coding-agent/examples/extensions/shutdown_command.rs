@@ -29,6 +29,11 @@ pub fn shutdown_command_extension(pi: &ExtensionApi) -> Result<(), HandlerError>
             })
         }),
     )?;
+    register_shutdown_tool(pi)?;
+    register_delayed_shutdown_tool(pi)
+}
+
+fn register_shutdown_tool(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.register_tool(ToolDefinition {
         name: "finish_and_exit".into(),
         label: "Finish and Exit".into(),
@@ -55,6 +60,10 @@ pub fn shutdown_command_extension(pi: &ExtensionApi) -> Result<(), HandlerError>
             })
         }),
     })?;
+    Ok(())
+}
+
+fn register_delayed_shutdown_tool(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.register_tool(ToolDefinition {
         name: "deploy_and_exit".into(), label: "Deploy and Exit".into(),
         description: "Deploy the application and exit pi".into(),

@@ -61,6 +61,13 @@ pub(crate) fn register_with_logger(pi: &ExtensionApi, logger: Logger) -> Result<
         FlagType::String,
         None,
     )?;
+    register_preset_controls(pi, &state)?;
+    register_preset_prompt(pi, &state)?;
+    register_preset_session_start(pi, &state, logger)?;
+    register_preset_turn_start(pi, state)
+}
+
+fn register_preset_controls(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let api = pi.clone();
     let shared = state.clone();
     pi.register_shortcut(
@@ -84,6 +91,10 @@ pub(crate) fn register_with_logger(pi: &ExtensionApi, logger: Logger) -> Result<
             Box::pin(async move { switch_preset(&api, &shared, args, &ctx).await })
         }),
     )?;
+    Ok(())
+}
+
+fn register_preset_prompt(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let shared = state.clone();
     pi.on_before_agent_start(
         move |event: BeforeAgentStartEvent,
@@ -104,7 +115,10 @@ pub(crate) fn register_with_logger(pi: &ExtensionApi, logger: Logger) -> Result<
             })
         },
     )?;
-    register_preset_session_start(pi, &state, logger)?;
+    Ok(())
+}
+
+fn register_preset_turn_start(pi: &ExtensionApi, state: Shared) -> Result<(), HandlerError> {
     let api = pi.clone();
     let shared = state;
     pi.on_turn_start(

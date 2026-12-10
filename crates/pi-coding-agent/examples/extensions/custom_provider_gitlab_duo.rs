@@ -162,21 +162,7 @@ impl GitlabOAuth {
                 url: JsString::from(url),
                 instructions: None,
             })?;
-            let callback = interaction
-                .on_prompt(OAuthPrompt {
-                    message: "Paste the callback URL:".into(),
-                    placeholder: None,
-                    allow_empty: None,
-                })
-                .await?;
-            let callback = pi_ai::request::request_url(&callback).map_err(|_| CallbackError::new("Invalid URL"))?;
-            let parsed = url::Url::parse(&callback).expect("callback URL already validated");
-            let code = parsed
-                .query_pairs()
-                .find(|(k, _)| k == "code")
-                .map(|(_, v)| v.into_owned())
-                .filter(|c| !c.is_empty())
-                .ok_or_else(|| CallbackError::new("No authorization code found in callback URL"))?;
+            let code = prompt_authorization_code(interaction.as_ref()).await?;
             state
                 .exchange(
                     &[
@@ -218,6 +204,24 @@ impl GitlabOAuth {
         })
     }
 }
+async fn prompt_authorization_code(interaction: &dyn OAuthLoginCallbacks) -> Result<String, CallbackError> {
+    let callback = interaction
+        .on_prompt(OAuthPrompt {
+            message: "Paste the callback URL:".into(),
+            placeholder: None,
+            allow_empty: None,
+        })
+        .await?;
+    let callback = pi_ai::request::request_url(&callback).map_err(|_| CallbackError::new("Invalid URL"))?;
+    let parsed = url::Url::parse(&callback).expect("callback URL already validated");
+    parsed
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .map(|(_, v)| v.into_owned())
+        .filter(|c| !c.is_empty())
+        .ok_or_else(|| CallbackError::new("No authorization code found in callback URL"))
+}
+
 pub fn gitlab_duo_extension(api: &ExtensionApi) -> Result<(), CallbackError> {
     gitlab_duo_extension_with_backends(
         api,
@@ -271,6 +275,26 @@ struct GitlabDuo {
 fn catalog() -> Vec<ProviderModelInput> {
     serde_json::from_str(include_str!("custom_provider_gitlab_duo/models.json")).expect("static registration catalog")
 }
+fn proxy_model(model: &Model, anthropic: bool) -> Model {
+    let mut inner_model = model.clone();
+    inner_model.base_url = if anthropic {
+        "https://cloud.gitlab.com/ai/v1/proxy/anthropic/"
+    } else {
+        "https://cloud.gitlab.com/ai/v1/proxy/openai/v1"
+    }
+    .into();
+    if anthropic {
+        let mut compat = if let Some(ModelCompat::AnthropicMessages(c)) = inner_model.compat.take() {
+            *c
+        } else {
+            AnthropicMessagesCompat::default()
+        };
+        compat.force_adaptive_thinking = Some(pi_js_compat::js_json::JsValue::Bool(true));
+        inner_model.compat = Some(ModelCompat::AnthropicMessages(Box::new(compat)));
+    }
+    inner_model
+}
+
 impl GitlabDuo {
     fn stream_simple(
         &self,
@@ -300,23 +324,8 @@ impl GitlabDuo {
                 let direct = state.direct_token(key).await?;
                 let mut headers = direct.headers;
                 headers.insert("Authorization".into(), Some(js_format!("Bearer {}", direct.token)));
-                let mut inner_model = model.clone();
                 let anthropic = index < 5;
-                inner_model.base_url = if anthropic {
-                    "https://cloud.gitlab.com/ai/v1/proxy/anthropic/"
-                } else {
-                    "https://cloud.gitlab.com/ai/v1/proxy/openai/v1"
-                }
-                .into();
-                if anthropic {
-                    let mut compat = if let Some(ModelCompat::AnthropicMessages(c)) = inner_model.compat.take() {
-                        *c
-                    } else {
-                        AnthropicMessagesCompat::default()
-                    };
-                    compat.force_adaptive_thinking = Some(pi_js_compat::js_json::JsValue::Bool(true));
-                    inner_model.compat = Some(ModelCompat::AnthropicMessages(Box::new(compat)));
-                }
+                let inner_model = proxy_model(&model, anthropic);
                 let mut options = options;
                 options.stream.request.api_key = Some("gitlab-duo".into());
                 options.stream.request.headers = Some(headers);

@@ -13,7 +13,7 @@ pub async fn run(
     session_dir: Option<&JsString>,
     mut output: impl Write,
 ) -> Result<Vec<SessionInfo>, pi_ai::request::CallbackError> {
-    let [mut memory, mut new, mut continued, mut opened] = options;
+    let [mut memory, mut new, mut continued, opened] = options;
     let paths = resources::options(&memory)?;
     let cwd = paths.cwd;
     let dir = match session_dir {
@@ -58,6 +58,31 @@ pub async fn run(
     result.session.dispose();
     let sessions = SessionManager::list(&cwd, Some(&dir), None, control_db.as_ref())
         .map_err(pi_ai::request::CallbackError::from)?;
+    report_sessions(&sessions, &mut output)?;
+    open_first_session(opened, &sessions, cwd, &dir, &mut output).await?;
+    Ok(sessions)
+}
+
+async fn open_first_session(
+    mut opened: CreateAgentSessionOptions,
+    sessions: &[SessionInfo],
+    cwd: JsString,
+    dir: &JsString,
+    output: &mut impl Write,
+) -> Result<(), pi_ai::request::CallbackError> {
+    if let Some(info) = sessions.first() {
+        opened.cwd = Some(cwd);
+        opened.session_manager =
+            Some(SessionManager::open(&info.path, Some(dir), None).map_err(pi_ai::request::CallbackError::from)?);
+        let session = create_agent_session(opened).await?.session;
+        writeln!(output, "\nOpened: {}", encode_node_utf8(&session.session_id()))
+            .map_err(|e| JsString::from(e.to_string()))?;
+        session.dispose();
+    }
+    Ok(())
+}
+
+fn report_sessions(sessions: &[SessionInfo], output: &mut impl Write) -> Result<(), JsString> {
     writeln!(output, "\nFound {} sessions:", sessions.len()).map_err(|e| JsString::from(e.to_string()))?;
     for info in sessions.iter().take(3) {
         writeln!(
@@ -68,16 +93,7 @@ pub async fn run(
         )
         .map_err(|e| JsString::from(e.to_string()))?;
     }
-    if let Some(info) = sessions.first() {
-        opened.cwd = Some(cwd);
-        opened.session_manager =
-            Some(SessionManager::open(&info.path, Some(&dir), None).map_err(pi_ai::request::CallbackError::from)?);
-        let session = create_agent_session(opened).await?.session;
-        writeln!(output, "\nOpened: {}", encode_node_utf8(&session.session_id()))
-            .map_err(|e| JsString::from(e.to_string()))?;
-        session.dispose();
-    }
-    Ok(sessions)
+    Ok(())
 }
 
 fn display_session_file(file: Option<&JsString>, missing: &str) -> String {

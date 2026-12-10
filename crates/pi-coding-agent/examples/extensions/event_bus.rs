@@ -29,6 +29,11 @@ pub fn event_bus_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
         &JsString::from("my:notification"),
         Arc::new(move |data| notify_event(&current, data)),
     )?;
+    register_emit_command(pi)?;
+    register_session_notification(pi)
+}
+
+fn register_emit_command(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let events = pi.events.clone();
     pi.register_command(
         "emit",
@@ -51,6 +56,10 @@ pub fn event_bus_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         }),
     )?;
+    Ok(())
+}
+
+fn register_session_notification(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let events = pi.events.clone();
     pi.on_session_start(
         move |_event, _ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {

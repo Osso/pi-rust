@@ -12,6 +12,11 @@ use pi_tui::{
 use std::{rc::Rc, sync::Arc};
 
 pub fn message_renderer_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
+    register_status_renderer(pi)?;
+    register_status_command(pi)
+}
+
+fn register_status_renderer(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.register_message_renderer(
         "status-update",
         Arc::new(|message, options, theme| {
@@ -51,6 +56,10 @@ pub fn message_renderer_extension(pi: &ExtensionApi) -> Result<(), HandlerError>
             Some(component(card))
         }),
     )?;
+    Ok(())
+}
+
+fn register_status_command(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let api = pi.clone();
     pi.register_command(
         "status",

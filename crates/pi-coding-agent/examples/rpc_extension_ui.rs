@@ -301,6 +301,15 @@ impl RpcExtensionUi {
                 req["prefill"].as_string().map(|s| s.replace('\n', " ")),
                 Completion::Rpc { id, confirm: false },
             ),
+            matched_tag if matched_tag == "notify" || matched_tag == "setStatus" || matched_tag == "setWidget" => {
+                self.log_notification(req, matched_tag)
+            }
+            matched_tag if matched_tag == "set_editor_text" => self.prompt.set_value(field(req, "text", "")),
+            _ => {}
+        }
+    }
+    fn log_notification(&mut self, req: &Value, method: JsString) {
+        match method {
             matched_tag if matched_tag == "notify" => {
                 let color = match field(req, "notifyType", "info") {
                     matched_tag if matched_tag == "error" => RED,
@@ -346,7 +355,6 @@ impl RpcExtensionUi {
                     }
                 }
             }
-            matched_tag if matched_tag == "set_editor_text" => self.prompt.set_value(field(req, "text", "")),
             _ => {}
         }
     }
@@ -373,22 +381,7 @@ impl RpcExtensionUi {
                 if matched_tag == "message_update"
                     && (data["assistantMessageEvent"]["type"] == pi_js_compat::js_json!("text_delta")) =>
             {
-                if !self.has_text {
-                    self.has_text = true;
-                    self.log.append("");
-                    self.log.append(format!("{BLUE}{BOLD}Agent:{RESET}"));
-                }
-                for (i, part) in field(&data["assistantMessageEvent"], "delta", "")
-                    .split('\n')
-                    .enumerate()
-                {
-                    if i > 0 {
-                        self.log.append("");
-                    }
-                    if !part.is_empty() {
-                        self.log.raw(&part);
-                    }
-                }
+                self.append_text_delta(data);
             }
             matched_tag if matched_tag == "tool_execution_start" => self.log.append(js_format!(
                 "{}[tool: {}]{}",
@@ -411,6 +404,24 @@ impl RpcExtensionUi {
                 self.log.append("");
             }
             _ => {}
+        }
+    }
+    fn append_text_delta(&mut self, data: &Value) {
+        if !self.has_text {
+            self.has_text = true;
+            self.log.append("");
+            self.log.append(format!("{BLUE}{BOLD}Agent:{RESET}"));
+        }
+        for (i, part) in field(&data["assistantMessageEvent"], "delta", "")
+            .split('\n')
+            .enumerate()
+        {
+            if i > 0 {
+                self.log.append("");
+            }
+            if !part.is_empty() {
+                self.log.raw(&part);
+            }
         }
     }
 }
@@ -500,7 +511,7 @@ pub async fn run(
 ) -> Result<RunOutcome, pi_js_compat::callback_error::CallbackError> {
     let mut child = spawn_rpc_example(invocation)?;
     let mut stderr = child.stderr.take().expect("piped stderr");
-    let (mut errors, mut stderr_open) = read_rpc_startup_stderr(&mut stderr).await?;
+    let (mut errors, stderr_open) = read_rpc_startup_stderr(&mut stderr).await?;
     if child.try_wait().map_err(|e| e.to_string())?.is_some() {
         let stderr = String::from_utf8_lossy(&errors);
         return Ok(RunOutcome {
@@ -517,53 +528,15 @@ pub async fn run(
     tui.start().map_err(|e| e.to_string())?;
     let mut stdin = child.stdin.take().expect("piped stdin");
     let mut reader = BufReader::new(child.stdout.take().expect("piped stdout"));
-    let mut line = Vec::new();
-    let mut stdout_open = true;
-    let mut input = tokio::time::interval(std::time::Duration::from_millis(16));
-    let mut timer = tokio::time::Instant::now();
-    let mut was_streaming = false;
-    let event_loop = async {
-        loop {
-            tokio::select! {
-                biased;
-                read = reader.read_until(b'\n', &mut line), if stdout_open => {
-                    stdout_open = read.map_err(|e| e.to_string())? != 0;
-                    if let Ok(data) = serde_json::from_str(&String::from_utf8_lossy(&line)) {
-                        app.borrow_mut().receive(&data);
-                        tui.request_render(false);
-                    }
-                    line.clear();
-                }
-                read = stderr.read_buf(&mut errors), if stderr_open => {
-                    stderr_open = read.map_err(|e| e.to_string())? != 0;
-                }
-                status = child.wait() => return status.map(Some).map_err(|e| e.to_string()),
-                _ = input.tick() => {
-                    tui.process_events();
-                    let streaming = app.borrow().streaming;
-                    if streaming && !was_streaming {
-                        timer = tokio::time::Instant::now();
-                    }
-                    if streaming && timer.elapsed() >= std::time::Duration::from_millis(400) {
-                        app.borrow_mut().tick();
-                        timer = tokio::time::Instant::now();
-                        tui.request_render(false);
-                    }
-                    was_streaming = streaming;
-                    tui.flush_pending().unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));
-                }
-            }
-            let commands = app.borrow_mut().take_commands();
-            for command in commands {
-                let mut bytes = serde_json::to_vec(&command).map_err(|e| e.to_string())?;
-                bytes.push(b'\n');
-                stdin.write_all(&bytes).await.map_err(|e| e.to_string())?;
-            }
-            if app.borrow().exit_requested() {
-                return Ok(None);
-            }
-        }
-    }
+    let event_loop = drive_rpc_events(
+        &mut child,
+        (&mut stdin, &mut reader),
+        &mut stderr,
+        &mut errors,
+        stderr_open,
+        &tui,
+        &app,
+    )
     .await;
     tui.flush_pending()
         .unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));
@@ -582,8 +555,12 @@ pub async fn run(
             stderr: JsString::default(),
         });
     };
-    let stderr = JsString::from(String::from_utf8_lossy(&errors).as_ref());
-    Ok(RunOutcome {
+    Ok(report_child_exit(status, &errors))
+}
+
+fn report_child_exit(status: std::process::ExitStatus, errors: &[u8]) -> RunOutcome {
+    let stderr = JsString::from(String::from_utf8_lossy(errors).as_ref());
+    RunOutcome {
         code: status.code().unwrap_or(0),
         stdout: JsString::from(format!(
             "Agent exited with code {}\n",
@@ -594,7 +571,67 @@ pub async fn run(
         } else {
             js_format!("{}\n", stderr)
         },
-    })
+    }
+}
+
+async fn drive_rpc_events(
+    child: &mut tokio::process::Child,
+    pipes: (
+        &mut tokio::process::ChildStdin,
+        &mut BufReader<tokio::process::ChildStdout>,
+    ),
+    stderr: &mut tokio::process::ChildStderr,
+    errors: &mut Vec<u8>,
+    mut stderr_open: bool,
+    tui: &TUI,
+    app: &Rc<RefCell<RpcExtensionUi>>,
+) -> Result<Option<std::process::ExitStatus>, String> {
+    let (stdin, reader) = pipes;
+    let mut line = Vec::new();
+    let mut stdout_open = true;
+    let mut input = tokio::time::interval(std::time::Duration::from_millis(16));
+    let mut timer = tokio::time::Instant::now();
+    let mut was_streaming = false;
+    loop {
+        tokio::select! {
+            biased;
+            read = reader.read_until(b'\n', &mut line), if stdout_open => {
+                stdout_open = read.map_err(|e| e.to_string())? != 0;
+                if let Ok(data) = serde_json::from_str(&String::from_utf8_lossy(&line)) {
+                    app.borrow_mut().receive(&data);
+                    tui.request_render(false);
+                }
+                line.clear();
+            }
+            read = stderr.read_buf(errors), if stderr_open => {
+                stderr_open = read.map_err(|e| e.to_string())? != 0;
+            }
+            status = child.wait() => return status.map(Some).map_err(|e| e.to_string()),
+            _ = input.tick() => {
+                tui.process_events();
+                let streaming = app.borrow().streaming;
+                if streaming && !was_streaming {
+                    timer = tokio::time::Instant::now();
+                }
+                if streaming && timer.elapsed() >= std::time::Duration::from_millis(400) {
+                    app.borrow_mut().tick();
+                    timer = tokio::time::Instant::now();
+                    tui.request_render(false);
+                }
+                was_streaming = streaming;
+                tui.flush_pending().unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));
+            }
+        }
+        let commands = app.borrow_mut().take_commands();
+        for command in commands {
+            let mut bytes = serde_json::to_vec(&command).map_err(|e| e.to_string())?;
+            bytes.push(b'\n');
+            stdin.write_all(&bytes).await.map_err(|e| e.to_string())?;
+        }
+        if app.borrow().exit_requested() {
+            return Ok(None);
+        }
+    }
 }
 
 fn spawn_rpc_example(

@@ -47,17 +47,7 @@ async fn list_commands(api: &ExtensionApi, args: &JsString, ctx: ExtensionComman
         return Ok(());
     }
 
-    let mut items = Vec::new();
-    for (source, label) in [("extension", "Extensions"), ("prompt", "Prompts"), ("skill", "Skills")] {
-        let group: Vec<_> = filtered
-            .iter()
-            .filter(|command| command.source.as_str() == source)
-            .collect();
-        if !group.is_empty() {
-            items.push(js_format!("--- {} ---", label));
-            items.extend(group.into_iter().map(|command| format_command(command)));
-        }
-    }
+    let items = group_commands(&filtered);
     let Some(selected) = ui
         .select(
             &JsString::from("Available Commands"),
@@ -90,6 +80,21 @@ async fn list_commands(api: &ExtensionApi, args: &JsString, ctx: ExtensionComman
         ui.notify(&command.source_info.path, Some(NotifyType::Info))?;
     }
     Ok(())
+}
+
+fn group_commands(filtered: &[&SlashCommandInfo]) -> Vec<JsString> {
+    let mut items = Vec::new();
+    for (source, label) in [("extension", "Extensions"), ("prompt", "Prompts"), ("skill", "Skills")] {
+        let group: Vec<_> = filtered
+            .iter()
+            .filter(|command| command.source.as_str() == source)
+            .collect();
+        if !group.is_empty() {
+            items.push(js_format!("--- {} ---", label));
+            items.extend(group.into_iter().map(|command| format_command(command)));
+        }
+    }
+    items
 }
 
 fn format_command(command: &SlashCommandInfo) -> JsString {

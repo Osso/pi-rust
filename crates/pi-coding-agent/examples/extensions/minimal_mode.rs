@@ -42,41 +42,46 @@ pub fn minimal_mode_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             "List directory contents with file sizes. Shows files and directories with their sizes. Output limited to 500 entries.",
         ),
     ] {
-        let kind = tools::ToolName::from_name(name).expect("built-in name");
-        let mut definition = tools::create_tool_definition(kind, &JsString::from("."), ToolsOptions::default());
-        definition.label = name.into();
-        definition.description = description.into();
-        definition.prompt_snippet = None;
-        definition.prompt_guidelines = None;
-        definition.prepare_arguments = None;
-        definition.prepare_execution = None;
-        definition.execution_mode = None;
-        definition.execute = Arc::new(move |id, params, signal, update, ctx| {
-            Box::pin(async move {
-                let ctx = pi_coding_agent::core::extensions::types::require_extension_context(ctx)?;
-                let tool = tools::create_tool_definition(kind, &ctx.cwd()?, ToolsOptions::default());
-                (tool.execute)(id, params, signal, update, Some(ctx)).await
-            })
-        });
-        definition.render_call = Some(Arc::new(move |args, theme, _| {
-            Ok(text_component(render_call(name, args, theme)))
-        }));
-        definition.render_result = Some(Arc::new(move |result, options, theme, _| {
-            let text = result.content.iter().find_map(|c| match c {
-                TextOrImageContent::Text(text) => Some(text.text.clone()),
-                _ => None,
-            });
-            Ok(text_component(render_result(
-                name,
-                text.as_ref(),
-                options.expanded,
-                theme,
-            )))
-        }));
-        pi.register_tool(definition)?;
+        register_minimal_tool(pi, name, description)?;
     }
     Ok(())
 }
+fn register_minimal_tool(pi: &ExtensionApi, name: &'static str, description: &str) -> Result<(), HandlerError> {
+    let kind = tools::ToolName::from_name(name).expect("built-in name");
+    let mut definition = tools::create_tool_definition(kind, &JsString::from("."), ToolsOptions::default());
+    definition.label = name.into();
+    definition.description = description.into();
+    definition.prompt_snippet = None;
+    definition.prompt_guidelines = None;
+    definition.prepare_arguments = None;
+    definition.prepare_execution = None;
+    definition.execution_mode = None;
+    definition.execute = Arc::new(move |id, params, signal, update, ctx| {
+        Box::pin(async move {
+            let ctx = pi_coding_agent::core::extensions::types::require_extension_context(ctx)?;
+            let tool = tools::create_tool_definition(kind, &ctx.cwd()?, ToolsOptions::default());
+            (tool.execute)(id, params, signal, update, Some(ctx)).await
+        })
+    });
+    definition.render_call = Some(Arc::new(move |args, theme, _| {
+        Ok(text_component(render_call(name, args, theme)))
+    }));
+    definition.render_result = Some(Arc::new(move |result, options, theme, _| {
+        let text = result.content.iter().find_map(|c| match c {
+            TextOrImageContent::Text(text) => Some(text.text.clone()),
+            _ => None,
+        });
+        Ok(text_component(render_result(
+            name,
+            text.as_ref(),
+            options.expanded,
+            theme,
+        )))
+    }));
+    pi.register_tool(definition)?;
+    Ok(())
+}
+
 fn text_component(text: JsString) -> pi_tui::tui::ComponentRef {
     Rc::new(RefCell::new(pi_tui::Text::new(text, 0, 0)))
 }

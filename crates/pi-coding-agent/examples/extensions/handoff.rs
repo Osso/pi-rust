@@ -220,34 +220,7 @@ async fn complete_draft(
         tools: None,
     };
     let response = async {
-        let auth = registry
-            .get_api_key_and_headers(&model)
-            .await
-            .map_err(|error| HandlerError::new(error.message))?;
-        let (api_key, headers, env) = match auth {
-            pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok {
-                api_key: Some(key),
-                headers,
-                env,
-                ..
-            } if !key.is_empty() => (key, headers, env),
-            pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok { .. } => {
-                return Err(HandlerError::new(js_format!("No API key for {}", model.provider)));
-            }
-            pi_coding_agent::core::model_registry::ResolvedRequestAuth::Err { error } => {
-                return Err(HandlerError::new(error));
-            }
-        };
-        let options = StreamOptions {
-            request: ProviderRequestOptions {
-                signal: Some(signal),
-                api_key: Some(api_key),
-                headers,
-                env,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
+        let options = request_options(&registry, &model, signal).await?;
         pi_ai::compat::complete(model, context, options)
             .await
             .map_err(|error| HandlerError::new(error.to_string()))
@@ -275,6 +248,41 @@ async fn complete_draft(
         }
     };
     done.call(Some(result));
+}
+
+async fn request_options(
+    registry: &pi_coding_agent::core::model_registry::ModelRegistry,
+    model: &pi_ai::types::Model,
+    signal: AbortSignal,
+) -> Result<StreamOptions, HandlerError> {
+    let auth = registry
+        .get_api_key_and_headers(model)
+        .await
+        .map_err(|error| HandlerError::new(error.message))?;
+    let (api_key, headers, env) = match auth {
+        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok {
+            api_key: Some(key),
+            headers,
+            env,
+            ..
+        } if !key.is_empty() => (key, headers, env),
+        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Ok { .. } => {
+            return Err(HandlerError::new(js_format!("No API key for {}", model.provider)));
+        }
+        pi_coding_agent::core::model_registry::ResolvedRequestAuth::Err { error } => {
+            return Err(HandlerError::new(error));
+        }
+    };
+    Ok(StreamOptions {
+        request: ProviderRequestOptions {
+            signal: Some(signal),
+            api_key: Some(api_key),
+            headers,
+            env,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
 }
 
 async fn edit_draft_and_replace(

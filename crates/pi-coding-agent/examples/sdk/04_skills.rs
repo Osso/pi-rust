@@ -43,6 +43,20 @@ pub async fn run(
     }));
     let loader = Arc::new(DefaultResourceLoader::new(loader_options)?);
     loader.reload().await?;
+    report_discovered_skills(&loader, &mut output, colors)?;
+    options.resource_loader = Some(loader);
+    options.session_manager =
+        Some(SessionManager::in_memory(options.cwd.as_ref(), None).map_err(pi_ai::request::CallbackError::from)?);
+    let session = create_agent_session(options).await?.session;
+    writeln!(output, "Session created with filtered skills").map_err(|e| JsString::from(e.to_string()))?;
+    session.dispose();
+    Ok(session)
+}
+fn report_discovered_skills(
+    loader: &DefaultResourceLoader,
+    output: &mut impl Write,
+    colors: bool,
+) -> Result<(), JsString> {
     let discovered = loader.get_skills();
     let names: Vec<_> = discovered.skills.iter().map(|skill| &skill.name).collect();
     writeln!(
@@ -66,14 +80,9 @@ pub async fn run(
         )
         .map_err(|e| JsString::from(e.to_string()))?;
     }
-    options.resource_loader = Some(loader);
-    options.session_manager =
-        Some(SessionManager::in_memory(options.cwd.as_ref(), None).map_err(pi_ai::request::CallbackError::from)?);
-    let session = create_agent_session(options).await?.session;
-    writeln!(output, "Session created with filtered skills").map_err(|e| JsString::from(e.to_string()))?;
-    session.dispose();
-    Ok(session)
+    Ok(())
 }
+
 #[tokio::main(flavor = "current_thread")]
 pub async fn main() -> Result<(), error::ExampleError> {
     run(

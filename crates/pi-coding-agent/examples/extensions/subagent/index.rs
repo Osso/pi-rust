@@ -236,26 +236,7 @@ async fn run_chain(
             "{previous}",
             &previous
         ));
-        let prior = results.clone();
-        let d = base.clone();
-        let callback = update.as_ref().map(|u| {
-            let u = u.clone();
-            Arc::new(move |mut partial: AgentToolResult| {
-                let mut all = prior.clone();
-                if let Some(r) = partial
-                    .details
-                    .as_ref()
-                    .and_then(|d| d["results"].as_array())
-                    .and_then(|r| r.first())
-                {
-                    all.push(r.clone());
-                }
-                let mut d = d.clone();
-                d["results"] = json!(all);
-                partial.details = Some(d);
-                u(partial)
-            }) as AgentToolUpdateCallback
-        });
+        let callback = chain_update(&results, &base, update);
         let r = run_single(dispatch, &item, Some(i + 1), signal.clone(), callback, base.clone()).await?;
         previous = output(&r["messages"]);
         results.push(r.clone());
@@ -284,6 +265,33 @@ async fn run_chain(
         false,
     ))
 }
+fn chain_update(
+    results: &[Value],
+    base: &Value,
+    update: &Option<AgentToolUpdateCallback>,
+) -> Option<AgentToolUpdateCallback> {
+    let prior = results.to_vec();
+    let d = base.clone();
+    update.as_ref().map(|u| {
+        let u = u.clone();
+        Arc::new(move |mut partial: AgentToolResult| {
+            let mut all = prior.clone();
+            if let Some(r) = partial
+                .details
+                .as_ref()
+                .and_then(|d| d["results"].as_array())
+                .and_then(|r| r.first())
+            {
+                all.push(r.clone());
+            }
+            let mut d = d.clone();
+            d["results"] = json!(all);
+            partial.details = Some(d);
+            u(partial)
+        }) as AgentToolUpdateCallback
+    })
+}
+
 async fn run_parallel(
     dispatch: &Dispatch,
     tasks: &[Value],
@@ -318,19 +326,7 @@ async fn run_parallel(
                 .acquire_owned()
                 .await
                 .map_err(|e| HandlerError::new(e.to_string()))?;
-            let values = all.clone();
-            let notify = update.clone();
-            let d = base.clone();
-            let callback: AgentToolUpdateCallback = Arc::new(move |partial| {
-                if let Some(r) = partial
-                    .details
-                    .and_then(|d| d["results"].as_array().and_then(|v| v.first()).cloned())
-                {
-                    values.lock().unwrap()[index] = r;
-                    emit_parallel(&values, &notify, &d)?;
-                }
-                Ok(())
-            });
+            let callback = parallel_update(index, &all, &update, &base);
             let r = run_single(&dispatch, &item, None, signal, Some(callback), base.clone()).await?;
             all.lock().unwrap()[index] = r.clone();
             emit_parallel(&all, &update, &base)?;
@@ -350,6 +346,27 @@ async fn run_parallel(
         false,
     ))
 }
+fn parallel_update(
+    index: usize,
+    all: &Arc<Mutex<Vec<Value>>>,
+    update: &Option<AgentToolUpdateCallback>,
+    base: &Value,
+) -> AgentToolUpdateCallback {
+    let values = all.clone();
+    let notify = update.clone();
+    let d = base.clone();
+    Arc::new(move |partial| {
+        if let Some(r) = partial
+            .details
+            .and_then(|d| d["results"].as_array().and_then(|v| v.first()).cloned())
+        {
+            values.lock().unwrap()[index] = r;
+            emit_parallel(&values, &notify, &d)?;
+        }
+        Ok(())
+    })
+}
+
 fn parallel_summaries(results: &[Value]) -> JsString {
     JsString::join(
         results.iter().map(|r| {
@@ -445,34 +462,10 @@ async fn run_single(
         return Ok(r);
     };
     r["agentSource"] = json!(agent.source);
-    let model = agent.model.as_ref();
     if let Some(model) = &agent.model {
         r["model"] = json!(model);
     }
-    let mut args = vec![
-        JsString::from("--mode"),
-        "json".into(),
-        "-p".into(),
-        "--no-session".into(),
-    ];
-    if let Some(model) = model.filter(|m| !m.is_empty()) {
-        args.extend(["--model".into(), model.clone()]);
-    }
-    if let Some(tools) = &agent.tools {
-        args.extend(["--tools".into(), JsString::join(tools, ",")]);
-    }
-    let prompt = if !agent.system_prompt.trim().is_empty() {
-        Some(write_prompt(agent)?)
-    } else {
-        None
-    };
-    if let Some((_, path)) = &prompt {
-        args.extend([
-            "--append-system-prompt".into(),
-            JsString::from(path.to_str().expect("prompt path must be UTF-8")),
-        ]);
-    }
-    args.push(js_format!("Task: {}", task));
+    let (args, prompt) = subagent_arguments(agent, &task)?;
     let mut command = Command::new(&dispatch.invocation.program);
     command
         .args(dispatch.invocation.prefix.iter().map(encode_node_utf8))
@@ -502,6 +495,40 @@ async fn run_single(
     }
     Ok(r)
 }
+type PromptFile = (tempfile::TempDir, PathBuf);
+
+fn subagent_arguments(
+    agent: &AgentConfig,
+    task: &JsString,
+) -> Result<(Vec<JsString>, Option<PromptFile>), HandlerError> {
+    let model = agent.model.as_ref();
+    let mut args = vec![
+        JsString::from("--mode"),
+        "json".into(),
+        "-p".into(),
+        "--no-session".into(),
+    ];
+    if let Some(model) = model.filter(|m| !m.is_empty()) {
+        args.extend(["--model".into(), model.clone()]);
+    }
+    if let Some(tools) = &agent.tools {
+        args.extend(["--tools".into(), JsString::join(tools, ",")]);
+    }
+    let prompt = if !agent.system_prompt.trim().is_empty() {
+        Some(write_prompt(agent)?)
+    } else {
+        None
+    };
+    if let Some((_, path)) = &prompt {
+        args.extend([
+            "--append-system-prompt".into(),
+            JsString::from(path.to_str().expect("prompt path must be UTF-8")),
+        ]);
+    }
+    args.push(js_format!("Task: {}", task));
+    Ok((args, prompt))
+}
+
 fn capture_stderr(
     child: &mut Child,
     stderr_text: Arc<Mutex<JsString>>,
@@ -578,7 +605,7 @@ fn signal_child_process(child: &Child, signal: rustix::process::Signal) {
     }
 }
 
-fn write_prompt(agent: &AgentConfig) -> Result<(tempfile::TempDir, PathBuf), HandlerError> {
+fn write_prompt(agent: &AgentConfig) -> Result<PromptFile, HandlerError> {
     let dir = tempfile::Builder::new()
         .prefix("pi-subagent-")
         .tempdir()

@@ -553,7 +553,21 @@ fn render_frame(inner: &Inner, width: usize) -> Vec<String> {
         lines.push(format!("{}{row}{}", dim(" │"), dim("│")));
     }
     lines.push(border("├", "┤"));
-    let footer = if inner.paused {
+    let footer = frame_footer(inner);
+    lines.push(box_line(&footer));
+    lines.push(border("╰", "╯"));
+    lines
+        .into_iter()
+        .map(|line| {
+            let len = strip_terminal_sequences(&line).encode_utf16().count();
+            format!("{line}{}", " ".repeat(width.saturating_sub(len)))
+        })
+        .collect()
+}
+
+fn frame_footer(inner: &Inner) -> String {
+    let s = &inner.state;
+    if inner.paused {
         format!(
             "{} Press any key to continue, {} to quit",
             color(33, bold("PAUSED")),
@@ -581,14 +595,5 @@ fn render_frame(inner: &Inner, width: usize) -> Vec<String> {
             bold("ESC"),
             bold("Q")
         )
-    };
-    lines.push(box_line(&footer));
-    lines.push(border("╰", "╯"));
-    lines
-        .into_iter()
-        .map(|line| {
-            let len = strip_terminal_sequences(&line).encode_utf16().count();
-            format!("{line}{}", " ".repeat(width.saturating_sub(len)))
-        })
-        .collect()
+    }
 }

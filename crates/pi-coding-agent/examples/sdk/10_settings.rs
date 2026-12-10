@@ -43,22 +43,7 @@ pub async fn run(
     let session = create_agent_session(custom).await?.session;
     writeln!(output, "Session created with custom settings").map_err(|e| JsString::from(e.to_string()))?;
     session.dispose();
-    let snapshot = {
-        let mut manager = manager.lock().expect("settings mutex poisoned");
-        let snapshot = JsValue::Object(manager.get_merged_settings());
-        manager.set_default_thinking_level(ThinkingLevel::Low);
-        manager.flush();
-        for error in manager.drain_errors() {
-            writeln!(
-                warnings,
-                "Warning ({} settings): {}",
-                error.scope.as_str(),
-                encode_node_utf8(&error.message)
-            )
-            .map_err(|e| JsString::from(e.to_string()))?;
-        }
-        snapshot
-    };
+    let snapshot = persist_thinking_level(&manager, &mut warnings)?;
     test.settings_manager = Some(Arc::new(Mutex::new(SettingsManager::in_memory(
         js_json!({"compaction":{"enabled":false},"retry":{"enabled":false}})
             .as_object()
@@ -73,6 +58,23 @@ pub async fn run(
     session.dispose();
     Ok(snapshot)
 }
+fn persist_thinking_level(manager: &Mutex<SettingsManager>, warnings: &mut impl Write) -> Result<JsValue, JsString> {
+    let mut manager = manager.lock().expect("settings mutex poisoned");
+    let snapshot = JsValue::Object(manager.get_merged_settings());
+    manager.set_default_thinking_level(ThinkingLevel::Low);
+    manager.flush();
+    for error in manager.drain_errors() {
+        writeln!(
+            warnings,
+            "Warning ({} settings): {}",
+            error.scope.as_str(),
+            encode_node_utf8(&error.message)
+        )
+        .map_err(|e| JsString::from(e.to_string()))?;
+    }
+    Ok(snapshot)
+}
+
 #[tokio::main(flavor = "current_thread")]
 pub async fn main() -> Result<(), error::ExampleError> {
     run(
