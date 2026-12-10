@@ -40,6 +40,18 @@ pub(super) async fn dispatch_info(
         "get_keybindings" => get_keybindings_response(state, command, session)?,
         "get_scoped_models" => scoped_models_response(command, session)?,
         "set_scoped_models" => set_scoped_models_response(command, session)?,
+        _ => return dispatch_lifecycle_info(state, session, command, tag).await,
+    };
+    Ok(Some(response))
+}
+
+async fn dispatch_lifecycle_info(
+    state: &Arc<RpcState>,
+    session: &AgentSession,
+    command: &JsValue,
+    tag: &str,
+) -> Result<Option<JsValue>, CallbackError> {
+    let response = match tag {
         "continue" => continue_session(session, command).await?,
         "reload" => reload_session(state, session, command).await?,
         "import_session" => import_session(state, command).await?,
@@ -366,16 +378,13 @@ fn start_continue_task(session: AgentSession, interrupt: bool, subscription: u64
             session.continue_run().await
         };
         session.unsubscribe(subscription);
-        match result {
-            Ok(()) => {
-                reply.send_success();
+        if let Err(error) = result {
+            let message = error.message().clone();
+            if !reply.send_error(error.into()) {
+                eprintln!("RPC continue failed: {}", encode_node_utf8(&message));
             }
-            Err(error) => {
-                let message = error.message().clone();
-                if !reply.send_error(error.into()) {
-                    eprintln!("RPC continue failed: {}", encode_node_utf8(&message));
-                }
-            }
+        } else {
+            reply.send_success();
         }
     });
 }

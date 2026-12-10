@@ -585,34 +585,36 @@ fn architect_extension_factories(
     });
 
     let architect_factory: ExtensionFactory = Arc::new(move |api| {
-        let result = (|| -> Result<(), HandlerError> {
-            register_architect_project_spec_tool(api)?;
-            api.on_before_agent_start(|event: BeforeAgentStartEvent, _context: ExtensionContext| {
-                Box::pin(async move {
-                    Ok(Some(BeforeAgentStartEventResult {
-                        message: None,
-                        system_prompt: Some(js_format!("{}\n\n{}", event.system_prompt, ARCHITECT_SYSTEM_PROMPT)),
-                    }))
-                }) as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
-            })?;
-            let gate: ToolGateHandle = Arc::new(move |event: ToolCallEvent, _context: ExtensionContext| {
-                Box::pin(async move {
-                    Ok(
-                        block_architect_restricted_tool(event.tool_name.as_str()).map(|result| ToolCallEventResult {
-                            block: result.block,
-                            input: None,
-                            reason: result.reason,
-                            terminate: None,
-                        }),
-                    )
-                }) as BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>
-            });
-            api.register_tool_gate(gate).map_err(HandlerError::from)
-        })();
+        let result = register_architect_hooks(api);
         Box::pin(async move { result })
     });
 
     (mailbox_factory, architect_factory)
+}
+
+fn register_architect_hooks(api: &crate::core::extensions::types::ExtensionApi) -> Result<(), HandlerError> {
+    register_architect_project_spec_tool(api)?;
+    api.on_before_agent_start(|event: BeforeAgentStartEvent, _context: ExtensionContext| {
+        Box::pin(async move {
+            Ok(Some(BeforeAgentStartEventResult {
+                message: None,
+                system_prompt: Some(js_format!("{}\n\n{}", event.system_prompt, ARCHITECT_SYSTEM_PROMPT)),
+            }))
+        }) as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
+    })?;
+    let gate: ToolGateHandle = Arc::new(move |event: ToolCallEvent, _context: ExtensionContext| {
+        Box::pin(async move {
+            Ok(
+                block_architect_restricted_tool(event.tool_name.as_str()).map(|result| ToolCallEventResult {
+                    block: result.block,
+                    input: None,
+                    reason: result.reason,
+                    terminate: None,
+                }),
+            )
+        }) as BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>
+    });
+    api.register_tool_gate(gate).map_err(HandlerError::from)
 }
 
 fn install_architect_stop_signals(stop: impl Fn() + Send + Sync + 'static) {

@@ -145,6 +145,12 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "move_session" => handle_move_session(context).await,
         "move_session_receive" => handle_move_session_receive(context).await,
         "store_remote_grant" => store_remote_grant(context),
+        _ => dispatch_session_and_device_command(&command, context).await,
+    }
+}
+
+async fn dispatch_session_and_device_command(command: &str, context: &mut CommandContext<'_>) -> Result<(), JsString> {
+    match command {
         "attach_session" => handle_attach_session(context).await,
         "detach_session" => handle_detach_session(context),
         "session_rpc" => handle_session_rpc(context).await,
@@ -153,7 +159,7 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "ask_question" => handle_ask_question(context),
         "list_asked_questions" => handle_list_asked_questions(context),
         "list_device_requests" | "approve_device" | "deny_device" | "list_devices" | "revoke_device" => {
-            dispatch_device_admin(&command, context)
+            dispatch_device_admin(command, context)
         }
         "list_machines" => handle_list_machines(context),
         "list_directory" => crate::cli::server_list_directory::list_directory(context).await,

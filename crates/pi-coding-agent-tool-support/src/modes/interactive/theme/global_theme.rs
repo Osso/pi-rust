@@ -187,16 +187,48 @@ fn start_theme_watcher() -> Result<(), ThemeError> {
         return Ok(());
     }
 
+    let Some((theme_file, theme_directory, watched_file_name)) = find_theme_watch_paths(&watched_theme_name)? else {
+        return Ok(());
+    };
+    if !exists_sync(&theme_file) {
+        return Ok(());
+    }
+
+    let (sender, events) = tokio::sync::mpsc::unbounded_channel();
+    let errors = sender.clone();
+    let watcher = watch_with_error_handler(
+        &theme_directory,
+        move |_event, filename| {
+            let _ = sender.send(ThemeWatchEvent::File(filename));
+        },
+        move || {
+            let _ = errors.send(ThemeWatchEvent::Error);
+        },
+    );
+    let task = tokio::task::spawn_local(watch_theme_events(
+        events,
+        watched_theme_name,
+        theme_file,
+        watched_file_name,
+    ));
+    with_state(|state| {
+        state.watcher = watcher;
+        state.watcher_task = Some(task);
+    });
+    Ok(())
+}
+
+fn find_theme_watch_paths(watched_theme_name: &JsString) -> Result<Option<(JsString, PathBuf, JsString)>, ThemeError> {
     let registered_source_path = with_state(|state| {
         state
             .registered
-            .get(&watched_theme_name)
+            .get(watched_theme_name)
             .and_then(|theme| theme.source_path.clone())
     });
-    let (theme_file, theme_directory, watched_file_name) = if let Some(theme_file) = registered_source_path {
+    let paths = if let Some(theme_file) = registered_source_path {
         let theme_path = PathBuf::from(encode_node_utf8(&theme_file));
         let Some(file_name) = theme_path.file_name() else {
-            return Ok(());
+            return Ok(None);
         };
         let theme_directory = theme_path
             .parent()
@@ -210,55 +242,44 @@ fn start_theme_watcher() -> Result<(), ThemeError> {
         )
     } else {
         let Some(custom_themes_dir) = loading::custom_theme_discovery_dir()? else {
-            return Ok(());
+            return Ok(None);
         };
         let watched_file_name = watched_theme_name.clone() + ".json";
         let theme_file = custom_themes_dir.clone() + "/" + &watched_file_name;
         let theme_directory = PathBuf::from(encode_node_utf8(&custom_themes_dir));
         (theme_file, theme_directory, watched_file_name)
     };
-    if !exists_sync(&theme_file) {
-        return Ok(());
-    }
+    Ok(Some(paths))
+}
 
-    let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
-    let errors = sender.clone();
-    let watcher = watch_with_error_handler(
-        &theme_directory,
-        move |_event, filename| {
-            let _ = sender.send(ThemeWatchEvent::File(filename));
-        },
-        move || {
-            let _ = errors.send(ThemeWatchEvent::Error);
-        },
-    );
-    let task = tokio::task::spawn_local(async move {
-        while let Some(event) = events.recv().await {
-            match event {
-                ThemeWatchEvent::Error => with_state(|state| close_watcher(state.watcher.take())),
-                ThemeWatchEvent::File(filename) => {
-                    if !is_current_theme(&watched_theme_name) {
-                        continue;
-                    }
-                    if let Some(filename) = filename
-                        && filename
-                            .file_name()
-                            .map(pi_js_compat::node_fs::decode_node_path)
-                            .as_ref()
-                            != Some(&watched_file_name)
-                    {
-                        continue;
-                    }
+async fn watch_theme_events(
+    mut events: tokio::sync::mpsc::UnboundedReceiver<ThemeWatchEvent>,
+    watched_theme_name: JsString,
+    theme_file: JsString,
+    watched_file_name: JsString,
+) {
+    while let Some(event) = events.recv().await {
+        match event {
+            ThemeWatchEvent::Error => with_state(|state| close_watcher(state.watcher.take())),
+            ThemeWatchEvent::File(filename) => {
+                if is_current_theme(&watched_theme_name)
+                    && matches_watched_file(filename.as_deref(), &watched_file_name)
+                {
                     schedule_theme_reload(&watched_theme_name, &theme_file);
                 }
             }
         }
-    });
-    with_state(|state| {
-        state.watcher = watcher;
-        state.watcher_task = Some(task);
-    });
-    Ok(())
+    }
+}
+
+fn matches_watched_file(filename: Option<&Path>, watched_file_name: &JsString) -> bool {
+    filename.is_none_or(|filename| {
+        filename
+            .file_name()
+            .map(pi_js_compat::node_fs::decode_node_path)
+            .as_ref()
+            == Some(watched_file_name)
+    })
 }
 
 enum ThemeWatchEvent {

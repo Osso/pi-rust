@@ -240,18 +240,7 @@ fn collect_theme_validation_errors(root: &JsObject) -> Vec<ThemeValidationError>
     }
 
     if let Some(vars) = root.get("vars") {
-        match vars {
-            Value::Object(vars) => {
-                for (key, value) in vars {
-                    errors.extend(
-                        json_type_errors(&js_format!("/vars/{}", key), value)
-                            .into_iter()
-                            .map(ThemeValidationError::Other),
-                    );
-                }
-            }
-            _ => errors.push(ThemeValidationError::Other("  - /vars: must be object".into())),
-        }
+        append_theme_vars_errors(vars, &mut errors);
     }
 
     if let Some(colors) = root.get("colors") {
@@ -266,6 +255,20 @@ fn collect_theme_validation_errors(root: &JsObject) -> Vec<ThemeValidationError>
     }
 
     errors
+}
+
+fn append_theme_vars_errors(vars: &Value, errors: &mut Vec<ThemeValidationError>) {
+    let Value::Object(vars) = vars else {
+        errors.push(ThemeValidationError::Other("  - /vars: must be object".into()));
+        return;
+    };
+    for (key, value) in vars {
+        errors.extend(
+            json_type_errors(&js_format!("/vars/{}", key), value)
+                .into_iter()
+                .map(ThemeValidationError::Other),
+        );
+    }
 }
 
 fn append_theme_color_errors(colors: &Value, errors: &mut Vec<ThemeValidationError>) {

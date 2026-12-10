@@ -200,12 +200,7 @@ pub async fn create_session_manager(
     control_db_path: Option<&JsString>,
 ) -> MainResult<SessionManager> {
     let session_id = parsed.session_id.as_deref().map(JsString::from);
-    if parsed.no_session.is_some_and(|value| value)
-        || parsed.help.is_some_and(|value| value)
-        || parsed.list_models.is_some()
-        || parsed.list_tools.is_some_and(|value| value)
-        || parsed.list_extensions.is_some_and(|value| value)
-    {
+    if requires_in_memory_session(parsed) {
         let options = session_id.clone().map(|id| NewSessionOptions {
             id: Some(id),
             ..Default::default()
@@ -248,6 +243,14 @@ pub async fn create_session_manager(
         options.subagent_name = parsed.name.as_deref().map(JsString::from);
     }
     SessionManager::create(cwd, session_dir, Some(options)).map_err(|error| report_session_error(&error))
+}
+
+fn requires_in_memory_session(parsed: &Args) -> bool {
+    parsed.no_session.is_some_and(|value| value)
+        || parsed.help.is_some_and(|value| value)
+        || parsed.list_models.is_some()
+        || parsed.list_tools.is_some_and(|value| value)
+        || parsed.list_extensions.is_some_and(|value| value)
 }
 
 /// `--subagent-of`: a local session ID is stored as that session's transcript path, the link
@@ -356,6 +359,54 @@ pub fn build_session_options(
         ..Default::default()
     };
     let mut diagnostics = Vec::new();
+    let cli_thinking_from_model = apply_cli_model_options(parsed, model_registry, &mut options, &mut diagnostics)?;
+
+    if options.model.is_none() && !scoped_models.is_empty() && !has_existing_session {
+        apply_scoped_model_defaults(&mut options, parsed, scoped_models, model_registry, settings_manager);
+    }
+
+    if let Some(thinking) = parsed.thinking {
+        options.thinking_level = Some(thinking);
+    }
+
+    if !scoped_models.is_empty() {
+        options.scoped_models = scoped_models
+            .iter()
+            .map(|scoped| ScopedModel {
+                model: scoped.model.clone(),
+                thinking_level: scoped.thinking_level,
+            })
+            .collect();
+    }
+
+    if parsed.no_tools.is_some_and(|value| value) {
+        options.no_tools = Some(NoTools::All);
+    } else if parsed.no_builtin_tools.is_some_and(|value| value) {
+        options.no_tools = Some(NoTools::Builtin);
+    }
+    if let Some(tools) = &parsed.tools {
+        options.tools = Some(tools.clone());
+    }
+    if let Some(exclude_tools) = &parsed.exclude_tools {
+        options.exclude_tools = Some(exclude_tools.clone());
+    }
+    if let Some(permission_prompt_tool) = non_empty(parsed.permission_prompt_tool.as_ref()) {
+        options.permission_prompt_tool = Some(permission_prompt_tool.to_owned());
+    }
+
+    Ok(SessionOptionsBuild {
+        options,
+        cli_thinking_from_model,
+        diagnostics,
+    })
+}
+
+fn apply_cli_model_options(
+    parsed: &Args,
+    model_registry: &ModelRegistry,
+    options: &mut CreateAgentSessionOptions,
+    diagnostics: &mut Vec<AgentSessionRuntimeDiagnostic>,
+) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
     let mut cli_thinking_from_model = false;
 
     if let Some(provider) = parsed.provider.as_deref().filter(|provider| !provider.is_empty())
@@ -401,44 +452,7 @@ pub fn build_session_options(
         }
     }
 
-    if options.model.is_none() && !scoped_models.is_empty() && !has_existing_session {
-        apply_scoped_model_defaults(&mut options, parsed, scoped_models, model_registry, settings_manager);
-    }
-
-    if let Some(thinking) = parsed.thinking {
-        options.thinking_level = Some(thinking);
-    }
-
-    if !scoped_models.is_empty() {
-        options.scoped_models = scoped_models
-            .iter()
-            .map(|scoped| ScopedModel {
-                model: scoped.model.clone(),
-                thinking_level: scoped.thinking_level,
-            })
-            .collect();
-    }
-
-    if parsed.no_tools.is_some_and(|value| value) {
-        options.no_tools = Some(NoTools::All);
-    } else if parsed.no_builtin_tools.is_some_and(|value| value) {
-        options.no_tools = Some(NoTools::Builtin);
-    }
-    if let Some(tools) = &parsed.tools {
-        options.tools = Some(tools.clone());
-    }
-    if let Some(exclude_tools) = &parsed.exclude_tools {
-        options.exclude_tools = Some(exclude_tools.clone());
-    }
-    if let Some(permission_prompt_tool) = non_empty(parsed.permission_prompt_tool.as_ref()) {
-        options.permission_prompt_tool = Some(permission_prompt_tool.to_owned());
-    }
-
-    Ok(SessionOptionsBuild {
-        options,
-        cli_thinking_from_model,
-        diagnostics,
-    })
+    Ok(cli_thinking_from_model)
 }
 
 fn apply_scoped_model_defaults(

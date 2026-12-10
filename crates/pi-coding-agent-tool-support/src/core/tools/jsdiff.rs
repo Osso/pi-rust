@@ -409,83 +409,116 @@ pub fn structured_patch(old_text: impl Into<JsString>, new_text: impl Into<JsStr
         lines: Vec::new(),
     });
 
-    let mut hunks = Vec::new();
-    let mut old_range_start = 0;
-    let mut new_range_start = 0;
-    let mut current: Vec<JsString> = Vec::new();
-    let mut old_line = 1;
-    let mut new_line = 1;
-
-    for index in 0..segments.len() {
-        let segment = &segments[index];
+    let mut patch = PatchBuilder::new(context);
+    for (index, segment) in segments.iter().enumerate() {
         if segment.added || segment.removed {
-            if old_range_start == 0 {
-                let previous = index.checked_sub(1).map(|previous| &segments[previous]);
-                old_range_start = old_line;
-                new_range_start = new_line;
-                if let Some(previous) = previous {
-                    current = if context > 0 {
-                        let start = previous.lines.len().saturating_sub(context);
-                        previous.lines[start..]
-                            .iter()
-                            .map(|line| JsString::from(" ") + line)
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    let count = current.len() as i64;
-                    old_range_start -= count;
-                    new_range_start -= count;
-                }
-            }
-            for line in &segment.lines {
-                current.push(JsString::from(if segment.added { '+' } else { '-' }) + line);
-            }
-            if segment.added {
-                new_line += segment.lines.len() as i64;
-            } else {
-                old_line += segment.lines.len() as i64;
-            }
+            let previous = index.checked_sub(1).map(|previous| &segments[previous]);
+            patch.append_change(segment, previous);
         } else {
-            if old_range_start != 0 {
-                if segment.lines.len() <= context * 2 && index < segments.len() - 2 {
-                    current.extend(segment.lines.iter().map(|line| JsString::from(" ") + line));
-                } else {
-                    let context_size = segment.lines.len().min(context);
-                    current.extend(
-                        segment.lines[..context_size]
-                            .iter()
-                            .map(|line| JsString::from(" ") + line),
-                    );
-                    hunks.push(Hunk {
-                        old_start: old_range_start,
-                        old_lines: old_line - old_range_start + context_size as i64,
-                        new_start: new_range_start,
-                        new_lines: new_line - new_range_start + context_size as i64,
-                        lines: std::mem::take(&mut current),
-                    });
-                    old_range_start = 0;
-                    new_range_start = 0;
-                }
-            }
-            old_line += segment.lines.len() as i64;
-            new_line += segment.lines.len() as i64;
+            patch.append_context(segment, index < segments.len().saturating_sub(2));
+        }
+    }
+    for hunk in &mut patch.hunks {
+        normalize_hunk_lines(&mut hunk.lines);
+    }
+    patch.hunks
+}
+
+struct PatchBuilder {
+    context: usize,
+    hunks: Vec<Hunk>,
+    old_range_start: i64,
+    new_range_start: i64,
+    current: Vec<JsString>,
+    old_line: i64,
+    new_line: i64,
+}
+
+impl PatchBuilder {
+    fn new(context: usize) -> Self {
+        Self {
+            context,
+            hunks: Vec::new(),
+            old_range_start: 0,
+            new_range_start: 0,
+            current: Vec::new(),
+            old_line: 1,
+            new_line: 1,
         }
     }
 
-    for hunk in &mut hunks {
-        let mut index = 0;
-        while index < hunk.lines.len() {
-            if hunk.lines[index].ends_with('\n') {
-                hunk.lines[index] = hunk.lines[index].slice(0, hunk.lines[index].len() - 1);
-                index += 1;
-            } else {
-                hunk.lines.insert(index + 1, "\\ No newline at end of file".into());
-                index += 2;
-            }
+    fn start_hunk(&mut self, previous: Option<&Segment>) {
+        self.old_range_start = self.old_line;
+        self.new_range_start = self.new_line;
+        if let Some(previous) = previous {
+            let start = previous.lines.len().saturating_sub(self.context);
+            self.current = previous.lines[start..]
+                .iter()
+                .map(|line| JsString::from(" ") + line)
+                .collect();
+            let count = self.current.len() as i64;
+            self.old_range_start -= count;
+            self.new_range_start -= count;
         }
     }
-    hunks
+
+    fn append_change(&mut self, segment: &Segment, previous: Option<&Segment>) {
+        if self.old_range_start == 0 {
+            self.start_hunk(previous);
+        }
+        let prefix = if segment.added { '+' } else { '-' };
+        self.current
+            .extend(segment.lines.iter().map(|line| JsString::from(prefix) + line));
+        if segment.added {
+            self.new_line += segment.lines.len() as i64;
+        } else {
+            self.old_line += segment.lines.len() as i64;
+        }
+    }
+
+    fn append_context(&mut self, segment: &Segment, more_changes: bool) {
+        if self.old_range_start != 0 {
+            if segment.lines.len() <= self.context * 2 && more_changes {
+                self.current
+                    .extend(segment.lines.iter().map(|line| JsString::from(" ") + line));
+            } else {
+                self.finish_hunk(segment);
+            }
+        }
+        self.old_line += segment.lines.len() as i64;
+        self.new_line += segment.lines.len() as i64;
+    }
+
+    fn finish_hunk(&mut self, segment: &Segment) {
+        let context_size = segment.lines.len().min(self.context);
+        self.current.extend(
+            segment.lines[..context_size]
+                .iter()
+                .map(|line| JsString::from(" ") + line),
+        );
+        self.hunks.push(Hunk {
+            old_start: self.old_range_start,
+            old_lines: self.old_line - self.old_range_start + context_size as i64,
+            new_start: self.new_range_start,
+            new_lines: self.new_line - self.new_range_start + context_size as i64,
+            lines: std::mem::take(&mut self.current),
+        });
+        self.old_range_start = 0;
+        self.new_range_start = 0;
+    }
+}
+
+fn normalize_hunk_lines(lines: &mut Vec<JsString>) {
+    let mut index = 0;
+    while index < lines.len() {
+        if lines[index].ends_with('\n') {
+            lines[index] = lines[index].slice(0, lines[index].len() - 1);
+            index += 1;
+        } else {
+            lines.insert(index + 1, "\\ No newline at end of file".into());
+            index += 2;
+        }
+    }
 }
 
 fn split_lines(text: &JsString) -> Vec<JsString> {

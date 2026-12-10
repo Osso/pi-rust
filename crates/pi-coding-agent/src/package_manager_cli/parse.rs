@@ -253,8 +253,13 @@ fn resolve_update_target(options: &mut PackageCommandOptions, flags: UpdateFlags
         );
     }
 
-    options.update_target = if let Some(extension_source) = flags.extension_flag_source {
-        if flags.self_flag || flags.extensions_flag || flags.all_flag {
+    options.update_target = Some(select_update_target(options, flags));
+}
+
+fn select_update_target(options: &mut PackageCommandOptions, flags: UpdateFlags) -> UpdateTarget {
+    let has_flag = flags.self_flag || flags.extensions_flag || flags.all_flag;
+    if let Some(extension_source) = flags.extension_flag_source {
+        if has_flag {
             set_once(
                 &mut options.conflicting_options,
                 "--extension cannot be combined with --self, --extensions, or --all",
@@ -266,37 +271,47 @@ fn resolve_update_target(options: &mut PackageCommandOptions, flags: UpdateFlags
                 "--extension cannot be combined with a positional source",
             );
         }
-        Some(UpdateTarget::Extensions {
+        return UpdateTarget::Extensions {
             source: Some(extension_source),
-        })
-    } else if let Some(source) = &options.source {
-        if source == "self" || source == "pi" {
-            Some(if flags.extensions_flag {
-                UpdateTarget::All
-            } else {
-                UpdateTarget::SelfUpdate
-            })
+        };
+    }
+    if let Some(source) = options.source.clone() {
+        return select_positional_update_target(options, &flags, source);
+    }
+    select_flag_update_target(options, &flags)
+}
+
+fn select_positional_update_target(
+    options: &mut PackageCommandOptions,
+    flags: &UpdateFlags,
+    source: JsString,
+) -> UpdateTarget {
+    if source == "self" || source == "pi" {
+        return if flags.extensions_flag {
+            UpdateTarget::All
         } else {
-            if flags.extensions_flag || flags.self_flag || flags.all_flag {
-                set_once(
-                    &mut options.conflicting_options,
-                    "positional update targets cannot be combined with --self, --extensions, or --all",
-                );
-            }
-            Some(UpdateTarget::Extensions {
-                source: Some(source.clone()),
-            })
+            UpdateTarget::SelfUpdate
+        };
+    }
+    if flags.self_flag || flags.extensions_flag || flags.all_flag {
+        set_once(
+            &mut options.conflicting_options,
+            "positional update targets cannot be combined with --self, --extensions, or --all",
+        );
+    }
+    UpdateTarget::Extensions { source: Some(source) }
+}
+
+fn select_flag_update_target(options: &mut PackageCommandOptions, flags: &UpdateFlags) -> UpdateTarget {
+    match (flags.all_flag, flags.self_flag, flags.extensions_flag) {
+        (true, _, _) | (_, true, true) => UpdateTarget::All,
+        (_, true, _) => UpdateTarget::SelfUpdate,
+        (_, _, true) => UpdateTarget::Extensions { source: None },
+        _ => {
+            options.show_extensions_skipped_note = true;
+            UpdateTarget::SelfUpdate
         }
-    } else if flags.all_flag || (flags.self_flag && flags.extensions_flag) {
-        Some(UpdateTarget::All)
-    } else if flags.self_flag {
-        Some(UpdateTarget::SelfUpdate)
-    } else if flags.extensions_flag {
-        Some(UpdateTarget::Extensions { source: None })
-    } else {
-        options.show_extensions_skipped_note = true;
-        Some(UpdateTarget::SelfUpdate)
-    };
+    }
 }
 
 fn set_once(slot: &mut Option<JsString>, value: impl Into<JsString>) {

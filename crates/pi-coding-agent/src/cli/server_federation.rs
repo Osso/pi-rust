@@ -138,18 +138,9 @@ async fn accept_peers(federation: Arc<Federation>, listener: UnixListener, mut s
     loop {
         tokio::select! {
             _ = wait_for_shutdown(&mut shutdown) => break,
-            accepted = listener.accept() => match accepted {
-                Ok((socket, _)) => {
-                    if let Ok(permit) = Arc::clone(&pending_hellos).try_acquire_owned() {
-                        connections.spawn(accept_peer(Arc::clone(&federation), socket, shutdown.clone(), permit));
-                    }
-                }
-                Err(error) => {
-                    log_error(&error.to_string().into());
-                    tokio::select! {
-                        _ = wait_for_shutdown(&mut shutdown) => break,
-                        _ = tokio::time::sleep(ACCEPT_RETRY) => {},
-                    }
+            accepted = listener.accept() => {
+                if process_accepted_peer(accepted, &mut connections, &pending_hellos, &federation, &mut shutdown).await {
+                    break;
                 }
             },
             Some(result) = connections.join_next(), if !connections.is_empty() => {
@@ -160,6 +151,32 @@ async fn accept_peers(federation: Arc<Federation>, listener: UnixListener, mut s
         }
     }
     while connections.join_next().await.is_some() {}
+}
+
+async fn process_accepted_peer(
+    accepted: std::io::Result<(UnixStream, tokio::net::unix::SocketAddr)>,
+    connections: &mut JoinSet<()>,
+    pending: &Arc<Semaphore>,
+    federation: &Arc<Federation>,
+    shutdown: &mut watch::Receiver<bool>,
+) -> bool {
+    match accepted {
+        Ok((socket, _)) => {
+            if let Ok(permit) = Arc::clone(pending).try_acquire_owned() {
+                connections.spawn(accept_peer(Arc::clone(federation), socket, shutdown.clone(), permit));
+            }
+            false
+        }
+        Err(error) => wait_after_accept_error(error, shutdown).await,
+    }
+}
+
+async fn wait_after_accept_error(error: std::io::Error, shutdown: &mut watch::Receiver<bool>) -> bool {
+    log_error(&error.to_string().into());
+    tokio::select! {
+        _ = wait_for_shutdown(shutdown) => true,
+        _ = tokio::time::sleep(ACCEPT_RETRY) => false,
+    }
 }
 
 async fn accept_peer(

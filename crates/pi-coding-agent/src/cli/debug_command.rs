@@ -194,20 +194,20 @@ where
     // Only the first chunk can carry the handshake rejection.
     let mut first_chunk = true;
     loop {
-        match socket.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(read) => {
-                if std::mem::take(&mut first_chunk) {
-                    let text = String::from_utf8_lossy(&buffer[..read]);
-                    if text.starts_with("Debug attachment rejected: ") {
-                        rejection = Some(JsString::from(text.trim()));
-                    }
-                }
-                let _ = output.write_all(&buffer[..read]);
-                let _ = output.flush();
-            }
-            Err(error) => return Err(JsString::from(error.to_string())),
+        let read = socket
+            .read(&mut buffer)
+            .map_err(|error| JsString::from(error.to_string()))?;
+        if read == 0 {
+            break;
         }
+        if std::mem::take(&mut first_chunk) {
+            let text = String::from_utf8_lossy(&buffer[..read]);
+            if text.starts_with("Debug attachment rejected: ") {
+                rejection = Some(JsString::from(text.trim()));
+            }
+        }
+        let _ = output.write_all(&buffer[..read]);
+        let _ = output.flush();
     }
     let _ = output.flush();
     match rejection {

@@ -132,84 +132,52 @@ pub fn render_diff(diff_text: &JsString) -> JsString {
         };
 
         if parsed.prefix == u16::from(b'-') {
-            let mut removed_lines: Vec<(JsString, JsString)> = Vec::new();
-            while index < lines.len() {
-                let Some(parsed) = parse_diff_line(&lines[index]) else {
-                    break;
-                };
-                if parsed.prefix != u16::from(b'-') {
-                    break;
-                }
-                removed_lines.push((parsed.line_num, parsed.content));
-                index += 1;
-            }
-
-            let mut added_lines: Vec<(JsString, JsString)> = Vec::new();
-            while index < lines.len() {
-                let Some(parsed) = parse_diff_line(&lines[index]) else {
-                    break;
-                };
-                if parsed.prefix != u16::from(b'+') {
-                    break;
-                }
-                added_lines.push((parsed.line_num, parsed.content));
-                index += 1;
-            }
-
-            if removed_lines.len() == 1 && added_lines.len() == 1 {
-                let (removed_line_num, removed_content) = &removed_lines[0];
-                let (added_line_num, added_content) = &added_lines[0];
-                let (removed_line, added_line) = render_intra_line_diff(removed_content, added_content);
-                result.push(with_theme(|theme| {
-                    theme.fg(
-                        ThemeColor::ToolDiffRemoved,
-                        js_format!("-{} {}", removed_line_num, removed_line),
-                    )
-                }));
-                result.push(with_theme(|theme| {
-                    theme.fg(
-                        ThemeColor::ToolDiffAdded,
-                        js_format!("+{} {}", added_line_num, added_line),
-                    )
-                }));
-            } else {
-                for (line_num, content) in removed_lines {
-                    result.push(with_theme(|theme| {
-                        theme.fg(
-                            ThemeColor::ToolDiffRemoved,
-                            js_format!("-{} {}", line_num, replace_tabs(&content)),
-                        )
-                    }));
-                }
-                for (line_num, content) in added_lines {
-                    result.push(with_theme(|theme| {
-                        theme.fg(
-                            ThemeColor::ToolDiffAdded,
-                            js_format!("+{} {}", line_num, replace_tabs(&content)),
-                        )
-                    }));
-                }
-            }
-        } else if parsed.prefix == u16::from(b'+') {
-            result.push(with_theme(|theme| {
-                theme.fg(
-                    ThemeColor::ToolDiffAdded,
-                    js_format!("+{} {}", parsed.line_num, replace_tabs(&parsed.content)),
-                )
-            }));
-            index += 1;
-        } else {
-            result.push(with_theme(|theme| {
-                theme.fg(
-                    ThemeColor::ToolDiffContext,
-                    js_format!(" {} {}", parsed.line_num, replace_tabs(&parsed.content)),
-                )
-            }));
-            index += 1;
+            let removed = take_diff_lines(&lines, &mut index, b'-');
+            let added = take_diff_lines(&lines, &mut index, b'+');
+            render_change_group(removed, added, &mut result);
+            continue;
         }
+        result.push(render_parsed_line(parsed));
+        index += 1;
     }
 
     JsString::join(&result, "\n")
+}
+
+fn take_diff_lines(lines: &[JsString], index: &mut usize, prefix: u8) -> Vec<ParsedDiffLine> {
+    let mut group = Vec::new();
+    while let Some(parsed) = lines.get(*index).and_then(parse_diff_line) {
+        if parsed.prefix != u16::from(prefix) {
+            break;
+        }
+        group.push(parsed);
+        *index += 1;
+    }
+    group
+}
+
+fn render_change_group(removed: Vec<ParsedDiffLine>, added: Vec<ParsedDiffLine>, result: &mut Vec<JsString>) {
+    if let ([old], [new]) = (removed.as_slice(), added.as_slice()) {
+        let (old_content, new_content) = render_intra_line_diff(&old.content, &new.content);
+        result.push(render_colored_line(old, old_content));
+        result.push(render_colored_line(new, new_content));
+        return;
+    }
+    result.extend(removed.into_iter().chain(added).map(render_parsed_line));
+}
+
+fn render_parsed_line(line: ParsedDiffLine) -> JsString {
+    let content = replace_tabs(&line.content);
+    render_colored_line(&line, content)
+}
+
+fn render_colored_line(line: &ParsedDiffLine, content: JsString) -> JsString {
+    let (prefix, color) = match line.prefix {
+        x if x == u16::from(b'-') => ("-", ThemeColor::ToolDiffRemoved),
+        x if x == u16::from(b'+') => ("+", ThemeColor::ToolDiffAdded),
+        _ => (" ", ThemeColor::ToolDiffContext),
+    };
+    with_theme(|theme| theme.fg(color, js_format!("{}{} {}", prefix, line.line_num, content)))
 }
 
 #[cfg(test)]

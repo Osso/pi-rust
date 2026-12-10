@@ -296,19 +296,19 @@ pub fn collect_settings_diagnostics(
     settings_manager: &mut SettingsManager,
     context: &str,
 ) -> Vec<AgentSessionRuntimeDiagnostic> {
-    static REPORTED: std::sync::Mutex<Vec<(String, JsString)>> = std::sync::Mutex::new(Vec::new());
+    static REPORTED: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<(String, JsString)>>> =
+        std::sync::LazyLock::new(Default::default);
     let mut reported = REPORTED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut diagnostics = Vec::new();
     for error in settings_manager.drain_errors() {
         let key = (error.scope.as_str().to_owned(), error.message.clone());
-        if reported.contains(&key) {
+        if !reported.insert(key.clone()) {
             continue;
         }
         diagnostics.push(AgentSessionRuntimeDiagnostic {
             diagnostic_type: "warning".to_owned(),
             message: js_format!("({}, {} settings) {}", context, key.0, error.message),
         });
-        reported.push(key);
     }
     diagnostics
 }

@@ -355,6 +355,18 @@ async fn dispatch_session_command(
         "compact" | "bash" | "abort_retry" | "abort_bash" | "detach_running_tool" | "export_html" => {
             dispatch_operation(session, command, tag).await?
         }
+        _ => return dispatch_session_query_or_tree(state, session, command, tag).await,
+    };
+    command_response(command, true, data.map(|data| ("data", data)))
+}
+
+async fn dispatch_session_query_or_tree(
+    state: &Arc<RpcState>,
+    session: &AgentSession,
+    command: &JsValue,
+    tag: &str,
+) -> Result<JsValue, CallbackError> {
+    let data = match tag {
         "clear_queue" => {
             let (steering, follow_up) = session.clear_queue();
             Some(pi_js_compat::js_json!({"steering":steering,"followUp":follow_up}))
@@ -411,17 +423,17 @@ async fn dispatch_prompting(
             session.abort().await?;
         }
         "interrupt" => {
-            let session = session.clone();
-            let message = JsString::default();
-            tokio::task::spawn_local(async move {
-                if let Err(error) = session.interrupt(&message, InputSource::Rpc).await {
-                    eprintln!("RPC interrupt failed: {}", encode_node_utf8(error.message()));
-                }
-            });
+            tokio::task::spawn_local(interrupt_session(session.clone()));
         }
         _ => unreachable!("prompting dispatch is selected above"),
     }
     Ok(None)
+}
+
+async fn interrupt_session(session: AgentSession) {
+    if let Err(error) = session.interrupt(&JsString::default(), InputSource::Rpc).await {
+        eprintln!("RPC interrupt failed: {}", encode_node_utf8(error.message()));
+    }
 }
 
 async fn dispatch_transition(
@@ -488,25 +500,7 @@ async fn dispatch_model(
     tag: &str,
 ) -> Result<Option<JsValue>, CallbackError> {
     match tag {
-        "set_model" => {
-            let available = session
-                .model_registry()
-                .get_available()
-                .map_err(|error| error.message)?;
-            let provider = command.get("provider");
-            let id = command.get("modelId");
-            let selected = available.into_iter().find(|model| {
-                provider == Some(&JsValue::String(model.provider.clone().into()))
-                    && id == Some(&JsValue::String(model.id.clone().into()))
-            });
-            let Some(selected) = selected else {
-                return Err(
-                    (JsString::from("Model not found: ") + string_value(provider)? + "/" + string_value(id)?).into(),
-                );
-            };
-            session.set_model(selected.clone()).await?;
-            Ok(Some(js_json::to_value(&selected).expect("model must serialize")))
-        }
+        "set_model" => set_model_response(session, command).await,
         "cycle_model" => {
             let direction = command
                 .get("direction")
@@ -551,6 +545,24 @@ async fn dispatch_model(
         )),
         _ => unreachable!("model dispatch is selected above"),
     }
+}
+
+async fn set_model_response(session: &AgentSession, command: &JsValue) -> Result<Option<JsValue>, CallbackError> {
+    let available = session
+        .model_registry()
+        .get_available()
+        .map_err(|error| error.message)?;
+    let provider = command.get("provider");
+    let id = command.get("modelId");
+    let selected = available.into_iter().find(|model| {
+        provider == Some(&JsValue::String(model.provider.clone().into()))
+            && id == Some(&JsValue::String(model.id.clone().into()))
+    });
+    let Some(selected) = selected else {
+        return Err((JsString::from("Model not found: ") + string_value(provider)? + "/" + string_value(id)?).into());
+    };
+    session.set_model(selected.clone()).await?;
+    Ok(Some(js_json::to_value(&selected).expect("model must serialize")))
 }
 
 fn dispatch_settings(session: &AgentSession, command: &JsValue, tag: &str) -> Result<Option<JsValue>, CallbackError> {

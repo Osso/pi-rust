@@ -53,7 +53,7 @@ use crate::modes::rpc::rpc_types::{
     RpcWorkingStatusEvent,
 };
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
-use crate::utils::shell::{kill_tracked_detached_children, shutdown_signals, signal_exit_code};
+use crate::utils::shell::{kill_tracked_detached_children, signal_exit_code};
 use pi_js_compat::js_json;
 
 /// Shared multi-agent controls exposed to RPC clients when a Supervisor is enabled.
@@ -241,14 +241,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
             loop {
                 tokio::select! {
                     line = receiver.recv() => {
-                        if let Some(line) = line { dispatch_input_line(Arc::clone(&state), line).await } else {
-                            // Detaching the reader also closes this channel; only an
-                            // attached input subscription can report real EOF.
-                            if lock(&state.input).is_some() {
-                                shutdown(&state, 0, None).await;
-                            }
-                            std::future::pending::<()>().await;
-                        }
+                        receive_rpc_line(&state, line).await;
                     },
                     _ = state.shutdown_wake.notified() => {
                         check_shutdown_requested(&state).await;
@@ -262,6 +255,18 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
         task.abort();
     }
     Ok(())
+}
+
+async fn receive_rpc_line(state: &Arc<RpcState>, line: Option<String>) {
+    if let Some(line) = line {
+        dispatch_input_line(Arc::clone(state), line).await;
+        return;
+    }
+    // Detaching the reader also closes this channel; only an attached input subscription can report real EOF.
+    if lock(&state.input).is_some() {
+        shutdown(state, 0, None).await;
+    }
+    std::future::pending::<()>().await;
 }
 
 /// Why the session has no model (the restore fallback message), if it has none.
@@ -692,22 +697,7 @@ async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
 }
 
 fn register_signal_handlers(state: &Arc<RpcState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
-    let mut tasks = Vec::new();
-    for signal in shutdown_signals() {
-        let signal = *signal;
-        let kind = match signal {
-            "SIGINT" => tokio::signal::unix::SignalKind::interrupt(),
-            "SIGTERM" => tokio::signal::unix::SignalKind::terminate(),
-            "SIGHUP" => tokio::signal::unix::SignalKind::hangup(),
-            _ => return Err(CallbackError::new(format!("Unsupported shutdown signal: {signal}"))),
-        };
-        tasks.push(spawn_signal_handler(
-            tokio::signal::unix::signal(kind)?,
-            signal,
-            Arc::clone(state),
-        ));
-    }
-    Ok(tasks)
+    crate::modes::register_shutdown_handlers(|signals, signal| spawn_signal_handler(signals, signal, Arc::clone(state)))
 }
 
 #[cfg(unix)]

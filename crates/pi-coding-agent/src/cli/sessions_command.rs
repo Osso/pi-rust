@@ -64,7 +64,7 @@ pub trait SessionsCommandDependencies {
 
     /// `new Date().getTime()`.
     fn now_millis(&self) -> i64 {
-        now_millis()
+        pi_ai::request::now_millis()
     }
 
     /// Refresh control-database metadata from the session files.
@@ -107,7 +107,7 @@ pub trait SessionsCommandDependencies {
     }
 
     fn truncate_tool_output(&self, agent_dir: &JsString) -> Result<ToolResultSessionMigrationReport, CallbackError> {
-        migrate_tool_result_session_files(agent_dir, || Ok(now_millis() as f64))
+        migrate_tool_result_session_files(agent_dir, || Ok(pi_ai::request::now_millis() as f64))
     }
 }
 
@@ -363,11 +363,4 @@ fn print_sessions_help(dependencies: &dyn SessionsCommandDependencies, to_stdout
     } else {
         dependencies.stderr(&help);
     }
-}
-
-fn now_millis() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or_default()
 }

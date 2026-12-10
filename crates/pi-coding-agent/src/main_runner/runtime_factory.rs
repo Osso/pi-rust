@@ -399,69 +399,68 @@ fn make_runtime_trust_resolver(
     provided_trust_context: Option<crate::core::extensions::types::ProjectTrustContext>,
     project_trust_diagnostics: &Arc<Mutex<Vec<AgentSessionRuntimeDiagnostic>>>,
 ) -> Option<crate::core::resource_loader::ResolveProjectTrust> {
-    if should_resolve_project_trust {
-        let trust_store = Arc::clone(&options.trust_store);
-        let project_trust_by_cwd = Arc::clone(&options.project_trust_by_cwd);
-        let diagnostics = Arc::clone(project_trust_diagnostics);
-        let trust_override = options.parsed.project_trust_override;
-        let default_project_trust = options.startup_default_project_trust;
-        let startup_ui = options.startup_ui.clone();
-        let trust_prompt_mode = options.trust_prompt_mode;
-        let app_mode = options.app_mode;
-        let resolver_cwd = cwd.clone();
-        Some(Arc::new(
-            move |extensions_result: crate::core::extensions::types::LoadExtensionsResult| {
-                let trust_store = Arc::clone(&trust_store);
-                let project_trust_by_cwd = Arc::clone(&project_trust_by_cwd);
-                let diagnostics = Arc::clone(&diagnostics);
-                let cwd = resolver_cwd.clone();
-                let provided_trust_context = provided_trust_context.clone();
-                let startup_ui = startup_ui.clone();
-                Box::pin(async move {
-                    let mode = if is_initial_runtime {
-                        trust_prompt_mode
-                    } else {
-                        app_mode
-                    };
-                    let context = provided_trust_context.unwrap_or_else(|| {
-                        project_trust_context(
-                            &cwd,
-                            mode,
-                            is_initial_runtime && trust_prompt_mode == AppMode::Interactive,
-                            startup_ui,
-                        )
-                    });
-                    let on_extension_error = |message: JsString| {
-                        diagnostics
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .push(AgentSessionRuntimeDiagnostic {
-                                diagnostic_type: "warning".to_owned(),
-                                message,
-                            });
-                    };
-                    let trusted = resolve_project_trusted(ResolveProjectTrustedOptions {
-                        cwd: &cwd,
-                        trust_store: &trust_store,
-                        trust_override,
-                        default_project_trust: Some(default_project_trust),
-                        extensions_result: Some(&extensions_result),
-                        project_trust_context: &context,
-                        on_extension_error: Some(&on_extension_error),
-                    })
-                    .await
-                    .map_err(|error| error.message().clone())?;
-                    project_trust_by_cwd
+    if !should_resolve_project_trust {
+        return None;
+    }
+    let trust_store = Arc::clone(&options.trust_store);
+    let project_trust_by_cwd = Arc::clone(&options.project_trust_by_cwd);
+    let diagnostics = Arc::clone(project_trust_diagnostics);
+    let trust_override = options.parsed.project_trust_override;
+    let default_project_trust = options.startup_default_project_trust;
+    let startup_ui = options.startup_ui.clone();
+    let trust_prompt_mode = options.trust_prompt_mode;
+    let app_mode = options.app_mode;
+    let resolver_cwd = cwd.clone();
+    Some(Arc::new(
+        move |extensions_result: crate::core::extensions::types::LoadExtensionsResult| {
+            let trust_store = Arc::clone(&trust_store);
+            let project_trust_by_cwd = Arc::clone(&project_trust_by_cwd);
+            let diagnostics = Arc::clone(&diagnostics);
+            let cwd = resolver_cwd.clone();
+            let provided_trust_context = provided_trust_context.clone();
+            let startup_ui = startup_ui.clone();
+            Box::pin(async move {
+                let mode = if is_initial_runtime {
+                    trust_prompt_mode
+                } else {
+                    app_mode
+                };
+                let context = provided_trust_context.unwrap_or_else(|| {
+                    project_trust_context(
+                        &cwd,
+                        mode,
+                        is_initial_runtime && trust_prompt_mode == AppMode::Interactive,
+                        startup_ui,
+                    )
+                });
+                let on_extension_error = |message: JsString| {
+                    diagnostics
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .insert(cwd, trusted);
-                    Ok(trusted)
-                }) as pi_ai::request::BoxFuture<'static, Result<bool, JsString>>
-            },
-        ) as crate::core::resource_loader::ResolveProjectTrust)
-    } else {
-        None
-    }
+                        .push(AgentSessionRuntimeDiagnostic {
+                            diagnostic_type: "warning".to_owned(),
+                            message,
+                        });
+                };
+                let trusted = resolve_project_trusted(ResolveProjectTrustedOptions {
+                    cwd: &cwd,
+                    trust_store: &trust_store,
+                    trust_override,
+                    default_project_trust: Some(default_project_trust),
+                    extensions_result: Some(&extensions_result),
+                    project_trust_context: &context,
+                    on_extension_error: Some(&on_extension_error),
+                })
+                .await
+                .map_err(|error| error.message().clone())?;
+                project_trust_by_cwd
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(cwd, trusted);
+                Ok(trusted)
+            }) as pi_ai::request::BoxFuture<'static, Result<bool, JsString>>
+        },
+    ) as crate::core::resource_loader::ResolveProjectTrust)
 }
 
 fn collect_runtime_creation_diagnostics(

@@ -106,13 +106,8 @@ fn read_path_variants(resolved: &JsString) -> Vec<JsString> {
     let nfd = normalize_nfd(resolved);
     let curly = replace_with_curly_quote(resolved);
     let nfd_curly = replace_with_curly_quote(&nfd);
-    let mut variants = vec![resolved.clone()];
-    for candidate in [am_pm, nfd, curly, nfd_curly] {
-        if !variants.contains(&candidate) {
-            variants.push(candidate);
-        }
-    }
-    variants
+    let variants: indexmap::IndexSet<_> = [resolved.clone(), am_pm, nfd, curly, nfd_curly].into_iter().collect();
+    variants.into_iter().collect()
 }
 
 fn replace_am_pm(file_path: &JsString) -> JsString {

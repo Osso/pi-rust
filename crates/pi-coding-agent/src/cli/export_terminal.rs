@@ -64,15 +64,7 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
         ));
     };
     let cwd = process_cwd().map_err(CallbackError::from)?;
-    if crate::core::external_session_importer::is_external_session_alias(&session.as_str().into()) {
-        let path = resolve_path(&session, &cwd, &PathInputOptions::default())
-            .map_err(|error| CallbackError::from(error.message().clone()))?;
-        if !exists_sync(&path) {
-            return Err(CallbackError::from(
-                "External session aliases are not supported by read-only terminal export",
-            ));
-        }
-    }
+    validate_export_alias(&session, &cwd)?;
     let settings = read_terminal_export_settings()?;
     let session_dir = crate::main_runner::choose_startup_session_dir(
         parsed.session_dir.as_deref(),
@@ -81,18 +73,8 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
     )?;
     let resolved =
         resolve_session_path(&session.into(), &cwd, session_dir.as_ref(), None).map_err(CallbackError::from)?;
-    let path = match resolved {
-        ResolvedSession::Path(path) | ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => path,
-        ResolvedSession::NotFound(arg) => match find_archived_export_session(&arg, session_dir.as_ref())? {
-            Some(path) => path,
-            None => {
-                let text = pi_js_compat::js_format!("Error: No session found matching '{}'\n", arg);
-                std::io::stderr()
-                    .write_all(encode_node_utf8(&text).as_bytes())
-                    .map_err(|error| CallbackError::from(error.to_string()))?;
-                return Ok(4);
-            }
-        },
+    let Some(path) = resolve_export_path(resolved, session_dir.as_ref())? else {
+        return Ok(4);
     };
     let env: BTreeMap<String, String> = std::env::vars().collect();
     let theme = resolve_theme_setting(
@@ -110,4 +92,37 @@ pub(crate) fn export_terminal_history(parsed: Args) -> Result<i32, CallbackError
         .write_all(encode_node_utf8(&output).as_bytes())
         .map_err(|error| CallbackError::from(error.to_string()))?;
     Ok(0)
+}
+
+fn validate_export_alias(session: &str, cwd: &JsString) -> Result<(), CallbackError> {
+    if crate::core::external_session_importer::is_external_session_alias(&session.into()) {
+        let path = resolve_path(session, cwd, &PathInputOptions::default())
+            .map_err(|error| CallbackError::from(error.message().clone()))?;
+        if !exists_sync(&path) {
+            return Err(CallbackError::from(
+                "External session aliases are not supported by read-only terminal export",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn resolve_export_path(
+    resolved: ResolvedSession,
+    session_dir: Option<&JsString>,
+) -> Result<Option<JsString>, CallbackError> {
+    let path = match resolved {
+        ResolvedSession::Path(path) | ResolvedSession::Local(path) | ResolvedSession::Global { path, .. } => path,
+        ResolvedSession::NotFound(arg) => match find_archived_export_session(&arg, session_dir)? {
+            Some(path) => path,
+            None => {
+                let text = pi_js_compat::js_format!("Error: No session found matching '{}'\n", arg);
+                std::io::stderr()
+                    .write_all(encode_node_utf8(&text).as_bytes())
+                    .map_err(|error| CallbackError::from(error.to_string()))?;
+                return Ok(None);
+            }
+        },
+    };
+    Ok(Some(path))
 }

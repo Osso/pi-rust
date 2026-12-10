@@ -106,48 +106,8 @@ pub fn migrate_auth_to_auth_json_in(agent_dir: &Path) -> Result<Vec<JsString>, c
         return Ok(Vec::new());
     };
     let mut providers = Vec::new();
-    let mut consume_oauth = false;
-    let mut settings_contents = None;
-
-    if oauth_path.exists()
-        && let Ok(oauth) = read_json_record(&oauth_path)
-    {
-        for (provider, cred) in oauth {
-            let JsValueParts::Object(cred) = cred.into_parts() else {
-                continue;
-            };
-            if migrated.contains_key(&provider) {
-                continue;
-            }
-            let mut entry = JsObject::new();
-            entry.insert("type".into(), JsValue::String("oauth".into()));
-            entry.extend(cred);
-            migrated.insert(provider.clone(), JsValue::Object(entry));
-            providers.push(provider);
-        }
-        consume_oauth = true;
-    }
-
-    if settings_path.exists()
-        && let Ok(mut settings) = read_json_record(&settings_path)
-        && let Some(api_keys) = settings.get("apiKeys").cloned().and_then(JsValue::into_object)
-    {
-        for (provider, key) in api_keys {
-            let JsValueParts::String(key) = key.into_parts() else {
-                continue;
-            };
-            if migrated.contains_key(&provider) {
-                continue;
-            }
-            let mut entry = JsObject::new();
-            entry.insert("type".into(), JsValue::String("api_key".into()));
-            entry.insert("key".into(), JsValue::String(key));
-            migrated.insert(provider.clone(), JsValue::Object(entry));
-            providers.push(provider);
-        }
-        settings.shift_remove("apiKeys");
-        settings_contents = Some(js_json::stringify_lossless_pretty(&JsValue::Object(settings)));
-    }
+    let consume_oauth = migrate_oauth_entries(&oauth_path, &mut migrated, &mut providers);
+    let settings_contents = migrate_settings_api_keys(&settings_path, &mut migrated, &mut providers);
 
     if !providers.is_empty() {
         if let Some(parent) = auth_path.parent() {
@@ -170,6 +130,58 @@ pub fn migrate_auth_to_auth_json_in(agent_dir: &Path) -> Result<Vec<JsString>, c
     }
 
     Ok(providers)
+}
+
+fn migrate_oauth_entries(oauth_path: &Path, migrated: &mut JsObject, providers: &mut Vec<JsString>) -> bool {
+    if oauth_path.exists()
+        && let Ok(oauth) = read_json_record(oauth_path)
+    {
+        for (provider, cred) in oauth {
+            let JsValueParts::Object(cred) = cred.into_parts() else {
+                continue;
+            };
+            if migrated.contains_key(&provider) {
+                continue;
+            }
+            let mut entry = JsObject::new();
+            entry.insert("type".into(), JsValue::String("oauth".into()));
+            entry.extend(cred);
+            migrated.insert(provider.clone(), JsValue::Object(entry));
+            providers.push(provider);
+        }
+        return true;
+    }
+
+    false
+}
+
+fn migrate_settings_api_keys(
+    settings_path: &Path,
+    migrated: &mut JsObject,
+    providers: &mut Vec<JsString>,
+) -> Option<String> {
+    if settings_path.exists()
+        && let Ok(mut settings) = read_json_record(settings_path)
+        && let Some(api_keys) = settings.get("apiKeys").cloned().and_then(JsValue::into_object)
+    {
+        for (provider, key) in api_keys {
+            let JsValueParts::String(key) = key.into_parts() else {
+                continue;
+            };
+            if migrated.contains_key(&provider) {
+                continue;
+            }
+            let mut entry = JsObject::new();
+            entry.insert("type".into(), JsValue::String("api_key".into()));
+            entry.insert("key".into(), JsValue::String(key));
+            migrated.insert(provider.clone(), JsValue::Object(entry));
+            providers.push(provider);
+        }
+        settings.shift_remove("apiKeys");
+        return Some(js_json::stringify_lossless_pretty(&JsValue::Object(settings)));
+    }
+
+    None
 }
 
 /// `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`, as `session-manager.ts` names session directories.

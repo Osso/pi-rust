@@ -26,7 +26,7 @@ use crate::core::session_control_db::get_control_db_path;
 use crate::modes::extension_actions::command_context_actions;
 use crate::modes::json_event::to_json_print_mode_event;
 use crate::modes::runtime_diagnostics::{take_unreported_diagnostics, write_diagnostics_to_stderr};
-use crate::utils::shell::{kill_tracked_detached_children, shutdown_signals, signal_exit_code};
+use crate::utils::shell::{kill_tracked_detached_children, signal_exit_code};
 
 /// Output mode: `text` prints the final response only, `json` prints all events.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -387,22 +387,7 @@ fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 #[cfg(unix)]
 fn register_signal_handlers(state: &Arc<PrintState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
-    let mut tasks = Vec::new();
-    for signal in shutdown_signals() {
-        let signal = *signal;
-        let kind = match signal {
-            "SIGINT" => tokio::signal::unix::SignalKind::interrupt(),
-            "SIGTERM" => tokio::signal::unix::SignalKind::terminate(),
-            "SIGHUP" => tokio::signal::unix::SignalKind::hangup(),
-            _ => return Err(CallbackError::new(format!("Unsupported shutdown signal: {signal}"))),
-        };
-        tasks.push(spawn_signal_handler(
-            tokio::signal::unix::signal(kind)?,
-            signal,
-            Arc::clone(state),
-        ));
-    }
-    Ok(tasks)
+    crate::modes::register_shutdown_handlers(|signals, signal| spawn_signal_handler(signals, signal, Arc::clone(state)))
 }
 
 #[cfg(not(unix))]

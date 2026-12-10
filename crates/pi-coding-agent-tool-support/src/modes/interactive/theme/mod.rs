@@ -246,107 +246,71 @@ pub enum ThemeColor {
 }
 
 impl ThemeColor {
+    const KEYS: [(Self, &'static str); 45] = {
+        let keys = [
+            (Self::Accent, "accent"),
+            (Self::Border, "border"),
+            (Self::BorderAccent, "borderAccent"),
+            (Self::BorderMuted, "borderMuted"),
+            (Self::Success, "success"),
+            (Self::Error, "error"),
+            (Self::Warning, "warning"),
+            (Self::Muted, "muted"),
+            (Self::Dim, "dim"),
+            (Self::Text, "text"),
+            (Self::ThinkingText, "thinkingText"),
+            (Self::UserMessageText, "userMessageText"),
+            (Self::CustomMessageText, "customMessageText"),
+            (Self::CustomMessageLabel, "customMessageLabel"),
+            (Self::ToolTitle, "toolTitle"),
+            (Self::ToolOutput, "toolOutput"),
+            (Self::MdHeading, "mdHeading"),
+            (Self::MdLink, "mdLink"),
+            (Self::MdLinkUrl, "mdLinkUrl"),
+            (Self::MdCode, "mdCode"),
+            (Self::MdCodeBlock, "mdCodeBlock"),
+            (Self::MdCodeBlockBorder, "mdCodeBlockBorder"),
+            (Self::MdQuote, "mdQuote"),
+            (Self::MdQuoteBorder, "mdQuoteBorder"),
+            (Self::MdHr, "mdHr"),
+            (Self::MdListBullet, "mdListBullet"),
+            (Self::ToolDiffAdded, "toolDiffAdded"),
+            (Self::ToolDiffRemoved, "toolDiffRemoved"),
+            (Self::ToolDiffContext, "toolDiffContext"),
+            (Self::SyntaxComment, "syntaxComment"),
+            (Self::SyntaxKeyword, "syntaxKeyword"),
+            (Self::SyntaxFunction, "syntaxFunction"),
+            (Self::SyntaxVariable, "syntaxVariable"),
+            (Self::SyntaxString, "syntaxString"),
+            (Self::SyntaxNumber, "syntaxNumber"),
+            (Self::SyntaxType, "syntaxType"),
+            (Self::SyntaxOperator, "syntaxOperator"),
+            (Self::SyntaxPunctuation, "syntaxPunctuation"),
+            (Self::ThinkingOff, "thinkingOff"),
+            (Self::ThinkingMinimal, "thinkingMinimal"),
+            (Self::ThinkingLow, "thinkingLow"),
+            (Self::ThinkingMedium, "thinkingMedium"),
+            (Self::ThinkingHigh, "thinkingHigh"),
+            (Self::ThinkingXhigh, "thinkingXhigh"),
+            (Self::BashMode, "bashMode"),
+        ];
+        // The enum discriminants index this table during rendering.
+        let mut index = 0;
+        while index < keys.len() {
+            assert!(keys[index].0 as usize == index);
+            index += 1;
+        }
+        keys
+    };
+
     fn from_key(key: &JsString) -> Option<Self> {
-        let key = COLOR_KEYS.iter().find(|candidate| key == **candidate).copied()?;
-        let color = match key {
-            "accent" => Self::Accent,
-            "border" => Self::Border,
-            "borderAccent" => Self::BorderAccent,
-            "borderMuted" => Self::BorderMuted,
-            "success" => Self::Success,
-            "error" => Self::Error,
-            "warning" => Self::Warning,
-            "muted" => Self::Muted,
-            "dim" => Self::Dim,
-            "text" => Self::Text,
-            "thinkingText" => Self::ThinkingText,
-            "userMessageText" => Self::UserMessageText,
-            "customMessageText" => Self::CustomMessageText,
-            "customMessageLabel" => Self::CustomMessageLabel,
-            "toolTitle" => Self::ToolTitle,
-            "toolOutput" => Self::ToolOutput,
-            "mdHeading" => Self::MdHeading,
-            "mdLink" => Self::MdLink,
-            "mdLinkUrl" => Self::MdLinkUrl,
-            "mdCode" => Self::MdCode,
-            "mdCodeBlock" => Self::MdCodeBlock,
-            "mdCodeBlockBorder" => Self::MdCodeBlockBorder,
-            "mdQuote" => Self::MdQuote,
-            "mdQuoteBorder" => Self::MdQuoteBorder,
-            "mdHr" => Self::MdHr,
-            "mdListBullet" => Self::MdListBullet,
-            "toolDiffAdded" => Self::ToolDiffAdded,
-            "toolDiffRemoved" => Self::ToolDiffRemoved,
-            "toolDiffContext" => Self::ToolDiffContext,
-            "syntaxComment" => Self::SyntaxComment,
-            "syntaxKeyword" => Self::SyntaxKeyword,
-            "syntaxFunction" => Self::SyntaxFunction,
-            "syntaxVariable" => Self::SyntaxVariable,
-            "syntaxString" => Self::SyntaxString,
-            "syntaxNumber" => Self::SyntaxNumber,
-            "syntaxType" => Self::SyntaxType,
-            "syntaxOperator" => Self::SyntaxOperator,
-            "syntaxPunctuation" => Self::SyntaxPunctuation,
-            "thinkingOff" => Self::ThinkingOff,
-            "thinkingMinimal" => Self::ThinkingMinimal,
-            "thinkingLow" => Self::ThinkingLow,
-            "thinkingMedium" => Self::ThinkingMedium,
-            "thinkingHigh" => Self::ThinkingHigh,
-            "thinkingXhigh" => Self::ThinkingXhigh,
-            "bashMode" => Self::BashMode,
-            _ => return None,
-        };
-        Some(color)
+        Self::KEYS
+            .iter()
+            .find_map(|(color, name)| (key == *name).then_some(*color))
     }
 
     pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Accent => "accent",
-            Self::Border => "border",
-            Self::BorderAccent => "borderAccent",
-            Self::BorderMuted => "borderMuted",
-            Self::Success => "success",
-            Self::Error => "error",
-            Self::Warning => "warning",
-            Self::Muted => "muted",
-            Self::Dim => "dim",
-            Self::Text => "text",
-            Self::ThinkingText => "thinkingText",
-            Self::UserMessageText => "userMessageText",
-            Self::CustomMessageText => "customMessageText",
-            Self::CustomMessageLabel => "customMessageLabel",
-            Self::ToolTitle => "toolTitle",
-            Self::ToolOutput => "toolOutput",
-            Self::MdHeading => "mdHeading",
-            Self::MdLink => "mdLink",
-            Self::MdLinkUrl => "mdLinkUrl",
-            Self::MdCode => "mdCode",
-            Self::MdCodeBlock => "mdCodeBlock",
-            Self::MdCodeBlockBorder => "mdCodeBlockBorder",
-            Self::MdQuote => "mdQuote",
-            Self::MdQuoteBorder => "mdQuoteBorder",
-            Self::MdHr => "mdHr",
-            Self::MdListBullet => "mdListBullet",
-            Self::ToolDiffAdded => "toolDiffAdded",
-            Self::ToolDiffRemoved => "toolDiffRemoved",
-            Self::ToolDiffContext => "toolDiffContext",
-            Self::SyntaxComment => "syntaxComment",
-            Self::SyntaxKeyword => "syntaxKeyword",
-            Self::SyntaxFunction => "syntaxFunction",
-            Self::SyntaxVariable => "syntaxVariable",
-            Self::SyntaxString => "syntaxString",
-            Self::SyntaxNumber => "syntaxNumber",
-            Self::SyntaxType => "syntaxType",
-            Self::SyntaxOperator => "syntaxOperator",
-            Self::SyntaxPunctuation => "syntaxPunctuation",
-            Self::ThinkingOff => "thinkingOff",
-            Self::ThinkingMinimal => "thinkingMinimal",
-            Self::ThinkingLow => "thinkingLow",
-            Self::ThinkingMedium => "thinkingMedium",
-            Self::ThinkingHigh => "thinkingHigh",
-            Self::ThinkingXhigh => "thinkingXhigh",
-            Self::BashMode => "bashMode",
-        }
+        Self::KEYS[self as usize].1
     }
 }
 

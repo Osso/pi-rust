@@ -17,3 +17,24 @@ pub use rpc::{
     ForkResult, ModelInfo, RpcClient, RpcClientError, RpcClientOptions, RpcCommand, RpcCommandBody, RpcEventListener,
     RpcExtensionUiRequest, RpcExtensionUiResponse, RpcResponse, RpcSessionState, TreeResult, run_rpc_mode,
 };
+
+#[cfg(unix)]
+fn register_shutdown_handlers(
+    mut spawn: impl FnMut(tokio::signal::unix::Signal, &'static str) -> tokio::task::JoinHandle<()>,
+) -> Result<Vec<tokio::task::JoinHandle<()>>, pi_ai::request::CallbackError> {
+    let mut tasks = Vec::new();
+    for &signal in crate::utils::shell::shutdown_signals() {
+        let kind = match signal {
+            "SIGINT" => tokio::signal::unix::SignalKind::interrupt(),
+            "SIGTERM" => tokio::signal::unix::SignalKind::terminate(),
+            "SIGHUP" => tokio::signal::unix::SignalKind::hangup(),
+            _ => {
+                return Err(pi_ai::request::CallbackError::new(format!(
+                    "Unsupported shutdown signal: {signal}"
+                )));
+            }
+        };
+        tasks.push(spawn(tokio::signal::unix::signal(kind)?, signal));
+    }
+    Ok(tasks)
+}

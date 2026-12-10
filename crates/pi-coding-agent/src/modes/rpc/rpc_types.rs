@@ -219,9 +219,56 @@ fn optional_command_field<T: serde::de::DeserializeOwned>(value: &JsValue, key: 
 }
 
 fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
-    use RpcCommandBody as Body;
     let kind: String = command_field(value, "type")?;
-    Ok(match kind.as_str() {
+    decode_unit_command(&kind, value)
+}
+
+fn decode_unit_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
+    use RpcCommandBody as Body;
+    Ok(match kind {
+        "abort" => Body::Abort,
+        "interrupt" => Body::Interrupt,
+        "get_state" => Body::GetState,
+        "get_tools" => Body::GetTools,
+        "get_extensions" => Body::GetExtensions,
+        "get_changelog" => Body::GetChangelog,
+        "share_session" => Body::ShareSession,
+        "get_keybindings" => Body::GetKeybindings,
+        "get_scoped_models" => Body::GetScopedModels,
+        "clear_session_name" => Body::ClearSessionName,
+        "continue" => Body::Continue,
+        "reload" => Body::Reload,
+        "get_project_trust" => Body::GetProjectTrust,
+        "get_available_models" => Body::GetAvailableModels,
+        "cycle_thinking_level" => Body::CycleThinkingLevel,
+        _ => return decode_session_unit_command(kind, value),
+    })
+}
+
+fn decode_session_unit_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
+    use RpcCommandBody as Body;
+    Ok(match kind {
+        "abort_retry" => Body::AbortRetry,
+        "abort_bash" => Body::AbortBash,
+        "detach_running_tool" => Body::DetachRunningTool,
+        "get_session_stats" => Body::GetSessionStats,
+        "clone" => Body::Clone,
+        "get_fork_messages" => Body::GetForkMessages,
+        "get_tree" => Body::GetTree,
+        "get_last_assistant_text" => Body::GetLastAssistantText,
+        "get_messages" => Body::GetMessages,
+        "get_commands" => Body::GetCommands,
+        "clear_queue" => Body::ClearQueue,
+        "get_agents" => Body::GetAgents,
+        "abort_branch_summary" => Body::AbortBranchSummary,
+        "abort_compaction_summary_materialization" => Body::AbortCompactionSummaryMaterialization,
+        _ => return decode_prompt_command(kind, value),
+    })
+}
+
+fn decode_prompt_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
+    use RpcCommandBody as Body;
+    Ok(match kind {
         "prompt" => Body::Prompt {
             message: command_field(value, "message")?,
             images: optional_command_field(value, "images")?,
@@ -235,38 +282,39 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
             message: command_field(value, "message")?,
             images: optional_command_field(value, "images")?,
         },
-        "abort" => Body::Abort,
-        "interrupt" => Body::Interrupt,
         "new_session" => Body::NewSession {
             parent_session: optional_command_field(value, "parentSession")?,
         },
-        "get_state" => Body::GetState,
         "call_tool" => Body::CallTool {
             tool_name: command_field(value, "toolName")?,
             params: command_field(value, "params")?,
         },
-        "get_tools" => Body::GetTools,
-        "get_extensions" => Body::GetExtensions,
-        "get_changelog" => Body::GetChangelog,
-        "share_session" => Body::ShareSession,
-        "get_keybindings" => Body::GetKeybindings,
-        "get_scoped_models" => Body::GetScopedModels,
+        _ => return decode_configuration_command(kind, value),
+    })
+}
+
+fn decode_configuration_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
+    use RpcCommandBody as Body;
+    Ok(match kind {
         "set_scoped_models" => Body::SetScopedModels {
             models: command_field(value, "models")?,
         },
-        "clear_session_name" => Body::ClearSessionName,
-        "continue" => Body::Continue,
-        "reload" => Body::Reload,
         "import_session" => Body::ImportSession {
             path: command_field(value, "path")?,
         },
         "set_cwd" => Body::SetCwd {
             cwd: command_field(value, "cwd")?,
         },
-        "get_project_trust" => Body::GetProjectTrust,
         "set_project_trust" => Body::SetProjectTrust {
             trusted: command_field(value, "trusted")?,
         },
+        _ => return decode_model_command(kind, value),
+    })
+}
+
+fn decode_model_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
+    use RpcCommandBody as Body;
+    Ok(match kind {
         "set_model" => Body::SetModel {
             provider: command_field(value, "provider")?,
             model_id: command_field(value, "modelId")?,
@@ -277,17 +325,22 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
                 .map(|_| command_field(value, "direction").map_err(|error| format!("Invalid direction: {error}")))
                 .transpose()?,
         },
-        "get_available_models" => Body::GetAvailableModels,
         "set_thinking_level" => Body::SetThinkingLevel {
             level: command_field(value, "level")?,
         },
-        "cycle_thinking_level" => Body::CycleThinkingLevel,
         "set_steering_mode" => Body::SetSteeringMode {
             mode: command_field(value, "mode")?,
         },
         "set_follow_up_mode" => Body::SetFollowUpMode {
             mode: command_field(value, "mode")?,
         },
+        _ => return decode_operation_command(kind, value),
+    })
+}
+
+fn decode_operation_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
+    use RpcCommandBody as Body;
+    Ok(match kind {
         "compact" => Body::Compact {
             custom_instructions: optional_command_field(value, "customInstructions")?,
         },
@@ -297,21 +350,17 @@ fn decode_command_body(value: &JsValue) -> Result<RpcCommandBody, String> {
         "set_auto_retry" => Body::SetAutoRetry {
             enabled: command_field(value, "enabled")?,
         },
-        "abort_retry" => Body::AbortRetry,
         "bash" => Body::Bash {
             command: command_field(value, "command")?,
             exclude_from_context: optional_command_field(value, "excludeFromContext")?,
         },
-        "abort_bash" => Body::AbortBash,
-        "detach_running_tool" => Body::DetachRunningTool,
-        _ => return decode_session_command(&kind, value),
+        _ => return decode_session_fields(kind, value),
     })
 }
 
-fn decode_session_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
+fn decode_session_fields(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
     use RpcCommandBody as Body;
     Ok(match kind {
-        "get_session_stats" => Body::GetSessionStats,
         "export_html" => Body::ExportHtml {
             output_path: optional_command_field(value, "outputPath")?,
         },
@@ -321,24 +370,23 @@ fn decode_session_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody,
         "fork" => Body::Fork {
             entry_id: command_field(value, "entryId")?,
         },
-        "clone" => Body::Clone,
-        "get_fork_messages" => Body::GetForkMessages,
         "get_entries" => Body::GetEntries {
             since: optional_command_field(value, "since")?,
             custom_type: optional_command_field(value, "customType")?,
         },
-        "get_tree" => Body::GetTree,
-        "get_last_assistant_text" => Body::GetLastAssistantText,
         "set_session_name" => Body::SetSessionName {
             name: command_field(value, "name")?,
         },
-        "get_messages" => Body::GetMessages,
-        "get_commands" => Body::GetCommands,
         "list_sessions" => Body::ListSessions {
             scope: optional_command_field(value, "scope")?,
         },
-        "clear_queue" => Body::ClearQueue,
-        "get_agents" => Body::GetAgents,
+        _ => return decode_agent_tree_command(kind, value),
+    })
+}
+
+fn decode_agent_tree_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody, String> {
+    use RpcCommandBody as Body;
+    Ok(match kind {
         "get_agent_messages" => Body::GetAgentMessages {
             agent_id: command_field(value, "agentId")?,
         },
@@ -355,7 +403,6 @@ fn decode_session_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody,
             summarize: optional_command_field(value, "summarize")?,
             custom_instructions: optional_command_field(value, "customInstructions")?,
         },
-        "abort_branch_summary" => Body::AbortBranchSummary,
         "update_compaction_summary" => Body::UpdateCompactionSummary {
             entry_id: command_field(value, "entryId")?,
             summary: command_field(value, "summary")?,
@@ -363,7 +410,6 @@ fn decode_session_command(kind: &str, value: &JsValue) -> Result<RpcCommandBody,
         "materialize_compaction_summary" => Body::MaterializeCompactionSummary {
             entry_id: command_field(value, "entryId")?,
         },
-        "abort_compaction_summary_materialization" => Body::AbortCompactionSummaryMaterialization,
         _ => return Err(format!("unknown command `{kind}`")),
     })
 }
@@ -577,24 +623,21 @@ pub struct RpcResponse {
 impl RpcResponse {
     /// `success(id, command)` without a `data` field.
     pub fn success(id: Option<JsString>, command: impl Into<JsString>) -> Self {
-        Self {
-            id,
-            kind: RpcResponseTag::Response,
-            command: Some(command.into()),
-            success: true,
-            data: None,
-            error: None,
-        }
+        Self::success_response(id, command.into(), None)
     }
 
     /// `success(id, command, data)`; `data` may be `Value::Null` to emit an explicit `null`.
     pub fn success_with_data(id: Option<JsString>, command: impl Into<JsString>, data: JsValue) -> Self {
+        Self::success_response(id, command.into(), Some(data))
+    }
+
+    fn success_response(id: Option<JsString>, command: JsString, data: Option<JsValue>) -> Self {
         Self {
             id,
             kind: RpcResponseTag::Response,
-            command: Some(command.into()),
+            command: Some(command),
             success: true,
-            data: Some(data),
+            data,
             error: None,
         }
     }
@@ -756,12 +799,14 @@ fn decode_ui_request_payload(value: &JsValue) -> Result<RpcExtensionUiRequestPay
             title: command_field(value, "title")?,
             prefill: optional_command_field(value, "prefill")?,
         },
-        "questions" => Payload::Questions {
-            questions: command_field(value, "questions")?,
-            blocking: optional_command_field(value, "blocking")?,
-            tool_call_id: optional_command_field(value, "toolCallId")?,
-            review: optional_command_field(value, "review")?,
-        },
+        _ => return decode_ui_display_request(&method, value),
+    })
+}
+
+fn decode_ui_display_request(method: &str, value: &JsValue) -> Result<RpcExtensionUiRequestPayload, String> {
+    use RpcExtensionUiRequestPayload as Payload;
+    Ok(match method {
+        "questions" => return decode_questions_request(value),
         "notify" => Payload::Notify {
             message: command_field(value, "message")?,
             notify_type: optional_command_field(value, "notifyType")?,
@@ -782,6 +827,15 @@ fn decode_ui_request_payload(value: &JsValue) -> Result<RpcExtensionUiRequestPay
             text: command_field(value, "text")?,
         },
         _ => return Err(format!("unknown UI request method `{method}`")),
+    })
+}
+
+fn decode_questions_request(value: &JsValue) -> Result<RpcExtensionUiRequestPayload, String> {
+    Ok(RpcExtensionUiRequestPayload::Questions {
+        questions: command_field(value, "questions")?,
+        blocking: optional_command_field(value, "blocking")?,
+        tool_call_id: optional_command_field(value, "toolCallId")?,
+        review: optional_command_field(value, "review")?,
     })
 }
 
