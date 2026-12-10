@@ -40,8 +40,12 @@ pub(super) fn mailbox_row_from_row(row: &Row<'_>) -> rusqlite::Result<RuntimeMai
     })
 }
 
+fn mailbox_payload_context(row: &RuntimeMailboxRow) -> JsString {
+    js_format!("multi_agent_mailbox_messages:{}#{}", row.session_path, row.message_id)
+}
+
 pub(crate) fn parse_canonical_mailbox_payload(row: &RuntimeMailboxRow) -> Result<JsObject, ControlDbError> {
-    let context = js_format!("multi_agent_mailbox_messages:{}#{}", row.session_path, row.message_id);
+    let context = mailbox_payload_context(row);
     let message = parse_stored_json_object_lossless(&row.data, &context)?;
     validate_mailbox_object(&message, &context)?;
     Ok(message)
@@ -50,8 +54,7 @@ pub(crate) fn parse_canonical_mailbox_payload(row: &RuntimeMailboxRow) -> Result
 pub(crate) fn parse_canonical_mailbox_payload_lossless(
     row: &RuntimeMailboxRow,
 ) -> Result<js_json::JsObject, ControlDbError> {
-    let context = js_format!("multi_agent_mailbox_messages:{}#{}", row.session_path, row.message_id);
-    parse_stored_json_object_lossless(&row.data, &context)
+    parse_stored_json_object_lossless(&row.data, &mailbox_payload_context(row))
 }
 
 pub(crate) fn parse_stored_json_object_lossless(
@@ -123,7 +126,21 @@ pub(crate) fn compare_and_delete_canonical_mailbox_payload(
     db: &Connection,
     row: &RuntimeMailboxRow,
 ) -> Result<bool, ControlDbError> {
-    Ok(db.execute(&format!("DELETE FROM multi_agent_mailbox_messages WHERE rowid = ? AND session_path = ? AND message_id = ? AND data = ? AND updated_at = ? AND {MAILBOX_CREATED_AT_MS_SQL} > ?"),params![row.id,row.session_path,row.message_id,row.data,row.updated_at,mailbox_cutoff_ms()])?==1)
+    let sql = format!(
+        "DELETE FROM multi_agent_mailbox_messages WHERE rowid = ? AND session_path = ? AND message_id = ? AND data = ? AND updated_at = ? AND {MAILBOX_CREATED_AT_MS_SQL} > ?"
+    );
+    let deleted = db.execute(
+        &sql,
+        params![
+            row.id,
+            row.session_path,
+            row.message_id,
+            row.data,
+            row.updated_at,
+            mailbox_cutoff_ms()
+        ],
+    )?;
+    Ok(deleted == 1)
 }
 
 fn parse_mailbox_thread_id(message: &JsObject, context: &JsString) -> Result<Option<JsString>, ControlDbError> {
@@ -149,7 +166,7 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
     row: &RuntimeMailboxRow,
     message: &JsObject,
 ) -> Result<RuntimeMailboxMessage, ControlDbError> {
-    let context = js_format!("multi_agent_mailbox_messages:{}#{}", row.session_path, row.message_id);
+    let context = mailbox_payload_context(row);
     let text = |key: &str| require_native_string_field(message, key, &context);
     let optional_text = |key: &str| message.get(key).and_then(JsValue::as_string).cloned();
     let thread_id = parse_mailbox_thread_id(message, &context)?;

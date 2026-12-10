@@ -22,7 +22,10 @@ pub(super) fn resolve_metadata_root(db: &Connection, id: &str, parent: Option<&s
     let mut root = format!("{host}/{id}");
     let mut parent = parent.map(str::to_owned);
     let mut visited = HashSet::new();
-    while let Some(path) = parent.filter(|path| visited.insert(path.clone())) {
+    while let Some(path) = parent {
+        if !visited.insert(path.clone()) {
+            break;
+        }
         if let Some(remote) = direct_remote_root(&path) {
             return Ok(remote);
         }
@@ -114,7 +117,14 @@ pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option
         Ok(db.query_row(
             "SELECT id, root_ref, COALESCE(NULLIF(name, ''), subagent_name, id), archived_at IS NOT NULL FROM session_metadata WHERE id = ? ORDER BY modified_at DESC LIMIT 1",
             [encode_node_utf8(id)],
-            |row| Ok(SessionIdentity {session_id: row.get(0)?, root_ref: row.get(1)?, label: row.get(2)?, state: if row.get::<_, bool>(3)? {"archived"} else {"active"}}),
+            |row| {
+                Ok(SessionIdentity {
+                    session_id: row.get(0)?,
+                    root_ref: row.get(1)?,
+                    label: row.get(2)?,
+                    state: if row.get::<_, bool>(3)? { "archived" } else { "active" },
+                })
+            },
         ).optional()?)
     })
 }

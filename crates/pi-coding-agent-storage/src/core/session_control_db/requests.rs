@@ -168,21 +168,21 @@ pub struct PostSupervisorRequestInput {
     pub deadline_at: String,
 }
 
-type SupervisorRequestRow = (
-    i64,
-    JsString,
-    JsString,
-    String,
-    String,
-    String,
-    String,
-    String,
-    Option<String>,
-    Option<JsString>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
+struct SupervisorRequestRow {
+    id: i64,
+    sender_session_id: JsString,
+    project_id: JsString,
+    kind: String,
+    payload_json: String,
+    deadline_at: String,
+    status: String,
+    created_at: String,
+    claimed_at: Option<String>,
+    claim_token: Option<JsString>,
+    completed_at: Option<String>,
+    response_json: Option<String>,
+    reply_to_json: Option<String>,
+}
 
 fn parse_supervisor_reply_to(
     request_id: i64,
@@ -210,22 +210,22 @@ fn parse_supervisor_response(
 }
 
 fn supervisor_request_from_row(row: SupervisorRequestRow) -> Result<SupervisorRequest, ControlDbError> {
-    let payload_context = js_format!("supervisor_requests:{}.payload_json", row.0);
-    let payload = super::parse_stored_json_object_lossless(&row.4, &payload_context)?;
-    let response = parse_supervisor_response(row.0, row.11)?;
-    let reply_to = parse_supervisor_reply_to(row.0, row.12)?;
+    let payload_context = js_format!("supervisor_requests:{}.payload_json", row.id);
+    let payload = super::parse_stored_json_object_lossless(&row.payload_json, &payload_context)?;
+    let response = parse_supervisor_response(row.id, row.response_json)?;
+    let reply_to = parse_supervisor_reply_to(row.id, row.reply_to_json)?;
     Ok(SupervisorRequest {
-        id: row.0,
-        sender_session_id: row.1,
-        project_id: row.2,
-        kind: SupervisorRequestKind::parse(&row.3),
+        id: row.id,
+        sender_session_id: row.sender_session_id,
+        project_id: row.project_id,
+        kind: SupervisorRequestKind::parse(&row.kind),
         payload,
-        deadline_at: row.5,
-        status: parse_supervisor_status(&row.6),
-        created_at: row.7,
-        claimed_at: row.8,
-        claim_token: row.9,
-        completed_at: row.10,
+        deadline_at: row.deadline_at,
+        status: parse_supervisor_status(&row.status),
+        created_at: row.created_at,
+        claimed_at: row.claimed_at,
+        claim_token: row.claim_token,
+        completed_at: row.completed_at,
         response,
         reply_to,
     })
@@ -242,8 +242,12 @@ pub fn cancel_supervisor_request(
     with_control_db(&control_db_path, |db| {
         with_immediate_transaction(db, |db| {
             let response = js_json::stringify_lossless(&pi_js_compat::js_json!({"kind":"error","reason":reason}));
-            Ok(db.execute("UPDATE supervisor_requests SET status = 'cancelled', completed_at = ?, claim_token = NULL, response_json = ?
-            WHERE id = ? AND sender_session_id = ? AND status IN ('pending','claimed')",params![crate::utils::iso_time::now_iso_string(),response,request_id,sender_session_id])? == 1)
+            let changed = db.execute(
+                "UPDATE supervisor_requests SET status = 'cancelled', completed_at = ?, claim_token = NULL, response_json = ?
+            WHERE id = ? AND sender_session_id = ? AND status IN ('pending','claimed')",
+                params![crate::utils::iso_time::now_iso_string(), response, request_id, sender_session_id],
+            )?;
+            Ok(changed == 1)
         })
     })
 }
@@ -297,21 +301,21 @@ const SUPERVISOR_REQUEST_COLUMNS: &str = "id, sender_session_id, project_id, kin
 	status, created_at, claimed_at, claim_token, completed_at, response_json, reply_to_json";
 
 fn query_supervisor_request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SupervisorRequestRow> {
-    Ok((
-        row.get(0)?,
-        row.get(1)?,
-        row.get(2)?,
-        row.get(3)?,
-        row.get(4)?,
-        row.get(5)?,
-        row.get(6)?,
-        row.get(7)?,
-        row.get(8)?,
-        row.get(9)?,
-        row.get(10)?,
-        row.get(11)?,
-        row.get(12)?,
-    ))
+    Ok(SupervisorRequestRow {
+        id: row.get(0)?,
+        sender_session_id: row.get(1)?,
+        project_id: row.get(2)?,
+        kind: row.get(3)?,
+        payload_json: row.get(4)?,
+        deadline_at: row.get(5)?,
+        status: row.get(6)?,
+        created_at: row.get(7)?,
+        claimed_at: row.get(8)?,
+        claim_token: row.get(9)?,
+        completed_at: row.get(10)?,
+        response_json: row.get(11)?,
+        reply_to_json: row.get(12)?,
+    })
 }
 
 /// `postSupervisorRequest`.
@@ -463,7 +467,7 @@ fn claim_next_supervisor_request_in_transaction(
 			 WHERE id = ? AND status = 'pending'
 			 RETURNING {SUPERVISOR_REQUEST_COLUMNS}"
             ),
-            params![claimed_at, claim_token, row.0],
+            params![claimed_at, claim_token, row.id],
             query_supervisor_request_row,
         )
         .optional()?;
@@ -583,9 +587,7 @@ pub fn requeue_supervisor_request(
             params![request_id, claim_token],
         )?;
         if changed != 1 {
-            return Err(ControlDbError::new(format!(
-                "Supervisor request claim lost: {request_id}"
-            )));
+            return Err(supervisor_claim_lost(request_id));
         }
         Ok(())
     })
@@ -595,19 +597,39 @@ fn is_supervisor_response_valid_for_request(request_kind: SupervisorRequestKind,
     if response_kind == "error" {
         return true;
     }
-    if request_kind == SupervisorRequestKind::ApprovalReview {
-        return response_kind == "approve" || response_kind == "reject";
+    match request_kind {
+        SupervisorRequestKind::ApprovalReview => matches!(response_kind, "approve" | "reject"),
+        SupervisorRequestKind::GoalSetReview => response_kind == "set",
+        SupervisorRequestKind::SupervisorAdvisory => response_kind == "advisory",
+        SupervisorRequestKind::Question => matches!(response_kind, "answer" | "escalate"),
+        SupervisorRequestKind::GoalCompletionReview | SupervisorRequestKind::GoalIdleReview => {
+            matches!(response_kind, "complete" | "continue" | "pause" | "wait")
+        }
     }
-    if request_kind == SupervisorRequestKind::GoalSetReview {
-        return response_kind == "set";
+}
+
+fn supervisor_claim_lost(request_id: i64) -> ControlDbError {
+    ControlDbError::new(format!("Supervisor request claim lost: {request_id}"))
+}
+
+fn validate_supervisor_response_kind(
+    request_kind: SupervisorRequestKind,
+    response: &JsValue,
+) -> Result<String, ControlDbError> {
+    let response_kind = response
+        .get("kind")
+        .and_then(JsValue::as_string)
+        .ok_or_else(|| ControlDbError::new("expected supervisor response string kind"))?
+        .to_utf8()
+        .map_err(|error| ControlDbError::new(error.to_string()))?;
+    if !is_supervisor_response_valid_for_request(request_kind, &response_kind) {
+        return Err(ControlDbError::new(format!(
+            "Invalid Supervisor response kind {} for {}",
+            response_kind,
+            request_kind.as_str()
+        )));
     }
-    if request_kind == SupervisorRequestKind::SupervisorAdvisory {
-        return response_kind == "advisory";
-    }
-    if request_kind == SupervisorRequestKind::Question {
-        return response_kind == "answer" || response_kind == "escalate";
-    }
-    matches!(response_kind, "complete" | "continue" | "pause" | "wait")
+    Ok(response_kind)
 }
 
 /// `completeSupervisorRequest`.
@@ -626,25 +648,9 @@ pub fn complete_supervisor_request(
                 |row| row.get(0),
             )
             .optional()?;
-        let Some(request_kind) = request_kind else {
-            return Err(ControlDbError::new(format!(
-                "Supervisor request claim lost: {request_id}"
-            )));
-        };
+        let request_kind = request_kind.ok_or_else(|| supervisor_claim_lost(request_id))?;
         let request_kind = SupervisorRequestKind::parse(&request_kind);
-        let response_kind = response
-            .get("kind")
-            .and_then(JsValue::as_string)
-            .ok_or_else(|| ControlDbError::new("expected supervisor response string kind"))?
-            .to_utf8()
-            .map_err(|error| ControlDbError::new(error.to_string()))?;
-        if !is_supervisor_response_valid_for_request(request_kind, &response_kind) {
-            return Err(ControlDbError::new(format!(
-                "Invalid Supervisor response kind {} for {}",
-                response_kind,
-                request_kind.as_str()
-            )));
-        }
+        let response_kind = validate_supervisor_response_kind(request_kind, response)?;
         let is_escalated_question = request_kind == SupervisorRequestKind::Question && response_kind != "answer";
         let status = if is_escalated_question {
             "escalated"
@@ -660,9 +666,7 @@ pub fn complete_supervisor_request(
             params![status, completed_at, response_json, request_id, claim_token],
         )?;
         if changed != 1 {
-            return Err(ControlDbError::new(format!(
-                "Supervisor request claim lost: {request_id}"
-            )));
+            return Err(supervisor_claim_lost(request_id));
         }
         Ok(())
     })

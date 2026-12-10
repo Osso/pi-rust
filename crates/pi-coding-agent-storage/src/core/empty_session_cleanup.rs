@@ -86,13 +86,14 @@ fn read_candidate_is_abandoned(db: &JsString, session: &EmptyMainSessionCandidat
 
 pub fn sweep_abandoned_empty_sessions(db: &JsString) -> Result<usize, CallbackError> {
     let sessions = list_empty_main_session_candidates(db).map_err(CallbackError::from)?;
-    let selected = sessions
+    let abandoned = sessions
         .into_iter()
-        .map(|session| {
-            read_candidate_is_abandoned(db, &session).map(|abandoned| abandoned.then_some(session.session_path))
+        .filter_map(|session| {
+            read_candidate_is_abandoned(db, &session)
+                .map(|abandoned| abandoned.then_some(session.session_path))
+                .transpose()
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let abandoned: Vec<_> = selected.into_iter().flatten().collect();
     for path in &abandoned {
         remove_session_metadata(db, path).map_err(CallbackError::from)?;
     }

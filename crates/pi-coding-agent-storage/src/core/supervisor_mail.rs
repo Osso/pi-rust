@@ -16,6 +16,42 @@ const INSPECT_PREFIX: &str = "supervisor_inspect:";
 const INSPECT_NAMES_PREFIX: &str = "supervisor_inspect_names:";
 const INSPECT_NAMES_REPLY_PREFIX: &str = "supervisor_inspect_names_reply:";
 
+struct MailRoute {
+    sender: RuntimeMailboxAddress,
+    recipient: RuntimeMailboxAddress,
+    recipient_host: Option<JsString>,
+}
+
+impl MailRoute {
+    fn request(route: &SupervisorReplyRoute, target_session_id: JsString, target_host: &JsString) -> Self {
+        Self {
+            sender: RuntimeMailboxAddress {
+                session_id: route.session_id.clone(),
+                agent_id: route.agent_id.clone(),
+            },
+            recipient: RuntimeMailboxAddress {
+                session_id: target_session_id,
+                agent_id: None,
+            },
+            recipient_host: Some(target_host.clone()),
+        }
+    }
+
+    fn reply(supervisor_session_id: &JsString, route: &SupervisorReplyRoute) -> Self {
+        Self {
+            sender: RuntimeMailboxAddress {
+                session_id: supervisor_session_id.clone(),
+                agent_id: None,
+            },
+            recipient: RuntimeMailboxAddress {
+                session_id: route.session_id.clone(),
+                agent_id: route.agent_id.clone(),
+            },
+            recipient_host: route.host.clone(),
+        }
+    }
+}
+
 /// Returns the source `routeKey` encoding used in persisted Supervisor mail IDs.
 pub fn supervisor_route_key(route: &SupervisorReplyRoute) -> JsString {
     let agent_id = route.agent_id.clone().unwrap_or_else(|| "main".into());
@@ -40,15 +76,7 @@ pub fn queue_supervisor_reply(
         message_kind,
         message_id,
         &body,
-        RuntimeMailboxAddress {
-            session_id: supervisor_session_id.clone(),
-            agent_id: None,
-        },
-        RuntimeMailboxAddress {
-            session_id: route.session_id.clone(),
-            agent_id: route.agent_id.clone(),
-        },
-        route.host.clone(),
+        MailRoute::reply(supervisor_session_id, route),
     )
 }
 
@@ -56,15 +84,16 @@ fn build_supervisor_reply_mail(
     route: &SupervisorReplyRoute,
     reply: &JsObject,
 ) -> Result<(RuntimeMailboxMessageKind, JsString, JsValue), ControlDbError> {
+    let invalid_response = || ControlDbError::new("Invalid Supervisor response mail: expected response.kind");
     let response = reply
         .get("response")
         .and_then(JsValue::as_object)
-        .ok_or_else(|| ControlDbError::new("Invalid Supervisor response mail: expected response.kind"))?;
+        .ok_or_else(invalid_response)?;
     let response_kind = response
         .get("kind")
         .and_then(JsValue::as_string)
         .cloned()
-        .ok_or_else(|| ControlDbError::new("Invalid Supervisor response mail: expected response.kind"))?;
+        .ok_or_else(invalid_response)?;
     let names_only = response_kind == "inspection" && response.get("sessionNames").is_some();
     let (message_kind, message_id_prefix) = if names_only {
         (RuntimeMailboxMessageKind::System, INSPECT_NAMES_REPLY_PREFIX)
@@ -99,15 +128,7 @@ pub fn queue_remote_supervisor_request(
         RuntimeMailboxMessageKind::Message,
         js_format!("{}{}", REQUEST_PREFIX, supervisor_route_key(&route)),
         &JsValue::Object(body),
-        RuntimeMailboxAddress {
-            session_id: route.session_id,
-            agent_id: route.agent_id,
-        },
-        RuntimeMailboxAddress {
-            session_id: supervisor_session_id.clone(),
-            agent_id: None,
-        },
-        Some(supervisor_host.clone()),
+        MailRoute::request(&route, supervisor_session_id.clone(), supervisor_host),
     )
 }
 
@@ -121,12 +142,7 @@ pub fn queue_remote_supervisor_cancel(
     local_answers: Option<&JsObject>,
     images: &[crate::core::session_control_db::QuestionAnswerImage],
 ) -> Result<i64, ControlDbError> {
-    let mut body = JsObject::new();
-    body.insert("type".into(), JsValue::String("supervisor_cancel".into()));
-    body.insert(
-        "replyTo".into(),
-        js_json::to_value(route).map_err(|error| ControlDbError::new(error.to_string()))?,
-    );
+    let mut body = routed_mail_body("supervisor_cancel", route)?;
     body.insert("reason".into(), JsValue::String(reason.clone()));
     if let Some(local_answers) = local_answers {
         body.insert("localAnswers".into(), JsValue::Object(local_answers.clone()));
@@ -142,15 +158,7 @@ pub fn queue_remote_supervisor_cancel(
         RuntimeMailboxMessageKind::Message,
         js_format!("{}{}", CANCEL_PREFIX, supervisor_route_key(route)),
         &JsValue::Object(body),
-        RuntimeMailboxAddress {
-            session_id: route.session_id.clone(),
-            agent_id: route.agent_id.clone(),
-        },
-        RuntimeMailboxAddress {
-            session_id: supervisor_session_id.clone(),
-            agent_id: None,
-        },
-        Some(supervisor_host.clone()),
+        MailRoute::request(route, supervisor_session_id.clone(), supervisor_host),
     )
 }
 
@@ -161,26 +169,13 @@ pub fn queue_session_inspection_request(
     target_host: &JsString,
     route: &SupervisorReplyRoute,
 ) -> Result<i64, ControlDbError> {
-    let mut body = JsObject::new();
-    body.insert("type".into(), JsValue::String("supervisor_inspect".into()));
-    body.insert(
-        "replyTo".into(),
-        js_json::to_value(route).map_err(|error| ControlDbError::new(error.to_string()))?,
-    );
+    let body = routed_mail_body("supervisor_inspect", route)?;
     enqueue_mail(
         control_db_path,
         RuntimeMailboxMessageKind::Message,
         js_format!("{}{}", INSPECT_PREFIX, supervisor_route_key(route)),
         &JsValue::Object(body),
-        RuntimeMailboxAddress {
-            session_id: route.session_id.clone(),
-            agent_id: route.agent_id.clone(),
-        },
-        RuntimeMailboxAddress {
-            session_id: target_session_id.clone(),
-            agent_id: None,
-        },
-        Some(target_host.clone()),
+        MailRoute::request(route, target_session_id.clone(), target_host),
     )
 }
 
@@ -194,12 +189,7 @@ pub fn queue_session_names_request(
     if session_ids.is_empty() {
         return Ok(None);
     }
-    let mut body = JsObject::new();
-    body.insert("type".into(), JsValue::String("supervisor_inspect_names".into()));
-    body.insert(
-        "replyTo".into(),
-        js_json::to_value(route).map_err(|error| ControlDbError::new(error.to_string()))?,
-    );
+    let mut body = routed_mail_body("supervisor_inspect_names", route)?;
     body.insert(
         "sessionIds".into(),
         JsValue::Array(session_ids.iter().cloned().map(JsValue::String).collect()),
@@ -210,15 +200,7 @@ pub fn queue_session_names_request(
         RuntimeMailboxMessageKind::System,
         message_id,
         &JsValue::Object(body),
-        RuntimeMailboxAddress {
-            session_id: route.session_id.clone(),
-            agent_id: route.agent_id.clone(),
-        },
-        RuntimeMailboxAddress {
-            session_id: js_format!("name-lookup-{}", route.request_id),
-            agent_id: None,
-        },
-        Some(target_host.clone()),
+        MailRoute::request(route, js_format!("name-lookup-{}", route.request_id), target_host),
     )
     .map(Some)
 }
@@ -292,15 +274,28 @@ fn read_reply_route(value: Option<&JsValue>) -> Result<SupervisorReplyRoute, Con
     js_json::from_value(value).map_err(|error| ControlDbError::new(error.to_string()))
 }
 
+fn routed_mail_body(kind: &str, route: &SupervisorReplyRoute) -> Result<JsObject, ControlDbError> {
+    let mut body = JsObject::new();
+    body.insert("type".into(), JsValue::String(kind.into()));
+    body.insert(
+        "replyTo".into(),
+        js_json::to_value(route).map_err(|error| ControlDbError::new(error.to_string()))?,
+    );
+    Ok(body)
+}
+
 fn enqueue_mail(
     control_db_path: &JsString,
     kind: RuntimeMailboxMessageKind,
     message_id: JsString,
     body: &JsValue,
-    sender: RuntimeMailboxAddress,
-    recipient: RuntimeMailboxAddress,
-    recipient_host: Option<JsString>,
+    route: MailRoute,
 ) -> Result<i64, ControlDbError> {
+    let MailRoute {
+        sender,
+        recipient,
+        recipient_host,
+    } = route;
     let mut message = JsObject::new();
     message.insert("body".into(), JsValue::String(js_json::stringify_lossless(body).into()));
     message.insert("id".into(), JsValue::String(message_id.clone()));

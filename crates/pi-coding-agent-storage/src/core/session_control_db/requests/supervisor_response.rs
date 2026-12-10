@@ -204,29 +204,19 @@ impl Serialize for SupervisorResponse {
 
         let mut map = serializer.serialize_map(None)?;
         match self {
-            Self::Approve { reason } => {
-                map.serialize_entry("kind", "approve")?;
-                map.serialize_entry("reason", reason)?;
-            }
-            Self::Reject { reason } => {
-                map.serialize_entry("kind", "reject")?;
-                map.serialize_entry("reason", reason)?;
-            }
-            Self::Complete { reason } => {
-                map.serialize_entry("kind", "complete")?;
+            Self::Approve { reason }
+            | Self::Reject { reason }
+            | Self::Complete { reason }
+            | Self::Pause { reason }
+            | Self::Wait { reason }
+            | Self::Escalate { reason }
+            | Self::Error { reason } => {
+                map.serialize_entry("kind", self.kind_name())?;
                 map.serialize_entry("reason", reason)?;
             }
             Self::Continue { instructions, reason } => {
                 map.serialize_entry("instructions", instructions)?;
                 map.serialize_entry("kind", "continue")?;
-                map.serialize_entry("reason", reason)?;
-            }
-            Self::Pause { reason } => {
-                map.serialize_entry("kind", "pause")?;
-                map.serialize_entry("reason", reason)?;
-            }
-            Self::Wait { reason } => {
-                map.serialize_entry("kind", "wait")?;
                 map.serialize_entry("reason", reason)?;
             }
             Self::Set { objective, reason } => {
@@ -252,14 +242,6 @@ impl Serialize for SupervisorResponse {
                 if let Some(revised_at) = revised_at {
                     map.serialize_entry("revisedAt", revised_at)?;
                 }
-            }
-            Self::Escalate { reason } => {
-                map.serialize_entry("kind", "escalate")?;
-                map.serialize_entry("reason", reason)?;
-            }
-            Self::Error { reason } => {
-                map.serialize_entry("kind", "error")?;
-                map.serialize_entry("reason", reason)?;
             }
         }
         map.end()

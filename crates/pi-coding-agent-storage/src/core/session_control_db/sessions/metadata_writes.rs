@@ -87,20 +87,21 @@ pub fn write_session_metadata_batch(
     })
 }
 
+type PreservedSessionMetadataRow = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
 fn read_session_metadata_write_values(
     db: &Connection,
     metadata: &WritableSessionMetadata,
 ) -> Result<SessionMetadataWriteValues, ControlDbError> {
-    type PreservedSessionMetadataRow = (
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        i64,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-    );
     let preserved: Option<PreservedSessionMetadataRow> = db
         .query_row(
             "SELECT name, archived_at, goal_json, is_subagent, subagent_name, model_provider, model_id, thinking_level
@@ -120,36 +121,23 @@ fn read_session_metadata_write_values(
             },
         )
         .optional()?;
-    let preserved_is_subagent = preserved.as_ref().is_some_and(|values| values.3 == 1);
+    let (_, archived_at, _, is_subagent, subagent_name, provider, model_id, thinking_level) =
+        preserved.unwrap_or_default();
     Ok(SessionMetadataWriteValues {
         name: metadata
             .name
             .as_ref()
             .map(|name| normalize_session_name(Some(name)).unwrap_or_default()),
         name_revision: i64::from(metadata.name.is_some()),
-        archived_at: metadata
-            .archived_at
+        archived_at: metadata.archived_at.clone().or(archived_at),
+        is_subagent: metadata.is_subagent.unwrap_or(is_subagent == 1),
+        subagent_name: metadata
+            .subagent_name
             .clone()
-            .or_else(|| preserved.as_ref().and_then(|values| values.1.clone())),
-        is_subagent: metadata.is_subagent.unwrap_or(preserved_is_subagent),
-        subagent_name: metadata.subagent_name.clone().or_else(|| {
-            preserved
-                .as_ref()
-                .and_then(|values| values.4.clone())
-                .map(JsString::from)
-        }),
-        model_provider: metadata
-            .model_provider
-            .clone()
-            .or_else(|| preserved.as_ref().and_then(|values| values.5.clone())),
-        model_id: metadata
-            .model_id
-            .clone()
-            .or_else(|| preserved.as_ref().and_then(|values| values.6.clone())),
-        thinking_level: metadata
-            .thinking_level
-            .clone()
-            .or_else(|| preserved.as_ref().and_then(|values| values.7.clone())),
+            .or_else(|| subagent_name.map(JsString::from)),
+        model_provider: metadata.model_provider.clone().or(provider),
+        model_id: metadata.model_id.clone().or(model_id),
+        thinking_level: metadata.thinking_level.clone().or(thinking_level),
     })
 }
 
