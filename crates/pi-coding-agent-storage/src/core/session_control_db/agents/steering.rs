@@ -494,22 +494,7 @@ pub(in super::super) fn read_steering_delivery_plan(
     let Some(message_data) = message_data else {
         return Ok(Err(SteeringCommandError::MessageNotFound));
     };
-    let message_context = js_format!(
-        "multi_agent_mailbox_messages:{}#{}",
-        input.session_path,
-        input.message_id
-    );
-    let message = parse_stored_json_object_lossless(&message_data, &message_context)?;
-    validate_mailbox_object(&message, &message_context)?;
-    let is_steering_message = message
-        .get("kind")
-        .and_then(Value::as_string)
-        .is_some_and(|kind| kind == "steer");
-    let addressed_to_agent = message
-        .get("toAgentId")
-        .and_then(Value::as_string)
-        .is_some_and(|to_agent_id| &input.agent_id == to_agent_id);
-    if !is_steering_message || !addressed_to_agent {
+    if !is_steering_message_for_agent(input, &message_data)? {
         return Ok(Err(SteeringCommandError::MessageNotFound));
     }
     let mut updated_agent_object = super::super::parse_stored_json_object_lossless(&agent_data, &agent_context)?;
@@ -533,6 +518,28 @@ pub(in super::super) fn read_steering_delivery_plan(
         updated_agent,
         updated_message,
     }))
+}
+
+fn is_steering_message_for_agent(
+    input: &CommitMultiAgentSteeringDeliveryInput,
+    message_data: &str,
+) -> Result<bool, ControlDbError> {
+    let message_context = js_format!(
+        "multi_agent_mailbox_messages:{}#{}",
+        input.session_path,
+        input.message_id
+    );
+    let message = parse_stored_json_object_lossless(message_data, &message_context)?;
+    validate_mailbox_object(&message, &message_context)?;
+    let is_steering_message = message
+        .get("kind")
+        .and_then(Value::as_string)
+        .is_some_and(|kind| kind == "steer");
+    let addressed_to_agent = message
+        .get("toAgentId")
+        .and_then(Value::as_string)
+        .is_some_and(|to_agent_id| &input.agent_id == to_agent_id);
+    Ok(is_steering_message && addressed_to_agent)
 }
 
 pub(in super::super) fn persist_steering_delivery(

@@ -648,7 +648,16 @@ fn detached_artifact_directory(
     let Some(owning_root) = owning_root.filter(|root| !root.is_empty()) else {
         return Ok(None);
     };
-    let metadata = match fs::symlink_metadata(encode_node_utf8(&directory_path)) {
+    verify_artifact_directory(&directory_path, owning_root, &session_name, job_id)
+}
+
+fn verify_artifact_directory(
+    directory_path: &JsString,
+    owning_root: &JsString,
+    session_name: &JsString,
+    job_id: &JsString,
+) -> Result<Option<JsString>, JsString> {
+    let metadata = match fs::symlink_metadata(encode_node_utf8(directory_path)) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string().into()),
@@ -657,14 +666,14 @@ fn detached_artifact_directory(
         return Ok(None);
     }
     let canonical_directory =
-        fs::canonicalize(encode_node_utf8(&directory_path)).map_err(|error| JsString::from(error.to_string()))?;
+        fs::canonicalize(encode_node_utf8(directory_path)).map_err(|error| JsString::from(error.to_string()))?;
     let canonical_root =
         fs::canonicalize(encode_node_utf8(owning_root)).map_err(|error| JsString::from(error.to_string()))?;
     let canonical_directory = filesystem_path_text(&canonical_directory);
     let expected_canonical = node_join(
         node_join(
             node_join(filesystem_path_text(&canonical_root), "detached-jobs"),
-            &session_name,
+            session_name,
         ),
         job_id,
     );
@@ -703,30 +712,7 @@ fn read_directory_byte_size(directory: &JsString, errors: &mut Vec<JsString>) ->
             }
         };
         for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    errors.push(js_format!(
-                        "Could not measure detached artifact directory {}: {}",
-                        directory,
-                        error.to_string()
-                    ));
-                    return None;
-                }
-            };
-            let path = entry.path();
-            let metadata = match fs::symlink_metadata(&path) {
-                Ok(metadata) => metadata,
-                Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
-                Err(error) => {
-                    errors.push(js_format!(
-                        "Could not measure detached artifact directory {}: {}",
-                        directory,
-                        error.to_string()
-                    ));
-                    return None;
-                }
-            };
+            let (path, metadata) = read_artifact_entry_metadata(entry, directory, errors)?;
             if metadata.is_dir() {
                 pending.push(path);
             } else {
@@ -735,6 +721,33 @@ fn read_directory_byte_size(directory: &JsString, errors: &mut Vec<JsString>) ->
         }
     }
     Some(bytes)
+}
+
+fn read_artifact_entry_metadata(
+    entry: io::Result<fs::DirEntry>,
+    directory: &JsString,
+    errors: &mut Vec<JsString>,
+) -> Option<(PathBuf, fs::Metadata)> {
+    let entry = entry
+        .map_err(|error| report_artifact_measure_error(directory, errors, &error))
+        .ok()?;
+    let path = entry.path();
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) => Some((path, metadata)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            report_artifact_measure_error(directory, errors, &error);
+            None
+        }
+    }
+}
+
+fn report_artifact_measure_error(directory: &JsString, errors: &mut Vec<JsString>, error: &io::Error) {
+    errors.push(js_format!(
+        "Could not measure detached artifact directory {}: {}",
+        directory,
+        error.to_string()
+    ));
 }
 
 pub fn read_linux_process_references() -> Result<Option<HashSet<JsString>>, JsString> {

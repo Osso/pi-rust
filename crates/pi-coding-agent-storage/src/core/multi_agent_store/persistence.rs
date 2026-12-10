@@ -459,8 +459,7 @@ impl MultiAgentStore {
     pub(super) fn allocate_counter(&self, counter_name: CounterName) -> Result<i64, MultiAgentStoreError> {
         let persistence = self.lock().persistence.clone();
         if let Some(target) = persistence {
-            let allocated =
-                allocate_multi_agent_counter(&target.control_db_path, &target.session_path, counter_name.into())?;
+            let allocated = allocate_multi_agent_counter(&target.control_db_path, &target.session_path, counter_name)?;
             let mut state = self.lock();
             state.update_counter(counter_name, allocated + 1);
             return Ok(allocated);

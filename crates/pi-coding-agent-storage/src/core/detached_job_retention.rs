@@ -2,6 +2,7 @@
 
 use pi_js_compat::{js_format, js_json::JsString};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DetachedArtifactRetentionCandidate {
@@ -92,19 +93,22 @@ fn select_expired_and_over_cap_candidates(
     expired_candidates: &[DetachedArtifactRetentionCandidate],
     max_bytes: f64,
 ) -> Vec<JsString> {
-    let expired_paths: Vec<&JsString> = expired_candidates
+    let expired_paths: HashSet<&JsString> = expired_candidates
         .iter()
         .map(|candidate| &candidate.directory_path)
         .collect();
     let expired_bytes: f64 = expired_candidates.iter().map(|candidate| candidate.byte_size).sum();
     let total_bytes: f64 = ordered_candidates.iter().map(|candidate| candidate.byte_size).sum();
     let mut retained_bytes = total_bytes - expired_bytes;
-    let mut paths_to_delete: Vec<JsString> = expired_paths.iter().map(|path| (*path).to_owned()).collect();
+    let mut paths_to_delete: Vec<JsString> = expired_candidates
+        .iter()
+        .map(|candidate| candidate.directory_path.clone())
+        .collect();
     for candidate in ordered_candidates {
         if retained_bytes <= max_bytes {
             break;
         }
-        if candidate.protected_by_live_reference || expired_paths.contains(&&candidate.directory_path) {
+        if candidate.protected_by_live_reference || expired_paths.contains(&candidate.directory_path) {
             continue;
         }
         paths_to_delete.push(candidate.directory_path.clone());

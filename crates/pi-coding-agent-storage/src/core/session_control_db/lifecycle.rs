@@ -192,28 +192,33 @@ pub fn finalize_detached_job(
     input: &FinalizeDetachedJobInput,
 ) -> Result<FinalizeDetachedJobResult, ControlDbError> {
     let control_db_path = control_db_path.into();
-    with_control_db(&control_db_path, |db| {
-        for _ in 0..3 {
-            let Some(plan) = prepare_detached_job_finalization(db, input)? else {
-                continue;
-            };
-            match plan {
-                FinalizePreflight::Result(result) => return Ok(*result),
-                FinalizePreflight::Plan(plan) => {
-                    let Some(result) = persist_detached_job_finalization(db, &input.terminal, &plan)? else {
-                        continue;
-                    };
-                    if let Some(transport) = &plan.terminal_transport {
-                        let listener = super::read_runtime_mailbox_listener_row(db, transport.recipient())?;
-                        super::mailbox::notify_runtime_mailbox_listener(listener.as_ref());
-                    }
-                    return Ok(result);
+    with_control_db(&control_db_path, |db| finalize_detached_job_in_db(db, input))
+}
+
+fn finalize_detached_job_in_db(
+    db: &Connection,
+    input: &FinalizeDetachedJobInput,
+) -> Result<FinalizeDetachedJobResult, ControlDbError> {
+    for _ in 0..3 {
+        let Some(plan) = prepare_detached_job_finalization(db, input)? else {
+            continue;
+        };
+        match plan {
+            FinalizePreflight::Result(result) => return Ok(*result),
+            FinalizePreflight::Plan(plan) => {
+                let Some(result) = persist_detached_job_finalization(db, &input.terminal, &plan)? else {
+                    continue;
+                };
+                if let Some(transport) = &plan.terminal_transport {
+                    let listener = super::read_runtime_mailbox_listener_row(db, transport.recipient())?;
+                    super::mailbox::notify_runtime_mailbox_listener(listener.as_ref());
                 }
+                return Ok(result);
             }
         }
-        Ok(FinalizeDetachedJobResult::Err {
-            error: FinalizeDetachedJobError::MutationMismatch,
-        })
+    }
+    Ok(FinalizeDetachedJobResult::Err {
+        error: FinalizeDetachedJobError::MutationMismatch,
     })
 }
 

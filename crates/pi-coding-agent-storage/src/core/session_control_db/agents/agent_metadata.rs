@@ -8,18 +8,13 @@ pub fn update_multi_agent_agent_activity(
     last_activity: Option<&JsValue>,
     updated_at: impl Into<JsString>,
 ) -> Result<Option<JsValue>, ControlDbError> {
-    let updated_at: &JsString = &updated_at.into();
-    let session_path: &JsString = &session_path.into();
-    let control_db_path = control_db_path.into();
-    let mut metadata = JsObject::new();
-    metadata.insert("lastActivity".into(), last_activity.cloned().unwrap_or(JsValue::Null));
-    update_multi_agent_agent_metadata(
-        &control_db_path,
+    update_optional_agent_metadata(
+        control_db_path,
         session_path,
         agent_id,
-        &metadata,
-        Some(updated_at),
-        None,
+        "lastActivity",
+        last_activity,
+        updated_at,
     )
 }
 
@@ -100,19 +95,7 @@ pub fn update_multi_agent_agent_slot(
     slot: Option<&JsValue>,
     updated_at: impl Into<JsString>,
 ) -> Result<Option<JsValue>, ControlDbError> {
-    let updated_at: &JsString = &updated_at.into();
-    let session_path: &JsString = &session_path.into();
-    let control_db_path = control_db_path.into();
-    let mut metadata = JsObject::new();
-    metadata.insert("slot".into(), slot.cloned().unwrap_or(JsValue::Null));
-    update_multi_agent_agent_metadata(
-        &control_db_path,
-        session_path,
-        agent_id,
-        &metadata,
-        Some(updated_at),
-        None,
-    )
+    update_optional_agent_metadata(control_db_path, session_path, agent_id, "slot", slot, updated_at)
 }
 
 /// `updateMultiAgentAgentTranscript`.
@@ -123,11 +106,29 @@ pub fn update_multi_agent_agent_transcript(
     transcript: Option<&JsValue>,
     updated_at: impl Into<JsString>,
 ) -> Result<Option<JsValue>, ControlDbError> {
+    update_optional_agent_metadata(
+        control_db_path,
+        session_path,
+        agent_id,
+        "transcript",
+        transcript,
+        updated_at,
+    )
+}
+
+fn update_optional_agent_metadata(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    agent_id: &JsString,
+    field: &str,
+    value: Option<&JsValue>,
+    updated_at: impl Into<JsString>,
+) -> Result<Option<JsValue>, ControlDbError> {
     let updated_at: &JsString = &updated_at.into();
     let session_path: &JsString = &session_path.into();
     let control_db_path = control_db_path.into();
     let mut metadata = JsObject::new();
-    metadata.insert("transcript".into(), transcript.cloned().unwrap_or(JsValue::Null));
+    metadata.insert(field.into(), value.cloned().unwrap_or(JsValue::Null));
     update_multi_agent_agent_metadata(
         &control_db_path,
         session_path,

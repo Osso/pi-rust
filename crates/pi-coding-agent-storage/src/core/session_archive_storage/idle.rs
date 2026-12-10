@@ -173,17 +173,19 @@ pub fn run_idle_session_archive(
     };
     tokio::spawn(async move {
         match archive_idle_session_transcripts(&db, options).await {
-            Ok(result) => {
-                for error in result.errors {
-                    eprintln!("Idle session archive: {}", encode_node_utf8(&error));
-                }
-            }
+            Ok(result) => report_archive_errors(result),
             Err(error) => eprintln!(
                 "Idle session archive failed: {}",
                 encode_node_utf8(&crate::utils::uncaught::format_console_error(&error))
             ),
         }
     })
+}
+
+fn report_archive_errors(result: IdleSessionArchiveResult) {
+    for error in result.errors {
+        eprintln!("Idle session archive: {}", encode_node_utf8(&error));
+    }
 }
 
 fn archive_pass(
@@ -333,6 +335,11 @@ pub fn read_live_session_paths(db: &JsString) -> Result<HashSet<JsString>, Callb
         paths.insert(node_resolve("", path).map_err(CallbackError::from)?);
     }
     paths.extend(read_live_runtime_owner_paths(&connection)?);
+    extend_live_health_paths(&connection, &mut paths)?;
+    Ok(paths)
+}
+
+fn extend_live_health_paths(connection: &Connection, paths: &mut HashSet<JsString>) -> Result<(), CallbackError> {
     let mut statement = connection.prepare("SELECT metadata.session_path AS path, health.pid FROM session_metadata AS metadata JOIN session_health AS health ON health.session_id = metadata.id WHERE health.pid IS NOT NULL").map_err(ControlDbError::from).map_err(CallbackError::from)?;
     let rows = statement
         .query_map([], |row| Ok((row.get::<_, JsString>(0)?, row.get::<_, u32>(1)?)))
@@ -344,7 +351,7 @@ pub fn read_live_session_paths(db: &JsString) -> Result<HashSet<JsString>, Callb
             paths.insert(node_resolve("", path).map_err(CallbackError::from)?);
         }
     }
-    Ok(paths)
+    Ok(())
 }
 
 fn read_live_runtime_owner_paths(connection: &Connection) -> Result<Vec<JsString>, CallbackError> {
@@ -412,39 +419,52 @@ fn archive_transcript(
         return Ok(false);
     }
     let temp = path.clone() + ".archive-temp-" + &pi_ai::utils::random_uuid::random_uuid()?;
-    let outcome = (|| {
-        compress_transcript(path, &temp, before.mode() & 0o777)?;
-        assert_claim()?;
-        if !archive_matches_original(path, &temp)? {
-            return Err(CallbackError::new(pi_js_compat::js_format!(
-                "Archive differs from original: {}",
-                path
-            )));
-        }
-        if metadata.is_none() && !index_transcript(db, path, assert_claim)? {
-            return Ok(false);
-        }
-        assert_claim()?;
-        if !can_publish(db, path, &before)? {
-            return Ok(false);
-        }
-        fs::set_permissions(
-            encode_node_utf8(&temp),
-            fs::Permissions::from_mode(before.mode() & 0o777),
-        )
-        .map_err(|error| node_io(&error, "chmod", &temp))?;
-        let times = FileTimes::new()
-            .set_accessed(stat_date_time(before.atime(), before.atime_nsec()))
-            .set_modified(stat_date_time(before.mtime(), before.mtime_nsec()));
-        File::open(encode_node_utf8(&temp))
-            .map_err(|error| node_io(&error, "open", &temp))?
-            .set_times(times)
-            .map_err(|error| node_io(&error, "utime", &temp))?;
-        publish_archive(db, path, &temp)?;
-        Ok(true)
-    })();
+    let outcome = compress_and_publish_archive(db, path, &temp, &before, metadata.is_none(), assert_claim);
     remove_force(&temp)?;
     outcome
+}
+
+fn compress_and_publish_archive(
+    db: &JsString,
+    path: &JsString,
+    temp: &JsString,
+    before: &Metadata,
+    needs_index: bool,
+    assert_claim: &ClaimCheck,
+) -> Result<bool, CallbackError> {
+    compress_transcript(path, temp, before.mode() & 0o777)?;
+    assert_claim()?;
+    if !archive_matches_original(path, temp)? {
+        return Err(CallbackError::new(pi_js_compat::js_format!(
+            "Archive differs from original: {}",
+            path
+        )));
+    }
+    if needs_index && !index_transcript(db, path, assert_claim)? {
+        return Ok(false);
+    }
+    assert_claim()?;
+    if !can_publish(db, path, before)? {
+        return Ok(false);
+    }
+    preserve_archive_metadata(temp, before)?;
+    publish_archive(db, path, temp)?;
+    Ok(true)
+}
+
+fn preserve_archive_metadata(temp: &JsString, before: &Metadata) -> Result<(), CallbackError> {
+    fs::set_permissions(
+        encode_node_utf8(temp),
+        fs::Permissions::from_mode(before.mode() & 0o777),
+    )
+    .map_err(|error| node_io(&error, "chmod", temp))?;
+    let times = FileTimes::new()
+        .set_accessed(stat_date_time(before.atime(), before.atime_nsec()))
+        .set_modified(stat_date_time(before.mtime(), before.mtime_nsec()));
+    File::open(encode_node_utf8(temp))
+        .map_err(|error| node_io(&error, "open", temp))?
+        .set_times(times)
+        .map_err(|error| node_io(&error, "utime", temp))
 }
 
 fn compress_transcript(source: &JsString, target: &JsString, mode: u32) -> Result<(), CallbackError> {

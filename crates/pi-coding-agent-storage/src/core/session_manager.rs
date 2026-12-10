@@ -447,38 +447,8 @@ impl SessionManager {
         } else {
             self.session_dir.clone()
         };
-        let destination = if !self.persist {
-            None
-        } else {
-            old_session_file.as_ref().map(|old| {
-                if should_move_to_target_default_dir {
-                    node_join(&target_session_dir, node_basename(old))
-                } else {
-                    old.clone()
-                }
-            })
-        };
-        let should_copy = destination.is_some() && old_session_file.is_some() && destination != old_session_file;
-        if should_copy
-            && let Some(destination) = destination.as_ref()
-            && exists_sync(destination)
-        {
-            return Err(error(
-                JsString::from("Cannot relocate session: destination already exists: ") + destination,
-            ));
-        }
-        if should_copy
-            && let (Some(old), Some(destination)) = (old_session_file.as_ref(), destination.as_ref())
-            && exists_sync(old)
-        {
-            copy_session_file_exclusive(old, destination)?;
-        }
-        if let Some(control_db_path) = self.metadata_control_db_path.as_ref().filter(|path| !path.is_empty())
-            && let (Some(old), Some(destination)) = (old_session_file.as_ref(), destination.as_ref())
-        {
-            crate::core::session_control_db::relocate_session_control_data(control_db_path, old, destination)
-                .map_err(control_db_error)?;
-        }
+        let destination = self.relocation_destination(&target_session_dir, should_move_to_target_default_dir);
+        let moved_from = self.copy_relocation_file(old_session_file.as_ref(), destination.as_ref())?;
 
         self.cwd = resolved_target_cwd;
         self.session_dir = target_session_dir;
@@ -488,13 +458,51 @@ impl SessionManager {
             }
             self.session_file = Some(destination);
         }
-        if should_copy
-            && let Some(old) = old_session_file.as_ref()
+        if let Some(old) = moved_from
             && exists_sync(old)
         {
             fs::remove_file(encode_node_utf8(old)).map_err(|cause| filesystem_error(&cause, "unlink", old))?;
         }
         self.write_metadata_snapshot()
+    }
+
+    fn relocation_destination(&self, target_dir: &JsString, move_to_default: bool) -> Option<JsString> {
+        if !self.persist {
+            return None;
+        }
+        self.session_file.as_ref().map(|old| {
+            if move_to_default {
+                node_join(target_dir, node_basename(old))
+            } else {
+                old.clone()
+            }
+        })
+    }
+
+    fn copy_relocation_file<'a>(
+        &self,
+        old: Option<&'a JsString>,
+        destination: Option<&JsString>,
+    ) -> Result<Option<&'a JsString>, SessionManagerError> {
+        let (Some(old), Some(destination)) = (old, destination) else {
+            return Ok(None);
+        };
+        let should_copy = old != destination;
+        if should_copy {
+            if exists_sync(destination) {
+                return Err(error(
+                    JsString::from("Cannot relocate session: destination already exists: ") + destination,
+                ));
+            }
+            if exists_sync(old) {
+                copy_session_file_exclusive(old, destination)?;
+            }
+        }
+        if let Some(control_db_path) = self.metadata_control_db_path.as_ref().filter(|path| !path.is_empty()) {
+            crate::core::session_control_db::relocate_session_control_data(control_db_path, old, destination)
+                .map_err(control_db_error)?;
+        }
+        Ok(should_copy.then_some(old))
     }
 
     pub fn get_leaf_id(&self) -> Option<&JsString> {

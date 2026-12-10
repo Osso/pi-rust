@@ -122,9 +122,7 @@ impl Serialize for AgentViewSelectionResult {
                 state.end()
             }
             Self::NotFound { agent_id } => {
-                let mut state = serializer.serialize_struct("AgentViewSelectionResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "not_found")?;
+                let mut state = serialize_command_error(serializer, "AgentViewSelectionResult", 3, "not_found")?;
                 state.serialize_field("agentId", agent_id)?;
                 state.end()
             }
@@ -143,16 +141,13 @@ impl Serialize for ActiveAgentTargetSelectionResult {
                 state.end()
             }
             Self::NotFound { agent_id } => {
-                let mut state = serializer.serialize_struct("ActiveAgentTargetSelectionResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "not_found")?;
+                let mut state =
+                    serialize_command_error(serializer, "ActiveAgentTargetSelectionResult", 3, "not_found")?;
                 state.serialize_field("agentId", agent_id)?;
                 state.end()
             }
             Self::Inactive { agent } => {
-                let mut state = serializer.serialize_struct("ActiveAgentTargetSelectionResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "inactive")?;
+                let mut state = serialize_command_error(serializer, "ActiveAgentTargetSelectionResult", 3, "inactive")?;
                 state.serialize_field("agent", agent)?;
                 state.end()
             }
@@ -171,16 +166,12 @@ impl Serialize for AgentMetadataCommandResult {
                 state.end()
             }
             Self::NotFound { agent_id } => {
-                let mut state = serializer.serialize_struct("AgentMetadataCommandResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "not_found")?;
+                let mut state = serialize_command_error(serializer, "AgentMetadataCommandResult", 3, "not_found")?;
                 state.serialize_field("agentId", agent_id)?;
                 state.end()
             }
             Self::StaleRevision { current, projection } => {
-                let mut state = serializer.serialize_struct("AgentMetadataCommandResult", 4)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "stale_revision")?;
+                let mut state = serialize_command_error(serializer, "AgentMetadataCommandResult", 4, "stale_revision")?;
                 state.serialize_field("current", current)?;
                 state.serialize_field("projection", projection)?;
                 state.end()
@@ -190,9 +181,7 @@ impl Serialize for AgentMetadataCommandResult {
                 occupant,
                 projection,
             } => {
-                let mut state = serializer.serialize_struct("AgentMetadataCommandResult", 5)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "slot_conflict")?;
+                let mut state = serialize_command_error(serializer, "AgentMetadataCommandResult", 5, "slot_conflict")?;
                 state.serialize_field("current", current)?;
                 state.serialize_field("occupant", occupant)?;
                 state.serialize_field("projection", projection)?;
@@ -213,9 +202,7 @@ impl Serialize for AgentTranscriptCommandResult {
                 state.end()
             }
             Self::NotFound { agent_id } => {
-                let mut state = serializer.serialize_struct("AgentTranscriptCommandResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "not_found")?;
+                let mut state = serialize_command_error(serializer, "AgentTranscriptCommandResult", 3, "not_found")?;
                 state.serialize_field("agentId", agent_id)?;
                 state.end()
             }
@@ -235,16 +222,12 @@ impl Serialize for ParentContactResult {
                 state.end()
             }
             Self::NotFound { agent_id } => {
-                let mut state = serializer.serialize_struct("ParentContactResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "not_found")?;
+                let mut state = serialize_command_error(serializer, "ParentContactResult", 3, "not_found")?;
                 state.serialize_field("agentId", agent_id)?;
                 state.end()
             }
             Self::StaleRevision { current } => {
-                let mut state = serializer.serialize_struct("ParentContactResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "stale_revision")?;
+                let mut state = serialize_command_error(serializer, "ParentContactResult", 3, "stale_revision")?;
                 state.serialize_field("current", current)?;
                 state.end()
             }
@@ -264,35 +247,43 @@ impl Serialize for MailboxMessageCommandResult {
                 state.end()
             }
             Self::NotFound { agent_id } => {
-                let mut state = serializer.serialize_struct("MailboxMessageCommandResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "not_found")?;
+                let mut state = serialize_command_error(serializer, "MailboxMessageCommandResult", 3, "not_found")?;
                 state.serialize_field("agentId", agent_id)?;
                 state.end()
             }
             Self::TargetNotFound { current, target_id } => {
-                let mut state = serializer.serialize_struct("MailboxMessageCommandResult", 4)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "target_not_found")?;
+                let mut state =
+                    serialize_command_error(serializer, "MailboxMessageCommandResult", 4, "target_not_found")?;
                 state.serialize_field("current", current)?;
                 state.serialize_field("targetId", target_id)?;
                 state.end()
             }
             Self::StaleRevision { current } => {
-                let mut state = serializer.serialize_struct("MailboxMessageCommandResult", 3)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "stale_revision")?;
+                let mut state =
+                    serialize_command_error(serializer, "MailboxMessageCommandResult", 3, "stale_revision")?;
                 state.serialize_field("current", current)?;
                 state.end()
             }
             Self::ForbiddenTarget { current, target } => {
-                let mut state = serializer.serialize_struct("MailboxMessageCommandResult", 4)?;
-                state.serialize_field("ok", &false)?;
-                state.serialize_field("error", "forbidden_target")?;
+                let mut state =
+                    serialize_command_error(serializer, "MailboxMessageCommandResult", 4, "forbidden_target")?;
                 state.serialize_field("current", current)?;
                 state.serialize_field("target", target)?;
                 state.end()
             }
         }
     }
+}
+
+fn serialize_command_error<S: serde::Serializer>(
+    serializer: S,
+    name: &'static str,
+    field_count: usize,
+    error: &str,
+) -> Result<S::SerializeStruct, S::Error> {
+    use serde::ser::SerializeStruct;
+    let mut state = serializer.serialize_struct(name, field_count)?;
+    state.serialize_field("ok", &false)?;
+    state.serialize_field("error", error)?;
+    Ok(state)
 }

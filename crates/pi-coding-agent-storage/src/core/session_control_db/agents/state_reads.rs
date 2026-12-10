@@ -282,37 +282,7 @@ pub fn read_multi_agent_state(
     let session_path: &JsString = &session_path.into();
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
-        let read_rows = |table: &str| -> Result<Vec<JsValue>, ControlDbError> {
-            let retention = if table == "multi_agent_mailbox_messages" {
-                format!(" AND {} > ?", super::super::retention::MAILBOX_CREATED_AT_MS_SQL)
-            } else {
-                String::new()
-            };
-            let mut statement = db.prepare(&format!(
-                "SELECT data FROM {table} WHERE session_path = ?{retention} ORDER BY rowid"
-            ))?;
-            let mut args = vec![rusqlite::types::Value::Text(encode_node_utf8(session_path))];
-            if table == "multi_agent_mailbox_messages" {
-                args.push(rusqlite::types::Value::Integer(
-                    super::super::retention::mailbox_cutoff_ms(),
-                ));
-            }
-            let rows = statement
-                .query_map(rusqlite::params_from_iter(args), |row| row.get::<_, String>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut values = Vec::with_capacity(rows.len());
-            for (index, data) in rows.iter().enumerate() {
-                let context = js_format!("{}:{}[{}]", table, session_path, index.to_string());
-                let parsed = parse_stored_json_object_lossless(data, &context)?;
-                if table == "multi_agent_agents" {
-                    validate_persisted_agent_payload(&parsed, &context)?;
-                } else {
-                    validate_mailbox_object(&parsed, &context)?;
-                }
-                values.push(JsValue::Object(parsed));
-            }
-            Ok(values)
-        };
+        let read_rows = |table| read_persisted_state_rows(db, session_path, table);
         let counters: Option<(i64, i64)> = db
             .query_row(
                 "
@@ -337,6 +307,50 @@ pub fn read_multi_agent_state(
             },
         }))
     })
+}
+
+fn read_persisted_state_rows(
+    db: &rusqlite::Connection,
+    session_path: &JsString,
+    table: &str,
+) -> Result<Vec<JsValue>, ControlDbError> {
+    let retention = if table == "multi_agent_mailbox_messages" {
+        format!(" AND {} > ?", super::super::retention::MAILBOX_CREATED_AT_MS_SQL)
+    } else {
+        String::new()
+    };
+    let mut statement = db.prepare(&format!(
+        "SELECT data FROM {table} WHERE session_path = ?{retention} ORDER BY rowid"
+    ))?;
+    let mut args = vec![rusqlite::types::Value::Text(encode_node_utf8(session_path))];
+    if table == "multi_agent_mailbox_messages" {
+        args.push(rusqlite::types::Value::Integer(
+            super::super::retention::mailbox_cutoff_ms(),
+        ));
+    }
+    let rows = statement
+        .query_map(rusqlite::params_from_iter(args), |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.iter()
+        .enumerate()
+        .map(|(index, data)| parse_persisted_state_row(table, session_path, index, data))
+        .collect()
+}
+
+fn parse_persisted_state_row(
+    table: &str,
+    session_path: &JsString,
+    index: usize,
+    data: &str,
+) -> Result<JsValue, ControlDbError> {
+    let context = js_format!("{}:{}[{}]", table, session_path, index.to_string());
+    let parsed = parse_stored_json_object_lossless(data, &context)?;
+    if table == "multi_agent_agents" {
+        validate_persisted_agent_payload(&parsed, &context)?;
+    } else {
+        validate_mailbox_object(&parsed, &context)?;
+    }
+    Ok(JsValue::Object(parsed))
 }
 
 // ---------------------------------------------------------------------------

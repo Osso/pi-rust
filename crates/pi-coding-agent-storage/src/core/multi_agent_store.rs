@@ -17,9 +17,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::runtime_process::ProcessIdentity;
 use crate::core::session_control_db::{
-    MultiAgentPersistedState, allocate_multi_agent_counter, read_multi_agent_state, update_multi_agent_agent_activity,
-    update_multi_agent_agent_current_activity, update_multi_agent_agent_slot, update_multi_agent_agent_transcript,
-    upsert_multi_agent_mailbox_message,
+    MultiAgentCounterName as CounterName, MultiAgentPersistedState, allocate_multi_agent_counter,
+    read_multi_agent_state, update_multi_agent_agent_activity, update_multi_agent_agent_current_activity,
+    update_multi_agent_agent_slot, update_multi_agent_agent_transcript, upsert_multi_agent_mailbox_message,
 };
 use crate::utils::paths::node_is_absolute;
 
@@ -406,43 +406,12 @@ impl MultiAgentStore {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum CounterName {
-    Agent,
-    Message,
-}
-
-impl CounterName {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Agent => "agent",
-            Self::Message => "message",
-        }
-    }
-}
-
 impl StoreState {
     fn update_counter(&mut self, counter_name: CounterName, next_value: i64) {
         match counter_name {
             CounterName::Agent => self.next_agent_number = next_value,
             CounterName::Message => self.next_message_number = next_value,
         }
-    }
-}
-
-/// Counter name as the control-db API expects it.
-impl From<CounterName> for crate::core::session_control_db::MultiAgentCounterName {
-    fn from(value: CounterName) -> Self {
-        match value {
-            CounterName::Agent => Self::Agent,
-            CounterName::Message => Self::Message,
-        }
-    }
-}
-
-impl std::fmt::Display for CounterName {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(self.as_str())
     }
 }
 

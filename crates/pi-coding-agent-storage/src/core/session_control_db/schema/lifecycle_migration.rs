@@ -50,24 +50,23 @@ pub(super) fn migrate_legacy_multi_agent_payloads(
             ));
         }
 
-        migrate_legacy_multi_agent_counters(db)?;
-        drop_lifecycle_access_control_triggers(db)?;
-        db.execute_batch("DROP TABLE IF EXISTS multi_agent_recovery_leader")?;
-        migrate_terminal_outbox_schema(db)?;
-        migrate_runtime_owner_table(db)?;
-        migrate_legacy_lifecycle_rows(db, &migration_timestamp)?;
-        migrate_legacy_multi_agent_payload_table(db, "multi_agent_agents", "agent_id", &migration_timestamp)?;
-        migrate_legacy_multi_agent_payload_table(
-            db,
-            "multi_agent_mailbox_messages",
-            "message_id",
-            &migration_timestamp,
-        )?;
-        migrate_legacy_runtime_mailbox_messages(db, &migration_timestamp)?;
-        create_legacy_artifact_field_triggers(db)?;
+        migrate_legacy_lifecycle_tables(db, &migration_timestamp)?;
         db.execute_batch(&format!("PRAGMA user_version = {target_version}"))?;
         Ok(())
     })
+}
+
+fn migrate_legacy_lifecycle_tables(db: &Connection, migration_timestamp: &str) -> Result<(), ControlDbError> {
+    migrate_legacy_multi_agent_counters(db)?;
+    drop_lifecycle_access_control_triggers(db)?;
+    db.execute_batch("DROP TABLE IF EXISTS multi_agent_recovery_leader")?;
+    migrate_terminal_outbox_schema(db)?;
+    migrate_runtime_owner_table(db)?;
+    migrate_legacy_lifecycle_rows(db, migration_timestamp)?;
+    migrate_legacy_multi_agent_payload_table(db, "multi_agent_agents", "agent_id", migration_timestamp)?;
+    migrate_legacy_multi_agent_payload_table(db, "multi_agent_mailbox_messages", "message_id", migration_timestamp)?;
+    migrate_legacy_runtime_mailbox_messages(db, migration_timestamp)?;
+    create_legacy_artifact_field_triggers(db)
 }
 
 /// `migrateLegacySessionNames`.

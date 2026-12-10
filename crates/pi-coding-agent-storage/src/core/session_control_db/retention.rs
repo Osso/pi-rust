@@ -46,58 +46,31 @@ pub(super) fn cleanup_expired_messages_at(db: &Connection, now_ms: i64) -> Resul
 }
 
 fn cleanup_expired_mailbox_messages(db: &Connection, cutoff: i64) -> Result<(), ControlDbError> {
-    let due = db
-        .query_row(
-            &format!("SELECT 1 FROM multi_agent_mailbox_messages WHERE {MAILBOX_CREATED_AT_MS_SQL} <= ? LIMIT 1"),
-            params![cutoff],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
-    if due {
-        db.execute(
-            &format!("DELETE FROM multi_agent_mailbox_messages WHERE {MAILBOX_CREATED_AT_MS_SQL} <= ?"),
-            params![cutoff],
-        )?;
-    }
-    Ok(())
+    delete_expired_rows_if_present(
+        db,
+        &format!("SELECT 1 FROM multi_agent_mailbox_messages WHERE {MAILBOX_CREATED_AT_MS_SQL} <= ? LIMIT 1"),
+        &format!("DELETE FROM multi_agent_mailbox_messages WHERE {MAILBOX_CREATED_AT_MS_SQL} <= ?"),
+        cutoff,
+    )
 }
 
 fn cleanup_expired_channel_messages(db: &Connection, cutoff: &str) -> Result<(), ControlDbError> {
-    let due = db
-        .query_row(
-            "SELECT 1 FROM shared_channel_messages WHERE created_at <= ? LIMIT 1",
-            params![cutoff],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
-    if due {
-        db.execute(
-            "DELETE FROM shared_channel_messages WHERE created_at <= ?",
-            params![cutoff],
-        )?;
-    }
-    Ok(())
+    delete_expired_rows_if_present(
+        db,
+        "SELECT 1 FROM shared_channel_messages WHERE created_at <= ? LIMIT 1",
+        "DELETE FROM shared_channel_messages WHERE created_at <= ?",
+        cutoff,
+    )
 }
 
 fn cleanup_expired_supervisor_requests(db: &Connection, cutoff: &str) -> Result<(), ControlDbError> {
     let finished = "kind != 'question' AND status IN ('completed', 'cancelled') AND completed_at <= ?";
-    let due = db
-        .query_row(
-            &format!("SELECT 1 FROM supervisor_requests WHERE {finished} LIMIT 1"),
-            params![cutoff],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
-    if due {
-        db.execute(
-            &format!("DELETE FROM supervisor_requests WHERE {finished}"),
-            params![cutoff],
-        )?;
-    }
-    Ok(())
+    delete_expired_rows_if_present(
+        db,
+        &format!("SELECT 1 FROM supervisor_requests WHERE {finished} LIMIT 1"),
+        &format!("DELETE FROM supervisor_requests WHERE {finished}"),
+        cutoff,
+    )
 }
 
 fn cleanup_expired_supervisor_questions(db: &Connection, cutoff: &str) -> Result<(), ControlDbError> {
@@ -123,7 +96,7 @@ fn delete_expired_rows_if_present(
     db: &Connection,
     existence_query: &str,
     delete_query: &str,
-    cutoff: &str,
+    cutoff: impl rusqlite::ToSql,
 ) -> Result<(), ControlDbError> {
     let due = db
         .query_row(existence_query, params![cutoff], |_| Ok(()))

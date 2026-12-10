@@ -7,24 +7,31 @@ pub fn commit_multi_agent_lifecycle_mutation(
 ) -> Result<CommitMultiAgentLifecycleMutationResult, ControlDbError> {
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
-        for _ in 0..MULTI_AGENT_LIFECYCLE_MUTATION_MAX_ATTEMPTS {
-            let plan = match read_lifecycle_mutation_plan(db, input)? {
-                LifecycleMutationRead::Plan(plan) => plan,
-                LifecycleMutationRead::Unchanged(agent) => {
-                    return Ok(CommitMultiAgentLifecycleMutationResult::Ok { agent });
-                }
-                LifecycleMutationRead::Err(error) => {
-                    return Ok(CommitMultiAgentLifecycleMutationResult::Err { error });
-                }
-            };
-            let persisted = with_immediate_transaction(db, |db| persist_lifecycle_mutation(db, input, &plan))?;
-            if persisted {
-                return Ok(CommitMultiAgentLifecycleMutationResult::Ok { agent: plan.updated });
+        commit_multi_agent_lifecycle_mutation_in_db(db, input)
+    })
+}
+
+fn commit_multi_agent_lifecycle_mutation_in_db(
+    db: &Connection,
+    input: &CommitMultiAgentLifecycleMutationInput,
+) -> Result<CommitMultiAgentLifecycleMutationResult, ControlDbError> {
+    for _ in 0..MULTI_AGENT_LIFECYCLE_MUTATION_MAX_ATTEMPTS {
+        let plan = match read_lifecycle_mutation_plan(db, input)? {
+            LifecycleMutationRead::Plan(plan) => plan,
+            LifecycleMutationRead::Unchanged(agent) => {
+                return Ok(CommitMultiAgentLifecycleMutationResult::Ok { agent });
             }
+            LifecycleMutationRead::Err(error) => {
+                return Ok(CommitMultiAgentLifecycleMutationResult::Err { error });
+            }
+        };
+        let persisted = with_immediate_transaction(db, |db| persist_lifecycle_mutation(db, input, &plan))?;
+        if persisted {
+            return Ok(CommitMultiAgentLifecycleMutationResult::Ok { agent: plan.updated });
         }
-        Ok(CommitMultiAgentLifecycleMutationResult::Err {
-            error: LifecycleCommandError::MutationMismatch,
-        })
+    }
+    Ok(CommitMultiAgentLifecycleMutationResult::Err {
+        error: LifecycleCommandError::MutationMismatch,
     })
 }
 

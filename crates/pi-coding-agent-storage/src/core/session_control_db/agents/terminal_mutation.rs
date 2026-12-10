@@ -7,24 +7,31 @@ pub fn commit_multi_agent_terminal_mutation(
 ) -> Result<CommitMultiAgentTerminalMutationResult, ControlDbError> {
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
-        for _ in 0..MULTI_AGENT_TERMINAL_MUTATION_MAX_ATTEMPTS {
-            let plan = match read_terminal_mutation_plan(db, input)? {
-                TerminalMutationRead::Plan(plan) => plan,
-                TerminalMutationRead::Replay(result) => return Ok(result),
-                TerminalMutationRead::Err(error) => {
-                    return Ok(CommitMultiAgentTerminalMutationResult::Err { error });
-                }
-            };
-            let persisted = with_immediate_transaction(db, |db| persist_terminal_mutation(db, input, &plan))?;
-            if persisted {
-                return Ok(CommitMultiAgentTerminalMutationResult::Ok {
-                    terminal_revision: plan.terminal_revision,
-                });
+        commit_multi_agent_terminal_mutation_in_db(db, input)
+    })
+}
+
+fn commit_multi_agent_terminal_mutation_in_db(
+    db: &Connection,
+    input: &CommitMultiAgentTerminalMutationInput,
+) -> Result<CommitMultiAgentTerminalMutationResult, ControlDbError> {
+    for _ in 0..MULTI_AGENT_TERMINAL_MUTATION_MAX_ATTEMPTS {
+        let plan = match read_terminal_mutation_plan(db, input)? {
+            TerminalMutationRead::Plan(plan) => plan,
+            TerminalMutationRead::Replay(result) => return Ok(result),
+            TerminalMutationRead::Err(error) => {
+                return Ok(CommitMultiAgentTerminalMutationResult::Err { error });
             }
+        };
+        let persisted = with_immediate_transaction(db, |db| persist_terminal_mutation(db, input, &plan))?;
+        if persisted {
+            return Ok(CommitMultiAgentTerminalMutationResult::Ok {
+                terminal_revision: plan.terminal_revision,
+            });
         }
-        Ok(CommitMultiAgentTerminalMutationResult::Err {
-            error: LifecycleCommandError::MutationMismatch,
-        })
+    }
+    Ok(CommitMultiAgentTerminalMutationResult::Err {
+        error: LifecycleCommandError::MutationMismatch,
     })
 }
 

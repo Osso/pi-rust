@@ -38,39 +38,41 @@ pub fn recover_dead_multi_agent_runtime(
     input: &RecoverDeadMultiAgentRuntimeInput,
 ) -> Result<RecoverDeadMultiAgentRuntimeResult, ControlDbError> {
     let control_db_path = control_db_path.into();
-    with_control_db(&control_db_path, |db| {
-        for _ in 0..3 {
-            let Some(supervisor_authority) =
-                read_supervisor_recovery_authority(db, &input.expected_owner.session_path, &input.supervisor)?
-            else {
-                return Ok(RecoverDeadMultiAgentRuntimeResult::Err {
-                    error: RecoverDeadRuntimeError::MutationMismatch,
-                });
-            };
-            if let Some(replay) = read_dead_runtime_recovery_replay(db, &input.expected_owner)? {
-                return Ok(replay);
-            }
-            let recoverable = read_recoverable_multi_agent_runtime(
-                db,
-                &input.expected_owner,
-                Some(&input.supervisor.process_identity),
-            )?;
-            let recoverable = match recoverable {
-                RecoverableMultiAgentRuntime::Ok { agent, agent_data } => (agent, agent_data),
-                RecoverableMultiAgentRuntime::Err(error) => {
-                    return Ok(RecoverDeadMultiAgentRuntimeResult::Err { error });
-                }
-            };
-            let plan = prepare_dead_runtime_recovery(recoverable, &input.expected_owner, &input.now_iso)?;
-            if let Some(result) =
-                persist_dead_runtime_recovery(db, &input.expected_owner, &plan, Some(&supervisor_authority))?
-            {
-                return Ok(result);
-            }
+    with_control_db(&control_db_path, |db| recover_dead_multi_agent_runtime_in_db(db, input))
+}
+
+fn recover_dead_multi_agent_runtime_in_db(
+    db: &Connection,
+    input: &RecoverDeadMultiAgentRuntimeInput,
+) -> Result<RecoverDeadMultiAgentRuntimeResult, ControlDbError> {
+    for _ in 0..3 {
+        let Some(supervisor_authority) =
+            read_supervisor_recovery_authority(db, &input.expected_owner.session_path, &input.supervisor)?
+        else {
+            return Ok(RecoverDeadMultiAgentRuntimeResult::Err {
+                error: RecoverDeadRuntimeError::MutationMismatch,
+            });
+        };
+        if let Some(replay) = read_dead_runtime_recovery_replay(db, &input.expected_owner)? {
+            return Ok(replay);
         }
-        Ok(RecoverDeadMultiAgentRuntimeResult::Err {
-            error: RecoverDeadRuntimeError::MutationMismatch,
-        })
+        let recoverable =
+            read_recoverable_multi_agent_runtime(db, &input.expected_owner, Some(&input.supervisor.process_identity))?;
+        let recoverable = match recoverable {
+            RecoverableMultiAgentRuntime::Ok { agent, agent_data } => (agent, agent_data),
+            RecoverableMultiAgentRuntime::Err(error) => {
+                return Ok(RecoverDeadMultiAgentRuntimeResult::Err { error });
+            }
+        };
+        let plan = prepare_dead_runtime_recovery(recoverable, &input.expected_owner, &input.now_iso)?;
+        if let Some(result) =
+            persist_dead_runtime_recovery(db, &input.expected_owner, &plan, Some(&supervisor_authority))?
+        {
+            return Ok(result);
+        }
+    }
+    Ok(RecoverDeadMultiAgentRuntimeResult::Err {
+        error: RecoverDeadRuntimeError::MutationMismatch,
     })
 }
 

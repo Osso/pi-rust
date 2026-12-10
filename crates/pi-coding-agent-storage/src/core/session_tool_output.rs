@@ -1,5 +1,6 @@
 //! Port of `packages/coding-agent/src/core/session-tool-output.ts`.
 
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 
@@ -409,6 +410,7 @@ fn build_rewritten_session_content(
     entries: &[FileEntry],
     changed_indexes: &[usize],
 ) -> Result<JsString, JsString> {
+    let changed_indexes: HashSet<_> = changed_indexes.iter().copied().collect();
     let mut rewritten_lines = Vec::new();
     let mut entry_index = 0;
     for (line_index, line) in lines.iter().enumerate() {

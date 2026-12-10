@@ -97,23 +97,8 @@ impl<'de> Deserialize<'de> for SupervisorResponse {
         };
         let kind = text("kind")?.to_utf8().map_err(serde::de::Error::custom)?;
         Ok(match kind.as_str() {
-            "approve" => Self::Approve {
-                reason: text("reason")?,
-            },
-            "reject" => Self::Reject {
-                reason: text("reason")?,
-            },
-            "complete" => Self::Complete {
-                reason: text("reason")?,
-            },
             "continue" => Self::Continue {
                 instructions: text("instructions")?,
-                reason: text("reason")?,
-            },
-            "pause" => Self::Pause {
-                reason: text("reason")?,
-            },
-            "wait" => Self::Wait {
                 reason: text("reason")?,
             },
             "set" => Self::Set {
@@ -131,15 +116,25 @@ impl<'de> Deserialize<'de> for SupervisorResponse {
                     revised_at,
                 }
             }
-            "escalate" => Self::Escalate {
-                reason: text("reason")?,
-            },
-            "error" => Self::Error {
-                reason: text("reason")?,
-            },
-            _ => return Err(serde::de::Error::custom("unknown supervisor response kind")),
+            kind => deserialize_reason_response(kind, || text("reason"))?,
         })
     }
+}
+
+fn deserialize_reason_response<E: serde::de::Error>(
+    kind: &str,
+    reason: impl FnOnce() -> Result<JsString, E>,
+) -> Result<SupervisorResponse, E> {
+    Ok(match kind {
+        "approve" => SupervisorResponse::Approve { reason: reason()? },
+        "reject" => SupervisorResponse::Reject { reason: reason()? },
+        "complete" => SupervisorResponse::Complete { reason: reason()? },
+        "pause" => SupervisorResponse::Pause { reason: reason()? },
+        "wait" => SupervisorResponse::Wait { reason: reason()? },
+        "escalate" => SupervisorResponse::Escalate { reason: reason()? },
+        "error" => SupervisorResponse::Error { reason: reason()? },
+        _ => return Err(serde::de::Error::custom("unknown supervisor response kind")),
+    })
 }
 
 fn question_answers_value(
@@ -233,19 +228,29 @@ impl Serialize for SupervisorResponse {
                 answered_by,
                 revised_at,
             } => {
-                map.serialize_entry("kind", "answer")?;
-                let answer_values = question_answers_value(answers).map_err(serde::ser::Error::custom)?;
-                map.serialize_entry("answers", &answer_values)?;
-                if let Some(answered_by) = answered_by {
-                    map.serialize_entry("answeredBy", answered_by)?;
-                }
-                if let Some(revised_at) = revised_at {
-                    map.serialize_entry("revisedAt", revised_at)?;
-                }
+                serialize_question_answer(&mut map, answers, answered_by, revised_at)?;
             }
         }
         map.end()
     }
+}
+
+fn serialize_question_answer<M: serde::ser::SerializeMap>(
+    map: &mut M,
+    answers: &IndexMap<JsString, SupervisorQuestionAnswer>,
+    answered_by: &Option<QuestionAnswerSource>,
+    revised_at: &Option<JsString>,
+) -> Result<(), M::Error> {
+    map.serialize_entry("kind", "answer")?;
+    let answer_values = question_answers_value(answers).map_err(serde::ser::Error::custom)?;
+    map.serialize_entry("answers", &answer_values)?;
+    if let Some(answered_by) = answered_by {
+        map.serialize_entry("answeredBy", answered_by)?;
+    }
+    if let Some(revised_at) = revised_at {
+        map.serialize_entry("revisedAt", revised_at)?;
+    }
+    Ok(())
 }
 
 impl SupervisorResponse {

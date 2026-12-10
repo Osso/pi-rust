@@ -21,21 +21,7 @@ pub(super) fn migrate_legacy_runtime_mailbox_messages(db: &Connection, now_iso: 
 			          updated_at DESC, id DESC",
     )?;
     let rows = statement
-        .query_map([], |row| {
-            Ok(LegacyRuntimeMailboxRow {
-                recipient_session_id: row.get(0)?,
-                recipient_agent_id: row.get(1)?,
-                sender_session_id: row.get(2)?,
-                sender_agent_id: row.get(3)?,
-                kind: row.get(4)?,
-                store_session_path: row.get(5)?,
-                store_message_id: row.get(6)?,
-                status: row.get(7)?,
-                created_at: row.get(8)?,
-                updated_at: row.get(9)?,
-                error: row.get(10)?,
-            })
-        })?
+        .query_map([], decode_legacy_runtime_mailbox_row)?
         .collect::<Result<Vec<_>, _>>()?;
     let mut migrated = HashSet::new();
     for row in rows {
@@ -68,6 +54,22 @@ struct LegacyRuntimeMailboxRow {
     created_at: String,
     updated_at: String,
     error: Option<String>,
+}
+
+fn decode_legacy_runtime_mailbox_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LegacyRuntimeMailboxRow> {
+    Ok(LegacyRuntimeMailboxRow {
+        recipient_session_id: row.get(0)?,
+        recipient_agent_id: row.get(1)?,
+        sender_session_id: row.get(2)?,
+        sender_agent_id: row.get(3)?,
+        kind: row.get(4)?,
+        store_session_path: row.get(5)?,
+        store_message_id: row.get(6)?,
+        status: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+        error: row.get(10)?,
+    })
 }
 
 fn migrate_legacy_runtime_mailbox_row(

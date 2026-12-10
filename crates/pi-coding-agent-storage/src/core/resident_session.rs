@@ -139,9 +139,21 @@ pub fn prepare_resident_session_file(
         fs::remove_file(encode_node_utf8(&stale_path))
             .map_err(|error| filesystem_error(&error, "unlink", &stale_path))?;
     }
+    remove_missing_resident_metadata(control_db_path, role, live_session_path.as_ref())?;
+    Ok(PreparedResidentSessionFile {
+        session_path: node_join(session_dir.clone(), retained_file),
+        session_dir,
+    })
+}
+
+#[cfg(unix)]
+fn remove_missing_resident_metadata(
+    control_db_path: &JsString,
+    role: ResidentRole,
+    live_session_path: Option<&JsString>,
+) -> Result<(), ResidentSessionError> {
     for metadata in list_session_metadata(control_db_path)? {
-        if !is_resident_session_for_role(&metadata, role) || Some(&metadata.session_path) == live_session_path.as_ref()
-        {
+        if !is_resident_session_for_role(&metadata, role) || Some(&metadata.session_path) == live_session_path {
             continue;
         }
         // Node existsSync follows symlinks and returns false for stat failures.
@@ -149,10 +161,7 @@ pub fn prepare_resident_session_file(
             remove_session_metadata(control_db_path, &metadata.session_path)?;
         }
     }
-    Ok(PreparedResidentSessionFile {
-        session_path: node_join(session_dir.clone(), retained_file),
-        session_dir,
-    })
+    Ok(())
 }
 
 /// `readdirSync(..., { withFileTypes: true })` names decode lossily, in libuv byte order.

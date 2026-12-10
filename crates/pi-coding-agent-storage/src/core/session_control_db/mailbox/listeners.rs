@@ -243,19 +243,10 @@ fn assert_runtime_replacement_allowed(
     {
         return Ok(());
     }
-    if let Some(runtime_instance_id) = existing_listener.and_then(|listener| listener.runtime_instance_id.as_deref()) {
-        match parse_process_identity(runtime_instance_id) {
-            Ok(identity) => {
-                if !process_identity_is_alive(&identity) {
-                    return Ok(());
-                }
-            }
-            Err(_) => {
-                if existing_owner_pid == registration.pid {
-                    return Ok(());
-                }
-            }
-        }
+    if let Some(runtime_instance_id) = existing_listener.and_then(|listener| listener.runtime_instance_id.as_deref())
+        && runtime_identity_allows_replacement(runtime_instance_id, existing_owner_pid, registration.pid)
+    {
+        return Ok(());
     }
     let owner_alive = match &registration.options.is_runtime_process_alive {
         Some(probe) => probe(existing_owner_pid)?,
@@ -278,6 +269,13 @@ fn assert_runtime_replacement_allowed(
         session_id,
         process_context
     )))
+}
+
+fn runtime_identity_allows_replacement(runtime_instance_id: &str, existing_pid: u32, new_pid: u32) -> bool {
+    match parse_process_identity(runtime_instance_id) {
+        Ok(identity) => !process_identity_is_alive(&identity),
+        Err(_) => existing_pid == new_pid,
+    }
 }
 
 fn read_verified_session_cwd(

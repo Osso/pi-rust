@@ -405,37 +405,48 @@ fn migrate_legacy_multi_agent_counters(db: &Connection) -> Result<(), ControlDbE
             })?
             .collect::<Result<Vec<_>, _>>()?;
         for (session_path, next_agent_number, next_message_number, updated_at) in rows {
-            let current: Option<(i64, i64, String)> = db
+            merge_legacy_multi_agent_counter(db, session_path, next_agent_number, next_message_number, updated_at)?;
+        }
+        db.execute_batch("DROP TABLE multi_agent_counters")?;
+    }
+    db.execute_batch("DROP TABLE IF EXISTS multi_agent_artifacts")?;
+    Ok(())
+}
+
+fn merge_legacy_multi_agent_counter(
+    db: &Connection,
+    session_path: String,
+    next_agent_number: i64,
+    next_message_number: i64,
+    updated_at: String,
+) -> Result<(), ControlDbError> {
+    let current: Option<(i64, i64, String)> = db
                 .query_row(
                     "SELECT next_agent_number, next_message_number, updated_at FROM multi_agent_counters_v2 WHERE session_path = ?",
                     params![session_path],
                     |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
                 )
                 .optional()?;
-            let (current_agent, current_message, current_updated_at) = current
-                .map_or((None, None, None), |(agent, message, updated_at)| {
-                    (Some(agent), Some(message), Some(updated_at))
-                });
-            db.execute(
-                "INSERT INTO multi_agent_counters_v2 (session_path, next_agent_number, next_message_number, updated_at)
+    let (current_agent, current_message, current_updated_at) = current
+        .map_or((None, None, None), |(agent, message, updated_at)| {
+            (Some(agent), Some(message), Some(updated_at))
+        });
+    db.execute(
+        "INSERT INTO multi_agent_counters_v2 (session_path, next_agent_number, next_message_number, updated_at)
 			 VALUES (?, ?, ?, ?)
 			 ON CONFLICT(session_path) DO UPDATE SET
 			 next_agent_number = excluded.next_agent_number,
 			 next_message_number = excluded.next_message_number,
 			 updated_at = excluded.updated_at",
-                params![
-                    session_path,
-                    current_agent.unwrap_or(1).max(next_agent_number),
-                    current_message.unwrap_or(1).max(next_message_number),
-                    current_updated_at
-                        .filter(|current_updated_at| current_updated_at > &updated_at)
-                        .unwrap_or(updated_at)
-                ],
-            )?;
-        }
-        db.execute_batch("DROP TABLE multi_agent_counters")?;
-    }
-    db.execute_batch("DROP TABLE IF EXISTS multi_agent_artifacts")?;
+        params![
+            session_path,
+            current_agent.unwrap_or(1).max(next_agent_number),
+            current_message.unwrap_or(1).max(next_message_number),
+            current_updated_at
+                .filter(|current_updated_at| current_updated_at > &updated_at)
+                .unwrap_or(updated_at)
+        ],
+    )?;
     Ok(())
 }
 
