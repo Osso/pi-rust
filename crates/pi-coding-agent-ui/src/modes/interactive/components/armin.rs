@@ -238,7 +238,7 @@ impl ArminComponent {
         match &mut self.effect_state {
             EffectState::Typewriter { pos } => {
                 let mut position = *pos;
-                for _ in 0..3 {
+                for _ in [(); 3] {
                     let row = position / WIDTH;
                     let x = position % WIDTH;
                     if row >= DISPLAY_HEIGHT {
@@ -260,15 +260,7 @@ impl ArminComponent {
             }
             EffectState::Rain { drops } => Self::tick_rain(&mut self.current_grid, &self.final_grid, drops),
             EffectState::Fade { positions, idx } => {
-                for _ in 0..15 {
-                    if *idx >= positions.len() {
-                        return true;
-                    }
-                    let (row, x) = positions[*idx];
-                    self.current_grid[row][x] = self.final_grid[row][x].clone();
-                    *idx += 1;
-                }
-                false
+                Self::reveal_pixels(&mut self.current_grid, &self.final_grid, positions, idx, 15)
             }
             EffectState::Crt { expansion } => {
                 let mid_row = DISPLAY_HEIGHT / 2;
@@ -277,64 +269,71 @@ impl ArminComponent {
                 let bottom = mid_row + *expansion;
                 let start = top.max(0) as usize;
                 let end = bottom.min(DISPLAY_HEIGHT - 1);
-                for row in start..=end {
-                    self.current_grid[row] = self.final_grid[row].clone();
+                if start <= end {
+                    self.current_grid[start..=end].clone_from_slice(&self.final_grid[start..=end]);
                 }
                 *expansion += 1;
                 *expansion > DISPLAY_HEIGHT
             }
             EffectState::Glitch { phase, glitch_frames } => {
-                if *phase < *glitch_frames {
-                    self.current_grid = self
-                        .final_grid
-                        .iter()
-                        .map(|row| {
-                            let offset = (random_f64() * 7.0).floor() as isize - 3;
-                            if random_f64() < 0.3 {
-                                let mut shifted = Vec::with_capacity(row.len());
-                                if offset >= 0 {
-                                    shifted.extend_from_slice(&row[offset as usize..]);
-                                    shifted.extend_from_slice(&row[..offset as usize]);
-                                } else {
-                                    let split = (row.len() as isize + offset) as usize;
-                                    shifted.extend_from_slice(&row[split..]);
-                                    shifted.extend_from_slice(&row[..split]);
-                                }
-                                shifted.truncate(WIDTH);
-                                return shifted;
-                            }
-                            if random_f64() < 0.2 {
-                                let swap_row = random_index(DISPLAY_HEIGHT);
-                                return self.final_grid[swap_row].clone();
-                            }
-                            row.clone()
-                        })
-                        .collect();
-                    *phase += 1;
-                    return false;
+                if *phase >= *glitch_frames {
+                    self.current_grid = self.final_grid.clone();
+                    return true;
                 }
-                self.current_grid = self.final_grid.clone();
-                true
-            }
-            EffectState::Dissolve { positions, idx } => {
-                for _ in 0..20 {
-                    if *idx >= positions.len() {
-                        return true;
-                    }
-                    let (row, x) = positions[*idx];
-                    self.current_grid[row][x] = self.final_grid[row][x].clone();
-                    *idx += 1;
-                }
+                self.current_grid = self
+                    .final_grid
+                    .iter()
+                    .map(|row| Self::glitch_row(row, &self.final_grid))
+                    .collect();
+                *phase += 1;
                 false
             }
+            EffectState::Dissolve { positions, idx } => {
+                Self::reveal_pixels(&mut self.current_grid, &self.final_grid, positions, idx, 20)
+            }
         }
+    }
+
+    fn reveal_pixels(
+        current_grid: &mut [Vec<JsString>],
+        final_grid: &[Vec<JsString>],
+        positions: &[(usize, usize)],
+        idx: &mut usize,
+        count: usize,
+    ) -> bool {
+        for _ in std::iter::repeat_n((), count) {
+            let Some(&(row, x)) = positions.get(*idx) else {
+                return true;
+            };
+            current_grid[row][x] = final_grid[row][x].clone();
+            *idx += 1;
+        }
+        false
+    }
+
+    fn glitch_row(row: &[JsString], final_grid: &[Vec<JsString>]) -> Vec<JsString> {
+        let offset = (random_f64() * 7.0).floor() as isize - 3;
+        if random_f64() < 0.3 {
+            let split = if offset >= 0 {
+                offset as usize
+            } else {
+                (row.len() as isize + offset) as usize
+            };
+            let mut shifted = row.to_vec();
+            shifted.rotate_left(split);
+            shifted.truncate(WIDTH);
+            return shifted;
+        }
+        if random_f64() < 0.2 {
+            return final_grid[random_index(DISPLAY_HEIGHT)].clone();
+        }
+        row.to_vec()
     }
 
     fn tick_rain(current_grid: &mut Vec<Vec<JsString>>, final_grid: &[Vec<JsString>], drops: &mut [Drop]) -> bool {
         let mut all_settled = true;
         *current_grid = empty_grid();
         for (x, drop) in drops.iter_mut().enumerate() {
-            let drop = &mut *drop;
             let mut row = DISPLAY_HEIGHT as isize - 1;
             while row >= (DISPLAY_HEIGHT as isize - drop.settled as isize) {
                 if row >= 0 {
@@ -346,26 +345,25 @@ impl ArminComponent {
                 continue;
             }
             all_settled = false;
-            let mut target_row: isize = -1;
-            let mut candidate = DISPLAY_HEIGHT as isize - 1 - drop.settled as isize;
-            while candidate >= 0 {
-                if final_grid[candidate as usize][x] != " " {
-                    target_row = candidate;
-                    break;
-                }
-                candidate -= 1;
-            }
-            drop.y += 1;
-            if drop.y >= 0 && (drop.y as usize) < DISPLAY_HEIGHT {
-                if target_row >= 0 && drop.y >= target_row {
-                    drop.settled = DISPLAY_HEIGHT - target_row as usize;
-                    drop.y = -((random_f64() * 5.0).floor() as isize) - 1;
-                } else {
-                    current_grid[drop.y as usize][x] = "\u{2593}".into();
-                }
-            }
+            Self::advance_drop(current_grid, final_grid, x, drop);
         }
         all_settled
+    }
+
+    fn advance_drop(current_grid: &mut [Vec<JsString>], final_grid: &[Vec<JsString>], x: usize, drop: &mut Drop) {
+        let target_row = (0..DISPLAY_HEIGHT - drop.settled)
+            .rev()
+            .find(|&row| final_grid[row][x] != " ");
+        drop.y += 1;
+        if drop.y < 0 || drop.y as usize >= DISPLAY_HEIGHT {
+            return;
+        }
+        if let Some(target_row) = target_row.filter(|&row| drop.y as usize >= row) {
+            drop.settled = DISPLAY_HEIGHT - target_row;
+            drop.y = -((random_f64() * 5.0).floor() as isize) - 1;
+        } else {
+            current_grid[drop.y as usize][x] = "\u{2593}".into();
+        }
     }
 
     fn update_display(&mut self) {

@@ -172,46 +172,8 @@ impl TreeList {
                 with_theme(|theme| theme.fg(ThemeColor::Accent, "user: "))
                     + &normalize(&slice_utf16(&extract_message_full_content(message), 200))
             }
-            role if role == "assistant" => {
-                let message = assistant_message(entry).expect("assistant entry");
-                let text_content = normalize(&slice_utf16(&extract_assistant_content(&message), 200));
-                if !text_content.is_empty() {
-                    with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: ")) + &text_content
-                } else if message.stop_reason == StopReason::Aborted {
-                    with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
-                        + &with_theme(|theme| theme.fg(ThemeColor::Muted, "(aborted)"))
-                } else if let Some(error_message) = message.error_message.as_ref().filter(|text| !text.is_empty()) {
-                    let error = slice_utf16(&normalize(&error_message.clone()), 80);
-                    with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
-                        + &with_theme(|theme| theme.fg(ThemeColor::Error, &error))
-                } else {
-                    with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
-                        + &with_theme(|theme| theme.fg(ThemeColor::Muted, "(no content)"))
-                }
-            }
-            role if role == "toolResult" => {
-                let tool_call = match message {
-                    AgentMessage::ToolResult(result) if !result.tool_call_id.is_empty() => {
-                        self.tool_call_map.get(&result.tool_call_id)
-                    }
-                    _ => None,
-                };
-                if let Some(tool_call) = tool_call {
-                    let label = normalize(&format_tool_call(&tool_call.name, &tool_call.arguments)?);
-                    with_theme(|theme| theme.fg(ThemeColor::Muted, label))
-                } else {
-                    let tool_name = match message {
-                        AgentMessage::ToolResult(result) => result.tool_name.clone(),
-                        _ => "tool".to_owned(),
-                    };
-                    with_theme(|theme| {
-                        theme.fg(
-                            ThemeColor::Muted,
-                            &js_format!("[{}]", normalize(&JsString::from(tool_name.as_str()))),
-                        )
-                    })
-                }
-            }
+            role if role == "assistant" => Self::assistant_display_text(entry),
+            role if role == "toolResult" => self.tool_result_display_text(message)?,
             role if role == "bashExecution" => {
                 let command = match message {
                     AgentMessage::Custom(object) => object
@@ -224,6 +186,48 @@ impl TreeList {
                 with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("[bash]: {}", (&normalize(&command)))))
             }
             role => with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("[{}]", (&role)))),
+        })
+    }
+
+    fn assistant_display_text(entry: &SessionEntry) -> JsString {
+        let message = assistant_message(entry).expect("assistant entry");
+        let text_content = normalize(&slice_utf16(&extract_assistant_content(&message), 200));
+        if !text_content.is_empty() {
+            with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: ")) + &text_content
+        } else if message.stop_reason == StopReason::Aborted {
+            with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
+                + &with_theme(|theme| theme.fg(ThemeColor::Muted, "(aborted)"))
+        } else if let Some(error_message) = message.error_message.as_ref().filter(|text| !text.is_empty()) {
+            let error = slice_utf16(&normalize(&error_message.clone()), 80);
+            with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
+                + &with_theme(|theme| theme.fg(ThemeColor::Error, &error))
+        } else {
+            with_theme(|theme| theme.fg(ThemeColor::Success, "assistant: "))
+                + &with_theme(|theme| theme.fg(ThemeColor::Muted, "(no content)"))
+        }
+    }
+
+    fn tool_result_display_text(&self, message: &AgentMessage) -> Result<JsString, NativeNodeError> {
+        let tool_call = match message {
+            AgentMessage::ToolResult(result) if !result.tool_call_id.is_empty() => {
+                self.tool_call_map.get(&result.tool_call_id)
+            }
+            _ => None,
+        };
+        Ok(if let Some(tool_call) = tool_call {
+            let label = normalize(&format_tool_call(&tool_call.name, &tool_call.arguments)?);
+            with_theme(|theme| theme.fg(ThemeColor::Muted, label))
+        } else {
+            let tool_name = match message {
+                AgentMessage::ToolResult(result) => result.tool_name.clone(),
+                _ => "tool".to_owned(),
+            };
+            with_theme(|theme| {
+                theme.fg(
+                    ThemeColor::Muted,
+                    &js_format!("[{}]", normalize(&JsString::from(tool_name.as_str()))),
+                )
+            })
         })
     }
 
@@ -261,27 +265,8 @@ impl TreeList {
             Some(KnownSessionEntry::Custom(entry)) => {
                 with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!("[custom: {}]", entry.custom_type)))
             }
-            Some(KnownSessionEntry::Label(entry)) => with_theme(|theme| {
-                theme.fg(
-                    ThemeColor::Dim,
-                    &js_format!(
-                        "[label: {}]",
-                        entry.label.as_ref().map_or_else(|| "(cleared)".into(), normalize)
-                    ),
-                )
-            }),
-            Some(KnownSessionEntry::SessionInfo(entry)) => match entry.name.as_ref().filter(|name| !name.is_empty()) {
-                Some(name) => with_theme(|theme| {
-                    theme.fg(ThemeColor::Dim, "[title: ")
-                        + &theme.fg(ThemeColor::Dim, normalize(name))
-                        + &theme.fg(ThemeColor::Dim, "]")
-                }),
-                None => with_theme(|theme| {
-                    theme.fg(ThemeColor::Dim, "[title: ")
-                        + &theme.italic(theme.fg(ThemeColor::Dim, "empty"))
-                        + &theme.fg(ThemeColor::Dim, "]")
-                }),
-            },
+            Some(KnownSessionEntry::Label(entry)) => Self::label_display_text(entry.label.as_ref()),
+            Some(KnownSessionEntry::SessionInfo(entry)) => Self::session_title(entry.name.as_ref()),
             _ => JsString::default(),
         };
 
@@ -290,6 +275,30 @@ impl TreeList {
         } else {
             result
         })
+    }
+
+    fn label_display_text(label: Option<&JsString>) -> JsString {
+        with_theme(|theme| {
+            theme.fg(
+                ThemeColor::Dim,
+                &js_format!("[label: {}]", label.map_or_else(|| "(cleared)".into(), normalize)),
+            )
+        })
+    }
+
+    fn session_title(name: Option<&JsString>) -> JsString {
+        match name.filter(|name| !name.is_empty()) {
+            Some(name) => with_theme(|theme| {
+                theme.fg(ThemeColor::Dim, "[title: ")
+                    + &theme.fg(ThemeColor::Dim, normalize(name))
+                    + &theme.fg(ThemeColor::Dim, "]")
+            }),
+            None => with_theme(|theme| {
+                theme.fg(ThemeColor::Dim, "[title: ")
+                    + &theme.italic(theme.fg(ThemeColor::Dim, "empty"))
+                    + &theme.fg(ThemeColor::Dim, "]")
+            }),
+        }
     }
 
     fn is_foldable(&self, entry_id: &JsString) -> bool {
@@ -538,6 +547,34 @@ impl TreeList {
         }
     }
 
+    fn render_label_timestamp(&self, flat_node: &FlatNode) -> JsString {
+        if self.show_label_timestamps {
+            flat_node
+                .node
+                .label
+                .as_ref()
+                .filter(|label| !label.is_empty())
+                .zip(
+                    flat_node
+                        .node
+                        .label_timestamp
+                        .as_ref()
+                        .filter(|timestamp| !timestamp.is_empty()),
+                )
+                .map(|(_, timestamp)| {
+                    with_theme(|theme| {
+                        theme.fg(
+                            ThemeColor::Muted,
+                            &js_format!("{} ", format_label_timestamp(timestamp, pi_ai::request::now_millis())),
+                        )
+                    })
+                })
+                .unwrap_or_default()
+        } else {
+            JsString::default()
+        }
+    }
+
     fn render_tree_row(&self, i: usize) -> HorizontalViewportRow {
         let flat_index = self.filtered_indices[i];
         let flat_node = &self.flat_nodes[flat_index];
@@ -569,31 +606,7 @@ impl TreeList {
             .filter(|label| !label.is_empty())
             .map(|label| with_theme(|theme| theme.fg(ThemeColor::Warning, &js_format!("[{}] ", normalize(label)))))
             .unwrap_or_default();
-        let label_timestamp = if self.show_label_timestamps {
-            flat_node
-                .node
-                .label
-                .as_ref()
-                .filter(|label| !label.is_empty())
-                .zip(
-                    flat_node
-                        .node
-                        .label_timestamp
-                        .as_ref()
-                        .filter(|timestamp| !timestamp.is_empty()),
-                )
-                .map(|(_, timestamp)| {
-                    with_theme(|theme| {
-                        theme.fg(
-                            ThemeColor::Muted,
-                            &js_format!("{} ", format_label_timestamp(timestamp, pi_ai::request::now_millis())),
-                        )
-                    })
-                })
-                .unwrap_or_default()
-        } else {
-            JsString::default()
-        };
+        let label_timestamp = self.render_label_timestamp(flat_node);
         let content = self
             .get_entry_display_text(&flat_node.node, is_selected)
             .unwrap_or_else(|error| crate::utils::uncaught::throw_native_uncaught(error));

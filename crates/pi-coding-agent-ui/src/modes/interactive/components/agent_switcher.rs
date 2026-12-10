@@ -35,27 +35,25 @@ fn format_agent_id(agent_id: &JsString) -> JsString {
 
 fn build_agent_rows(agents: &[AgentSnapshot]) -> Vec<AgentSwitcherRow> {
     let visible_agent_ids: std::collections::HashSet<&JsString> = agents.iter().map(|agent| &agent.id).collect();
-    let mut children_by_parent_id: Vec<(JsString, Vec<AgentSnapshot>)> = Vec::new();
+    let mut children_by_parent_id: std::collections::HashMap<JsString, Vec<AgentSnapshot>> =
+        std::collections::HashMap::new();
     let mut roots: Vec<AgentSnapshot> = Vec::new();
 
+    let parent_is_visible = |parent_id: &&JsString| visible_agent_ids.contains(parent_id);
     for agent in agents {
-        let parent = agent
-            .parent_id
-            .as_ref()
-            .filter(|parent_id| visible_agent_ids.contains(parent_id));
-        let Some(parent_id) = parent else {
-            roots.push(agent.clone());
-            continue;
-        };
-        match children_by_parent_id.iter_mut().find(|(id, _)| id == parent_id) {
-            Some((_, siblings)) => siblings.push(agent.clone()),
-            None => children_by_parent_id.push((parent_id.to_owned(), vec![agent.clone()])),
+        let parent = agent.parent_id.as_ref().filter(parent_is_visible);
+        match parent {
+            Some(parent_id) => children_by_parent_id
+                .entry(parent_id.to_owned())
+                .or_default()
+                .push(agent.clone()),
+            None => roots.push(agent.clone()),
         }
     }
 
     fn append_agent(
         rows: &mut Vec<AgentSwitcherRow>,
-        children_by_parent_id: &[(JsString, Vec<AgentSnapshot>)],
+        children_by_parent_id: &std::collections::HashMap<JsString, Vec<AgentSnapshot>>,
         agent: &AgentSnapshot,
         prefix: &JsString,
         is_last_sibling: bool,
@@ -71,9 +69,8 @@ fn build_agent_rows(agents: &[AgentSnapshot]) -> Vec<AgentSwitcherRow> {
             tree_prefix,
         });
         let children = children_by_parent_id
-            .iter()
-            .find(|(id, _)| *id == agent.id)
-            .map(|(_, children)| children.as_slice())
+            .get(&agent.id)
+            .map(Vec::as_slice)
             .unwrap_or_default();
         let child_prefix = if is_root {
             JsString::default()

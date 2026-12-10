@@ -37,41 +37,6 @@ fn build_session_tree(sessions: &[SessionInfo]) -> Vec<SessionTreeNode> {
         }
     }
 
-    fn update_latest_activity(index: usize, latest: &mut [f64], children: &[Vec<usize>]) -> f64 {
-        let mut activity = latest[index];
-        for child in &children[index] {
-            let child_activity = update_latest_activity(*child, latest, children);
-            activity = if activity.is_nan() || child_activity.is_nan() {
-                f64::NAN
-            } else {
-                activity.max(child_activity)
-            };
-        }
-        latest[index] = activity;
-        activity
-    }
-
-    fn sort_nodes(index: usize, sessions: &[SessionInfo], latest: &[f64], children: &mut [Vec<usize>]) {
-        let mut node_children = children[index].clone();
-        pi_js_compat::array_sort::js_array_sort(&mut node_children, |left, right| {
-            compare_session_ids(*left, *right, sessions, latest)
-        });
-        for child in &node_children {
-            sort_nodes(*child, sessions, latest, children);
-        }
-        children[index] = node_children;
-    }
-
-    fn materialize(index: usize, sessions: &[SessionInfo], children: &[Vec<usize>]) -> SessionTreeNode {
-        SessionTreeNode {
-            session: sessions[index].clone(),
-            children: children[index]
-                .iter()
-                .map(|child| materialize(*child, sessions, children))
-                .collect(),
-        }
-    }
-
     for root in &roots {
         update_latest_activity(*root, &mut latest_activity, &children);
     }
@@ -85,6 +50,41 @@ fn build_session_tree(sessions: &[SessionInfo]) -> Vec<SessionTreeNode> {
         .iter()
         .map(|root| materialize(*root, sessions, &children))
         .collect()
+}
+
+fn update_latest_activity(index: usize, latest: &mut [f64], children: &[Vec<usize>]) -> f64 {
+    let mut activity = latest[index];
+    for child in &children[index] {
+        let child_activity = update_latest_activity(*child, latest, children);
+        activity = if activity.is_nan() || child_activity.is_nan() {
+            f64::NAN
+        } else {
+            activity.max(child_activity)
+        };
+    }
+    latest[index] = activity;
+    activity
+}
+
+fn sort_nodes(index: usize, sessions: &[SessionInfo], latest: &[f64], children: &mut [Vec<usize>]) {
+    let mut node_children = children[index].clone();
+    pi_js_compat::array_sort::js_array_sort(&mut node_children, |left, right| {
+        compare_session_ids(*left, *right, sessions, latest)
+    });
+    for child in &node_children {
+        sort_nodes(*child, sessions, latest, children);
+    }
+    children[index] = node_children;
+}
+
+fn materialize(index: usize, sessions: &[SessionInfo], children: &[Vec<usize>]) -> SessionTreeNode {
+    SessionTreeNode {
+        session: sessions[index].clone(),
+        children: children[index]
+            .iter()
+            .map(|child| materialize(*child, sessions, children))
+            .collect(),
+    }
 }
 
 fn compare_session_ids(left: usize, right: usize, sessions: &[SessionInfo], latest_activity: &[f64]) -> f64 {
@@ -444,6 +444,23 @@ impl SessionList {
 }
 
 impl SessionList {
+    fn render_session_details(
+        &self,
+        session: &SessionInfo,
+        now: i64,
+    ) -> Result<JsString, pi_js_compat::node_error::NativeNodeError> {
+        let age = format_session_date(session.modified, now);
+        let message_count = session.message_count.to_string();
+        let mut right_part = js_format!("{} {}", message_count, age);
+        if self.show_cwd && !session.cwd.is_empty() {
+            right_part = js_format!("{} {}", shorten_path(&session.cwd)?, right_part);
+        }
+        if self.show_path {
+            right_part = js_format!("{} {}", shorten_path(&session.path)?, right_part);
+        }
+        Ok(pi_tui::utils::blank_control_characters(&right_part))
+    }
+
     fn render_session_row(
         &self,
         node: &FlatSessionNode,
@@ -459,16 +476,7 @@ impl SessionList {
         let has_name = session.name.as_ref().is_some_and(|name| !name.is_empty());
         let display_text = session.name.clone().unwrap_or_else(|| session.first_message.clone());
         let normalized_message = pi_tui::utils::blank_control_characters(&display_text).trim();
-        let age = format_session_date(session.modified, now);
-        let message_count = session.message_count.to_string();
-        let mut right_part = js_format!("{} {}", message_count, age);
-        if self.show_cwd && !session.cwd.is_empty() {
-            right_part = js_format!("{} {}", shorten_path(&session.cwd)?, right_part);
-        }
-        if self.show_path {
-            right_part = js_format!("{} {}", shorten_path(&session.path)?, right_part);
-        }
-        let right_part = pi_tui::utils::blank_control_characters(&right_part);
+        let right_part = self.render_session_details(session, now)?;
         let cursor = if is_selected {
             with_theme(|theme| theme.fg(ThemeColor::Accent, "› "))
         } else {

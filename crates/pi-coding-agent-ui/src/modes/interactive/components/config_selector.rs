@@ -299,56 +299,9 @@ impl ResourceList {
             .max(0) as usize;
         let end_index = (start_index + max_visible).min(self.filtered_items.len());
 
-        for index in start_index..end_index {
-            let entry = self.filtered_items[index];
+        for (index, &entry) in self.filtered_items.iter().enumerate().take(end_index).skip(start_index) {
             let is_selected = index == self.selected_index;
-            match entry {
-                FlatEntry::Group(group_index) => {
-                    let group = &self.groups()[group_index];
-                    let group_line = with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold(&group.label)));
-                    lines.push(truncate_to_width_with(
-                        &js_format!("  {}", group_line),
-                        width,
-                        "",
-                        false,
-                    ));
-                }
-                FlatEntry::Subgroup(group_index, subgroup_index) => {
-                    let group = &self.groups()[group_index];
-                    let subgroup = &group.subgroups[subgroup_index];
-                    let subgroup_line = with_theme(|theme| theme.fg(ThemeColor::Muted, &subgroup.label));
-                    lines.push(truncate_to_width_with(
-                        &js_format!("    {}", subgroup_line),
-                        width,
-                        "",
-                        false,
-                    ));
-                }
-                FlatEntry::Item(group_index, subgroup_index, item_index) => {
-                    let item = self.groups()[group_index].subgroups[subgroup_index].items[item_index].clone();
-                    let cursor = if is_selected { "> " } else { "  " };
-                    let name = with_theme(|theme| {
-                        if is_selected {
-                            theme.bold(&item.display_name)
-                        } else {
-                            item.display_name.clone()
-                        }
-                    });
-                    let checkbox = with_theme(|theme| {
-                        if item.enabled {
-                            theme.fg(ThemeColor::Success, "[x]")
-                        } else {
-                            theme.fg(ThemeColor::Dim, "[ ]")
-                        }
-                    });
-                    lines.push(truncate_to_width_with(
-                        &js_format!("{}    {} {}", cursor, checkbox, name),
-                        width,
-                        "...",
-                        false,
-                    ));
-                }
-            }
+            lines.push(self.render_entry(entry, is_selected, width));
         }
 
         if start_index > 0 || end_index < self.filtered_items.len() {
@@ -370,6 +323,41 @@ impl ResourceList {
             }));
         }
         lines
+    }
+
+    fn render_entry(&self, entry: FlatEntry, is_selected: bool, width: usize) -> JsString {
+        match entry {
+            FlatEntry::Group(group_index) => {
+                let group = &self.groups()[group_index];
+                let group_line = with_theme(|theme| theme.fg(ThemeColor::Accent, theme.bold(&group.label)));
+                truncate_to_width_with(&js_format!("  {}", group_line), width, "", false)
+            }
+            FlatEntry::Subgroup(group_index, subgroup_index) => {
+                let group = &self.groups()[group_index];
+                let subgroup = &group.subgroups[subgroup_index];
+                let subgroup_line = with_theme(|theme| theme.fg(ThemeColor::Muted, &subgroup.label));
+                truncate_to_width_with(&js_format!("    {}", subgroup_line), width, "", false)
+            }
+            FlatEntry::Item(group_index, subgroup_index, item_index) => {
+                let item = self.groups()[group_index].subgroups[subgroup_index].items[item_index].clone();
+                let cursor = if is_selected { "> " } else { "  " };
+                let name = with_theme(|theme| {
+                    if is_selected {
+                        theme.bold(&item.display_name)
+                    } else {
+                        item.display_name.clone()
+                    }
+                });
+                let checkbox = with_theme(|theme| {
+                    if item.enabled {
+                        theme.fg(ThemeColor::Success, "[x]")
+                    } else {
+                        theme.fg(ThemeColor::Dim, "[ ]")
+                    }
+                });
+                truncate_to_width_with(&js_format!("{}    {} {}", cursor, checkbox, name), width, "...", false)
+            }
+        }
     }
 
     fn move_page_up(&mut self) {
@@ -395,6 +383,18 @@ impl ResourceList {
         }
         if matches!(self.filtered_items[target], FlatEntry::Item(_, _, _)) {
             self.selected_index = target;
+        }
+    }
+
+    fn toggle_selected_item(&mut self) {
+        let Some(item) = self.selected_item().cloned() else {
+            return;
+        };
+        let new_enabled = !item.enabled;
+        self.toggle_resource(&item, new_enabled);
+        self.update_item(&item.path, item.resource_type, new_enabled);
+        if let Some(on_toggle) = &self.on_toggle {
+            on_toggle(&item.path, new_enabled);
         }
     }
 
@@ -429,15 +429,7 @@ impl ResourceList {
             return;
         }
         if data == " " || keybindings.matches(data, "tui.select.confirm") {
-            let Some(item) = self.selected_item().cloned() else {
-                return;
-            };
-            let new_enabled = !item.enabled;
-            self.toggle_resource(&item, new_enabled);
-            self.update_item(&item.path, item.resource_type, new_enabled);
-            if let Some(on_toggle) = &self.on_toggle {
-                on_toggle(&item.path, new_enabled);
-            }
+            self.toggle_selected_item();
             return;
         }
         let previous_query = self.search_input.get_value().clone();

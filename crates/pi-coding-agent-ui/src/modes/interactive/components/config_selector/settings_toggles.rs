@@ -171,21 +171,15 @@ impl ResourceList {
     }
 
     fn get_resource_pattern(&self, item: &ResourceItem) -> JsString {
-        let base_dir = item
-            .metadata
-            .base_dir
-            .clone()
-            .unwrap_or_else(|| self.get_top_level_base_dir(item.metadata.scope));
-        relative_path(&base_dir, &item.path)
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught("Error", error.message().clone()))
+        Self::resource_pattern(item, || self.get_top_level_base_dir(item.metadata.scope))
     }
 
     fn get_package_resource_pattern(item: &ResourceItem) -> JsString {
-        let base_dir = item
-            .metadata
-            .base_dir
-            .clone()
-            .unwrap_or_else(|| node_dirname(&item.path));
+        Self::resource_pattern(item, || node_dirname(&item.path))
+    }
+
+    fn resource_pattern(item: &ResourceItem, default_base_dir: impl FnOnce() -> JsString) -> JsString {
+        let base_dir = item.metadata.base_dir.clone().unwrap_or_else(default_base_dir);
         relative_path(&base_dir, &item.path)
             .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught("Error", error.message().clone()))
     }

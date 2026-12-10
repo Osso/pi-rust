@@ -715,49 +715,50 @@ impl ToolExecutionComponent {
             self.container.remove_child(&spacer);
         }
 
-        if let Some(result) = &self.result
-            && !self.hide_output
-        {
-            let capabilities = get_capabilities();
-            let images = image_blocks(&result.content);
-            for (index, image) in images.iter().enumerate() {
-                if capabilities.images.is_some()
-                    && self.show_images
-                    && !image.data.is_empty()
-                    && !image.mime_type.is_empty()
-                {
-                    let converted = self.converted_images.get(&index).filter(|cached| {
-                        cached.source_data == image.data && cached.source_mime_type == image.mime_type
-                    });
-                    let image_data = converted.map_or(image.data.as_str(), |cached| cached.converted.data.as_str());
-                    let image_mime_type =
-                        converted.map_or(image.mime_type.as_str(), |cached| cached.converted.mime_type.as_str());
-                    if capabilities.images == Some(ImageProtocol::Kitty) && image_mime_type != "image/png" {
-                        continue;
-                    }
-
-                    let spacer: ComponentRef = Rc::new(RefCell::new(Spacer::new(1)));
-                    self.container.add_child(Rc::clone(&spacer));
-                    self.image_spacers.push(spacer);
-                    let fallback_theme = Rc::new(ImageTheme {
-                        fallback_color: Rc::new(|text: &JsString| {
-                            with_theme(|theme| theme.fg(ThemeColor::ToolOutput, text))
-                        }),
-                    });
-                    let image_component: ComponentRef = Rc::new(RefCell::new(Image::new(
-                        image_data,
-                        image_mime_type,
-                        fallback_theme,
-                        ImageOptions {
-                            max_width_cells: Some(self.image_width_cells),
-                            ..Default::default()
-                        },
-                        None,
-                    )));
-                    self.image_components.push(Rc::clone(&image_component));
-                    self.container.add_child(image_component);
-                }
+        let Some(result) = &self.result else {
+            return;
+        };
+        if self.hide_output {
+            return;
+        }
+        let capabilities = get_capabilities();
+        let images = image_blocks(&result.content);
+        if capabilities.images.is_none() || !self.show_images {
+            return;
+        }
+        for (index, image) in images.iter().enumerate() {
+            if image.data.is_empty() || image.mime_type.is_empty() {
+                continue;
             }
+            let converted = self
+                .converted_images
+                .get(&index)
+                .filter(|cached| cached.source_data == image.data && cached.source_mime_type == image.mime_type);
+            let image_data = converted.map_or(image.data.as_str(), |cached| cached.converted.data.as_str());
+            let image_mime_type =
+                converted.map_or(image.mime_type.as_str(), |cached| cached.converted.mime_type.as_str());
+            if capabilities.images == Some(ImageProtocol::Kitty) && image_mime_type != "image/png" {
+                continue;
+            }
+
+            let spacer: ComponentRef = Rc::new(RefCell::new(Spacer::new(1)));
+            self.container.add_child(Rc::clone(&spacer));
+            self.image_spacers.push(spacer);
+            let fallback_theme = Rc::new(ImageTheme {
+                fallback_color: Rc::new(|text: &JsString| with_theme(|theme| theme.fg(ThemeColor::ToolOutput, text))),
+            });
+            let image_component: ComponentRef = Rc::new(RefCell::new(Image::new(
+                image_data,
+                image_mime_type,
+                fallback_theme,
+                ImageOptions {
+                    max_width_cells: Some(self.image_width_cells),
+                    ..Default::default()
+                },
+                None,
+            )));
+            self.image_components.push(Rc::clone(&image_component));
+            self.container.add_child(image_component);
         }
     }
 

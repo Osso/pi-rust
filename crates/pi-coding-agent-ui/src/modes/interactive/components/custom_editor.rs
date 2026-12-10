@@ -226,17 +226,7 @@ impl CustomEditor {
         }
 
         if self.keybindings.matches(data, "app.interrupt") {
-            if !self.editor.is_showing_autocomplete() && !self.editor.is_history_search_active() {
-                let handler = self
-                    .on_escape
-                    .clone()
-                    .or_else(|| self.action_handlers.get("app.interrupt").map(as_action_fn));
-                if handler.is_some() {
-                    return dispatch_consumed(handler);
-                }
-            }
-            self.editor.handle_input(data);
-            return EditorInput::Complete;
+            return self.dispatch_interrupt(data);
         }
 
         if self.keybindings.matches(data, "app.exit") && self.editor.get_text().is_empty() {
@@ -269,6 +259,20 @@ impl CustomEditor {
         }
 
         self.dispatch_action(data, 0)
+    }
+
+    fn dispatch_interrupt(&mut self, data: &JsString) -> EditorInput {
+        if !self.editor.is_showing_autocomplete() && !self.editor.is_history_search_active() {
+            let handler = self
+                .on_escape
+                .clone()
+                .or_else(|| self.action_handlers.get("app.interrupt").map(as_action_fn));
+            if handler.is_some() {
+                return dispatch_consumed(handler);
+            }
+        }
+        self.editor.handle_input(data);
+        EditorInput::Complete
     }
 
     fn dispatch_action(&mut self, data: &JsString, start: usize) -> EditorInput {

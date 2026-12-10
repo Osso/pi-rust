@@ -718,21 +718,26 @@ impl SessionSelectorComponent {
         }
         Ok(())
     }
-    fn poll_tasks(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), JsString>> {
-        loop {
-            let mut completed = false;
-            let mut error = None;
-            for mut task in std::mem::take(&mut self.tasks) {
-                match task.as_mut().poll(cx) {
-                    Poll::Pending => self.tasks.push(task),
-                    Poll::Ready(completion) => {
-                        completed = true;
-                        if let Err(cause) = self.complete_task(completion) {
-                            error = Some(cause);
-                        }
+    fn poll_task_batch(&mut self, cx: &mut Context<'_>) -> (bool, Option<JsString>) {
+        let mut completed = false;
+        let mut error = None;
+        for mut task in std::mem::take(&mut self.tasks) {
+            match task.as_mut().poll(cx) {
+                Poll::Pending => self.tasks.push(task),
+                Poll::Ready(completion) => {
+                    completed = true;
+                    if let Err(cause) = self.complete_task(completion) {
+                        error = Some(cause);
                     }
                 }
             }
+        }
+        (completed, error)
+    }
+
+    fn poll_tasks(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), JsString>> {
+        loop {
+            let (completed, error) = self.poll_task_batch(cx);
             if let Some(error) = error {
                 return Poll::Ready(Err(error));
             }

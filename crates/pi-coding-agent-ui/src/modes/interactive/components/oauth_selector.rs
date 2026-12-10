@@ -43,6 +43,17 @@ fn auth_type_query_value(auth_type: LoginAuthType) -> &'static str {
 
 pub type GetAuthStatus = Rc<dyn Fn(&str) -> crate::core::auth_storage::AuthStatus>;
 
+fn api_key_status_label(status: crate::core::auth_storage::AuthStatus) -> Option<JsString> {
+    match status.source.as_deref() {
+        Some("environment") => Some(js_format!("env: {}", status.label.unwrap_or_else(|| "API key".into()))),
+        Some("runtime") => Some("runtime API key".into()),
+        Some("fallback") => Some("custom API key".into()),
+        Some("models_json_key") => Some("key in models.json".into()),
+        Some("models_json_command") => Some("command in models.json".into()),
+        _ => None,
+    }
+}
+
 fn format_status_indicator(
     provider: &AuthSelectorProvider,
     auth_storage: &AuthStorage,
@@ -71,14 +82,7 @@ fn format_status_indicator(
             || auth_storage.get_auth_status(&provider.id),
             |get_status| get_status(&provider.id),
         );
-        match status.source.as_deref() {
-            Some("environment") => Some(js_format!("env: {}", status.label.unwrap_or_else(|| "API key".into()))),
-            Some("runtime") => Some("runtime API key".into()),
-            Some("fallback") => Some("custom API key".into()),
-            Some("models_json_key") => Some("key in models.json".into()),
-            Some("models_json_command") => Some("command in models.json".into()),
-            _ => None,
-        }
+        api_key_status_label(status)
     } else {
         None
     };

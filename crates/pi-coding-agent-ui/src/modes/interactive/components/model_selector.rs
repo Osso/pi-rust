@@ -128,13 +128,7 @@ impl ModelSelectorComponent {
                 match models {
                     Ok(models) => {
                         selector.publish_models(models);
-                        // The query may have changed while the models loaded.
-                        let query = selector.search_input.borrow().get_value().clone();
-                        if query.is_empty() {
-                            selector.update_list();
-                        } else {
-                            selector.filter_models(&query);
-                        }
+                        selector.refresh_search_results();
                     }
                     Err(error) => {
                         selector.error_message = Some(error.message);
@@ -146,6 +140,16 @@ impl ModelSelectorComponent {
             ui.request_render();
         });
         selector
+    }
+
+    fn refresh_search_results(&mut self) {
+        // The query may have changed while the models loaded.
+        let query = self.search_input.borrow().get_value().clone();
+        if query.is_empty() {
+            self.update_list();
+        } else {
+            self.filter_models(&query);
+        }
     }
 
     fn mount_children(&mut self) {

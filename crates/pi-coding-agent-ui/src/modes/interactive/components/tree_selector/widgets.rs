@@ -121,6 +121,15 @@ fn compact_raw_keys(keys: &[JsString]) -> JsString {
     JsString::join(keys, "/")
 }
 
+fn indent_help_item(item: &JsString, width: usize) -> JsString {
+    let indented = js_format!("  {}", item);
+    if visible_width(&indented) <= width {
+        indented
+    } else {
+        item.clone()
+    }
+}
+
 /// Component that renders tree help as semantic rows with chunk-aware wrapping.
 pub struct TreeHelp;
 
@@ -141,19 +150,13 @@ impl Component for TreeHelp {
             .collect();
 
         let available_width = width.max(1);
-        let indent = "  ";
         let separator = " · ";
         let mut lines: Vec<JsString> = Vec::new();
         let mut current_line = JsString::default();
 
         for item in items {
             let candidate = if current_line.is_empty() {
-                let indented = js_format!("{}{}", indent, item);
-                if visible_width(&indented) <= available_width {
-                    indented
-                } else {
-                    item.clone()
-                }
+                indent_help_item(&item, available_width)
             } else {
                 js_format!("{}{}{}", current_line, separator, item)
             };
@@ -163,12 +166,7 @@ impl Component for TreeHelp {
             }
 
             lines.extend(wrap_text_with_ansi(current_line.trim_end(), available_width));
-            let indented = js_format!("{}{}", indent, item);
-            current_line = if visible_width(&indented) <= available_width {
-                indented
-            } else {
-                item
-            };
+            current_line = indent_help_item(&item, available_width);
         }
 
         if !current_line.is_empty() {
