@@ -1,5 +1,6 @@
 //! Remote children are ordinary server workers, reattached after a parent restart.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use pi_agent_core::agent::types::AgentMessage;
@@ -25,19 +26,35 @@ struct RemoteChildSession {
     agent_id: JsString,
     host: JsString,
     session_id: JsString,
-    runtime_instance_id: JsString,
+    runtime_instance_id: Arc<Mutex<JsString>>,
     parent_address: Option<JsString>,
-    settled: watch::Receiver<u64>,
+    events: watch::Receiver<ChildEvents>,
+    /// The `relinks` count the current attachment was made after.
+    attached_after: Arc<AtomicU64>,
     messages: Arc<Mutex<Vec<Arc<AgentMessage>>>>,
+}
+
+/// Counts the child's settled runs and its host's returns to the hub after a link drop.
+/// A returning spoke has dropped the hub's attachments, so the child's events stop until reattached.
+#[derive(Clone, Copy, Default)]
+struct ChildEvents {
+    settled: u64,
+    relinks: u64,
 }
 
 impl RemoteChildSession {
     fn new(input: RemoteChildAttachment, runtime_instance_id: JsString) -> Self {
-        let (settled, received) = watch::channel(0);
-        let session_id = input.session_id.clone();
+        let (events, received) = watch::channel(ChildEvents::default());
+        let (session_id, host) = (input.session_id.clone(), input.host.clone());
+        let offline = AtomicBool::new(false);
         input.hub.on_frame(Arc::new(move |frame| {
             if is_settled_event(frame, &session_id) {
-                settled.send_modify(|runs| *runs += 1);
+                events.send_modify(|events| events.settled += 1);
+            } else if let Some(online) = host_link_status(frame, &host) {
+                let was_offline = offline.swap(!online, Ordering::SeqCst);
+                if online && was_offline {
+                    events.send_modify(|events| events.relinks += 1);
+                }
             }
         }));
         Self {
@@ -46,14 +63,35 @@ impl RemoteChildSession {
             agent_id: input.agent_id,
             host: input.host,
             session_id: input.session_id,
-            runtime_instance_id,
+            runtime_instance_id: Arc::new(Mutex::new(runtime_instance_id)),
             parent_address: input.parent_address,
-            settled: received,
+            events: received,
+            attached_after: Arc::new(AtomicU64::new(0)),
             messages: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
+    async fn reattach_after_relink(&self) -> Result<(), JsString> {
+        let relinks = self.events.borrow().relinks;
+        if self.attached_after.load(Ordering::SeqCst) >= relinks {
+            return Ok(());
+        }
+        let runtime_instance_id = attach_session(&self.hub, &self.host, &self.session_id).await?;
+        *self
+            .runtime_instance_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = runtime_instance_id;
+        self.attached_after.fetch_max(relinks, Ordering::SeqCst);
+        Ok(())
+    }
+
     async fn rpc(&self, command: JsValue) -> Result<JsValue, JsString> {
+        self.reattach_after_relink().await?;
+        let runtime_instance_id = self
+            .runtime_instance_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
         let data = self
             .hub
             .request(
@@ -61,7 +99,7 @@ impl RemoteChildSession {
                 pi_js_compat::js_json!({
                     "hostId": self.host,
                     "sessionId": self.session_id,
-                    "runtimeInstanceId": self.runtime_instance_id,
+                    "runtimeInstanceId": runtime_instance_id,
                     "command": command,
                 }),
             )
@@ -86,18 +124,22 @@ impl RemoteChildSession {
             .ok_or_else(|| "Remote child RPC response is missing".into())
     }
 
-    async fn wait_for_settled_run(&self, seen: u64) -> Result<(), JsString> {
-        let mut settled = self.settled.clone();
+    /// Returns true for a settled run, false when the host relinked and the run may have
+    /// settled unseen.
+    async fn wait_for_settled_run(&self, seen: ChildEvents) -> Result<bool, JsString> {
+        let mut events = self.events.clone();
         tokio::select! {
             biased;
             error = self.hub.wait_closed() => Err(error),
-            result = settled.wait_for(|runs| *runs > seen) => result.map(|_| ()).map_err(|_| "Connection to pi server hub closed".into()),
+            result = events.wait_for(|now| now.settled > seen.settled || now.relinks > seen.relinks) => result
+                .map(|now| now.settled > seen.settled)
+                .map_err(|_| "Connection to pi server hub closed".into()),
         }
     }
 
     async fn wait_for_idle(&self) -> Result<(), JsString> {
         loop {
-            let seen = *self.settled.borrow();
+            let seen = *self.events.borrow();
             let state = self.rpc(pi_js_compat::js_json!({"type":"get_state"})).await?;
             if state
                 .get("data")
@@ -113,11 +155,13 @@ impl RemoteChildSession {
 
     async fn run_prompt(&self, text: JsString) -> Result<(), JsString> {
         if let Some(parent_address) = self.parent_address.as_ref() {
-            let seen = *self.settled.borrow();
+            let seen = *self.events.borrow();
             let message = text + "\n\n" + parent_address;
             self.rpc(pi_js_compat::js_json!({"type":"prompt", "message":message}))
                 .await?;
-            self.wait_for_settled_run(seen).await?;
+            if !self.wait_for_settled_run(seen).await? {
+                self.wait_for_idle().await?;
+            }
         } else {
             self.wait_for_idle().await?;
         }
@@ -207,6 +251,28 @@ fn is_settled_event(frame: &JsValue, session_id: &JsString) -> bool {
             .is_some_and(|kind| kind == "agent_settled")
 }
 
+/// `Some(online)` for a hub `machine_updated` frame about `host`.
+fn host_link_status(frame: &JsValue, host: &JsString) -> Option<bool> {
+    if frame.get("type").and_then(JsValue::as_string)? != "machine_updated" {
+        return None;
+    }
+    let machine = frame.get("machine")?;
+    if machine.get("hostId").and_then(JsValue::as_string)? != host {
+        return None;
+    }
+    Some(machine.get("status").and_then(JsValue::as_string)? == "online")
+}
+
+async fn attach_session(hub: &HubConnection, host: &JsString, session_id: &JsString) -> Result<JsString, JsString> {
+    let attached = hub
+        .request(
+            "attach_session",
+            pi_js_compat::js_json!({"hostId":host,"sessionId":session_id,"mode":"control"}),
+        )
+        .await?;
+    field_string(attached.get("runtimeInstanceId"))
+}
+
 impl ChildAgentSession for RemoteChildSession {
     fn abort(&self) {
         // A parent restart aborts local dispatch ownership but must leave the remote worker running.
@@ -277,15 +343,11 @@ struct RemoteChildAttachment {
 }
 
 async fn attach_remote_child(input: RemoteChildAttachment) -> Result<Arc<dyn ChildAgentSession>, JsString> {
-    let attached = input
-        .hub
-        .request(
-            "attach_session",
-            pi_js_compat::js_json!({"hostId":input.host,"sessionId":input.session_id,"mode":"control"}),
-        )
-        .await?;
-    let runtime_instance_id = field_string(attached.get("runtimeInstanceId"))?;
-    Ok(Arc::new(RemoteChildSession::new(input, runtime_instance_id)))
+    let runtime_instance_id = attach_session(&input.hub, &input.host, &input.session_id).await?;
+    let child = RemoteChildSession::new(input, runtime_instance_id);
+    // Subscribes this connection to `machine_updated`, which reports the host's link drops.
+    child.hub.request("list_machines", pi_js_compat::js_json!({})).await?;
+    Ok(Arc::new(child))
 }
 
 fn describe_parent_address(ctx: &ExtensionContext) -> Result<JsString, JsString> {

@@ -25,6 +25,9 @@ mod move_eligibility;
 #[path = "server_remote/remote_set_model.rs"]
 mod remote_set_model;
 
+#[path = "server_remote/spoke_relink.rs"]
+mod spoke_relink;
+
 struct ModelRequest {
     stream: TcpStream,
     body: Value,

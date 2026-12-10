@@ -154,6 +154,7 @@ fn reply_to_frame(frame: &Scalar, case: Scenario) -> (Scalar, bool) {
         ("session_rpc", Some("get_state")) => scalar!({"response":{"success":true,"data":{"isStreaming":false}}}),
         ("session_rpc", Some("get_messages")) => scalar!({"response":{"success":true,"data":{"messages":[]}}}),
         ("session_rpc", Some("prompt")) => scalar!({"response":{"success":true}}),
+        ("list_machines", _) => scalar!({"machines":[]}),
         ("hello" | "store_remote_grant" | "stop_session", _) => scalar!({}),
         _ => panic!("unexpected request on the inert transport"),
     };
@@ -250,7 +251,7 @@ fn expected_commands(case: Scenario) -> Vec<&'static str> {
         return match case.fail_at {
             Some("hello") => vec!["hello"],
             Some("attach_session") => vec!["hello", "attach_session"],
-            None => vec!["hello", "attach_session", "get_state", "get_messages"],
+            None => vec!["hello", "attach_session", "list_machines", "get_state", "get_messages"],
             _ => panic!("unknown reattach case"),
         };
     }
@@ -268,7 +269,7 @@ fn expected_commands(case: Scenario) -> Vec<&'static str> {
     if case.fail_at == Some("attach_session") {
         return commands;
     }
-    commands.extend(["prompt", "get_messages", "stop_session"]);
+    commands.extend(["list_machines", "prompt", "get_messages", "stop_session"]);
     commands
 }
 

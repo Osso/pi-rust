@@ -6,10 +6,10 @@ use serde_json::json;
 use super::move_eligibility::{Client, Machine, Session, wait_online};
 use super::{Model, ModelRequest};
 
-const PARENT_MARK: &str = "PARENT-MARK-7";
-const CHILD_MARK: &str = "CHILD-MARK-9";
+pub(super) const PARENT_MARK: &str = "PARENT-MARK-7";
+pub(super) const CHILD_MARK: &str = "CHILD-MARK-9";
 
-fn is_parent(request: &ModelRequest) -> bool {
+pub(super) fn is_parent(request: &ModelRequest) -> bool {
     request.body.to_string().contains(PARENT_MARK)
 }
 
@@ -30,7 +30,7 @@ fn spawned_agent_id(request: &ModelRequest) -> String {
 }
 
 /// One request from each session, in either order.
-async fn parent_and_child(model: &mut Model) -> (ModelRequest, ModelRequest) {
+pub(super) async fn parent_and_child(model: &mut Model) -> (ModelRequest, ModelRequest) {
     let first = model.next().await;
     let second = model.next().await;
     match (is_parent(&first), is_parent(&second)) {

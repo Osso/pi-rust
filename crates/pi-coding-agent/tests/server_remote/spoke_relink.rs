@@ -1,0 +1,135 @@
+//! A spoke whose hub link drops and returns, across real daemons and workers.
+//! Incident 2026-12-10: the aso link to the hub died mid-run and was relinked by the spoke.
+
+use serde_json::{Value, json};
+
+use super::Model;
+use super::ModelRequest;
+use super::move_eligibility::{Client, Daemon, Machine, Session, wait_online};
+use super::remote_set_model::{CHILD_MARK, PARENT_MARK, is_parent, parent_and_child};
+
+const SPOKE: &str = "spoke-id";
+
+struct LinkedPair {
+    model: Model,
+    spoke_machine: Machine,
+    hub: Daemon,
+    spoke: Daemon,
+    /// Kept open so the spoke daemon serves the whole test.
+    spoke_client: Client,
+    watcher: Client,
+    prompt: tokio::task::JoinHandle<Value>,
+    _hub_machine: Machine,
+}
+
+impl LinkedPair {
+    /// Hub and spoke daemons with a parent session on the hub that runs a prompt.
+    async fn prompting_parent() -> Self {
+        let model = Model::new().await;
+        let hub_machine = Machine::new("hub-id", model.endpoint, None);
+        let spoke_machine = Machine::new(SPOKE, model.endpoint, Some(&hub_machine));
+        let (hub, mut hub_client) = hub_machine.start_daemon().await;
+        let (spoke, spoke_client) = spoke_machine.start_daemon().await;
+        wait_online(&mut hub_client, SPOKE).await;
+        let mut watcher = hub_machine.connect().await;
+        watcher.checked("list_machines", json!({})).await;
+        let parent = Session::start(&mut hub_client, json!(hub_machine.path("work")), false).await;
+        let prompt = tokio::spawn(async move {
+            let command = json!({"type":"prompt","message":format!("{PARENT_MARK} delegate")});
+            let fields = json!({"sessionId":parent.id,"runtimeInstanceId":parent.runtime,"command":command});
+            hub_client.request("session_rpc", fields).await
+        });
+        Self {
+            model,
+            spoke_machine,
+            hub,
+            spoke,
+            spoke_client,
+            watcher,
+            prompt,
+            _hub_machine: hub_machine,
+        }
+    }
+
+    async fn drop_link(&mut self) {
+        self.spoke_machine.kill_hub_link();
+        self.watcher.wait_machine_status(SPOKE, "offline").await;
+    }
+
+    async fn wait_relinked(&mut self) {
+        self.watcher.wait_machine_status(SPOKE, "online").await;
+    }
+
+    async fn finish(self) {
+        let reply = self.prompt.await.expect("prompt task");
+        assert_eq!(reply["success"], true, "{reply}");
+        drop((self.spoke_client, self.watcher));
+        self.spoke.stop().await;
+        self.hub.stop().await;
+        self.model.finish().await.unwrap();
+    }
+}
+
+fn last_message(request: &ModelRequest) -> String {
+    request.body["messages"]
+        .as_array()
+        .and_then(|messages| messages.last())
+        .expect("the request has messages")
+        .to_string()
+}
+
+/// The cached tool worker kept running on the spoke, but the relinked spoke forgot the hub's
+/// attachment: calls failed with `session_rpc failed: not_attached` until the parent restarted.
+#[tokio::test]
+async fn a_remote_tool_call_after_the_spoke_relinks_reattaches_its_cached_worker() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let work = pair.spoke_machine.path("work");
+    let bash = |text: &str| json!({"command":format!("echo {text}"), "host":SPOKE, "cwd":work});
+    pair.model.next().await.respond(None, "bash", bash("first-run")).await;
+    let second = pair.model.next().await;
+    assert!(last_message(&second).contains("first-run"), "{}", last_message(&second));
+
+    pair.drop_link().await;
+    pair.wait_relinked().await;
+    second.respond(None, "bash", bash("second-run")).await;
+    let third = pair.model.next().await;
+    let result = last_message(&third);
+    assert!(
+        result.contains("second-run"),
+        "the cached worker ran the call: {result}"
+    );
+    third
+        .respond(Some("Both commands ran."), "end_turn", json!({"reason":"done"}))
+        .await;
+    pair.finish().await;
+}
+
+/// The child's `agent_settled` went out while the hub had no attachment on the spoke, so the
+/// parent showed the finished child as running forever.
+#[tokio::test]
+async fn a_remote_child_that_settles_while_its_spoke_is_unlinked_still_reports_its_reply() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let spawn = json!({"prompt":format!("{CHILD_MARK} work"), "host":SPOKE, "cwd":pair.spoke_machine.path("work")});
+    pair.model.next().await.respond(None, "spawn_agent", spawn).await;
+    let (after_spawn, child) = parent_and_child(&mut pair.model).await;
+    after_spawn
+        .respond(Some("The child is working."), "end_turn", json!({"reason":"waiting"}))
+        .await;
+
+    pair.drop_link().await;
+    child
+        .respond(Some("CHILD-REPLY-42"), "end_turn", json!({"reason":"done"}))
+        .await;
+    pair.wait_relinked().await;
+    let woken = pair.model.next().await;
+    assert!(is_parent(&woken), "only the parent asks again: {}", woken.body);
+    assert!(
+        woken.body["messages"].to_string().contains("CHILD-REPLY-42"),
+        "the parent receives the child's reply: {}",
+        woken.body["messages"]
+    );
+    woken
+        .respond(Some("The child finished."), "end_turn", json!({"reason":"done"}))
+        .await;
+    pair.finish().await;
+}

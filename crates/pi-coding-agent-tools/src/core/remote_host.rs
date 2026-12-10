@@ -28,6 +28,8 @@ use crate::core::extensions::types::{ExtensionContext, HandlerError};
 
 const HUB_CLOSED: &str = "Connection to pi server hub closed";
 const CALL_ABORTED: &str = "Remote tool call aborted";
+/// `hub_response` text for a request from a client the target server no longer has attached.
+const NOT_ATTACHED: &str = "session_rpc failed: not_attached:";
 type RequestReply = Result<JsValue, JsString>;
 type FrameListener = Arc<dyn Fn(&JsValue) + Send + Sync>;
 
@@ -462,15 +464,39 @@ async fn attach_remote_tool_session(
         .ok_or_else(|| js_format!("Could not attach to a session on host {}", host))
 }
 
+/// A spoke that relinks to the hub forgets the hub's attachments; the worker keeps running.
+async fn call_remote_tool_reattaching(
+    cached: &CachedRemoteToolSession,
+    tool_name: &str,
+    params: JsValue,
+) -> Result<Option<AgentToolResult>, JsString> {
+    match call_remote_tool_on_session(cached, tool_name, params.clone()).await {
+        Err(error) if error.to_utf8_lossy().starts_with(NOT_ATTACHED) => {
+            let session_id = cached.session().session_id;
+            let runtime_id = attach_remote_tool_session(&cached.hub, &cached.host, &session_id).await?;
+            lock(&cached.session).runtime_instance_id = runtime_id;
+            call_remote_tool_on_session(cached, tool_name, params).await
+        }
+        result => result,
+    }
+}
+
 async fn call_remote_tool_on_session(
     cached: &CachedRemoteToolSession,
     tool_name: &str,
     params: JsValue,
 ) -> Result<Option<AgentToolResult>, JsString> {
-    let response = cached.hub.request("session_rpc", pi_js_compat::js_json!({
-        "hostId":cached.host,"sessionId":cached.session.session_id,"runtimeInstanceId":cached.session.runtime_instance_id,
-        "command":{"type":"call_tool","toolName":tool_name,"params":params}
-    })).await?;
+    let session = cached.session();
+    let response = cached
+        .hub
+        .request(
+            "session_rpc",
+            pi_js_compat::js_json!({
+                "hostId":cached.host,"sessionId":session.session_id,"runtimeInstanceId":session.runtime_instance_id,
+                "command":{"type":"call_tool","toolName":tool_name,"params":params}
+            }),
+        )
+        .await?;
     let rpc_response = response.get("response");
     if rpc_response
         .and_then(|response| response.get("success"))
@@ -503,7 +529,13 @@ async fn stop_remote_tool_session(hub: &HubConnection, host: &JsString, session:
 struct CachedRemoteToolSession {
     hub: HubConnection,
     host: JsString,
-    session: RemoteToolSession,
+    session: Mutex<RemoteToolSession>,
+}
+
+impl CachedRemoteToolSession {
+    fn session(&self) -> RemoteToolSession {
+        lock(&self.session).clone()
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -537,7 +569,11 @@ async fn open_cached_remote_tool_session(
 ) -> Result<Arc<CachedRemoteToolSession>, JsString> {
     let hub = HubConnection::open(&ctx).await?;
     match start_remote_tool_session(&hub, &ctx, &host, &cwd).await {
-        Ok(session) => Ok(Arc::new(CachedRemoteToolSession { hub, host, session })),
+        Ok(session) => Ok(Arc::new(CachedRemoteToolSession {
+            hub,
+            host,
+            session: Mutex::new(session),
+        })),
         Err(error) => {
             hub.close();
             Err(error)
@@ -578,7 +614,7 @@ async fn close_remote_tool_session(entry: CacheEntry) {
         return;
     };
     if !cached.hub.is_closed() {
-        stop_remote_tool_session(&cached.hub, &cached.host, &cached.session).await;
+        stop_remote_tool_session(&cached.hub, &cached.host, &cached.session()).await;
     }
     cached.hub.close();
 }
@@ -622,7 +658,7 @@ async fn call_or_abort(
 ) -> Result<Option<AgentToolResult>, JsString> {
     let call = async {
         let cached = entry.as_ref().clone().await?;
-        call_remote_tool_on_session(&cached, tool_name, params).await
+        call_remote_tool_reattaching(&cached, tool_name, params).await
     };
     match signal {
         Some(signal) => tokio::select! { result = call => result, _ = signal.wait() => Err(CALL_ABORTED.into()) },

@@ -24,7 +24,10 @@ impl Machine {
             std::fs::create_dir_all(root.path().join(directory)).unwrap();
         }
         let server = match hub {
-            Some(hub) => json!({"hub":hub.host,"hubCommand":hub.connector_argv(&hub.path("run"))}),
+            Some(hub) => {
+                let connector = hub.connector_argv(&hub.path("run"));
+                json!({"hub":hub.host,"hubCommand":recording_link_pid(&root.path().join("link.pid"), connector)})
+            }
             None => json!({"hub":host}),
         };
         let settings = json!({
@@ -46,6 +49,22 @@ impl Machine {
 
     fn socket_path(&self) -> PathBuf {
         self.path("run/pi/server.sock")
+    }
+
+    /// Another control connection to this machine's daemon.
+    pub(super) async fn connect(&self) -> Client {
+        Client::new(
+            UnixStream::connect(self.socket_path())
+                .await
+                .expect("connect to daemon"),
+        )
+    }
+
+    /// Kills this spoke's current hub link connector; the daemon relinks by itself.
+    pub(super) fn kill_hub_link(&self) {
+        let pid = std::fs::read_to_string(self.path("link.pid")).expect("recorded link PID");
+        let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).expect("kill hub link");
     }
 
     fn connector_argv(&self, runtime_dir: &Path) -> Vec<String> {
@@ -236,6 +255,24 @@ impl Client {
         .unwrap_or_else(|_| panic!("server timed out during {command}"))
     }
 
+    /// Reads pushed frames until `machine_updated` reports `host` as `status`.
+    /// The client must have subscribed with `list_machines`.
+    pub(super) async fn wait_machine_status(&mut self, host: &str, status: &str) {
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let mut line = String::new();
+                assert_ne!(self.socket.read_line(&mut line).await.unwrap(), 0, "server closed");
+                let frame: Value = serde_json::from_str(&line).unwrap();
+                let machine = &frame["machine"];
+                if frame["type"] == "machine_updated" && machine["hostId"] == host && machine["status"] == status {
+                    return;
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("{host} did not become {status}"));
+    }
+
     pub(super) async fn checked(&mut self, command: &str, fields: Value) -> Value {
         let frame = self.request(command, fields).await;
         assert_eq!(frame["success"], true, "{command}: {frame}");
@@ -297,6 +334,18 @@ impl Session {
             .await;
         assert_eq!(stopped["session"]["status"], "ended");
     }
+}
+
+/// Runs the connector as itself after writing its PID, so a test can drop the link.
+fn recording_link_pid(pid_file: &Path, connector: Vec<String>) -> Vec<String> {
+    let mut argv = vec![
+        "sh".to_owned(),
+        "-c".to_owned(),
+        r#"echo $$ > "$0"; exec "$@""#.to_owned(),
+    ];
+    argv.push(path_text(pid_file));
+    argv.extend(connector);
+    argv
 }
 
 pub(super) async fn wait_online(hub: &mut Client, host: &str) {
