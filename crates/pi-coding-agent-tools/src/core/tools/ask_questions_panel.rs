@@ -68,29 +68,23 @@ fn displayed_question_text(text: &JsString) -> JsString {
 fn format_single_line(text: &JsString) -> JsString {
     let units = text.units();
     let mut formatted = Vec::with_capacity(units.len());
-    let mut index = 0;
-    while index < units.len() {
-        let start = index;
-        while index < units.len() && is_js_whitespace_unit(units[index]) {
-            index += 1;
-        }
-        if start == index {
-            formatted.push(units[index]);
-            index += 1;
-            continue;
-        }
-        let whitespace = &units[start..index];
-        if whitespace
-            .iter()
-            .any(|unit| *unit == '\r' as u16 || *unit == '\n' as u16)
-        {
+    for run in units.chunk_by(|left, right| is_js_whitespace_unit(*left) && is_js_whitespace_unit(*right)) {
+        if run.contains(&('\r' as u16)) || run.contains(&('\n' as u16)) {
             formatted.push(' ' as u16);
         } else {
-            formatted.extend_from_slice(whitespace);
+            formatted.extend_from_slice(run);
         }
     }
     JsString::from_utf16(formatted)
 }
+fn render_tab_label(theme: &Theme, text: &JsString, active: bool, inactive_color: ThemeColor) -> JsString {
+    if active {
+        theme.bg(ThemeBg::SelectedBg, theme.fg(ThemeColor::Text, text))
+    } else {
+        theme.fg(inactive_color, text)
+    }
+}
+
 pub struct QuestionPanel {
     questions: Vec<Question>,
     context: ExtensionUiFactoryContext,
@@ -267,21 +261,22 @@ impl QuestionPanel {
         let action = self.action.borrow_mut().take();
         match action {
             Some(InputAction::Submit(value)) => self.save_text_answer(state, value, free),
-            Some(InputAction::Escape) => {
-                if free {
-                    self.finish(state, true);
-                } else {
-                    state.draft_images.clear();
-                    state.editing = false;
-                }
-                self.context.tui.request_render();
-            }
+            Some(InputAction::Escape) => self.cancel_text_edit(state, free),
             None => {}
         }
         if free {
             let text = state.inputs[tab].get_value().trim();
             state.answers[tab].custom = (!text.is_empty()).then(|| text.to_owned());
         }
+    }
+    fn cancel_text_edit(&self, state: &mut State, free: bool) {
+        if free {
+            self.finish(state, true);
+        } else {
+            state.draft_images.clear();
+            state.editing = false;
+        }
+        self.context.tui.request_render();
     }
     fn save_text_answer(&self, state: &mut State, value: JsString, free: bool) {
         let tab = state.tab;
@@ -367,26 +362,20 @@ impl QuestionPanel {
                 let header = question.header.clone().unwrap_or_else(|| js_format!("Q{}", index + 1));
                 let header = format_single_line(&displayed_question_text(&header));
                 let text = js_format!(" {} {} ", marker, header);
-                if index == state.tab {
-                    theme.bg(ThemeBg::SelectedBg, theme.fg(ThemeColor::Text, &text))
-                } else {
-                    theme.fg(ThemeColor::Muted, &text)
-                }
+                render_tab_label(theme, &text, index == state.tab, ThemeColor::Muted)
             })
             .collect::<Vec<_>>();
-        let text = " ✓ Submit ";
-        labels.push(if self.is_submit(state) {
-            theme.bg(ThemeBg::SelectedBg, theme.fg(ThemeColor::Text, text))
+        let submit_color = if self.can_submit(state) {
+            ThemeColor::Success
         } else {
-            theme.fg(
-                if self.can_submit(state) {
-                    ThemeColor::Success
-                } else {
-                    ThemeColor::Dim
-                },
-                text,
-            )
-        });
+            ThemeColor::Dim
+        };
+        labels.push(render_tab_label(
+            theme,
+            &" ✓ Submit ".into(),
+            self.is_submit(state),
+            submit_color,
+        ));
         let mut first = 0;
         while first < state.tab {
             let candidate = js_format!(" … {}", JsString::join(&labels[first..], " "));
@@ -411,12 +400,11 @@ impl QuestionPanel {
             .iter()
             .map(|option| {
                 let selected = answer.selected.contains(&option.label);
-                let marker = if question.multi_select == Some(true) {
-                    if selected { "[x] " } else { "[ ] " }
-                } else if selected {
-                    "● "
-                } else {
-                    "○ "
+                let marker = match (question.multi_select == Some(true), selected) {
+                    (true, true) => "[x] ",
+                    (true, false) => "[ ] ",
+                    (false, true) => "● ",
+                    (false, false) => "○ ",
                 };
                 let description = option
                     .description
@@ -458,37 +446,7 @@ impl QuestionPanel {
     }
     fn render_body(&self, state: &mut State, width: usize, theme: &Theme) -> Vec<JsString> {
         if self.is_submit(state) {
-            let mut lines = self
-                .questions
-                .iter()
-                .zip(&state.answers)
-                .map(|(question, answer)| {
-                    let value = if answer.has_answer() {
-                        displayed_question_text(&answer.format(question))
-                    } else {
-                        theme.fg(ThemeColor::Warning, "—")
-                    };
-                    let question_text = format_single_line(&displayed_question_text(&question.question));
-                    truncate_to_width(
-                        &js_format!(
-                            "   {}→ {}",
-                            theme.fg(ThemeColor::Muted, &js_format!("{} ", question_text)),
-                            value
-                        ),
-                        width,
-                    )
-                })
-                .collect::<Vec<_>>();
-            let status = if self.can_submit(state) {
-                theme.fg(ThemeColor::Success, "Enter to submit")
-            } else {
-                theme.fg(ThemeColor::Warning, "Answer every question to submit")
-            };
-            lines.extend([
-                JsString::default(),
-                truncate_to_width(&js_format!("   {}", status), width),
-            ]);
-            return lines;
+            return self.render_submit_summary(state, width, theme);
         }
         let mut lines = wrap_text_with_ansi(
             theme.fg(
@@ -514,6 +472,39 @@ impl QuestionPanel {
                 lines.push(truncate_to_width(theme.fg(ThemeColor::Warning, status), width));
             }
         }
+        lines
+    }
+    fn render_submit_summary(&self, state: &State, width: usize, theme: &Theme) -> Vec<JsString> {
+        let mut lines = self
+            .questions
+            .iter()
+            .zip(&state.answers)
+            .map(|(question, answer)| {
+                let value = if answer.has_answer() {
+                    displayed_question_text(&answer.format(question))
+                } else {
+                    theme.fg(ThemeColor::Warning, "—")
+                };
+                let question_text = format_single_line(&displayed_question_text(&question.question));
+                truncate_to_width(
+                    &js_format!(
+                        "   {}→ {}",
+                        theme.fg(ThemeColor::Muted, &js_format!("{} ", question_text)),
+                        value
+                    ),
+                    width,
+                )
+            })
+            .collect::<Vec<_>>();
+        let status = if self.can_submit(state) {
+            theme.fg(ThemeColor::Success, "Enter to submit")
+        } else {
+            theme.fg(ThemeColor::Warning, "Answer every question to submit")
+        };
+        lines.extend([
+            JsString::default(),
+            truncate_to_width(&js_format!("   {}", status), width),
+        ]);
         lines
     }
     fn help(&self, state: &State) -> JsString {

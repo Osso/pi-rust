@@ -101,6 +101,16 @@ pub fn send_supervisor_reply(
     store::queue_supervisor_reply(control_db_path, supervisor_session_id, route, reply)
 }
 
+pub(crate) fn attach_question_images(
+    message: &mut JsValue,
+    images: &[crate::core::session_control_db::QuestionAnswerImage],
+) -> Result<(), serde_json::Error> {
+    if !images.is_empty() {
+        message["images"] = js_json::to_value(images)?;
+    }
+    Ok(())
+}
+
 /// Queues a request for a Supervisor session on another host.
 pub fn send_remote_supervisor_request(
     control_db_path: &JsString,
@@ -574,13 +584,18 @@ fn take_waited_replies() -> Result<(), ControlDbError> {
             MAILBOX_REPLY_LIMIT,
         )?;
         for message in messages {
-            if let Some(snapshot) = read_runtime_mailbox_message_for_delivery(&waiter.control_db_path, message.id)?
-                && snapshot.payload_valid
-            {
-                deliver_runtime_mailbox_message(&waiter.control_db_path, message.id, snapshot.payload_data.as_deref())?;
-            }
-            deliver_supervisor_mail(&message)?;
+            deliver_waited_reply(&waiter.control_db_path, &message)?;
         }
     }
+    Ok(())
+}
+
+fn deliver_waited_reply(control_db_path: &JsString, message: &RuntimeMailboxMessage) -> Result<(), ControlDbError> {
+    if let Some(snapshot) = read_runtime_mailbox_message_for_delivery(control_db_path, message.id)?
+        && snapshot.payload_valid
+    {
+        deliver_runtime_mailbox_message(control_db_path, message.id, snapshot.payload_data.as_deref())?;
+    }
+    deliver_supervisor_mail(message)?;
     Ok(())
 }

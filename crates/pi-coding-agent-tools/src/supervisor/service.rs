@@ -241,11 +241,9 @@ pub fn parse_supervisor_response_with_payload(
     let reason = response_text(&response, "reason")?;
     match response_kind.as_str() {
         "error" => Some(SupervisorResponse::Error { reason }),
-        name if kind == SupervisorRequestKind::ApprovalReview => match name {
-            "approve" => Some(SupervisorResponse::Approve { reason }),
-            "reject" => Some(SupervisorResponse::Reject { reason }),
-            _ => None,
-        },
+        "approve" if kind == SupervisorRequestKind::ApprovalReview => Some(SupervisorResponse::Approve { reason }),
+        "reject" if kind == SupervisorRequestKind::ApprovalReview => Some(SupervisorResponse::Reject { reason }),
+        _ if kind == SupervisorRequestKind::ApprovalReview => None,
         "complete" => Some(SupervisorResponse::Complete { reason }),
         "pause" => Some(SupervisorResponse::Pause { reason }),
         "wait" => Some(SupervisorResponse::Wait { reason }),

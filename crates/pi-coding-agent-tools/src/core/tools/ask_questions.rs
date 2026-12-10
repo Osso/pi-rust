@@ -128,30 +128,34 @@ pub fn validate_questions(questions: &[Question]) -> Result<(), ToolError> {
                 JsString::from("Duplicate question text: ") + &question.question,
             ));
         }
-        let Some(options) = &question.options else {
-            if question.multi_select == Some(true) {
-                return Err(ToolError::new(
-                    JsString::from("Free-text question \"") + &question.question + "\" cannot use multiSelect",
-                ));
-            }
-            continue;
-        };
-        if !(2..=4).contains(&options.len()) {
+        validate_question_options(question)?;
+    }
+    Ok(())
+}
+fn validate_question_options(question: &Question) -> Result<(), ToolError> {
+    let Some(options) = &question.options else {
+        if question.multi_select == Some(true) {
             return Err(ToolError::new(
-                JsString::from("Question \"") + &question.question + "\" requires 2-4 options",
+                JsString::from("Free-text question \"") + &question.question + "\" cannot use multiSelect",
             ));
         }
-        let mut labels = HashSet::new();
-        for option in options {
-            if !labels.insert(&option.label) {
-                return Err(ToolError::new(
-                    JsString::from("Duplicate option label \"")
-                        + &option.label
-                        + "\" in question \""
-                        + &question.question
-                        + "\"",
-                ));
-            }
+        return Ok(());
+    };
+    if !(2..=4).contains(&options.len()) {
+        return Err(ToolError::new(
+            JsString::from("Question \"") + &question.question + "\" requires 2-4 options",
+        ));
+    }
+    let mut labels = HashSet::new();
+    for option in options {
+        if !labels.insert(&option.label) {
+            return Err(ToolError::new(
+                JsString::from("Duplicate option label \"")
+                    + &option.label
+                    + "\" in question \""
+                    + &question.question
+                    + "\"",
+            ));
         }
     }
     Ok(())
@@ -162,23 +166,25 @@ pub fn question_result(
     answers: Value,
     cancelled: bool,
 ) -> AgentToolResult {
-    question_result_with_answerer(params, text, &answers, cancelled, None)
+    question_result_with_answerer(
+        params,
+        text,
+        &PanelResult {
+            answers,
+            cancelled,
+            answered_by: None,
+            images: Vec::new(),
+        },
+    )
 }
 fn unavailable_result(params: &JsValue) -> AgentToolResult {
     let result = question_result(params, UNAVAILABLE_ERROR, json!({}), true);
     error_text_result(UNAVAILABLE_ERROR, result.details.unwrap_or(Value::Null))
 }
 
-fn question_result_with_answerer(
-    params: &JsValue,
-    text: impl Into<JsString>,
-    answers: &Value,
-    cancelled: bool,
-    answered_by: Option<&JsString>,
-) -> AgentToolResult {
-    let mut details =
-        json!({"blocking":params["blocking"],"questions":params["questions"],"answers":answers,"cancelled":cancelled});
-    if let Some(answered_by) = answered_by.filter(|answerer| !answerer.is_empty()) {
+fn question_result_with_answerer(params: &JsValue, text: impl Into<JsString>, result: &PanelResult) -> AgentToolResult {
+    let mut details = json!({"blocking":params["blocking"],"questions":params["questions"],"answers":result.answers,"cancelled":result.cancelled});
+    if let Some(answered_by) = result.answered_by.as_ref().filter(|answerer| !answerer.is_empty()) {
         details["answeredBy"] = Value::String(answered_by.clone());
     }
     question_result_with_metadata(params, text, details)
@@ -287,9 +293,7 @@ pub(super) fn panel_result_to_value(result: &PanelResult) -> Value {
     if let Some(answered_by) = result.answered_by.as_ref() {
         value["answeredBy"] = Value::String(answered_by.clone());
     }
-    if !result.images.is_empty() {
-        value["images"] = json::to_value(&result.images).expect("question images serialize");
-    }
+    crate::supervisor::mail::attach_question_images(&mut value, &result.images).expect("question images serialize");
     value
 }
 

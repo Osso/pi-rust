@@ -18,7 +18,7 @@ pub(super) fn collect_argument_texts(value: &Value, texts: &mut Vec<JsString>) {
 }
 
 fn is_history_search_tool(name: Option<&JsString>) -> bool {
-    name == Some(&JsString::from(NAME)) || name == Some(&JsString::from(PARENT_NAME))
+    name.is_some_and(|name| name == NAME || name == PARENT_NAME)
 }
 
 fn hosted_tool_summary(block: &Value) -> Option<JsString> {

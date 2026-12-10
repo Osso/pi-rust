@@ -331,20 +331,25 @@ fn read_question_reply(reply: &SupervisorReply) -> Result<Option<PanelResult>, C
         .cloned()
         .unwrap_or_else(|| "supervisor".into());
     let formatted_answers = format_question_answer_map(answer_values, &answered_by)?;
-    let mut images = Vec::new();
-    for answer in answer_values.values() {
-        if let Some(value) = answer.get("images") {
-            let attachments: Vec<crate::core::session_control_db::QuestionAnswerImage> =
-                js_json::from_value(value).map_err(|error| CallbackError::new(error.to_string()))?;
-            images.extend(attachments);
-        }
-    }
+    let images = read_question_images(answer_values)?;
     Ok(Some(PanelResult {
         answers: JsValue::Object(formatted_answers),
         cancelled: false,
         answered_by: Some(answered_by),
         images,
     }))
+}
+
+fn read_question_images(
+    answer_values: &JsObject,
+) -> Result<Vec<crate::core::session_control_db::QuestionAnswerImage>, CallbackError> {
+    let mut images = Vec::new();
+    for value in answer_values.values().filter_map(|answer| answer.get("images")) {
+        let attachments: Vec<crate::core::session_control_db::QuestionAnswerImage> =
+            js_json::from_value(value).map_err(|error| CallbackError::new(error.to_string()))?;
+        images.extend(attachments);
+    }
+    Ok(images)
 }
 
 fn format_question_answer_map(answer_values: &JsObject, answered_by: &JsString) -> Result<JsObject, CallbackError> {

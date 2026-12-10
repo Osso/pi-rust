@@ -127,12 +127,10 @@ fn start_question_request(
 
 fn format_blocking_question_result(params: &JsValue, result: PanelResult) -> AgentToolResult {
     let answers_text = format_answers(&result.answers);
-    let text = if result.cancelled {
-        if answers_text.is_empty() {
-            JsString::from("Questions cancelled")
-        } else {
-            JsString::from("Questions cancelled; answers given so far:\n") + answers_text
-        }
+    let text = if result.cancelled && answers_text.is_empty() {
+        JsString::from("Questions cancelled")
+    } else if result.cancelled {
+        JsString::from("Questions cancelled; answers given so far:\n") + answers_text
     } else {
         let answerer = if result.answered_by.as_ref().is_some_and(|value| value == "supervisor") {
             "Supervisor"
@@ -141,10 +139,8 @@ fn format_blocking_question_result(params: &JsValue, result: PanelResult) -> Age
         };
         JsString::from(answerer) + " answered questions:\n" + answers_text
     };
-    let answered_by = result.answered_by.clone();
     let text = text + image_labels(&result.images);
-    let mut tool_result =
-        question_result_with_answerer(params, text, &result.answers, result.cancelled, answered_by.as_ref());
+    let mut tool_result = question_result_with_answerer(params, text, &result);
     tool_result.content.extend(
         result
             .images

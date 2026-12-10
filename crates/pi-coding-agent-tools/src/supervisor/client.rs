@@ -160,6 +160,32 @@ fn response_from_reply(reply: &JsObject) -> Result<SupervisorResponse, NativeNod
     pi_js_compat::js_json::from_value(response).map_err(|error| NativeNodeError::new("Error", error.to_string()))
 }
 
+async fn wait_for_cancellation(signal: Option<&AbortSignal>) {
+    match signal {
+        Some(signal) => {
+            signal.wait().await;
+        }
+        None => pending::<()>().await,
+    }
+}
+
+fn cancel_request(
+    input: &RequestSupervisorDecisionInput,
+    supervisor: &SupervisorAddress,
+    route: &SupervisorReplyRoute,
+) -> Result<SupervisorResponse, NativeNodeError> {
+    cancel_submitted_supervisor_request(
+        &input.control_db_path,
+        supervisor,
+        route,
+        &SUPERVISOR_REQUEST_CANCELLED_REASON.into(),
+        None,
+        &[],
+    )
+    .map_err(database_error)?;
+    Ok(cancelled())
+}
+
 async fn wait_for_request_reply(
     context: RequestWaitContext<'_>,
     mut watcher: SupervisorReplyWatcher,
@@ -177,29 +203,14 @@ async fn wait_for_request_reply(
         .as_ref()
         .map(|_| tokio::time::Instant::now() + restart_grace);
     let mut overall_timeout = Box::pin(tokio::time::sleep_until(overall_deadline));
-    let cancellation = async {
-        match input.signal.as_ref() {
-            Some(signal) => {
-                signal.wait().await;
-            }
-            None => pending::<()>().await,
-        }
-    };
+    let cancellation = wait_for_cancellation(input.signal.as_ref());
     tokio::pin!(cancellation);
 
     loop {
         tokio::select! {
             biased;
             _ = &mut cancellation => {
-                cancel_submitted_supervisor_request(
-                    &input.control_db_path,
-                    supervisor,
-                    route,
-                    &SUPERVISOR_REQUEST_CANCELLED_REASON.into(),
-                    None,
-                    &[],
-                ).map_err(database_error)?;
-                return Ok(cancelled());
+                return cancel_request(input, supervisor, route);
             }
             _ = &mut overall_timeout => {
                 let reason = not_running_reason
@@ -208,13 +219,10 @@ async fn wait_for_request_reply(
                 return Ok(failed_reply(reason));
             }
             _ = wait_for_restart_grace(restart_deadline) => {
-                let Some(reason) = not_running_reason else {
-                    return Err(NativeNodeError::new(
-                        "Error",
-                        "Supervisor restart grace expired without a not-running reason",
-                    ));
-                };
-                return Ok(failed_reply(reason));
+                return not_running_reason.map(failed_reply).ok_or_else(|| NativeNodeError::new(
+                    "Error",
+                    "Supervisor restart grace expired without a not-running reason",
+                ));
             }
             reply = watcher.recv() => {
                 let Some(reply) = reply else {

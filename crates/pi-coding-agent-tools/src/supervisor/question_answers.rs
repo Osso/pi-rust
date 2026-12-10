@@ -52,24 +52,26 @@ pub fn revise_question_as_user(
     let Some(request) = revise_question_answer(control_db_path, request_id, answers, images)? else {
         return Ok(None);
     };
-    let Some((route, revised_at)) = question_correction_route(&request)? else {
+    let Some(correction) = question_correction_route(&request)? else {
         return Ok(None);
     };
     send_question_correction(
         control_db_path,
         supervisor_session_id,
-        &route,
+        &correction,
         answers,
         images,
-        &revised_at,
         late,
     )?;
     Ok(Some(request))
 }
 
-fn question_correction_route(
-    request: &SupervisorRequest,
-) -> Result<Option<(SupervisorReplyRoute, JsString)>, ControlDbError> {
+struct QuestionCorrection {
+    route: SupervisorReplyRoute,
+    revised_at: JsString,
+}
+
+fn question_correction_route(request: &SupervisorRequest) -> Result<Option<QuestionCorrection>, ControlDbError> {
     let Some(JsValue::Object(response)) = request.response.as_ref() else {
         return Ok(None);
     };
@@ -87,23 +89,25 @@ fn question_correction_route(
         return Ok(None);
     };
     let route = js_json::from_value(reply_to).map_err(|error| ControlDbError::new(error.to_string()))?;
-    Ok(Some((route, revised_at.clone())))
+    Ok(Some(QuestionCorrection {
+        route,
+        revised_at: revised_at.clone(),
+    }))
 }
 
 fn send_question_correction(
     control_db_path: &JsString,
     supervisor_session_id: &JsString,
-    route: &SupervisorReplyRoute,
+    correction: &QuestionCorrection,
     answers: &JsObject,
     images: &[QuestionAnswerImage],
-    revised_at: &JsString,
     late: bool,
 ) -> Result<i64, ControlDbError> {
+    let route = &correction.route;
     let body = question_correction_body(route, answers, late)?;
-    let (message_id, mut message) = question_correction_message(route, revised_at, body);
-    if !images.is_empty() {
-        message["images"] = js_json::to_value(images).map_err(|error| ControlDbError::new(error.to_string()))?;
-    }
+    let (message_id, mut message) = question_correction_message(route, &correction.revised_at, body);
+    crate::supervisor::mail::attach_question_images(&mut message, images)
+        .map_err(|error| ControlDbError::new(error.to_string()))?;
     enqueue_stored_runtime_mailbox_message(
         control_db_path,
         &EnqueueStoredRuntimeMailboxMessageInput {

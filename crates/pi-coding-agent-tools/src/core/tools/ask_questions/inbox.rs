@@ -10,8 +10,7 @@ pub(super) struct InboxTarget {
 }
 pub(super) fn capture_inbox(context: &ExtensionContext) -> Result<InboxTarget, ToolError> {
     let db = context.control_db_path()?;
-    let session = context.session_manager()?;
-    let manager = session;
+    let manager = context.session_manager()?;
     let (Some(db), Some(path)) = (
         db.filter(|path| !path.is_empty()),
         manager.get_session_file().filter(|path| !path.is_empty()),
@@ -96,9 +95,8 @@ pub(super) async fn deliver_queued(
     };
     let message_id = js_format!("ask_questions:{}", request);
     let mut message = json!({"body":body,"id":message_id,"kind":"reply","status":"pending","fromAgentId":"main","toAgentId":target.recipient.agent_id.as_ref().cloned().unwrap_or_else(|| "main".into())});
-    if !images.is_empty() {
-        message["images"] = json::to_value(&images).map_err(|error| CallbackError::new(error.to_string()))?;
-    }
+    crate::supervisor::mail::attach_question_images(&mut message, &images)
+        .map_err(|error| CallbackError::new(error.to_string()))?;
     let input = EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: None,
         recipient: target.recipient.clone(),

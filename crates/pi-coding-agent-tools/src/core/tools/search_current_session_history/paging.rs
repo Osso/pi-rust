@@ -90,9 +90,10 @@ fn read_page_entries(
                 wanted.insert(id.clone(), index);
             }
             EntryLocation::Retained(searchable) => {
-                if let Some(searchable) = searchable.take() {
-                    selected.insert(index, *searchable);
-                }
+                let Some(searchable) = searchable.take() else {
+                    continue;
+                };
+                selected.insert(index, *searchable);
             }
         }
     }
@@ -153,19 +154,9 @@ fn next_cursor(options: &HistorySearchOptions, total_matches: usize, page: &Sear
 
 fn build_search_result(
     source: &HistorySearchSource,
-    query: JsString,
-    total_matches: usize,
-    page: &SearchPage,
-    next_cursor: Option<JsString>,
-    entries: Vec<SessionHistorySearchEntry>,
+    details: SearchCurrentSessionHistoryDetails,
 ) -> Result<AgentToolResult, ToolError> {
-    let details = SearchCurrentSessionHistoryDetails {
-        query,
-        total_matches,
-        returned_matches: page.match_indexes.len(),
-        next_cursor,
-        entries,
-    };
+    let total_matches = details.total_matches;
     let details_value = pi_js_compat::js_json::to_value(&details).map_err(|error| ToolError::new(error.to_string()))?;
     let text = if total_matches == 0 {
         source.kind.no_match_text().to_owned()
@@ -192,5 +183,14 @@ pub(super) fn execute_search(
     let page = select_page(&match_indexes, &options, params.cursor.is_some());
     let entries = read_page_entries(source, &mut indexed, &options, &page)?;
     let cursor = next_cursor(&options, match_indexes.len(), &page);
-    build_search_result(source, query, match_indexes.len(), &page, cursor, entries)
+    build_search_result(
+        source,
+        SearchCurrentSessionHistoryDetails {
+            query,
+            total_matches: match_indexes.len(),
+            returned_matches: page.match_indexes.len(),
+            next_cursor: cursor,
+            entries,
+        },
+    )
 }
