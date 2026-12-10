@@ -93,55 +93,18 @@ impl<'a> Scanner<'a> {
         let ch = self.ch();
         let (kind, value) = match ch {
             0 => (Kind::End, 0),
-            48..=57 => {
-                while self.ch() == 48 {
-                    self.index += 1;
-                }
-                let mut n = 0;
-                let mut digits = 0;
-                while (48..=57).contains(&self.ch()) {
-                    if digits < 9 {
-                        n = n * 10 + i64::from(self.ch() - 48);
-                    }
-                    digits += 1;
-                    self.index += 1;
-                }
-                (Kind::Number, n)
-            }
+            48..=57 => (Kind::Number, self.scan_number()),
             58 | 45 | 43 | 46 | 41 => {
                 self.index += 1;
                 (Kind::Symbol, i64::from(ch))
             }
-            c if c >= 65 && !white_space(c) => {
-                let mut prefix = [0; 3];
-                let mut length = 0;
-                while self.ch() >= 65 && !white_space(self.ch()) {
-                    if length < 3 {
-                        let c = self.ch();
-                        prefix[length] = if (65..=90).contains(&c) { c + 32 } else { c };
-                    }
-                    length += 1;
-                    self.index += 1;
-                }
-                keyword(prefix, length)
-            }
+            c if c >= 65 && !white_space(c) => self.scan_keyword(),
             c if crate::string::is_js_whitespace_unit(c) => {
                 self.index += 1;
                 (Kind::Space, 0)
             }
             40 => {
-                let mut balance = 0;
-                loop {
-                    match self.ch() {
-                        40 => balance += 1,
-                        41 => balance -= 1,
-                        _ => {}
-                    }
-                    self.index += 1;
-                    if balance == 0 || self.ch() == 0 {
-                        break;
-                    }
-                }
+                self.skip_comment();
                 (Kind::Unknown, 0)
             }
             _ => {
@@ -153,6 +116,50 @@ impl<'a> Scanner<'a> {
             kind,
             value,
             length: self.index - start,
+        }
+    }
+
+    fn scan_number(&mut self) -> i64 {
+        while self.ch() == 48 {
+            self.index += 1;
+        }
+        let mut value = 0;
+        let mut digits = 0;
+        while (48..=57).contains(&self.ch()) {
+            if digits < 9 {
+                value = value * 10 + i64::from(self.ch() - 48);
+            }
+            digits += 1;
+            self.index += 1;
+        }
+        value
+    }
+
+    fn scan_keyword(&mut self) -> (Kind, i64) {
+        let mut prefix = [0; 3];
+        let start = self.index;
+        while self.ch() >= 65 && !white_space(self.ch()) {
+            if let Some(unit) = prefix.get_mut(self.index - start) {
+                let c = self.ch();
+                *unit = if (65..=90).contains(&c) { c + 32 } else { c };
+            }
+            self.index += 1;
+        }
+        keyword(prefix, self.index - start)
+    }
+
+    fn skip_comment(&mut self) {
+        let mut balance = 0;
+        loop {
+            match self.ch() {
+                40 => balance += 1,
+                41 => balance -= 1,
+                _ => {}
+            }
+            self.index += 1;
+            if balance == 0 || self.ch() == 0 {
+                return;
+            }
         }
     }
 }
@@ -375,19 +382,9 @@ fn apply_legacy_number(
     n: i64,
 ) -> Option<()> {
     if scanner.skip(b':') {
-        if scanner.skip(b':') {
-            if !time.values.is_empty() {
-                return None;
-            }
-            time.add(n)?;
-            time.add(0)?;
-        } else {
-            time.add(n)?;
-            if scanner.peek.symbol(b'.') {
-                scanner.next();
-            }
-        }
-    } else if scanner.skip(b'.') && time.expecting(n) {
+        return apply_legacy_colon(scanner, time, n);
+    }
+    if scanner.skip(b'.') && time.expecting(n) {
         time.add(n)?;
         if !scanner.peek.is(Kind::Number) {
             return None;
@@ -405,6 +402,19 @@ fn apply_legacy_number(
         day.add(n)?;
         scanner.skip(b'-');
     }
+    Some(())
+}
+
+fn apply_legacy_colon(scanner: &mut Scanner<'_>, time: &mut Time, n: i64) -> Option<()> {
+    if scanner.skip(b':') {
+        if !time.values.is_empty() {
+            return None;
+        }
+        time.add(n)?;
+        return time.add(0);
+    }
+    time.add(n)?;
+    scanner.skip(b'.');
     Some(())
 }
 
@@ -463,44 +473,28 @@ fn apply_legacy_offset(scanner: &mut Scanner<'_>, zone: &mut Zone, sign: i64) ->
 
 // A returned token resumes legacy parsing; None is a terminal ISO time error.
 fn parse_iso(s: &mut Scanner<'_>, day: &mut Day, time: &mut Time, zone: &mut Zone) -> Option<Token> {
-    if let Some(sign) = s.peek.sign() {
-        let token = s.next();
-        if !s.peek.fixed(6) {
-            return Some(token);
-        }
-        let year = s.next().value;
-        if sign < 0 && year == 0 {
-            return Some(token);
-        }
-        day.add(sign * year)?;
-    } else if s.peek.fixed(4) {
-        day.add(s.next().value)?;
-    } else {
-        return Some(s.next());
+    match take_iso_year(s) {
+        Ok(year) => day.add(year)?,
+        Err(token) => return Some(token),
     }
-    if s.skip(b'-') {
-        if !s.peek.fixed(2) || !(1..=12).contains(&s.peek.value) {
+    for max in [12, 31] {
+        if !s.skip(b'-') {
+            break;
+        }
+        if !s.peek.fixed(2) || !(1..=max).contains(&s.peek.value) {
             return Some(s.next());
         }
         day.add(s.next().value)?;
-        if s.skip(b'-') {
-            if !s.peek.fixed(2) || !(1..=31).contains(&s.peek.value) {
-                return Some(s.next());
-            }
-            day.add(s.next().value)?;
-        }
     }
-    if !s.peek.is(Kind::Separator) {
-        if !s.peek.is(Kind::End) {
-            return Some(s.next());
-        }
-    } else {
+    if s.peek.is(Kind::Separator) {
         s.next();
         parse_iso_time(s, time)?;
         parse_iso_zone(s, zone)?;
         if !s.peek.is(Kind::End) {
             return None;
         }
+    } else if !s.peek.is(Kind::End) {
+        return Some(s.next());
     }
     if zone.hour.is_none() && time.values.is_empty() {
         zone.set(0);
@@ -511,6 +505,25 @@ fn parse_iso(s: &mut Scanner<'_>, day: &mut Day, time: &mut Time, zone: &mut Zon
         value: 0,
         length: 0,
     })
+}
+
+/// An invalid ISO year returns the token at which legacy parsing resumes.
+fn take_iso_year(s: &mut Scanner<'_>) -> Result<i64, Token> {
+    if let Some(sign) = s.peek.sign() {
+        let token = s.next();
+        if !s.peek.fixed(6) {
+            return Err(token);
+        }
+        let year = s.next().value;
+        if sign < 0 && year == 0 {
+            return Err(token);
+        }
+        return Ok(sign * year);
+    }
+    if s.peek.fixed(4) {
+        return Ok(s.next().value);
+    }
+    Err(s.next())
 }
 
 /// ISO `HH:mm[:ss[.sss]]` after the `T`; hour 24 only as `24:00:00.000`.

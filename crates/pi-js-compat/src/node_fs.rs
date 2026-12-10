@@ -351,20 +351,11 @@ fn inspect_number(value: f64) -> String {
 fn inspect_console_string(value: &JsString, indentation: usize, colors: bool) -> JsString {
     let visible = value.slice(0, 10000);
     let inspected = if visible.len() > 16 && visible.len() + indentation + 4 > 80 {
-        let separator = JsString::from(" +\n") + " ".repeat(indentation + 2).as_str();
-        let mut joined = JsString::default();
-        let mut start = 0;
-        let units = visible.units();
-        for end in 1..=units.len() {
-            if end == units.len() || units[end - 1] == u16::from(b'\n') {
-                if start > 0 {
-                    joined = joined + &separator;
-                }
-                joined = joined + stylize(inspect_string(&visible.slice(start, end)), InspectStyle::String, colors);
-                start = end;
-            }
-        }
-        joined
+        let separator = " +\n".to_owned() + " ".repeat(indentation + 2).as_str();
+        let segments = visible
+            .split_inclusive('\n')
+            .map(|segment| stylize(inspect_string(&segment), InspectStyle::String, colors));
+        JsString::join(segments, &separator)
     } else {
         stylize(inspect_string(&visible), InspectStyle::String, colors)
     };

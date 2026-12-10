@@ -69,29 +69,38 @@ pub fn color_depth(env: EnvLookup) -> u8 {
     if non_empty("TMUX") {
         return COLORS_16M;
     }
+    ci_color_depth(env)
+        .or_else(|| terminal_program_depth(env))
+        .unwrap_or_else(|| terminal_env_depth(env, term))
+}
+
+fn ci_color_depth(env: EnvLookup) -> Option<u8> {
     if env("TF_BUILD").is_some() && env("AGENT_NAME").is_some() {
-        return COLORS_16;
+        return Some(COLORS_16);
     }
     if env("CI").is_some() {
-        if let Some((_, depth)) = CI_ENVS.iter().find(|(name, _)| env(name).is_some()) {
-            return *depth;
-        }
-        return if env("CI_NAME").as_deref() == Some("codeship") {
-            COLORS_256
-        } else {
-            COLORS_2
-        };
+        let depth = CI_ENVS
+            .iter()
+            .find(|(name, _)| env(name).is_some())
+            .map(|(_, depth)| *depth);
+        return Some(depth.unwrap_or_else(|| {
+            if env("CI_NAME").as_deref() == Some("codeship") {
+                COLORS_256
+            } else {
+                COLORS_2
+            }
+        }));
     }
-    if let Some(version) = env("TEAMCITY_VERSION") {
-        return if is_supported_teamcity_version(&version) {
+    env("TEAMCITY_VERSION").map(|version| {
+        if is_supported_teamcity_version(&version) {
             COLORS_16
         } else {
             COLORS_2
-        };
-    }
-    if let Some(depth) = terminal_program_depth(env) {
-        return depth;
-    }
+        }
+    })
+}
+
+fn terminal_env_depth(env: EnvLookup, term: Option<String>) -> u8 {
     let colorterm = env("COLORTERM");
     if matches!(colorterm.as_deref(), Some("truecolor" | "24bit")) {
         return COLORS_16M;

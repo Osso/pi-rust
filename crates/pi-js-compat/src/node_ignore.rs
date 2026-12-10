@@ -20,6 +20,36 @@ struct Rule {
 }
 
 impl Rule {
+    fn from_line(line: JsString) -> Option<Self> {
+        let pattern = match line.strip_suffix("\n") {
+            Some(line) => line.strip_suffix("\r").unwrap_or(line),
+            None => line,
+        };
+        if !check_pattern(&pattern) {
+            return None;
+        }
+        let (negative, body) = match pattern.strip_prefix("!") {
+            Some(body) => (true, body),
+            None => (false, pattern),
+        };
+        let body = if body.starts_with("\\!") || body.starts_with("\\#") {
+            body.slice(1, body.len())
+        } else {
+            body
+        };
+        let prefix = make_regex_prefix(&body);
+        let source = regex(r"(^|\\\/)?\\\*$").replace_all_with(prefix, |captures| {
+            let prefix = group(captures, 1);
+            let wildcard = if prefix.is_empty() { "[^/]*" } else { "[^/]+" };
+            prefix + wildcard + r"(?=$|\/$)"
+        });
+        Some(Self {
+            negative,
+            source,
+            regex: OnceLock::new(),
+        })
+    }
+
     fn matches(&self, path: &JsString) -> Result<bool, IgnoreError> {
         let compiled = self.regex.get_or_init(|| {
             JsRegex::with_flags(&self.source, "i").map_err(|error| IgnoreError {
@@ -56,36 +86,8 @@ impl Ignore {
     }
 
     pub fn add(&mut self, rules: impl Into<JsString>) -> &mut Self {
-        for line in rules.into().split_inclusive('\n') {
-            let pattern = match line.strip_suffix("\n") {
-                Some(line) => line.strip_suffix("\r").unwrap_or(line),
-                None => line,
-            };
-            if !check_pattern(&pattern) {
-                continue;
-            }
-            let negative = pattern.starts_with("!");
-            let body = if negative {
-                pattern.slice(1, pattern.len())
-            } else {
-                pattern
-            };
-            let body = if body.starts_with("\\!") || body.starts_with("\\#") {
-                body.slice(1, body.len())
-            } else {
-                body
-            };
-            let prefix = make_regex_prefix(&body);
-            let source = regex(r"(^|\\\/)?\\\*$").replace_all_with(prefix, |captures| {
-                let prefix = group(captures, 1);
-                let wildcard = if prefix.is_empty() { "[^/]*" } else { "[^/]+" };
-                prefix + wildcard + r"(?=$|\/$)"
-            });
-            self.rules.push(Rule {
-                negative,
-                source,
-                regex: OnceLock::new(),
-            });
+        for rule in rules.into().split_inclusive('\n').filter_map(Rule::from_line) {
+            self.rules.push(rule);
             self.cache.get_mut().expect("ignore cache lock poisoned").clear();
         }
         self

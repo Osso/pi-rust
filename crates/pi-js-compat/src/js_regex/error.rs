@@ -111,8 +111,19 @@ struct RegexStructure {
 }
 
 impl RegexStructure {
-    fn inspect_token(&mut self, units: &[u16], index: usize) -> Option<StructuralRegexError> {
+    fn inspect_unescaped(&mut self, units: &[u16], index: usize) -> Option<StructuralRegexError> {
         let unit = units[index];
+        if unit == u16::from(b'[') {
+            self.in_class = true;
+            return None;
+        }
+        if unit == u16::from(b']') {
+            self.in_class = false;
+            return None;
+        }
+        if self.in_class {
+            return None;
+        }
         if [u16::from(b'^'), u16::from(b'$')].contains(&unit) && starts_quantifier(units, index + 1) {
             return Some(StructuralRegexError::QuantifiedAnchor);
         }
@@ -142,29 +153,26 @@ fn inspect_regex_structure(pattern: &JsString) -> Option<StructuralRegexError> {
     let mut state = RegexStructure::default();
     let mut index = 0;
     while index < units.len() {
-        let unit = units[index];
-        if unit == u16::from(b'\\') {
-            let boundary = units
-                .get(index + 1)
-                .is_some_and(|next| [u16::from(b'b'), u16::from(b'B')].contains(next));
-            if !state.in_class && boundary && starts_quantifier(units, index + 2) {
+        if units[index] == u16::from(b'\\') {
+            if !state.in_class && is_quantified_boundary(units, index) {
                 return Some(StructuralRegexError::QuantifiedAnchor);
             }
             index += 2;
             continue;
         }
-        if unit == u16::from(b'[') && !state.in_class {
-            state.in_class = true;
-        } else if unit == u16::from(b']') {
-            state.in_class = false;
-        } else if !state.in_class
-            && let Some(error) = state.inspect_token(units, index)
-        {
+        if let Some(error) = state.inspect_unescaped(units, index) {
             return Some(error);
         }
         index += 1;
     }
     None
+}
+
+fn is_quantified_boundary(units: &[u16], index: usize) -> bool {
+    let boundary = units
+        .get(index + 1)
+        .is_some_and(|next| [u16::from(b'b'), u16::from(b'B')].contains(next));
+    boundary && starts_quantifier(units, index + 2)
 }
 
 fn starts_quantifier(units: &[u16], index: usize) -> bool {

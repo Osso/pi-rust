@@ -131,19 +131,16 @@ pub fn parse_int(input: &[u16], radix: u32) -> f64 {
         .position(|unit| !is_js_whitespace_unit(*unit))
         .unwrap_or(input.len());
     let trimmed = &input[first..];
-    let (negative, unsigned) = match trimmed.first() {
-        Some(unit) if *unit == u16::from(b'+') => (false, &trimmed[1..]),
-        Some(unit) if *unit == u16::from(b'-') => (true, &trimmed[1..]),
+    let (negative, unsigned) = match trimmed {
+        [0x2b, tail @ ..] => (false, tail),
+        [0x2d, tail @ ..] => (true, tail),
         _ => (false, trimmed),
     };
-    let has_hex_prefix = unsigned.first() == Some(&u16::from(b'0'))
-        && unsigned
-            .get(1)
-            .is_some_and(|unit| *unit == u16::from(b'x') || *unit == u16::from(b'X'));
-    let radix = if radix == 0 {
-        if has_hex_prefix { 16 } else { 10 }
-    } else {
-        radix
+    let has_hex_prefix = matches!(unsigned, [0x30, 0x78 | 0x58, ..]);
+    let radix = match (radix, has_hex_prefix) {
+        (0, true) => 16,
+        (0, false) => 10,
+        _ => radix,
     };
     if !(2..=36).contains(&radix) {
         return f64::NAN;
@@ -153,19 +150,15 @@ pub fn parse_int(input: &[u16], radix: u32) -> f64 {
     } else {
         unsigned
     };
-    let mut value = 0.0;
-    let mut seen_digit = false;
-    for unit in digits {
-        let digit = char::from_u32(u32::from(*unit)).and_then(|character| character.to_digit(radix));
-        let Some(digit) = digit else {
-            break;
-        };
-        value = value * f64::from(radix) + f64::from(digit);
-        seen_digit = true;
-    }
-    if !seen_digit {
+    let mut digits = digits
+        .iter()
+        .map_while(|unit| char::from_u32(u32::from(*unit)).and_then(|character| character.to_digit(radix)));
+    let Some(first_digit) = digits.next() else {
         return f64::NAN;
-    }
+    };
+    let value = digits.fold(f64::from(first_digit), |value, digit| {
+        value * f64::from(radix) + f64::from(digit)
+    });
     if negative { -value } else { value }
 }
 

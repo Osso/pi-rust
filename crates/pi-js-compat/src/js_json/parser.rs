@@ -31,69 +31,16 @@ impl Parser {
     pub(super) fn parse_value(&mut self) -> Result<JsValue, JsonParseError> {
         let mut open: Vec<OpenContainer> = Vec::new();
         'value: loop {
-            let mut value = match self.peek() {
-                Some(0x7b) => {
-                    self.index += 1;
-                    self.skip_whitespace();
-                    match self.peek() {
-                        Some(0x7d) => {
-                            self.index += 1;
-                            JsValue::Object(JsObject::new())
-                        }
-                        Some(0x22) => {
-                            let key = self.parse_property_key()?;
-                            open.push(OpenContainer::Object(JsObject::new(), key));
-                            continue 'value;
-                        }
-                        _ => return Err(self.error_at("Expected property name or '}' in JSON")),
-                    }
-                }
-                Some(0x5b) => {
-                    self.index += 1;
-                    self.skip_whitespace();
-                    if self.peek() == Some(0x5d) {
-                        self.index += 1;
-                        JsValue::Array(Vec::new())
-                    } else {
-                        open.push(OpenContainer::Array(Vec::new()));
-                        continue 'value;
-                    }
-                }
-                Some(0x22) => JsValue::String(self.parse_string()?),
-                Some(0x2d | 0x30..=0x39) => self.parse_number()?,
-                Some(0x74) => self.parse_literal("true", JsValue::Bool(true))?,
-                Some(0x66) => self.parse_literal("false", JsValue::Bool(false))?,
-                Some(0x6e) => self.parse_literal("null", JsValue::Null)?,
-                _ => return Err(self.unexpected_token()),
+            let Some(mut value) = self.parse_next_value(&mut open)? else {
+                continue;
             };
             loop {
                 let Some(container) = open.last_mut() else {
                     return Ok(value);
                 };
-                self.skip_whitespace_after(container, value);
-                match container {
-                    OpenContainer::Array(_) => match self.peek() {
-                        Some(0x2c) => {
-                            self.index += 1;
-                            self.skip_whitespace();
-                            continue 'value;
-                        }
-                        Some(0x5d) => self.index += 1,
-                        _ => return Err(self.error_at("Expected ',' or ']' after array element in JSON")),
-                    },
-                    OpenContainer::Object(_, key) => match self.peek() {
-                        Some(0x2c) => {
-                            self.index += 1;
-                            self.skip_whitespace();
-                            if self.peek() != Some(0x22) {
-                                return Err(self.error_at("Expected double-quoted property name in JSON"));
-                            }
-                            *key = self.parse_property_key()?;
-                            continue 'value;
-                        }
-                        Some(0x7d) => self.index += 1,
-                        _ => return Err(self.error_at("Expected ',' or '}' after property value in JSON")),
-                    },
+                self.append_value_and_skip_whitespace(container, value);
+                if self.consume_container_separator(container)? {
+                    continue 'value;
                 }
                 value = match open.pop().expect("container is open") {
                     OpenContainer::Array(items) => JsValue::Array(items),
@@ -103,8 +50,71 @@ impl Parser {
         }
     }
 
+    /// `None` means a nonempty container was opened and its first value is next.
+    fn parse_next_value(&mut self, open: &mut Vec<OpenContainer>) -> Result<Option<JsValue>, JsonParseError> {
+        let value = match self.peek() {
+            Some(0x7b) => return self.open_object(open),
+            Some(0x5b) => {
+                self.index += 1;
+                self.skip_whitespace();
+                if self.peek() != Some(0x5d) {
+                    open.push(OpenContainer::Array(Vec::new()));
+                    return Ok(None);
+                }
+                self.index += 1;
+                JsValue::Array(Vec::new())
+            }
+            Some(0x22) => JsValue::String(self.parse_string()?),
+            Some(0x2d | 0x30..=0x39) => self.parse_number()?,
+            Some(0x74) => self.parse_literal("true", JsValue::Bool(true))?,
+            Some(0x66) => self.parse_literal("false", JsValue::Bool(false))?,
+            Some(0x6e) => self.parse_literal("null", JsValue::Null)?,
+            _ => return Err(self.unexpected_token()),
+        };
+        Ok(Some(value))
+    }
+
+    fn open_object(&mut self, open: &mut Vec<OpenContainer>) -> Result<Option<JsValue>, JsonParseError> {
+        self.index += 1;
+        self.skip_whitespace();
+        match self.peek() {
+            Some(0x7d) => {
+                self.index += 1;
+                Ok(Some(JsValue::Object(JsObject::new())))
+            }
+            Some(0x22) => {
+                let key = self.parse_property_key()?;
+                open.push(OpenContainer::Object(JsObject::new(), key));
+                Ok(None)
+            }
+            _ => Err(self.error_at("Expected property name or '}' in JSON")),
+        }
+    }
+
+    /// Consume the separator or closing bracket. Returns true if another value follows.
+    fn consume_container_separator(&mut self, container: &mut OpenContainer) -> Result<bool, JsonParseError> {
+        if self.peek() == Some(0x2c) {
+            self.index += 1;
+            self.skip_whitespace();
+            let OpenContainer::Object(_, key) = container else {
+                return Ok(true);
+            };
+            if self.peek() != Some(0x22) {
+                return Err(self.error_at("Expected double-quoted property name in JSON"));
+            }
+            *key = self.parse_property_key()?;
+            return Ok(true);
+        }
+        let (closing, message) = match container {
+            OpenContainer::Array(_) => (0x5d, "Expected ',' or ']' after array element in JSON"),
+            OpenContainer::Object(..) => (0x7d, "Expected ',' or '}' after property value in JSON"),
+        };
+        self.expect(closing, message)?;
+        Ok(false)
+    }
+
     /// Adds a completed value to its open container, then skips the whitespace before `,` or the close.
-    fn skip_whitespace_after(&mut self, container: &mut OpenContainer, value: JsValue) {
+    fn append_value_and_skip_whitespace(&mut self, container: &mut OpenContainer, value: JsValue) {
         match container {
             OpenContainer::Array(items) => items.push(value),
             OpenContainer::Object(object, key) => {

@@ -12,25 +12,25 @@ pub fn to_locale_string(value: f64) -> JsString {
         return if value.is_sign_negative() { "-∞" } else { "∞" }.into();
     }
     let (integer, fraction) = expand_decimal(&js_number_to_string(value.abs()));
-    let (integer, mut fraction) = round_fraction(integer, fraction);
-    while fraction.ends_with('0') {
-        fraction.pop();
+    let (integer, fraction) = round_fraction(integer, fraction);
+    let fraction = fraction.trim_end_matches('0');
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let grouped = group_integer(&integer);
+    if fraction.is_empty() {
+        return format!("{sign}{grouped}").into();
     }
+    format!("{sign}{grouped}.{fraction}").into()
+}
+
+fn group_integer(integer: &str) -> String {
     let mut result = String::new();
-    if value.is_sign_negative() {
-        result.push('-');
-    }
     for (index, digit) in integer.bytes().enumerate() {
         if index > 0 && (integer.len() - index).is_multiple_of(3) {
             result.push(',');
         }
         result.push(char::from(digit));
     }
-    if !fraction.is_empty() {
-        result.push('.');
-        result.push_str(&fraction);
-    }
-    result.into()
+    result
 }
 
 /// Intl rounds the shortest decimal quantity, not binary `toFixed`'s exact value.
