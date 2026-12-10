@@ -4,6 +4,7 @@ pub mod account_state;
 mod auth_trace;
 pub mod config;
 pub mod convert;
+pub mod credentials;
 mod lifecycle;
 mod logging;
 mod logging_stream;
