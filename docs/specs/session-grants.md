@@ -20,7 +20,7 @@ Session grants let one approval of a Secrets Broker scope (for example `mysql-gc
 
 ### Secrets Broker (secrets-broker, authd, session-dialog)
 - [ ] When the requester descends from a pi process, the broker asks pi server for attestation. A known session makes the principal `PiSession{root ref}`; `unknown` keeps today's process principal.
-- [ ] The approval dialog offers: allow once (today's process grant), allow for this pi session (labelled with the session name and root ref), deny.
+- [x] The approval dialog offers: allow once (today's process grant), allow for this pi session (labelled with the session name and root ref), deny. Live check on aso by the user 2026-12-09: the choice works, the repeat runs without a dialog, and /grants lists and revokes the grant.
 - [ ] Session grants are persisted by the broker (state file, mode 0600, owner secrets-broker) keyed by root ref and scope, and survive broker, pi server and worker restarts.
 - [ ] A session grant is removed when pi reports the root `archived` or `deleted`, or on revoke. The broker re-checks the root state before using a grant.
 - [ ] New broker operations for pi server (verified as above): list session grants for a root, revoke one or all.
@@ -39,3 +39,7 @@ Server JSONL request: `{"type":"session_grants","id":"request-id","sessionId":"s
 
 ## Open points
 - A same-user process could bind the attestation socket name first; clients reject it by the peer check, so attestation fails closed (falls back to per-process grants).
+
+## Open
+
+- [ ] agent-server has no broker, authd, appfw or session-dialog, so agents there cannot get grants yet. The cross-host design is waiting for the user's decision (asked 2026-12-09).
