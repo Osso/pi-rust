@@ -107,9 +107,11 @@ pub struct QuestionPoll {
     pub open_asks: HashSet<i64>,
 }
 
-pub fn poll_questions(workers: &[WorkerQuestionView<'_>]) -> Result<QuestionPoll, ControlDbError> {
+pub fn poll_questions(workers: &[WorkerQuestionView<'_>], remote: &[JsValue]) -> Result<QuestionPoll, ControlDbError> {
     let center = control_center()?;
-    let (stored, open_asks) = read_stored_questions(center.as_ref(), &live_question_keys(workers))?;
+    let mut live = live_question_keys(workers);
+    live.extend(remote.iter().filter_map(cached_dialog_key));
+    let (stored, open_asks) = read_stored_questions(center.as_ref(), &live)?;
     let pending = pending_question_summaries(workers);
     let answered = answered_question_summaries(workers);
     let questions = stored.into_iter().chain(pending).chain(answered).collect();
@@ -117,8 +119,11 @@ pub fn poll_questions(workers: &[WorkerQuestionView<'_>]) -> Result<QuestionPoll
 }
 
 /// Lists stored and direct question summaries in source order.
-pub fn question_updates(workers: &[WorkerQuestionView<'_>]) -> Result<Vec<JsObject>, ControlDbError> {
-    Ok(poll_questions(workers)?.questions)
+pub fn question_updates(
+    workers: &[WorkerQuestionView<'_>],
+    remote: &[JsValue],
+) -> Result<Vec<JsObject>, ControlDbError> {
+    Ok(poll_questions(workers, remote)?.questions)
 }
 
 /// Returns true if any of `ids` names a user-to-agent question that is now answered.
@@ -156,6 +161,25 @@ pub(crate) fn live_question_keys(workers: &[WorkerQuestionView<'_>]) -> HashSet<
                 .map(|tool_call_id| (worker.session_id.clone(), tool_call_id))
         })
         .collect()
+}
+
+/// Cached spoke dialogs use the server worker's `sessionId:dialogId` key, not the stored `a{id}` key.
+fn cached_dialog_key(question: &JsValue) -> Option<(JsString, JsString)> {
+    if question.get("stale").and_then(JsValue::as_bool) != Some(false) {
+        return None;
+    }
+    if question.get("state")?.as_string()? != "pending" {
+        return None;
+    }
+    let session_id = question.get("sessionId")?.as_string()?;
+    let question_id = question.get("questionId")?.as_string()?;
+    let prefix = super::server_worker::question_key(session_id, &JsString::default());
+    let dialog_id = question_id.strip_prefix(prefix)?;
+    if dialog_id.is_empty() {
+        return None;
+    }
+    let tool_call_id = question.get("toolCallId")?.as_string()?;
+    Some((session_id.clone(), tool_call_id.clone()))
 }
 
 /// True when a running worker still shows this stored question as its own dialog.
@@ -220,8 +244,11 @@ fn answered_question_summaries(workers: &[WorkerQuestionView<'_>]) -> Vec<JsObje
 }
 
 /// Returns only pending questions from the full update list.
-pub fn question_summaries(workers: &[WorkerQuestionView<'_>]) -> Result<Vec<JsObject>, ControlDbError> {
-    Ok(question_updates(workers)?
+pub fn question_summaries(
+    workers: &[WorkerQuestionView<'_>],
+    remote: &[JsValue],
+) -> Result<Vec<JsObject>, ControlDbError> {
+    Ok(question_updates(workers, remote)?
         .into_iter()
         .filter(|question| {
             question

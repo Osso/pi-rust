@@ -50,6 +50,7 @@ struct HubLink {
     pending: IndexMap<String, PendingRequest>,
     sessions: IndexMap<String, JsValue>,
     questions: IndexMap<String, JsValue>,
+    questions_fresh: bool,
 }
 
 /// Tracks spoke links, forwards per-client requests, and keeps the latest inventories.
@@ -202,6 +203,7 @@ impl ServerHub {
             generation,
             pending: IndexMap::new(),
             sessions,
+            questions_fresh: questions.is_empty(),
             questions,
         };
         self.links.insert(host_id, link);
@@ -330,7 +332,15 @@ impl ServerHub {
     }
 
     pub fn cached_questions(&self) -> Vec<JsValue> {
-        self.cached(|link| &link.questions)
+        self.links
+            .values()
+            .flat_map(|link| {
+                let stale = !link.online || !link.questions_fresh;
+                link.questions
+                    .values()
+                    .map(move |entry| add_stale_host(entry.clone(), &link.host_id, stale))
+            })
+            .collect()
     }
 
     fn cached(&self, select: impl Fn(&HubLink) -> &IndexMap<String, JsValue>) -> Vec<JsValue> {
@@ -451,6 +461,7 @@ impl ServerHub {
             link.sessions = snapshot;
         } else {
             link.questions = snapshot;
+            link.questions_fresh = true;
         }
     }
 

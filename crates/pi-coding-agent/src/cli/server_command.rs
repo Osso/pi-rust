@@ -91,7 +91,7 @@ pub struct ServerState {
     pub server_instance_id: JsString,
     pub revisions: Arc<Mutex<RevisionCounters>>,
     pub publish_updates: PublishUpdates,
-    pub hub: Mutex<Option<ServerHub>>,
+    pub hub: Arc<Mutex<Option<ServerHub>>>,
     /// `server.allowRemoteExecution`; false requires a grant for hub-link tool or sub-agent starts.
     pub allow_remote_execution: bool,
     /// Executable path resolved at daemon startup, before the binary can be replaced.

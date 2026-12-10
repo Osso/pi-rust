@@ -3252,6 +3252,171 @@ fn assert_machine_load(machine: &serde_json::Value) {
     }
 }
 
+async fn send_question_test_frame(client: &mut tokio::io::BufReader<UnixStream>, frame: &serde_json::Value) {
+    client
+        .get_mut()
+        .write_all(format!("{frame}\n").as_bytes())
+        .await
+        .unwrap();
+}
+
+async fn connect_question_spoke(hub: &RelayServerFixture) -> (tokio::io::BufReader<UnixStream>, serde_json::Value) {
+    use serde_json::json;
+    let mut spoke = tokio::io::BufReader::new(UnixStream::connect(hub.socket()).await.unwrap());
+    let hello = json!({"type":"link_hello","version":1,"hostId":"question-spoke","serverInstanceId":"spoke-1"});
+    send_question_test_frame(&mut spoke, &hello).await;
+    let snapshot_request = daemon_event(&mut spoke, |frame| frame["type"] == "list_questions").await;
+    daemon_event(&mut spoke, |frame| frame["type"] == "link_hello_ack").await;
+    (spoke, snapshot_request)
+}
+
+fn seed_remote_escalated_question(hub: &RelayServerFixture) -> String {
+    use pi_coding_agent::core::session_control_db::{
+        PostSupervisorRequestInput, SupervisorReplyRoute, SupervisorRequestKind, claim_next_supervisor_request,
+        complete_supervisor_request, post_supervisor_request,
+    };
+    use serde_json::json;
+    let db = hub.database();
+    let route = SupervisorReplyRoute {
+        session_id: "remote-session".into(),
+        agent_id: None,
+        request_id: "remote-tool".into(),
+        host: Some("question-spoke".into()),
+    };
+    let stored = post_supervisor_request(
+        &db,
+        &PostSupervisorRequestInput {
+            sender_session_id: "remote-session".into(),
+            project_id: "test".into(),
+            kind: SupervisorRequestKind::Question,
+            payload: parse_lossless(json!({"questions":[{"question":"Which runner?"}],"blocking":true}).to_string())
+                .unwrap()
+                .into_object()
+                .unwrap(),
+            reply_to: Some(pi_js_compat::js_json::to_value(&route).unwrap()),
+            deadline_at: "9999-12-31T23:59:59.999Z".into(),
+        },
+    )
+    .unwrap();
+    let claim = "test-claim".into();
+    assert_eq!(claim_next_supervisor_request(&db, &claim).unwrap().unwrap().id, stored);
+    complete_supervisor_request(
+        &db,
+        stored,
+        &claim,
+        &json!({"kind":"escalate","reason":"Ask the user"}).into(),
+    )
+    .unwrap();
+    format!("a{stored}")
+}
+
+#[tokio::test]
+async fn hub_lists_escalated_question_once_while_spoke_dialog_is_live() {
+    use serde_json::json;
+
+    let hub = RelayServerFixture::new();
+    let mut server = hub.start("question-hub", "question-hub", None).await;
+    let mut dashboard = tokio::io::BufReader::new(UnixStream::connect(hub.socket()).await.unwrap());
+    let (mut spoke, snapshot_request) = connect_question_spoke(&hub).await;
+    daemon_data(daemon_request(&mut dashboard, json!({"id":"subscribe","type":"list_questions"})).await);
+
+    let dialog = json!({
+        "questionId":"remote-session:fc95d933-5561-44d2-961b-59d0bb67d161",
+        "sessionId":"remote-session","toolCallId":"remote-tool","state":"pending",
+        "review":"supervisor","answerable":true,"blocking":true,
+        "questions":[{"question":"Which runner?"}]
+    });
+    let snapshot = json!({"type":"response","id":snapshot_request["id"],"command":"list_questions","success":true,
+        "data":{"questions":[dialog]}});
+    send_question_test_frame(&mut spoke, &snapshot).await;
+    daemon_event(&mut dashboard, |frame| {
+        frame["type"] == "resync_required" && frame["scope"] == "questions"
+    })
+    .await;
+
+    let stored_id = seed_remote_escalated_question(&hub);
+
+    let mut dialog = dialog;
+    dialog["review"] = json!("escalated");
+    let update = json!({"type":"question_updated","revision":1,"client":"hub","question":dialog});
+    send_question_test_frame(&mut spoke, &update).await;
+    daemon_event(&mut dashboard, |frame| {
+        frame["question"]["questionId"] == dialog["questionId"]
+    })
+    .await;
+    let list_request = json!({"id":"live","type":"list_questions"});
+    send_question_test_frame(&mut dashboard, &list_request).await;
+    let listed = daemon_data(
+        daemon_event(&mut dashboard, |frame| {
+            assert_ne!(
+                frame["question"]["questionId"], stored_id,
+                "stored copy published while dialog is live"
+            );
+            frame["type"] == "response" && frame["id"] == "live"
+        })
+        .await,
+    );
+    let questions = listed["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 1, "{questions:?}");
+    assert_eq!(questions[0]["questionId"], dialog["questionId"]);
+    assert_eq!(questions[0]["hostId"], "question-spoke");
+
+    dialog["state"] = json!("cancelled");
+    let dismissed = json!({"type":"question_updated","revision":2,"client":"hub","question":dialog});
+    send_question_test_frame(&mut spoke, &dismissed).await;
+    let restored = daemon_event(&mut dashboard, |frame| {
+        frame["type"] == "question_updated"
+            && frame["question"]["questionId"] == stored_id
+            && frame["question"]["state"] == "pending"
+    })
+    .await;
+    assert_eq!(restored["question"]["answerable"], true);
+    let listed = daemon_data(daemon_request(&mut dashboard, json!({"id":"gone","type":"list_questions"})).await);
+    assert_eq!(listed["questions"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["questions"][0]["questionId"], stored_id);
+
+    dialog["state"] = json!("pending");
+    let reappeared = json!({"type":"question_updated","revision":3,"client":"hub","question":dialog});
+    send_question_test_frame(&mut spoke, &reappeared).await;
+    daemon_event(&mut dashboard, |frame| {
+        frame["question"]["questionId"] == stored_id && frame["question"]["state"] == "cancelled"
+    })
+    .await;
+    drop(spoke);
+    daemon_event(&mut dashboard, |frame| {
+        frame["question"]["questionId"] == stored_id && frame["question"]["state"] == "pending"
+    })
+    .await;
+    let offline = daemon_data(daemon_request(&mut dashboard, json!({"id":"offline","type":"list_questions"})).await);
+    let questions = offline["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 2);
+    assert_eq!(questions[0]["questionId"], stored_id);
+    assert_eq!(questions[1]["questionId"], dialog["questionId"]);
+    assert_eq!(questions[1]["stale"], true);
+
+    let (mut spoke, snapshot_request) = connect_question_spoke(&hub).await;
+    let reconnecting =
+        daemon_data(daemon_request(&mut dashboard, json!({"id":"reconnecting","type":"list_questions"})).await);
+    assert_eq!(
+        reconnecting["questions"], offline["questions"],
+        "old inventory stays stale until refreshed"
+    );
+    let snapshot = json!({"type":"response","id":snapshot_request["id"],"command":"list_questions","success":true,
+        "data":{"questions":[dialog]}});
+    send_question_test_frame(&mut spoke, &snapshot).await;
+    daemon_event(&mut dashboard, |frame| {
+        frame["question"]["questionId"] == stored_id && frame["question"]["state"] == "cancelled"
+    })
+    .await;
+    let refreshed =
+        daemon_data(daemon_request(&mut dashboard, json!({"id":"refreshed","type":"list_questions"})).await);
+    assert_eq!(refreshed["questions"].as_array().unwrap().len(), 1);
+    assert_eq!(refreshed["questions"][0]["questionId"], dialog["questionId"]);
+    assert_eq!(refreshed["questions"][0]["stale"], false);
+    drop(spoke);
+    stop_server(&mut server, &hub.socket()).await;
+}
+
 #[tokio::test]
 async fn hub_reports_machine_home_and_routes_directory_listing_to_spoke() {
     let hub = RelayServerFixture::new();

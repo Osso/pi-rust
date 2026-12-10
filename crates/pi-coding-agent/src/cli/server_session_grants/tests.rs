@@ -116,7 +116,7 @@ fn state() -> ServerState {
         server_instance_id: "test".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
-        hub: Mutex::new(None),
+        hub: Arc::new(Mutex::new(None)),
         allow_remote_execution: false,
         default_worker_executable: std::env::current_exe().unwrap(),
         worker_executables: Default::default(),

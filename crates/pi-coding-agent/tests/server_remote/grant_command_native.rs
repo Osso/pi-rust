@@ -34,7 +34,7 @@ impl Fixture {
             server_instance_id: "fixture-instance".into(),
             revisions: Arc::new(Mutex::new(RevisionCounters::default())),
             publish_updates: Arc::new(|| {}),
-            hub: Mutex::new(None),
+            hub: Arc::new(Mutex::new(None)),
             default_worker_executable: std::env::current_exe().unwrap(),
             worker_executables: Default::default(),
             allow_remote_execution: false,

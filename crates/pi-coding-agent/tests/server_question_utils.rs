@@ -136,7 +136,7 @@ fn answered_user_history_stays_hidden_but_still_reports_invalid_rows() {
          VALUES ('session', 'Use the local copy?', 'answered', 'yes', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);",
     )
     .unwrap();
-    let updates = question_updates(&[]).unwrap();
+    let updates = question_updates(&[], &[]).unwrap();
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0]["questionId"], JsValue::String(format!("a{agent}").into()));
     assert_eq!(list_user_questions(&path).unwrap().len(), 1);
@@ -154,7 +154,7 @@ fn answered_user_history_stays_hidden_but_still_reports_invalid_rows() {
         db.execute(&format!("UPDATE user_questions SET {invalid}"), []).unwrap();
         let expected = list_user_questions(&path).unwrap_err();
         assert_eq!(
-            question_updates(&[]).unwrap_err().message(),
+            question_updates(&[], &[]).unwrap_err().message(),
             expected.message(),
             "{invalid}"
         );
@@ -164,7 +164,7 @@ fn answered_user_history_stays_hidden_but_still_reports_invalid_rows() {
         )
         .unwrap();
     }
-    assert_eq!(question_updates(&[]).unwrap(), updates);
+    assert_eq!(question_updates(&[], &[]).unwrap(), updates);
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn escalated_rpc_questions_reach_the_inbox_once_their_dialog_is_gone() {
         answered_direct_questions: &answered,
     }];
 
-    let ids: Vec<_> = question_updates(&workers)
+    let ids: Vec<_> = question_updates(&workers, &[])
         .unwrap()
         .iter()
         .map(|question| question["questionId"].as_string().unwrap().to_utf8_lossy())
@@ -207,10 +207,35 @@ fn escalated_rpc_questions_reach_the_inbox_once_their_dialog_is_gone() {
         [format!("a{restarted}"), "dialog-1".to_owned()],
         "live a{live} is listed once"
     );
-    let after_restart: Vec<_> = question_updates(&[])
+    let after_restart: Vec<_> = question_updates(&[], &[])
         .unwrap()
         .iter()
         .map(|question| question["questionId"].as_string().unwrap().to_utf8_lossy())
         .collect();
     assert_eq!(after_restart, [format!("a{live}"), format!("a{restarted}")]);
+}
+
+#[test]
+fn only_live_spoke_dialogs_hide_stored_questions() {
+    let _guard = ENVIRONMENT_LOCK.lock().unwrap();
+    let environment = QuestionEnvironment::new();
+    environment.write_settings(json!({"supervisor":{"sessionId":"local"}}));
+    let id = seed_agent_question(&environment.control_db_path(), "remote-session", false);
+    let stored = JsValue::String(format!("a{id}").into());
+    let live = json!({"questionId":"remote-session:dialog-id","sessionId":"remote-session",
+        "toolCallId":"request-remote-session","state":"pending","stale":false});
+    assert!(question_updates(&[], &[frame(live.clone())]).unwrap().is_empty());
+
+    for (field, replacement) in [
+        ("questionId", json!("a999")),
+        ("toolCallId", json!("different-tool")),
+        ("state", json!("cancelled")),
+        ("stale", json!(true)),
+    ] {
+        let mut remote = live.clone();
+        remote[field] = replacement;
+        let updates = question_updates(&[], &[frame(remote)]).unwrap();
+        assert_eq!(updates.len(), 1, "{field}");
+        assert_eq!(updates[0]["questionId"], stored, "{field}");
+    }
 }

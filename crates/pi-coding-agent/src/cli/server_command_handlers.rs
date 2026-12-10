@@ -12,7 +12,6 @@ use crate::cli::server_command::{
     ServerState, SharedClient, SharedWorker, Subscription, Worker,
 };
 use crate::cli::server_devices::dispatch_device_admin;
-use crate::cli::server_hub::ServerHub;
 use crate::cli::server_move_folder::is_directory;
 use crate::cli::server_move_source::handle_move_session;
 use crate::cli::server_move_target::handle_move_session_receive;
@@ -213,12 +212,15 @@ fn handle_list_sessions(context: &CommandContext<'_>) -> Result<(), JsString> {
     let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
     let sessions = {
         let hub = context.state.hub.lock().expect("server hub lock");
-        with_machine_entries(
-            sessions,
-            context.frame,
-            hub.as_ref(),
-            super::server_hub::ServerHub::cached_sessions,
-        )
+        let cached = hub.as_ref().map(|hub| {
+            let sessions = if context.frame.contains_key("hostId") {
+                Vec::new()
+            } else {
+                hub.cached_sessions()
+            };
+            (hub.host_id.clone(), sessions)
+        });
+        with_machine_entries(sessions, context.frame, cached)
     };
     let visible = if context.frame.get("includeEnded") == Some(&JsValue::Bool(false)) {
         sessions
@@ -244,21 +246,20 @@ fn handle_list_sessions(context: &CommandContext<'_>) -> Result<(), JsString> {
 fn with_machine_entries(
     local: Vec<JsObject>,
     frame: &JsObject,
-    hub: Option<&ServerHub>,
-    cached: impl FnOnce(&ServerHub) -> Vec<JsValue>,
+    cached: Option<(JsString, Vec<JsValue>)>,
 ) -> Vec<JsObject> {
-    let Some(hub) = hub else {
+    let Some((host_id, cached)) = cached else {
         return local;
     };
     let mut tagged = local
         .into_iter()
         .map(|mut entry| {
-            entry.insert("hostId".into(), JsValue::String(hub.host_id.clone()));
+            entry.insert("hostId".into(), JsValue::String(host_id.clone()));
             entry
         })
         .collect::<Vec<_>>();
     if !frame.contains_key("hostId") {
-        tagged.extend(cached(hub).into_iter().filter_map(|entry| entry.as_object().cloned()));
+        tagged.extend(cached.into_iter().filter_map(|entry| entry.into_object()));
     }
     tagged
 }
@@ -1557,16 +1558,16 @@ fn handle_list_questions(context: &CommandContext<'_>) -> Result<(), JsString> {
     context.publish_updates();
     subscribe(context.client, Subscription::Questions);
     let workers = worker_snapshot(context.state);
-    let summaries = worker_question_summaries(&workers).map_err(|error| error.message().clone())?;
-    let summaries = {
-        let hub = context.state.hub.lock().expect("server hub lock");
-        with_machine_entries(
-            summaries,
-            context.frame,
-            hub.as_ref(),
-            super::server_hub::ServerHub::cached_questions,
-        )
-    };
+    let cached = context
+        .state
+        .hub
+        .lock()
+        .expect("server hub lock")
+        .as_ref()
+        .map(|hub| (hub.host_id.clone(), hub.cached_questions()));
+    let remote = cached.as_ref().map_or(&[][..], |(_, questions)| questions.as_slice());
+    let summaries = worker_question_summaries(&workers, remote).map_err(|error| error.message().clone())?;
+    let summaries = with_machine_entries(summaries, context.frame, cached);
     let mut data = JsObject::new();
     data.insert(
         "questions".into(),
@@ -1686,7 +1687,10 @@ fn worker_snapshot(state: &ServerState) -> IndexMap<JsString, SharedWorker> {
     state.workers.lock().expect("server worker map lock").clone()
 }
 
-fn worker_question_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<Vec<JsObject>, ControlDbError> {
+fn worker_question_summaries(
+    workers: &IndexMap<JsString, SharedWorker>,
+    remote: &[JsValue],
+) -> Result<Vec<JsObject>, ControlDbError> {
     let worker_guards = workers
         .values()
         .map(|worker| worker.lock().expect("worker state lock"))
@@ -1695,7 +1699,7 @@ fn worker_question_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Resu
         .iter()
         .map(|worker| WorkerQuestionView::from(&**worker))
         .collect::<Vec<_>>();
-    question_summaries(&views)
+    question_summaries(&views, remote)
 }
 
 fn find_summary(summaries: &[ServerSessionSummary], session_id: &JsValue) -> Option<JsObject> {

@@ -371,16 +371,11 @@ fn initialize_server_state(
     let mut hub = (settings.hub.as_ref() == Some(host_id)).then(|| ServerHub::new(host_id.clone()));
     let workers = Arc::new(Mutex::new(IndexMap::new()));
     let revisions = Arc::new(Mutex::new(RevisionCounters::default()));
-    let publish_updates = create_update_publisher(
-        Arc::clone(&workers),
-        Arc::clone(clients),
-        Arc::clone(&revisions),
-        push.clone(),
-    );
     if let Some(hub) = hub.as_mut() {
         hub.sample_initial_load()?;
         let clients = Arc::clone(clients);
         let relayed = Mutex::new(RelayedPushTriggers::default());
+        let push = push.clone();
         hub.add_listener(Arc::new(move |frame| {
             if let Some(push) = &push
                 && relayed.lock().expect("relayed push triggers lock").observe(&frame)
@@ -395,12 +390,20 @@ fn initialize_server_state(
     let server_instance_id = pi_ai::utils::random_uuid::random_uuid()
         .map(JsString::from)
         .map_err(|error| JsString::from(error.to_string()))?;
+    let hub = Arc::new(Mutex::new(hub));
+    let publish_updates = create_update_publisher(
+        Arc::clone(&workers),
+        Arc::clone(clients),
+        Arc::clone(&revisions),
+        Arc::clone(&hub),
+        push,
+    );
     let state = Arc::new(ServerState {
         workers,
         server_instance_id,
         revisions,
         publish_updates,
-        hub: Mutex::new(hub),
+        hub,
         default_worker_executable,
         worker_executables: settings.worker_executables.clone(),
         allow_remote_execution: settings.allow_remote_execution,
@@ -787,6 +790,7 @@ fn release_connection(mut link: SocketLink, client: &SharedClient, state: &Serve
     if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
         hub.disconnect(&link);
     }
+    (state.publish_updates)();
 }
 
 #[cfg(unix)]
@@ -932,6 +936,17 @@ fn dispatch_link_frame(
         _ => {
             if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
                 hub.accept(token, frame);
+            }
+            let question_update = frame
+                .get("type")
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == "question_updated");
+            let question_snapshot = frame
+                .get("command")
+                .and_then(JsValue::as_string)
+                .is_some_and(|command| command == "list_questions");
+            if question_update || question_snapshot {
+                (state.publish_updates)();
             }
         }
     }
@@ -1083,11 +1098,12 @@ fn create_update_publisher(
     workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
     clients: ServerClients,
     revisions: Arc<Mutex<RevisionCounters>>,
+    hub: Arc<Mutex<Option<ServerHub>>>,
     push: Option<PushNotifier>,
 ) -> Arc<dyn Fn() + Send + Sync> {
     let snapshots = Arc::new(Mutex::new(UpdateSnapshots::default()));
     Arc::new(move || {
-        if let Err(error) = publish_updates(&workers, &clients, &revisions, &snapshots, push.as_ref()) {
+        if let Err(error) = publish_updates(&workers, &clients, &revisions, &snapshots, &hub, push.as_ref()) {
             eprintln!("pi server update: {}", encode_node_utf8(&error));
         }
     })
@@ -1099,10 +1115,16 @@ fn publish_updates(
     clients: &ServerClients,
     revisions: &Arc<Mutex<RevisionCounters>>,
     snapshots: &Arc<Mutex<UpdateSnapshots>>,
+    hub: &Mutex<Option<ServerHub>>,
     push: Option<&PushNotifier>,
 ) -> Result<(), JsString> {
-    let (current_sessions, current_questions, open_asks) = collect_update_snapshots(workers)?;
     let mut previous = snapshots.lock().expect("server update snapshot lock");
+    let remote = hub
+        .lock()
+        .expect("server hub lock")
+        .as_ref()
+        .map_or_else(Vec::new, ServerHub::cached_questions);
+    let (current_sessions, current_questions, open_asks) = collect_update_snapshots(workers, &remote)?;
     let (session_events, question_events) = {
         let mut revisions = revisions.lock().expect("server revisions lock");
         (
@@ -1282,6 +1304,7 @@ fn next_revision_event(revision: &mut u64, event_type: &str, value_key: &'static
 #[cfg(unix)]
 fn collect_update_snapshots(
     workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+    remote: &[JsValue],
 ) -> Result<(UpdateSnapshot, UpdateSnapshot, std::collections::HashSet<i64>), JsString> {
     let workers = workers.lock().expect("server worker map lock");
     let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
@@ -1294,7 +1317,7 @@ fn collect_update_snapshots(
         .map(|worker| WorkerQuestionView::from(&**worker))
         .collect::<Vec<_>>();
     let QuestionPoll { questions, open_asks } =
-        poll_questions(&worker_views).map_err(|error| error.message().clone())?;
+        poll_questions(&worker_views, remote).map_err(|error| error.message().clone())?;
     Ok((
         snapshot_entries(sessions, "sessionId"),
         snapshot_entries(questions, "questionId"),
