@@ -365,8 +365,7 @@ pub fn read_supervisor_request(
 /// `listQuestionRequests`.
 pub fn list_question_requests(control_db_path: impl Into<JsString>) -> Result<Vec<SupervisorRequest>, ControlDbError> {
     let control_db_path = control_db_path.into();
-    let now_ms = pi_js_compat::date::js_now_millis() as i64;
-    let cutoff = crate::utils::iso_time::format_iso_millis(now_ms - super::retention::QUESTION_RETENTION_MS);
+    let cutoff = super::question_list_cutoff(pi_js_compat::date::js_now_millis() as i64);
     with_control_db(&control_db_path, |db| {
         let mut statement = db.prepare(&format!(
             "SELECT {SUPERVISOR_REQUEST_COLUMNS} FROM supervisor_requests

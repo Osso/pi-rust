@@ -7,7 +7,8 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 
 use crate::config::{get_agent_dir, get_user_state_root};
 use crate::core::session_control_db::{
-    ControlDbError, UserQuestionStatus, get_control_db_path, list_user_questions_for_poll, read_user_question,
+    ControlDbError, UserQuestionStatus, get_control_db_path, list_user_questions_for_poll, question_list_cutoff,
+    read_question_change_version, read_user_question,
 };
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use crate::questions::question_center::{
@@ -212,26 +213,81 @@ fn read_stored_questions(
     let Some(center) = center else {
         return Ok((Vec::new(), HashSet::new()));
     };
-    let entries = list_question_entries_with_users(center, list_user_questions_for_poll)?;
-    let open_asks = entries
+    let mut cache = STORED_QUESTIONS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let version = read_question_change_version(center.control_db_path.clone())?;
+    let cutoff = question_list_cutoff(pi_js_compat::date::js_now_millis() as i64);
+    if !cache
+        .as_ref()
+        .is_some_and(|stored| stored.is_current(&center.control_db_path, version, &cutoff))
+    {
+        *cache = Some(StoredQuestions::read(center, version)?);
+    }
+    let stored = cache.as_ref().expect("stored questions were just read");
+    let summaries = stored
+        .summaries
         .iter()
-        .filter_map(|entry| match entry {
-            QuestionEntry::User(entry) if entry.state == UserQuestionStatus::Open => Some(entry.id),
-            _ => None,
-        })
+        .filter(|(key, _)| !live.contains(key))
+        .map(|(_, summary)| summary.clone())
         .collect();
-    let summaries = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            QuestionEntry::Agent(entry)
-                if entry.state != AgentQuestionState::Supervisor && !is_live_question(live, entry) =>
-            {
-                Some(make_question_summary(entry))
-            }
-            _ => None,
+    Ok((summaries, stored.open_asks.clone()))
+}
+
+/// The last stored-question read; the update poll runs every 500 ms and most polls find no
+/// question changed.
+static STORED_QUESTIONS: std::sync::Mutex<Option<StoredQuestions>> = std::sync::Mutex::new(None);
+
+/// Stored questions as of one question version of one control database.
+struct StoredQuestions {
+    control_db_path: JsString,
+    version: i64,
+    /// The oldest listed agent question; it leaves the list when it reaches the retention cutoff.
+    oldest_agent_question: Option<String>,
+    /// Agent questions past Supervisor review, keyed by (session, tool call) for live dialogs.
+    summaries: Vec<((JsString, JsString), JsObject)>,
+    open_asks: HashSet<i64>,
+}
+
+impl StoredQuestions {
+    fn read(center: &QuestionCenter, version: i64) -> Result<Self, ControlDbError> {
+        let entries = list_question_entries_with_users(center, list_user_questions_for_poll)?;
+        let open_asks = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                QuestionEntry::User(entry) if entry.state == UserQuestionStatus::Open => Some(entry.id),
+                _ => None,
+            })
+            .collect();
+        let agents = entries.iter().filter_map(|entry| match entry {
+            QuestionEntry::Agent(entry) => Some(entry),
+            QuestionEntry::User(_) => None,
+        });
+        let oldest_agent_question = agents.clone().map(|entry| entry.created_at.clone()).min();
+        let summaries = agents
+            .filter(|entry| entry.state != AgentQuestionState::Supervisor)
+            .map(|entry| {
+                let key = (entry.session.session_id.clone(), entry.tool_call_id.clone());
+                (key, make_question_summary(entry))
+            })
+            .collect();
+        Ok(Self {
+            control_db_path: center.control_db_path.clone(),
+            version,
+            oldest_agent_question,
+            summaries,
+            open_asks,
         })
-        .collect();
-    Ok((summaries, open_asks))
+    }
+
+    fn is_current(&self, control_db_path: &JsString, version: i64, cutoff: &str) -> bool {
+        self.control_db_path == *control_db_path
+            && self.version == version
+            && self
+                .oldest_agent_question
+                .as_deref()
+                .is_none_or(|oldest| oldest > cutoff)
+    }
 }
 
 fn pending_question_summaries(workers: &[WorkerQuestionView<'_>]) -> Vec<JsObject> {

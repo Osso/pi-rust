@@ -310,6 +310,7 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     add_missing_shared_channel_origin_columns(db)?;
     add_missing_incoming_message_columns(db)?;
     db.execute_batch(MESSAGE_CREATED_AT_SCHEMA_SQL)?;
+    db.execute_batch(super::question_changes::QUESTION_CHANGES_SCHEMA_SQL)?;
     db.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS multi_agent_mailbox_created_at_ms_idx
 		ON multi_agent_mailbox_messages({})",

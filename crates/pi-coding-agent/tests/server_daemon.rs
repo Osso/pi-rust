@@ -23,6 +23,8 @@ mod restore_attach;
 mod session_attestation;
 #[path = "server_daemon/slow_update_poll.rs"]
 mod slow_update_poll;
+#[path = "server_daemon/stored_question_updates.rs"]
+mod stored_question_updates;
 #[path = "server_daemon/tool_sessions.rs"]
 mod tool_sessions;
 
