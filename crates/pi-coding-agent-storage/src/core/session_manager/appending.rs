@@ -94,7 +94,7 @@ impl SessionManager {
             .entry()
             .is_some_and(|entry| entry.entry_type() == "compaction");
         if !is_compaction {
-            return Err(error(JsString::from("Entry ") + entry_id + " is not a compaction"));
+            return Err(not_compaction_error(entry_id));
         }
         let trimmed = summary.trim();
         if trimmed.is_empty() {
@@ -102,24 +102,16 @@ impl SessionManager {
         }
         let previous = self.file_entries[position].clone();
         let FileEntry::Entry(entry) = &mut self.file_entries[position] else {
-            return Err(error(JsString::from("Entry ") + entry_id + " is not a compaction"));
+            return Err(not_compaction_error(entry_id));
         };
         if entry.entry_type() != "compaction" {
-            return Err(error(JsString::from("Entry ") + entry_id + " is not a compaction"));
+            return Err(not_compaction_error(entry_id));
         }
-        let object = entry.object_mut();
-        object.insert("summary".into(), JsValue::String(trimmed));
-        if object
-            .get("providerNative")
-            .is_some_and(pi_js_compat::js_json::is_truthy)
-        {
-            object.shift_remove("details");
-            object.shift_remove("providerNative");
-        }
+        replace_compaction_summary(entry.object_mut(), trimmed);
         let updated_entry = self.file_entries[position]
             .entry()
             .cloned()
-            .ok_or_else(|| error(JsString::from("Entry ") + entry_id + " is not a compaction"))?;
+            .ok_or_else(|| not_compaction_error(entry_id))?;
         if let Err(rewrite_error) = self.rewrite_updated_compaction_entry(&updated_entry) {
             self.file_entries[position] = previous;
             return Err(rewrite_error);
@@ -183,5 +175,21 @@ impl SessionManager {
             _ => self.remove_label(target_id),
         }
         Ok(id)
+    }
+}
+
+fn not_compaction_error(entry_id: &JsString) -> SessionManagerError {
+    error(JsString::from("Entry ") + entry_id + " is not a compaction")
+}
+
+/// Sets the summary; a provider-native summary also drops its native details.
+fn replace_compaction_summary(object: &mut JsObject, summary: JsString) {
+    object.insert("summary".into(), JsValue::String(summary));
+    if object
+        .get("providerNative")
+        .is_some_and(pi_js_compat::js_json::is_truthy)
+    {
+        object.shift_remove("details");
+        object.shift_remove("providerNative");
     }
 }

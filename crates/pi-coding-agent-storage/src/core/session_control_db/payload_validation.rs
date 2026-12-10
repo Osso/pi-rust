@@ -84,6 +84,20 @@ pub(crate) fn validate_persisted_agent_payload(data: &JsObject, context: &JsStri
         )));
     }
     reject_legacy_artifact_keys(data, context)?;
+    validate_persisted_revision(data, context)?;
+    if let Some(policy) = data.get("suppressTerminalNotification")
+        && policy.as_bool().is_none()
+    {
+        return Err(ControlDbError::new(js_format!(
+            "Invalid persisted suppressTerminalNotification at {}: expected a boolean",
+            context
+        )));
+    }
+    validate_persisted_permission(data, context)?;
+    validate_persisted_result(data, context)
+}
+
+fn validate_persisted_revision(data: &JsObject, context: &JsString) -> Result<(), ControlDbError> {
     if let Some(revision) = data.get("revision") {
         let valid = revision
             .as_f64()
@@ -95,14 +109,10 @@ pub(crate) fn validate_persisted_agent_payload(data: &JsObject, context: &JsStri
             )));
         }
     }
-    if let Some(policy) = data.get("suppressTerminalNotification")
-        && policy.as_bool().is_none()
-    {
-        return Err(ControlDbError::new(js_format!(
-            "Invalid persisted suppressTerminalNotification at {}: expected a boolean",
-            context
-        )));
-    }
+    Ok(())
+}
+
+fn validate_persisted_permission(data: &JsObject, context: &JsString) -> Result<(), ControlDbError> {
     if let Some(permission) = data.get("permission") {
         let JsValue::Object(permission) = permission else {
             return Err(ControlDbError::new(js_format!(
@@ -118,6 +128,10 @@ pub(crate) fn validate_persisted_agent_payload(data: &JsObject, context: &JsStri
             )));
         }
     }
+    Ok(())
+}
+
+fn validate_persisted_result(data: &JsObject, context: &JsString) -> Result<(), ControlDbError> {
     if let Some(result) = data.get("result") {
         let JsValue::Object(result) = result else {
             return Err(ControlDbError::new(js_format!(

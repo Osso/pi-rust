@@ -165,61 +165,64 @@ pub fn get_project_trust_options(
     include_session_only: bool,
 ) -> Result<Vec<ProjectTrustOption>, PathError> {
     let trust_path = normalize_cwd(cwd)?;
-    let mut options = vec![ProjectTrustOption {
-        label: "Trust".into(),
-        trusted: true,
+    let parent_option = get_project_trust_parent_path(cwd)?.map(|parent| trust_parent_option(parent, &trust_path));
+    let session_only = |label: &str, trusted| include_session_only.then(|| session_only_trust_option(label, trusted));
+    let options = [
+        Some(saved_trust_option("Trust", &trust_path, ProjectTrustDecision::Trusted)),
+        parent_option,
+        session_only("Trust (this session only)", true),
+        Some(saved_trust_option(
+            "Do not trust",
+            &trust_path,
+            ProjectTrustDecision::Untrusted,
+        )),
+        session_only("Do not trust (this session only)", false),
+    ];
+    Ok(options.into_iter().flatten().collect())
+}
+
+/// An option that saves `decision` for `trust_path` alone.
+fn saved_trust_option(label: &str, trust_path: &JsString, decision: ProjectTrustDecision) -> ProjectTrustOption {
+    ProjectTrustOption {
+        label: label.into(),
+        trusted: decision == ProjectTrustDecision::Trusted,
         updates: vec![ProjectTrustUpdate {
             path: trust_path.clone(),
-            decision: ProjectTrustDecision::Trusted,
+            decision,
         }],
         saved_path: Some(trust_path.clone()),
-    }];
-    if let Some(parent_path) = get_project_trust_parent_path(cwd)? {
-        options.push(ProjectTrustOption {
-            label: js_format!(
-                "Trust parent folder ({})",
-                pi_tui::utils::blank_control_characters(&parent_path)
-            ),
-            trusted: true,
-            updates: vec![
-                ProjectTrustUpdate {
-                    path: parent_path.clone(),
-                    decision: ProjectTrustDecision::Trusted,
-                },
-                ProjectTrustUpdate {
-                    path: trust_path.clone(),
-                    decision: ProjectTrustDecision::Unknown,
-                },
-            ],
-            saved_path: Some(parent_path),
-        });
     }
-    if include_session_only {
-        options.push(ProjectTrustOption {
-            label: "Trust (this session only)".into(),
-            trusted: true,
-            updates: Vec::new(),
-            saved_path: None,
-        });
+}
+
+/// Trusts the parent folder and clears the project's own decision so the parent's applies.
+fn trust_parent_option(parent_path: JsString, trust_path: &JsString) -> ProjectTrustOption {
+    ProjectTrustOption {
+        label: js_format!(
+            "Trust parent folder ({})",
+            pi_tui::utils::blank_control_characters(&parent_path)
+        ),
+        trusted: true,
+        updates: vec![
+            ProjectTrustUpdate {
+                path: parent_path.clone(),
+                decision: ProjectTrustDecision::Trusted,
+            },
+            ProjectTrustUpdate {
+                path: trust_path.clone(),
+                decision: ProjectTrustDecision::Unknown,
+            },
+        ],
+        saved_path: Some(parent_path),
     }
-    options.push(ProjectTrustOption {
-        label: "Do not trust".into(),
-        trusted: false,
-        updates: vec![ProjectTrustUpdate {
-            path: trust_path.clone(),
-            decision: ProjectTrustDecision::Untrusted,
-        }],
-        saved_path: Some(trust_path),
-    });
-    if include_session_only {
-        options.push(ProjectTrustOption {
-            label: "Do not trust (this session only)".into(),
-            trusted: false,
-            updates: Vec::new(),
-            saved_path: None,
-        });
+}
+
+fn session_only_trust_option(label: &str, trusted: bool) -> ProjectTrustOption {
+    ProjectTrustOption {
+        label: label.into(),
+        trusted,
+        updates: Vec::new(),
+        saved_path: None,
     }
-    Ok(options)
 }
 
 fn read_trust_file(path: &JsString) -> Result<JsObject, TrustError> {

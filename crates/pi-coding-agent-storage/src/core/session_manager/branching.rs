@@ -244,7 +244,14 @@ impl SessionManager {
             &mut path_entry_ids,
         )?;
         self.install_branched_entries(header, path_without_labels, label_entries, new_session_id);
+        self.persist_branched_session(new_session_file)
+    }
 
+    /// Switches a persisted manager to the branched file; it is written once it has a conversation.
+    fn persist_branched_session(
+        &mut self,
+        new_session_file: JsString,
+    ) -> Result<Option<JsString>, SessionManagerError> {
         if !self.persist {
             return Ok(None);
         }

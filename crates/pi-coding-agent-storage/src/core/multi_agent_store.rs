@@ -204,6 +204,26 @@ struct StoreState {
     persistence: Option<PersistenceTarget>,
 }
 
+impl StoreState {
+    /// Inserts or replaces an agent; new ids are appended to `agent_order`.
+    fn upsert_agent(&mut self, agent: AgentNode) -> Option<AgentNode> {
+        let id = agent.id.clone();
+        let previous = self.agents.insert(id.clone(), agent);
+        if previous.is_none() {
+            self.agent_order.push(id);
+        }
+        previous
+    }
+
+    /// Inserts or replaces a mailbox message; new ids are appended to `mailbox_order`.
+    fn upsert_mailbox_message(&mut self, message: AgentMailboxMessage) {
+        let id = message.id.clone();
+        if self.mailbox_messages.insert(id.clone(), message).is_none() {
+            self.mailbox_order.push(id);
+        }
+    }
+}
+
 pub struct MultiAgentStore {
     state: Arc<Mutex<StoreState>>,
     starting_explore_consultations: Mutex<HashSet<JsString>>,

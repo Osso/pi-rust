@@ -343,6 +343,14 @@ impl crate::core::multi_agent_store::SessionPersistence for SessionManager {
 }
 
 impl SessionManager {
+    fn create_missing_session_dir(&self) -> Result<(), SessionManagerError> {
+        if !self.session_dir.is_empty() && !exists_sync(&self.session_dir) {
+            fs::create_dir_all(encode_node_utf8(&self.session_dir))
+                .map_err(|cause| filesystem_error(&cause, "mkdir", &self.session_dir))?;
+        }
+        Ok(())
+    }
+
     fn new(
         cwd: &JsString,
         session_dir: &JsString,
@@ -375,9 +383,8 @@ impl SessionManager {
             session_name: None,
             has_stored_session_name: false,
         };
-        if persist && !manager.session_dir.is_empty() && !exists_sync(&manager.session_dir) {
-            fs::create_dir_all(encode_node_utf8(&manager.session_dir))
-                .map_err(|cause| filesystem_error(&cause, "mkdir", &manager.session_dir))?;
+        if persist {
+            manager.create_missing_session_dir()?;
         }
         match session_file {
             Some(path) => manager.set_session_file(path)?,

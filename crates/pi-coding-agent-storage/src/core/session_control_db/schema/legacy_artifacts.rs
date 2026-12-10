@@ -68,43 +68,46 @@ pub(super) fn create_legacy_artifact_field_triggers(db: &Connection) -> Result<(
     Ok(())
 }
 
+/// Returns `value` without `artifactIds`/`artifactRefs` keys at any depth, and whether any were removed.
 fn strip_legacy_artifact_fields(value: &js_json::JsValue) -> (js_json::JsValue, bool) {
-    use js_json::{JsObject, JsString, JsValue};
-    match value {
-        JsValue::Array(items) => {
-            let mut changed = false;
-            let migrated = items
-                .iter()
-                .map(|item| {
-                    let (value, item_changed) = strip_legacy_artifact_fields(item);
-                    changed |= item_changed;
-                    value
-                })
-                .collect();
-            if changed {
-                (JsValue::Array(migrated), true)
-            } else {
-                (value.clone(), false)
-            }
-        }
-        JsValue::Object(object) => {
-            let mut changed = false;
-            let mut migrated = JsObject::new();
-            for (key, nested) in object {
-                if key == &JsString::from("artifactIds") || key == &JsString::from("artifactRefs") {
-                    changed = true;
-                    continue;
-                }
-                let (value, nested_changed) = strip_legacy_artifact_fields(nested);
-                changed |= nested_changed;
-                migrated.insert(key.clone(), value);
-            }
-            if changed {
-                (JsValue::Object(migrated), true)
-            } else {
-                (value.clone(), false)
-            }
-        }
-        _ => (value.clone(), false),
+    use js_json::JsValue;
+    let migrated = match value {
+        JsValue::Array(items) => strip_legacy_artifact_items(items).map(JsValue::Array),
+        JsValue::Object(object) => strip_legacy_artifact_object(object).map(JsValue::Object),
+        _ => None,
+    };
+    match migrated {
+        Some(migrated) => (migrated, true),
+        None => (value.clone(), false),
     }
+}
+
+/// The stripped items, or `None` when no item changed.
+fn strip_legacy_artifact_items(items: &[js_json::JsValue]) -> Option<Vec<js_json::JsValue>> {
+    let mut changed = false;
+    let migrated = items
+        .iter()
+        .map(|item| {
+            let (value, item_changed) = strip_legacy_artifact_fields(item);
+            changed |= item_changed;
+            value
+        })
+        .collect();
+    changed.then_some(migrated)
+}
+
+/// The stripped object, or `None` when nothing was removed at any depth.
+fn strip_legacy_artifact_object(object: &js_json::JsObject) -> Option<js_json::JsObject> {
+    let mut changed = false;
+    let mut migrated = js_json::JsObject::new();
+    for (key, nested) in object {
+        if key == "artifactIds" || key == "artifactRefs" {
+            changed = true;
+            continue;
+        }
+        let (value, nested_changed) = strip_legacy_artifact_fields(nested);
+        changed |= nested_changed;
+        migrated.insert(key.clone(), value);
+    }
+    changed.then_some(migrated)
 }

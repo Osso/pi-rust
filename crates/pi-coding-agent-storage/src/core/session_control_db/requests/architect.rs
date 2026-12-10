@@ -14,6 +14,21 @@ type ArchitectRequestRow = (
     Option<String>,
 );
 
+/// Reads the [`ARCHITECT_REQUEST_COLUMNS`] of one result row.
+fn read_architect_request_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<ArchitectRequestRow> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+    ))
+}
+
 fn architect_request_from_row(row: ArchitectRequestRow) -> ArchitectRequest {
     ArchitectRequest {
         id: row.0,
@@ -77,19 +92,7 @@ pub fn list_pending_architect_requests(
 					 LIMIT ?"
         ))?;
         let rows = statement
-            .query_map(params![limit.max(1)], |row| {
-                Ok((
-                    row.get(0)?,
-                    row.get(1)?,
-                    row.get(2)?,
-                    row.get(3)?,
-                    row.get(4)?,
-                    row.get(5)?,
-                    row.get(6)?,
-                    row.get(7)?,
-                    row.get(8)?,
-                ))
-            })?
+            .query_map(params![limit.max(1)], read_architect_request_row)?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows.into_iter().map(architect_request_from_row).collect())
     })
@@ -143,19 +146,7 @@ fn claim_pending_architect_requests_in_transaction(
 			 LIMIT ?"
     ))?;
     let rows = statement
-        .query_map(params![claim_limit], |row| {
-            Ok((
-                row.get(0)?,
-                row.get(1)?,
-                row.get(2)?,
-                row.get(3)?,
-                row.get(4)?,
-                row.get(5)?,
-                row.get(6)?,
-                row.get(7)?,
-                row.get(8)?,
-            ))
-        })?
+        .query_map(params![claim_limit], read_architect_request_row)?
         .collect::<Result<Vec<_>, _>>()?;
     for row in &rows {
         db.execute(
@@ -209,9 +200,23 @@ pub fn renew_architect_request_claims(
 				 AND status = 'claimed' AND claim_token = ?",
                 params![now, request_ids_json, claim_token],
             )?;
-            let lost: Option<i64> = db
-                .query_row(
-                    "SELECT CAST(request_ids.value AS INTEGER) AS id
+            if let Some(lost) = find_lost_architect_claim(db, &request_ids_json, claim_token)? {
+                return Err(ControlDbError::new(format!("Architect request claim lost: {lost}")));
+            }
+            Ok(())
+        })
+    })
+}
+
+/// The first requested ID that is neither completed nor still claimed by `claim_token`.
+fn find_lost_architect_claim(
+    db: &Connection,
+    request_ids_json: &str,
+    claim_token: &JsString,
+) -> Result<Option<i64>, ControlDbError> {
+    Ok(db
+        .query_row(
+            "SELECT CAST(request_ids.value AS INTEGER) AS id
 					 FROM json_each(?) AS request_ids
 					 LEFT JOIN architect_requests AS requests
 					 ON requests.id = CAST(request_ids.value AS INTEGER)
@@ -220,16 +225,10 @@ pub fn renew_architect_request_claims(
 						AND (requests.status <> 'claimed' OR requests.claim_token <> ?))
 					 ORDER BY CAST(request_ids.key AS INTEGER)
 					 LIMIT 1",
-                    params![request_ids_json, claim_token],
-                    |row| row.get(0),
-                )
-                .optional()?;
-            if let Some(lost) = lost {
-                return Err(ControlDbError::new(format!("Architect request claim lost: {lost}")));
-            }
-            Ok(())
-        })
-    })
+            params![request_ids_json, claim_token],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 /// `completeArchitectRequest`.

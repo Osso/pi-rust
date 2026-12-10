@@ -130,19 +130,16 @@ struct StoredRelayRow {
     message_id: JsString,
     raw: JsString,
 }
-/// A federation link takes mail for its peer user at any host; that user's daemon relays it through
-/// its own hub network. When a host link can also reach the row, the first link to assign a relay
-/// sequence owns it: federation marks its rows with `relayLink`, and neither kind takes the other's.
-fn read_next_relay_row(
-    db: &Connection,
-    peer: &JsString,
-    spoke_host: Option<&JsString>,
-    link: MailboxLinkKind,
-) -> Result<Option<StoredRelayRow>, ControlDbError> {
-    let federation = link == MailboxLinkKind::Federation;
-    Ok(db
-        .query_row(
-            "WITH routed AS (
+impl StoredRelayRow {
+    fn from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            session_path: row.get(0)?,
+            message_id: row.get(1)?,
+            raw: row.get(2)?,
+        })
+    }
+}
+const NEXT_RELAY_ROW_SQL: &str = "WITH routed AS (
    SELECT rowid, session_path, message_id, data,
      json_extract(data, '$.recipientHost') AS destination,
      json_extract(data, '$.relaySeq') AS relay_seq,
@@ -164,20 +161,28 @@ fn read_next_relay_row(
         ELSE destination_host != :spoke_host END
    AND json_type(data, '$.createdAt') = 'text'
    AND CAST(ROUND((julianday(json_extract(data, '$.createdAt')) - 2440587.5) * 86400000) AS INTEGER) > :oldest_ms
-   ORDER BY relay_seq IS NULL, relay_seq, rowid LIMIT 1",
+   ORDER BY relay_seq IS NULL, relay_seq, rowid LIMIT 1";
+/// A federation link takes mail for its peer user at any host; that user's daemon relays it through
+/// its own hub network. When a host link can also reach the row, the first link to assign a relay
+/// sequence owns it: federation marks its rows with `relayLink`, and neither kind takes the other's.
+fn read_next_relay_row(
+    db: &Connection,
+    peer: &JsString,
+    spoke_host: Option<&JsString>,
+    link: MailboxLinkKind,
+) -> Result<Option<StoredRelayRow>, ControlDbError> {
+    let federation = link == MailboxLinkKind::Federation;
+    let oldest_ms = pi_js_compat::date::js_now_millis() as i64 - control::MAILBOX_MESSAGE_RETENTION_MS;
+    Ok(db
+        .query_row(
+            NEXT_RELAY_ROW_SQL,
             rusqlite::named_params! {
                 ":federation": federation,
                 ":peer": peer,
                 ":spoke_host": spoke_host,
-                ":oldest_ms": pi_js_compat::date::js_now_millis() as i64 - control::MAILBOX_MESSAGE_RETENTION_MS,
+                ":oldest_ms": oldest_ms,
             },
-            |row| {
-                Ok(StoredRelayRow {
-                    session_path: row.get(0)?,
-                    message_id: row.get(1)?,
-                    raw: row.get(2)?,
-                })
-            },
+            StoredRelayRow::from_row,
         )
         .optional()?)
 }

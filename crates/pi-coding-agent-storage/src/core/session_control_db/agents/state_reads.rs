@@ -139,8 +139,29 @@ pub fn list_detached_artifact_agents_updated_at_or_before(
 ) -> Result<Vec<DetachedArtifactAgentRecord>, ControlDbError> {
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
-        let mut statement = db.prepare(
-            "SELECT session_path, agent_id, data
+        let mut statement = db.prepare(DETACHED_ARTIFACT_AGENTS_SQL)?;
+        let rows = statement
+            .query_map(params![updated_at_cutoff], |row| {
+                Ok((
+                    row.get::<_, JsString>(0)?,
+                    row.get::<_, JsString>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(session_path, agent_id, data)| {
+                let context = js_format!("multi_agent_agents:{}#{}", session_path, agent_id);
+                Ok(DetachedArtifactAgentRecord {
+                    agent: parse_agent_snapshot(&data, &context)?,
+                    session_path,
+                })
+            })
+            .collect()
+    })
+}
+
+const DETACHED_ARTIFACT_AGENTS_SQL: &str = "SELECT session_path, agent_id, data
 				 FROM multi_agent_agents
 				 WHERE CASE WHEN json_valid(data) THEN json_extract(data, '$.updatedAt') END <= ?
 				   AND json_extract(data, '$.lifecycle') IN ('completed', 'failed', 'aborted')
@@ -151,29 +172,7 @@ pub fn list_detached_artifact_agents_updated_at_or_before(
 				   )
 				 ORDER BY CASE WHEN json_valid(data) THEN json_extract(data, '$.updatedAt') END,
 				          session_path,
-				          agent_id",
-        )?;
-        let rows = statement
-            .query_map(params![updated_at_cutoff], |row| {
-                Ok((
-                    row.get::<_, JsString>(0)?,
-                    row.get::<_, JsString>(1)?,
-                    row.get::<_, String>(2)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut records = Vec::new();
-        for (session_path, agent_id, data) in rows {
-            let context = js_format!("multi_agent_agents:{}#{}", session_path, agent_id);
-
-            records.push(DetachedArtifactAgentRecord {
-                agent: parse_agent_snapshot(&data, &context)?,
-                session_path,
-            });
-        }
-        Ok(records)
-    })
-}
+				          agent_id";
 
 /// Every agent ID that owns a control-database row, independent of its lifecycle or session.
 pub fn list_multi_agent_agent_ids(control_db_path: impl Into<JsString>) -> Result<HashSet<JsString>, ControlDbError> {
@@ -237,41 +236,50 @@ pub fn delete_released_terminal_multi_agent_agents(
     }
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
-        with_immediate_transaction(db, |db| {
-            let active_parents = {
-                let mut statement = db.prepare(ACTIVE_PARENT_KEYS_SQL)?;
-                statement
-                    .query_map([], |row| row.get::<_, String>(0))?
-                    .collect::<Result<HashSet<_>, _>>()?
-            };
-            let mut releasable = db.prepare(RELEASABLE_TERMINAL_AGENT_SQL)?;
-            let mut delete_rows = super::super::retention::TERMINAL_AGENT_ROW_TABLES
-                .iter()
-                .map(|table| db.prepare(&format!("DELETE FROM {table} WHERE session_path = ? AND agent_id = ?")))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut deleted = 0;
-            for key in keys {
-                let active_parent_key = format!(
-                    "{}\0{}",
-                    encode_node_utf8(&key.session_path),
-                    encode_node_utf8(&key.agent_id)
-                );
-                let is_active_parent = active_parents.contains(&active_parent_key);
-                let is_releasable = releasable
-                    .query_row(params![&key.session_path, &key.agent_id], |_| Ok(()))
-                    .optional()?
-                    .is_some();
-                if is_active_parent || !is_releasable {
-                    continue;
-                }
-                for statement in &mut delete_rows {
-                    statement.execute(params![&key.session_path, &key.agent_id])?;
-                }
-                deleted += 1;
-            }
-            Ok(deleted)
-        })
+        with_immediate_transaction(db, |db| delete_released_terminal_agent_rows(db, keys))
     })
+}
+
+/// Deletes the rows of each released terminal agent that is not an active parent; returns the count.
+fn delete_released_terminal_agent_rows(db: &Connection, keys: &[MultiAgentAgentKey]) -> Result<usize, ControlDbError> {
+    let active_parents = read_active_parent_keys(db)?;
+    let mut releasable = db.prepare(RELEASABLE_TERMINAL_AGENT_SQL)?;
+    let mut delete_rows = super::super::retention::TERMINAL_AGENT_ROW_TABLES
+        .iter()
+        .map(|table| db.prepare(&format!("DELETE FROM {table} WHERE session_path = ? AND agent_id = ?")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut deleted = 0;
+    for key in keys {
+        let is_active_parent = active_parents.contains(&active_parent_key(key));
+        let is_releasable = releasable
+            .query_row(params![&key.session_path, &key.agent_id], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if is_active_parent || !is_releasable {
+            continue;
+        }
+        for statement in &mut delete_rows {
+            statement.execute(params![&key.session_path, &key.agent_id])?;
+        }
+        deleted += 1;
+    }
+    Ok(deleted)
+}
+
+fn read_active_parent_keys(db: &Connection) -> Result<HashSet<String>, ControlDbError> {
+    let mut statement = db.prepare(ACTIVE_PARENT_KEYS_SQL)?;
+    Ok(statement
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<HashSet<_>, _>>()?)
+}
+
+/// Matches the `session_path || char(0) || parentId` keys of [`ACTIVE_PARENT_KEYS_SQL`].
+fn active_parent_key(key: &MultiAgentAgentKey) -> String {
+    format!(
+        "{}\0{}",
+        encode_node_utf8(&key.session_path),
+        encode_node_utf8(&key.agent_id)
+    )
 }
 
 /// `readMultiAgentState`.

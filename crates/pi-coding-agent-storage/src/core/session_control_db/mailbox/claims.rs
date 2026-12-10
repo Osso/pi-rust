@@ -207,12 +207,11 @@ fn deliver_runtime_mailbox_candidate(
     claim_runtime_mailbox_candidate(db, recipient, candidate, now_iso)
 }
 
-fn deliver_runtime_mailbox_steering_candidate(
-    db: &Connection,
-    recipient: &RuntimeMailboxAddress,
+/// The delivery input for a candidate whose runtime owner is fully identified; `None` otherwise.
+fn build_steering_delivery_input(
     candidate: &RuntimeMailboxCandidate,
     now_iso: &str,
-) -> Result<Option<RuntimeMailboxMessage>, ControlDbError> {
+) -> Result<Option<super::CommitMultiAgentSteeringDeliveryInput>, ControlDbError> {
     let Some(ownership) = &candidate.authority.ownership else {
         return Ok(None);
     };
@@ -223,7 +222,7 @@ fn deliver_runtime_mailbox_steering_candidate(
     if process_identity.is_empty() || owner_session_id.is_empty() {
         return Ok(None);
     }
-    let input = super::CommitMultiAgentSteeringDeliveryInput {
+    Ok(Some(super::CommitMultiAgentSteeringDeliveryInput {
         agent_id: ownership.agent_id.clone(),
         message_id: candidate.row.message_id.clone(),
         owner: super::MultiAgentRuntimeOwnerIdentity {
@@ -234,6 +233,17 @@ fn deliver_runtime_mailbox_steering_candidate(
         requested_lifecycle: "running".into(),
         session_path: candidate.row.session_path.clone().into(),
         updated_at: now_iso.to_owned(),
+    }))
+}
+
+fn deliver_runtime_mailbox_steering_candidate(
+    db: &Connection,
+    recipient: &RuntimeMailboxAddress,
+    candidate: &RuntimeMailboxCandidate,
+    now_iso: &str,
+) -> Result<Option<RuntimeMailboxMessage>, ControlDbError> {
+    let Some(input) = build_steering_delivery_input(candidate, now_iso)? else {
+        return Ok(None);
     };
     let Ok(plan) = super::agents::read_steering_delivery_plan(db, &input)? else {
         return Ok(None);

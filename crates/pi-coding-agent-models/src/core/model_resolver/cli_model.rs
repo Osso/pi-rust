@@ -497,46 +497,35 @@ fn resolve_custom_cli_model(
     warning: Option<&JsString>,
 ) -> Option<ResolveCliModelResult> {
     let (fallback_pattern, fallback_thinking) = split_fallback_thinking(pattern, options.cli_thinking.is_none());
-    if let Some(fallback_model) = build_fallback_model(
-        provider,
-        &match fallback_pattern.to_utf8() {
-            Ok(id) => id,
-            Err(_) => {
-                return Some(ResolveCliModelResult {
-                    error: Some("Model ID contains unpaired UTF-16 units".into()),
-                    ..Default::default()
-                });
-            }
-        },
-        available_models,
-    ) {
-        let requested_thinking = options.cli_thinking.or(fallback_thinking);
-        let mut model = fallback_model;
-        if requested_thinking.is_some_and(|level| level != ThinkingLevel::Off) {
-            model.reasoning = true;
-        }
-        let fallback_warning = if let Some(warning) = warning {
-            js_format!(
-                "{} Model \"{}\" not found for provider \"{}\". Using custom model id.",
-                warning,
-                fallback_pattern,
-                provider
-            )
-        } else {
-            js_format!(
-                "Model \"{}\" not found for provider \"{}\". Using custom model id.",
-                fallback_pattern,
-                provider
-            )
-        };
+    let Ok(model_id) = fallback_pattern.to_utf8() else {
         return Some(ResolveCliModelResult {
-            model: Some(model),
-            thinking_level: fallback_thinking,
-            warning: Some(fallback_warning),
-            error: None,
+            error: Some("Model ID contains unpaired UTF-16 units".into()),
+            ..Default::default()
         });
+    };
+    let mut model = build_fallback_model(provider, &model_id, available_models)?;
+    let requested_thinking = options.cli_thinking.or(fallback_thinking);
+    if requested_thinking.is_some_and(|level| level != ThinkingLevel::Off) {
+        model.reasoning = true;
     }
-    None
+    Some(ResolveCliModelResult {
+        model: Some(model),
+        thinking_level: fallback_thinking,
+        warning: Some(custom_model_warning(warning, &fallback_pattern, provider)),
+        error: None,
+    })
+}
+
+fn custom_model_warning(warning: Option<&JsString>, model_id: &JsString, provider: &str) -> JsString {
+    let message = js_format!(
+        "Model \"{}\" not found for provider \"{}\". Using custom model id.",
+        model_id,
+        provider
+    );
+    match warning {
+        Some(warning) => js_format!("{} {}", warning, message),
+        None => message,
+    }
 }
 
 fn find_provider(provider_map: &IndexMap<JsString, String>, requested: impl Into<JsString>) -> Option<String> {

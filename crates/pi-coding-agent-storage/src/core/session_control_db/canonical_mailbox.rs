@@ -162,6 +162,25 @@ fn parse_mailbox_images(message: &JsObject, context: &JsString) -> Result<Vec<Qu
         .map_err(|error| ControlDbError::new(js_format!("Invalid images at {}: {}", context, error.to_string())))
 }
 
+fn parse_mailbox_file_refs(message: &JsObject, context: &JsString) -> Result<Option<JsValue>, ControlDbError> {
+    parse_file_refs(message.get("fileRefs"), context)?
+        .map(|refs| js_json::to_value(&refs))
+        .transpose()
+        .map_err(|error| ControlDbError::new(error.to_string()))
+}
+
+/// `fromUser` is either absent or `true`.
+fn parse_mailbox_from_user(message: &JsObject, context: &JsString) -> Result<Option<bool>, ControlDbError> {
+    match message.get("fromUser") {
+        None => Ok(None),
+        Some(JsValue::Bool(true)) => Ok(Some(true)),
+        Some(_) => Err(ControlDbError::new(js_format!(
+            "Invalid persisted fromUser at {}: expected true",
+            context
+        ))),
+    }
+}
+
 pub(crate) fn runtime_mailbox_message_from_canonical_row(
     row: &RuntimeMailboxRow,
     message: &JsObject,
@@ -185,21 +204,9 @@ pub(crate) fn runtime_mailbox_message_from_canonical_row(
         body: text("body")?.clone(),
         images: parse_mailbox_images(message, &context)?,
         thread_id,
-        file_refs: parse_file_refs(message.get("fileRefs"), &context)?
-            .map(|refs| js_json::to_value(&refs))
-            .transpose()
-            .map_err(|error| ControlDbError::new(error.to_string()))?,
+        file_refs: parse_mailbox_file_refs(message, &context)?,
         target_checkpoint: parse_steering_checkpoint(message.get("targetCheckpoint"), &context)?,
-        from_user: match message.get("fromUser") {
-            None => None,
-            Some(JsValue::Bool(true)) => Some(true),
-            Some(_) => {
-                return Err(ControlDbError::new(js_format!(
-                    "Invalid persisted fromUser at {}: expected true",
-                    context
-                )));
-            }
-        },
+        from_user: parse_mailbox_from_user(message, &context)?,
         store_ref: RuntimeMailboxStoreRef {
             message_id: row.message_id.clone(),
             session_path: row.session_path.clone().into(),

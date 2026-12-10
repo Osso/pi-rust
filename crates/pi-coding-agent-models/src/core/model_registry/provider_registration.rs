@@ -138,14 +138,13 @@ fn update_registered_base_urls(state: &mut RegistryState, provider: &str, config
     }
 }
 
-fn create_registered_model(
+/// The model's non-empty `api`, else the provider's `api`.
+fn resolve_registered_api<'a>(
     provider: &str,
-    input: &ProviderModelInput,
-    config: &ProviderConfigInput,
-) -> Result<Model, CallbackError> {
-    // Frozen933 uses || for api,941 uses ?? for endpoint,936-950 builds a new
-    // Model rather than cloning the registration input's additional fields.
-    let api = input
+    input: &'a ProviderModelInput,
+    config: &'a ProviderConfigInput,
+) -> Result<&'a str, CallbackError> {
+    input
         .api
         .as_deref()
         .filter(|api| !api.is_empty())
@@ -156,8 +155,16 @@ fn create_registered_model(
                 provider,
                 input.id
             ))
-        })?;
-    let base_url = input
+        })
+}
+
+/// The model's `baseUrl`, else the provider's; it must be non-empty.
+fn resolve_registered_base_url(
+    provider: &str,
+    input: &ProviderModelInput,
+    config: &ProviderConfigInput,
+) -> Result<JsString, CallbackError> {
+    input
         .base_url
         .clone()
         .or_else(|| config.base_url.clone())
@@ -167,7 +174,18 @@ fn create_registered_model(
                 "Provider {}: \"baseUrl\" is required when defining models.",
                 provider
             ))
-        })?;
+        })
+}
+
+fn create_registered_model(
+    provider: &str,
+    input: &ProviderModelInput,
+    config: &ProviderConfigInput,
+) -> Result<Model, CallbackError> {
+    // Frozen933 uses || for api,941 uses ?? for endpoint,936-950 builds a new
+    // Model rather than cloning the registration input's additional fields.
+    let api = resolve_registered_api(provider, input, config)?;
+    let base_url = resolve_registered_base_url(provider, input, config)?;
     let compat = input
         .compat
         .as_ref()
@@ -227,23 +245,31 @@ fn validate_provider_config(provider: &str, config: &ProviderConfigInput) -> Res
             provider
         )));
     }
-    for model in models {
-        if model.api.as_ref().is_none_or(std::string::String::is_empty)
-            && config.api.as_ref().is_none_or(std::string::String::is_empty)
-        {
-            return Err(CallbackError::new(js_format!(
-                "Provider {}, model {}: no \"api\" specified.",
-                provider,
-                model.id
-            )));
-        }
-        if model.compat.as_ref().is_some_and(|value| !value.is_object()) {
-            return Err(CallbackError::new(js_format!(
-                "Provider {}, model {}: compat must be an object.",
-                provider,
-                model.id
-            )));
-        }
+    models
+        .iter()
+        .try_for_each(|model| validate_provider_model(provider, config, model))
+}
+
+fn validate_provider_model(
+    provider: &str,
+    config: &ProviderConfigInput,
+    model: &ProviderModelInput,
+) -> Result<(), CallbackError> {
+    if model.api.as_ref().is_none_or(std::string::String::is_empty)
+        && config.api.as_ref().is_none_or(std::string::String::is_empty)
+    {
+        return Err(CallbackError::new(js_format!(
+            "Provider {}, model {}: no \"api\" specified.",
+            provider,
+            model.id
+        )));
+    }
+    if model.compat.as_ref().is_some_and(|value| !value.is_object()) {
+        return Err(CallbackError::new(js_format!(
+            "Provider {}, model {}: compat must be an object.",
+            provider,
+            model.id
+        )));
     }
     Ok(())
 }

@@ -105,27 +105,34 @@ fn update_claimed_canonical_mailbox_message(
         }
         let now = crate::utils::iso_time::now_iso_string();
         let serialized = super::serialize_canonical_mailbox_mutation(&row, |updated| {
-            updated.insert(
-                JsString::from("status"),
-                JsValue::String(JsString::from(status_name(status))),
-            );
-            updated.insert(
-                JsString::from("updatedAt"),
-                JsValue::String(JsString::from(now.as_str())),
-            );
-            updated.shift_remove(&JsString::from("claimedAt"));
-            updated.shift_remove(&JsString::from("claimantProcessIdentity"));
-            if status == RuntimeMailboxMessageStatus::Failed {
-                updated.insert(
-                    JsString::from("error"),
-                    error.map_or(JsValue::Null, |text| JsValue::String(JsString::from(text))),
-                );
-            }
+            release_mailbox_claim(updated, status, error, &now);
         })?;
         with_immediate_transaction(db, |db| {
             compare_and_write_serialized_canonical_mailbox_payload(db, &row, &serialized, &now)
         })
     })
+}
+
+/// Moves a claimed payload to `status`, dropping its claim fields and recording `error` on failure.
+fn release_mailbox_claim(
+    updated: &mut pi_js_compat::js_json::JsObject,
+    status: RuntimeMailboxMessageStatus,
+    error: Option<&str>,
+    now: &str,
+) {
+    updated.insert(
+        JsString::from("status"),
+        JsValue::String(JsString::from(status_name(status))),
+    );
+    updated.insert(JsString::from("updatedAt"), JsValue::String(JsString::from(now)));
+    updated.shift_remove(&JsString::from("claimedAt"));
+    updated.shift_remove(&JsString::from("claimantProcessIdentity"));
+    if status == RuntimeMailboxMessageStatus::Failed {
+        updated.insert(
+            JsString::from("error"),
+            error.map_or(JsValue::Null, |text| JsValue::String(JsString::from(text))),
+        );
+    }
 }
 
 /// `consumeRuntimeMailboxMessageByStoreRef`.

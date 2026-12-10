@@ -312,25 +312,8 @@ fn create_restart_tool_result(
     call: &pi_ai::types::ToolCall,
     job: Option<&pi_js_compat::js_json::JsValue>,
 ) -> Result<pi_ai::types::ToolResultMessage, pi_ai::request::CallbackError> {
-    use pi_js_compat::js_json::{JsObject, JsValue};
     let (text, details, is_error) = if let Some(job) = job {
-        let id = match job.get("id") {
-            Some(value) => pi_js_compat::js_json::to_js_string(value).map_err(pi_ai::request::CallbackError::from)?,
-            None => "undefined".into(),
-        };
-        let mut details = JsObject::new();
-        if let Some(id) = job.get("id") {
-            details.insert("backgroundJobId".into(), id.clone());
-        }
-        details.insert("type".into(), JsValue::String("detached".into()));
-        (
-            pi_js_compat::js_format!(
-                "Moved to background as job {} during a Pi restart; its result arrives as a job notification.",
-                id
-            ),
-            Some(JsValue::Object(details)),
-            false,
-        )
+        detached_job_restart_outcome(job)?
     } else if call.name == "restart_self" {
         ("Pi restarted.".into(), None, false)
     } else {
@@ -351,6 +334,34 @@ fn create_restart_tool_result(
         is_error,
         timestamp: pi_js_compat::date::js_now_millis(),
     })
+}
+
+/// Text, details and error flag reported for a tool call that moved to a background job.
+fn detached_job_restart_outcome(
+    job: &pi_js_compat::js_json::JsValue,
+) -> Result<
+    (
+        pi_js_compat::js_json::JsString,
+        Option<pi_js_compat::js_json::JsValue>,
+        bool,
+    ),
+    pi_ai::request::CallbackError,
+> {
+    use pi_js_compat::js_json::{JsObject, JsValue};
+    let id = match job.get("id") {
+        Some(value) => pi_js_compat::js_json::to_js_string(value).map_err(pi_ai::request::CallbackError::from)?,
+        None => "undefined".into(),
+    };
+    let mut details = JsObject::new();
+    if let Some(id) = job.get("id") {
+        details.insert("backgroundJobId".into(), id.clone());
+    }
+    details.insert("type".into(), JsValue::String("detached".into()));
+    let text = pi_js_compat::js_format!(
+        "Moved to background as job {} during a Pi restart; its result arrives as a job notification.",
+        id
+    );
+    Ok((text, Some(JsValue::Object(details)), false))
 }
 
 /// `appendSelfRestartNotice`.

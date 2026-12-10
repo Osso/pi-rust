@@ -84,6 +84,16 @@ pub struct ParsedModelResult {
     pub warning: Option<JsString>,
 }
 
+impl ParsedModelResult {
+    fn found(model: Option<Model>) -> Self {
+        Self {
+            model,
+            thinking_level: None,
+            warning: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ParseModelPatternOptions {
     /// Defaults to true; CLI `--model` parsing sets it false.
@@ -261,18 +271,10 @@ pub fn parse_model_pattern(
     options: ParseModelPatternOptions,
 ) -> ParsedModelResult {
     if let Some(model) = try_match_model(pattern, available_models) {
-        return ParsedModelResult {
-            model: Some(model),
-            thinking_level: None,
-            warning: None,
-        };
+        return ParsedModelResult::found(Some(model));
     }
     let Some(last_colon_index) = pattern.units().iter().rposition(|unit| *unit == b':' as u16) else {
-        return ParsedModelResult {
-            model: None,
-            thinking_level: None,
-            warning: None,
-        };
+        return ParsedModelResult::found(None);
     };
     let prefix = pattern.slice(0, last_colon_index);
     let suffix = pattern.slice(last_colon_index + 1, pattern.len());
@@ -280,32 +282,30 @@ pub fn parse_model_pattern(
     if let Some(level) = parse_thinking_level(&suffix) {
         let result = parse_model_pattern(&prefix, available_models, options);
         if result.model.is_some() {
+            // A nested warning means the prefix already dropped an invalid level.
+            let thinking_level = result.warning.is_none().then_some(level);
             return ParsedModelResult {
-                model: result.model,
-                thinking_level: if result.warning.is_some() { None } else { Some(level) },
-                warning: result.warning,
+                thinking_level,
+                ..result
             };
         }
         return result;
     }
 
     if !options.allow_invalid_thinking_level_fallback.unwrap_or(true) {
-        return ParsedModelResult {
-            model: None,
-            thinking_level: None,
-            warning: None,
-        };
+        return ParsedModelResult::found(None);
     }
     let result = parse_model_pattern(&prefix, available_models, options);
     if result.model.is_some() {
+        let warning = js_format!(
+            "Invalid thinking level \"{}\" in pattern \"{}\". Using default instead.",
+            suffix,
+            pattern
+        );
         return ParsedModelResult {
-            model: result.model,
             thinking_level: None,
-            warning: Some(js_format!(
-                "Invalid thinking level \"{}\" in pattern \"{}\". Using default instead.",
-                suffix,
-                pattern
-            )),
+            warning: Some(warning),
+            ..result
         };
     }
     result

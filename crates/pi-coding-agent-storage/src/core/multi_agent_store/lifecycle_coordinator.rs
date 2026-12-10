@@ -49,17 +49,9 @@ impl MultiAgentStore {
         let expired = self.mailbox_message_is_expired(message)?;
         let mut state = self.lock();
         if !expired {
-            state
-                .mailbox_messages
-                .insert(message.id.clone(), copy_message(message)?);
-            if !state.mailbox_order.contains(&message.id) {
-                state.mailbox_order.push(message.id.clone());
-            }
+            state.upsert_mailbox_message(copy_message(message)?);
         }
-        state.agents.insert(agent.id.clone(), current.clone());
-        if !state.agent_order.contains(&agent.id) {
-            state.agent_order.push(agent.id.clone());
-        }
+        state.upsert_agent(current.clone());
         drop(state);
         self.notify_agent_update_listeners(previous.as_ref(), &current);
         if let Some(previous) = previous {
@@ -71,14 +63,7 @@ impl MultiAgentStore {
     pub fn publish_lifecycle_coordinator_snapshot(&self, agent: &AgentSnapshot) -> Result<(), MultiAgentStoreError> {
         validate_agent_paths(agent)?;
         let current = copy_agent(agent);
-        let previous = {
-            let mut state = self.lock();
-            let previous = state.agents.insert(agent.id.clone(), current.clone());
-            if !state.agent_order.contains(&agent.id) {
-                state.agent_order.push(agent.id.clone());
-            }
-            previous
-        };
+        let previous = self.lock().upsert_agent(current.clone());
         self.notify_agent_update_listeners(previous.as_ref(), &current);
         if let Some(previous) = previous
             && previous.lifecycle != current.lifecycle
@@ -95,14 +80,8 @@ impl MultiAgentStore {
 
     pub fn publish_terminal_outbox_snapshot(&self, agent: &AgentSnapshot) -> Result<(), MultiAgentStoreError> {
         validate_agent_paths(agent)?;
-        let mut state = self.lock();
-        let previous = state.agents.get(&agent.id).cloned();
         let current = copy_agent(agent);
-        state.agents.insert(agent.id.clone(), current.clone());
-        if !state.agent_order.contains(&agent.id) {
-            state.agent_order.push(agent.id.clone());
-        }
-        drop(state);
+        let previous = self.lock().upsert_agent(current.clone());
         if current
             .extra
             .get("suppressTerminalNotification")

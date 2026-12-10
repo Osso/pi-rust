@@ -28,9 +28,6 @@ pub fn update_multi_agent_agent_current_activity(
     ownership: &crate::core::multi_agent_store::AgentCurrentActivityOwner,
     model: Option<&JsValue>,
 ) -> Result<Option<JsValue>, ControlDbError> {
-    let updated_at: &JsString = &updated_at.into();
-    let session_path: &JsString = &session_path.into();
-    let control_db_path = control_db_path.into();
     let mut metadata = JsObject::new();
     metadata.insert(
         "currentActivity".into(),
@@ -39,12 +36,13 @@ pub fn update_multi_agent_agent_current_activity(
     if let Some(model) = model {
         metadata.insert("model".into(), model.clone());
     }
-    update_multi_agent_agent_metadata(
-        &control_db_path,
+    let updated_at = Some(updated_at.into());
+    write_agent_metadata(
+        control_db_path,
         session_path,
         agent_id,
         &metadata,
-        Some(updated_at),
+        updated_at,
         Some(ownership),
     )
 }
@@ -58,17 +56,15 @@ pub fn update_multi_agent_agent_model(
     updated_at: impl Into<JsString>,
     ownership: &crate::core::multi_agent_store::AgentCurrentActivityOwner,
 ) -> Result<Option<JsValue>, ControlDbError> {
-    let updated_at: &JsString = &updated_at.into();
-    let session_path: &JsString = &session_path.into();
-    let control_db_path = control_db_path.into();
     let mut metadata = JsObject::new();
     metadata.insert("model".into(), model.clone());
-    update_multi_agent_agent_metadata(
-        &control_db_path,
+    let updated_at = Some(updated_at.into());
+    write_agent_metadata(
+        control_db_path,
         session_path,
         agent_id,
         &metadata,
-        Some(updated_at),
+        updated_at,
         Some(ownership),
     )
 }
@@ -80,11 +76,9 @@ pub fn update_multi_agent_agent_display_name(
     agent_id: &JsString,
     display_name: &JsString,
 ) -> Result<Option<JsValue>, ControlDbError> {
-    let session_path: &JsString = &session_path.into();
-    let control_db_path = control_db_path.into();
     let mut metadata = JsObject::new();
     metadata.insert("displayName".into(), JsValue::String(display_name.clone()));
-    update_multi_agent_agent_metadata(&control_db_path, session_path, agent_id, &metadata, None, None)
+    write_agent_metadata(control_db_path, session_path, agent_id, &metadata, None, None)
 }
 
 /// `updateMultiAgentAgentSlot`.
@@ -124,18 +118,33 @@ fn update_optional_agent_metadata(
     value: Option<&JsValue>,
     updated_at: impl Into<JsString>,
 ) -> Result<Option<JsValue>, ControlDbError> {
-    let updated_at: &JsString = &updated_at.into();
-    let session_path: &JsString = &session_path.into();
-    let control_db_path = control_db_path.into();
     let mut metadata = JsObject::new();
     metadata.insert(field.into(), value.cloned().unwrap_or(JsValue::Null));
-    update_multi_agent_agent_metadata(
-        &control_db_path,
+    write_agent_metadata(
+        control_db_path,
         session_path,
         agent_id,
         &metadata,
-        Some(updated_at),
+        Some(updated_at.into()),
         None,
+    )
+}
+
+fn write_agent_metadata(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    agent_id: &JsString,
+    metadata: &JsObject,
+    updated_at: Option<JsString>,
+    activity_ownership: Option<&crate::core::multi_agent_store::AgentCurrentActivityOwner>,
+) -> Result<Option<JsValue>, ControlDbError> {
+    update_multi_agent_agent_metadata(
+        &control_db_path.into(),
+        &session_path.into(),
+        agent_id,
+        metadata,
+        updated_at.as_ref(),
+        activity_ownership,
     )
 }
 
@@ -330,14 +339,30 @@ pub fn bootstrap_multi_agent_agent(
     let updated_at = crate::utils::iso_time::now_iso_string();
     with_control_db(&control_db_path, |db| {
         if read_multi_agent_runtime_ownership_row(db, session_path, id)?.is_some() {
-            return Err(ControlDbError::new(js_format!(
-                "Generic agent upsert cannot mutate process-owned lifecycle row {}#{}",
-                session_path,
-                id
-            )));
+            return Err(process_owned_upsert_error(session_path, id));
         }
-        let changed = db.execute(
-            "INSERT INTO multi_agent_agents (session_path, agent_id, data, updated_at)
+        upsert_unowned_agent_row(db, session_path, id, &serialized, &updated_at)
+    })
+}
+
+fn process_owned_upsert_error(session_path: &JsString, id: &JsString) -> ControlDbError {
+    ControlDbError::new(js_format!(
+        "Generic agent upsert cannot mutate process-owned lifecycle row {}#{}",
+        session_path,
+        id
+    ))
+}
+
+/// Inserts or replaces an agent row unless a runtime owner holds it.
+fn upsert_unowned_agent_row(
+    db: &Connection,
+    session_path: &JsString,
+    id: &JsString,
+    serialized: &str,
+    updated_at: &str,
+) -> Result<(), ControlDbError> {
+    let changed = db.execute(
+        "INSERT INTO multi_agent_agents (session_path, agent_id, data, updated_at)
 			 SELECT ?, ?, ?, ?
 			 WHERE NOT EXISTS (
 				SELECT 1 FROM multi_agent_runtime_owners WHERE session_path = ? AND agent_id = ?
@@ -348,24 +373,19 @@ pub fn bootstrap_multi_agent_agent(
 			 WHERE NOT EXISTS (
 				SELECT 1 FROM multi_agent_runtime_owners WHERE session_path = ? AND agent_id = ?
 			 )",
-            params![
-                session_path,
-                id,
-                serialized,
-                updated_at,
-                session_path,
-                id,
-                session_path,
-                id
-            ],
-        )?;
-        if changed != 1 {
-            return Err(ControlDbError::new(js_format!(
-                "Generic agent upsert cannot mutate process-owned lifecycle row {}#{}",
-                session_path,
-                id
-            )));
-        }
-        Ok(())
-    })
+        params![
+            session_path,
+            id,
+            serialized,
+            updated_at,
+            session_path,
+            id,
+            session_path,
+            id
+        ],
+    )?;
+    if changed != 1 {
+        return Err(process_owned_upsert_error(session_path, id));
+    }
+    Ok(())
 }

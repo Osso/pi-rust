@@ -251,23 +251,34 @@ fn migrate_terminal_outbox_schema(db: &Connection) -> Result<(), ControlDbError>
 }
 
 fn migrate_runtime_owner_table(db: &Connection) -> Result<(), ControlDbError> {
-    if table_exists(db, "multi_agent_dispatch_leases")? {
-        let has_exact_process_identity = table_columns(db, "multi_agent_dispatch_leases")?.contains("process_identity");
-        let copy_columns = if has_exact_process_identity {
-            "session_path, agent_id, process_identity, owner_session_id, owner_agent_id"
-        } else {
-            "session_path, agent_id"
-        };
-        db.execute_batch(&format!(
-            "
+    migrate_dispatch_leases(db)?;
+    drop_runtime_owner_lease_columns(db)
+}
+
+/// Copies legacy dispatch leases into `multi_agent_runtime_owners` and drops the lease table.
+fn migrate_dispatch_leases(db: &Connection) -> Result<(), ControlDbError> {
+    if !table_exists(db, "multi_agent_dispatch_leases")? {
+        return Ok(());
+    }
+    let has_exact_process_identity = table_columns(db, "multi_agent_dispatch_leases")?.contains("process_identity");
+    let copy_columns = if has_exact_process_identity {
+        "session_path, agent_id, process_identity, owner_session_id, owner_agent_id"
+    } else {
+        "session_path, agent_id"
+    };
+    db.execute_batch(&format!(
+        "
 			INSERT OR REPLACE INTO multi_agent_runtime_owners ({copy_columns})
 			SELECT {copy_columns} FROM multi_agent_dispatch_leases;
 			DROP TABLE multi_agent_dispatch_leases;
 			DROP INDEX IF EXISTS multi_agent_dispatch_leases_expiry_idx;
 		"
-        ))?;
-    }
+    ))?;
+    Ok(())
+}
 
+/// Rebuilds a lease-based `multi_agent_runtime_owners` table without its lease columns.
+fn drop_runtime_owner_lease_columns(db: &Connection) -> Result<(), ControlDbError> {
     if !table_columns(db, "multi_agent_runtime_owners")?.contains("lease_id") {
         return Ok(());
     }
@@ -330,20 +341,31 @@ fn migrate_legacy_lifecycle_row(
         )?;
         return Ok(());
     }
-    if !lifecycle.is_some_and(|value| {
-        [
-            "starting",
-            "running",
-            "waiting_for_input",
-            "steering_pending",
-            "cancelling",
-        ]
-        .iter()
-        .any(|candidate| value == *candidate)
-    }) {
+    let is_live_runtime =
+        lifecycle.is_some_and(|value| LIVE_RUNTIME_LIFECYCLES.iter().any(|candidate| value == *candidate));
+    if !is_live_runtime {
         return Ok(());
     }
-    let (updated, terminal_revision) = fail_legacy_runtime_agent(&agent, now_iso);
+    record_lost_legacy_runtime(db, session_path, agent_id, &agent, now_iso)
+}
+
+const LIVE_RUNTIME_LIFECYCLES: [&str; 5] = [
+    "starting",
+    "running",
+    "waiting_for_input",
+    "steering_pending",
+    "cancelling",
+];
+
+/// Fails a legacy agent whose runtime was lost and queues its `lost_runtime` terminal event.
+fn record_lost_legacy_runtime(
+    db: &Connection,
+    session_path: &str,
+    agent_id: &str,
+    agent: &JsObject,
+    now_iso: &str,
+) -> Result<(), ControlDbError> {
+    let (updated, terminal_revision) = fail_legacy_runtime_agent(agent, now_iso);
     db.execute(
         "UPDATE multi_agent_agents SET data = ?, updated_at = ? WHERE session_path = ? AND agent_id = ?",
         params![

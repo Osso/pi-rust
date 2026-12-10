@@ -83,10 +83,7 @@ impl MultiAgentStore {
         }
         let persistence = {
             let mut state = self.lock();
-            if !state.mailbox_messages.contains_key(&message.id) {
-                state.mailbox_order.push(message.id.clone());
-            }
-            state.mailbox_messages.insert(message.id.clone(), message.clone());
+            state.upsert_mailbox_message(message.clone());
             state.persistence.clone()
         };
         if let Some(target) = persistence {
@@ -289,13 +286,7 @@ impl MultiAgentStore {
             )));
         }
         let updated = persisted.unwrap_or_else(|| updates.apply(current, &updated_at));
-        {
-            let mut state = self.lock();
-            if !state.agents.contains_key(&updated.id) {
-                state.agent_order.push(updated.id.clone());
-            }
-            state.agents.insert(updated.id.clone(), updated.clone());
-        }
+        self.lock().upsert_agent(updated.clone());
         self.notify_agent_update_listeners(Some(current), &updated);
         Ok(updated)
     }

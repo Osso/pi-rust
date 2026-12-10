@@ -514,34 +514,37 @@ pub fn recover_supervisor_requests(control_db_path: impl Into<JsString>) -> Resu
         if !has_supervisor_recovery_work(db, &now_iso)? {
             return Ok(Vec::new());
         }
-        let error_response = js_json::stringify_lossless(&pi_js_compat::js_json!({
-            "kind": "error",
-            "reason": "Supervisor request deadline expired",
-        }));
-        with_immediate_transaction(db, |db| {
-            let expired = db
-                .prepare(
-                    "SELECT id FROM supervisor_requests
+        with_immediate_transaction(db, |db| expire_and_requeue_supervisor_requests(db, &now_iso))
+    })
+}
+
+/// Completes overdue requests with the deadline error, requeues claimed ones, and returns the expired IDs.
+fn expire_and_requeue_supervisor_requests(db: &Connection, now_iso: &str) -> Result<Vec<i64>, ControlDbError> {
+    let error_response = js_json::stringify_lossless(&pi_js_compat::js_json!({
+        "kind": "error",
+        "reason": "Supervisor request deadline expired",
+    }));
+    let expired = db
+        .prepare(
+            "SELECT id FROM supervisor_requests
 				 WHERE status IN ('pending', 'claimed') AND deadline_at <= ?
 				 ORDER BY id ASC",
-                )?
-                .query_map(params![now_iso], |row| row.get::<_, i64>(0))?
-                .collect::<Result<Vec<_>, _>>()?;
-            db.execute(
-                "UPDATE supervisor_requests
+        )?
+        .query_map(params![now_iso], |row| row.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    db.execute(
+        "UPDATE supervisor_requests
 				 SET status = 'completed', completed_at = ?, response_json = ?, claim_token = NULL
 				 WHERE status IN ('pending', 'claimed') AND deadline_at <= ?",
-                params![now_iso, error_response, now_iso],
-            )?;
-            db.execute(
-                "UPDATE supervisor_requests
+        params![now_iso, error_response, now_iso],
+    )?;
+    db.execute(
+        "UPDATE supervisor_requests
 				 SET status = 'pending', claimed_at = NULL, claim_token = NULL
 				 WHERE status = 'claimed'",
-                [],
-            )?;
-            Ok(expired)
-        })
-    })
+        [],
+    )?;
+    Ok(expired)
 }
 
 fn has_supervisor_recovery_work(db: &Connection, now_iso: &str) -> Result<bool, ControlDbError> {

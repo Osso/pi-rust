@@ -286,7 +286,6 @@ fn prepare_detached_job_finalization(
     };
     let context = js_format!("multi_agent_agents:{}#{}", session_path, terminal.job_id);
     let agent = parse_stored_json_object_lossless(&agent_data, &context)?;
-    let terminal_lifecycle = resolve_detached_job_terminal_lifecycle(&agent, terminal);
     let ownership = read_multi_agent_runtime_ownership_row(db, &session_path, &terminal.job_id)?;
     let Some(ownership) = ownership
         .filter(|ownership| detached_job_ownership_matches(ownership, &JsString::from(&session_path), terminal))
@@ -295,6 +294,19 @@ fn prepare_detached_job_finalization(
             FinalizeDetachedJobError::MutationMismatch,
         )));
     };
+    plan_detached_job_transition(db, session_path, agent_data, &agent, &ownership, terminal)
+}
+
+/// Replays an already-terminal job, rejects an invalid transition, or builds the finalization plan.
+fn plan_detached_job_transition(
+    db: &Connection,
+    session_path: String,
+    agent_data: String,
+    agent: &JsObject,
+    ownership: &MultiAgentRuntimeOwnershipRow,
+    terminal: &DetachedJobTerminalInput,
+) -> Result<Option<FinalizePreflight>, ControlDbError> {
+    let terminal_lifecycle = resolve_detached_job_terminal_lifecycle(agent, terminal);
     let current_lifecycle = agent
         .get("lifecycle")
         .and_then(Value::as_string)
@@ -304,12 +316,12 @@ fn prepare_detached_job_finalization(
         return Ok(Some(FinalizePreflight::Result(Box::new(detached_job_replay_result(
             &JsString::from(&session_path),
             terminal,
-            &agent,
+            agent,
             &agent_data,
-            stored_agent_revision(&agent),
+            stored_agent_revision(agent),
         )?))));
     }
-    let terminal_revision = stored_agent_revision(&agent) + 1;
+    let terminal_revision = stored_agent_revision(agent) + 1;
     let can_finalize = current_lifecycle == "running" || current_lifecycle == "cancelling";
     if !can_finalize || has_active_persisted_descendant(db, &session_path, &terminal.job_id)? {
         return Ok(Some(detached_job_preflight_error(
@@ -319,8 +331,8 @@ fn prepare_detached_job_finalization(
     build_detached_job_finalization_plan(
         session_path,
         agent_data,
-        &agent,
-        &ownership,
+        agent,
+        ownership,
         terminal,
         terminal_lifecycle,
         terminal_revision,
@@ -495,6 +507,26 @@ fn detached_job_replay_result(
     })
 }
 
+fn insert_detached_job_terminal_outbox(
+    db: &Connection,
+    terminal: &DetachedJobTerminalInput,
+    plan: &FinalizeDetachedJobPlan,
+) -> Result<(), ControlDbError> {
+    db.execute(
+        "INSERT INTO multi_agent_terminal_outbox
+				(session_path, agent_id, terminal_revision, event_kind, status, attempt_count, updated_at)
+			 VALUES (?, ?, ?, ?, 'pending', 0, ?)",
+        params![
+            plan.session_path,
+            terminal.job_id,
+            plan.terminal_revision,
+            plan.event_kind,
+            terminal.terminal_at
+        ],
+    )?;
+    Ok(())
+}
+
 fn persist_detached_job_finalization(
     db: &Connection,
     terminal: &DetachedJobTerminalInput,
@@ -516,18 +548,7 @@ fn persist_detached_job_finalization(
         )? {
             return Ok(None);
         }
-        db.execute(
-            "INSERT INTO multi_agent_terminal_outbox
-				(session_path, agent_id, terminal_revision, event_kind, status, attempt_count, updated_at)
-			 VALUES (?, ?, ?, ?, 'pending', 0, ?)",
-            params![
-                plan.session_path,
-                terminal.job_id,
-                plan.terminal_revision,
-                plan.event_kind,
-                terminal.terminal_at
-            ],
-        )?;
+        insert_detached_job_terminal_outbox(db, terminal, plan)?;
         // Attended jobs deliver their result in-band through the waiting tool call;
         // only jobs explicitly detached from their tool call notify the supervisor.
         if let Some(transport) = &plan.terminal_transport {

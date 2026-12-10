@@ -11,235 +11,162 @@ use std::sync::{Arc, Mutex};
 use crate::config::get_agent_dir;
 use pi_js_compat::js_json;
 
+/// Keys that suspend Pi; Windows has no job control.
+const SUSPEND_KEYS: &[&str] = if cfg!(target_os = "windows") { &[] } else { &["ctrl+z"] };
+/// Windows terminals reserve `ctrl+v` for text paste.
+const PASTE_IMAGE_KEYS: &[&str] = if cfg!(target_os = "windows") {
+    &["alt+v"]
+} else {
+    &["ctrl+v"]
+};
+
+/// Coding-agent bindings as `(id, default keys, description)`, merged after [`tui_keybindings`].
+const APP_KEYBINDINGS: &[(&str, &[&str], &str)] = &[
+    ("app.interrupt", &["escape"], "Cancel or abort"),
+    ("app.clear", &["ctrl+c"], "Clear editor"),
+    ("app.exit", &["ctrl+d"], "Exit when editor is empty"),
+    ("app.suspend", SUSPEND_KEYS, "Suspend to background"),
+    ("app.thinking.cycle", &["shift+tab"], "Cycle thinking level"),
+    ("app.model.cycleForward", &["ctrl+p"], "Cycle to next model"),
+    ("app.model.cycleBackward", &["shift+ctrl+p"], "Cycle to previous model"),
+    ("app.model.select", &["ctrl+l"], "Open model selector"),
+    ("app.tools.expand", &["ctrl+o"], "Toggle tool output"),
+    ("app.tool.background", &["ctrl+b"], "Detach running tool to background"),
+    ("app.thinking.toggle", &["ctrl+t"], "Toggle thinking blocks"),
+    (
+        "app.session.toggleNamedFilter",
+        &["ctrl+n"],
+        "Toggle named session filter",
+    ),
+    ("app.editor.external", &["ctrl+g"], "Open external editor"),
+    ("app.message.followUp", &["alt+enter"], "Queue follow-up message"),
+    ("app.message.dequeue", &["alt+up"], "Restore queued messages"),
+    (
+        "app.clipboard.pasteImage",
+        PASTE_IMAGE_KEYS,
+        "Paste image from clipboard",
+    ),
+    ("app.session.new", &[], "Start a new session"),
+    ("app.session.tree", &[], "Open session tree"),
+    ("app.session.fork", &[], "Fork current session"),
+    ("app.session.resume", &[], "Resume a session"),
+    (
+        "app.tree.foldOrUp",
+        &["ctrl+left", "alt+left"],
+        "Fold tree branch or move up",
+    ),
+    (
+        "app.tree.unfoldOrDown",
+        &["ctrl+right", "alt+right"],
+        "Unfold tree branch or move down",
+    ),
+    ("app.tree.editLabel", &["shift+l"], "Edit tree label"),
+    (
+        "app.tree.toggleLabelTimestamp",
+        &["shift+t"],
+        "Toggle tree label timestamps",
+    ),
+    ("app.session.togglePath", &["ctrl+p"], "Toggle session path display"),
+    ("app.session.toggleSort", &["ctrl+s"], "Toggle session sort mode"),
+    ("app.session.rename", &["ctrl+r"], "Rename session"),
+    ("app.session.delete", &["ctrl+d"], "Delete session"),
+    (
+        "app.session.deleteNoninvasive",
+        &["ctrl+backspace"],
+        "Delete session when query is empty",
+    ),
+    ("app.session.archive", &["ctrl+a"], "Archive session"),
+    ("app.models.save", &["ctrl+s", "ctrl+enter"], "Save model selection"),
+    ("app.models.enableAll", &["ctrl+a"], "Enable all models"),
+    ("app.models.clearAll", &["ctrl+x"], "Clear all models"),
+    (
+        "app.models.toggleProvider",
+        &["ctrl+p"],
+        "Toggle all models for provider",
+    ),
+    ("app.models.reorderUp", &["alt+up"], "Move model up in order"),
+    ("app.models.reorderDown", &["alt+down"], "Move model down in order"),
+    ("app.agent.select", &["alt+0"], "Open agent switcher"),
+    (
+        "app.agent.toggleClosed",
+        &["ctrl+h"],
+        "Toggle closed agents in the agent switcher",
+    ),
+    ("app.agent.slot1", &["alt+1"], "Switch to main thread"),
+    ("app.agent.slot2", &["alt+2"], "Switch to active agent slot 1"),
+    ("app.agent.slot3", &["alt+3"], "Switch to active agent slot 2"),
+    ("app.agent.slot4", &["alt+4"], "Switch to active agent slot 3"),
+    ("app.agent.slot5", &["alt+5"], "Switch to active agent slot 4"),
+    ("app.agent.slot6", &["alt+6"], "Switch to active agent slot 5"),
+    ("app.agent.slot7", &["alt+7"], "Switch to active agent slot 6"),
+    ("app.agent.slot8", &["alt+8"], "Switch to active agent slot 7"),
+    ("app.agent.slot9", &["alt+9"], "Switch to active agent slot 8"),
+    ("app.tree.filter.default", &["ctrl+d"], "Tree filter: default view"),
+    ("app.tree.filter.noTools", &["ctrl+t"], "Tree filter: hide tool results"),
+    (
+        "app.tree.filter.userOnly",
+        &["ctrl+u"],
+        "Tree filter: user messages only",
+    ),
+    (
+        "app.tree.filter.labeledOnly",
+        &["ctrl+l"],
+        "Tree filter: labeled entries only",
+    ),
+    ("app.tree.filter.all", &["ctrl+a"], "Tree filter: show all entries"),
+    (
+        "app.tree.filter.cycleForward",
+        &["ctrl+o"],
+        "Tree filter: cycle forward",
+    ),
+    (
+        "app.tree.filter.cycleBackward",
+        &["shift+ctrl+o"],
+        "Tree filter: cycle backward",
+    ),
+    (
+        "app.questions.next",
+        &["right", "tab"],
+        "Next question in ask_questions",
+    ),
+    (
+        "app.questions.previous",
+        &["left", "shift+tab"],
+        "Previous question in ask_questions",
+    ),
+    (
+        "app.questions.toggleAll",
+        &["tab"],
+        "pi questions: switch between unanswered and all questions",
+    ),
+    (
+        "app.questions.refresh",
+        &["ctrl+r"],
+        "pi questions: refresh questions and session names",
+    ),
+    (
+        "app.questions.new",
+        &["ctrl+n"],
+        "pi questions: ask a session a question",
+    ),
+    (
+        "app.questions.listUp",
+        &["k"],
+        "pi questions: move the selection up (in addition to tui.select.up)",
+    ),
+    (
+        "app.questions.listDown",
+        &["j"],
+        "pi questions: move the selection down (in addition to tui.select.down)",
+    ),
+];
+
 /// Coding-agent bindings merged after [`tui_keybindings`].
 pub fn app_keybindings() -> Vec<(JsString, KeybindingDefinition)> {
-    editor_and_session_bindings()
-        .chain(tree_and_selector_bindings())
-        .chain(agent_slot_bindings())
-        .chain(tree_filter_and_question_bindings())
-        .map(|(name, definition)| (JsString::from(name), definition))
+    APP_KEYBINDINGS
+        .iter()
+        .map(|(name, default_keys, description)| (JsString::from(*name), definition(default_keys, description)))
         .collect()
-}
-
-fn editor_and_session_bindings() -> impl Iterator<Item = (&'static str, KeybindingDefinition)> {
-    [
-        ("app.interrupt", definition(&["escape"], "Cancel or abort")),
-        ("app.clear", definition(&["ctrl+c"], "Clear editor")),
-        ("app.exit", definition(&["ctrl+d"], "Exit when editor is empty")),
-        (
-            "app.suspend",
-            definition(
-                if cfg!(target_os = "windows") { &[] } else { &["ctrl+z"] },
-                "Suspend to background",
-            ),
-        ),
-        ("app.thinking.cycle", definition(&["shift+tab"], "Cycle thinking level")),
-        ("app.model.cycleForward", definition(&["ctrl+p"], "Cycle to next model")),
-        (
-            "app.model.cycleBackward",
-            definition(&["shift+ctrl+p"], "Cycle to previous model"),
-        ),
-        ("app.model.select", definition(&["ctrl+l"], "Open model selector")),
-        ("app.tools.expand", definition(&["ctrl+o"], "Toggle tool output")),
-        (
-            "app.tool.background",
-            definition(&["ctrl+b"], "Detach running tool to background"),
-        ),
-        ("app.thinking.toggle", definition(&["ctrl+t"], "Toggle thinking blocks")),
-        (
-            "app.session.toggleNamedFilter",
-            definition(&["ctrl+n"], "Toggle named session filter"),
-        ),
-        ("app.editor.external", definition(&["ctrl+g"], "Open external editor")),
-        (
-            "app.message.followUp",
-            definition(&["alt+enter"], "Queue follow-up message"),
-        ),
-        (
-            "app.message.dequeue",
-            definition(&["alt+up"], "Restore queued messages"),
-        ),
-        (
-            "app.clipboard.pasteImage",
-            definition(
-                if cfg!(target_os = "windows") {
-                    &["alt+v"]
-                } else {
-                    &["ctrl+v"]
-                },
-                "Paste image from clipboard",
-            ),
-        ),
-        ("app.session.new", definition(&[], "Start a new session")),
-        ("app.session.tree", definition(&[], "Open session tree")),
-        ("app.session.fork", definition(&[], "Fork current session")),
-        ("app.session.resume", definition(&[], "Resume a session")),
-    ]
-    .into_iter()
-}
-
-fn tree_and_selector_bindings() -> impl Iterator<Item = (&'static str, KeybindingDefinition)> {
-    [
-        (
-            "app.tree.foldOrUp",
-            definition(&["ctrl+left", "alt+left"], "Fold tree branch or move up"),
-        ),
-        (
-            "app.tree.unfoldOrDown",
-            definition(&["ctrl+right", "alt+right"], "Unfold tree branch or move down"),
-        ),
-        ("app.tree.editLabel", definition(&["shift+l"], "Edit tree label")),
-        (
-            "app.tree.toggleLabelTimestamp",
-            definition(&["shift+t"], "Toggle tree label timestamps"),
-        ),
-        (
-            "app.session.togglePath",
-            definition(&["ctrl+p"], "Toggle session path display"),
-        ),
-        (
-            "app.session.toggleSort",
-            definition(&["ctrl+s"], "Toggle session sort mode"),
-        ),
-        ("app.session.rename", definition(&["ctrl+r"], "Rename session")),
-        ("app.session.delete", definition(&["ctrl+d"], "Delete session")),
-        (
-            "app.session.deleteNoninvasive",
-            definition(&["ctrl+backspace"], "Delete session when query is empty"),
-        ),
-        ("app.session.archive", definition(&["ctrl+a"], "Archive session")),
-        (
-            "app.models.save",
-            definition(&["ctrl+s", "ctrl+enter"], "Save model selection"),
-        ),
-        ("app.models.enableAll", definition(&["ctrl+a"], "Enable all models")),
-        ("app.models.clearAll", definition(&["ctrl+x"], "Clear all models")),
-        (
-            "app.models.toggleProvider",
-            definition(&["ctrl+p"], "Toggle all models for provider"),
-        ),
-        (
-            "app.models.reorderUp",
-            definition(&["alt+up"], "Move model up in order"),
-        ),
-        (
-            "app.models.reorderDown",
-            definition(&["alt+down"], "Move model down in order"),
-        ),
-    ]
-    .into_iter()
-}
-
-fn agent_slot_bindings() -> impl Iterator<Item = (&'static str, KeybindingDefinition)> {
-    [
-        ("app.agent.select", definition(&["alt+0"], "Open agent switcher")),
-        (
-            "app.agent.toggleClosed",
-            definition(&["ctrl+h"], "Toggle closed agents in the agent switcher"),
-        ),
-        ("app.agent.slot1", definition(&["alt+1"], "Switch to main thread")),
-        (
-            "app.agent.slot2",
-            definition(&["alt+2"], "Switch to active agent slot 1"),
-        ),
-        (
-            "app.agent.slot3",
-            definition(&["alt+3"], "Switch to active agent slot 2"),
-        ),
-        (
-            "app.agent.slot4",
-            definition(&["alt+4"], "Switch to active agent slot 3"),
-        ),
-        (
-            "app.agent.slot5",
-            definition(&["alt+5"], "Switch to active agent slot 4"),
-        ),
-        (
-            "app.agent.slot6",
-            definition(&["alt+6"], "Switch to active agent slot 5"),
-        ),
-        (
-            "app.agent.slot7",
-            definition(&["alt+7"], "Switch to active agent slot 6"),
-        ),
-        (
-            "app.agent.slot8",
-            definition(&["alt+8"], "Switch to active agent slot 7"),
-        ),
-        (
-            "app.agent.slot9",
-            definition(&["alt+9"], "Switch to active agent slot 8"),
-        ),
-    ]
-    .into_iter()
-}
-
-fn tree_filter_and_question_bindings() -> impl Iterator<Item = (&'static str, KeybindingDefinition)> {
-    [
-        (
-            "app.tree.filter.default",
-            definition(&["ctrl+d"], "Tree filter: default view"),
-        ),
-        (
-            "app.tree.filter.noTools",
-            definition(&["ctrl+t"], "Tree filter: hide tool results"),
-        ),
-        (
-            "app.tree.filter.userOnly",
-            definition(&["ctrl+u"], "Tree filter: user messages only"),
-        ),
-        (
-            "app.tree.filter.labeledOnly",
-            definition(&["ctrl+l"], "Tree filter: labeled entries only"),
-        ),
-        (
-            "app.tree.filter.all",
-            definition(&["ctrl+a"], "Tree filter: show all entries"),
-        ),
-        (
-            "app.tree.filter.cycleForward",
-            definition(&["ctrl+o"], "Tree filter: cycle forward"),
-        ),
-        (
-            "app.tree.filter.cycleBackward",
-            definition(&["shift+ctrl+o"], "Tree filter: cycle backward"),
-        ),
-        (
-            "app.questions.next",
-            definition(&["right", "tab"], "Next question in ask_questions"),
-        ),
-        (
-            "app.questions.previous",
-            definition(&["left", "shift+tab"], "Previous question in ask_questions"),
-        ),
-        (
-            "app.questions.toggleAll",
-            definition(&["tab"], "pi questions: switch between unanswered and all questions"),
-        ),
-        (
-            "app.questions.refresh",
-            definition(&["ctrl+r"], "pi questions: refresh questions and session names"),
-        ),
-        (
-            "app.questions.new",
-            definition(&["ctrl+n"], "pi questions: ask a session a question"),
-        ),
-        (
-            "app.questions.listUp",
-            definition(
-                &["k"],
-                "pi questions: move the selection up (in addition to tui.select.up)",
-            ),
-        ),
-        (
-            "app.questions.listDown",
-            definition(
-                &["j"],
-                "pi questions: move the selection down (in addition to tui.select.down)",
-            ),
-        ),
-    ]
-    .into_iter()
 }
 
 fn definition(default_keys: &[&str], description: &str) -> KeybindingDefinition {
@@ -257,70 +184,73 @@ pub fn keybindings() -> Vec<(JsString, KeybindingDefinition)> {
 }
 
 /// Legacy key names mapped to their namespaced ids.
+const KEYBINDING_NAME_MIGRATIONS: &[(&str, &str)] = &[
+    ("cursorUp", "tui.editor.cursorUp"),
+    ("cursorDown", "tui.editor.cursorDown"),
+    ("cursorLeft", "tui.editor.cursorLeft"),
+    ("cursorRight", "tui.editor.cursorRight"),
+    ("cursorWordLeft", "tui.editor.cursorWordLeft"),
+    ("cursorWordRight", "tui.editor.cursorWordRight"),
+    ("cursorLineStart", "tui.editor.cursorLineStart"),
+    ("cursorLineEnd", "tui.editor.cursorLineEnd"),
+    ("jumpForward", "tui.editor.jumpForward"),
+    ("jumpBackward", "tui.editor.jumpBackward"),
+    ("pageUp", "tui.editor.pageUp"),
+    ("pageDown", "tui.editor.pageDown"),
+    ("deleteCharBackward", "tui.editor.deleteCharBackward"),
+    ("deleteCharForward", "tui.editor.deleteCharForward"),
+    ("deleteWordBackward", "tui.editor.deleteWordBackward"),
+    ("deleteWordForward", "tui.editor.deleteWordForward"),
+    ("deleteToLineStart", "tui.editor.deleteToLineStart"),
+    ("deleteToLineEnd", "tui.editor.deleteToLineEnd"),
+    ("yank", "tui.editor.yank"),
+    ("yankPop", "tui.editor.yankPop"),
+    ("undo", "tui.editor.undo"),
+    ("newLine", "tui.input.newLine"),
+    ("submit", "tui.input.submit"),
+    ("tab", "tui.input.tab"),
+    ("copy", "tui.input.copy"),
+    ("selectUp", "tui.select.up"),
+    ("selectDown", "tui.select.down"),
+    ("selectPageUp", "tui.select.pageUp"),
+    ("selectPageDown", "tui.select.pageDown"),
+    ("selectConfirm", "tui.select.confirm"),
+    ("selectCancel", "tui.select.cancel"),
+    ("interrupt", "app.interrupt"),
+    ("clear", "app.clear"),
+    ("exit", "app.exit"),
+    ("suspend", "app.suspend"),
+    ("cycleThinkingLevel", "app.thinking.cycle"),
+    ("cycleModelForward", "app.model.cycleForward"),
+    ("cycleModelBackward", "app.model.cycleBackward"),
+    ("selectModel", "app.model.select"),
+    ("expandTools", "app.tools.expand"),
+    ("backgroundTool", "app.tool.background"),
+    ("toggleThinking", "app.thinking.toggle"),
+    ("toggleSessionNamedFilter", "app.session.toggleNamedFilter"),
+    ("externalEditor", "app.editor.external"),
+    ("followUp", "app.message.followUp"),
+    ("dequeue", "app.message.dequeue"),
+    ("pasteImage", "app.clipboard.pasteImage"),
+    ("newSession", "app.session.new"),
+    ("tree", "app.session.tree"),
+    ("fork", "app.session.fork"),
+    ("resume", "app.session.resume"),
+    ("treeFoldOrUp", "app.tree.foldOrUp"),
+    ("treeUnfoldOrDown", "app.tree.unfoldOrDown"),
+    ("treeEditLabel", "app.tree.editLabel"),
+    ("treeToggleLabelTimestamp", "app.tree.toggleLabelTimestamp"),
+    ("toggleSessionPath", "app.session.togglePath"),
+    ("toggleSessionSort", "app.session.toggleSort"),
+    ("renameSession", "app.session.rename"),
+    ("deleteSession", "app.session.delete"),
+    ("deleteSessionNoninvasive", "app.session.deleteNoninvasive"),
+    ("archiveSession", "app.session.archive"),
+];
+
+/// Owned copy of [`KEYBINDING_NAME_MIGRATIONS`].
 pub fn keybinding_name_migrations() -> Vec<(&'static str, &'static str)> {
-    vec![
-        ("cursorUp", "tui.editor.cursorUp"),
-        ("cursorDown", "tui.editor.cursorDown"),
-        ("cursorLeft", "tui.editor.cursorLeft"),
-        ("cursorRight", "tui.editor.cursorRight"),
-        ("cursorWordLeft", "tui.editor.cursorWordLeft"),
-        ("cursorWordRight", "tui.editor.cursorWordRight"),
-        ("cursorLineStart", "tui.editor.cursorLineStart"),
-        ("cursorLineEnd", "tui.editor.cursorLineEnd"),
-        ("jumpForward", "tui.editor.jumpForward"),
-        ("jumpBackward", "tui.editor.jumpBackward"),
-        ("pageUp", "tui.editor.pageUp"),
-        ("pageDown", "tui.editor.pageDown"),
-        ("deleteCharBackward", "tui.editor.deleteCharBackward"),
-        ("deleteCharForward", "tui.editor.deleteCharForward"),
-        ("deleteWordBackward", "tui.editor.deleteWordBackward"),
-        ("deleteWordForward", "tui.editor.deleteWordForward"),
-        ("deleteToLineStart", "tui.editor.deleteToLineStart"),
-        ("deleteToLineEnd", "tui.editor.deleteToLineEnd"),
-        ("yank", "tui.editor.yank"),
-        ("yankPop", "tui.editor.yankPop"),
-        ("undo", "tui.editor.undo"),
-        ("newLine", "tui.input.newLine"),
-        ("submit", "tui.input.submit"),
-        ("tab", "tui.input.tab"),
-        ("copy", "tui.input.copy"),
-        ("selectUp", "tui.select.up"),
-        ("selectDown", "tui.select.down"),
-        ("selectPageUp", "tui.select.pageUp"),
-        ("selectPageDown", "tui.select.pageDown"),
-        ("selectConfirm", "tui.select.confirm"),
-        ("selectCancel", "tui.select.cancel"),
-        ("interrupt", "app.interrupt"),
-        ("clear", "app.clear"),
-        ("exit", "app.exit"),
-        ("suspend", "app.suspend"),
-        ("cycleThinkingLevel", "app.thinking.cycle"),
-        ("cycleModelForward", "app.model.cycleForward"),
-        ("cycleModelBackward", "app.model.cycleBackward"),
-        ("selectModel", "app.model.select"),
-        ("expandTools", "app.tools.expand"),
-        ("backgroundTool", "app.tool.background"),
-        ("toggleThinking", "app.thinking.toggle"),
-        ("toggleSessionNamedFilter", "app.session.toggleNamedFilter"),
-        ("externalEditor", "app.editor.external"),
-        ("followUp", "app.message.followUp"),
-        ("dequeue", "app.message.dequeue"),
-        ("pasteImage", "app.clipboard.pasteImage"),
-        ("newSession", "app.session.new"),
-        ("tree", "app.session.tree"),
-        ("fork", "app.session.fork"),
-        ("resume", "app.session.resume"),
-        ("treeFoldOrUp", "app.tree.foldOrUp"),
-        ("treeUnfoldOrDown", "app.tree.unfoldOrDown"),
-        ("treeEditLabel", "app.tree.editLabel"),
-        ("treeToggleLabelTimestamp", "app.tree.toggleLabelTimestamp"),
-        ("toggleSessionPath", "app.session.togglePath"),
-        ("toggleSessionSort", "app.session.toggleSort"),
-        ("renameSession", "app.session.rename"),
-        ("deleteSession", "app.session.delete"),
-        ("deleteSessionNoninvasive", "app.session.deleteNoninvasive"),
-        ("archiveSession", "app.session.archive"),
-    ]
+    KEYBINDING_NAME_MIGRATIONS.to_vec()
 }
 
 fn legacy_keybinding_name(key: &JsString) -> Option<&'static str> {

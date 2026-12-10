@@ -215,12 +215,15 @@ impl PermissionRuleStore {
     }
 }
 
+/// Appends each rule not already present, keeping first-seen order.
 fn push_unique(existing: &mut Vec<JsString>, rules: &[JsString]) {
-    for rule in rules {
-        if !existing.contains(rule) {
-            existing.push(rule.clone());
-        }
-    }
+    let mut seen: std::collections::HashSet<JsString> = existing.iter().cloned().collect();
+    let new_rules: Vec<JsString> = rules
+        .iter()
+        .filter(|rule| seen.insert((*rule).clone()))
+        .cloned()
+        .collect();
+    existing.extend(new_rules);
 }
 
 /// `buildPermissionRuleContent`: bash uses the raw command, every other tool its compact JSON input.

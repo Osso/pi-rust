@@ -12,6 +12,32 @@ pub fn create_failed_multi_agent_child(
     input: &CreateFailedMultiAgentChildInput,
 ) -> Result<CreateFailedMultiAgentChildResult, ControlDbError> {
     let control_db_path = control_db_path.into();
+    let agent_value = validate_failed_child_payload(input)?;
+    let Some(parent_id) = input.agent.parent_id.clone().filter(|parent| !parent.is_empty()) else {
+        return Ok(CreateFailedMultiAgentChildResult::Err {
+            error: CreateChildError::ParentNotFound,
+        });
+    };
+    let serialized_agent = js_json::stringify_lossless(&agent_value);
+    with_control_db(&control_db_path, |db| {
+        let attempt = retry_child_insert(db, &input.session_path, &parent_id, &input.agent.id, |db, parent| {
+            insert_failed_child(db, input, &serialized_agent, parent)
+        })?;
+        match attempt {
+            ChildInsertAttempt::Inserted => Ok(CreateFailedMultiAgentChildResult::Ok {
+                agent: Box::new(input.agent.clone()),
+            }),
+            ChildInsertAttempt::Rejected(error) => Ok(CreateFailedMultiAgentChildResult::Err { error }),
+            ChildInsertAttempt::ParentChangedRepeatedly => Err(ControlDbError::new(js_format!(
+                "Failed child parent changed repeatedly {}#{}",
+                input.session_path,
+                input.agent.id
+            ))),
+        }
+    })
+}
+
+fn validate_failed_child_payload(input: &CreateFailedMultiAgentChildInput) -> Result<JsValue, ControlDbError> {
     let context = js_format!("multi_agent_agents:{}#{}", input.session_path, input.agent.id);
     let agent_value = super::super::agent_value(&input.agent)?;
     let Value::Object(agent_object) = &agent_value else {
@@ -24,38 +50,35 @@ pub fn create_failed_multi_agent_child(
     if input.agent.lifecycle != AgentLifecycle::Failed || input.agent.revision != 1 {
         return Err(ControlDbError::new("Failed child creation requires failed revision 1"));
     }
-    let Some(parent_id) = input.agent.parent_id.clone().filter(|parent| !parent.is_empty()) else {
-        return Ok(CreateFailedMultiAgentChildResult::Err {
-            error: CreateChildError::ParentNotFound,
-        });
-    };
-    let serialized_agent = js_json::stringify_lossless(&agent_value);
-    with_control_db(&control_db_path, |db| {
-        for _ in 0..MULTI_AGENT_CREATION_MAX_ATTEMPTS {
-            let Some(parent) = read_active_parent_snapshot(db, &input.session_path, &parent_id)? else {
-                return Ok(CreateFailedMultiAgentChildResult::Err {
-                    error: CreateChildError::ParentNotFound,
-                });
-            };
-            if multi_agent_agent_exists(db, &input.session_path, &input.agent.id)? {
-                return Ok(CreateFailedMultiAgentChildResult::Err {
-                    error: CreateChildError::AgentExists,
-                });
-            }
-            let inserted =
-                with_immediate_transaction(db, |db| insert_failed_child(db, input, &serialized_agent, &parent))?;
-            if inserted {
-                return Ok(CreateFailedMultiAgentChildResult::Ok {
-                    agent: Box::new(input.agent.clone()),
-                });
-            }
+    Ok(agent_value)
+}
+
+enum ChildInsertAttempt {
+    Inserted,
+    Rejected(CreateChildError),
+    ParentChangedRepeatedly,
+}
+
+/// Inserts a child while its parent snapshot stays current, retrying when the parent changes.
+fn retry_child_insert(
+    db: &Connection,
+    session_path: &JsString,
+    parent_id: &JsString,
+    agent_id: &JsString,
+    mut insert: impl FnMut(&Connection, &ActiveParentSnapshot) -> Result<bool, ControlDbError>,
+) -> Result<ChildInsertAttempt, ControlDbError> {
+    for _ in 0..MULTI_AGENT_CREATION_MAX_ATTEMPTS {
+        let Some(parent) = read_active_parent_snapshot(db, session_path, parent_id)? else {
+            return Ok(ChildInsertAttempt::Rejected(CreateChildError::ParentNotFound));
+        };
+        if multi_agent_agent_exists(db, session_path, agent_id)? {
+            return Ok(ChildInsertAttempt::Rejected(CreateChildError::AgentExists));
         }
-        Err(ControlDbError::new(js_format!(
-            "Failed child parent changed repeatedly {}#{}",
-            input.session_path,
-            input.agent.id
-        )))
-    })
+        if with_immediate_transaction(db, |db| insert(db, &parent))? {
+            return Ok(ChildInsertAttempt::Inserted);
+        }
+    }
+    Ok(ChildInsertAttempt::ParentChangedRepeatedly)
 }
 
 pub(super) fn read_active_parent_snapshot(
@@ -202,37 +225,26 @@ pub fn create_multi_agent_child_with_runtime_ownership(
     let process_identity_data = serialize_process_identity(&input.process_identity);
     let serialized_agent = js_json::stringify_lossless(&agent_value);
     with_control_db(&control_db_path, |db| {
-        for _ in 0..MULTI_AGENT_CREATION_MAX_ATTEMPTS {
-            let Some(parent) = read_active_parent_snapshot(db, &input.session_path, &parent_id)? else {
-                return Ok(CreateMultiAgentChildWithRuntimeOwnershipResult::Err {
-                    error: CreateChildError::ParentNotFound,
-                });
-            };
-            if multi_agent_agent_exists(db, &input.session_path, &input.agent_id)? {
-                return Ok(CreateMultiAgentChildWithRuntimeOwnershipResult::Err {
-                    error: CreateChildError::AgentExists,
-                });
-            }
-            let inserted = with_immediate_transaction(db, |db| {
-                insert_child_with_ownership(db, input, &serialized_agent, &process_identity_data, &parent)
-            })?;
-            if inserted {
-                return Ok(CreateMultiAgentChildWithRuntimeOwnershipResult::Ok {
-                    agent: Box::new(input.agent.clone()),
-                    ownership: Box::new(ownership_from_identity_parts(
-                        &input.session_path,
-                        &input.agent_id,
-                        &input.owner,
-                        &input.process_identity,
-                    )),
-                });
-            }
+        let attempt = retry_child_insert(db, &input.session_path, &parent_id, &input.agent_id, |db, parent| {
+            insert_child_with_ownership(db, input, &serialized_agent, &process_identity_data, parent)
+        })?;
+        match attempt {
+            ChildInsertAttempt::Inserted => Ok(CreateMultiAgentChildWithRuntimeOwnershipResult::Ok {
+                agent: Box::new(input.agent.clone()),
+                ownership: Box::new(ownership_from_identity_parts(
+                    &input.session_path,
+                    &input.agent_id,
+                    &input.owner,
+                    &input.process_identity,
+                )),
+            }),
+            ChildInsertAttempt::Rejected(error) => Ok(CreateMultiAgentChildWithRuntimeOwnershipResult::Err { error }),
+            ChildInsertAttempt::ParentChangedRepeatedly => Err(ControlDbError::new(js_format!(
+                "Child parent changed repeatedly {}#{}",
+                input.session_path,
+                input.agent_id
+            ))),
         }
-        Err(ControlDbError::new(js_format!(
-            "Child parent changed repeatedly {}#{}",
-            input.session_path,
-            input.agent_id
-        )))
     })
 }
 

@@ -496,22 +496,8 @@ pub(crate) fn prepare_detached_agent_terminal_transport(
         )));
     }
     let message_id = js_format!("terminal:{}:{}:{}", agent_id, terminal_revision.to_string(), event_kind);
-    let body = js_json::stringify_lossless(&pi_js_compat::js_json!({
-        "agentId": agent_id,
-        "eventKind": event_kind,
-        "terminalRevision": terminal_revision,
-        "type": "multi_agent_terminal",
-    }));
-    let message = pi_js_compat::js_json!({
-        "body": body,
-        "createdAt": terminal_at,
-        "fromAgentId": agent_id,
-        "id": message_id,
-        "kind": "system",
-        "status": "pending",
-        "toAgentId": owner.agent_id.clone().unwrap_or_else(|| "main".into()),
-        "updatedAt": terminal_at,
-    });
+    let message =
+        build_terminal_mailbox_message(agent_id, owner, terminal_revision, event_kind, terminal_at, &message_id);
     let input = EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: None,
         kind: RuntimeMailboxMessageKind::System,
@@ -532,6 +518,32 @@ pub(crate) fn prepare_detached_agent_terminal_transport(
     };
     let prepared = prepare_stored_runtime_mailbox_message(&input)?;
     Ok(PreparedTerminalTransport { input, prepared })
+}
+
+fn build_terminal_mailbox_message(
+    agent_id: &JsString,
+    owner: &MultiAgentRuntimeOwnerIdentity,
+    terminal_revision: i64,
+    event_kind: &str,
+    terminal_at: &JsString,
+    message_id: &JsString,
+) -> JsValue {
+    let body = js_json::stringify_lossless(&pi_js_compat::js_json!({
+        "agentId": agent_id,
+        "eventKind": event_kind,
+        "terminalRevision": terminal_revision,
+        "type": "multi_agent_terminal",
+    }));
+    pi_js_compat::js_json!({
+        "body": body,
+        "createdAt": terminal_at,
+        "fromAgentId": agent_id,
+        "id": message_id,
+        "kind": "system",
+        "status": "pending",
+        "toAgentId": owner.agent_id.clone().unwrap_or_else(|| "main".into()),
+        "updatedAt": terminal_at,
+    })
 }
 
 pub(crate) fn persist_prepared_terminal_transport(

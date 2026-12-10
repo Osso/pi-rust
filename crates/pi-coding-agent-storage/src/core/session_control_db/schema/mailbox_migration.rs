@@ -72,28 +72,33 @@ fn decode_legacy_runtime_mailbox_row(row: &rusqlite::Row<'_>) -> rusqlite::Resul
     })
 }
 
-fn migrate_legacy_runtime_mailbox_row(
+fn read_canonical_mailbox_row(
     db: &Connection,
-    row: &LegacyRuntimeMailboxRow,
-    now_iso: &str,
-) -> Result<(), ControlDbError> {
+    store_ref: &super::super::RuntimeMailboxStoreRef,
+) -> Result<Option<super::super::RuntimeMailboxRow>, ControlDbError> {
+    Ok(db
+        .query_row(
+            "SELECT rowid,session_path,message_id,data,updated_at FROM multi_agent_mailbox_messages WHERE session_path=? AND message_id=?",
+            params![store_ref.session_path, store_ref.message_id],
+            |r| {
+                Ok(super::super::RuntimeMailboxRow {
+                    id: r.get(0)?,
+                    session_path: r.get(1)?,
+                    message_id: r.get(2)?,
+                    data: r.get(3)?,
+                    updated_at: r.get(4)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+fn legacy_routing_input(row: &LegacyRuntimeMailboxRow) -> super::super::EnqueueRuntimeMailboxMessageInput {
     let store_ref = super::super::RuntimeMailboxStoreRef {
         message_id: row.store_message_id.clone(),
         session_path: row.store_session_path.clone(),
     };
-    // Legacy payload validation precedes retention cleanup.
-    let canonical=db.query_row("SELECT rowid,session_path,message_id,data,updated_at FROM multi_agent_mailbox_messages WHERE session_path=? AND message_id=?",params![store_ref.session_path,store_ref.message_id],|r|Ok(super::super::RuntimeMailboxRow{id:r.get(0)?,session_path:r.get(1)?,message_id:r.get(2)?,data:r.get(3)?,updated_at:r.get(4)?})).optional()?;
-    let Some(canonical) = canonical else {
-        return Ok(());
-    };
-    let context = js_format!(
-        "multi_agent_mailbox_messages:{}#{}",
-        row.store_session_path,
-        row.store_message_id
-    );
-    let mut message = parse_stored_json_object_lossless(&canonical.data, &context)?;
-    validate_mailbox_object(&message, &context)?;
-    let input = super::super::EnqueueRuntimeMailboxMessageInput {
+    super::super::EnqueueRuntimeMailboxMessageInput {
         recipient_host: None,
         kind: to_runtime_mailbox_message_kind(&row.kind),
         recipient: super::super::RuntimeMailboxAddress {
@@ -105,14 +110,32 @@ fn migrate_legacy_runtime_mailbox_row(
             session_id: row.sender_session_id.clone().unwrap_or_default(),
         },
         store_ref,
+    }
+}
+
+fn migrate_legacy_runtime_mailbox_row(
+    db: &Connection,
+    row: &LegacyRuntimeMailboxRow,
+    now_iso: &str,
+) -> Result<(), ControlDbError> {
+    let input = legacy_routing_input(row);
+    // Legacy payload validation precedes retention cleanup.
+    let Some(canonical) = read_canonical_mailbox_row(db, &input.store_ref)? else {
+        return Ok(());
     };
+    let context = js_format!(
+        "multi_agent_mailbox_messages:{}#{}",
+        row.store_session_path,
+        row.store_message_id
+    );
+    let mut message = parse_stored_json_object_lossless(&canonical.data, &context)?;
+    validate_mailbox_object(&message, &context)?;
     add_runtime_mailbox_routing(&mut message, &input)?;
-    if message
+    let canonical_delivered = message
         .get("status")
         .and_then(Value::as_string)
-        .is_some_and(|status| status == "delivered")
-        || row.status == "delivered"
-    {
+        .is_some_and(|status| status == "delivered");
+    if canonical_delivered || row.status == "delivered" {
         db.execute(
             "DELETE FROM multi_agent_mailbox_messages WHERE session_path=? AND message_id=?",
             params![input.store_ref.session_path, input.store_ref.message_id],
@@ -123,16 +146,12 @@ fn migrate_legacy_runtime_mailbox_row(
         to_runtime_mailbox_message_status(require_native_string_field(&message, "status", &context)?);
     let status = migrated_mailbox_status(row, canonical_status);
     apply_migrated_mailbox_fields(&mut message, row, status, now_iso);
-    write_canonical_mailbox_payload(
-        db,
-        canonical.id,
-        &message,
-        if row.updated_at.is_empty() {
-            now_iso
-        } else {
-            &row.updated_at
-        },
-    )
+    let updated_at = if row.updated_at.is_empty() {
+        now_iso
+    } else {
+        &row.updated_at
+    };
+    write_canonical_mailbox_payload(db, canonical.id, &message, updated_at)
 }
 
 fn migrated_mailbox_status(

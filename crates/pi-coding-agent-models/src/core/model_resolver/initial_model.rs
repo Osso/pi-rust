@@ -20,6 +20,16 @@ pub struct InitialModelResult {
     pub fallback_message: Option<JsString>,
 }
 
+impl InitialModelResult {
+    fn selected(model: Option<Model>, thinking_level: ThinkingLevel) -> Self {
+        Self {
+            model,
+            thinking_level,
+            fallback_message: None,
+        }
+    }
+}
+
 fn continuing_session_fallback_message(options: &FindInitialModelOptions) -> JsString {
     let configured_default = options
         .default_provider
@@ -48,35 +58,25 @@ pub fn find_initial_model(
     registry: &dyn ModelResolverRegistry,
 ) -> Result<InitialModelResult, NativeNodeError> {
     if let Some(model) = resolve_initial_cli_model(options, registry)? {
-        return Ok(InitialModelResult {
-            model: Some(model),
-            thinking_level: DEFAULT_THINKING_LEVEL,
-            fallback_message: None,
-        });
+        return Ok(InitialModelResult::selected(Some(model), DEFAULT_THINKING_LEVEL));
     }
 
     if let Some(first) = options.scoped_models.first()
         && !options.is_continuing
     {
-        return Ok(InitialModelResult {
-            model: Some(first.model.clone()),
-            thinking_level: first
-                .thinking_level
-                .or(options.default_thinking_level)
-                .unwrap_or(DEFAULT_THINKING_LEVEL),
-            fallback_message: None,
-        });
+        let thinking_level = first
+            .thinking_level
+            .or(options.default_thinking_level)
+            .unwrap_or(DEFAULT_THINKING_LEVEL);
+        return Ok(InitialModelResult::selected(Some(first.model.clone()), thinking_level));
     }
 
     if let (Some(provider), Some(model_id)) = (&options.default_provider, &options.default_model_id)
         && let Some(found) = registry.find(provider, model_id)
         && registry.has_configured_auth(&found)?
     {
-        return Ok(InitialModelResult {
-            model: Some(found),
-            thinking_level: options.default_thinking_level.unwrap_or(DEFAULT_THINKING_LEVEL),
-            fallback_message: None,
-        });
+        let thinking_level = options.default_thinking_level.unwrap_or(DEFAULT_THINKING_LEVEL);
+        return Ok(InitialModelResult::selected(Some(found), thinking_level));
     }
 
     if options.is_continuing {
@@ -88,11 +88,10 @@ pub fn find_initial_model(
     }
 
     let available = registry.get_available()?;
-    Ok(InitialModelResult {
-        model: preferred_available_model(&available),
-        thinking_level: DEFAULT_THINKING_LEVEL,
-        fallback_message: None,
-    })
+    Ok(InitialModelResult::selected(
+        preferred_available_model(&available),
+        DEFAULT_THINKING_LEVEL,
+    ))
 }
 
 fn resolve_initial_cli_model(

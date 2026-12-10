@@ -57,38 +57,28 @@ pub fn list_shared_channel_messages_after(
 				LIMIT ?
 				",
         )?;
-        let rows = statement
-            .query_map(
-                params![last_seen_id, through_id, current_shared_channel_cutoff(), limit],
-                |row| {
-                    Ok((
-                        row.get::<_, i64>(0)?,
-                        row.get::<_, String>(1)?,
-                        row.get::<_, Option<String>>(2)?,
-                        row.get::<_, String>(3)?,
-                        row.get::<_, String>(4)?,
-                        row.get::<_, Option<String>>(5)?,
-                        row.get::<_, Option<i64>>(6)?,
-                    ))
-                },
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows
-            .into_iter()
-            .map(
-                |(id, session_id, agent_id, body, created_at, origin_host, origin_id)| SharedChannelMessage {
-                    origin_host,
-                    origin_id,
-                    id,
-                    sender: RuntimeMailboxAddress {
-                        agent_id: agent_id.map(Into::into),
-                        session_id: session_id.into(),
-                    },
-                    body,
-                    created_at,
-                },
-            )
-            .collect())
+        let rows = statement.query_map(
+            params![last_seen_id, through_id, current_shared_channel_cutoff(), limit],
+            shared_channel_message_from_row,
+        )?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    })
+}
+
+fn shared_channel_message_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SharedChannelMessage> {
+    let id = row.get::<_, i64>(0)?;
+    let session_id = row.get::<_, String>(1)?;
+    let agent_id = row.get::<_, Option<String>>(2)?;
+    Ok(SharedChannelMessage {
+        id,
+        sender: RuntimeMailboxAddress {
+            agent_id: agent_id.map(Into::into),
+            session_id: session_id.into(),
+        },
+        body: row.get(3)?,
+        created_at: row.get(4)?,
+        origin_host: row.get(5)?,
+        origin_id: row.get(6)?,
     })
 }
 

@@ -119,13 +119,7 @@ fn reconcile_current_main_session_bindings(
     let now_ms = resolve_now_ms(options);
     let is_runtime_process_alive = runtime_probe(options);
     listeners.retain(|listener| listener.agent_id.is_none());
-    listeners.sort_by(|left, right| {
-        let updated_at_order = locale_compare(&right.updated_at, &left.updated_at);
-        if updated_at_order.is_ne() {
-            return updated_at_order;
-        }
-        locale_compare_utf16(left.session_id.units(), right.session_id.units())
-    });
+    listeners.sort_by(compare_listeners_newest_first);
 
     let mut seen_pids = HashSet::new();
     let mut bindings = HashMap::new();
@@ -134,14 +128,7 @@ fn reconcile_current_main_session_bindings(
         let is_superseded = seen_pids.contains(&listener.pid);
         let process_unavailable = !is_runtime_process_alive(listener.pid);
         if is_superseded || process_unavailable {
-            retire_runtime_mailbox_listener(
-                control_db_path,
-                &RuntimeMailboxAddress {
-                    agent_id: None,
-                    session_id: listener.session_id,
-                },
-                listener.pid,
-            )?;
+            retire_main_session_listener(control_db_path, listener)?;
             continue;
         }
         seen_pids.insert(listener.pid);
@@ -155,6 +142,27 @@ fn reconcile_current_main_session_bindings(
         );
     }
     Ok((bindings, now_ms))
+}
+
+/// Newest `updated_at` first; ties ordered by session ID.
+fn compare_listeners_newest_first(
+    left: &crate::core::session_control_db::RuntimeMailboxListener,
+    right: &crate::core::session_control_db::RuntimeMailboxListener,
+) -> std::cmp::Ordering {
+    locale_compare(&right.updated_at, &left.updated_at)
+        .then_with(|| locale_compare_utf16(left.session_id.units(), right.session_id.units()))
+}
+
+fn retire_main_session_listener(
+    control_db_path: &JsString,
+    listener: crate::core::session_control_db::RuntimeMailboxListener,
+) -> Result<(), ControlDbError> {
+    let address = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: listener.session_id,
+    };
+    retire_runtime_mailbox_listener(control_db_path, &address, listener.pid)?;
+    Ok(())
 }
 
 fn binding_heartbeat_is_fresh(updated_at: &str, now_ms: i64) -> bool {
@@ -174,15 +182,10 @@ fn synchronized_bound_session_health(
     } else {
         existing.agent_generation + 1
     };
-    let check_status = if binding.heartbeat_fresh {
-        SessionCheckStatus::Ok
+    let (check_status, last_checked_at) = if binding.heartbeat_fresh {
+        (SessionCheckStatus::Ok, binding.updated_at.clone())
     } else {
-        SessionCheckStatus::Timeout
-    };
-    let last_checked_at = if binding.heartbeat_fresh {
-        binding.updated_at.clone()
-    } else {
-        now_iso.to_owned()
+        (SessionCheckStatus::Timeout, now_iso.to_owned())
     };
     let already_synced = existing.pid == Some(binding.pid)
         && existing.last_active_at.as_deref() == Some(binding.updated_at.as_str())

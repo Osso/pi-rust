@@ -231,15 +231,7 @@ impl SessionManager {
             Some(self.cwd.clone()),
             options.parent_session,
         );
-        self.message_identities.clear();
-        self.file_entries = vec![FileEntry::Header(header)];
-        self.by_id.clear();
-        self.labels_by_id.clear();
-        self.leaf_id = None;
-        self.flushed = false;
-        self.unterminated_session_file = None;
-        self.has_active_slice = false;
-        self.session_info_accumulator = None;
+        self.reset_entries_to_header(header);
 
         if self.persist {
             let file_timestamp = timestamp.replace(":", "-").replace(".", "-");
@@ -249,6 +241,19 @@ impl SessionManager {
             ));
         }
         Ok(self.session_file.clone())
+    }
+
+    /// Replaces all in-memory entries with `header`, leaving an unflushed empty session.
+    fn reset_entries_to_header(&mut self, header: SessionHeader) {
+        self.message_identities.clear();
+        self.file_entries = vec![FileEntry::Header(header)];
+        self.by_id.clear();
+        self.labels_by_id.clear();
+        self.leaf_id = None;
+        self.flushed = false;
+        self.unterminated_session_file = None;
+        self.has_active_slice = false;
+        self.session_info_accumulator = None;
     }
 
     pub(super) fn build_index(&mut self) {

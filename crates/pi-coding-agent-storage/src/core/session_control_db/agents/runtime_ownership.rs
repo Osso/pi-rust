@@ -115,56 +115,71 @@ fn acquire_attached_runtime_ownership_in_db(
     input: &AcquireAttachedRuntimeOwnershipInput,
 ) -> Result<AcquireAttachedRuntimeOwnershipResult, ControlDbError> {
     for _ in 0..ATTACHED_RUNTIME_OWNERSHIP_MAX_ATTEMPTS {
-        let Some(supervisor_authority) =
-            read_registered_supervisor_session_authority(db, &input.session_path, &input.supervisor)?
-        else {
-            return Ok(AcquireAttachedRuntimeOwnershipResult::Err {
-                error: AcquireAttachedError::MutationMismatch,
-            });
-        };
-        let (agent, data) = match read_attached_runtime_agent(db, &input.session_path, &input.agent_id)? {
-            AttachedRuntimeAgentRead::Ok { agent, data } => (*agent, data),
-            AttachedRuntimeAgentRead::Err(error) => {
-                return Ok(AcquireAttachedRuntimeOwnershipResult::Err { error });
-            }
-        };
-        let ownership = read_multi_agent_runtime_ownership_row(db, &input.session_path, &input.agent_id)?;
-        match decide_ownership_acquisition(ownership.as_ref(), input)? {
-            OwnershipAcquisition::AlreadyOwned(current) => {
-                return Ok(AcquireAttachedRuntimeOwnershipResult::Ok {
-                    agent: Box::new(agent),
-                    ownership: Box::new(current),
-                });
-            }
-            OwnershipAcquisition::Held => {
-                return Ok(AcquireAttachedRuntimeOwnershipResult::Err {
-                    error: AcquireAttachedError::OwnershipHeld,
-                });
-            }
-            OwnershipAcquisition::Acquire => {}
-        }
-        let mut updated_agent = agent.clone();
-        updated_agent.revision += 1;
-        updated_agent.updated_at = input.now_iso.clone().into();
-        let updated_agent_data = super::super::serialize_agent(&updated_agent)?;
-        let process_identity_data = serialize_process_identity(&input.process_identity);
-        let persisted = with_immediate_transaction(db, |db| {
-            let commit = AcquiredOwnershipCommit {
-                supervisor_authority: &supervisor_authority,
-                expected_agent_data: &data,
-                expected_ownership: ownership.as_ref(),
-                updated_agent: &updated_agent,
-                updated_agent_data: &updated_agent_data,
-                process_identity_data: &process_identity_data,
-            };
-            commit_acquired_runtime_ownership(db, input, &commit)
-        })?;
-        if let Some(result) = persisted {
+        if let Some(result) = attempt_attached_runtime_ownership(db, input)? {
             return Ok(result);
         }
     }
     Ok(AcquireAttachedRuntimeOwnershipResult::Err {
         error: AcquireAttachedError::MutationMismatch,
+    })
+}
+
+/// One acquisition attempt; `None` means a concurrent write raced the commit and the caller retries.
+fn attempt_attached_runtime_ownership(
+    db: &Connection,
+    input: &AcquireAttachedRuntimeOwnershipInput,
+) -> Result<Option<AcquireAttachedRuntimeOwnershipResult>, ControlDbError> {
+    let Some(supervisor_authority) =
+        read_registered_supervisor_session_authority(db, &input.session_path, &input.supervisor)?
+    else {
+        return Ok(Some(AcquireAttachedRuntimeOwnershipResult::Err {
+            error: AcquireAttachedError::MutationMismatch,
+        }));
+    };
+    let (agent, data) = match read_attached_runtime_agent(db, &input.session_path, &input.agent_id)? {
+        AttachedRuntimeAgentRead::Ok { agent, data } => (*agent, data),
+        AttachedRuntimeAgentRead::Err(error) => {
+            return Ok(Some(AcquireAttachedRuntimeOwnershipResult::Err { error }));
+        }
+    };
+    let ownership = read_multi_agent_runtime_ownership_row(db, &input.session_path, &input.agent_id)?;
+    match decide_ownership_acquisition(ownership.as_ref(), input)? {
+        OwnershipAcquisition::AlreadyOwned(current) => Ok(Some(AcquireAttachedRuntimeOwnershipResult::Ok {
+            agent: Box::new(agent),
+            ownership: Box::new(current),
+        })),
+        OwnershipAcquisition::Held => Ok(Some(AcquireAttachedRuntimeOwnershipResult::Err {
+            error: AcquireAttachedError::OwnershipHeld,
+        })),
+        OwnershipAcquisition::Acquire => {
+            persist_attached_runtime_ownership(db, input, &supervisor_authority, agent, &data, ownership.as_ref())
+        }
+    }
+}
+
+fn persist_attached_runtime_ownership(
+    db: &Connection,
+    input: &AcquireAttachedRuntimeOwnershipInput,
+    supervisor_authority: &SupervisorSessionAuthoritySnapshot,
+    agent: AgentSnapshot,
+    expected_agent_data: &str,
+    expected_ownership: Option<&MultiAgentRuntimeOwnershipRow>,
+) -> Result<Option<AcquireAttachedRuntimeOwnershipResult>, ControlDbError> {
+    let mut updated_agent = agent;
+    updated_agent.revision += 1;
+    updated_agent.updated_at = input.now_iso.clone().into();
+    let updated_agent_data = super::super::serialize_agent(&updated_agent)?;
+    let process_identity_data = serialize_process_identity(&input.process_identity);
+    with_immediate_transaction(db, |db| {
+        let commit = AcquiredOwnershipCommit {
+            supervisor_authority,
+            expected_agent_data,
+            expected_ownership,
+            updated_agent: &updated_agent,
+            updated_agent_data: &updated_agent_data,
+            process_identity_data: &process_identity_data,
+        };
+        commit_acquired_runtime_ownership(db, input, &commit)
     })
 }
 

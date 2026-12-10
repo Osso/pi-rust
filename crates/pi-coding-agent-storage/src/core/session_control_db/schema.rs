@@ -268,6 +268,28 @@ const CREATE_SCHEMA_SQL: &str = "
 		);
 	";
 
+const SESSION_METADATA_INDEXES_SQL: &str = "CREATE INDEX IF NOT EXISTS session_metadata_parent_session_path_idx
+		ON session_metadata(parent_session_path);
+        CREATE INDEX IF NOT EXISTS session_metadata_empty_main_idx
+		ON session_metadata(id, session_path)
+		WHERE archived_at IS NULL AND is_subagent = 0 AND message_count = 0;
+        CREATE INDEX IF NOT EXISTS session_metadata_main_idx
+		ON session_metadata(archived_at)
+		WHERE is_subagent = 0;";
+
+/// Channel `created_at` index and the trigger that stamps mailbox payloads missing `createdAt`.
+const MESSAGE_CREATED_AT_SCHEMA_SQL: &str = "CREATE INDEX IF NOT EXISTS shared_channel_messages_created_at_idx
+		ON shared_channel_messages(created_at);
+        CREATE TRIGGER IF NOT EXISTS multi_agent_mailbox_default_birth
+		AFTER INSERT ON multi_agent_mailbox_messages
+		WHEN CASE WHEN json_valid(NEW.data) THEN
+			COALESCE(json_type(NEW.data, '$.createdAt'), 'null') = 'null' ELSE 0 END
+		BEGIN
+			UPDATE multi_agent_mailbox_messages
+			SET data = json_set(NEW.data, '$.createdAt', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+			WHERE rowid = NEW.rowid;
+		END;";
+
 /// `initializeSchema`.
 pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) -> Result<(), ControlDbError> {
     assert_supported_control_db_schema_version(db)?;
@@ -279,35 +301,14 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     migrate_legacy_multi_agent_payloads(db, self_restart_process_id)?;
     add_missing_session_metadata_columns(db)?;
     super::session_roots::migrate_session_roots(db)?;
-    db.execute_batch(
-        "CREATE INDEX IF NOT EXISTS session_metadata_parent_session_path_idx
-		ON session_metadata(parent_session_path);
-        CREATE INDEX IF NOT EXISTS session_metadata_empty_main_idx
-		ON session_metadata(id, session_path)
-		WHERE archived_at IS NULL AND is_subagent = 0 AND message_count = 0;
-        CREATE INDEX IF NOT EXISTS session_metadata_main_idx
-		ON session_metadata(archived_at)
-		WHERE is_subagent = 0;",
-    )?;
+    db.execute_batch(SESSION_METADATA_INDEXES_SQL)?;
     migrate_legacy_session_names(db, self_restart_process_id)?;
     add_missing_runtime_mailbox_listener_columns(db)?;
     add_missing_architect_request_columns(db)?;
     add_missing_supervisor_request_columns(db)?;
     add_missing_shared_channel_origin_columns(db)?;
     add_missing_incoming_message_columns(db)?;
-    db.execute_batch(
-        "CREATE INDEX IF NOT EXISTS shared_channel_messages_created_at_idx
-		ON shared_channel_messages(created_at);
-        CREATE TRIGGER IF NOT EXISTS multi_agent_mailbox_default_birth
-		AFTER INSERT ON multi_agent_mailbox_messages
-		WHEN CASE WHEN json_valid(NEW.data) THEN
-			COALESCE(json_type(NEW.data, '$.createdAt'), 'null') = 'null' ELSE 0 END
-		BEGIN
-			UPDATE multi_agent_mailbox_messages
-			SET data = json_set(NEW.data, '$.createdAt', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-			WHERE rowid = NEW.rowid;
-		END;",
-    )?;
+    db.execute_batch(MESSAGE_CREATED_AT_SCHEMA_SQL)?;
     db.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS multi_agent_mailbox_created_at_ms_idx
 		ON multi_agent_mailbox_messages({})",

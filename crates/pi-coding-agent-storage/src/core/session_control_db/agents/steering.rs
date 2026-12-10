@@ -348,47 +348,46 @@ pub fn commit_multi_agent_detach_mark(
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
         for _ in 0..MULTI_AGENT_DETACH_MARK_MAX_ATTEMPTS {
-            let data = read_agent_data_row(db, &input.session_path, &input.agent_id)?;
-            let Some(data) = data else {
-                return Ok(CommitMultiAgentDetachMarkResult::Err {
-                    error: LifecycleCommandError::AgentNotFound,
-                });
-            };
-            let context = js_format!("multi_agent_agents:{}#{}", input.session_path, input.agent_id);
-            let mut agent_snapshot = parse_agent_snapshot(&data, &context)?;
-            let ownership = read_multi_agent_runtime_ownership_row(db, &input.session_path, &input.agent_id)?;
-            let identity = ownership_identity(
-                &input.session_path,
-                &input.agent_id,
-                &input.process_identity,
-                &input.owner,
-            );
-            if !super::super::runtime_owner_matches(ownership.as_ref(), &identity) {
-                return Ok(CommitMultiAgentDetachMarkResult::Err {
-                    error: LifecycleCommandError::MutationMismatch,
-                });
-            }
-            if !is_recoverable_runtime_lifecycle(&agent_snapshot.lifecycle) {
-                return Ok(CommitMultiAgentDetachMarkResult::Err {
-                    error: LifecycleCommandError::InvalidTransition,
-                });
-            }
-            if agent_snapshot.detached == Some(true) {
-                return Ok(CommitMultiAgentDetachMarkResult::Ok {
-                    agent: Box::new(agent_snapshot),
-                });
-            }
-            let persisted = persist_detach_mark(db, input, &data, &mut agent_snapshot)?;
-            if persisted {
-                return Ok(CommitMultiAgentDetachMarkResult::Ok {
-                    agent: Box::new(agent_snapshot),
-                });
+            if let Some(result) = attempt_detach_mark(db, input)? {
+                return Ok(result);
             }
         }
         Ok(CommitMultiAgentDetachMarkResult::Err {
             error: LifecycleCommandError::MutationMismatch,
         })
     })
+}
+
+/// One detach-mark attempt; `None` means the agent row changed concurrently and the caller retries.
+fn attempt_detach_mark(
+    db: &Connection,
+    input: &CommitMultiAgentDetachMarkInput,
+) -> Result<Option<CommitMultiAgentDetachMarkResult>, ControlDbError> {
+    let reject = |error| Ok(Some(CommitMultiAgentDetachMarkResult::Err { error }));
+    let data = read_agent_data_row(db, &input.session_path, &input.agent_id)?;
+    let Some(data) = data else {
+        return reject(LifecycleCommandError::AgentNotFound);
+    };
+    let context = js_format!("multi_agent_agents:{}#{}", input.session_path, input.agent_id);
+    let mut agent_snapshot = parse_agent_snapshot(&data, &context)?;
+    let ownership = read_multi_agent_runtime_ownership_row(db, &input.session_path, &input.agent_id)?;
+    let identity = ownership_identity(
+        &input.session_path,
+        &input.agent_id,
+        &input.process_identity,
+        &input.owner,
+    );
+    if !super::super::runtime_owner_matches(ownership.as_ref(), &identity) {
+        return reject(LifecycleCommandError::MutationMismatch);
+    }
+    if !is_recoverable_runtime_lifecycle(&agent_snapshot.lifecycle) {
+        return reject(LifecycleCommandError::InvalidTransition);
+    }
+    let committed =
+        agent_snapshot.detached == Some(true) || persist_detach_mark(db, input, &data, &mut agent_snapshot)?;
+    Ok(committed.then(|| CommitMultiAgentDetachMarkResult::Ok {
+        agent: Box::new(agent_snapshot),
+    }))
 }
 
 fn persist_detach_mark(

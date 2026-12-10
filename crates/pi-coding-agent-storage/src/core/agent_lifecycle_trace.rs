@@ -229,30 +229,31 @@ fn read_terminal_outbox_events(
     let mut events = Vec::new();
     for agent_id in agent_ids {
         let rows = statement
-            .query_map(params![session_path, agent_id], |row| {
-                let mut event = pi_js_compat::js_json!({
-                    "agentId": row.get::<_, JsString>(0)?,
-                    "attemptCount": row.get::<_, i64>(6)?,
-                });
-                insert_string(&mut event, "claimId", row.get::<_, Option<JsString>>(4)?.as_ref());
-                insert_string(&mut event, "claimedAt", row.get::<_, Option<JsString>>(5)?.as_ref());
-                insert_string(&mut event, "eventKind", Some(&row.get::<_, JsString>(2)?));
-                insert_string(&mut event, "kind", Some(&"terminal_outbox".into()));
-                insert_string(&mut event, "lastError", row.get::<_, Option<JsString>>(7)?.as_ref());
-                let object = event.as_object_mut().expect("outbox event object");
-                object.insert("source".into(), text("control_db"));
-                object.insert("status".into(), JsValue::String(row.get(3)?));
-                object.insert("terminalRevision".into(), pi_js_compat::js_json!(row.get::<_, i64>(1)?));
-                object.insert("timestamp".into(), JsValue::String(row.get(8)?));
-                object.insert("timestampSource".into(), text("outbox.updated_at"));
-                Ok(event)
-            })
+            .query_map(params![session_path, agent_id], terminal_outbox_event)
             .map_err(err)?;
         for row in rows {
             events.push(row.map_err(err)?);
         }
     }
     Ok(events)
+}
+fn terminal_outbox_event(row: &rusqlite::Row<'_>) -> rusqlite::Result<JsValue> {
+    let mut event = pi_js_compat::js_json!({
+        "agentId": row.get::<_, JsString>(0)?,
+        "attemptCount": row.get::<_, i64>(6)?,
+    });
+    insert_string(&mut event, "claimId", row.get::<_, Option<JsString>>(4)?.as_ref());
+    insert_string(&mut event, "claimedAt", row.get::<_, Option<JsString>>(5)?.as_ref());
+    insert_string(&mut event, "eventKind", Some(&row.get::<_, JsString>(2)?));
+    insert_string(&mut event, "kind", Some(&"terminal_outbox".into()));
+    insert_string(&mut event, "lastError", row.get::<_, Option<JsString>>(7)?.as_ref());
+    let object = event.as_object_mut().expect("outbox event object");
+    object.insert("source".into(), text("control_db"));
+    object.insert("status".into(), JsValue::String(row.get(3)?));
+    object.insert("terminalRevision".into(), pi_js_compat::js_json!(row.get::<_, i64>(1)?));
+    object.insert("timestamp".into(), JsValue::String(row.get(8)?));
+    object.insert("timestampSource".into(), text("outbox.updated_at"));
+    Ok(event)
 }
 fn load_entry_values(path: &JsString) -> Result<Vec<JsValue>, ControlDbError> {
     load_entries_from_file(path)
@@ -425,31 +426,9 @@ fn format_trace_event(event: &JsValue) -> JsString {
     let kind = string_field(event, "kind").cloned().unwrap_or_default();
     let value = |key: &str| interpolate(event, key);
     match kind.to_utf8().as_deref() {
-        Ok("agent_snapshot") => {
-            js_format!(
-                "agent_snapshot lifecycle={} revision={}",
-                value("lifecycle"),
-                value("revision")
-            )
-        }
-        Ok("descendant_admitted") => {
-            js_format!(
-                "descendant_admitted agent={} parent={} type={} detached={}",
-                value("agentId"),
-                value("parentId"),
-                value("agentType"),
-                value("detached")
-            )
-        }
-        Ok("descendant_snapshot") => {
-            js_format!(
-                "descendant_snapshot agent={} parent={} lifecycle={} revision={}",
-                value("agentId"),
-                value("parentId"),
-                value("lifecycle"),
-                value("revision")
-            )
-        }
+        Ok("agent_snapshot") => format_event_fields(event, "agent_snapshot", AGENT_SNAPSHOT_FIELDS),
+        Ok("descendant_admitted") => format_event_fields(event, "descendant_admitted", DESCENDANT_ADMITTED_FIELDS),
+        Ok("descendant_snapshot") => format_event_fields(event, "descendant_snapshot", DESCENDANT_SNAPSHOT_FIELDS),
         Ok("parent_agent_start" | "parent_agent_complete") => {
             let lifecycle = string_field(event, "lifecycle")
                 .cloned()
@@ -464,17 +443,36 @@ fn format_trace_event(event: &JsValue) -> JsString {
                 value("entryId")
             )
         }
-        Ok("terminal_outbox") => {
-            js_format!(
-                "terminal_outbox agent={} event={} revision={} status={}",
-                value("agentId"),
-                value("eventKind"),
-                value("terminalRevision"),
-                value("status")
-            )
-        }
+        Ok("terminal_outbox") => format_event_fields(event, "terminal_outbox", TERMINAL_OUTBOX_FIELDS),
         _ => unreachable!("trace event kind"),
     }
+}
+/// `(label, event key)` pairs printed as `label=value` after the event kind.
+type EventFields = &'static [(&'static str, &'static str)];
+const AGENT_SNAPSHOT_FIELDS: EventFields = &[("lifecycle", "lifecycle"), ("revision", "revision")];
+const DESCENDANT_ADMITTED_FIELDS: EventFields = &[
+    ("agent", "agentId"),
+    ("parent", "parentId"),
+    ("type", "agentType"),
+    ("detached", "detached"),
+];
+const DESCENDANT_SNAPSHOT_FIELDS: EventFields = &[
+    ("agent", "agentId"),
+    ("parent", "parentId"),
+    ("lifecycle", "lifecycle"),
+    ("revision", "revision"),
+];
+const TERMINAL_OUTBOX_FIELDS: EventFields = &[
+    ("agent", "agentId"),
+    ("event", "eventKind"),
+    ("revision", "terminalRevision"),
+    ("status", "status"),
+];
+fn format_event_fields(event: &JsValue, kind: &str, fields: EventFields) -> JsString {
+    let labeled_values = fields
+        .iter()
+        .map(|(label, key)| js_format!("{}={}", label, interpolate(event, key)));
+    JsString::join(std::iter::once(JsString::from(kind)).chain(labeled_values), " ")
 }
 pub fn format_agent_lifecycle_trace(trace: &AgentLifecycleTrace) -> JsString {
     let mut lines = vec![

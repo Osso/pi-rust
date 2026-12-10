@@ -8,10 +8,7 @@ use std::time::Duration;
 use indexmap::IndexMap;
 use pi_ai::compat::{self, ApiProvider};
 use pi_ai::request::{BoxFuture, CallbackError, SimpleStreamOptions, StreamOptions};
-use pi_ai::types::{
-    AssistantMessage, AssistantMessageEvent, Context, ErrorReason, Model, ModelCost, ModelThinkingLevel, StopReason,
-    ThinkingLevelMap,
-};
+use pi_ai::types::{AssistantMessage, AssistantMessageEvent, Context, ErrorReason, Model, StopReason};
 use pi_ai::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
 };
@@ -23,6 +20,10 @@ use pi_js_compat::js_json::JsString;
 use tokio::time::Instant;
 
 use super::{ModelRegistry, RegistryState, ResolvedRequestAuth};
+
+#[path = "model_pool/pool_model.rs"]
+mod pool_model;
+use pool_model::create_pool_model;
 
 pub const POOL_EXHAUSTION_COOLDOWN_MS: u64 = 15 * 60 * 1000;
 pub const POOL_RATE_LIMIT_COOLDOWN_MS: u64 = 60 * 1000;
@@ -66,6 +67,42 @@ struct PoolRequest {
     stream_member: PoolMemberStream,
     sender: AssistantMessageEventSender,
     active: Arc<Mutex<Model>>,
+}
+
+enum MemberAttempt {
+    /// The member produced output, or the request was aborted.
+    Finished,
+    /// The member is cooling down, unconfigured or unauthenticated.
+    Unavailable,
+    /// The member failed before output; the pool tries the next member.
+    Rotated(Box<AssistantMessageEvent>, MemberCooldown),
+}
+
+/// Failures collected while rotating through pool members.
+#[derive(Default)]
+struct PoolRotation {
+    last_error: Option<AssistantMessageEvent>,
+    last_rate_limit_message: Option<JsString>,
+    rate_limited_now: HashSet<String>,
+}
+
+impl PoolRotation {
+    fn record(
+        &mut self,
+        key: &str,
+        rotation_error: AssistantMessageEvent,
+        cooldown: MemberCooldown,
+    ) -> Result<(), JsString> {
+        let AssistantMessageEvent::Error { error, .. } = &rotation_error else {
+            return Err("pool rotation requires an error event".into());
+        };
+        if cooldown.rate_limited {
+            self.last_rate_limit_message = error.error_message.clone();
+            self.rate_limited_now.insert(key.to_owned());
+        }
+        self.last_error = Some(rotation_error);
+        Ok(())
+    }
 }
 
 struct FirstMemberOutput {
@@ -211,67 +248,75 @@ impl ModelPools {
             .as_ref()
             .and_then(|options| options.stream.request.max_retry_delay_ms)
             .unwrap_or(DEFAULT_MAX_RETRY_DELAY_MS);
-        let mut last_error = None;
-        let mut last_rate_limit_message = None;
-        let mut rate_limited_now = HashSet::new();
-
+        let mut rotation = PoolRotation::default();
         let members = self.get_members(&request.model);
         for member in members.iter() {
             let key = member_key(member);
-            let earlier_cooldown = lock(&self.owner.cooldowns).get(&key).copied();
-            if earlier_cooldown
-                .is_some_and(|cooldown| cooldown.rate_limited && is_cooling_down(cooldown, Instant::now()))
-            {
-                rate_limited_now.insert(key.clone());
+            if self.is_rate_limit_cooling_down(&key) {
+                rotation.rate_limited_now.insert(key.clone());
             }
-            let auth = self.resolve_available_member(member).await?;
-            if is_aborted(request.options.as_ref()) {
-                return Ok(());
+            match self.attempt_member(&request, member, max_retry_delay_ms).await? {
+                MemberAttempt::Finished => return Ok(()),
+                MemberAttempt::Unavailable => continue,
+                MemberAttempt::Rotated(rotation_error, cooldown) => {
+                    rotation.record(&key, *rotation_error, cooldown)?;
+                    lock(&self.owner.cooldowns).insert(key, cooldown);
+                }
             }
-            let Some(auth) = auth else {
-                continue;
-            };
-            *lock(&request.active) = member.clone();
-            let input = (request.stream_member)(member.clone(), request.context.clone(), request.options.clone(), auth)
-                .await
-                .map_err(|error| error.message)?;
-            let Some((rotation_error, cooldown)) = forward_member(
-                member,
-                input,
-                &request.sender,
-                request
-                    .options
-                    .as_ref()
-                    .and_then(|options| options.stream.request.signal.as_ref()),
-                max_retry_delay_ms,
-            )
-            .await?
-            else {
-                return Ok(());
-            };
-            let AssistantMessageEvent::Error { error, .. } = &rotation_error else {
-                return Err("pool rotation requires an error event".into());
-            };
-            if cooldown.rate_limited {
-                last_rate_limit_message = error.error_message.clone();
-                rate_limited_now.insert(key.clone());
-            }
-            last_error = Some(rotation_error);
-            lock(&self.owner.cooldowns).insert(key, cooldown);
         }
 
-        let event = self
-            .rate_limited_pool_error(&request.model, last_rate_limit_message.as_ref(), &rate_limited_now)
-            .or(last_error)
-            .unwrap_or_else(|| {
-                create_error_event(
-                    &request.model,
-                    format!("Pool \"{}\": no eligible members available.", request.model.id).into(),
-                    ErrorReason::Error,
-                )
-            });
-        request.sender.push(event);
+        request.sender.push(self.exhausted_pool_error(&request.model, rotation));
         Ok(())
+    }
+
+    /// The rate-limit summary, else the last member error, else a no-eligible-members error.
+    fn exhausted_pool_error(&self, model: &Model, rotation: PoolRotation) -> AssistantMessageEvent {
+        self.rate_limited_pool_error(
+            model,
+            rotation.last_rate_limit_message.as_ref(),
+            &rotation.rate_limited_now,
+        )
+        .or(rotation.last_error)
+        .unwrap_or_else(|| {
+            create_error_event(
+                model,
+                format!("Pool \"{}\": no eligible members available.", model.id).into(),
+                ErrorReason::Error,
+            )
+        })
+    }
+
+    fn is_rate_limit_cooling_down(&self, key: &str) -> bool {
+        let earlier_cooldown = lock(&self.owner.cooldowns).get(key).copied();
+        earlier_cooldown.is_some_and(|cooldown| cooldown.rate_limited && is_cooling_down(cooldown, Instant::now()))
+    }
+
+    /// Streams through `member` when it is available, returning its rotation error when it fails before output.
+    async fn attempt_member(
+        &self,
+        request: &PoolRequest,
+        member: &Model,
+        max_retry_delay_ms: f64,
+    ) -> Result<MemberAttempt, JsString> {
+        let auth = self.resolve_available_member(member).await?;
+        if is_aborted(request.options.as_ref()) {
+            return Ok(MemberAttempt::Finished);
+        }
+        let Some(auth) = auth else {
+            return Ok(MemberAttempt::Unavailable);
+        };
+        *lock(&request.active) = member.clone();
+        let input = (request.stream_member)(member.clone(), request.context.clone(), request.options.clone(), auth)
+            .await
+            .map_err(|error| error.message)?;
+        let signal = request
+            .options
+            .as_ref()
+            .and_then(|options| options.stream.request.signal.as_ref());
+        let rotation = forward_member(member, input, &request.sender, signal, max_retry_delay_ms).await?;
+        Ok(rotation.map_or(MemberAttempt::Finished, |(error, cooldown)| {
+            MemberAttempt::Rotated(Box::new(error), cooldown)
+        }))
     }
 
     async fn resolve_available_member(&self, member: &Model) -> Result<Option<ResolvedRequestAuth>, JsString> {
@@ -358,77 +403,6 @@ fn resolve_member(reference: &str, models: &[Model]) -> Option<Model> {
         .find(|model| model.provider == provider && model.id == id)
         .filter(|model| model.provider != "pool" && model.api != "pool")
         .cloned()
-}
-
-fn create_pool_model(name: &str, members: &[Model]) -> Model {
-    let first = &members[0];
-    let mut thinking_level_map = ThinkingLevelMap::new();
-    let levels = [
-        (ModelThinkingLevel::Off, "off"),
-        (ModelThinkingLevel::Minimal, "minimal"),
-        (ModelThinkingLevel::Low, "low"),
-        (ModelThinkingLevel::Medium, "medium"),
-        (ModelThinkingLevel::High, "high"),
-        (ModelThinkingLevel::Xhigh, "xhigh"),
-        (ModelThinkingLevel::Max, "max"),
-        (ModelThinkingLevel::Ultra, "ultra"),
-    ];
-    let member_levels: Vec<_> = members
-        .iter()
-        .map(pi_ai::models::get_supported_thinking_levels)
-        .collect();
-    for (level, name) in levels {
-        let value = member_levels
-            .iter()
-            .all(|supported| supported.contains(&level))
-            .then(|| JsString::from(name));
-        thinking_level_map.insert(level, value);
-    }
-    let input = first
-        .input
-        .iter()
-        .copied()
-        .filter(|modality| members.iter().all(|member| member.input.contains(modality)))
-        .collect();
-    Model {
-        id: name.to_owned(),
-        name: format!("Pool {name}").into(),
-        api: "pool".to_owned(),
-        provider: "pool".to_owned(),
-        base_url: "".into(),
-        reasoning: members.iter().all(|member| member.reasoning),
-        thinking_level_map: Some(thinking_level_map),
-        input,
-        cost: ModelCost {
-            rates: first.cost.rates.clone(),
-            properties: first.cost.properties.clone(),
-        },
-        context_window: members
-            .iter()
-            .map(|member| member.context_window)
-            .fold(f64::INFINITY, f64::min),
-        auto_compaction_threshold: None,
-        max_tokens: members
-            .iter()
-            .map(|member| member.max_tokens)
-            .fold(f64::INFINITY, f64::min),
-        headers: None,
-        compat: None,
-        // Property order of the serialized pool model.
-        properties: pi_ai::types::ModelProperties::with_key_order(&[
-            "provider",
-            "id",
-            "name",
-            "api",
-            "baseUrl",
-            "contextWindow",
-            "maxTokens",
-            "input",
-            "reasoning",
-            "thinkingLevelMap",
-            "cost",
-        ]),
-    }
 }
 
 fn register_pool_api() {
@@ -564,17 +538,21 @@ async fn forward_member(
         sender.push(next);
     }
     if !finished && !signal.is_some_and(AbortSignal::aborted) {
-        sender.push(create_error_event(
-            member,
-            format!(
-                "{}/{}: provider stream ended without a final event.",
-                member.provider, member.id
-            )
-            .into(),
-            ErrorReason::Error,
-        ));
+        push_missing_final_event_error(member, sender);
     }
     Ok(None)
+}
+
+fn push_missing_final_event_error(member: &Model, sender: &AssistantMessageEventSender) {
+    sender.push(create_error_event(
+        member,
+        format!(
+            "{}/{}: provider stream ended without a final event.",
+            member.provider, member.id
+        )
+        .into(),
+        ErrorReason::Error,
+    ));
 }
 
 fn is_final_event(event: &AssistantMessageEvent) -> bool {

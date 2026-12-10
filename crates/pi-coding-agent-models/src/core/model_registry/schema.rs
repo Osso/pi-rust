@@ -17,16 +17,9 @@ fn nullable_string() -> Value {
 }
 
 fn cost_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "input": {"type": "number"},
-            "output": {"type": "number"},
-            "cacheRead": {"type": "number"},
-            "cacheWrite": {"type": "number"}
-        },
-        "required": ["input", "output", "cacheRead", "cacheWrite"]
-    })
+    let mut schema = optional_cost_schema();
+    schema["required"] = json!(["input", "output", "cacheRead", "cacheWrite"]);
+    schema
 }
 
 fn optional_cost_schema() -> Value {
@@ -82,24 +75,31 @@ fn openrouter_routing_schema() -> Value {
             "only": {"type": "array", "items": {"type": "string"}},
             "ignore": {"type": "array", "items": {"type": "string"}},
             "quantizations": {"type": "array", "items": {"type": "string"}},
-            "sort": {"anyOf": [
-                {"type": "string"},
-                {"type": "object", "properties": {
-                    "by": {"type": "string"},
-                    "partition": nullable_string()
-                }}
-            ]},
-            "max_price": {"type": "object", "properties": {
-                "prompt": {"anyOf": [{"type": "number"}, {"type": "string"}]},
-                "completion": {"anyOf": [{"type": "number"}, {"type": "string"}]},
-                "image": {"anyOf": [{"type": "number"}, {"type": "string"}]},
-                "audio": {"anyOf": [{"type": "number"}, {"type": "string"}]},
-                "request": {"anyOf": [{"type": "number"}, {"type": "string"}]}
-            }},
+            "sort": routing_sort_schema(),
+            "max_price": routing_max_price_schema(),
             "preferred_min_throughput": {"anyOf": [{"type": "number"}, percentile_schema()]},
             "preferred_max_latency": {"anyOf": [{"type": "number"}, percentile_schema()]}
         }
     })
+}
+
+fn routing_sort_schema() -> Value {
+    let sort_object = json!({"type": "object", "properties": {
+        "by": {"type": "string"},
+        "partition": nullable_string()
+    }});
+    json!({"anyOf": [{"type": "string"}, sort_object]})
+}
+
+fn routing_max_price_schema() -> Value {
+    let price = json!({"anyOf": [{"type": "number"}, {"type": "string"}]});
+    json!({"type": "object", "properties": {
+        "prompt": price,
+        "completion": price,
+        "image": price,
+        "audio": price,
+        "request": price
+    }})
 }
 
 fn chat_template_kwarg_schema() -> Value {
@@ -134,23 +134,38 @@ fn openai_completions_compat_schema() -> Value {
             "requiresAssistantAfterToolResult": {"type": "boolean"},
             "requiresThinkingAsText": {"type": "boolean"},
             "requiresReasoningContentOnAssistantMessages": {"type": "boolean"},
-            "thinkingFormat": {"anyOf": [
-                string_literal("openai"), string_literal("openrouter"), string_literal("together"),
-                string_literal("deepseek"), string_literal("zai"),
-                string_literal("qwen"), string_literal("chat-template"), string_literal("qwen-chat-template"),
-                string_literal("string-thinking"), string_literal("ant-ling")
-            ]},
+            "thinkingFormat": thinking_format_schema(),
             "chatTemplateKwargs": record(&chat_template_kwarg_schema()),
             "cacheControlFormat": string_literal("anthropic"),
             "openRouterRouting": openrouter_routing_schema(),
-            "vercelGatewayRouting": {"type": "object", "properties": {
-                "only": {"type": "array", "items": {"type": "string"}},
-                "order": {"type": "array", "items": {"type": "string"}}
-            }},
+            "vercelGatewayRouting": vercel_gateway_routing_schema(),
             "supportsStrictMode": {"type": "boolean"},
             "supportsLongCacheRetention": {"type": "boolean"}
         }
     })
+}
+
+fn thinking_format_schema() -> Value {
+    let formats = [
+        "openai",
+        "openrouter",
+        "together",
+        "deepseek",
+        "zai",
+        "qwen",
+        "chat-template",
+        "qwen-chat-template",
+        "string-thinking",
+        "ant-ling",
+    ];
+    json!({"anyOf": formats.map(string_literal)})
+}
+
+fn vercel_gateway_routing_schema() -> Value {
+    json!({"type": "object", "properties": {
+        "only": {"type": "array", "items": {"type": "string"}},
+        "order": {"type": "array", "items": {"type": "string"}}
+    }})
 }
 
 fn openai_responses_compat_schema() -> Value {

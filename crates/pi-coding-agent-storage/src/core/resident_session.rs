@@ -116,34 +116,45 @@ pub fn prepare_resident_session_file(
         .map_err(|error| filesystem_error(&error, "mkdir", &session_dir))?;
     let canonical_file = js_format!("{}.jsonl", role.as_str());
     let suffix = JsString::from("_") + &canonical_file;
-    let mut matching_files = matching_session_files(&session_dir, &canonical_file, &suffix)?;
+    let matching_files = matching_session_files(&session_dir, &canonical_file, &suffix)?;
     let live_session_path = find_live_resident_session_path(control_db_path, role, &session_dir)?;
-    let live_file = live_session_path.as_ref().map(node_basename);
-    if let Some(file) = &live_file
-        && !matching_files.contains(file)
-    {
-        matching_files.push(file.clone());
-    }
-    let latest_file = matching_files
-        .iter()
-        .filter(|file| file.ends_with(suffix.clone()))
-        .max_by(|left, right| left.units().cmp(right.units()))
-        .cloned();
-    let retained_file = live_file.or(latest_file).unwrap_or(canonical_file);
-    for file in &matching_files {
-        if *file == retained_file {
-            continue;
-        }
-        let stale_path = node_join(session_dir.clone(), file.clone());
-        remove_session_metadata(control_db_path, &stale_path)?;
-        fs::remove_file(encode_node_utf8(&stale_path))
-            .map_err(|error| filesystem_error(&error, "unlink", &stale_path))?;
-    }
+    let retained_file = live_session_path
+        .as_ref()
+        .map(node_basename)
+        .or_else(|| find_latest_suffixed_file(&matching_files, &suffix))
+        .unwrap_or(canonical_file);
+    remove_stale_resident_files(control_db_path, &session_dir, &matching_files, &retained_file)?;
     remove_missing_resident_metadata(control_db_path, role, live_session_path.as_ref())?;
     Ok(PreparedResidentSessionFile {
         session_path: node_join(session_dir.clone(), retained_file),
         session_dir,
     })
+}
+
+#[cfg(unix)]
+fn find_latest_suffixed_file(files: &[JsString], suffix: &JsString) -> Option<JsString> {
+    files
+        .iter()
+        .filter(|file| file.ends_with(suffix.clone()))
+        .max_by(|left, right| left.units().cmp(right.units()))
+        .cloned()
+}
+
+/// Deletes every matching session file except `retained_file`, together with its metadata.
+#[cfg(unix)]
+fn remove_stale_resident_files(
+    control_db_path: &JsString,
+    session_dir: &JsString,
+    matching_files: &[JsString],
+    retained_file: &JsString,
+) -> Result<(), ResidentSessionError> {
+    for file in matching_files.iter().filter(|file| *file != retained_file) {
+        let stale_path = node_join(session_dir.clone(), file.clone());
+        remove_session_metadata(control_db_path, &stale_path)?;
+        fs::remove_file(encode_node_utf8(&stale_path))
+            .map_err(|error| filesystem_error(&error, "unlink", &stale_path))?;
+    }
+    Ok(())
 }
 
 #[cfg(unix)]

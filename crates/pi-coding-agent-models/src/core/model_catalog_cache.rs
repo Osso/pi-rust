@@ -252,6 +252,16 @@ fn positive_or(value: Option<&JsValue>) -> f64 {
     finite(value).filter(|number| *number > 0.0).unwrap_or(4096.0)
 }
 
+/// `["text", "image"]` when the architecture modality mentions `image`, else `["text"]`.
+fn map_input_modalities(model: &JsValue) -> Vec<JsValue> {
+    let modality = model.get("architecture").and_then(|value| value.get("modality"));
+    let accepts_image = modality
+        .and_then(JsValue::as_string)
+        .is_some_and(|value| value.contains("image"));
+    let input: &[&str] = if accepts_image { &["text", "image"] } else { &["text"] };
+    input.iter().map(|value| JsValue::String((*value).into())).collect()
+}
+
 fn map_model(value: &JsValue) -> Option<JsValue> {
     let id = value.get("id")?.as_string()?;
     let parameters = value.get("supported_parameters").and_then(JsValue::as_array)?;
@@ -263,13 +273,8 @@ fn map_model(value: &JsValue) -> Option<JsValue> {
     if !supports("tools") {
         return None;
     }
-    let image = value
-        .get("architecture")
-        .and_then(|value| value.get("modality"))
-        .and_then(JsValue::as_string)
-        .is_some_and(|value| value.units().windows(5).any(|units| units == [105, 109, 97, 103, 101]));
-    let input = if image { vec!["text", "image"] } else { vec!["text"] };
-    let input = input.into_iter().map(|value| JsValue::String(value.into())).collect();
+    let name = value.get("name").and_then(JsValue::as_string).unwrap_or(id).clone();
+    let context_window = positive_or(value.get("context_length"));
     let max_tokens = positive_or(
         value
             .get("top_provider")
@@ -277,20 +282,14 @@ fn map_model(value: &JsValue) -> Option<JsValue> {
     );
     let fields = [
         ("id", JsValue::String(id.clone())),
-        (
-            "name",
-            JsValue::String(value.get("name").and_then(JsValue::as_string).unwrap_or(id).clone()),
-        ),
+        ("name", JsValue::String(name)),
         ("api", JsValue::String("openai-completions".into())),
         ("baseUrl", JsValue::String(BASE_URL.into())),
         ("provider", JsValue::String("openrouter".into())),
         ("reasoning", JsValue::Bool(supports("reasoning"))),
-        ("input", JsValue::Array(input)),
+        ("input", JsValue::Array(map_input_modalities(value))),
         ("cost", map_pricing(value.get("pricing"))),
-        (
-            "contextWindow",
-            JsValue::Number(positive_or(value.get("context_length"))),
-        ),
+        ("contextWindow", JsValue::Number(context_window)),
         ("maxTokens", JsValue::Number(max_tokens)),
     ];
     Some(JsValue::Object(

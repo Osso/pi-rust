@@ -98,15 +98,15 @@ type PreservedSessionMetadataRow = (
     Option<String>,
 );
 
-fn read_session_metadata_write_values(
+fn read_preserved_session_metadata(
     db: &Connection,
-    metadata: &WritableSessionMetadata,
-) -> Result<SessionMetadataWriteValues, ControlDbError> {
-    let preserved: Option<PreservedSessionMetadataRow> = db
+    session_path: &JsString,
+) -> Result<Option<PreservedSessionMetadataRow>, ControlDbError> {
+    Ok(db
         .query_row(
             "SELECT name, archived_at, goal_json, is_subagent, subagent_name, model_provider, model_id, thinking_level
 			 FROM session_metadata WHERE session_path = ?",
-            params![encode_node_utf8(&metadata.session_path)],
+            params![encode_node_utf8(session_path)],
             |row| {
                 Ok((
                     row.get(0)?,
@@ -120,7 +120,14 @@ fn read_session_metadata_write_values(
                 ))
             },
         )
-        .optional()?;
+        .optional()?)
+}
+
+fn read_session_metadata_write_values(
+    db: &Connection,
+    metadata: &WritableSessionMetadata,
+) -> Result<SessionMetadataWriteValues, ControlDbError> {
+    let preserved = read_preserved_session_metadata(db, &metadata.session_path)?;
     let (_, archived_at, _, is_subagent, subagent_name, provider, model_id, thinking_level) =
         preserved.unwrap_or_default();
     Ok(SessionMetadataWriteValues {
@@ -146,13 +153,7 @@ fn write_session_metadata_row(
     metadata: &WritableSessionMetadata,
     values: &SessionMetadataWriteValues,
 ) -> Result<(), ControlDbError> {
-    let parent = metadata
-        .parent_session_path
-        .as_ref()
-        .filter(|_| values.is_subagent)
-        .map(encode_node_utf8);
-    let root_ref =
-        super::super::session_roots::resolve_metadata_root(db, &encode_node_utf8(&metadata.id), parent.as_deref())?;
+    let root_ref = resolve_session_root_ref(db, metadata, values.is_subagent)?;
     db.execute(
         UPSERT_SESSION_METADATA_SQL,
         params![
@@ -178,6 +179,20 @@ fn write_session_metadata_row(
         ],
     )?;
     Ok(())
+}
+
+/// Resolves the session root reference; only subagent sessions pass their parent path.
+fn resolve_session_root_ref(
+    db: &Connection,
+    metadata: &WritableSessionMetadata,
+    is_subagent: bool,
+) -> Result<String, ControlDbError> {
+    let parent = metadata
+        .parent_session_path
+        .as_ref()
+        .filter(|_| is_subagent)
+        .map(encode_node_utf8);
+    super::super::session_roots::resolve_metadata_root(db, &encode_node_utf8(&metadata.id), parent.as_deref())
 }
 
 /// `writeSessionModel`.

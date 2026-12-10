@@ -26,15 +26,15 @@ pub fn get_config_value_env_var_names(config: &JsString) -> Vec<String> {
     let ConfigValueReference::Template(parts) = parse_config_value_reference(config) else {
         return Vec::new();
     };
-    let mut names = Vec::new();
-    for part in parts {
-        if let TemplatePart::Environment(name) = part
-            && !names.contains(&name)
-        {
-            names.push(name);
-        }
-    }
-    names
+    let mut seen = HashSet::new();
+    parts
+        .into_iter()
+        .filter_map(|part| match part {
+            TemplatePart::Environment(name) => Some(name),
+            TemplatePart::Literal(_) => None,
+        })
+        .filter(|name| seen.insert(name.clone()))
+        .collect()
 }
 
 pub fn get_missing_config_value_env_var_names(

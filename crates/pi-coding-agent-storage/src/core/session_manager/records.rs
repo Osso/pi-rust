@@ -214,6 +214,21 @@ struct CompactionEntryFields {
     pub first_kept_entry_index: Option<f64>,
 }
 
+/// Typed compaction fields; every other key except `type` is preserved in `extra`.
+const COMPACTION_ENTRY_KNOWN_KEYS: [&str; 11] = [
+    "id",
+    "parentId",
+    "timestamp",
+    "summary",
+    "firstKeptEntryId",
+    "tokensBefore",
+    "durationMs",
+    "details",
+    "providerNative",
+    "fromHook",
+    "firstKeptEntryIndex",
+];
+
 impl<'de> Deserialize<'de> for CompactionEntry {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = JsValue::deserialize(deserializer)?;
@@ -223,19 +238,7 @@ impl<'de> Deserialize<'de> for CompactionEntry {
             .ok_or_else(|| serde::de::Error::custom("expected summary object"))?;
         let fields: CompactionEntryFields =
             pi_js_compat::js_json::from_value(&value).map_err(serde::de::Error::custom)?;
-        for key in [
-            "id",
-            "parentId",
-            "timestamp",
-            "summary",
-            "firstKeptEntryId",
-            "tokensBefore",
-            "durationMs",
-            "details",
-            "providerNative",
-            "fromHook",
-            "firstKeptEntryIndex",
-        ] {
+        for key in COMPACTION_ENTRY_KNOWN_KEYS {
             object.shift_remove(key);
         }
         object.shift_remove("type");
@@ -459,54 +462,32 @@ pub enum KnownSessionEntry {
 impl<'de> Deserialize<'de> for KnownSessionEntry {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = JsValue::deserialize(deserializer)?;
-        let tag = value.get("type").and_then(JsValue::as_string);
-        if tag == Some(&JsString::from("message")) {
-            return pi_js_compat::js_json::from_value::<SessionMessageEntry>(&value)
-                .map(Self::Message)
-                .map_err(serde::de::Error::custom);
+        let tag = value
+            .get("type")
+            .and_then(JsValue::as_string)
+            .and_then(|tag| tag.to_utf8().ok());
+        match tag.as_deref() {
+            Some("message") => decode_known_entry(&value, Self::Message),
+            Some("thinking_level_change") => decode_known_entry(&value, Self::ThinkingLevelChange),
+            Some("model_change") => decode_known_entry(&value, Self::ModelChange),
+            Some("compaction") => decode_known_entry(&value, Self::Compaction),
+            Some("branch_summary") => decode_known_entry(&value, Self::BranchSummary),
+            Some("custom") => decode_known_entry(&value, Self::Custom),
+            Some("custom_message") => decode_known_entry(&value, Self::CustomMessage),
+            Some("label") => decode_known_entry(&value, Self::Label),
+            Some("session_info") => decode_known_entry(&value, Self::SessionInfo),
+            _ => Err(serde::de::Error::custom("unknown session entry type")),
         }
-        if tag == Some(&JsString::from("thinking_level_change")) {
-            return pi_js_compat::js_json::from_value::<ThinkingLevelChangeEntry>(&value)
-                .map(Self::ThinkingLevelChange)
-                .map_err(serde::de::Error::custom);
-        }
-        if tag == Some(&JsString::from("model_change")) {
-            return pi_js_compat::js_json::from_value::<ModelChangeEntry>(&value)
-                .map(Self::ModelChange)
-                .map_err(serde::de::Error::custom);
-        }
-        if tag == Some(&JsString::from("compaction")) {
-            return pi_js_compat::js_json::from_value::<CompactionEntry>(&value)
-                .map(Self::Compaction)
-                .map_err(serde::de::Error::custom);
-        }
-        if tag == Some(&JsString::from("branch_summary")) {
-            return pi_js_compat::js_json::from_value::<BranchSummaryEntry>(&value)
-                .map(Self::BranchSummary)
-                .map_err(serde::de::Error::custom);
-        }
-        if tag == Some(&JsString::from("custom")) {
-            return pi_js_compat::js_json::from_value::<CustomEntry>(&value)
-                .map(Self::Custom)
-                .map_err(serde::de::Error::custom);
-        }
-        if tag == Some(&JsString::from("custom_message")) {
-            return pi_js_compat::js_json::from_value::<CustomMessageEntry>(&value)
-                .map(Self::CustomMessage)
-                .map_err(serde::de::Error::custom);
-        }
-        if tag == Some(&JsString::from("label")) {
-            return pi_js_compat::js_json::from_value::<LabelEntry>(&value)
-                .map(Self::Label)
-                .map_err(serde::de::Error::custom);
-        }
-        if tag == Some(&JsString::from("session_info")) {
-            return pi_js_compat::js_json::from_value::<SessionInfoEntry>(&value)
-                .map(Self::SessionInfo)
-                .map_err(serde::de::Error::custom);
-        }
-        Err(serde::de::Error::custom("unknown session entry type"))
     }
+}
+
+fn decode_known_entry<T: serde::de::DeserializeOwned, E: serde::de::Error>(
+    value: &JsValue,
+    wrap: fn(T) -> KnownSessionEntry,
+) -> Result<KnownSessionEntry, E> {
+    pi_js_compat::js_json::from_value::<T>(value)
+        .map(wrap)
+        .map_err(E::custom)
 }
 
 impl Serialize for KnownSessionEntry {

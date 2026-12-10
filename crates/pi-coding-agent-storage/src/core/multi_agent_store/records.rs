@@ -2,6 +2,11 @@
 
 use super::*;
 
+mod key_order;
+use key_order::{
+    capture_agent_copy_extras, capture_agent_key_order, merge_agent_copy_extras, restore_value_key_orders,
+};
+
 pub type AgentLifecycleState = AgentLifecycle;
 pub type TerminalAgentLifecycleState = TerminalAgentLifecycle;
 pub type MailboxMessageKind = MailboxMessageKindValue;
@@ -336,110 +341,13 @@ impl PartialEq for AgentNode {
     }
 }
 
-fn capture_agent_key_order(object: &JsObject) -> Vec<(Vec<JsString>, Vec<JsString>)> {
-    let mut orders = vec![(Vec::new(), object.keys().cloned().collect())];
-    for (key, value) in object {
-        capture_value_key_orders(value, &mut vec![key.clone()], &mut orders);
-    }
-    orders
-}
-
-const AGENT_COPY_SPREAD_FIELDS: &[(&str, &[&str])] = &[
-    ("error", &["message", "code"]),
-    (
-        "currentActivity",
-        &["phase", "startedAt", "toolCallId", "toolName", "detail"],
-    ),
-    ("lastActivity", &["description", "toolName"]),
-    ("model", &["providerId", "modelId", "thinkingLevel"]),
-    ("permission", &["policy", "inheritedFrom", "narrowed"]),
-    ("slot", &["index", "pinned"]),
-    ("worktree", &["path", "branch", "base"]),
-];
-
-fn capture_agent_copy_extras(object: &JsObject) -> Vec<(JsString, JsObject)> {
-    AGENT_COPY_SPREAD_FIELDS
-        .iter()
-        .filter_map(|(field, known_keys)| {
-            let field_key = JsString::from(*field);
-            let JsValue::Object(nested) = object.get(&field_key)? else {
-                return None;
-            };
-            let extras: JsObject = nested
-                .iter()
-                .filter(|(key, _)| !known_keys.iter().any(|known| *key == *known))
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect();
-            (!extras.is_empty()).then_some((field_key, extras))
-        })
-        .collect()
-}
-
-fn merge_agent_copy_extras(object: &mut JsObject, extras: &[(JsString, JsObject)]) {
-    for (field, extra_fields) in extras {
-        if let Some(JsValue::Object(nested)) = object.get_mut(field) {
-            nested.extend(extra_fields.clone());
+/// Removes each `(key, present)` entry whose value is absent, so `None` serializes as a missing key.
+fn remove_absent_fields(object: &mut JsObject, presence: &[(&str, bool)]) {
+    for (key, present) in presence {
+        if !present {
+            object.shift_remove(*key);
         }
     }
-}
-
-fn capture_value_key_orders(
-    value: &JsValue,
-    path: &mut Vec<JsString>,
-    orders: &mut Vec<(Vec<JsString>, Vec<JsString>)>,
-) {
-    match value {
-        JsValue::Object(object) => {
-            orders.push((path.clone(), object.keys().cloned().collect()));
-            for (key, value) in object {
-                path.push(key.clone());
-                capture_value_key_orders(value, path, orders);
-                path.pop();
-            }
-        }
-        JsValue::Array(array) => {
-            for (index, value) in array.iter().enumerate() {
-                path.push(index.to_string().into());
-                capture_value_key_orders(value, path, orders);
-                path.pop();
-            }
-        }
-        _ => {}
-    }
-}
-
-fn restore_value_key_orders(value: &mut JsValue, path: &mut Vec<JsString>, orders: &HashMap<&[JsString], &[JsString]>) {
-    match value {
-        JsValue::Object(object) => {
-            if let Some(order) = orders.get(path.as_slice()) {
-                *object = reorder_properties(std::mem::take(object), order);
-            }
-            for (key, value) in object {
-                path.push(key.clone());
-                restore_value_key_orders(value, path, orders);
-                path.pop();
-            }
-        }
-        JsValue::Array(array) => {
-            for (index, value) in array.iter_mut().enumerate() {
-                path.push(index.to_string().into());
-                restore_value_key_orders(value, path, orders);
-                path.pop();
-            }
-        }
-        _ => {}
-    }
-}
-
-fn reorder_properties(mut object: JsObject, order: &[JsString]) -> JsObject {
-    let mut reordered = JsObject::new();
-    for key in order {
-        if let Some(value) = object.shift_remove(key) {
-            reordered.insert(key.clone(), value);
-        }
-    }
-    reordered.extend(object);
-    reordered
 }
 
 pub(super) fn agent_node_json(agent: &AgentNode) -> JsValue {
@@ -471,7 +379,7 @@ pub(super) fn agent_node_json(agent: &AgentNode) -> JsValue {
     .into_parts() else {
         unreachable!("agent fields are an object")
     };
-    for (key, present) in [
+    let presence = [
         ("parentId", agent.parent_id.is_some()),
         ("origin", agent.origin.is_some()),
         ("worktree", agent.worktree.is_some()),
@@ -486,11 +394,8 @@ pub(super) fn agent_node_json(agent: &AgentNode) -> JsValue {
         ("lastActivity", agent.last_activity.is_some()),
         ("result", agent.result.is_some()),
         ("error", agent.error.is_some()),
-    ] {
-        if !present {
-            object.shift_remove(key);
-        }
-    }
+    ];
+    remove_absent_fields(&mut object, &presence);
     object.extend(agent.extra.clone());
     merge_agent_copy_extras(&mut object, &agent.copy_extras);
     let mut value = JsValue::Object(object);
@@ -514,37 +419,57 @@ impl<'de> Deserialize<'de> for AgentNode {
         let JsValueParts::Object(mut object) = JsValue::deserialize(deserializer)?.into_parts() else {
             return Err(serde::de::Error::custom("expected agent object"));
         };
-        let key_order = capture_agent_key_order(&object);
-        let copy_extras = capture_agent_copy_extras(&object);
-        Ok(Self {
-            key_order,
-            copy_extras,
-            id: take_native_field(&mut object, "id")?,
-            parent_id: take_native_field(&mut object, "parentId")?,
-            display_name: take_native_field(&mut object, "displayName")?,
-            agent_type: take_native_field(&mut object, "agentType")?,
-            origin: take_native_field(&mut object, "origin")?,
-            lifecycle: take_native_field(&mut object, "lifecycle")?,
-            revision: take_native_field(&mut object, "revision")?,
-            created_at: take_native_field(&mut object, "createdAt")?,
-            updated_at: take_native_field(&mut object, "updatedAt")?,
-            cwd: take_native_field(&mut object, "cwd")?,
-            worktree: take_native_field(&mut object, "worktree")?,
-            model: take_native_field(&mut object, "model")?,
-            account: take_native_field(&mut object, "account")?,
-            permission: take_native_field(&mut object, "permission")?,
-            slot: take_native_field(&mut object, "slot")?,
-            transcript: take_native_field(&mut object, "transcript")?,
-            event_stream: take_native_field(&mut object, "eventStream")?,
-            worker: take_native_field(&mut object, "worker")?,
-            detached: take_native_field(&mut object, "detached")?,
-            current_activity: take_native_field(&mut object, "currentActivity")?,
-            last_activity: take_native_field(&mut object, "lastActivity")?,
-            result: take_native_field(&mut object, "result")?,
-            error: take_native_field(&mut object, "error")?,
-            extra: object,
-        })
+        let mut node = take_agent_definition_fields(&mut object)?;
+        take_agent_runtime_fields(&mut node, &mut object)?;
+        node.extra = object;
+        Ok(node)
     }
+}
+
+/// Takes the fields from `id` through `permission`; runtime fields start empty.
+fn take_agent_definition_fields<E: serde::de::Error>(object: &mut JsObject) -> Result<AgentNode, E> {
+    Ok(AgentNode {
+        key_order: capture_agent_key_order(object),
+        copy_extras: capture_agent_copy_extras(object),
+        id: take_native_field(object, "id")?,
+        parent_id: take_native_field(object, "parentId")?,
+        display_name: take_native_field(object, "displayName")?,
+        agent_type: take_native_field(object, "agentType")?,
+        origin: take_native_field(object, "origin")?,
+        lifecycle: take_native_field(object, "lifecycle")?,
+        revision: take_native_field(object, "revision")?,
+        created_at: take_native_field(object, "createdAt")?,
+        updated_at: take_native_field(object, "updatedAt")?,
+        cwd: take_native_field(object, "cwd")?,
+        worktree: take_native_field(object, "worktree")?,
+        model: take_native_field(object, "model")?,
+        account: take_native_field(object, "account")?,
+        permission: take_native_field(object, "permission")?,
+        slot: None,
+        transcript: None,
+        event_stream: None,
+        worker: None,
+        detached: None,
+        current_activity: None,
+        last_activity: None,
+        result: None,
+        error: None,
+        extra: JsObject::new(),
+    })
+}
+
+/// Takes the fields from `slot` through `error`, in serialized order.
+fn take_agent_runtime_fields<E: serde::de::Error>(node: &mut AgentNode, object: &mut JsObject) -> Result<(), E> {
+    node.slot = take_native_field(object, "slot")?;
+    node.transcript = take_native_field(object, "transcript")?;
+    node.event_stream = take_native_field(object, "eventStream")?;
+    node.worker = take_native_field(object, "worker")?;
+    node.detached = take_native_field(object, "detached")?;
+    node.current_activity = take_native_field(object, "currentActivity")?;
+    node.last_activity = take_native_field(object, "lastActivity")?;
+    node.result = take_native_field(object, "result")?;
+    node.error = take_native_field(object, "error")?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -620,7 +545,7 @@ impl Serialize for AgentMailboxMessage {
         .into_parts() else {
             unreachable!("mailbox fields are an object")
         };
-        for (key, present) in [
+        let presence = [
             ("body", self.body.is_some()),
             ("error", self.error.is_some()),
             ("fileRefs", self.file_refs.is_some()),
@@ -628,11 +553,8 @@ impl Serialize for AgentMailboxMessage {
             ("targetCheckpoint", self.target_checkpoint.is_some()),
             ("threadId", self.thread_id.is_some()),
             ("updatedAt", self.updated_at.is_some()),
-        ] {
-            if !present {
-                fields.shift_remove(key);
-            }
-        }
+        ];
+        remove_absent_fields(&mut fields, &presence);
         let mut object = self.extra.clone();
         object.extend(fields);
         JsValue::Object(object).serialize(serializer)

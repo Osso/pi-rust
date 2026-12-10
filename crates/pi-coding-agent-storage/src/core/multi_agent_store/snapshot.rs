@@ -43,31 +43,34 @@ fn normalize_snapshot_key_order(agent: &AgentNode, copied: &mut AgentNode) {
     }
 }
 
+/// Optional snapshot fields appended (in this order) to the root key order when absent.
+const OPTIONAL_SNAPSHOT_FIELDS: [&str; 12] = [
+    "account",
+    "error",
+    "currentActivity",
+    "lastActivity",
+    "model",
+    "permission",
+    "result",
+    "slot",
+    "eventStream",
+    "transcript",
+    "worker",
+    "worktree",
+];
+
 fn append_missing_snapshot_fields(copied: &mut AgentNode) {
     let (_, root) = copied
         .key_order
         .iter_mut()
         .find(|(path, _)| path.is_empty())
         .expect("root order");
-    for field in [
-        "account",
-        "error",
-        "currentActivity",
-        "lastActivity",
-        "model",
-        "permission",
-        "result",
-        "slot",
-        "eventStream",
-        "transcript",
-        "worker",
-        "worktree",
-    ] {
-        let field = JsString::from(field);
-        if !root.contains(&field) {
-            root.push(field);
-        }
-    }
+    let present: std::collections::HashSet<JsString> = root.iter().cloned().collect();
+    let missing = OPTIONAL_SNAPSHOT_FIELDS
+        .into_iter()
+        .map(JsString::from)
+        .filter(|field| !present.contains(field));
+    root.extend(missing);
 }
 
 pub fn copy_message(message: &AgentMailboxMessage) -> Result<AgentMailboxMessage, MultiAgentStoreError> {

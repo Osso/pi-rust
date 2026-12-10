@@ -42,15 +42,7 @@ fn route_runtime_mailbox_message(
                 input.store_ref.message_id
             )));
         };
-        let context = js_format!(
-            "multi_agent_mailbox_messages:{}#{}",
-            input.store_ref.session_path,
-            input.store_ref.message_id
-        );
-        let mut message = parse_stored_json_object_lossless(&row.data, &context)?;
-        validate_mailbox_object(&message, &context)?;
-        add_runtime_mailbox_routing(&mut message, input)?;
-        let serialized = js_json::stringify_object_lossless(&message);
+        let serialized = serialize_routed_mailbox_payload(&row, input)?;
         if serialized == row.data {
             return Ok(RoutedMailboxMessage {
                 id: row.id,
@@ -77,6 +69,22 @@ fn route_runtime_mailbox_message(
         input.store_ref.session_path,
         input.store_ref.message_id
     )))
+}
+
+/// The stored payload of `row` with the routing fields of `input` applied.
+fn serialize_routed_mailbox_payload(
+    row: &RuntimeMailboxRow,
+    input: &EnqueueRuntimeMailboxMessageInput,
+) -> Result<String, ControlDbError> {
+    let context = js_format!(
+        "multi_agent_mailbox_messages:{}#{}",
+        input.store_ref.session_path,
+        input.store_ref.message_id
+    );
+    let mut message = parse_stored_json_object_lossless(&row.data, &context)?;
+    validate_mailbox_object(&message, &context)?;
+    add_runtime_mailbox_routing(&mut message, input)?;
+    Ok(js_json::stringify_object_lossless(&message))
 }
 
 pub(crate) struct PreparedStoredRuntimeMailboxMessage {

@@ -58,9 +58,7 @@ pub(crate) fn session_health_from_row(row: SessionHealthRow) -> SessionHealthRec
     }
 }
 
-pub(crate) fn write_session_health_row(db: &Connection, health: &SessionHealthRecord) -> Result<(), ControlDbError> {
-    db.execute(
-        "
+const UPSERT_SESSION_HEALTH_SQL: &str = "
 		INSERT INTO session_health (
 			session_id,
 			agent_generation,
@@ -82,7 +80,11 @@ pub(crate) fn write_session_health_row(db: &Connection, health: &SessionHealthRe
 			checked_generation = excluded.checked_generation,
 			check_latency_ms = excluded.check_latency_ms,
 			updated_at = excluded.updated_at
-		",
+		";
+
+pub(crate) fn write_session_health_row(db: &Connection, health: &SessionHealthRecord) -> Result<(), ControlDbError> {
+    db.execute(
+        UPSERT_SESSION_HEALTH_SQL,
         params![
             health.session_id,
             health.agent_generation,

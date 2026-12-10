@@ -337,13 +337,13 @@ impl ModelRegistry {
     }
     /// Member providers of a pool model in configured order, without repeats; empty for other models.
     pub fn pool_member_providers(&self, model: &Model) -> Vec<String> {
-        let mut providers: Vec<String> = Vec::new();
-        for member in self.model_pools.get_members(model).iter() {
-            if !providers.contains(&member.provider) {
-                providers.push(member.provider.clone());
-            }
-        }
-        providers
+        let members = self.model_pools.get_members(model);
+        let mut seen = std::collections::HashSet::new();
+        members
+            .iter()
+            .filter(|member| seen.insert(member.provider.as_str()))
+            .map(|member| member.provider.clone())
+            .collect()
     }
     pub fn is_using_oauth(&self, model: &Model) -> bool {
         self.auth_storage

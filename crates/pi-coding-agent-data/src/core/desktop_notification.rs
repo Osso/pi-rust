@@ -135,34 +135,13 @@ pub fn send_desktop_notification(
     if !cfg!(target_os = "linux") {
         return None;
     }
-    let session = session.cloned().or_else(|| {
-        let provider = session_provider_slot()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        provider.and_then(|provider| provider())
-    });
+    let session = session.cloned().or_else(read_provided_notification_session);
     let title = session.as_ref().map_or_else(
         || notification.title.clone(),
         |session| format_desktop_notification_title(&notification.title, session),
     );
     let pending = PendingNotification::new();
-    let expire_time_ms = notification
-        .expire_time_ms
-        .unwrap_or(DEFAULT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS);
-    let urgency = notification.urgency.unwrap_or(DesktopNotificationUrgency::Critical);
-    let mut child = pi_js_compat::node_child_process::node_command("notify-send")
-        .arg("--print-id")
-        .arg("--app-name=Pi")
-        .arg(format!("--expire-time={expire_time_ms}"))
-        .arg(format!("--urgency={}", urgency.as_str()))
-        .arg(encode_node_utf8(&title))
-        .arg(encode_node_utf8(&notification.body))
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
+    let mut child = spawn_notify_send(notification, &title)?;
     let mut stdout = child.stdout.take()?;
     let state = Arc::clone(&pending.state);
     std::thread::spawn(move || {
@@ -177,6 +156,34 @@ pub fn send_desktop_notification(
         }
     });
     Some(Box::new(pending))
+}
+
+fn read_provided_notification_session() -> Option<DesktopNotificationSession> {
+    let provider = session_provider_slot()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    provider.and_then(|provider| provider())
+}
+
+/// Starts `notify-send --print-id`; the caller reads the notification ID from its stdout.
+fn spawn_notify_send(notification: &DesktopNotification, title: &JsString) -> Option<std::process::Child> {
+    let expire_time_ms = notification
+        .expire_time_ms
+        .unwrap_or(DEFAULT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS);
+    let urgency = notification.urgency.unwrap_or(DesktopNotificationUrgency::Critical);
+    pi_js_compat::node_child_process::node_command("notify-send")
+        .arg("--print-id")
+        .arg("--app-name=Pi")
+        .arg(format!("--expire-time={expire_time_ms}"))
+        .arg(format!("--urgency={}", urgency.as_str()))
+        .arg(encode_node_utf8(title))
+        .arg(encode_node_utf8(&notification.body))
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()
 }
 
 fn parse_notification_id(output: &str) -> Option<u32> {

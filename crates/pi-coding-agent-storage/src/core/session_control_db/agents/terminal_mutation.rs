@@ -159,12 +159,8 @@ pub(crate) struct TerminalAgentCasInput<'a> {
     pub updated_at: &'a str,
 }
 
-pub(crate) fn update_terminal_agent_if_current(
-    db: &Connection,
-    input: &TerminalAgentCasInput<'_>,
-) -> Result<bool, ControlDbError> {
-    Ok(db.execute(
-        "WITH RECURSIVE descendants(agent_id) AS (
+/// Compare-and-swap of a terminal agent row: requires the current owner and no active descendants.
+const TERMINAL_AGENT_CAS_SQL: &str = "WITH RECURSIVE descendants(agent_id) AS (
 					SELECT agent_id FROM multi_agent_agents
 					WHERE session_path = ? AND json_valid(data)
 					AND json_extract(data, '$.parentId') = ?
@@ -195,7 +191,14 @@ pub(crate) fn update_terminal_agent_if_current(
 					JOIN descendants ON descendants.agent_id = active.agent_id
 					WHERE active.session_path = ?
 					AND json_extract(active.data, '$.lifecycle') NOT IN ('completed', 'failed', 'aborted')
-				)",
+				)";
+
+pub(crate) fn update_terminal_agent_if_current(
+    db: &Connection,
+    input: &TerminalAgentCasInput<'_>,
+) -> Result<bool, ControlDbError> {
+    Ok(db.execute(
+        TERMINAL_AGENT_CAS_SQL,
         params![
             input.session_path,
             input.agent_id,

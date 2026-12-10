@@ -179,12 +179,7 @@ pub fn relocate_and_archive_session(
     old_session_path: impl Into<JsString>,
     new_session_path: impl Into<JsString>,
 ) -> Result<(), ControlDbError> {
-    relocate_and_set_archive_state(
-        &control_db_path.into(),
-        &old_session_path.into(),
-        &new_session_path.into(),
-        true,
-    )
+    relocate_and_set_archive_state(control_db_path, old_session_path, new_session_path, true)
 }
 /// `relocateAndUnarchiveSession`.
 pub fn relocate_and_unarchive_session(
@@ -192,20 +187,17 @@ pub fn relocate_and_unarchive_session(
     old_session_path: impl Into<JsString>,
     new_session_path: impl Into<JsString>,
 ) -> Result<(), ControlDbError> {
-    relocate_and_set_archive_state(
-        &control_db_path.into(),
-        &old_session_path.into(),
-        &new_session_path.into(),
-        false,
-    )
+    relocate_and_set_archive_state(control_db_path, old_session_path, new_session_path, false)
 }
 fn relocate_and_set_archive_state(
-    control_db_path: &JsString,
-    old_session_path: &JsString,
-    new_session_path: &JsString,
+    control_db_path: impl Into<JsString>,
+    old_session_path: impl Into<JsString>,
+    new_session_path: impl Into<JsString>,
     archived: bool,
 ) -> Result<(), ControlDbError> {
-    with_control_db(control_db_path, |db| {
+    let old_session_path = &old_session_path.into();
+    let new_session_path = &new_session_path.into();
+    with_control_db(&control_db_path.into(), |db| {
         with_immediate_transaction(db, |db| {
             let now = crate::utils::iso_time::now_iso_string();
             relocate_session_control_data_in_transaction(db, old_session_path, new_session_path, &now)?;
@@ -236,30 +228,27 @@ fn relocate_rows_by_session_path(
     Ok(())
 }
 
+/// `(next_agent_number, next_message_number)` of a session, when it has counters.
+fn read_multi_agent_counters(db: &Connection, session_path: &str) -> Result<Option<(i64, i64)>, ControlDbError> {
+    Ok(db
+        .query_row(
+            "SELECT next_agent_number, next_message_number FROM multi_agent_counters_v2 WHERE session_path = ?",
+            params![session_path],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?)
+}
+
 fn relocate_multi_agent_counters(
     db: &Connection,
     old_session_path: &str,
     new_session_path: &str,
     now: &str,
 ) -> Result<(), ControlDbError> {
-    let old_counters: Option<(i64, i64)> = db
-        .query_row(
-            "SELECT next_agent_number, next_message_number FROM multi_agent_counters_v2 WHERE session_path = ?",
-            params![old_session_path],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let Some((old_agent, old_message)) = old_counters else {
+    let Some((old_agent, old_message)) = read_multi_agent_counters(db, old_session_path)? else {
         return Ok(());
     };
-    let new_counters: Option<(i64, i64)> = db
-        .query_row(
-            "SELECT next_agent_number, next_message_number FROM multi_agent_counters_v2 WHERE session_path = ?",
-            params![new_session_path],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .optional()?;
-    let (new_agent, new_message) = new_counters.unwrap_or((1, 1));
+    let (new_agent, new_message) = read_multi_agent_counters(db, new_session_path)?.unwrap_or((1, 1));
     db.execute(
         "DELETE FROM multi_agent_counters_v2 WHERE session_path = ?",
         params![new_session_path],

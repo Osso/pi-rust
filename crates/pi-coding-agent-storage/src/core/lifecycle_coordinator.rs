@@ -29,6 +29,13 @@ use crate::core::session_control_db::{
 use crate::core::sqlite::ControlDbError;
 use crate::utils::iso_time;
 
+fn serialize_optional_detail<T: serde::Serialize>(detail: Option<&T>) -> Result<Option<JsValue>, ControlDbError> {
+    detail
+        .map(js_json::to_value)
+        .transpose()
+        .map_err(|error| ControlDbError::new(error.to_string()))
+}
+
 const MAIN_THREAD_AGENT_ID: &str = "main";
 #[derive(Clone)]
 pub struct LifecycleCoordinatorOptions {
@@ -357,6 +364,10 @@ impl LifecycleCoordinator {
             });
         };
         let updated_at = self.now();
+        let agent_details = AgentDetails {
+            error: serialize_optional_detail(input.error.as_ref())?,
+            result: serialize_optional_detail(input.result.as_ref())?,
+        };
         let result = commit_multi_agent_terminal_mutation(
             &self.options.control_db_path,
             &CommitMultiAgentTerminalMutationInput {
@@ -366,20 +377,7 @@ impl LifecycleCoordinator {
                 owner: identity.owner,
                 terminal_lifecycle: input.terminal_lifecycle.clone(),
                 event_kind: input.terminal_lifecycle.clone(),
-                agent_details: AgentDetails {
-                    error: input
-                        .error
-                        .as_ref()
-                        .map(js_json::to_value)
-                        .transpose()
-                        .map_err(|error| ControlDbError::new(error.to_string()))?,
-                    result: input
-                        .result
-                        .as_ref()
-                        .map(js_json::to_value)
-                        .transpose()
-                        .map_err(|error| ControlDbError::new(error.to_string()))?,
-                },
+                agent_details,
                 updated_at,
             },
         )?;
@@ -388,20 +386,21 @@ impl LifecycleCoordinator {
                 Ok(LifecycleCommandResult::Err { error })
             }
             crate::core::session_control_db::agents::CommitMultiAgentTerminalMutationResult::Ok { .. } => {
-                match read_multi_agent_agent(
-                    &self.options.control_db_path,
-                    &self.options.session_path,
-                    &input.agent.id,
-                )? {
-                    Some(committed) => Ok(LifecycleCommandResult::Ok {
-                        agent: Box::new(committed),
-                    }),
-                    None => Ok(LifecycleCommandResult::Err {
-                        error: LifecycleCommandError::AgentNotFound,
-                    }),
-                }
+                self.read_committed_child(&input.agent.id)
             }
         }
+    }
+
+    fn read_committed_child(&self, agent_id: &JsString) -> Result<LifecycleCommandResult, ControlDbError> {
+        let committed = read_multi_agent_agent(&self.options.control_db_path, &self.options.session_path, agent_id)?;
+        Ok(match committed {
+            Some(committed) => LifecycleCommandResult::Ok {
+                agent: Box::new(committed),
+            },
+            None => LifecycleCommandResult::Err {
+                error: LifecycleCommandError::AgentNotFound,
+            },
+        })
     }
 
     pub fn prepare_child(&self, input: &PrepareChildCommandInput) -> Result<AgentSnapshot, ControlDbError> {

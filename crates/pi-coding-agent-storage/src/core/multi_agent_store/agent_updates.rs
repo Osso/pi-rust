@@ -152,13 +152,7 @@ impl MultiAgentStore {
         })?;
         let updated: AgentNode =
             js_json::from_value(&persisted).map_err(|error| MultiAgentStoreError::new(error.to_string()))?;
-        {
-            let mut state = self.lock();
-            if !state.agents.contains_key(&updated.id) {
-                state.agent_order.push(updated.id.clone());
-            }
-            state.agents.insert(updated.id.clone(), updated.clone());
-        }
+        self.lock().upsert_agent(updated.clone());
         self.notify_agent_update_listeners(Some(&current), &updated);
         Ok(AgentTranscriptCommandResult::Ok(Box::new(copy_agent(&updated))))
     }
@@ -174,10 +168,20 @@ impl MultiAgentStore {
                 agent_id: agent_id.to_owned(),
             });
         };
+        let message = self.create_parent_request_message(&current, input)?;
+        let (agent, message) = self.deliver_direct_message(&message, &current, "Contacted parent")?;
+        Ok(ParentContactResult::Ok { agent, message })
+    }
+
+    fn create_parent_request_message(
+        &self,
+        current: &AgentNode,
+        input: &ContactParentInput,
+    ) -> Result<AgentMailboxMessage, MultiAgentStoreError> {
         let file_refs = validate_mailbox_file_refs(input.file_refs.as_ref(), "contact_parent")?;
         let parent_id = current.parent_id.clone().unwrap_or_else(|| MAIN_THREAD_AGENT_ID.into());
         let timestamp = self.now()?;
-        let message = AgentMailboxMessage {
+        Ok(AgentMailboxMessage {
             extra: JsObject::new(),
             id: self.create_message_id()?,
             thread_id: input.thread_id.clone(),
@@ -196,23 +200,29 @@ impl MultiAgentStore {
             target_checkpoint: None,
             from_user: None,
             error: None,
-        };
-        self.put_mailbox_message(&message, DIRECT_MESSAGE_FIELDS)?;
+        })
+    }
+
+    /// Stores `message`, records `activity` on `agent`, and returns copies of both.
+    fn deliver_direct_message(
+        &self,
+        message: &AgentMailboxMessage,
+        agent: &AgentNode,
+        activity: &str,
+    ) -> Result<(Box<AgentNode>, Box<AgentMailboxMessage>), MultiAgentStoreError> {
+        self.put_mailbox_message(message, DIRECT_MESSAGE_FIELDS)?;
         let updated = self.update_agent_metadata(
-            &current,
+            agent,
             &MetadataUpdate {
                 last_activity: Some(Some(AgentActivity {
-                    description: "Contacted parent".into(),
+                    description: activity.into(),
                     tool_name: None,
                 })),
                 ..MetadataUpdate::default()
             },
             None,
         )?;
-        Ok(ParentContactResult::Ok {
-            agent: Box::new(copy_agent(&updated)),
-            message: Box::new(copy_message(&message)?),
-        })
+        Ok((Box::new(copy_agent(&updated)), Box::new(copy_message(message)?)))
     }
 
     pub fn send_main_thread_mailbox_message(
@@ -234,22 +244,8 @@ impl MultiAgentStore {
             });
         }
         let message = self.create_direct_mailbox_message(input, &MAIN_THREAD_AGENT_ID.into(), &target.id)?;
-        self.put_mailbox_message(&message, DIRECT_MESSAGE_FIELDS)?;
-        let updated = self.update_agent_metadata(
-            &target,
-            &MetadataUpdate {
-                last_activity: Some(Some(AgentActivity {
-                    description: "Received mailbox message".into(),
-                    tool_name: None,
-                })),
-                ..MetadataUpdate::default()
-            },
-            None,
-        )?;
-        Ok(MailboxMessageCommandResult::Ok {
-            agent: Box::new(copy_agent(&updated)),
-            message: Box::new(copy_message(&message)?),
-        })
+        let (agent, message) = self.deliver_direct_message(&message, &target, "Received mailbox message")?;
+        Ok(MailboxMessageCommandResult::Ok { agent, message })
     }
 
     pub fn send_mailbox_message(
@@ -284,22 +280,8 @@ impl MultiAgentStore {
             });
         }
         let message = self.create_direct_mailbox_message(input, &current.id, &input.to_agent_id)?;
-        self.put_mailbox_message(&message, DIRECT_MESSAGE_FIELDS)?;
-        let updated = self.update_agent_metadata(
-            &current,
-            &MetadataUpdate {
-                last_activity: Some(Some(AgentActivity {
-                    description: "Sent mailbox message".into(),
-                    tool_name: None,
-                })),
-                ..MetadataUpdate::default()
-            },
-            None,
-        )?;
-        Ok(MailboxMessageCommandResult::Ok {
-            agent: Box::new(copy_agent(&updated)),
-            message: Box::new(copy_message(&message)?),
-        })
+        let (agent, message) = self.deliver_direct_message(&message, &current, "Sent mailbox message")?;
+        Ok(MailboxMessageCommandResult::Ok { agent, message })
     }
 
     fn create_direct_mailbox_message(
