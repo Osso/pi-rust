@@ -151,38 +151,44 @@ impl JsonlSessionRepo {
         };
         let mut sessions = Vec::new();
         for directory in directories {
-            let exists = get_file_system_result_or_throw(
-                self.fs.exists(&directory, None).await,
-                &js_format!("Failed to check session directory {}", directory),
-            )?;
-            if !exists {
-                continue;
-            }
-            let files = get_file_system_result_or_throw(
-                self.fs.list_dir(&directory, None).await,
-                &js_format!("Failed to list sessions in {}", directory),
-            )?;
-            for file in files
-                .into_iter()
-                .filter(|file| file.kind != FileKind::Directory && file.name.ends_with(".jsonl"))
-            {
-                match load_jsonl_session_metadata(self.fs.as_ref(), &file.path).await {
-                    Ok(metadata) => {
-                        if cwd_filter.is_some_and(|cwd| metadata.cwd != *cwd) {
-                            continue;
-                        }
-                        sessions.push(metadata);
-                    }
-                    Err(crate::harness::types::OperationFailure::Returned(error))
-                        if error.code == SessionErrorCode::InvalidSession => {}
-                    Err(error) => return Err(error),
-                }
-            }
+            self.append_directory_sessions(&directory, cwd_filter, &mut sessions)
+                .await?;
         }
         js_array_sort(&mut sessions, |left, right| {
             date_parse_utf16(right.created_at.units()) - date_parse_utf16(left.created_at.units())
         });
         Ok(sessions)
+    }
+    async fn append_directory_sessions(
+        &self,
+        directory: &JsString,
+        cwd_filter: Option<&JsString>,
+        sessions: &mut Vec<JsonlSessionMetadata>,
+    ) -> Result<(), SessionFailure> {
+        let exists = get_file_system_result_or_throw(
+            self.fs.exists(directory, None).await,
+            &js_format!("Failed to check session directory {}", directory),
+        )?;
+        if !exists {
+            return Ok(());
+        }
+        let files = get_file_system_result_or_throw(
+            self.fs.list_dir(directory, None).await,
+            &js_format!("Failed to list sessions in {}", directory),
+        )?;
+        for file in files
+            .into_iter()
+            .filter(|file| file.kind != FileKind::Directory && file.name.ends_with(".jsonl"))
+        {
+            match load_jsonl_session_metadata(self.fs.as_ref(), &file.path).await {
+                Ok(metadata) if cwd_filter.is_none_or(|cwd| metadata.cwd == *cwd) => sessions.push(metadata),
+                Ok(_) => {}
+                Err(crate::harness::types::OperationFailure::Returned(error))
+                    if error.code == SessionErrorCode::InvalidSession => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
     pub async fn delete(&self, metadata: &JsonlSessionMetadata) -> Result<(), SessionFailure> {
         get_file_system_result_or_throw(

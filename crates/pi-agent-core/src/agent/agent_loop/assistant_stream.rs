@@ -10,19 +10,7 @@ pub(super) async fn stream_assistant_response(
     stream_fn: &StreamFn,
     runtime_continuation_message: Option<UserMessage>,
 ) -> Result<AssistantMessage, AgentError> {
-    let messages = match &config.transform_context {
-        Some(transform) => transform(context.messages.clone(), signal.cloned()).await?,
-        None => context.messages.clone(),
-    };
-    let mut request_messages = (config.convert_to_llm)(messages).await?;
-    if let Some(continuation) = runtime_continuation_message {
-        request_messages.push(Message::User(continuation));
-    }
-    let llm_context = Context {
-        system_prompt: Some(context.system_prompt.clone()),
-        messages: request_messages,
-        tools: context.tools.as_ref().map(|tools| tools.iter().map(llm_tool).collect()),
-    };
+    let llm_context = build_llm_context(context, config, signal, runtime_continuation_message).await?;
 
     let resolved_api_key = match &config.get_api_key {
         Some(get_api_key) => get_api_key(config.model.provider.clone())
@@ -55,18 +43,35 @@ pub(super) async fn stream_assistant_response(
     if should_close {
         close_assistant_iterator(&response, signal).await?;
     }
-    match streamed {
-        Ok(streamed) => {
-            let message = match streamed.outcome {
-                AssistantStreamOutcome::ProviderResult => await_with_abort(response.result(), signal)
-                    .await?
-                    .map_err(|failure| AgentError::new(failure.message()))?,
-                AssistantStreamOutcome::Interrupted(message) => *message,
-            };
-            finish_assistant_message(context, signal, emit, message, streamed.added_partial).await
-        }
-        Err(error) => Err(error),
+    let streamed = streamed?;
+    let message = match streamed.outcome {
+        AssistantStreamOutcome::ProviderResult => await_with_abort(response.result(), signal)
+            .await?
+            .map_err(|failure| AgentError::new(failure.message()))?,
+        AssistantStreamOutcome::Interrupted(message) => *message,
+    };
+    finish_assistant_message(context, signal, emit, message, streamed.added_partial).await
+}
+
+async fn build_llm_context(
+    context: &AgentContext,
+    config: &AgentLoopConfig,
+    signal: Option<&AbortSignal>,
+    runtime_continuation_message: Option<UserMessage>,
+) -> Result<Context, AgentError> {
+    let messages = match &config.transform_context {
+        Some(transform) => transform(context.messages.clone(), signal.cloned()).await?,
+        None => context.messages.clone(),
+    };
+    let mut request_messages = (config.convert_to_llm)(messages).await?;
+    if let Some(continuation) = runtime_continuation_message {
+        request_messages.push(Message::User(continuation));
     }
+    Ok(Context {
+        system_prompt: Some(context.system_prompt.clone()),
+        messages: request_messages,
+        tools: context.tools.as_ref().map(|tools| tools.iter().map(llm_tool).collect()),
+    })
 }
 
 async fn close_assistant_iterator(
@@ -158,7 +163,6 @@ async fn consume_assistant_stream(
     emit: &FinalizingEventSink,
     should_close: &mut bool,
 ) -> Result<StreamedAssistant, AgentError> {
-    let mut partial_message: Option<AssistantMessage> = None;
     let mut added_partial = false;
 
     loop {
@@ -183,41 +187,29 @@ async fn consume_assistant_stream(
         };
         match &event {
             AssistantMessageEvent::Start { partial } => {
-                partial_message = Some(partial.clone());
                 added_partial = true;
                 handle_stream_start(context, partial, emit).await?;
+                continue;
             }
-            AssistantMessageEvent::Done { .. } | AssistantMessageEvent::Error { .. } => {
-                return Ok(StreamedAssistant {
-                    outcome: AssistantStreamOutcome::ProviderResult,
-                    added_partial,
-                });
-            }
-            _ => {
-                let Some(partial) = assistant_event_partial(&event) else {
-                    continue;
-                };
-                if partial_message.is_none() {
-                    continue;
-                }
-                partial_message = Some(partial.clone());
-                handle_stream_update(context, partial, &event, emit).await?;
-                // The hook runs only once a block boundary yields interrupted content.
-                if let Some(interrupted_content) = interrupted_content_after_block(&event, partial)
-                    && should_interrupt_after_block
-                        .as_ref()
-                        .is_some_and(|should_interrupt| should_interrupt())
-                {
-                    request_controller.abort(None);
-                    let mut interrupted = partial.clone();
-                    interrupted.content = interrupted_content;
-                    interrupted.stop_reason = StopReason::Stop;
-                    return Ok(StreamedAssistant {
-                        outcome: AssistantStreamOutcome::Interrupted(Box::new(interrupted)),
-                        added_partial,
-                    });
-                }
-            }
+            AssistantMessageEvent::Done { .. } | AssistantMessageEvent::Error { .. } => break,
+            _ => {}
+        }
+        let Some(partial) = assistant_event_partial(&event).filter(|_| added_partial) else {
+            continue;
+        };
+        handle_stream_update(context, partial, &event, emit).await?;
+        // The hook runs only once a block boundary yields interrupted content.
+        if let Some(interrupted_content) = interrupted_content_after_block(&event, partial)
+            && should_interrupt_after_block.is_some_and(|should_interrupt| should_interrupt())
+        {
+            request_controller.abort(None);
+            let mut interrupted = partial.clone();
+            interrupted.content = interrupted_content;
+            interrupted.stop_reason = StopReason::Stop;
+            return Ok(StreamedAssistant {
+                outcome: AssistantStreamOutcome::Interrupted(Box::new(interrupted)),
+                added_partial,
+            });
         }
     }
 

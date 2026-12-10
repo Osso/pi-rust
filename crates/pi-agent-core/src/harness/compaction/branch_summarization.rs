@@ -12,7 +12,7 @@ use crate::harness::session::{
 };
 use crate::harness::types::{BranchSummaryError, BranchSummaryErrorCode};
 use pi_ai::models::Models;
-use pi_ai::types::{Model, StopReason};
+use pi_ai::types::{AssistantMessage, Model, StopReason};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::node_error::NativeNodeError;
@@ -168,21 +168,25 @@ fn select_branch_messages(entries: &[SessionTreeEntry], token_budget: f64) -> (V
             continue;
         };
         let tokens = estimate_tokens(&message);
-        if token_budget > 0.0 && total_tokens + tokens > token_budget {
-            let kind = entry.kind();
-            let is_summary = kind == "compaction" || kind == "branch_summary";
-            let fits_summary_overflow = total_tokens < token_budget * SUMMARY_TOKEN_BUDGET_OVERFLOW_RATIO;
-            if is_summary && fits_summary_overflow {
-                messages.push(message);
-                total_tokens += tokens;
-            }
+        let exceeds_budget = token_budget > 0.0 && total_tokens + tokens > token_budget;
+        if exceeds_budget && !allows_summary_overflow(entry, total_tokens, token_budget) {
             break;
         }
         messages.push(message);
         total_tokens += tokens;
+        if exceeds_budget {
+            break;
+        }
     }
     messages.reverse();
     (messages, total_tokens)
+}
+
+fn allows_summary_overflow(entry: &SessionTreeEntry, total_tokens: f64, token_budget: f64) -> bool {
+    let kind = entry.kind();
+    let is_summary = kind == "compaction" || kind == "branch_summary";
+    let fits_summary_overflow = total_tokens < token_budget * SUMMARY_TOKEN_BUDGET_OVERFLOW_RATIO;
+    is_summary && fits_summary_overflow
 }
 
 pub fn prepare_branch_entries(
@@ -218,19 +222,7 @@ pub async fn generate_branch_summary(
             modified_files: Vec::new(),
         });
     }
-    let conversation = serialize_conversation(&convert_to_llm(&preparation.messages).map_err(|error| {
-        BranchSummaryError::new(
-            BranchSummaryErrorCode::SummarizationFailed,
-            error.message().clone(),
-            Some(Box::new(error)),
-        )
-    })?);
-    let instructions = match options.custom_instructions.filter(|text| !text.is_empty()) {
-        Some(text) if options.replace_instructions => text.clone(),
-        Some(text) => JsString::from(BRANCH_SUMMARY_PROMPT) + "\n\nAdditional focus: " + text,
-        None => BRANCH_SUMMARY_PROMPT.into(),
-    };
-    let prompt = JsString::from("<conversation>\n") + conversation + "\n</conversation>\n\n" + instructions;
+    let prompt = build_branch_summary_prompt(&preparation.messages, options)?;
     let max_tokens = if options.model.max_tokens > 0.0 {
         MAX_BRANCH_SUMMARY_OUTPUT_TOKENS.min(options.model.max_tokens)
     } else {
@@ -245,23 +237,7 @@ pub async fn generate_branch_summary(
                 Some(Box::new(error)),
             )
         })?;
-    if response.stop_reason == StopReason::Aborted {
-        return Err(BranchSummaryError::new(
-            BranchSummaryErrorCode::Aborted,
-            response
-                .error_message
-                .filter(|text| !text.is_empty())
-                .unwrap_or_else(|| "Branch summary aborted".into()),
-            None,
-        ));
-    }
-    if matches!(response.stop_reason, StopReason::Error | StopReason::Length) {
-        return Err(BranchSummaryError::new(
-            BranchSummaryErrorCode::SummarizationFailed,
-            JsString::from("Branch summary failed: ") + summarization_failure_reason(&response),
-            None,
-        ));
-    }
+    validate_branch_summary_response(&response)?;
     let lists = compute_file_lists(&preparation.file_ops);
     let summary = JsString::from(BRANCH_SUMMARY_PREAMBLE)
         + response_text(&response)
@@ -271,4 +247,45 @@ pub async fn generate_branch_summary(
         read_files: lists.read_files,
         modified_files: lists.modified_files,
     })
+}
+
+fn build_branch_summary_prompt(
+    messages: &[AgentMessage],
+    options: &GenerateBranchSummaryOptions<'_>,
+) -> Result<JsString, BranchSummaryError> {
+    let conversation = serialize_conversation(&convert_to_llm(messages).map_err(|error| {
+        BranchSummaryError::new(
+            BranchSummaryErrorCode::SummarizationFailed,
+            error.message().clone(),
+            Some(Box::new(error)),
+        )
+    })?);
+    let instructions = match options.custom_instructions.filter(|text| !text.is_empty()) {
+        Some(text) if options.replace_instructions => text.clone(),
+        Some(text) => JsString::from(BRANCH_SUMMARY_PROMPT) + "\n\nAdditional focus: " + text,
+        None => BRANCH_SUMMARY_PROMPT.into(),
+    };
+    Ok(JsString::from("<conversation>\n") + conversation + "\n</conversation>\n\n" + instructions)
+}
+
+fn validate_branch_summary_response(response: &AssistantMessage) -> Result<(), BranchSummaryError> {
+    if response.stop_reason == StopReason::Aborted {
+        return Err(BranchSummaryError::new(
+            BranchSummaryErrorCode::Aborted,
+            response
+                .error_message
+                .clone()
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| "Branch summary aborted".into()),
+            None,
+        ));
+    }
+    if matches!(response.stop_reason, StopReason::Error | StopReason::Length) {
+        return Err(BranchSummaryError::new(
+            BranchSummaryErrorCode::SummarizationFailed,
+            JsString::from("Branch summary failed: ") + summarization_failure_reason(response),
+            None,
+        ));
+    }
+    Ok(())
 }

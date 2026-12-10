@@ -575,15 +575,9 @@ pub fn prepare_compaction(
     } else {
         kept_index
     };
-    let messages_to_summarize = path_entries[boundary_start..history_end]
-        .iter()
-        .filter_map(get_message_from_entry_for_compaction)
-        .collect::<Vec<_>>();
+    let messages_to_summarize = collect_compaction_messages(&path_entries[boundary_start..history_end]);
     let turn_prefix_messages = if cut.is_split_turn {
-        path_entries[history_end..kept_index]
-            .iter()
-            .filter_map(get_message_from_entry_for_compaction)
-            .collect()
+        collect_compaction_messages(&path_entries[history_end..kept_index])
     } else {
         Vec::new()
     };
@@ -591,11 +585,7 @@ pub fn prepare_compaction(
         return Ok(None);
     }
     let mut file_ops = extract_file_operations(&messages_to_summarize, path_entries, previous)?;
-    for entry in &path_entries[boundary_start..kept_index] {
-        if let Some(KnownSessionEntry::BranchSummary { details, from_hook, .. }) = entry.known() {
-            add_summary_file_ops(*from_hook, details.as_ref(), &mut file_ops).map_err(summary_file_operation_error)?;
-        }
-    }
+    add_branch_summary_file_ops(&path_entries[boundary_start..kept_index], &mut file_ops)?;
     for message in &turn_prefix_messages {
         extract_file_ops_from_message(message, &mut file_ops);
     }
@@ -610,6 +600,22 @@ pub fn prepare_compaction(
         settings: *settings,
     }))
 }
+fn collect_compaction_messages(entries: &[Entry]) -> Vec<AgentMessage> {
+    entries
+        .iter()
+        .filter_map(get_message_from_entry_for_compaction)
+        .collect()
+}
+
+fn add_branch_summary_file_ops(entries: &[Entry], file_ops: &mut FileOperations) -> Result<(), CompactionError> {
+    for entry in entries {
+        if let Some(KnownSessionEntry::BranchSummary { details, from_hook, .. }) = entry.known() {
+            add_summary_file_ops(*from_hook, details.as_ref(), file_ops).map_err(summary_file_operation_error)?;
+        }
+    }
+    Ok(())
+}
+
 /// The summary of the compaction entry at `index` and the index where history after it starts:
 /// its first kept entry, or the entry right after it when that id is not on the path.
 fn previous_compaction_boundary(

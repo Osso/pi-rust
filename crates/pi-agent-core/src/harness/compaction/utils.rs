@@ -1,7 +1,7 @@
 //! Port of `packages/agent-core/src/harness/compaction/utils.ts`.
 
 use indexmap::IndexSet;
-use pi_ai::types::{AssistantContent, AssistantMessage, Message, StopReason, UserContent};
+use pi_ai::types::{AssistantContent, AssistantMessage, Message, StopReason, ToolResultMessage, UserContent};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 
@@ -181,33 +181,37 @@ fn serialize_conversation_inner(
     for message in messages {
         match message {
             Message::User(user) => {
-                let content = match &user.content {
-                    UserContent::Text(text) => text.clone(),
-                    UserContent::Blocks(blocks) => join_text_blocks(blocks),
-                };
-                if !content.is_empty() {
-                    parts.push(JsString::join([JsString::from("[User]: "), content], ""));
-                }
+                parts.extend(serialize_user_content(&user.content));
             }
             Message::Assistant(assistant) => {
                 serialize_assistant_message(&assistant.content, serialize_argument, assistant_text, &mut parts);
             }
             Message::ToolResult(result) => {
-                let content = join_text_blocks(&result.content);
-                if !content.is_empty() {
-                    parts.push(JsString::join(
-                        [
-                            JsString::from("[Tool result]: "),
-                            serialize_tool_result_for_summary(&content, result.details.as_ref(), truncate_text),
-                        ],
-                        "",
-                    ));
-                }
+                parts.extend(serialize_tool_result(result, truncate_text));
             }
         }
     }
 
     JsString::join(parts, "\n\n")
+}
+
+fn serialize_user_content(user: &UserContent) -> Option<JsString> {
+    let content = match user {
+        UserContent::Text(text) => text.clone(),
+        UserContent::Blocks(blocks) => join_text_blocks(blocks),
+    };
+    (!content.is_empty()).then(|| JsString::from("[User]: ") + content)
+}
+
+fn serialize_tool_result(result: &ToolResultMessage, truncate_text: SummaryTruncation) -> Option<JsString> {
+    let content = join_text_blocks(&result.content);
+    if content.is_empty() {
+        return None;
+    }
+    Some(
+        JsString::from("[Tool result]: ")
+            + serialize_tool_result_for_summary(&content, result.details.as_ref(), truncate_text),
+    )
 }
 
 fn serialize_assistant_message(

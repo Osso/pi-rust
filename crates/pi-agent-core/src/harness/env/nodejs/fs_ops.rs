@@ -238,14 +238,12 @@ fn node_normalize(path: &JsString) -> JsString {
         if component.is_empty() || component == "." {
             continue;
         }
-        if component == ".." {
-            if components.last().is_some_and(|last| last != "..") {
-                components.pop();
-            } else if !absolute {
-                components.push("..".into());
-            }
-        } else {
+        if component != ".." {
             components.push(component);
+        } else if components.last().is_some_and(|last| last != "..") {
+            components.pop();
+        } else if !absolute {
+            components.push("..".into());
         }
     }
     let joined = JsString::join(components, "/");

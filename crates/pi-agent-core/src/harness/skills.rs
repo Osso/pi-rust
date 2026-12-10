@@ -391,35 +391,8 @@ impl<'a> Loader<'a> {
         };
 
         for filename in IGNORE_FILE_NAMES {
-            let parts = [dir.to_owned(), JsString::from(filename)];
-            let ignore_path = match self.env.join_path(&parts, None).await {
-                Ok(path) => path,
-                Err(error) => {
-                    push_file_info_diagnostic(&mut self.diagnostics, &error, dir);
-                    continue;
-                }
-            };
-            let info = match separate_rejection(self.env.file_info(&ignore_path).await)? {
-                Ok(info) => info,
-                Err(error) => {
-                    push_file_info_diagnostic(&mut self.diagnostics, &error, &ignore_path);
-                    continue;
-                }
-            };
-            if info.kind != FileKind::File {
+            let Some(content) = self.read_ignore_file(dir, filename).await? else {
                 continue;
-            }
-            let content = match separate_rejection(self.env.read_text_file(&ignore_path, None).await)? {
-                Ok(content) => content,
-                Err(error) => {
-                    self.diagnostics.push(SkillDiagnostic {
-                        r#type: SkillDiagnosticType::Warning,
-                        code: SkillDiagnosticCode::ReadFailed,
-                        message: error.message,
-                        path: ignore_path,
-                    });
-                    continue;
-                }
             };
             let patterns: Vec<JsString> = content
                 .replace("\r\n", "\n")
@@ -431,6 +404,39 @@ impl<'a> Loader<'a> {
             }
         }
         Ok(())
+    }
+
+    async fn read_ignore_file(&mut self, dir: &JsString, filename: &str) -> Result<Option<String>, NodeRejection> {
+        let parts = [dir.to_owned(), JsString::from(filename)];
+        let ignore_path = match self.env.join_path(&parts, None).await {
+            Ok(path) => path,
+            Err(error) => {
+                push_file_info_diagnostic(&mut self.diagnostics, &error, dir);
+                return Ok(None);
+            }
+        };
+        let info = match separate_rejection(self.env.file_info(&ignore_path).await)? {
+            Ok(info) => info,
+            Err(error) => {
+                push_file_info_diagnostic(&mut self.diagnostics, &error, &ignore_path);
+                return Ok(None);
+            }
+        };
+        if info.kind != FileKind::File {
+            return Ok(None);
+        }
+        match separate_rejection(self.env.read_text_file(&ignore_path, None).await)? {
+            Ok(content) => Ok(Some(content)),
+            Err(error) => {
+                self.diagnostics.push(SkillDiagnostic {
+                    r#type: SkillDiagnosticType::Warning,
+                    code: SkillDiagnosticCode::ReadFailed,
+                    message: error.message,
+                    path: ignore_path,
+                });
+                Ok(None)
+            }
+        }
     }
 
     async fn load_skill_file(
