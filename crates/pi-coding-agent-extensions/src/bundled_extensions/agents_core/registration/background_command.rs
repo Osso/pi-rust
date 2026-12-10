@@ -171,25 +171,33 @@ async fn prepare_background_runtime(
                 prepared,
             }))
         }
-        Err(error) => {
-            let runtime_error = crate::core::multi_agent_store::AgentError {
-                code: Some("runtime_spawn_failed".to_owned()),
-                message: error.clone(),
-            };
-            let failed = coordinator
-                .commit_failed_child(&prepared, runtime_error)
-                .map_err(|error| HandlerError::new(error.message()))?;
-            if let crate::core::session_control_db::CreateFailedMultiAgentChildResult::Ok { agent } = failed {
-                publish_coordinator_snapshot(&background.store, &agent).map_err(HandlerError::from)?;
-            }
-            notify(
-                ctx,
-                pi_js_compat::js_json::JsString::from("Could not create background job: ") + &error,
-                NotifyType::Error,
-            )?;
-            Ok(None)
-        }
+        Err(error) => fail_background_runtime(background, coordinator, &prepared, ctx, error),
     }
+}
+
+fn fail_background_runtime(
+    background: &BackgroundDispatchContext,
+    coordinator: &crate::core::lifecycle_coordinator::LifecycleCoordinator,
+    prepared: &AgentSnapshot,
+    ctx: &ExtensionCommandContext,
+    error: pi_js_compat::js_json::JsString,
+) -> Result<Option<PreparedBackgroundRuntime>, HandlerError> {
+    let runtime_error = crate::core::multi_agent_store::AgentError {
+        code: Some("runtime_spawn_failed".to_owned()),
+        message: error.clone(),
+    };
+    let failed = coordinator
+        .commit_failed_child(prepared, runtime_error)
+        .map_err(|error| HandlerError::new(error.message()))?;
+    if let crate::core::session_control_db::CreateFailedMultiAgentChildResult::Ok { agent } = failed {
+        publish_coordinator_snapshot(&background.store, &agent).map_err(HandlerError::from)?;
+    }
+    notify(
+        ctx,
+        pi_js_compat::js_json::JsString::from("Could not create background job: ") + &error,
+        NotifyType::Error,
+    )?;
+    Ok(None)
 }
 
 fn start_background_dispatch(

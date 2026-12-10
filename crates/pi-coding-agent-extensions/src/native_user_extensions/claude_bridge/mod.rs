@@ -103,8 +103,16 @@ fn activate_with_paths(
         &settings,
     );
     register_prompt_captures(pi, bridge.captures.clone())?;
+    let provider_config = bridge_provider_config(&bridge, models);
+    register_owned_bridge_provider(pi, &ownership, &bridge, provider_config)?;
+    lifecycle::register(pi, bridge.clone())?;
+    usage::register(pi, bridge.clone())?;
+    register_end_turn(pi, bridge)
+}
+
+fn bridge_provider_config(bridge: &provider::BridgeProvider, models: Vec<pi_ai::types::Model>) -> ProviderConfig {
     let stream_bridge = bridge.clone();
-    let provider_config = ProviderConfig {
+    ProviderConfig {
         base_url: Some("claude-bridge".into()),
         api_key: Some("not-used".into()),
         api: Some("claude-bridge".into()),
@@ -131,10 +139,10 @@ fn activate_with_paths(
             stream_bridge.stream(model, context, options)
         })),
         ..Default::default()
-    };
-    register_owned_bridge_provider(pi, &ownership, &bridge, provider_config)?;
-    lifecycle::register(pi, bridge.clone())?;
-    usage::register(pi, bridge.clone())?;
+    }
+}
+
+fn register_end_turn(pi: &ExtensionApi, bridge: provider::BridgeProvider) -> Result<(), HandlerError> {
     pi.on_agent_end(
         move |event: crate::core::extensions::types::AgentEndEvent,
               ctx: crate::core::extensions::types::ExtensionContext|

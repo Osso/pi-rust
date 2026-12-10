@@ -253,43 +253,9 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
             &input.params.prompt,
         ))));
     };
-    let model = if input.params.host.is_some() {
-        None
-    } else {
-        spawn_model_metadata(&profile, &input.ctx)?
-    };
-    let cwd = match trimmed_nonblank(input.params.cwd.as_ref()) {
-        Some(cwd) => cwd,
-        None => input.ctx.cwd()?,
-    };
+    let command = build_prepare_spawn_command(input, &profile, display_name, agent_type)?;
     let mut prepared = coordinator
-        .prepare_child(&PrepareChildCommandInput {
-            spawn: SpawnAgent {
-                parent_id: input
-                    .consultation_parent
-                    .clone()
-                    .or_else(|| input.params.parent_id.clone()),
-                display_name,
-                agent_type,
-                origin: None,
-                cwd,
-                permission: AgentPermission {
-                    policy: "on-request".into(),
-                    inherited_from: None,
-                    narrowed: true,
-                },
-                worktree: None,
-                model,
-                account: None,
-                slot: None,
-                transcript: None,
-                event_stream: None,
-                worker: None,
-            },
-            agent_id: None,
-            detached: None,
-            result: None,
-        })
+        .prepare_child(&command)
         .map_err(|error| HandlerError::new(error.message()))?;
     if input.consultation_parent.is_some() {
         mark_explore_consultation(&mut prepared);
@@ -301,6 +267,50 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
         coordinator,
         prepared,
     })))
+}
+
+fn build_prepare_spawn_command(
+    input: &ValidSpawnInput,
+    profile: &ResolvedAgentProfile,
+    display_name: JsString,
+    agent_type: JsString,
+) -> Result<PrepareChildCommandInput, HandlerError> {
+    let model = if input.params.host.is_some() {
+        None
+    } else {
+        spawn_model_metadata(profile, &input.ctx)?
+    };
+    let cwd = match trimmed_nonblank(input.params.cwd.as_ref()) {
+        Some(cwd) => cwd,
+        None => input.ctx.cwd()?,
+    };
+    Ok(PrepareChildCommandInput {
+        spawn: SpawnAgent {
+            parent_id: input
+                .consultation_parent
+                .clone()
+                .or_else(|| input.params.parent_id.clone()),
+            display_name,
+            agent_type,
+            origin: None,
+            cwd,
+            permission: AgentPermission {
+                policy: "on-request".into(),
+                inherited_from: None,
+                narrowed: true,
+            },
+            worktree: None,
+            model,
+            account: None,
+            slot: None,
+            transcript: None,
+            event_stream: None,
+            worker: None,
+        },
+        agent_id: None,
+        detached: None,
+        result: None,
+    })
 }
 
 fn resolve_spawn_context(input: &ValidSpawnInput, profile: &ResolvedAgentProfile) -> SpawnContext {

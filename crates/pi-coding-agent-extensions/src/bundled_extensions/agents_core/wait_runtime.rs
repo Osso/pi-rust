@@ -137,6 +137,14 @@ impl WaitAgentsWakeWatcher {
         if self.deadline.is_some_and(|deadline| now_ms() >= deadline) {
             return WaitNotificationsWake::Timeout;
         }
+        self.wait_for_wake(&notify, &wake_up).await
+    }
+
+    async fn wait_for_wake(
+        &self,
+        notify: &tokio::sync::Notify,
+        wake_up: &Mutex<Option<WaitAgentsWakeUp>>,
+    ) -> WaitNotificationsWake {
         let deadline_timer = async {
             match self.deadline {
                 Some(deadline) => {
@@ -169,7 +177,7 @@ impl WaitAgentsWakeWatcher {
                     }
                 }
                 () = &mut notified => {
-                    if let Some(wake) = self.on_notified(&wake_up) {
+                    if let Some(wake) = self.on_notified(wake_up) {
                         return wake;
                     }
                 }
@@ -481,8 +489,22 @@ fn take_pending_wait_coordination(
     mailbox_messages.truncate(kept_mailbox);
     channel_messages.truncate(kept_channel);
     sections.truncate(kept_mailbox);
+    append_channel_and_queue_note(&mut sections, &channel_messages, session_id, queued);
+    let delivery = (!mailbox_messages.is_empty()).then(|| json!({
+        "controlDbPath": recipient.control_db_path,
+        "messages": mailbox_messages.iter().map(|message| json!({"id":message.id, "storeRef":message.store_ref})).collect::<Vec<_>>(),
+    }));
+    Ok((!sections.is_empty()).then(|| (JsString::join(sections, "\n\n"), delivery)))
+}
+
+fn append_channel_and_queue_note(
+    sections: &mut Vec<JsString>,
+    channel_messages: &[SharedChannelMessage],
+    session_id: &JsString,
+    queued: usize,
+) {
     if !channel_messages.is_empty() {
-        sections.push(format_shared_channel_prompt(&channel_messages, session_id));
+        sections.push(format_shared_channel_prompt(channel_messages, session_id));
     }
     if queued > 0 {
         sections.push(js_format!(
@@ -491,11 +513,6 @@ fn take_pending_wait_coordination(
             if queued == 1 { " is" } else { "s are" }
         ));
     }
-    let delivery = (!mailbox_messages.is_empty()).then(|| json!({
-        "controlDbPath": recipient.control_db_path,
-        "messages": mailbox_messages.iter().map(|message| json!({"id":message.id, "storeRef":message.store_ref})).collect::<Vec<_>>(),
-    }));
-    Ok((!sections.is_empty()).then(|| (JsString::join(sections, "\n\n"), delivery)))
 }
 
 /// Bytes and lines left for coordination items after the queued note and, when channel posts are
@@ -688,364 +705,10 @@ fn consume_pending_terminal_notifications(
 }
 
 #[cfg(test)]
-mod tracked_read_failure_tests {
-    use super::*;
-    use crate::core::multi_agent_store::MultiAgentStoreOptions;
-    use crate::core::session_control_db::read_multi_agent_state;
-
-    #[test]
-    fn tracked_terminal_wake_preserves_captured_agent_order() {
-        let directory = tempfile::tempdir().unwrap();
-        let db_path: JsString = directory.path().join("control.db").to_str().unwrap().into();
-        let session_path: JsString = "/fixture/session".into();
-        read_multi_agent_state(&db_path, &session_path).unwrap();
-        let db = crate::core::sqlite::create_sqlite_database(&db_path.to_utf8().unwrap()).unwrap();
-        let now = crate::utils::iso_time::now_iso_string();
-        let mut agents = (0..32)
-            .map(|id| {
-                let mut agent = super::super::shared::empty_agent(format!("agent_{id}"));
-                agent.created_at = now.clone().into();
-                agent.updated_at = now.clone().into();
-                agent
-            })
-            .collect::<Vec<_>>();
-        for agent in &agents {
-            db.execute(
-                "INSERT INTO multi_agent_agents(session_path, agent_id, data, updated_at) VALUES (?, ?, ?, ?)",
-                [
-                    session_path.to_utf8().unwrap(),
-                    agent.id.to_utf8().unwrap(),
-                    pi_js_compat::js_json::stringify_lossless(&json!(agent)),
-                    now.clone(),
-                ],
-            )
-            .unwrap();
-        }
-        drop(db);
-        for _ in 0..16 {
-            agents.reverse();
-            let watcher = WaitAgentsWakeWatcher::new(WaitAgentsWakeWatcherOptions {
-                deadline: None,
-                active_agents: agents.clone(),
-                control_db_path: db_path.clone(),
-                recipient: None,
-                session_path: session_path.clone(),
-                signal: None,
-                store: Arc::new(MultiAgentStore::new(Default::default())),
-                wait_wake_listeners: Default::default(),
-            });
-            let Some(WaitNotificationsWake::Agent { agent }) = watcher.read_tracked_terminal_wake() else {
-                panic!("terminal wake required")
-            };
-            assert_eq!(agent.id, agents[0].id);
-        }
-    }
-
-    #[test]
-    fn tracked_agent_read_failure_wakes_with_error_instead_of_disappearing() {
-        let directory = tempfile::tempdir().unwrap();
-        let blocked_db: JsString = directory.path().to_str().unwrap().into();
-        let session_path: JsString = "/fixture/session".into();
-        let agent_ids = vec![JsString::from("agent_1")];
-        let expected = read_multi_agent_agents(&blocked_db, &session_path, &agent_ids).unwrap_err();
-        let watcher = WaitAgentsWakeWatcher {
-            deadline: None,
-            control_db_path: blocked_db,
-            recipient: None,
-            session_path,
-            signal: None,
-            store: Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default())),
-            tracked_agent_ids: agent_ids.into_iter().collect(),
-            wait_wake_listeners: WaitWakeListeners::default(),
-        };
-        for wake in [
-            watcher.settle_for_terminal_agent_or_check_coordination(),
-            watcher.on_notified(&Mutex::new(None)),
-        ] {
-            let Some(WaitNotificationsWake::Error { message }) = wake else {
-                panic!("tracked DB failure must become an error wake, not an absent agent");
-            };
-            assert_eq!(&message, expected.message());
-        }
-    }
-}
+mod tracked_read_failure_tests;
 
 #[cfg(test)]
-mod early_steering_tests {
-    use super::*;
-    use crate::core::multi_agent_store::AgentLifecycle;
-    use crate::core::session_control_db::read_multi_agent_state;
-    use std::time::Duration;
-
-    /// A control DB holding one running agent, and a watcher that tracks it.
-    fn running_agent_watcher(
-        directory: &tempfile::TempDir,
-        listeners: &WaitWakeListeners,
-        deadline: Option<i64>,
-    ) -> WaitAgentsWakeWatcher {
-        let db_path: JsString = directory.path().join("control.db").to_str().unwrap().into();
-        let session_path: JsString = "/fixture/session".into();
-        read_multi_agent_state(&db_path, &session_path).unwrap();
-        let now = crate::utils::iso_time::now_iso_string();
-        let mut agent = super::super::shared::empty_agent("agent_1");
-        agent.lifecycle = AgentLifecycle::Running;
-        agent.created_at = now.clone().into();
-        agent.updated_at = now.clone().into();
-        crate::core::sqlite::create_sqlite_database(&db_path.to_utf8().unwrap())
-            .unwrap()
-            .execute(
-                "INSERT INTO multi_agent_agents(session_path, agent_id, data, updated_at) VALUES (?, ?, ?, ?)",
-                [
-                    session_path.to_utf8().unwrap(),
-                    "agent_1".to_owned(),
-                    pi_js_compat::js_json::stringify_lossless(&json!(agent)),
-                    now,
-                ],
-            )
-            .unwrap();
-        WaitAgentsWakeWatcher::new(WaitAgentsWakeWatcherOptions {
-            deadline,
-            active_agents: vec![agent],
-            control_db_path: db_path,
-            recipient: None,
-            session_path,
-            signal: None,
-            store: Arc::new(MultiAgentStore::new(Default::default())),
-            wait_wake_listeners: listeners.clone(),
-        })
-    }
-
-    #[tokio::test]
-    async fn steering_queued_before_the_wait_starts_wakes_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let listeners = WaitWakeListeners::default();
-        let watcher = running_agent_watcher(&directory, &listeners, None);
-        listeners.emit(&WaitAgentsWakeUp::steering(None));
-        let wake = tokio::time::timeout(Duration::from_secs(5), watcher.wait())
-            .await
-            .expect("early steering wakes the wait instead of being lost");
-        let WaitNotificationsWake::WakeUp { wake_up } = wake else {
-            panic!("steering wake expected");
-        };
-        assert_eq!(wake_up, WaitAgentsWakeUp::steering(None));
-    }
-
-    #[tokio::test]
-    async fn delivered_steering_and_coordination_do_not_wake_a_later_wait() {
-        let directory = tempfile::tempdir().unwrap();
-        let listeners = WaitWakeListeners::default();
-        listeners.emit(&WaitAgentsWakeUp::steering(None));
-        // The next model request delivered the steering.
-        listeners.clear_undelivered_steering();
-        listeners.emit(&WaitAgentsWakeUp::coordination("later".into()));
-        let watcher = running_agent_watcher(&directory, &listeners, Some(now_ms() + 300));
-        assert!(matches!(watcher.wait().await, WaitNotificationsWake::Timeout));
-    }
-}
+mod early_steering_tests;
 
 #[cfg(test)]
-mod notification_performance_tests {
-    use super::*;
-    use crate::core::multi_agent_store::{MultiAgentStoreOptions, SessionPersistence};
-    use crate::core::session_control_db::{read_active_multi_agent_agents, read_multi_agent_state};
-    use std::time::{Duration, Instant};
-
-    const HISTORY_AGENT_COUNT: usize = 7_000;
-    const PENDING_AGENT_COUNT: usize = 141;
-
-    struct SessionFixture {
-        control_db_path: JsString,
-        session_path: JsString,
-    }
-
-    impl SessionPersistence for SessionFixture {
-        fn metadata_control_db_path(&self) -> Option<JsString> {
-            Some(self.control_db_path.clone())
-        }
-
-        fn session_file(&self) -> Option<JsString> {
-            Some(self.session_path.clone())
-        }
-    }
-
-    fn serialize_agent(agent_id: &str, lifecycle: &str, explore_consultation: bool, now: &str) -> String {
-        serde_json::to_string(&serde_json::json!({
-            "id": agent_id,
-            "parentId": "main",
-            "displayName": agent_id,
-            "agentType": "implement",
-            "exploreConsultation": explore_consultation,
-            "lifecycle": lifecycle,
-            "revision": 2,
-            "createdAt": now,
-            "updatedAt": now,
-            "cwd": "/repo",
-            "permission": {"policy": "on-request", "narrowed": true},
-            "result": {"summary": "done"}
-        }))
-        .expect("serialize agent")
-    }
-
-    fn serialize_lifecycle_notice(agent_id: &str, message_id: &str, lifecycle: &str, now: &str) -> String {
-        serde_json::to_string(&serde_json::json!({
-            "id": message_id,
-            "threadId": format!("agent-{lifecycle}:{agent_id}"),
-            "fromAgentId": agent_id,
-            "toAgentId": "main",
-            "kind": "system",
-            "status": "pending",
-            "createdAt": now,
-            "updatedAt": now,
-            "body": format!("{agent_id} {lifecycle}: done")
-        }))
-        .expect("serialize lifecycle notification")
-    }
-
-    fn seed_terminal_history(session: &SessionFixture, now: &str) {
-        read_multi_agent_state(&session.control_db_path, &session.session_path).unwrap();
-        let control_db_path = session.control_db_path.to_utf8().unwrap();
-        let session_path = session.session_path.to_utf8().unwrap();
-        let mut connection = crate::core::sqlite::create_sqlite_database(&control_db_path).unwrap();
-        let transaction = connection.transaction().unwrap();
-        let mut insert_agent = transaction
-            .prepare("INSERT INTO multi_agent_agents(session_path, agent_id, data, updated_at) VALUES (?, ?, ?, ?)")
-            .unwrap();
-        let mut insert_message = transaction
-            .prepare(
-                "INSERT INTO multi_agent_mailbox_messages(session_path, message_id, data, updated_at) VALUES (?, ?, ?, ?)",
-            )
-            .unwrap();
-
-        for index in 0..HISTORY_AGENT_COUNT {
-            let agent_id = format!("history_{index}");
-            let data = serialize_agent(&agent_id, "completed", false, now);
-            insert_agent
-                .execute([session_path.as_str(), agent_id.as_str(), data.as_str(), now])
-                .unwrap();
-        }
-        for index in 0..PENDING_AGENT_COUNT {
-            let agent_id = format!("pending-{index}");
-            let agent_data = serialize_agent(&agent_id, "completed", false, now);
-            insert_agent
-                .execute([session_path.as_str(), agent_id.as_str(), agent_data.as_str(), now])
-                .unwrap();
-            let message_id = format!("notice-{index}");
-            let message_data = serialize_lifecycle_notice(&agent_id, &message_id, "completed", now);
-            insert_message
-                .execute([session_path.as_str(), message_id.as_str(), message_data.as_str(), now])
-                .unwrap();
-        }
-        for (agent_id, lifecycle, explore_consultation) in [
-            ("explore-consultation", "completed", true),
-            ("aborted-agent", "aborted", false),
-        ] {
-            let agent_data = serialize_agent(agent_id, lifecycle, explore_consultation, now);
-            insert_agent
-                .execute([session_path.as_str(), agent_id, agent_data.as_str(), now])
-                .unwrap();
-            let notice_lifecycle = if lifecycle == "aborted" { "failed" } else { lifecycle };
-            let message_id = format!("notice-{agent_id}");
-            let message_data = serialize_lifecycle_notice(agent_id, &message_id, notice_lifecycle, now);
-            insert_message
-                .execute([session_path.as_str(), message_id.as_str(), message_data.as_str(), now])
-                .unwrap();
-        }
-        drop(insert_message);
-        drop(insert_agent);
-        transaction.commit().unwrap();
-    }
-
-    fn seed_active_explore_consultation(session: &SessionFixture, now: &str) {
-        read_multi_agent_state(&session.control_db_path, &session.session_path).unwrap();
-        let control_db_path = session.control_db_path.to_utf8().unwrap();
-        let session_path = session.session_path.to_utf8().unwrap();
-        let agent_data = serialize_agent("active-explore", "running", true, now);
-        let connection = crate::core::sqlite::create_sqlite_database(&control_db_path).unwrap();
-        connection
-            .execute(
-                "INSERT INTO multi_agent_agents(session_path, agent_id, data, updated_at) VALUES (?, ?, ?, ?)",
-                [session_path.as_str(), "active-explore", agent_data.as_str(), now],
-            )
-            .unwrap();
-    }
-
-    #[tokio::test]
-    async fn pending_notifications_skip_large_terminal_history() {
-        let temporary = tempfile::tempdir().unwrap();
-        let session = SessionFixture {
-            control_db_path: temporary.path().join("control.sqlite").to_str().unwrap().into(),
-            session_path: "/fixture/session".into(),
-        };
-        let fixture_now = crate::utils::iso_time::now_iso_string();
-        seed_terminal_history(&session, &fixture_now);
-        let store_clock: JsString = fixture_now.into();
-        let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions {
-            now: Some(Arc::new(move || Ok(store_clock.clone()))),
-        }));
-        store.restore_from_session_manager(&session).unwrap();
-        let started_at = Instant::now();
-
-        let pending =
-            list_pending_terminal_notifications(&store, &session.control_db_path, &session.session_path).unwrap();
-
-        let elapsed = started_at.elapsed();
-        assert!(elapsed < Duration::from_secs(1), "lookup took {elapsed:?}");
-        assert_eq!(pending.len(), PENDING_AGENT_COUNT + 1);
-        assert_eq!(pending[0].0.display_name, JsString::from("pending-0"));
-        assert_eq!(pending.last().unwrap().0.id, JsString::from("aborted-agent"));
-        assert_eq!(
-            pending.last().unwrap().0.lifecycle,
-            crate::core::multi_agent_store::AgentLifecycle::Aborted
-        );
-
-        let consumed =
-            consume_pending_terminal_notifications(&store, &session.control_db_path, &session.session_path, &|agent| {
-                agent.display_name.clone()
-            })
-            .unwrap()
-            .unwrap();
-        let consumed_agents = serde_json::to_value(consumed).unwrap()["details"]["agents"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|agent| agent["displayName"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>();
-        let expected_agents = (0..PENDING_AGENT_COUNT)
-            .map(|index| format!("pending-{index}"))
-            .chain(std::iter::once("aborted-agent".to_owned()))
-            .collect::<Vec<_>>();
-        assert_eq!(consumed_agents, expected_agents);
-        let remaining = store.list_mailbox_messages().unwrap();
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].from_agent_id, JsString::from("explore-consultation"));
-        assert!(
-            read_active_multi_agent_agents(&session.control_db_path, &session.session_path)
-                .unwrap()
-                .is_empty()
-        );
-    }
-
-    #[tokio::test]
-    async fn active_explore_consultations_do_not_keep_wait_agent_open() {
-        let temporary = tempfile::tempdir().unwrap();
-        let session = SessionFixture {
-            control_db_path: temporary.path().join("control.sqlite").to_str().unwrap().into(),
-            session_path: "/fixture/session".into(),
-        };
-        let now = crate::utils::iso_time::now_iso_string();
-        seed_active_explore_consultation(&session, &now);
-        let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
-        store.restore_from_session_manager(&session).unwrap();
-        let runtime_handles = super::super::runtime::MultiAgentRuntimeHandles::default();
-        *runtime_handles
-            .latest_model_request_started_at
-            .lock()
-            .expect("model request start") = Some(0);
-
-        let wake = wait_notifications_runtime(&store, &runtime_handles, None, None)
-            .await
-            .unwrap();
-
-        assert!(matches!(wake, WaitNotificationsWake::None));
-    }
-}
+mod notification_performance_tests;

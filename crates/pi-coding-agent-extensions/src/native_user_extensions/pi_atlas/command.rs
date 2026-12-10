@@ -81,6 +81,20 @@ fn overlay_options() -> ExtensionUiCustomOptions {
     }
 }
 
+fn read_cache_update_label(paths: &Paths) -> Option<JsString> {
+    let timestamp = cache::read_cache(&paths.cache).and_then(|cache| cache["generatedAt"].as_string().cloned());
+    timestamp.filter(|timestamp| !timestamp.is_empty()).map(|timestamp| {
+        js_format!(
+            "Last update : {}",
+            format::format_cache_timestamp(
+                &timestamp,
+                pi_js_compat::date::js_now_millis(),
+                &jiff::tz::TimeZone::system()
+            )
+        )
+    })
+}
+
 async fn run_atlas(ctx: ExtensionCommandContext, paths: Paths) -> Result<(), HandlerError> {
     let ui = ctx.ui()?;
     if !ctx.has_ui()? {
@@ -90,40 +104,9 @@ async fn run_atlas(ctx: ExtensionCommandContext, paths: Paths) -> Result<(), Han
         )?;
         return Ok(());
     }
-    let timestamp = cache::read_cache(&paths.cache).and_then(|cache| cache["generatedAt"].as_string().cloned());
-    let update = timestamp.filter(|timestamp| !timestamp.is_empty()).map(|timestamp| {
-        js_format!(
-            "Last update : {}",
-            format::format_cache_timestamp(
-                &timestamp,
-                pi_js_compat::date::js_now_millis(),
-                &jiff::tz::TimeZone::system()
-            )
-        )
-    });
-    let loaded = ui
-        .custom(
-            Arc::new(move |context, done| {
-                let progress = Rc::new(RefCell::new(cache::LoadingProgress::default()));
-                start_loading(paths.clone(), progress.clone(), context.tui.clone(), done.clone());
-                ready_custom_component(Box::new(Loading {
-                    progress,
-                    theme: context.theme,
-                    done,
-                }))
-            }),
-            Some(overlay_options()),
-        )
-        .await;
-    let values = match loaded.map(|value| value.map(JsValue::into_parts)) {
-        Ok(Some(JsValueParts::Array(values))) => values,
-        Ok(None) => return Ok(()),
-        Ok(Some(_)) => return Err(HandlerError::new("Invalid atlas loading result")),
-        Err(error) => {
-            ui.notify(&"Failed to parse session logs".into(), Some(NotifyType::Error))?;
-            ui.notify(&error.message, Some(NotifyType::Error))?;
-            return Ok(());
-        }
+    let update = read_cache_update_label(&paths);
+    let Some(values) = load_atlas_sessions(ui.as_ref(), paths).await? else {
+        return Ok(());
     };
     let summaries = summarize_ranges(&values)?;
     ui.custom(
@@ -145,6 +128,37 @@ async fn run_atlas(ctx: ExtensionCommandContext, paths: Paths) -> Result<(), Han
     )
     .await?;
     Ok(())
+}
+
+async fn load_atlas_sessions(
+    ui: &dyn crate::core::extensions::types::ExtensionUiContext,
+    paths: Paths,
+) -> Result<Option<Vec<JsValue>>, HandlerError> {
+    let loaded = ui
+        .custom(
+            Arc::new(move |context, done| {
+                let progress = Rc::new(RefCell::new(cache::LoadingProgress::default()));
+                start_loading(paths.clone(), progress.clone(), context.tui.clone(), done.clone());
+                ready_custom_component(Box::new(Loading {
+                    progress,
+                    theme: context.theme,
+                    done,
+                }))
+            }),
+            Some(overlay_options()),
+        )
+        .await;
+    let values = match loaded.map(|value| value.map(JsValue::into_parts)) {
+        Ok(Some(JsValueParts::Array(values))) => values,
+        Ok(None) => return Ok(None),
+        Ok(Some(_)) => return Err(HandlerError::new("Invalid atlas loading result")),
+        Err(error) => {
+            ui.notify(&"Failed to parse session logs".into(), Some(NotifyType::Error))?;
+            ui.notify(&error.message, Some(NotifyType::Error))?;
+            return Ok(None);
+        }
+    };
+    Ok(Some(values))
 }
 
 fn summarize_ranges(values: &[JsValue]) -> Result<[StatsSummary; 4], HandlerError> {

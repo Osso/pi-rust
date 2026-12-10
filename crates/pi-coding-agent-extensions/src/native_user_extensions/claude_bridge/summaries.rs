@@ -321,6 +321,18 @@ impl Attempt {
         Ok(())
     }
 }
+fn summary_cwd(options: &SimpleStreamOptions) -> Result<PathBuf, CallbackError> {
+    options
+        .stream
+        .cwd
+        .as_ref()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| CallbackError::new("claude-bridge: stream options.cwd is required"))?
+        .to_utf8()
+        .map(PathBuf::from)
+        .map_err(|e| CallbackError::new(e.to_string()))
+}
+
 async fn run_summary(
     bridge: &BridgeProvider,
     model: &Model,
@@ -332,15 +344,7 @@ async fn run_summary(
         context,
         options.stream.cache_retention == Some(pi_ai::types::CacheRetention::None),
     )?;
-    let cwd = options
-        .stream
-        .cwd
-        .as_ref()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| CallbackError::new("claude-bridge: stream options.cwd is required"))?
-        .to_utf8()
-        .map(PathBuf::from)
-        .map_err(|e| CallbackError::new(e.to_string()))?;
+    let cwd = summary_cwd(options)?;
     let executable = load_summary_executable(bridge, &cwd)?;
     let mut unprojected = context.clone();
     unprojected.system_prompt = None;
@@ -377,37 +381,48 @@ async fn run_summary(
         trace_summary_attempt(&launch, &attempt);
         let attempt = attempt?;
         if let (Some(error), Some(reset), Some(name)) = (&attempt.error, attempt.quota, &launch.account_profile) {
-            let next = {
-                let mut accounts = bridge
-                    .accounts
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                accounts
-                    .as_mut()
-                    .map_err(|e| e.clone())?
-                    .as_mut()
-                    .ok_or_else(|| CallbackError::new(error.clone()))?
-                    .reject(name, reset, super::account_state::now_seconds()?)?
-            };
-            bridge.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
-                "compact summary: {name} quota rejected; {}",
-                next.as_ref()
-                    .map_or_else(|| "no account left".into(), |n| format!("retrying on {n}"))
-            ))?;
-            if next.is_none() {
-                *terminal_logged = true;
-                bridge.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
-                    "compact summary: error {}",
-                    super::account_state::ACCOUNTS_EXHAUSTED
-                ))?;
-                return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED).into());
-            }
+            reject_summary_account(bridge, name, reset, error, terminal_logged)?;
             launch = bridge.launch_options(model, &unprojected, options, cwd.clone(), "compact-summary")?;
             launch.executable = executable.clone();
             continue;
         }
         return finish_summary_attempt(bridge, attempt, terminal_logged);
     }
+}
+
+fn reject_summary_account(
+    bridge: &BridgeProvider,
+    name: &str,
+    reset: Option<f64>,
+    error: &JsString,
+    terminal_logged: &mut bool,
+) -> Result<(), SummaryFailure> {
+    let next = {
+        let mut accounts = bridge
+            .accounts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        accounts
+            .as_mut()
+            .map_err(|e| e.clone())?
+            .as_mut()
+            .ok_or_else(|| CallbackError::new(error.clone()))?
+            .reject(name, reset, super::account_state::now_seconds()?)?
+    };
+    bridge.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
+        "compact summary: {name} quota rejected; {}",
+        next.as_ref()
+            .map_or_else(|| "no account left".into(), |n| format!("retrying on {n}"))
+    ))?;
+    if next.is_none() {
+        *terminal_logged = true;
+        bridge.logs.as_ref().map_err(std::clone::Clone::clone)?.debug(format!(
+            "compact summary: error {}",
+            super::account_state::ACCOUNTS_EXHAUSTED
+        ))?;
+        return Err(CallbackError::new(super::account_state::ACCOUNTS_EXHAUSTED).into());
+    }
+    Ok(())
 }
 
 fn trace_summary_attempt(launch: &LaunchOptions, attempt: &Result<Attempt, CallbackError>) {

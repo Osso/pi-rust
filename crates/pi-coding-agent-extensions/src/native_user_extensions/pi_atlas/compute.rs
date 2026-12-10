@@ -199,24 +199,7 @@ fn finish_summary(acc: Accumulator) -> StatsSummary {
     };
     result.languages = acc.languages.into_iter().map(|(_, item)| item).collect();
     result.languages.sort_by(|a, b| descending(a.lines, b.lines));
-    for (provider, models) in acc.models {
-        let mut provider_stat = ProviderStat {
-            provider,
-            ..ProviderStat::default()
-        };
-        for (_, model) in models {
-            provider_stat.cost += model.cost;
-            provider_stat.calls += model.calls;
-            result.models.push(model);
-        }
-        result.providers.push(provider_stat);
-    }
-    result
-        .models
-        .sort_by(|a, b| descending(a.cost, b.cost).then_with(|| descending(a.calls, b.calls)));
-    result
-        .providers
-        .sort_by(|a, b| descending(a.cost, b.cost).then_with(|| descending(a.calls, b.calls)));
+    finish_model_stats(&mut result, acc.models);
     result.projects = acc
         .projects
         .into_iter()
@@ -235,15 +218,40 @@ fn finish_summary(acc: Accumulator) -> StatsSummary {
         .map(|(name, count)| ToolStat { name, count })
         .collect();
     result.tools.sort_by(|a, b| descending(a.count, b.count));
-    result.skills = acc
-        .skills
+    result.skills = finish_skill_stats(acc.skills);
+    result
+}
+
+fn finish_model_stats(result: &mut StatsSummary, models: Dictionary<Dictionary<ModelStat>>) {
+    for (provider, models) in models {
+        let mut provider_stat = ProviderStat {
+            provider,
+            ..ProviderStat::default()
+        };
+        for (_, model) in models {
+            provider_stat.cost += model.cost;
+            provider_stat.calls += model.calls;
+            result.models.push(model);
+        }
+        result.providers.push(provider_stat);
+    }
+    result
+        .models
+        .sort_by(|a, b| descending(a.cost, b.cost).then_with(|| descending(a.calls, b.calls)));
+    result
+        .providers
+        .sort_by(|a, b| descending(a.cost, b.cost).then_with(|| descending(a.calls, b.calls)));
+}
+
+fn finish_skill_stats(skills: Dictionary<(SkillStat, BTreeSet<JsString>)>) -> Vec<SkillStat> {
+    let mut skills: Vec<_> = skills
         .into_iter()
         .map(|(_, (mut item, sessions))| {
             item.sessions = sessions.len() as f64;
             item
         })
         .collect();
-    result.skills.sort_by(|a, b| {
+    skills.sort_by(|a, b| {
         descending(
             data::number(&a.usage["cost"], "total"),
             data::number(&b.usage["cost"], "total"),
@@ -256,7 +264,7 @@ fn finish_summary(acc: Accumulator) -> StatsSummary {
         })
         .then_with(|| descending(a.calls, b.calls))
     });
-    result
+    skills
 }
 
 fn session_cost(session: &Session) -> f64 {

@@ -386,6 +386,41 @@ fn bind_countdown(
     ))
 }
 
+fn update_grouped_display(
+    display: &mut SupervisorDisplay,
+    message: &JsString,
+    review_at: &Option<JsString>,
+    refresher: &WaitCountdownRefresher,
+) {
+    display.message = message.clone();
+    display.review_at = review_at.clone();
+    display.component.borrow_mut().update(message, review_at.as_ref());
+    if let Some(cleanup) = display.cleanup_countdown.take() {
+        cleanup();
+    }
+    display.cleanup_countdown = bind_countdown(refresher, display, review_at.as_ref());
+}
+
+fn register_display_cleanup(
+    options: &EntryRenderOptions,
+    key: (u64, JsString),
+    component: &Rc<RefCell<SupervisorStatusComponent>>,
+) {
+    let bound_component = component.clone();
+    (options.register_cleanup)(Rc::new(move || {
+        DISPLAYS.with_borrow_mut(|displays| {
+            if displays
+                .get(&key)
+                .is_some_and(|display| Rc::ptr_eq(&display.component, &bound_component))
+                && let Some(display) = displays.remove(&key)
+                && let Some(cleanup) = display.cleanup_countdown
+            {
+                cleanup();
+            }
+        });
+    }));
+}
+
 pub fn create_supervisor_status_entry_renderer(refresher: WaitCountdownRefresher) -> EntryRenderer {
     static NEXT_RENDERER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let renderer_id = NEXT_RENDERER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -405,13 +440,7 @@ pub fn create_supervisor_status_entry_renderer(refresher: WaitCountdownRefresher
             if let Some(display) = displays.get_mut(&key)
                 && display.entry_id != entry.id
             {
-                display.message = message.clone();
-                display.review_at = review_at.clone();
-                display.component.borrow_mut().update(&message, review_at.as_ref());
-                if let Some(cleanup) = display.cleanup_countdown.take() {
-                    cleanup();
-                }
-                display.cleanup_countdown = bind_countdown(&refresher, display, review_at.as_ref());
+                update_grouped_display(display, &message, &review_at, &refresher);
                 return None;
             }
             // Re-rendering the first persisted entry uses the latest grouped details.
@@ -436,19 +465,7 @@ pub fn create_supervisor_status_entry_renderer(refresher: WaitCountdownRefresher
             };
             display.cleanup_countdown = bind_countdown(&refresher, &display, review_at.as_ref());
             displays.insert(key.clone(), display);
-            let bound_component = component.clone();
-            (options.register_cleanup)(Rc::new(move || {
-                DISPLAYS.with_borrow_mut(|displays| {
-                    if displays
-                        .get(&key)
-                        .is_some_and(|display| Rc::ptr_eq(&display.component, &bound_component))
-                        && let Some(display) = displays.remove(&key)
-                        && let Some(cleanup) = display.cleanup_countdown
-                    {
-                        cleanup();
-                    }
-                });
-            }));
+            register_display_cleanup(options, key, &component);
             Some(component as ComponentRef)
         })
     })

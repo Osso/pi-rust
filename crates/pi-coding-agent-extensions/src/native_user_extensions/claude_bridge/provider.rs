@@ -103,6 +103,36 @@ fn record_query_completion(state: &mut QueryState, actor: &QueryActor, key: &JsS
     }
 }
 
+fn take_matching_tool_failure(
+    state: &mut QueryState,
+    session_key: &JsString,
+    results: &HashSet<String>,
+) -> Option<PendingToolFailure> {
+    let failure = state
+        .pending_tool_failures
+        .get(session_key)
+        .filter(|failure| results.iter().any(|id| failure.tool_call_ids.contains(id)))
+        .cloned()?;
+    state.pending_tool_failures.remove(session_key);
+    Some(failure)
+}
+
+fn find_parked_query<'a>(
+    state: &'a QueryState,
+    session_key: &JsString,
+    results: &HashSet<String>,
+) -> Option<&'a QueryHandle> {
+    state.queries.values().find(|query| {
+        query.session == *session_key
+            && query
+                .tool_ids
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter()
+                .any(|id| results.contains(id))
+    })
+}
+
 fn emit_deferred_tool_failure(sender: Sender, model: &Model, error_message: JsString) {
     let mut decoder = StreamDecoder::new(model);
     decoder.output.stop_reason = StopReason::Error;
@@ -233,7 +263,7 @@ impl BridgeProvider {
     pub fn stream(
         &self,
         model: Model,
-        mut context: Context,
+        context: Context,
         options: Option<SimpleStreamOptions>,
     ) -> Result<AssistantMessageEventStream, CallbackError> {
         self.show_startup_notice()?;
@@ -252,12 +282,66 @@ impl BridgeProvider {
                 options.unwrap_or_default(),
             ));
         }
+        self.stream_conversation(model, context, options.unwrap_or_default())
+    }
+
+    fn stream_conversation(
+        &self,
+        model: Model,
+        mut context: Context,
+        options: SimpleStreamOptions,
+    ) -> Result<AssistantMessageEventStream, CallbackError> {
         if let Some(tools) = &mut context.tools {
             tools.retain(|tool| tool.name != "web_search");
         }
-        let options = options.unwrap_or_default();
         let (sender, stream) = create_assistant_message_event_stream();
         let results = recent_tool_result_ids(&context);
+        self.log_stream_request(&context)?;
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let session_key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
+        if let Some(failure) = take_matching_tool_failure(&mut state, &session_key, &results) {
+            drop(state);
+            emit_deferred_tool_failure(sender, &model, failure.error_message);
+            return Ok(stream);
+        }
+        if !state.queries.is_empty() {
+            self.logs
+                .as_ref()
+                .map_err(std::clone::Clone::clone)?
+                .debug_extract_results(&context)?;
+        }
+        let rewritten = self.discard_rewritten_queries(&mut state, &session_key)?;
+        let owner = find_parked_query(&state, &session_key, &results);
+        if let Some(owner) = owner {
+            self.resume_parked_query(owner, &session_key, sender, context)?;
+            return Ok(stream);
+        }
+        let is_reentrant = self.prepare_fresh_query(&mut state, &session_key, &results, &mut context, rewritten)?;
+        self.spawn_query(state, model, context, options, sender, is_reentrant)?;
+        Ok(stream)
+    }
+
+    fn resume_parked_query(
+        &self,
+        owner: &QueryHandle,
+        session_key: &JsString,
+        sender: Sender,
+        context: Context,
+    ) -> Result<(), CallbackError> {
+        let cursor = context.messages.len();
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+            .map_err(|error| error.clone())?
+            .advance_cursor(session_key, cursor);
+        owner
+            .sender
+            .send(QueryCommand::Resume { sender, context })
+            .map_err(|_| CallbackError::new("Claude query ended before tool result delivery"))
+    }
+
+    fn log_stream_request(&self, context: &Context) -> Result<(), CallbackError> {
         let active_query = {
             let state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             state.primary_query.is_some_and(|id| state.queries.contains_key(&id))
@@ -271,53 +355,7 @@ impl BridgeProvider {
                 pi_ai::types::Message::ToolResult(_) => "toolResult",
             }),
             active_query
-        ))?;
-        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let session_key = options.stream.session_id.clone().unwrap_or_else(|| "(none)".into());
-        if let Some(failure) = state
-            .pending_tool_failures
-            .get(&session_key)
-            .filter(|failure| results.iter().any(|id| failure.tool_call_ids.contains(id)))
-            .cloned()
-        {
-            state.pending_tool_failures.remove(&session_key);
-            drop(state);
-            emit_deferred_tool_failure(sender, &model, failure.error_message);
-            return Ok(stream);
-        }
-        if !state.queries.is_empty() {
-            self.logs
-                .as_ref()
-                .map_err(std::clone::Clone::clone)?
-                .debug_extract_results(&context)?;
-        }
-        let rewritten = self.discard_rewritten_queries(&mut state, &session_key)?;
-        let owner = state.queries.values().find(|query| {
-            query.session == session_key
-                && query
-                    .tool_ids
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .iter()
-                    .any(|id| results.contains(id))
-        });
-        if let Some(owner) = owner {
-            let cursor = context.messages.len();
-            self.sessions
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_mut()
-                .map_err(|error| error.clone())?
-                .advance_cursor(&session_key, cursor);
-            owner
-                .sender
-                .send(QueryCommand::Resume { sender, context })
-                .map_err(|_| CallbackError::new("Claude query ended before tool result delivery"))?;
-            return Ok(stream);
-        }
-        let is_reentrant = self.prepare_fresh_query(&mut state, &session_key, &results, &mut context, rewritten)?;
-        self.spawn_query(state, model, context, options, sender, is_reentrant)?;
-        Ok(stream)
+        ))
     }
 
     fn show_startup_notice(&self) -> Result<(), CallbackError> {
@@ -412,7 +450,12 @@ impl BridgeProvider {
                         .debug_shared_session(session_key),
                 )?;
         }
-        let should_continue_after_rewrite = if rewritten || quota_retry {
+        self.continue_after_rewrite(context, rewritten || quota_retry)?;
+        Ok(is_reentrant)
+    }
+
+    fn continue_after_rewrite(&self, context: &mut Context, rewritten_or_retried: bool) -> Result<(), CallbackError> {
+        let should_continue_after_rewrite = if rewritten_or_retried {
             super::prompt::extract(context)?.is_empty()
         } else {
             false
@@ -432,7 +475,7 @@ impl BridgeProvider {
                     timestamp: super::account_state::now_seconds()? * 1000.0,
                 }));
         }
-        Ok(is_reentrant)
+        Ok(())
     }
 
     fn spawn_query(
@@ -649,117 +692,4 @@ impl BridgeProvider {
 }
 
 #[cfg(test)]
-mod teardown_tests {
-    use super::*;
-
-    #[test]
-    fn claude_bridge_quota_rejection_classification_matches_source() {
-        let disabled: JsString = "Your organization has disabled Claude subscription access for Claude Code · Use an Anthropic API key instead, or ask your admin to enable access".into();
-        let rejection =
-            js_json::parse_lossless(r#"{"rateLimitType":"five_hour","resetsAt":123,"errorCode":"quota"}"#).unwrap();
-        assert_eq!(quota_rejection(&disabled, Some(&rejection)), None);
-        for window in [
-            "five_hour",
-            "seven_day",
-            "seven_day_opus",
-            "seven_day_sonnet",
-            "seven_day_overage_included",
-        ] {
-            let rejection =
-                js_json::parse_lossless(format!(r#"{{"rateLimitType":"{window}","resetsAt":123}}"#)).unwrap();
-            assert_eq!(quota_rejection(&"quota".into(), Some(&rejection)), Some(Some(123.0)));
-        }
-        let credits =
-            js_json::parse_lossless(r#"{"rateLimitType":"five_hour","resetsAt":123,"errorCode":"credits_required"}"#)
-                .unwrap();
-        assert_eq!(quota_rejection(&"quota".into(), Some(&credits)), None);
-        assert_eq!(quota_rejection(&"quota".into(), None), None);
-    }
-
-    #[test]
-    fn claude_bridge_rewrite_events_fan_out_the_source_labels_and_mirror_branches() {
-        let dir = tempfile::tempdir().unwrap();
-        let owner = super::super::ownership::Ownership::default();
-        let identity = Arc::new(());
-        let state = Arc::new(Mutex::new(QueryState::default()));
-        let sessions = Arc::new(Mutex::new(Ok(super::super::sessions::SessionStore::at(
-            dir.path().join("cc"),
-            dir.path().join("agent"),
-        ))));
-        let mut logs = super::super::logging::Logs::new().unwrap();
-        logs.enabled = true;
-        logs.debug("rewrite probe").unwrap();
-        let hook_state = state;
-        let hook_sessions = sessions.clone();
-        let hook_logs = Ok(logs.clone());
-        owner.subscribe(
-            &identity,
-            Arc::new(move |key, rotate, event| {
-                mark_local_rebuild(&hook_state, &hook_sessions, key, rotate, event, &hook_logs)
-            }),
-        );
-        let key = JsString::from("rewrite-log");
-        owner.mark_rebuild(&key, false, "session_compact").unwrap();
-        sessions
-            .lock()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .record(&key, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa".into(), 2, dir.path())
-            .unwrap();
-        owner.mark_rebuild(&key, false, "session_tree").unwrap();
-        let text = std::fs::read_to_string(super::super::logging::debug_path().unwrap()).unwrap();
-        let lines = text
-            .lines()
-            .filter_map(|line| {
-                line.split_once(&format!("[{}] ", logs.module_id))
-                    .map(|(_, message)| message)
-            })
-            .filter(|line| *line != "rewrite probe")
-            .collect::<Vec<_>>();
-        assert_eq!(
-            lines,
-            vec![
-                "session_compact: history rewritten, no session to mark yet",
-                "session_tree: marking needsRebuild on session aaaaaaaa"
-            ]
-        );
-    }
-    #[test]
-    fn claude_bridge_teardown_resolves_all_mcp_calls_with_plain_reason_and_clears_queued_results() {
-        let model = pi_ai::providers::models_data::builtin_model("anthropic", "claude-opus-5-5").unwrap();
-        let context = Context {
-            system_prompt: None,
-            messages: Vec::new(),
-            tools: None,
-        };
-        let bridge = BridgeProvider::new(JsValue::Null, Err(CallbackError::new("unused")));
-        let (sender, _) = pi_ai::utils::event_stream::create_assistant_message_event_stream();
-        let (_, commands) = mpsc::unbounded_channel();
-        let stop = pi_js_compat::abort::AbortController::new();
-        let mut actor = QueryActor::new(
-            &model,
-            &context,
-            sender,
-            (commands, stop.signal()),
-            Arc::new(Mutex::new(HashSet::new())),
-            &bridge,
-            Arc::new(Mutex::new(QueryObservations::default())),
-        );
-        for (tool, id) in [("first", 1.0), ("second", 2.0)] {
-            let frame = JsValue::object([
-                ("request_id", JsValue::String(tool.into())),
-                (
-                    "request",
-                    JsValue::object([("message", JsValue::object([("id", JsValue::Number(id))]))]),
-                ),
-            ]);
-            actor.pending_calls.insert(tool.into(), frame);
-            actor.pending_results.insert(tool.into(), JsValue::Null);
-        }
-        let frames = actor.drain_pending_calls(&"Operation aborted".into());
-        assert_eq!(frames,js_json::parse_lossless(r#"[{"type":"control_response","response":{"subtype":"success","request_id":"first","response":{"mcp_response":{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"Operation aborted"}]}}}}},{"type":"control_response","response":{"subtype":"success","request_id":"second","response":{"mcp_response":{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"Operation aborted"}]}}}}}]"#).unwrap().as_array().unwrap().to_vec());
-        assert!(actor.pending_calls.is_empty());
-        assert!(actor.pending_results.is_empty());
-    }
-}
+mod teardown_tests;

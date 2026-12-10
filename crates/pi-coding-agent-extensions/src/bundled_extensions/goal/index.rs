@@ -53,12 +53,14 @@ use super::wait_status::{append_goal_scheduling_error, create_wait_status_callba
 mod actions;
 mod command;
 mod idle;
+mod runtime;
 use actions::{
     ClearSessionSchedules, ManageGoalContext, OnCompletionWait, SetGoalParams, goal_status_message, manage_goal,
     set_goal,
 };
 use command::register_goal_command;
 use idle::create_idle_goal_scheduler;
+use runtime::create_goal_extension_runtime;
 
 const MAX_OBJECTIVE_CHARS: usize = 10_000;
 const RESERVED_GOAL_OBJECTIVES: [&str; 7] = ["set", "pause", "resume", "clear", "status", "complete", "continue"];
@@ -171,121 +173,42 @@ fn report_goal_scheduling_error(append: &AppendSupervisorStatus, error: &Handler
         .unwrap_or_else(|error| crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message));
 }
 
-fn create_completion_scheduler(
-    pi: &ExtensionApi,
-    review_goal: &GoalEvidenceReview,
-    evidence: &GoalReviewEvidenceController,
-    status: &Arc<SupervisorStatusController>,
-    mission: &MissionController,
-    goal_work: &GoalWorkStarter,
-) -> CompletionWaitScheduler {
-    create_goal_completion_scheduler(
-        pi.clone(),
-        review_goal.clone(),
-        evidence.clone(),
-        Arc::clone(status),
-        mission.clone(),
-        goal_work.clone(),
-    )
+fn completion_wait_callback(runtime_scheduler: &CompletionWaitScheduler) -> OnCompletionWait {
+    let scheduler = runtime_scheduler.clone();
+    Arc::new(move |goal, wait_ctx, completion_report, status_reason, display_id| {
+        let scheduler = scheduler.clone();
+        Box::pin(async move {
+            scheduler
+                .wait(goal, wait_ctx, &completion_report, &status_reason, display_id.as_ref())
+                .await
+        })
+    })
 }
 
-fn create_goal_extension_runtime(
-    pi: &ExtensionApi,
-    review_goal: &GoalEvidenceReview,
-    evidence: &GoalReviewEvidenceController,
-    status: Arc<SupervisorStatusController>,
-) -> GoalExtensionRuntime {
-    let append_status = status.append_callback();
-    let goal_work = GoalWorkStarter::new(pi.clone());
-    let mission = MissionController::default();
-    let empty_response_scheduler =
-        create_empty_response_scheduler(super::empty_response_scheduling::EmptyResponseSchedulingOptions {
-            start_goal_work: {
-                let goal_work = goal_work.clone();
-                Arc::new(move |ctx| goal_work.start(ctx))
-            },
-            is_same_running_goal: Arc::new(|ctx, goal| same_running_goal(&ctx, &goal)),
-        });
-    let error_status_scheduler =
-        create_error_status_scheduler(super::error_status_scheduling::ErrorStatusSchedulingOptions {
-            on_status: {
-                let append_status = Arc::clone(&append_status);
-                Arc::new(move |ctx, message| append_status(ctx, &JsString::from(message), None, None))
-            },
-        });
-    let clear_slot: Arc<std::sync::Mutex<Option<ClearSessionSchedules>>> = Arc::new(std::sync::Mutex::new(None));
-    let clear_slot_for_idle = Arc::clone(&clear_slot);
-    let (scheduler, apply_decision) = create_idle_goal_scheduler(
-        pi,
-        review_goal,
-        evidence,
-        &status,
-        &goal_work,
-        &mission,
-        Arc::new(move |session_id| {
-            let callback = clear_slot_for_idle
+fn record_completion_pause(
+    result: &AgentToolResult,
+    ctx: &ExtensionContext,
+    session_id: JsString,
+    runtime_scheduler: &CompletionWaitScheduler,
+    completion_paused_goals: &Mutex<HashMap<JsString, Goal>>,
+) -> Result<(), HandlerError> {
+    let completion_paused = matches!(
+        &result.details,
+        Some(Value::Object(details)) if details.get("completionPaused") == Some(&Value::Bool(true))
+    );
+    if completion_paused {
+        let cwd = ctx.cwd()?;
+        let session = ctx.session_manager()?;
+        if let Some(goal) = load_or_migrate_active_goal(&cwd, &session)? {
+            runtime_scheduler.clear_session(&session_id);
+            completion_paused_goals
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            if let Some(callback) = callback {
-                callback(session_id);
-            }
-        }),
-    );
-    let completion_scheduler = create_completion_scheduler(pi, review_goal, evidence, &status, &mission, &goal_work);
-    let empty_for_clear = empty_response_scheduler.clone();
-    let error_for_clear = error_status_scheduler.clone();
-    let scheduler_for_clear = scheduler.downgrade();
-    let completion_for_clear = completion_scheduler.clone();
-    let status_for_clear = Arc::clone(&status);
-    let clear_goal_turn_schedules: ClearSessionSchedules = Arc::new(move |session_id| {
-        empty_for_clear.cancel_timer(session_id);
-        error_for_clear.clear_session(session_id);
-        if let Some(scheduler) = scheduler_for_clear.upgrade() {
-            scheduler.clear_session(session_id);
+                .insert(session_id, goal);
         }
-        completion_for_clear.clear_session(session_id);
-        status_for_clear.clear_session(session_id);
-    });
-    let clear_goal_schedules: ClearSessionSchedules = {
-        let clear_turn = Arc::clone(&clear_goal_turn_schedules);
-        let empty = empty_response_scheduler.clone();
-        Arc::new(move |session_id| {
-            clear_turn(session_id);
-            empty.clear_session(session_id);
-        })
-    };
-    *clear_slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::clone(&clear_goal_schedules));
-
-    let empty_for_all = empty_response_scheduler.clone();
-    let error_for_all = error_status_scheduler.clone();
-    let scheduler_for_all = scheduler.clone();
-    let completion_for_all = completion_scheduler.clone();
-    let status_for_all = Arc::clone(&status);
-    let goal_work_for_all = goal_work.clone();
-    let clear_all_goal_schedules: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
-        empty_for_all.clear_all();
-        error_for_all.clear_all();
-        scheduler_for_all.clear_all();
-        completion_for_all.clear_all();
-        status_for_all.clear_all();
-        goal_work_for_all.clear_all();
-    });
-
-    GoalExtensionRuntime {
-        empty_response_scheduler,
-        error_status_scheduler,
-        scheduler,
-        completion_scheduler,
-        status,
-        goal_work,
-        mission,
-        apply_decision,
-        clear_goal_schedules,
-        clear_goal_turn_schedules,
-        clear_all_goal_schedules,
-        completion_paused_goals: Arc::new(Mutex::new(HashMap::new())),
     }
+
+    Ok(())
 }
 
 fn register_manage_goal(
@@ -312,17 +235,7 @@ fn register_manage_goal(
             let completion_paused_goals = Arc::clone(&completion_paused_goals);
             let runtime_scheduler = runtime_scheduler.clone();
             let is_completion_review_current = { runtime_scheduler.create_review_guard(&ctx) };
-            let on_completion_wait: OnCompletionWait = {
-                let scheduler = runtime_scheduler.clone();
-                Arc::new(move |goal, wait_ctx, completion_report, status_reason, display_id| {
-                    let scheduler = scheduler.clone();
-                    Box::pin(async move {
-                        scheduler
-                            .wait(goal, wait_ctx, &completion_report, &status_reason, display_id.as_ref())
-                            .await
-                    })
-                })
-            };
+            let on_completion_wait = completion_wait_callback(&runtime_scheduler);
             let append_status = runtime_status.append_callback();
             let before_goal_save: Arc<dyn Fn() -> Result<(), HandlerError> + Send + Sync> = {
                 let clear = Arc::clone(&runtime_clear);
@@ -352,21 +265,7 @@ fn register_manage_goal(
                     before_goal_save: Some(before_goal_save),
                 })
                 .await?;
-                let completion_paused = matches!(
-                    &result.details,
-                    Some(Value::Object(details)) if details.get("completionPaused") == Some(&Value::Bool(true))
-                );
-                if completion_paused {
-                    let cwd = ctx.cwd()?;
-                    let session = ctx.session_manager()?;
-                    if let Some(goal) = load_or_migrate_active_goal(&cwd, &session)? {
-                        runtime_scheduler.clear_session(&session_id);
-                        completion_paused_goals
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .insert(session_id, goal);
-                    }
-                }
+                record_completion_pause(&result, &ctx, session_id, &runtime_scheduler, &completion_paused_goals)?;
                 Ok(result)
             }) as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
         }),
@@ -406,6 +305,10 @@ fn register_session_goal_handlers(
             Ok(None)
         }) as BoxFuture<'static, Result<Option<crate::core::extensions::types::InputEventResult>, HandlerError>>
     })?;
+    register_goal_evidence_events(pi, evidence)
+}
+
+fn register_goal_evidence_events(pi: &ExtensionApi, evidence: &GoalReviewEvidenceController) -> Result<(), String> {
     let evidence_for_mailbox = evidence.clone();
     pi.on_runtime_mailbox(
         move |event: crate::core::extensions::types::RuntimeMailboxEvent, ctx: ExtensionContext| {

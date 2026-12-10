@@ -273,6 +273,26 @@ pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Re
     )
     .map_err(HandlerError::new)?;
 
+    register_fast_restore_hooks(pi, &authority)?;
+
+    pi.on_model_select({
+        let authority = authority.clone();
+        move |event: ModelSelectEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
+            let authority = authority.clone();
+            Box::pin(async move {
+                update_fast_status(&ctx, &authority, Some(&event.model))?;
+                Ok(None)
+            })
+        }
+    })
+    .map_err(HandlerError::new)?;
+
+    register_fast_payload_hook(pi, authority)?;
+
+    Ok(())
+}
+
+fn register_fast_restore_hooks(pi: &ExtensionApi, authority: &FastModeAuthority) -> Result<(), HandlerError> {
     pi.on_session_start({
         let authority = authority.clone();
         move |_event, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
@@ -295,19 +315,10 @@ pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Re
         }
     })
     .map_err(HandlerError::new)?;
+    Ok(())
+}
 
-    pi.on_model_select({
-        let authority = authority.clone();
-        move |event: ModelSelectEvent, ctx| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let authority = authority.clone();
-            Box::pin(async move {
-                update_fast_status(&ctx, &authority, Some(&event.model))?;
-                Ok(None)
-            })
-        }
-    })
-    .map_err(HandlerError::new)?;
-
+fn register_fast_payload_hook(pi: &ExtensionApi, authority: FastModeAuthority) -> Result<(), HandlerError> {
     pi.on_before_provider_request({
         move |event: BeforeProviderRequestEvent,
               ctx: ExtensionContext|
@@ -335,7 +346,6 @@ pub fn codex_fast_extension(pi: &ExtensionApi, options: &CodexFastOptions) -> Re
     .map_err(HandlerError::new)?;
     Ok(())
 }
-
 /// Registers the extension factory under `<first-party:codex-fast>`.
 pub fn register(registry: &mut crate::core::extensions::loader::ExtensionRegistry, authority: FastModeAuthority) {
     registry.register(

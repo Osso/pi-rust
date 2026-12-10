@@ -60,7 +60,13 @@ impl View<'_> {
             paint.fg(ThemeColor::Dim, "Esc/q close  ←→ tabs  r range  ↑↓ scroll".into()),
             inner,
         ));
-        let style = BoxStyle {
+        let style = self.dashboard_style();
+        layout::border_box(&style, children, width, paint)
+    }
+
+    fn dashboard_style(&self) -> BoxStyle {
+        let paint = self.paint;
+        BoxStyle {
             titles: vec![
                 (
                     paint.bold("Pi Atlas".into()) + paint.fg(ThemeColor::Dim, " · v0.2.1".into()),
@@ -81,8 +87,7 @@ impl View<'_> {
             padding: 1,
             top: 1,
             ..BoxStyle::default()
-        };
-        layout::border_box(&style, children, width, paint)
+        }
     }
 
     pub fn content_height(&self) -> usize {
@@ -234,7 +239,47 @@ fn top_cards(summary: &StatsSummary, width: usize, paint: &dyn Paint) -> Vec<JsS
     let language = summary.languages.first();
     let model = summary.models.first();
     let project = summary.projects.first();
-    let style = |title: &str, footer: Option<JsString>| BoxStyle {
+    let mut language_style = top_card_style(
+        paint,
+        "Top Language",
+        language.map(|language| format_number(language.lines, false) + " ln"),
+    );
+    language_style.palette = language.map(|language| (language.language.clone(), false));
+    language_style.color = language.is_none().then_some(ThemeColor::BorderMuted);
+    let mut model_style = top_card_style(paint, "Top model", model.map(|model| format_cost(model.cost)));
+    model_style.palette = model.map(|model| (model.provider.clone(), true));
+    model_style.color = model.is_none().then_some(ThemeColor::BorderMuted);
+    let project_style = BoxStyle {
+        color: Some(ThemeColor::Text),
+        ..top_card_style(paint, "Top project", project.map(|project| format_cost(project.cost)))
+    };
+    layout::grid(
+        &[
+            layout::border_box(
+                &language_style,
+                top_card_text(paint, language.map(|item| item.language.clone()), widths[0]),
+                widths[0],
+                paint,
+            ),
+            layout::border_box(
+                &model_style,
+                top_card_text(paint, model.map(|item| format_model_name(&item.model)), widths[1]),
+                widths[1],
+                paint,
+            ),
+            layout::border_box(
+                &project_style,
+                top_card_text(paint, project.map(|item| item.project.clone()), widths[2]),
+                widths[2],
+                paint,
+            ),
+        ],
+        &widths,
+    )
+}
+
+fn top_card_style(paint: &dyn Paint, title: &str, footer: Option<JsString>) -> BoxStyle {
+    BoxStyle {
         border: Border::Heavy,
         padding: 1,
         titles: vec![(paint.bold(title.into()), false)],
@@ -242,55 +287,20 @@ fn top_cards(summary: &StatsSummary, width: usize, paint: &dyn Paint) -> Vec<JsS
             .map(|footer| vec![(paint.fg(ThemeColor::Muted, footer), true)])
             .unwrap_or_default(),
         ..BoxStyle::default()
-    };
-    let mut language_style = style(
-        "Top Language",
-        language.map(|language| format_number(language.lines, false) + " ln"),
-    );
-    language_style.palette = language.map(|language| (language.language.clone(), false));
-    language_style.color = language.is_none().then_some(ThemeColor::BorderMuted);
-    let mut model_style = style("Top model", model.map(|model| format_cost(model.cost)));
-    model_style.palette = model.map(|model| (model.provider.clone(), true));
-    model_style.color = model.is_none().then_some(ThemeColor::BorderMuted);
-    let project_style = BoxStyle {
-        color: Some(ThemeColor::Text),
-        ..style("Top project", project.map(|project| format_cost(project.cost)))
-    };
-    let text = |value: Option<JsString>, width: usize| {
-        layout::text(
-            paint.fg(
-                if value.is_some() {
-                    ThemeColor::Text
-                } else {
-                    ThemeColor::Dim
-                },
-                value.unwrap_or_else(|| "No data".into()),
-            ),
-            width.saturating_sub(4).max(1),
-        )
-    };
-    layout::grid(
-        &[
-            layout::border_box(
-                &language_style,
-                text(language.map(|item| item.language.clone()), widths[0]),
-                widths[0],
-                paint,
-            ),
-            layout::border_box(
-                &model_style,
-                text(model.map(|item| format_model_name(&item.model)), widths[1]),
-                widths[1],
-                paint,
-            ),
-            layout::border_box(
-                &project_style,
-                text(project.map(|item| item.project.clone()), widths[2]),
-                widths[2],
-                paint,
-            ),
-        ],
-        &widths,
+    }
+}
+
+fn top_card_text(paint: &dyn Paint, value: Option<JsString>, width: usize) -> Vec<JsString> {
+    layout::text(
+        paint.fg(
+            if value.is_some() {
+                ThemeColor::Text
+            } else {
+                ThemeColor::Dim
+            },
+            value.unwrap_or_else(|| "No data".into()),
+        ),
+        width.saturating_sub(4).max(1),
     )
 }
 

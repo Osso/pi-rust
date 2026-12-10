@@ -404,6 +404,24 @@ fn deliver_sent_agent_message(
     ))
 }
 
+fn unavailable_session_message(
+    params: &SendAgentMessageParams,
+    sender: &AgentSnapshot,
+    sender_id: &JsString,
+    reason: &str,
+) -> AgentToolResult {
+    tool_result(
+        JsString::from("Could not send runtime session message to ")
+            + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
+            + ": "
+            + reason,
+        json!({
+            "agent": sender,
+            "message": empty_direct_message(sender_id, &params.to_agent_id, &params.message),
+        }),
+    )
+}
+
 fn send_main_runtime_session_message(
     store: &Arc<MultiAgentStore>,
     params: &SendAgentMessageParams,
@@ -413,29 +431,19 @@ fn send_main_runtime_session_message(
     let sender = current_message_sender_agent(store, ctx)?;
     let sender_id = current_message_sender_id(ctx)?;
     let Some(to_session_id) = params.to_session_id.clone() else {
-        return Ok(tool_result(
-            JsString::from("Could not send runtime session message to ")
-                + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
-                + ": target session unavailable.",
-            json!({
-                "agent": sender,
-                "message": empty_direct_message(
-                    &sender_id.clone().unwrap_or_else(|| "unknown_subagent".into()),
-                    &params.to_agent_id,
-                    &params.message,
-                ),
-            }),
+        return Ok(unavailable_session_message(
+            params,
+            &sender,
+            &sender_id.clone().unwrap_or_else(|| "unknown_subagent".into()),
+            "target session unavailable.",
         ));
     };
     let Some(sender_id) = sender_id else {
-        return Ok(tool_result(
-            JsString::from("Could not send runtime session message to ")
-                + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
-                + ": subagent runtime identity is unavailable.",
-            json!({
-                "agent": sender,
-                "message": empty_direct_message(&"unknown_subagent".into(), &params.to_agent_id, &params.message),
-            }),
+        return Ok(unavailable_session_message(
+            params,
+            &sender,
+            &"unknown_subagent".into(),
+            "subagent runtime identity is unavailable.",
         ));
     };
 

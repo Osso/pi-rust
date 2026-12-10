@@ -461,6 +461,31 @@ fn register_delegation_control(pi: &ExtensionApi, state: DelegationState) -> Res
     })
     .map_err(HandlerError::new)?;
 
+    register_delegation_restore_hooks(pi, &state)?;
+
+    register_delegation_thinking_hook(pi, &state)?;
+
+    pi.on_before_agent_start({
+        move |event: BeforeAgentStartEvent,
+              ctx: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
+            let state = state.clone();
+            Box::pin(async move {
+                if ctx.is_child_agent_runtime()? {
+                    return Ok(None);
+                }
+                Ok(Some(BeforeAgentStartEventResult {
+                    message: None,
+                    system_prompt: Some(inject_delegation_policy(&event.system_prompt, state.mode())),
+                }))
+            })
+        }
+    })
+    .map_err(HandlerError::new)?;
+    Ok(())
+}
+
+fn register_delegation_restore_hooks(pi: &ExtensionApi, state: &DelegationState) -> Result<(), HandlerError> {
     pi.on_session_start({
         let state = state.clone();
         let pi = pi.clone();
@@ -488,7 +513,10 @@ fn register_delegation_control(pi: &ExtensionApi, state: DelegationState) -> Res
         }
     })
     .map_err(HandlerError::new)?;
+    Ok(())
+}
 
+fn register_delegation_thinking_hook(pi: &ExtensionApi, state: &DelegationState) -> Result<(), HandlerError> {
     pi.on_thinking_level_select({
         let state = state.clone();
         let pi = pi.clone();
@@ -510,27 +538,8 @@ fn register_delegation_control(pi: &ExtensionApi, state: DelegationState) -> Res
         }
     })
     .map_err(HandlerError::new)?;
-
-    pi.on_before_agent_start({
-        move |event: BeforeAgentStartEvent,
-              ctx: ExtensionContext|
-              -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
-            let state = state.clone();
-            Box::pin(async move {
-                if ctx.is_child_agent_runtime()? {
-                    return Ok(None);
-                }
-                Ok(Some(BeforeAgentStartEventResult {
-                    message: None,
-                    system_prompt: Some(inject_delegation_policy(&event.system_prompt, state.mode())),
-                }))
-            })
-        }
-    })
-    .map_err(HandlerError::new)?;
     Ok(())
 }
-
 /// Registers the extension factory under `<first-party:effort>`.
 pub fn register(registry: &mut crate::core::extensions::loader::ExtensionRegistry) {
     registry.register(

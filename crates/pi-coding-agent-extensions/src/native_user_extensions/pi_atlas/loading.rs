@@ -2,38 +2,10 @@ use super::{cache::LoadingProgress, layout::Paint};
 use pi_js_compat::js_json::JsString;
 
 pub fn render(progress: &LoadingProgress, width: usize, paint: &dyn Paint) -> Vec<JsString> {
-    use super::{
-        format,
-        layout::{self, Border, BoxStyle},
-    };
+    use super::layout::{self, Border, BoxStyle};
     use crate::modes::interactive::theme::ThemeColor;
     let inner = width.saturating_sub(4).max(1);
-    let remaining = progress
-        .remaining_time_ms
-        .map(|time| {
-            let time = if time < 60_000.0 {
-                pi_js_compat::js_format!("~{}s", format::format_number(time / 1000.0, false))
-            } else {
-                format!(
-                    "~{}m {}s",
-                    (time / 60_000.0).floor(),
-                    pi_js_compat::number::math_round(time % 60_000.0 / 1000.0)
-                )
-                .into()
-            };
-            paint.fg(ThemeColor::Dim, time + " remaining · ")
-        })
-        .unwrap_or_default();
-    let count = if progress.total > 0 {
-        JsString::from(progress.done.to_string()) + paint.fg(ThemeColor::Dim, format!("/{}", progress.total).into())
-    } else {
-        JsString::default()
-    };
-    let right = if count.is_empty() {
-        JsString::default()
-    } else {
-        remaining + count
-    };
+    let right = render_loading_count(progress, paint);
     let label = layout::align_lr(
         paint.fg(ThemeColor::Text, "Parsing session logs...".into()),
         right,
@@ -61,6 +33,37 @@ pub fn render(progress: &LoadingProgress, width: usize, paint: &dyn Paint) -> Ve
         ..BoxStyle::default()
     };
     layout::border_box(&style, children, width, paint)
+}
+
+fn render_loading_count(progress: &LoadingProgress, paint: &dyn Paint) -> JsString {
+    use super::format;
+    use crate::modes::interactive::theme::ThemeColor;
+    let remaining = progress
+        .remaining_time_ms
+        .map(|time| {
+            let time = if time < 60_000.0 {
+                pi_js_compat::js_format!("~{}s", format::format_number(time / 1000.0, false))
+            } else {
+                format!(
+                    "~{}m {}s",
+                    (time / 60_000.0).floor(),
+                    pi_js_compat::number::math_round(time % 60_000.0 / 1000.0)
+                )
+                .into()
+            };
+            paint.fg(ThemeColor::Dim, time + " remaining · ")
+        })
+        .unwrap_or_default();
+    let count = if progress.total > 0 {
+        JsString::from(progress.done.to_string()) + paint.fg(ThemeColor::Dim, format!("/{}", progress.total).into())
+    } else {
+        JsString::default()
+    };
+    if count.is_empty() {
+        JsString::default()
+    } else {
+        remaining + count
+    }
 }
 
 #[cfg(test)]

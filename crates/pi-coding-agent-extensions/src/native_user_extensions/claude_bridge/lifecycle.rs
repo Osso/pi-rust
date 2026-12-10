@@ -182,29 +182,7 @@ async fn take_over_compaction(
         event.preparation.messages_to_summarize.len(),
         event.preparation.turn_prefix_messages.len()
     ))?;
-    let result = match reinject_prior_compaction_file_ops(&logs, &event.branch_entries, &mut event.preparation) {
-        Ok(()) => {
-            let stream = isolated_stream(bridge, ctx.cwd()?);
-            compact(
-                &event.preparation,
-                &model,
-                &CompactionSummaryOptions {
-                    model: &model,
-                    api_key: None,
-                    headers: None,
-                    custom_instructions: event.custom_instructions.as_ref(),
-                    signal: event.signal.clone(),
-                    thinking_level: None,
-                    stream_fn: Some(&stream),
-                    env: None,
-                    session_id: Some(ctx.session_manager()?.get_session_id().clone()),
-                },
-            )
-            .await
-            .map_err(|error| CallbackError::new(error.message().clone()))
-        }
-        Err(error) => Err(CallbackError::new(error.message)),
-    };
+    let result = run_compaction_takeover(bridge, &mut event, &ctx, &model, &logs).await?;
     match result {
         Ok(compaction) => {
             logs.debug(format!(
@@ -234,6 +212,40 @@ async fn take_over_compaction(
             }))
         }
     }
+}
+
+async fn run_compaction_takeover(
+    bridge: BridgeProvider,
+    event: &mut CompactionEvent,
+    ctx: &ExtensionContext,
+    model: &pi_ai::types::Model,
+    logs: &super::logging::Logs,
+) -> Result<Result<crate::core::compaction::CompactionResult, CallbackError>, HandlerError> {
+    Ok(
+        match reinject_prior_compaction_file_ops(logs, &event.branch_entries, &mut event.preparation) {
+            Ok(()) => {
+                let stream = isolated_stream(bridge, ctx.cwd()?);
+                compact(
+                    &event.preparation,
+                    model,
+                    &CompactionSummaryOptions {
+                        model,
+                        api_key: None,
+                        headers: None,
+                        custom_instructions: event.custom_instructions.as_ref(),
+                        signal: event.signal.clone(),
+                        thinking_level: None,
+                        stream_fn: Some(&stream),
+                        env: None,
+                        session_id: Some(ctx.session_manager()?.get_session_id().clone()),
+                    },
+                )
+                .await
+                .map_err(|error| CallbackError::new(error.message().clone()))
+            }
+            Err(error) => Err(CallbackError::new(error.message)),
+        },
+    )
 }
 
 async fn take_over_branch_summary(
@@ -277,24 +289,7 @@ async fn take_over_branch_summary(
     .await;
     match result {
         Ok(result) if result.aborted == Some(true) => Ok(Some(cancelled_tree_navigation())),
-        Ok(result) if result.error.is_none() => {
-            logs.debug(format!(
-                "session_before_tree: takeover complete summaryLen={}",
-                result.summary.as_ref().map_or(0, JsString::len)
-            ))?;
-            let details = JsValue::object([
-                ("readFiles", file_list(result.read_files)),
-                ("modifiedFiles", file_list(result.modified_files)),
-            ]);
-            Ok(Some(SessionBeforeTreeResult {
-                summary: Some(SessionTreeSummary {
-                    summary: result.summary.unwrap_or_default(),
-                    details: Some(details),
-                    usage: None,
-                }),
-                ..Default::default()
-            }))
-        }
+        Ok(result) if result.error.is_none() => complete_branch_takeover(result, &logs),
         result => {
             let error = match result {
                 Ok(result) => result.error.unwrap_or_default(),
@@ -311,6 +306,28 @@ async fn take_over_branch_summary(
             Ok(Some(cancelled_tree_navigation()))
         }
     }
+}
+
+fn complete_branch_takeover(
+    result: crate::core::compaction::branch_summarization::BranchSummaryResult,
+    logs: &super::logging::Logs,
+) -> Result<Option<SessionBeforeTreeResult>, HandlerError> {
+    logs.debug(format!(
+        "session_before_tree: takeover complete summaryLen={}",
+        result.summary.as_ref().map_or(0, JsString::len)
+    ))?;
+    let details = JsValue::object([
+        ("readFiles", file_list(result.read_files)),
+        ("modifiedFiles", file_list(result.modified_files)),
+    ]);
+    Ok(Some(SessionBeforeTreeResult {
+        summary: Some(SessionTreeSummary {
+            summary: result.summary.unwrap_or_default(),
+            details: Some(details),
+            usage: None,
+        }),
+        ..Default::default()
+    }))
 }
 
 fn cancelled_tree_navigation() -> SessionBeforeTreeResult {

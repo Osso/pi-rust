@@ -75,7 +75,26 @@ fn render_bars(
     let max_bars = (available.div_euclid(3)).max(2) as usize;
     let plot = aggregate(source, max_bars);
     let column = ((available - plot.len() as isize).div_euclid(plot.len() as isize)).max(2) as usize;
-    let mut result: Vec<_> = (0..area)
+    let mut result = render_bar_rows(&plot, area, step, max_cost, label_width, column);
+    result.push(render_axis_labels(&plot, range, hourly, column, label_width));
+    let granularity = describe_granularity(plot.len(), source.len(), hourly);
+    let granularity = paint.italic(granularity);
+    result.push(paint.fg(
+        ThemeColor::Dim,
+        JsString::from(" ".repeat(width.saturating_sub(visible_width(&granularity)))) + granularity,
+    ));
+    result
+}
+
+fn render_bar_rows(
+    plot: &[Bucket],
+    area: usize,
+    step: usize,
+    max_cost: f64,
+    label_width: usize,
+    column: usize,
+) -> Vec<JsString> {
+    (0..area)
         .rev()
         .map(|row| {
             let label = if row == 0 || row % step == 0 {
@@ -100,12 +119,15 @@ fn render_bars(
             );
             label + bars
         })
-        .collect();
+        .collect()
+}
+
+fn render_axis_labels(plot: &[Bucket], range: &JsString, hourly: bool, column: usize, label_width: usize) -> JsString {
     let labels = (0..plot.len()).map(|index| {
         let label = if hourly {
-            hour_label(&plot, index)
+            hour_label(plot, index)
         } else {
-            date_label(&plot, index, range)
+            date_label(plot, index, range)
         };
         let remaining = (column + 1).saturating_sub(label.len());
         js_format!(
@@ -115,14 +137,7 @@ fn render_bars(
             "─".repeat(remaining - remaining / 2)
         )
     });
-    result.push(JsString::from(" ".repeat(label_width + 1)) + "└─" + JsString::join(labels, ""));
-    let granularity = describe_granularity(plot.len(), source.len(), hourly);
-    let granularity = paint.italic(granularity);
-    result.push(paint.fg(
-        ThemeColor::Dim,
-        JsString::from(" ".repeat(width.saturating_sub(visible_width(&granularity)))) + granularity,
-    ));
-    result
+    JsString::from(" ".repeat(label_width + 1)) + "└─" + JsString::join(labels, "")
 }
 
 fn describe_granularity(plot_len: usize, source_len: usize, hourly: bool) -> JsString {
