@@ -220,7 +220,7 @@ Frozen :220–229 has no catch around beforeSessionInvalidate: a throw at :226 s
 
 `None` host executor runs inline (print/RPC/non-interactive); interactive scheduling uses only the existing UI request drain and `spawn_local`. The owning thread drains older enqueued worker submissions before spawning its own; this also lets shutdown complete after the main UI loop exits. Captured ThreadId prevents a different thread's TLS mode ID from selecting the wrong owner. Runtime UI request handlers spawn instead of blocking that drain. No state mutex guard crosses an await or callback; the runtime's private permit remains the only transition authority. `dispose` now returns CallbackError on host-delivery failure; print/RPC/interactive awaited-without-catch disposal reaches shared `throw_callback_uncaught` at their process boundaries, matching frozen print-mode.ts:61, rpc-mode.ts:735 shutdown and interactive-mode.ts:5147/5163. Example/test callers explicitly assert success.
 
-`ui_tests::worker_relocation_rebinds_interactive_session_on_ui_owner` drives the actual Send extension runner prepare→activate path from a separate OS thread/runtime, then asserts live cwd and replacement UI extension binding before activation resolves. RED `runtime-ui-worker-red.log`: outgoing cwd remained mounted; GREEN `runtime-ui-worker-green.log`: replacement bound successfully.
+`ui_tests::coordination_and_relocation::worker_relocation_rebinds_interactive_session_on_ui_owner` drives the actual Send extension runner prepare→activate path from a separate OS thread/runtime, then asserts live cwd and replacement UI extension binding before activation resolves. RED `runtime-ui-worker-red.log`: outgoing cwd remained mounted; GREEN `runtime-ui-worker-green.log`: replacement bound successfully.
 
 `ui_tests::runtime_rebind_holds_gate_and_preserves_worker_owner_submission_order` compares frozen :167–185/:277–285/:411–415 through `oracle/agent-session-runtime-rebind-oracle.mts` with real native runtime and capture-terminal mode. First rebind is suspended; a worker submission is queued before a UI-owner submission. Neither enters before release; hooks finish first→worker→owner and run on the UI thread. **Characterization, no RED by design**, approved by main after missing-hook RED above. Log `runtime-ui-rebind-order.log`. This proves gate/scheduler order, not all rebind UI side effects.
 
@@ -261,7 +261,7 @@ CallbackError carriers. Logs: `/tmp/pi-rust-repin-lossless-interactive/`.
   while holding the manager guard for `newSession`, which deadlocked on the
   in-memory fork path. The TypeScript source reads `sessionFile` through the
   manager getter, so this is a port bug, not a source discrepancy. Covered by
-  `ui_tests::fork_selector_forks_from_the_selected_user_message`.
+  `ui_tests::fork_and_model_scope::fork_selector_forks_from_the_selected_user_message`.
 
 ## Behavior
 

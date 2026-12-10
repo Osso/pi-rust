@@ -10,6 +10,6 @@ Common-pin `interactive-mode.ts` event handling must preserve these visible resu
 
 - Session replay shows tool completion time from the recorded result timestamp, or the recorded failed/aborted assistant timestamp. An empty recorded assistant error uses `Error` for its tool row; aborted records use the frozen abort message.
 - Do not emit a `Thought for …` duration line before a `wait_agent`-only turn because that tool renders no result row.
-- Status, `Warning:`, `Error:` and extension-error lines (including extension `notify` messages such as `/jobs`) remove terminal escape sequences and control characters other than tabs and line feeds, because they carry provider, tool, path and job text (`ui_tests::status_warning_and_error_lines_drop_terminal_sequences`).
+- Status, `Warning:`, `Error:` and extension-error lines (including extension `notify` messages such as `/jobs`) remove terminal escape sequences and control characters other than tabs and line feeds, because they carry provider, tool, path and job text (`ui_tests::terminal_text::status_warning_and_error_lines_drop_terminal_sequences`).
 
 Proof uses actual frozen and native mode instances with matching event inputs, complete chat/tail/status UTF-16 frames at widths 25 and 120, and terminal-progress calls. These bounded handler tests do not establish whole-mode event or input parity.

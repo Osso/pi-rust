@@ -23,11 +23,11 @@ Interactive input distinguishes commands from literal prompts. [Traceability](..
 
 ## Tests asserting this spec
 
-- `interactive_mode::ui_tests::builtin_command_separators_normalize_before_dispatch_and_keep_history_raw`: real `/name` dispatch from a newline-separated submission, raw history preservation, and unchanged unknown-command input.
+- `interactive_mode::ui_tests::session_commands::builtin_command_separators_normalize_before_dispatch_and_keep_history_raw`: real `/name` dispatch from a newline-separated submission, raw history preservation, and unchanged unknown-command input.
 - `suite_core_5::slash_commands::builtin_separator_normalization_matches_frozen_whitespace_and_name_rules`: newline, tab, FEFF, multiline arguments, and unchanged non-built-in/path text.
-- `interactive_mode::ui_tests::unsupported_builtin_arguments_and_old_aliases_are_literal_prompts`: native submission forwards the exact inputs and preserves session identity.
-- `interactive_mode::ui_tests::literal_command_sequence_accepts_eighteen_then_rejects_unknown_command`: original 19-input sequence through session prompt validation; asserts every accepted prefix, error frame and session identity.
-- `interactive_mode::ui_tests::autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases`: autocomplete collision and alias behavior.
+- `interactive_mode::ui_tests::renderer_and_footer::unsupported_builtin_arguments_and_old_aliases_are_literal_prompts`: native submission forwards the exact inputs and preserves session identity.
+- `interactive_mode::ui_tests::renderer_and_footer::literal_command_sequence_accepts_eighteen_then_rejects_unknown_command`: original 19-input sequence through session prompt validation; asserts every accepted prefix, error frame and session identity.
+- `interactive_mode::ui_tests::editor_input_and_autocomplete::autocomplete_hides_templates_taken_by_extension_commands_and_keeps_aliases`: autocomplete collision and alias behavior.
 
 ## Known gaps (current cycle)
 

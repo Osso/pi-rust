@@ -19,8 +19,8 @@ Restore the editor container and focus after a dialog closes. [Traceability](../
 
 ## Tests asserting this spec
 
-- `interactive_mode::ui_tests::editor_dialog_restore_preserves_mutated_children_and_absent_focus`: repeated restoration, exact UTF-16 child frames, restored focus (including no focus), and terminal repaint.
-- `interactive_mode::ui_tests::extension_dialog_restores_previous_editor_children_and_focus`: actual nested input lifecycle.
+- `interactive_mode::ui_tests::renderer_and_footer::editor_dialog_restore_preserves_mutated_children_and_absent_focus`: repeated restoration, exact UTF-16 child frames, restored focus (including no focus), and terminal repaint.
+- `interactive_mode::ui_tests::coordination_and_relocation::extension_dialog_restores_previous_editor_children_and_focus`: actual nested input lifecycle.
 - Existing extension select/custom component tests cover normal restoration, overlay and factory-error ordering.
 
 ## Known gaps (current cycle)

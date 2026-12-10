@@ -20,7 +20,7 @@ Render errors and warnings in the interactive transcript. [Proof and caller audi
 
 ## Tests asserting this spec
 
-- `ui_tests::diagnostic_frames_preserve_padding_prefix_and_raw_utf16` — exact ANSI/UTF-16 frames for errors and warnings at width 120, and exact ANSI wrapping at width 10.
+- `ui_tests::renderer_and_footer::diagnostic_frames_preserve_padding_prefix_and_raw_utf16` — exact ANSI/UTF-16 frames for errors and warnings at width 120, and exact ANSI wrapping at width 10.
 - Login frames: `ui_tests::{login_command_requires_exact_oauth_id_and_preserves_unknown_text, login_options_*, oauth_*, authentication_completion_*, anthropic_subscription_warning_branches_match_frozen}` (9/9 pass, 2026-12-04).
 
 ## Known gaps (current cycle)

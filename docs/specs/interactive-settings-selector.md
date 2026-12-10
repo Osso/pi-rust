@@ -11,7 +11,7 @@ Port the frozen `coding-agent/src/modes/interactive/components/settings-selector
 - [x] Retain themed Text/SelectList/SettingsList instances for each submenu lifetime; preview, rollback, automatic/single selection and invalidation match these sequences.
 - [x] Expose the same live settings list used by inherited Container rendering.
 - [x] A row change is saved to the global settings file. When a trusted project `.pi/settings.json` sets the same key (`ROW_SETTINGS_KEYS`), the row keeps the effective project value, side effects use the effective value, and a status says `Saved globally, but <key> in the project's .pi/settings.json still applies` (Supervisor-approved 2026-12-09, QA round 100).
-- [x] A row change is written at once; when the write fails (for example a read-only settings directory), a warning `(save, global settings) <error>` appears right away instead of at the next `/reload` (`ui_tests::settings_row_change_warns_when_the_save_fails`).
+- [x] A row change is written at once; when the write fails (for example a read-only settings directory), a warning `(save, global settings) <error>` appears right away instead of at the next `/reload` (`ui_tests::reload_and_settings::settings_row_change_warns_when_the_save_fails`).
 
 ## How it works
 

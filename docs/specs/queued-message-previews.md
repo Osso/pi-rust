@@ -25,8 +25,8 @@ Preserve frozen `4f9e6f8a4` display queue provenance and coordination visibility
 
 - `tests/agent_session.rs::queued_previews_keep_input_provenance_and_are_non_consuming_snapshots`: real streaming queue/snapshot boundary.
 - `tests/coordination_visibility.rs`: pinned helper differential and raw-envelope case.
-- `interactive_mode::ui_tests::hidden_coordination_queue_keeps_user_input_and_delivery_intact`: real UI/session integration.
-- `interactive_mode::ui_tests::local_follow_up_preview_never_takes_a_sender_from_its_text`: editor follow-up vs extension follow-up rows while streaming.
+- `interactive_mode::ui_tests::coordination_and_relocation::hidden_coordination_queue_keeps_user_input_and_delivery_intact`: real UI/session integration.
+- `interactive_mode::ui_tests::coordination_and_relocation::local_follow_up_preview_never_takes_a_sender_from_its_text`: editor follow-up vs extension follow-up rows while streaming.
 
 ## Known gaps (current cycle)
 

@@ -9,7 +9,7 @@ Agent-session prompt images follow frozen `agent-session.ts`: omission and an ex
 - [x] Omit images in the input hook for text-only steering and follow-up messages delivered from the interactive compaction queue.
 - [x] Preserve optional images at initial print/interactive prompt callers.
 - [x] Preserve optional images through real RPC stdin/stdout `prompt`, `steer`, and `follow_up` commands and registered input extensions.
-- [x] When a user message with images starts and the current model accepts only text, the TUI shows `Warning: <model> does not support images; it saw a placeholder instead` and print mode writes the same line to stderr before the initial prompt; stdout and the provider request do not change (Supervisor-approved 2026-12-08, QA r83). Tests: `ui_tests::image_prompt_for_a_text_only_model_shows_a_warning`, `print_mode_wire::print_text_warns_on_stderr_when_the_model_cannot_see_initial_images`.
+- [x] When a user message with images starts and the current model accepts only text, the TUI shows `Warning: <model> does not support images; it saw a placeholder instead` and print mode writes the same line to stderr before the initial prompt; stdout and the provider request do not change (Supervisor-approved 2026-12-08, QA r83). Tests: `ui_tests::startup_notices_and_activity::image_prompt_for_a_text_only_model_shows_a_warning`, `print_mode_wire::print_text_warns_on_stderr_when_the_model_cannot_see_initial_images`.
 
 ## How it works
 

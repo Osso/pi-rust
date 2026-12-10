@@ -13,7 +13,7 @@ Session display names follow the authorized [common source pin](../porting/sourc
 - [x] Let persisted name writes take an optional expected revision. An omitted revision writes unconditionally; `null` writes only when no name is stored; a number writes only when it matches the current revision. Return `{name, hasStoredValue, written, revision}`. Metadata snapshots with no name preserve the stored name and revision.
 - [x] Emit `session_info_changed` only after a write succeeds. A stale write adopts the current stored name and emits no event.
 - [x] Track the autoname tool's last successful revision per session. Refuse stale writes after an external rename, clear, or same-title write.
-- [x] Store names as given, but show each C0, DEL and C1 control character as a space wherever the TUI displays a name (terminal title, both footers, `/name`, `/session`, the session selector), so a name cannot emit a terminal control sequence (`ui_tests::session_name_control_characters_are_blanked_on_screen`, `default_footer_extension::footer_blanks_control_characters_in_the_session_name`).
+- [x] Store names as given, but show each C0, DEL and C1 control character as a space wherever the TUI displays a name (terminal title, both footers, `/name`, `/session`, the session selector), so a name cannot emit a terminal control sequence (`ui_tests::terminal_text::session_name_control_characters_are_blanked_on_screen`, `default_footer_extension::footer_blanks_control_characters_in_the_session_name`).
 
 ## How it works
 

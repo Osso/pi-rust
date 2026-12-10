@@ -139,9 +139,9 @@ variability is an accepted verification limitation, not an all-green result.
 | `pi-coding-agent / differential_tree_selector` | `tree_terminal_height_numbers_match_frozen` | pass → fail | FLAKY |
 | `pi-coding-agent / example_file_trigger` | `private_watch_injects_clears_ignores_blank_and_preserves_failure_match_ts` | fail → pass | FLAKY |
 | `pi-coding-agent / host_relay_resident` | `spawn_failure_is_logged_like_frozen_without_executing_any_ssh` | fail → pass | FLAKY |
-| `pi-coding-agent-interactive / lib` | `modes::interactive::interactive_mode::ui_tests::fork_selector_forks_from_the_selected_user_message` | pass → fail | FLAKY |
+| `pi-coding-agent-interactive / lib` | `modes::interactive::interactive_mode::ui_tests::fork_and_model_scope::fork_selector_forks_from_the_selected_user_message` | pass → fail | FLAKY |
 | `pi-coding-agent-interactive / lib` | `modes::interactive::interactive_mode::ui_tests::header_startup_and_registration_frames_match_frozen_expandability` | pass → fail | FLAKY |
-| `pi-coding-agent-interactive / lib` | `modes::interactive::interactive_mode::ui_tests::tree_selector_navigates_to_the_selected_entry` | fail → pass | FLAKY |
+| `pi-coding-agent-interactive / lib` | `modes::interactive::interactive_mode::ui_tests::tree_navigation::tree_selector_navigates_to_the_selected_entry` | fail → pass | FLAKY |
 
 ## Additional introspection-only flake
 
@@ -161,7 +161,7 @@ The interactive lane repaired the shared fixture stream collision, JavaScript/se
 
 The unchanged `pi-coding-agent-interactive --lib` binary stalled with these two tests still active:
 
-- `modes::interactive::interactive_mode::ui_tests::hidden_coordination_queue_keeps_user_input_and_delivery_intact`
+- `modes::interactive::interactive_mode::ui_tests::coordination_and_relocation::hidden_coordination_queue_keeps_user_input_and_delivery_intact`
 - `modes::interactive::interactive_mode::ui_tests::reload_while_streaming_matches_frozen_warning`
 
 Both names appear in `/tmp/test-consolidate-proof/baseline-hang-stack-full.log`; both were parked in Tokio. The reload test retained its `interactive-reload-busy-oracle.mts` child. Parent approval permits a 600-second binary timeout for the after run as well. The baseline sandbox was terminated after the stall was diagnosed so `--no-fail-fast` could complete the other packages. This is an unchanged-library blocker, not a consolidation result.
