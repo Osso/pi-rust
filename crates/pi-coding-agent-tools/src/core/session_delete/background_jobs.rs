@@ -52,7 +52,13 @@ fn read_running_background_jobs(db: &JsString, path: &JsString) -> Result<Vec<Ag
     let state = read_multi_agent_state(db, path)
         .map_err(|error| js_format!("Cannot read background jobs of {}: {}", path, error.message()))?;
     let mut jobs = Vec::new();
-    for agent in state.map(|state| state.agents).unwrap_or_default() {
+    // Only detached rows can be background jobs; other agent rows are not parsed here.
+    let detached = state
+        .map(|state| state.agents)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|agent| agent.get("detached").and_then(|value| value.as_bool()) == Some(true));
+    for agent in detached {
         let agent: AgentSnapshot = js_json::from_value(&agent)
             .map_err(|error| js_format!("Cannot read background jobs of {}: {}", path, error.to_string()))?;
         if is_active_lifecycle(agent.lifecycle) && is_detached_runtime_agent(&agent) {
