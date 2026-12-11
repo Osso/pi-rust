@@ -35,7 +35,8 @@ use super::shared::{
     ChildAgentSessionFactory, is_explore_consultation,
 };
 
-pub const MAX_GOAL_OBJECTIVE_CHARS: usize = 10_000;
+/// The longest goal objective or child prompt, in UTF-16 units.
+pub const MAX_GOAL_OBJECTIVE_UTF16_UNITS: usize = 10_000;
 
 mod child_session;
 mod inheritance;
@@ -89,7 +90,7 @@ pub fn validate_goal_objective(prompt: impl Into<JsString>) -> GoalObjectiveVali
         };
     }
     let length = objective.len();
-    if length > MAX_GOAL_OBJECTIVE_CHARS {
+    if length > MAX_GOAL_OBJECTIVE_UTF16_UNITS {
         return GoalObjectiveValidation {
             objective: None,
             length: Some(length),
@@ -501,10 +502,8 @@ pub fn spawn_prompt_validation_message(validation: &GoalObjectiveValidation) -> 
     match validation.reason {
         Some(GoalObjectiveFailure::Empty) => "spawn_agent requires a non-empty prompt".to_owned(),
         Some(GoalObjectiveFailure::TooLong) | None => format!(
-            "spawn_agent prompt too long ({} > {MAX_GOAL_OBJECTIVE_CHARS} chars)",
-            validation
-                .length
-                .map_or_else(|| "undefined".to_owned(), |length| length.to_string())
+            "spawn_agent prompt too long ({} > {MAX_GOAL_OBJECTIVE_UTF16_UNITS} UTF-16 units)",
+            validation.length.unwrap_or_default()
         ),
     }
 }
@@ -512,13 +511,13 @@ pub fn spawn_prompt_validation_message(validation: &GoalObjectiveValidation) -> 
 pub fn background_prompt_validation_message(validation: &GoalObjectiveValidation) -> String {
     match validation.reason {
         Some(GoalObjectiveFailure::Empty) => "Usage: /bg <prompt>".to_owned(),
-        Some(GoalObjectiveFailure::TooLong) | None => format!(
-            "Objective too long ({} > {MAX_GOAL_OBJECTIVE_CHARS} chars)",
-            validation
-                .length
-                .map_or_else(|| "undefined".to_owned(), |length| length.to_string())
-        ),
+        Some(GoalObjectiveFailure::TooLong) | None => objective_too_long_message(validation.length.unwrap_or_default()),
     }
+}
+
+/// The error for a goal or background objective longer than the limit; `length` counts UTF-16 units.
+pub fn objective_too_long_message(length: usize) -> String {
+    format!("Objective too long ({length} > {MAX_GOAL_OBJECTIVE_UTF16_UNITS} UTF-16 units)")
 }
 
 #[cfg(test)]

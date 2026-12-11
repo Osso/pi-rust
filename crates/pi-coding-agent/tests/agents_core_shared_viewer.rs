@@ -6,7 +6,7 @@ use std::sync::Arc;
 use pi_agent_core::AgentToolResult;
 use pi_coding_agent::bundled_extensions::agents_core::runtime_utils::create_failed_mailbox_message;
 use pi_coding_agent::bundled_extensions::agents_core::session_factories::{
-    MAX_GOAL_OBJECTIVE_CHARS, background_prompt_validation_message, spawn_prompt_validation_message,
+    MAX_GOAL_OBJECTIVE_UTF16_UNITS, background_prompt_validation_message, spawn_prompt_validation_message,
     validate_goal_objective,
 };
 use pi_coding_agent::bundled_extensions::agents_core::shared::{

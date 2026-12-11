@@ -625,7 +625,7 @@ async fn invalid_prompts_fail_before_session_creation() {
         .await
         .err()
         .expect("long prompt");
-    assert_eq!(too_long, "spawn_agent prompt too long (10001 > 10000 chars)");
+    assert_eq!(too_long, "spawn_agent prompt too long (10001 > 10000 UTF-16 units)");
     assert_eq!(*captured.calls.lock().expect("calls"), 0);
 
     let validation = validate_goal_objective("   ");

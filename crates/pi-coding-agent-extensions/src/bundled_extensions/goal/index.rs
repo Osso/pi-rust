@@ -62,7 +62,6 @@ use command::register_goal_command;
 use idle::create_idle_goal_scheduler;
 use runtime::create_goal_extension_runtime;
 
-const MAX_OBJECTIVE_CHARS: usize = 10_000;
 const RESERVED_GOAL_OBJECTIVES: [&str; 7] = ["set", "pause", "resume", "clear", "status", "complete", "continue"];
 
 fn text_result(text: impl Into<JsString>, details: Value) -> AgentToolResult {

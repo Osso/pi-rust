@@ -457,7 +457,7 @@ async fn rejects_objectives_longer_than_ten_thousand_utf16_units() {
         records
             .notifications
             .iter()
-            .any(|(message, _)| message == "Objective too long (10001 > 10000 chars)")
+            .any(|(message, _)| message == "Objective too long (10001 > 10000 UTF-16 units)")
     );
 }
 

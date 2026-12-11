@@ -47,28 +47,28 @@ fn goal_objective_validation_matches_js_trim_and_utf16_length() {
     assert!(trimmed.ok);
     assert_eq!(trimmed.objective, Some(JsString::from("do the thing")));
 
-    let exact = "a".repeat(MAX_GOAL_OBJECTIVE_CHARS);
+    let exact = "a".repeat(MAX_GOAL_OBJECTIVE_UTF16_UNITS);
     assert!(validate_goal_objective(&exact).ok);
 
-    let oversized = "a".repeat(MAX_GOAL_OBJECTIVE_CHARS + 1);
+    let oversized = "a".repeat(MAX_GOAL_OBJECTIVE_UTF16_UNITS + 1);
     let too_long = validate_goal_objective(&oversized);
     assert!(!too_long.ok);
     assert_eq!(too_long.reason_str(), Some("too_long"));
     assert_eq!(
         spawn_prompt_validation_message(&too_long),
-        "spawn_agent prompt too long (10001 > 10000 chars)"
+        "spawn_agent prompt too long (10001 > 10000 UTF-16 units)"
     );
     assert_eq!(
         background_prompt_validation_message(&too_long),
-        "Objective too long (10001 > 10000 chars)"
+        "Objective too long (10001 > 10000 UTF-16 units)"
     );
 
     // JS `String.length` counts UTF-16 code units.
-    let emoji = "😀".repeat(MAX_GOAL_OBJECTIVE_CHARS / 2 + 1);
+    let emoji = "😀".repeat(MAX_GOAL_OBJECTIVE_UTF16_UNITS / 2 + 1);
     let emoji_validation = validate_goal_objective(&emoji);
     assert_eq!(
         emoji_validation.length,
-        Some(MAX_GOAL_OBJECTIVE_CHARS + 2),
+        Some(MAX_GOAL_OBJECTIVE_UTF16_UNITS + 2),
         "emoji length uses UTF-16 units"
     );
 }

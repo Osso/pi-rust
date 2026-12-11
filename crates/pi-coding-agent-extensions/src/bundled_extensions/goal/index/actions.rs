@@ -1,6 +1,9 @@
 //! `manage_goal` tool actions: set, pause, resume, complete, clear and status.
 
 use super::*;
+use crate::bundled_extensions::agents_core::session_factories::{
+    MAX_GOAL_OBJECTIVE_UTF16_UNITS, objective_too_long_message,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SetGoalResult {
@@ -22,10 +25,10 @@ fn validate_goal_objective(objective: &JsString) -> Option<SetGoalResult> {
             goal: None,
         });
     }
-    if objective.len() > MAX_OBJECTIVE_CHARS {
+    if objective.len() > MAX_GOAL_OBJECTIVE_UTF16_UNITS {
         return Some(SetGoalResult {
             ok: false,
-            message: format!("Objective too long ({} > {MAX_OBJECTIVE_CHARS} chars)", objective.len()).into(),
+            message: objective_too_long_message(objective.len()).into(),
             severity: NotifyType::Error,
             goal: None,
         });
