@@ -279,7 +279,12 @@ impl Parser {
             }
             Some(token) => self.unexpected_token_with_context(token),
         };
-        JsonParseError { message }
+        self.error_with_message(message)
+    }
+
+    fn error_with_message(&self, message: JsString) -> JsonParseError {
+        let (line, column) = self.line_and_column();
+        JsonParseError { message, line, column }
     }
 
     fn unexpected_token_with_context(&self, token: u16) -> JsString {
@@ -308,12 +313,14 @@ impl Parser {
     /// A V8 message carrying `at position N (line L column C)`; positions count UTF-16 units.
     pub(super) fn error_at(&self, message: &str) -> JsonParseError {
         let (line, column) = self.line_and_column();
+        let message = format!(
+            "{message} at position {} (line {line} column {column})",
+            self.utf16_position()
+        );
         JsonParseError {
-            message: format!(
-                "{message} at position {} (line {line} column {column})",
-                self.utf16_position()
-            )
-            .into(),
+            message: message.into(),
+            line,
+            column,
         }
     }
 

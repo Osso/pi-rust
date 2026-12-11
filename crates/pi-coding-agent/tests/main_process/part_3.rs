@@ -40,6 +40,31 @@ fn startup_warns_once_about_unreadable_auth_storage_without_echoing_it() {
     }
 }
 
+/// QA r144 EEB-2: the JSON.parse message would quote a literal `apiKey` from models.json.
+#[test]
+fn startup_reports_malformed_models_json_without_echoing_it() {
+    let fixture = fixture();
+    let models_path = fixture.agent_dir.join("models.json");
+    let content = r#"{"providers":{"mock":{"baseUrl":"http://x","apiKey":SECRETKEY99}}}"#;
+    std::fs::write(&models_path, content).unwrap();
+    let args = [
+        "--list-models",
+        "not-a-real-model-4b17",
+        "--offline",
+        "--no-supervisor",
+        "--no-session",
+    ];
+    let output = run_rust(&fixture, &args);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let expected = format!(
+        "Warning: models.json error: Failed to parse models.json: not valid JSON (line 1 column 53)\n\nFile: {}\n",
+        models_path.display()
+    );
+    assert_eq!(output.stderr.matches(&expected).count(), 1, "{}", output.stderr);
+    assert!(!output.stderr.contains("SECRETKEY"), "{}", output.stderr);
+    assert!(!output.stdout.contains("SECRETKEY"), "{}", output.stdout);
+}
+
 #[test]
 fn startup_warns_once_about_malformed_global_settings() {
     let fixture = fixture();

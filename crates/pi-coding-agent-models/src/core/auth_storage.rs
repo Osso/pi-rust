@@ -119,14 +119,15 @@ pub(crate) fn stringify_auth_rejection(
 pub type AuthStorageData = js_json::JsObject;
 use js_json::{JsObject, JsString, JsValue};
 
+/// The JSON.parse message can quote stored credentials, so a parse failure never carries it.
 fn parse_auth_data(content: Option<&str>) -> Result<AuthStorageData, StorageError> {
     let Some(content) = content.filter(|s| !s.is_empty()) else {
         return Ok(JsObject::new());
     };
-    let value = js_json::parse_lossless(content).map_err(|error| {
+    let value = js_json::parse_lossless(content).map_err(|_| {
         StorageError::from(NativeNodeError::from_constructor(
             NativeErrorClass::SyntaxError,
-            error.into_message(),
+            "Auth storage is not valid JSON",
         ))
     })?;
     value

@@ -383,3 +383,83 @@ async fn logout_selector_removes_the_stored_api_key() {
         })
         .await;
 }
+
+/// QA r144 EEB-2: a malformed auth.json must not leak stored key text through /login or /logout errors.
+#[tokio::test(flavor = "current_thread")]
+async fn login_and_logout_errors_hide_malformed_auth_storage_contents() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let backend = Arc::new(crate::core::auth_storage::InMemoryAuthStorageBackend::new());
+            backend.set_value(Some(r#"{"faux":{"type":"api_key","key":"faux-key"}}"#.to_owned()));
+            let (mode, terminal, run, _temp) = start_with_auth_backend(backend.clone()).await;
+            backend.set_value(Some(r#"{"other":{"type":"api_key","key":SECRETVALUE123}}"#.to_owned()));
+
+            submit_faux_api_key_login(&terminal).await;
+            assert_terminal_shows(
+                &mode,
+                &terminal,
+                "Failed to save API key for faux: Auth storage is not valid JSON",
+            )
+            .await;
+            assert!(!terminal.borrow().output().contains("SECRETVALU"));
+            terminal.borrow_mut().writes.clear();
+            submit_faux_logout(&terminal).await;
+            assert_terminal_shows(&mode, &terminal, "Logout failed: Auth storage is not valid JSON").await;
+
+            mode.shutdown_requested.set(true);
+            let result = tokio::time::timeout(Duration::from_secs(5), run).await;
+            result
+                .expect("interactive shutdown")
+                .expect("interactive task")
+                .expect("interactive result");
+            assert!(!terminal.borrow().output().contains("SECRETVALU"));
+            assert!(!chat_text(&mode).contains("SECRETVALU"));
+        })
+        .await;
+}
+
+type RunningMode = (
+    Rc<InteractiveMode>,
+    Rc<RefCell<CaptureTerminal>>,
+    tokio::task::JoinHandle<Result<(), CallbackError>>,
+    tempfile::TempDir,
+);
+
+async fn start_with_auth_backend(backend: Arc<crate::core::auth_storage::InMemoryAuthStorageBackend>) -> RunningMode {
+    let registry = ModelRegistry::in_memory(AuthStorage::from_storage(backend)).unwrap();
+    let setup = TestModeSetup {
+        model_registry: Some(registry),
+        ..Default::default()
+    };
+    let (mode, terminal, _faux, temp) = build_mode_with_setup(setup).await;
+    mode.settings_mut(|settings| settings.set_quiet_startup(true));
+    let run = tokio::task::spawn_local(Rc::clone(&mode).run());
+    assert!(wait_for_terminal_text(&terminal, "faux-1").await, "startup");
+    (mode, terminal, run, temp)
+}
+
+async fn assert_terminal_shows(mode: &Rc<InteractiveMode>, terminal: &RefCell<CaptureTerminal>, text: &str) {
+    assert!(
+        wait_for_terminal_text(terminal, text).await,
+        "{text}: {:?}",
+        chat_text(mode)
+    );
+}
+
+async fn submit_faux_api_key_login(terminal: &RefCell<CaptureTerminal>) {
+    terminal.borrow_mut().send_read(b"/login\r");
+    assert!(wait_for_terminal_text(terminal, "Select authentication method").await);
+    terminal.borrow_mut().send_read(b"\x1b[B\r");
+    assert!(wait_for_terminal_text(terminal, "Select provider to configure").await);
+    terminal.borrow_mut().send_read(b"faux");
+    assert!(wait_for_terminal_text(terminal, "→ faux").await);
+    terminal.borrow_mut().send_read(b"\r");
+    assert!(wait_for_terminal_text(terminal, "Enter API key:").await);
+    terminal.borrow_mut().send_read(b"new-key\r");
+}
+
+async fn submit_faux_logout(terminal: &RefCell<CaptureTerminal>) {
+    terminal.borrow_mut().send_read(b"/logout\r");
+    assert!(wait_for_terminal_text(terminal, "→ faux").await);
+    terminal.borrow_mut().send_read(b"\r");
+}

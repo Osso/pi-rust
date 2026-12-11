@@ -360,9 +360,17 @@ const SPECIAL_SOURCES: [&str; 4] = ["[object Object]", "undefined", "Infinity", 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JsonParseError {
     message: JsString,
+    line: usize,
+    column: usize,
 }
 
 impl JsonParseError {
+    /// 1-based line and UTF-16 column where parsing failed. Unlike the message, this never
+    /// quotes the source, which can hold credentials.
+    pub fn line_and_column(&self) -> (usize, usize) {
+        (self.line, self.column)
+    }
+
     /// Borrow the lossless JavaScript error message.
     pub fn message(&self) -> &JsString {
         &self.message

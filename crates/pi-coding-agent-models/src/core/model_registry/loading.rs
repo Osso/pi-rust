@@ -112,10 +112,7 @@ impl ModelRegistry {
         }
         let bytes = std::fs::read(os_path)
             .map_err(|error| self.load_error(&pi_js_compat::node_fs::node_read_error(&error, path)))?;
-        // Node's UTF-8 file ingress repairs malformed bytes before JSON.parse.
-        let content = String::from_utf8_lossy(&bytes);
-        let value = js_json::parse_lossless(crate::utils::json::strip_json_comments(&content))
-            .map_err(|error| js_format!("Failed to parse models.json: {}\n\nFile: {}", error.to_string(), path))?;
+        let value = parse_models_json(&bytes, path)?;
         let errors = pi_ai::utils::validation::schema_error_lines(&schema::models_config_schema().into(), &value);
         if !errors.is_empty() {
             return Err(js_format!(
@@ -140,6 +137,21 @@ impl ModelRegistry {
             self.models_path.as_ref().expect("custom models have a path")
         )
     }
+}
+
+/// The JSON.parse message can quote literal `apiKey` values, so a parse failure shows only its location.
+fn parse_models_json(bytes: &[u8], path: &JsString) -> Result<JsValue, JsString> {
+    // Node's UTF-8 file ingress repairs malformed bytes before JSON.parse.
+    let content = String::from_utf8_lossy(bytes);
+    js_json::parse_lossless(crate::utils::json::strip_json_comments(&content)).map_err(|error| {
+        let (line, column) = error.line_and_column();
+        js_format!(
+            "Failed to parse models.json: not valid JSON (line {} column {})\n\nFile: {}",
+            line,
+            column,
+            path
+        )
+    })
 }
 
 fn store_provider_request_configs(state: &mut RegistryState, providers: &JsObject) {
