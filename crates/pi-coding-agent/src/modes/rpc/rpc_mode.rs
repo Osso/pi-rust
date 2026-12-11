@@ -2,6 +2,7 @@
 //! session events on stdout. Shutdown exits the process.
 
 mod agents;
+mod background_job;
 mod info;
 mod input;
 mod prompt;

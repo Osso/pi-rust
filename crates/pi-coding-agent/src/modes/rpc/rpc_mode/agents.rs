@@ -57,6 +57,9 @@ fn list_agent_messages_response(
     let messages = read_agent_messages(&agent, session_dir)?;
     let mut data = pi_js_compat::js_json!({"messages":serialize(&messages)?});
     let fields = data.as_object_mut().expect("data is an object");
+    if let Some(job) = super::background_job::background_job_value(&agent) {
+        fields.insert("backgroundJob".into(), job);
+    }
     // Both come from the child's live runtime in this process; absent for finished, remote or unknown children.
     if let Some(child) = live_child(controls, &agent_id) {
         if let Some(usage) = child.context_usage() {
