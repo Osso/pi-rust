@@ -53,6 +53,8 @@ Federation lets two Unix users' `pi server` daemons exchange runtime-mailbox **m
 
 ## Privileged host setup
 
+Only on a host where more than one Unix user runs a Pi daemon (agent-server: osso and allison). A single-user host (aso) leaves `server.federation` unset and has no `pi-federation` group, directory or tmpfiles rule (user decision 2026-12-10).
+
 - Create group `pi-federation` and add `osso` and `allison`.
 - Create `/run/pi-federation` as `root:pi-federation` mode `3770` through `/etc/tmpfiles.d/pi-federation.conf`.
 - Restart both users' systemd user managers (`user@1000`, `user@1001`) once so the daemons get the new supplementary group. This stops their running pi sessions; schedule it with the user.
