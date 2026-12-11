@@ -302,43 +302,14 @@ impl InteractiveMode {
             theme.bold(theme.fg(ThemeColor::Accent, &crate::config::package_config().app_name))
                 + theme.fg(ThemeColor::Dim, &js_format!(" v{}", self.version))
         });
-        let separator = with_theme(|theme| theme.fg(ThemeColor::Muted, " · "));
-        let compact_instructions = key_hint("app.interrupt", "interrupt")
-            + &separator
-            + raw_key_hint(
-                js_format!("{}/{}", key_text("app.clear"), key_text("app.exit")),
-                "clear/exit",
-            )
-            + &separator
-            + raw_key_hint("/", "commands")
-            + &separator
-            + raw_key_hint("!", "bash")
-            + &separator
-            + key_hint("app.tools.expand", "more");
-        let compact_onboarding = with_theme(|theme| {
-            theme.fg(
-                ThemeColor::Dim,
-                &js_format!(
-                    "Press {} to show full startup help and loaded resources.",
-                    key_text("app.tools.expand")
-                ),
-            )
-        });
-        let expanded_instructions = Self::expanded_startup_instructions();
         let onboarding = with_theme(|theme| {
             theme.fg(
                 ThemeColor::Dim,
                 "Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.",
             )
         });
-        let collapsed = js_format!(
-            "{}\n{}\n{}\n\n{}",
-            logo,
-            compact_instructions,
-            compact_onboarding,
-            onboarding
-        );
-        let expanded = js_format!("{}\n{}\n\n{}", logo, expanded_instructions, onboarding);
+        let collapsed = js_format!("{}\n{}\n\n{}", logo, Self::compact_startup_instructions(), onboarding);
+        let expanded = js_format!("{}\n{}\n\n{}", logo, Self::expanded_startup_instructions(), onboarding);
         let view = component(ExpandableText::new(
             move || collapsed.clone(),
             move || expanded.clone(),
@@ -346,60 +317,78 @@ impl InteractiveMode {
             1,
             0,
         ));
-        let set_expanded = Rc::new({
-            let view = view.clone();
-            move |expanded| {
-                let mut view = view.borrow_mut();
-                let text = view
-                    .as_any_mut()
-                    .and_then(|view| view.downcast_mut::<ExpandableText>())
-                    .expect("built-in expandable header retains its type");
-                text.set_expanded(expanded);
-                Ok(())
-            }
-        });
         *self.built_in_header.borrow_mut() = Some(MountedHeader {
             component: view.clone(),
-            set_expanded: Some(set_expanded),
+            set_expanded: Some(Self::expandable_text_setter(&view)),
         });
         header.add_child(component(Spacer::new(1)));
         header.add_child(view);
         header.add_child(component(Spacer::new(1)));
     }
 
+    fn expandable_text_setter(view: &ComponentRef) -> HeaderExpansionHandler {
+        let view = view.clone();
+        Rc::new(move |expanded| {
+            let mut view = view.borrow_mut();
+            let text = view
+                .as_any_mut()
+                .and_then(|view| view.downcast_mut::<ExpandableText>())
+                .expect("built-in expandable header retains its type");
+            text.set_expanded(expanded);
+            Ok(())
+        })
+    }
+
+    /// Compact hint row plus the help line; hints for actions without a key are omitted.
+    fn compact_startup_instructions() -> JsString {
+        let separator = with_theme(|theme| theme.fg(ThemeColor::Muted, " · "));
+        let hints = [
+            bound_key_hint(&["app.interrupt"], "interrupt"),
+            bound_key_hint(&["app.clear", "app.exit"], "clear/exit"),
+            Some(raw_key_hint("/", "commands")),
+            Some(raw_key_hint("!", "bash")),
+            bound_key_hint(&["app.tools.expand"], "more"),
+        ];
+        let row = hints.into_iter().flatten().reduce(|row, hint| row + &separator + hint);
+        let mut lines = vec![row.unwrap_or_default()];
+        let expand_keys = bound_key_texts(&["app.tools.expand"], KeyTextFormatOptions::default());
+        if let Some(expand_key) = expand_keys.first() {
+            let help = js_format!("Press {} to show full startup help and loaded resources.", expand_key);
+            lines.push(with_theme(|theme| theme.fg(ThemeColor::Dim, &help)));
+        }
+        JsString::join(lines, "\n")
+    }
+
     pub(super) fn expanded_startup_instructions() -> JsString {
-        JsString::join(
-            [
-                key_hint("app.interrupt", "to interrupt"),
-                key_hint("app.clear", "to clear"),
-                raw_key_hint(js_format!("{} twice", key_text("app.clear")), "to exit"),
-                key_hint("app.exit", "to exit (empty)"),
-                key_hint("app.suspend", "to suspend"),
-                key_hint("tui.editor.deleteToLineEnd", "to delete to end"),
-                key_hint("app.thinking.cycle", "to cycle thinking level"),
-                raw_key_hint(
-                    js_format!(
-                        "{}/{}",
-                        key_text("app.model.cycleForward"),
-                        key_text("app.model.cycleBackward")
-                    ),
-                    "to cycle models",
-                ),
-                key_hint("app.model.select", "to select model"),
-                key_hint("app.tools.expand", "to expand tools"),
-                key_hint("app.tool.background", "to background tools"),
-                key_hint("app.thinking.toggle", "to expand thinking"),
-                key_hint("app.editor.external", "for external editor"),
-                raw_key_hint("/", "for commands"),
-                raw_key_hint("!", "to run bash"),
-                raw_key_hint("!!", "to run bash (no context)"),
-                key_hint("app.message.followUp", "to queue follow-up"),
-                key_hint("app.message.dequeue", "to edit all queued messages"),
-                key_hint("app.clipboard.pasteImage", "to paste image"),
-                raw_key_hint("drop files", "to attach"),
-            ],
-            "\n",
-        )
+        let clear_keys = bound_key_texts(&["app.clear"], KeyTextFormatOptions::default());
+        let hints = [
+            bound_key_hint(&["app.interrupt"], "to interrupt"),
+            bound_key_hint(&["app.clear"], "to clear"),
+            clear_keys
+                .first()
+                .map(|key| raw_key_hint(js_format!("{} twice", key), "to exit")),
+            bound_key_hint(&["app.exit"], "to exit (empty)"),
+            bound_key_hint(&["app.suspend"], "to suspend"),
+            bound_key_hint(&["tui.editor.deleteToLineEnd"], "to delete to end"),
+            bound_key_hint(&["app.thinking.cycle"], "to cycle thinking level"),
+            bound_key_hint(
+                &["app.model.cycleForward", "app.model.cycleBackward"],
+                "to cycle models",
+            ),
+            bound_key_hint(&["app.model.select"], "to select model"),
+            bound_key_hint(&["app.tools.expand"], "to expand tools"),
+            bound_key_hint(&["app.tool.background"], "to background tools"),
+            bound_key_hint(&["app.thinking.toggle"], "to expand thinking"),
+            bound_key_hint(&["app.editor.external"], "for external editor"),
+            Some(raw_key_hint("/", "for commands")),
+            Some(raw_key_hint("!", "to run bash")),
+            Some(raw_key_hint("!!", "to run bash (no context)")),
+            bound_key_hint(&["app.message.followUp"], "to queue follow-up"),
+            bound_key_hint(&["app.message.dequeue"], "to edit all queued messages"),
+            bound_key_hint(&["app.clipboard.pasteImage"], "to paste image"),
+            Some(raw_key_hint("drop files", "to attach")),
+        ];
+        JsString::join(hints.into_iter().flatten(), "\n")
     }
 
     pub(super) async fn bind_extensions(self: &Rc<Self>) -> Result<(), CallbackError> {

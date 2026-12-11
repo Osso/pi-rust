@@ -85,8 +85,15 @@ fn reports_shell_exit_when_background_writers_outlive_the_timeout() {
 fn rejects_invalid_timeouts() {
     let temp = tempfile::tempdir().expect("temp dir");
     let tool = BashTool::new(temp.path().to_str().expect("utf-8 test path"));
-    let error = execute(&tool, json!({"command": "true", "timeout": 0})).expect_err("zero timeout");
-    assert_eq!(error, "Invalid timeout: must be a finite number of seconds");
+    for timeout in [json!(0), json!(-1.5)] {
+        let error = execute(&tool, json!({"command": "true", "timeout": timeout})).expect_err("non-positive timeout");
+        assert_eq!(error, "Invalid timeout: must be a positive number of seconds");
+    }
+    let description = tool.parameters()["properties"]["timeout"]["description"].as_str();
+    assert!(
+        description.is_some_and(|text| text.contains("must be positive")),
+        "{description:?}"
+    );
     let error = execute(&tool, json!({"command": "true", "timeout": 2_147_484})).expect_err("large timeout");
     assert_eq!(error, "Invalid timeout: maximum is 2147483.647 seconds");
 }

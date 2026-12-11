@@ -362,6 +362,45 @@ async fn reply_speed_is_shown_for_this_runtime_but_not_for_an_overridden_session
     assert!(!child_stats.contains("tok/s"), "{child_stats:?}");
 }
 
+/// QA r146 EEF-4: a stat that does not fit whole is dropped, never cut to a fragment such as `ctx 0....`.
+#[tokio::test]
+async fn narrow_footer_drops_stats_that_do_not_fit_whole() {
+    let fixture = fixture(
+        session_with_usage(0.0, 0.0, 9.389),
+        Some(ContextUsage {
+            tokens: Some(1.0),
+            context_window: 272_000.0,
+            percent: Some(60.9),
+        }),
+        Some(test_model(false)),
+    )
+    .await;
+    let footer = component(
+        &fixture,
+        Some(DefaultFooterAgentLifecycleCounts {
+            running: 6,
+            waiting_for_input: 0,
+            steering_pending: 0,
+        }),
+    );
+    let whole_prefixes = [
+        "",
+        "agents 6",
+        "agents 6 cost $9.39",
+        "agents 6 cost $9.39 ctx 60.9%/272k",
+    ];
+    for width in 10..=60 {
+        let line = footer.render(width)[1].clone();
+        assert!(visible_width(&line) <= width, "{width}: {line:?}");
+        let text = strip_ansi(&line).to_utf8().expect("UTF-8 stats");
+        let left = text.strip_suffix("reasoner").expect("model label").trim();
+        assert!(whole_prefixes.contains(&left), "{width}: {text:?}");
+    }
+    let widest_stats = |width: usize| strip_ansi(&footer.render(width)[1]).to_utf8().unwrap();
+    assert_eq!(widest_stats(29).trim_end(), "agents 6 cost $9.39  reasoner");
+    assert_eq!(widest_stats(28), format!("agents 6{}reasoner", " ".repeat(12)));
+}
+
 #[tokio::test]
 async fn drops_provider_prefix_before_truncating_the_left_stats_line() {
     let model = test_model(false);

@@ -345,7 +345,7 @@ fn bash_schema() -> SchemaValue {
             "host": {"type":"string", "description":"pi server host ID; omit to run on this machine."},
             "cwd": {"type":"string", "description":"Working directory on the remote host; defaults to the current cwd."},
             "command": {"type": "string", "description": "Bash command to execute"},
-            "timeout": {"type": "number", "description": "Timeout in seconds (optional, no default timeout)"}
+            "timeout": {"type": "number", "description": "Timeout in seconds; must be positive (optional, no default timeout)"}
         }
     })
 }

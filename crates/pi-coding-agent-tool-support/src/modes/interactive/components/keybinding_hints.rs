@@ -64,19 +64,38 @@ pub fn key_display_text(keybinding: impl Into<JsString>) -> JsString {
     )
 }
 
-pub fn key_hint(keybinding: impl Into<JsString>, description: impl Into<JsString>) -> JsString {
-    let key = with_theme(|theme| theme.fg(ThemeColor::Dim, key_text(keybinding)));
-    let description = description.into();
+/// Key text of each listed action that has a key, in order; actions without a key are skipped.
+pub fn bound_key_texts(actions: &[&str], options: KeyTextFormatOptions) -> Vec<JsString> {
+    let keybindings = get_keybindings();
+    actions
+        .iter()
+        .map(|action| keybindings.get_keys(*action))
+        .filter(|keys| !keys.is_empty())
+        .map(|keys| format_keys(&keys, options))
+        .collect()
+}
+
+fn styled_hint(key: JsString, description: JsString) -> JsString {
+    let key = with_theme(|theme| theme.fg(ThemeColor::Dim, key));
     let description = with_theme(|theme| theme.fg(ThemeColor::Muted, js_format!(" {}", description)));
     key + description
 }
 
+pub fn key_hint(keybinding: impl Into<JsString>, description: impl Into<JsString>) -> JsString {
+    styled_hint(key_text(keybinding), description.into())
+}
+
+/// Hint for the bound keys of the listed actions, or `None` when none of them has a key.
+pub fn bound_key_hint(actions: &[&str], description: impl Into<JsString>) -> Option<JsString> {
+    let keys = bound_key_texts(actions, KeyTextFormatOptions::default());
+    (!keys.is_empty()).then(|| styled_hint(JsString::join(keys, "/"), description.into()))
+}
+
 pub fn raw_key_hint(key: impl Into<JsString>, description: impl Into<JsString>) -> JsString {
-    let key = key.into();
-    let key = with_theme(|theme| theme.fg(ThemeColor::Dim, format_key_text(key, KeyTextFormatOptions::default())));
-    let description = description.into();
-    let description = with_theme(|theme| theme.fg(ThemeColor::Muted, js_format!(" {}", description)));
-    key + description
+    styled_hint(
+        format_key_text(key, KeyTextFormatOptions::default()),
+        description.into(),
+    )
 }
 
 #[cfg(test)]

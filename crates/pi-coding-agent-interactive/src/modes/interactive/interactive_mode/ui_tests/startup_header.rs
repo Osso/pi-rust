@@ -35,6 +35,20 @@ fn fixture_header_hint(key: &str, description: &str) -> String {
     format!("\x1b[38;5;0m{key}\x1b[39m\x1b[38;5;0m {description}\x1b[39m")
 }
 
+fn expected_compact_hint_row(hints: &[(&str, &str)]) -> JsString {
+    let styled = hints
+        .iter()
+        .map(|(key, description)| fixture_header_hint(key, description))
+        .collect::<Vec<_>>()
+        .join("\x1b[38;5;0m · \x1b[39m");
+    let columns = hints
+        .iter()
+        .map(|(key, description)| key.len() + 1 + description.len())
+        .sum::<usize>()
+        + 3 * (hints.len() - 1);
+    expected_header_row(&styled, columns)
+}
+
 fn expected_compact_header_hints() -> Vec<JsString> {
     let hints = [
         ("escape", "interrupt"),
@@ -43,24 +57,17 @@ fn expected_compact_header_hints() -> Vec<JsString> {
         ("!", "bash"),
         ("ctrl+y", "more"),
     ];
-    let styled = hints
-        .map(|(key, description)| fixture_header_hint(key, description))
-        .join("\x1b[38;5;0m · \x1b[39m");
-    let columns = hints
-        .iter()
-        .map(|(key, description)| key.len() + 1 + description.len())
-        .sum::<usize>()
-        + 12;
     let help = "Press ctrl+y to show full startup help and loaded resources.";
     vec![
-        expected_header_row(&styled, columns),
+        expected_compact_hint_row(&hints),
         expected_header_row(&format!("\x1b[38;5;0m{help}\x1b[39m"), help.len()),
     ]
 }
 
-fn expected_expanded_header_hints() -> Vec<JsString> {
-    expanded_header_hint_pairs()
+fn expected_hint_rows(pairs: impl IntoIterator<Item = (&'static str, &'static str)>) -> Vec<JsString> {
+    pairs
         .into_iter()
+        .filter(|(key, _)| !key.is_empty())
         .map(|(key, description)| {
             expected_header_row(
                 &fixture_header_hint(key, description),
@@ -68,6 +75,51 @@ fn expected_expanded_header_hints() -> Vec<JsString> {
             )
         })
         .collect()
+}
+
+fn expected_expanded_header_hints() -> Vec<JsString> {
+    expected_hint_rows(expanded_header_hint_pairs())
+}
+
+/// Header hint rows between the logo and the onboarding text.
+fn rendered_header_hint_rows(mode: &InteractiveMode) -> Vec<JsString> {
+    let rows = mode.header_container.borrow_mut().render(100);
+    rows[2..rows.len() - 3].to_vec()
+}
+
+/// QA r146 EEF-1: hints for actions without a key are omitted; a multi-key hint lists only bound keys.
+#[tokio::test(flavor = "current_thread")]
+async fn startup_header_omits_hints_for_unbound_actions() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            let unbound = [
+                "app.interrupt",
+                "app.clear",
+                "app.suspend",
+                "app.tools.expand",
+                "app.model.cycleBackward",
+            ];
+            let bindings = unbound.iter().map(|action| ((*action).into(), Vec::new())).collect();
+            KeybindingsManager::new(bindings, None).install();
+            init_zero_index_theme();
+            mode.build_header();
+            let compact = [("ctrl+d", "clear/exit"), ("/", "commands"), ("!", "bash")];
+            assert_eq!(rendered_header_hint_rows(&mode), [expected_compact_hint_row(&compact)]);
+
+            mode.set_tools_expanded(true).unwrap();
+            let omitted = ["to interrupt", "to clear", "to exit", "to suspend", "to expand tools"];
+            let expanded = expanded_header_hint_pairs()
+                .into_iter()
+                .filter(|(_, description)| !omitted.contains(description))
+                .map(|(key, description)| match description {
+                    "to cycle models" => ("ctrl+p", description),
+                    _ => (key, description),
+                });
+            assert_eq!(rendered_header_hint_rows(&mode), expected_hint_rows(expanded));
+            mode.stop().unwrap();
+        })
+        .await;
 }
 
 /// Expanded startup hints as (key, description), with platform-specific keys.

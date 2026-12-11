@@ -128,7 +128,7 @@ async fn returns_non_zero_exit_codes_and_timeout_errors() {
         .map_err(operation::returned_error)
         .unwrap_err();
     assert_eq!(invalid.code, ExecutionErrorCode::Timeout);
-    assert_eq!(invalid.message, "Invalid timeout: must be a finite number of seconds");
+    assert_eq!(invalid.message, "Invalid timeout: must be a positive number of seconds");
 }
 
 #[tokio::test]

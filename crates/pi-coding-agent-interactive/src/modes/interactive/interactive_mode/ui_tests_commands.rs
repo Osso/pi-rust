@@ -500,7 +500,13 @@ fn help_case_changelog(case: &str) -> &'static str {
 
 fn help_case_keybindings(case: &str) -> Value {
     if case == "hotkeys-custom" {
-        json!({"app.clear":["alt+x","ctrl+shift+z"],"tui.editor.cursorUp":[],"app.model.cycleForward":"f6"})
+        json!({
+            "app.clear":["alt+x","ctrl+shift+z"],
+            "tui.editor.cursorUp":[],
+            "app.model.cycleForward":"f6",
+            "app.model.cycleBackward":[],
+            "app.suspend":[]
+        })
     } else if case == "hotkeys-pipe" {
         json!({"tui.editor.cursorLineStart":"|"})
     } else {
@@ -539,6 +545,27 @@ fn hotkeys_keep_a_pipe_key_and_description_inside_their_cells() {
         "{rows}"
     );
     assert!(rows.contains("Left | right"), "{rows}");
+}
+
+/// QA r146 EEF-1: an action without a key shows `(unbound)`; a multi-action row lists only bound keys.
+#[test]
+fn hotkeys_show_unbound_actions_without_empty_key_text() {
+    let actual = help_case("hotkeys-custom");
+    let rows = visible_rows(&actual["frames"][0][1]);
+    let row = |description: &str| {
+        rows.lines()
+            .find(|line| line.contains(description))
+            .unwrap_or_else(|| panic!("missing {description:?}: {rows}"))
+            .split('│')
+            .nth(1)
+            .expect("key cell")
+            .trim()
+            .to_owned()
+    };
+    assert_eq!(row("Suspend to background"), "(unbound)");
+    assert_eq!(row("Cycle models"), "F6");
+    assert_eq!(row("Move cursor / browse history"), "Down / Left/Ctrl+B / Right/Ctrl+F");
+    assert!(!rows.contains("``"), "{rows}");
 }
 
 #[test]

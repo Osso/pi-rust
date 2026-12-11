@@ -243,11 +243,12 @@ fn session_usage(session: &FooterSessionOverride, cache: &mut SessionUsageCache)
     usage
 }
 
+/// The left-side stats in display order; each entry is one whole stat.
 fn format_stats(
     input: &DefaultFooterComponentInput,
     cache: &mut SessionUsageCache,
     theme: &Theme,
-) -> Result<JsString, HandlerError> {
+) -> Result<Vec<JsString>, HandlerError> {
     let session = footer_session(input)?;
     let usage = session_usage(&session, cache);
     let executable_name = input.footer_data.get_executable_name();
@@ -267,7 +268,7 @@ fn format_stats(
         parts.push(Some(theme.fg(ThemeColor::Dim, &cost)));
     }
     parts.push(Some(format_context_usage(&session, theme)));
-    Ok(JsString::join(parts.into_iter().flatten(), " "))
+    Ok(parts.into_iter().flatten().collect())
 }
 
 fn format_right_side(input: &DefaultFooterComponentInput, include_provider: bool) -> Result<JsString, HandlerError> {
@@ -303,23 +304,36 @@ fn format_stats_line(
     usage_cache: &Mutex<SessionUsageCache>,
     theme: &Theme,
 ) -> Result<JsString, HandlerError> {
-    let mut left = {
+    let stats = {
         let mut cache = usage_cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         format_stats(input, &mut cache, theme)?
     };
+    let stats_width = visible_width(JsString::join(stats.iter().cloned(), " "));
     let mut right = theme.fg(ThemeColor::Dim, &format_right_side(input, true)?);
-    if visible_width(&left) + 2 + visible_width(&right) > width {
+    if stats_width + 2 + visible_width(&right) > width {
         right = theme.fg(ThemeColor::Dim, &format_right_side(input, false)?);
     }
-    if visible_width(&left) + 2 + visible_width(&right) > width {
-        let max_left = width.saturating_sub(visible_width(&right) + 2);
-        left = truncate(&left, max_left, &theme.fg(ThemeColor::Dim, "..."));
-    }
+    let left = fit_whole_stats(&stats, width.saturating_sub(visible_width(&right) + 2));
     let padding_width = width
         .saturating_sub(visible_width(&left) + visible_width(&right))
         .max(2);
     let line = js_format!("{}{}{}", left, " ".repeat(padding_width), right);
     Ok(truncate(&line, width, &theme.fg(ThemeColor::Dim, "...")))
+}
+
+/// The leading stats that fit whole in `max_width`; the first stat that does not fit and all later ones are dropped.
+fn fit_whole_stats(stats: &[JsString], max_width: usize) -> JsString {
+    let mut used = 0;
+    let mut kept = Vec::new();
+    for stat in stats {
+        let stat_width = visible_width(stat) + usize::from(!kept.is_empty());
+        if used + stat_width > max_width {
+            break;
+        }
+        used += stat_width;
+        kept.push(stat.clone());
+    }
+    JsString::join(kept, " ")
 }
 
 fn format_pwd_line(input: &DefaultFooterComponentInput, width: usize, theme: &Theme) -> Result<JsString, HandlerError> {

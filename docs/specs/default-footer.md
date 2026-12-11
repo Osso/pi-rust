@@ -12,6 +12,7 @@ The `default-footer` extension renders the session path, branch, pull request, s
 - [x] Show the latest successful reply speed over the full provider request (including time to first token) in rounded `tok/s` when known. Hide it for an overridden session and retain the last good speed after failed or aborted replies.
 - [x] Measure from the provider request start to the assistant end event. Do not report replies without a provider request start, or failed, aborted, zero-duration, or zero-output replies.
 - [x] If the line does not fit, remove the provider prefix before truncating the left-side stats.
+- [x] Left-side stats are dropped whole from the end until the rest fits; a stat is never cut to a fragment such as `ctx 0....`. The model label keeps its own truncation, and the line is never wider than the terminal (QA r146 EEF-4, `default_footer_extension::part_1::narrow_footer_drops_stats_that_do_not_fit_whole`).
 - [x] Sum assistant costs across the session. Keep totals current after appends and branch moves, including replies on other branches.
 
 ### Multi-agent selection

@@ -256,14 +256,14 @@ impl SettingsManager {
         self.settings
             .get("editorPaddingX")
             .and_then(Value::as_f64)
-            .unwrap_or(0.0)
+            .map_or(0.0, editor_padding_x_in_range)
     }
 
     pub fn set_editor_padding_x(&mut self, padding: f64) {
         set_number(
             &mut self.global_settings,
             "editorPaddingX",
-            js_floor_clamp(padding, 0.0, 3.0),
+            editor_padding_x_in_range(padding),
         );
         self.mark_modified("editorPaddingX", None);
         self.save();
@@ -287,14 +287,14 @@ impl SettingsManager {
         self.settings
             .get("autocompleteMaxVisible")
             .and_then(Value::as_f64)
-            .unwrap_or(5.0)
+            .map_or(5.0, autocomplete_max_visible_in_range)
     }
 
     pub fn set_autocomplete_max_visible(&mut self, max_visible: f64) {
         set_number(
             &mut self.global_settings,
             "autocompleteMaxVisible",
-            js_floor_clamp(max_visible, 3.0, 20.0),
+            autocomplete_max_visible_in_range(max_visible),
         );
         self.mark_modified("autocompleteMaxVisible", None);
         self.save();
@@ -351,4 +351,14 @@ impl SettingsManager {
         set_value(&mut self.global_settings, "warnings", Value::Object(merged));
         self.save();
     }
+}
+
+/// Documented `editorPaddingX` range 0-3, applied when reading and writing.
+fn editor_padding_x_in_range(padding: f64) -> f64 {
+    js_floor_clamp(padding, 0.0, 3.0)
+}
+
+/// Documented `autocompleteMaxVisible` range 3-20, applied when reading and writing.
+fn autocomplete_max_visible_in_range(max_visible: f64) -> f64 {
+    js_floor_clamp(max_visible, 3.0, 20.0)
 }

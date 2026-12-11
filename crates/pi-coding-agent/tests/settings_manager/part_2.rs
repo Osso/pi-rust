@@ -243,6 +243,22 @@ fn miscellaneous_toggles_round_trip() {
     assert_eq!(saved["images"]["blockImages"], true);
 }
 
+/// QA r146 EEF-2: hand-edited out-of-range values load as the nearest documented bound.
+#[test]
+fn loaded_ranged_numbers_are_clamped_to_their_documented_range() {
+    let workspace = Workspace::new();
+    for (raw, padding, visible) in [
+        (r#"{"editorPaddingX":99,"autocompleteMaxVisible":99}"#, 3.0, 20.0),
+        (r#"{"editorPaddingX":-4,"autocompleteMaxVisible":1}"#, 0.0, 3.0),
+        (r#"{"editorPaddingX":2.7,"autocompleteMaxVisible":7.9}"#, 2.0, 7.0),
+    ] {
+        workspace.write_global(raw);
+        let manager = workspace.manager();
+        assert_eq!(manager.get_editor_padding_x(), padding, "{raw}");
+        assert_eq!(manager.get_autocomplete_max_visible(), visible, "{raw}");
+    }
+}
+
 #[test]
 fn analytics_generates_a_tracking_id_on_first_opt_in() {
     let workspace = Workspace::new();

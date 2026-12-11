@@ -36,7 +36,7 @@ pub(super) fn resolve_timeout_ms(timeout: Option<f64>) -> Result<Option<f64>, To
         return Ok(None);
     };
     if !timeout.is_finite() || timeout <= 0.0 {
-        return Err(ToolError::new("Invalid timeout: must be a finite number of seconds"));
+        return Err(ToolError::new("Invalid timeout: must be a positive number of seconds"));
     }
     let timeout_ms = timeout * 1000.0;
     if timeout_ms > MAX_TIMEOUT_MS {

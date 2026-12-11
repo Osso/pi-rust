@@ -71,10 +71,9 @@ pub(super) fn get_builtin_command_conflict_diagnostics(
 }
 
 fn read_hotkey_section(title: &str, rows: &[(&[&str], &str)]) -> JsString {
-    use crate::modes::interactive::components::keybinding_hints::key_display_text;
     let mut text = js_format!("**{}**\n{}", title, HOTKEY_TABLE_HEADER);
     for (actions, description) in rows {
-        let keys: Vec<_> = actions.iter().map(|action| key_display_text(*action)).collect();
+        let keys = bound_key_texts(actions, KeyTextFormatOptions { capitalize: true });
         text.push_str(hotkey_table_row(&keys, &JsString::from(*description)));
     }
     text
@@ -83,11 +82,16 @@ fn read_hotkey_section(title: &str, rows: &[(&[&str], &str)]) -> JsString {
 pub(super) const HOTKEY_TABLE_HEADER: &str = "| Key | Action |\n|-----|--------|\n";
 
 /// One `/hotkeys` table row; `|` in a key or description is escaped so it stays in its cell.
+/// A row without keys shows `(unbound)`.
 pub(super) fn hotkey_table_row(keys: &[JsString], description: &JsString) -> JsString {
-    let keys = JsString::join(
-        keys.iter().map(|key| js_format!("`{}`", key.replace("|", "\\|"))),
-        " / ",
-    );
+    let keys = if keys.is_empty() {
+        JsString::from("(unbound)")
+    } else {
+        JsString::join(
+            keys.iter().map(|key| js_format!("`{}`", key.replace("|", "\\|"))),
+            " / ",
+        )
+    };
     js_format!("| {} | {} |\n", keys, description.replace("|", "\\|"))
 }
 

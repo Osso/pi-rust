@@ -311,7 +311,7 @@ pub(super) fn resolve_timeout_ms(timeout: Option<f64>) -> Result<Option<f64>, Ex
     if !timeout.is_finite() || timeout <= 0.0 {
         return Err(ExecutionError::new(
             ExecutionErrorCode::Timeout,
-            "Invalid timeout: must be a finite number of seconds",
+            "Invalid timeout: must be a positive number of seconds",
             None,
         ));
     }

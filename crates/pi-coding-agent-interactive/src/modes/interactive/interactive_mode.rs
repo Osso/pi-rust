@@ -97,7 +97,9 @@ use crate::modes::interactive::components::extension_editor::{ExtensionEditorCom
 use crate::modes::interactive::components::extension_input::{ExtensionInputComponent, ExtensionInputOptions};
 use crate::modes::interactive::components::extension_selector::{ExtensionSelectorComponent, ExtensionSelectorOptions};
 use crate::modes::interactive::components::footer::FooterComponent;
-use crate::modes::interactive::components::keybinding_hints::{key_hint, key_text, raw_key_hint};
+use crate::modes::interactive::components::keybinding_hints::{
+    KeyTextFormatOptions, bound_key_hint, bound_key_texts, key_text, raw_key_hint,
+};
 use crate::modes::interactive::components::login_dialog::LoginDialogComponent;
 use crate::modes::interactive::components::model_selector::{ModelSelectorComponent, ModelSelectorUi};
 use crate::modes::interactive::components::oauth_selector::{
