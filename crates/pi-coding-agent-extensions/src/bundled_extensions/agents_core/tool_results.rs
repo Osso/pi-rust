@@ -16,7 +16,13 @@ pub fn tool_result(text: impl Into<JsString>, details: impl Into<JsValue>) -> Ag
     }
 }
 
-pub use tool_result as error_tool_result;
+/// A failed operation: the same text and details as [`tool_result`], flagged `isError: true`.
+pub fn error_tool_result(text: impl Into<JsString>, details: impl Into<JsValue>) -> AgentToolResult {
+    AgentToolResult {
+        is_error: Some(true),
+        ..tool_result(text, details)
+    }
+}
 
 pub fn empty_tool_result() -> AgentToolResult {
     AgentToolResult {

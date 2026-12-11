@@ -8,7 +8,7 @@ fn attach_error(message: impl Into<JsString>, prompt: Option<&JsString>) -> Agen
     if let Some(prompt) = prompt {
         details["prompt"] = json!(prompt);
     }
-    tool_result(message, details)
+    error_tool_result(message, details)
 }
 
 #[derive(Clone)]
@@ -80,7 +80,7 @@ fn attach_failure(
     error: &JsString,
     parent: Option<AgentSnapshot>,
 ) -> AgentToolResult {
-    tool_result(
+    error_tool_result(
         js_format!("Could not attach session {}: {}", target.session_id, error),
         json!({
             "agent": parent.unwrap_or_else(|| {

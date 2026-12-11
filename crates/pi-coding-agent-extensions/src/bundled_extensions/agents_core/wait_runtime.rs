@@ -28,7 +28,7 @@ use super::mailbox_runtime::mirror_pending_lifecycle_runtime_mailbox_messages;
 use super::shared::{
     CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, WaitAgentsWakeUp, WaitWakeListeners, is_explore_consultation,
 };
-use super::tool_results::{empty_tool_result, tool_result};
+use super::tool_results::{empty_tool_result, error_tool_result, tool_result};
 
 mod terminal_notifications;
 
@@ -368,13 +368,15 @@ fn consume_non_agent_wake(
         WaitNotificationsWake::Agent { .. } => unreachable!("agent wakes are handled separately"),
         WaitNotificationsWake::Cancelled => Ok(tool_result("Wait cancelled.", json!({}))),
         WaitNotificationsWake::Coordination { prompt } => consume_coordination_wake(prompt.as_ref(), ctx),
-        WaitNotificationsWake::Error { message } => Ok(tool_result(js_format!("Wait failed: {}", message), json!({}))),
+        WaitNotificationsWake::Error { message } => {
+            Ok(error_tool_result(js_format!("Wait failed: {}", message), json!({})))
+        }
         WaitNotificationsWake::None => Ok(empty_tool_result()),
         WaitNotificationsWake::Timeout => Ok(tool_result(
             "Wait slice timed out: agents are still running. No agents were cancelled. You can wait again after the next model request.",
             json!({"timedOut":true}),
         )),
-        WaitNotificationsWake::Unavailable { message } => Ok(tool_result(message.clone(), json!({}))),
+        WaitNotificationsWake::Unavailable { message } => Ok(error_tool_result(message.clone(), json!({}))),
         WaitNotificationsWake::WakeUp { wake_up } => {
             let agent = wake_up.agent_id.as_ref().and_then(|agent_id| store.get_agent(agent_id));
             let text = match agent {

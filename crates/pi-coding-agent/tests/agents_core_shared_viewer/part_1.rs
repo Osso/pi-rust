@@ -103,8 +103,9 @@ fn tool_results_match_source_shapes() {
 
     let failure = error_tool_result("bad", json!({"value": 2}));
     assert_eq!(text(&failure), "bad");
-    // Frozen runtime.ts:402-412 errorResult omits isError.
-    assert_eq!(failure.is_error, None);
+    assert_eq!(details(&failure), json!({"value": 2}));
+    // QA r145 EEC F3: a failed operation is flagged as an error result.
+    assert_eq!(failure.is_error, Some(true));
 
     let empty = empty_tool_result();
     assert!(empty.content.is_empty());
@@ -177,6 +178,7 @@ fn agent_viewer_reports_missing_and_mismatched_sessions() {
     .expect("viewer");
     assert_eq!(text(&missing), "Agent not found: nope.");
     assert_eq!(details(&missing), json!({"agentId": "nope", "error": "not_found"}));
+    assert_eq!(missing.is_error, Some(true));
 
     let mismatch = agent_viewer(
         &store,
@@ -194,6 +196,7 @@ fn agent_viewer_reports_missing_and_mismatched_sessions() {
         details(&mismatch),
         json!({"agentId": "a", "error": "session_mismatch", "sessionId": "other"})
     );
+    assert_eq!(mismatch.is_error, Some(true));
 }
 
 #[test]

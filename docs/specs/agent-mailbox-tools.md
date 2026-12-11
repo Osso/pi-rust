@@ -13,6 +13,7 @@ These model tools send messages to local or remote agents and their parent sessi
 - [x] Let an attached agent with no `parentId` contact `main`. Preserve an explicit empty `parentId` as an empty target and validate the persisted parent-request target exactly.
 - [x] While a session streams without a delivery checkpoint, a pending steer whose target checkpoint is not `when_waiting` detaches running tools without delivering the steer. A `when_waiting` steer does not trigger detachment; the pending row remains until a valid checkpoint.
 - [x] Reject main/supervisor routing to known local sessions with only child listeners.
+- [x] `answer_question` answers only an open question: one the child sent with `ask_questions` under that requestId and that has no answer yet. An unknown or already answered requestId fails with `Could not answer <agentId>: no open question has requestId <requestId>; it is unknown or already answered`, and the child receives nothing (QA r145 EEC F1/F2; `question_relay::answer_question_rejects_a_request_the_child_never_asked`, `question_relay::answer_question_rejects_a_second_answer_without_internal_paths`).
 
 - [x] Expose the exact body/toHost schemas, descriptions and guidelines
 - [x] Check for caller-eligible pending runtime messages without claiming them

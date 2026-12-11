@@ -39,7 +39,7 @@ use super::shared::{
     ChildAgentSessionFactory, SpawnContext, empty_agent, is_explore_consultation, is_in_flight_lifecycle,
     mark_explore_consultation, trimmed_nonblank,
 };
-use super::tool_results::tool_result;
+use super::tool_results::{error_tool_result, tool_result};
 
 mod attach;
 mod recovery;
@@ -428,7 +428,7 @@ fn commit_failed_spawn_construction(
         }
         crate::core::session_control_db::CreateFailedMultiAgentChildResult::Err { .. } => spawn.prepared.clone(),
     };
-    Ok(SpawnConstruction::Failed(Box::new(tool_result(
+    Ok(SpawnConstruction::Failed(Box::new(error_tool_result(
         JsString::from("spawn_agent failed to construct child session: ") + error,
         json!({"agent": agent, "dispatched": false, "prompt": input.params.prompt}),
     ))))
@@ -487,7 +487,7 @@ async fn reject_running_child(
     error: &str,
 ) -> Result<SpawnCommit, HandlerError> {
     spawn.child_session.dispose().await.map_err(HandlerError::new)?;
-    Ok(SpawnCommit::Rejected(Box::new(tool_result(
+    Ok(SpawnCommit::Rejected(Box::new(error_tool_result(
         format!("spawn_agent failed: {error}"),
         json!({"agent":spawn.prepared.prepared,"dispatched":false,"prompt":input.params.prompt}),
     ))))
@@ -576,7 +576,7 @@ fn context_name(context: SpawnContext) -> &'static str {
 }
 
 fn spawn_error(message: &str, prompt: &JsString) -> AgentToolResult {
-    tool_result(
+    error_tool_result(
         message,
         json!({"agent": empty_agent("spawn_agent"), "dispatched": false, "prompt": prompt}),
     )

@@ -206,5 +206,8 @@ mod part_6;
 #[path = "agents_core_runtime/network_access.rs"]
 mod network_access;
 
+#[path = "agents_core_runtime/tool_errors.rs"]
+mod tool_errors;
+
 use support_1::*;
 use support_2::*;

@@ -35,6 +35,14 @@ impl MultiAgentStore {
         }
         Ok(())
     }
+    /// Records a child question that waits for a parent answer; `id` is the answer's mailbox message ID.
+    pub fn open_question(&self, id: &JsString) {
+        self.lock().open_questions.insert(id.clone());
+    }
+    /// Closes an open question; `false` when no open question has this ID.
+    pub fn close_question(&self, id: &JsString) -> bool {
+        self.lock().open_questions.remove(id)
+    }
     pub(super) fn remove_mailbox_message(&self, id: &JsString) {
         let mut state = self.lock();
         state.mailbox_messages.remove(id);

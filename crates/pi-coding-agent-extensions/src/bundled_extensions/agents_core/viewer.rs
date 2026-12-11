@@ -14,7 +14,7 @@ use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{AgentLifecycle, AgentSnapshot, MultiAgentStore, is_active_lifecycle};
 use crate::core::session_control_db::{list_session_metadata, read_multi_agent_state};
 
-use super::tool_results::tool_result;
+use super::tool_results::{error_tool_result, tool_result};
 
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -77,7 +77,7 @@ pub fn agent_viewer(
     ctx: Option<&ExtensionContext>,
 ) -> Result<AgentToolResult, HandlerError> {
     if params.trace == Some(true) && params.store_session_id.as_ref().is_none_or(JsString::is_empty) {
-        return Ok(tool_result(
+        return Ok(error_tool_result(
             "Historical lifecycle trace requires storeSessionId.",
             json!({"agentId":params.agent_id,"error":"trace_requires_store_session"}),
         ));
@@ -87,7 +87,7 @@ pub fn agent_viewer(
     }
 
     let Some(agent) = store.get_agent(&params.agent_id) else {
-        return Ok(tool_result(
+        return Ok(error_tool_result(
             js_format!("Agent not found: {}.", params.agent_id),
             json!({"agentId": params.agent_id, "error": "not_found"}),
         ));
@@ -112,7 +112,7 @@ fn agent_viewer_from_persisted_session(
     };
 
     let Some(agent) = agents.iter().find(|candidate| candidate.id == params.agent_id) else {
-        return Ok(tool_result(
+        return Ok(error_tool_result(
             js_format!("Agent not found: {}.", params.agent_id),
             json!({
                 "agentId": params.agent_id,
@@ -141,7 +141,7 @@ fn validate_transcript_session(agent: &AgentSnapshot, params: &AgentViewerParams
     if agent.transcript.as_ref().map(|transcript| &transcript.session_id) == Some(session_id) {
         return None;
     }
-    Some(tool_result(
+    Some(error_tool_result(
         js_format!("Agent {} is not attached to session {}.", params.agent_id, session_id),
         json!({"agentId":params.agent_id,"error":"session_mismatch","sessionId":session_id}),
     ))
@@ -165,7 +165,7 @@ fn load_persisted_agents_for_viewer(
         None => None,
     };
     let Some(control_db_path) = control_db_path.filter(|path| !path.is_empty()) else {
-        return Ok(AgentPersistedLoad::Error(Box::new(tool_result(
+        return Ok(AgentPersistedLoad::Error(Box::new(error_tool_result(
             "Cannot view a persisted agent without a control DB.",
             persisted_view_error_details(params, "missing_control_db"),
         ))));
@@ -175,7 +175,7 @@ fn load_persisted_agents_for_viewer(
         .iter()
         .find(|metadata| Some(&metadata.id) == params.store_session_id.as_ref())
     else {
-        return Ok(AgentPersistedLoad::Error(Box::new(tool_result(
+        return Ok(AgentPersistedLoad::Error(Box::new(error_tool_result(
             js_format!(
                 "Session not found: {}.",
                 params.store_session_id.clone().unwrap_or_default()

@@ -26,7 +26,7 @@ use super::mailbox_runtime::current_message_sender_id;
 use super::runtime::MultiAgentRuntimeHandles;
 use super::runtime_utils::{abort_agent_handle_safely, create_failed_mailbox_message};
 use super::shared::{WaitAgentsWakeUp, empty_agent};
-use super::tool_results::tool_result;
+use super::tool_results::{error_tool_result, tool_result};
 
 const CANCELLATION_SETTLEMENT_TIMEOUT_MS: u64 = 5_000;
 const MAIN_THREAD_AGENT_ID: &str = "main";
@@ -229,7 +229,7 @@ pub async fn cancel_agent(
                 CancelReservedError::RuntimeOwnershipUnavailable => "runtime ownership unavailable".to_owned(),
                 other => other.as_str().to_owned(),
             };
-            Ok(tool_result(
+            Ok(error_tool_result(
                 js_format!("Could not cancel {}: {}", params.agent_id, error),
                 cancellation_details(
                     pi_js_compat::js_json!({"agent": agent.unwrap_or_else(|| empty_agent(&params.agent_id))}),
@@ -398,7 +398,7 @@ fn steering_tool_result(steered: AgentSteeringRequestResult) -> AgentToolResult 
             pi_js_compat::js_json!({"agent": agent, "message": message}),
         ),
         AgentSteeringRequestResult::Err { agent, message, error } => {
-            tool_result(error, pi_js_compat::js_json!({"agent": agent, "message": message}))
+            error_tool_result(error, pi_js_compat::js_json!({"agent": agent, "message": message}))
         }
     }
 }
@@ -494,7 +494,7 @@ fn describe_cancellation(agent: &AgentSnapshot, already_terminal: bool) -> JsStr
 }
 
 fn steering_identity_unavailable(params: &SteerAgentParams) -> AgentToolResult {
-    tool_result(
+    error_tool_result(
         "Could not steer agent: subagent runtime identity is unavailable.",
         pi_js_compat::js_json!({
             "agent": empty_agent(&params.agent_id),

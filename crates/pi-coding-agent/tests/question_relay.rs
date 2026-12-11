@@ -263,6 +263,17 @@ async fn blocking_reply_claims_only_child_and_request_and_returns_acceptance_des
         Default::default(),
     )
     .unwrap();
+    for (asker, request) in [("sibling", "same"), ("child", "other")] {
+        ask_nonblocking(&f, asker, request).await;
+    }
+    let waiting = tokio::spawn((f.ask.execute)(
+        "same".into(),
+        json!(questions(true)),
+        None,
+        None,
+        Some(f.context(Some("child"), true).await),
+    ));
+    wait_for_pending_requests(&f, 3).await;
     let parent = f.context(None, false).await;
     for (child, request, cancelled) in [
         ("sibling", "same", false),
@@ -279,19 +290,11 @@ async fn blocking_reply_claims_only_child_and_request_and_returns_acceptance_des
         .await
         .unwrap();
     }
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        (f.ask.execute)(
-            "same".into(),
-            json!(questions(true)),
-            None,
-            None,
-            Some(f.context(Some("child"), true).await),
-        ),
-    )
-    .await
-    .unwrap()
-    .unwrap();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(2), waiting)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
     assert_eq!(result.details.as_ref().unwrap()["cancelled"], json!(true));
     assert_eq!(result.details.as_ref().unwrap()["answers"], json!({"Choose?":""}));
     let delivery = &result.details.as_ref().unwrap()["runtimeMailboxDelivery"];
@@ -309,6 +312,78 @@ async fn blocking_reply_claims_only_child_and_request_and_returns_acceptance_des
         .collect::<Vec<_>>();
     assert_eq!(claimed.len(), 1, "answer stays claimed until tool result receipt");
     assert_eq!(claimed[0].store_ref.message_id, "ask_questions:child:same");
+}
+
+async fn ask_nonblocking(f: &Fixture, asker: &str, request: &str) {
+    (f.ask.execute)(
+        request.into(),
+        json!(questions(false)),
+        None,
+        None,
+        Some(f.context(Some(asker), true).await),
+    )
+    .await
+    .unwrap();
+}
+
+async fn wait_for_pending_requests(f: &Fixture, count: usize) {
+    let main = JsString::from("main");
+    while f.store.list_pending_mailbox_messages_for_agent(&main).unwrap().len() < count {
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn answer(f: &Fixture, request: &str) -> Result<pi_agent_core::AgentToolResult, JsString> {
+    (f.answer.execute)(
+        "reply".into(),
+        json!({"agentId":"child","requestId":request,"answers":{"Choose?":"A"}}),
+        None,
+        None,
+        Some(f.context(None, false).await),
+    )
+    .await
+    .map_err(|error| error.message)
+}
+
+fn answer_message_ids(f: &Fixture) -> Vec<JsString> {
+    list_runtime_mailbox_messages(&f.db)
+        .unwrap()
+        .into_iter()
+        .map(|message| message.store_ref.message_id)
+        .filter(|id| id.starts_with("ask_questions:"))
+        .collect()
+}
+
+#[tokio::test]
+async fn answer_question_rejects_a_request_the_child_never_asked() {
+    let f = Fixture::new().await;
+    ask_nonblocking(&f, "child", "real-req").await;
+
+    let error = answer(&f, "bogus-req").await.unwrap_err();
+
+    assert_eq!(
+        error,
+        "Could not answer child: no open question has requestId bogus-req; it is unknown or already answered"
+    );
+    assert!(answer_message_ids(&f).is_empty(), "the child receives nothing");
+    answer(&f, "real-req").await.expect("the real request stays open");
+}
+
+#[tokio::test]
+async fn answer_question_rejects_a_second_answer_without_internal_paths() {
+    let f = Fixture::new().await;
+    ask_nonblocking(&f, "child", "call-21").await;
+    let first = answer(&f, "call-21").await.expect("first answer");
+    assert_ne!(first.is_error, Some(true));
+
+    let error = answer(&f, "call-21").await.unwrap_err();
+
+    assert_eq!(
+        error,
+        "Could not answer child: no open question has requestId call-21; it is unknown or already answered"
+    );
+    assert!(!error.contains(".jsonl") && !error.contains("collision"), "{error:?}");
+    assert_eq!(answer_message_ids(&f), [JsString::from("ask_questions:child:call-21")]);
 }
 
 #[tokio::test]

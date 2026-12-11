@@ -188,16 +188,7 @@ fn send_questions_to_parent(
             "ask_questions in a child agent requires its agent identity and control database",
         ));
     };
-    let sent = contact_parent(
-        store,
-        &ContactParentParams {
-            message: format_parent_request(&agent_id, request_id, params),
-            thread_id: Some(answer_message_id(&agent_id, request_id)),
-            file_refs: None,
-        },
-        Some(ctx),
-    )?;
-    ensure_parent_request_sent(&sent)?;
+    send_open_question(store, &agent_id, request_id, params, ctx)?;
     let session = ctx.session_manager()?;
     let session_id = session.get_session_id();
     Ok(Inbox {
@@ -205,6 +196,27 @@ fn send_questions_to_parent(
         db,
         session_id,
     })
+}
+/// Opens the question before the parent can see it, and closes it again when the parent never receives it.
+fn send_open_question(
+    store: &Arc<MultiAgentStore>,
+    agent_id: &JsString,
+    request_id: &JsString,
+    params: &AskQuestionsParams,
+    ctx: &ExtensionContext,
+) -> Result<(), HandlerError> {
+    let question_id = answer_message_id(agent_id, request_id);
+    store.open_question(&question_id);
+    let request = ContactParentParams {
+        message: format_parent_request(agent_id, request_id, params),
+        thread_id: Some(question_id.clone()),
+        file_refs: None,
+    };
+    let sent = contact_parent(store, &request, Some(ctx)).and_then(|sent| ensure_parent_request_sent(&sent));
+    if sent.is_err() {
+        store.close_question(&question_id);
+    }
+    sent
 }
 fn ensure_parent_request_sent(sent: &AgentToolResult) -> Result<(), HandlerError> {
     let message = &sent.details.as_ref().unwrap_or(&pi_js_compat::js_json::JS_NULL)["message"];
@@ -403,23 +415,48 @@ fn answer_question(
     let caller_id = current_message_sender_id(Some(ctx))?;
     let target = require_active_child(store, &params.agent_id, caller_id.as_ref())?;
     let (persistence, session_id) = require_answer_mailbox(store, &target, ctx, &params.agent_id)?;
+    let question_id = answer_message_id(&params.agent_id, &params.request_id);
+    if !store.close_question(&question_id) {
+        return Err(HandlerError::new(js_format!(
+            "Could not answer {}: no open question has requestId {}; it is unknown or already answered",
+            params.agent_id,
+            params.request_id
+        )));
+    }
+    let recipient = RuntimeMailboxAddress {
+        agent_id: Some(params.agent_id.clone()),
+        session_id,
+    };
+    if let Err(error) = enqueue_answer(params, recipient, persistence, caller_id.unwrap(), ctx) {
+        store.open_question(&question_id);
+        return Err(error);
+    }
+    Ok(tool_result(
+        JsString::from("Answered ") + &target.display_name + " (request " + &params.request_id + ").",
+        json!({"agentId":params.agent_id,"requestId":params.request_id}),
+    ))
+}
+
+fn enqueue_answer(
+    params: &AnswerQuestionParams,
+    recipient: RuntimeMailboxAddress,
+    persistence: PersistenceTarget,
+    caller_id: JsString,
+    ctx: &ExtensionContext,
+) -> Result<(), HandlerError> {
     let message_id = answer_message_id(&params.agent_id, &params.request_id);
-    let session = ctx.session_manager()?;
-    let sender_session_id = session.get_session_id();
+    let sender = RuntimeMailboxAddress {
+        agent_id: ctx.multi_agent_agent_id()?,
+        session_id: ctx.session_manager()?.get_session_id(),
+    };
     enqueue_stored_runtime_mailbox_message(
         &persistence.control_db_path,
         &EnqueueStoredRuntimeMailboxMessageInput {
             recipient_host: None,
-            recipient: RuntimeMailboxAddress {
-                agent_id: Some(params.agent_id.clone()),
-                session_id,
-            },
-            sender: RuntimeMailboxAddress {
-                agent_id: ctx.multi_agent_agent_id()?,
-                session_id: sender_session_id,
-            },
+            recipient,
+            sender,
             kind: RuntimeMailboxMessageKind::Reply,
-            message: answer_reply_message(params, &message_id, caller_id.unwrap()),
+            message: answer_reply_message(params, &message_id, caller_id),
             store_ref: RuntimeMailboxStoreRef {
                 message_id,
                 session_path: persistence.session_path,
@@ -428,10 +465,7 @@ fn answer_question(
         },
     )
     .map_err(handler)?;
-    Ok(tool_result(
-        JsString::from("Answered ") + &target.display_name + " (request " + &params.request_id + ").",
-        json!({"agentId":params.agent_id,"requestId":params.request_id}),
-    ))
+    Ok(())
 }
 
 fn answer_reply_message(params: &AnswerQuestionParams, message_id: &JsString, caller_id: JsString) -> Value {

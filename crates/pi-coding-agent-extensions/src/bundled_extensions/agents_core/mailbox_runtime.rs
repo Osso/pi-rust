@@ -26,7 +26,7 @@ use crate::core::session_control_db::{
 use super::registration::tool_definition;
 use super::runtime_utils::create_failed_mailbox_message;
 use super::shared::empty_agent;
-use super::tool_results::tool_result;
+use super::tool_results::{error_tool_result, tool_result};
 
 mod lifecycle_mirror;
 mod runtime_enqueue;
@@ -210,15 +210,13 @@ fn route_error_result(
     reason: JsString,
 ) -> Result<AgentToolResult, HandlerError> {
     let sender = sender.unwrap_or_else(|| "unknown_subagent".into());
-    let mut result = tool_result(
+    Ok(error_tool_result(
         JsString::from("Could not send agent message to ")
             + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
             + ": "
             + reason,
         json!({"agent": current_message_sender_agent(store, ctx)?, "message": empty_direct_message(&sender, &params.to_agent_id, &params.message)}),
-    );
-    result.is_error = Some(true);
-    Ok(result)
+    ))
 }
 
 fn closed_direct_child_message_result(
@@ -235,7 +233,7 @@ fn closed_direct_child_message_result(
         return None;
     }
 
-    let mut result = tool_result(
+    Some(error_tool_result(
         JsString::from("Could not send agent message to ")
             + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
             + ": agent is closed; use attach_session_agent.",
@@ -243,9 +241,7 @@ fn closed_direct_child_message_result(
             "agent": store.get_agent(sender_id).unwrap_or_else(|| empty_agent(sender_id)),
             "message": empty_direct_message(sender_id, &params.to_agent_id, &params.message),
         }),
-    );
-    result.is_error = Some(true);
-    Some(result)
+    ))
 }
 
 fn send_agent_message_from_current_sender(
@@ -255,7 +251,7 @@ fn send_agent_message_from_current_sender(
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<AgentToolResult, HandlerError> {
     let Some(sender_id) = current_message_sender_id(ctx)? else {
-        return Ok(tool_result(
+        return Ok(error_tool_result(
             JsString::from("Could not send agent message to ")
                 + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
                 + ": subagent runtime identity is unavailable.",
@@ -298,7 +294,7 @@ fn mailbox_send_failure_result(
 ) -> AgentToolResult {
     let error = mailbox_error_name(failure);
     let current = mailbox_error_current(failure).unwrap_or_else(|| empty_agent(sender_id));
-    tool_result(
+    error_tool_result(
         js_format!(
             "Could not send agent message from {} to {}: {}",
             sender_id,
@@ -356,7 +352,7 @@ fn validate_explicit_runtime_target(
         return Ok(None);
     }
     let sender_id = current_message_sender_id(ctx)?.unwrap_or_else(|| "unknown_subagent".into());
-    Ok(Some(tool_result(
+    Ok(Some(error_tool_result(
         JsString::from("Could not send agent message to ")
             + &params.to_agent_id
             + ": target session does not match "
@@ -398,7 +394,10 @@ fn deliver_sent_agent_message(
         let error = JsString::from(prefix)
             + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
             + ": runtime mailbox transport is unavailable.";
-        return Ok(tool_result(error, json!({"agent": agent, "message": failed_message})));
+        return Ok(error_tool_result(
+            error,
+            json!({"agent": agent, "message": failed_message}),
+        ));
     }
     if let (Some(to_session_id), Some(callback)) = (params.to_session_id.as_ref(), on_session_message_sent) {
         callback(message, to_session_id)?;
@@ -417,7 +416,7 @@ fn unavailable_session_message(
     sender_id: &JsString,
     reason: &str,
 ) -> AgentToolResult {
-    tool_result(
+    error_tool_result(
         JsString::from("Could not send runtime session message to ")
             + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
             + ": "
@@ -477,7 +476,7 @@ fn session_transport_unavailable(
     sender: &AgentSnapshot,
 ) -> Result<AgentToolResult, HandlerError> {
     let failed_message = mark_failed_mailbox_transport_message(store, message)?;
-    Ok(tool_result(
+    Ok(error_tool_result(
         JsString::from("Could not send runtime session message to ")
             + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
             + ": runtime mailbox transport is unavailable.",
@@ -546,7 +545,7 @@ pub fn contact_parent(
         }
         other => {
             let (error, current) = parent_contact_error(&other, &current_agent_id);
-            Ok(tool_result(
+            Ok(error_tool_result(
                 js_format!("Could not contact parent for {}: {}", current_agent_id, error),
                 json!({
                     "agent": current,
@@ -558,7 +557,7 @@ pub fn contact_parent(
 }
 
 fn contact_identity_unavailable(params: &ContactParentParams) -> AgentToolResult {
-    tool_result(
+    error_tool_result(
         "Could not contact parent: agent runtime identity is unavailable.",
         json!({
             "agent": empty_agent(""),
@@ -587,7 +586,7 @@ fn deliver_parent_contact(
 ) -> Result<AgentToolResult, HandlerError> {
     if !enqueue_runtime_mailbox_store_message(store, message, ctx)? {
         let failed_message = mark_failed_mailbox_transport_message(store, message)?;
-        return Ok(tool_result(
+        return Ok(error_tool_result(
             "Could not contact parent: runtime mailbox transport is unavailable.",
             json!({"agent": agent, "message": failed_message}),
         ));
