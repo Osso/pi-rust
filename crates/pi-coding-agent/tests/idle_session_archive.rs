@@ -348,3 +348,66 @@ fn archive_short_circuits_preserve_existing_files() {
 fn encode_node_path(path: &JsString) -> std::path::PathBuf {
     std::path::PathBuf::from(pi_js_compat::js_json::encode_node_utf8(path))
 }
+
+/// Archive or delete revokes a root session's grants through pi server. With no pi server
+/// running (a standalone setup) there is nothing to revoke and nothing to print: stderr lines
+/// would overwrite the TUI.
+#[cfg(target_os = "linux")]
+#[test]
+fn grant_revoke_without_a_pi_server_prints_nothing() {
+    use pi_coding_agent::core::session_control_db::register_server_session;
+    use pi_coding_agent::core::session_grants::revoke_session_root_before_removal;
+    use std::process::Command;
+
+    const CHILD: &str = "PI_GRANT_REVOKE_NO_SERVER_CHILD";
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = std::path::Path::new(&root);
+        let (file, db, _agent) = idle_fixture(root);
+        let path = JsString::from(file.to_str().unwrap());
+        write_session_metadata(
+            &db,
+            &WritableSessionMetadata {
+                session_path: path.clone(),
+                id: "idle-old".into(),
+                cwd: "/fixture-project".into(),
+                name: None,
+                parent_session_path: None,
+                archived_at: None,
+                is_archived: Some(false),
+                is_subagent: Some(false),
+                subagent_name: None,
+                model_provider: None,
+                model_id: None,
+                thinking_level: None,
+                created_at: "2020-01-01T00:00:00.000Z".into(),
+                modified_at: "2020-01-01T00:00:00.000Z".into(),
+                message_count: 1,
+                first_message: "archive fixture".into(),
+            },
+        )
+        .unwrap();
+        let local_root = format!(
+            "{}/idle-old",
+            pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy()
+        );
+        register_server_session(&db, &path, Some(&local_root), false, None).unwrap();
+        revoke_session_root_before_removal(&db, &path);
+        return;
+    }
+
+    let root = tempfile::tempdir().expect("private fixture");
+    let runtime = root.path().join("run");
+    std::fs::create_dir(&runtime).unwrap();
+    let output = Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            "grant_revoke_without_a_pi_server_prints_nothing",
+            "--nocapture",
+        ])
+        .env(CHILD, root.path())
+        .env("XDG_RUNTIME_DIR", &runtime)
+        .output()
+        .expect("run the revoke in a subprocess to capture stderr");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "");
+}

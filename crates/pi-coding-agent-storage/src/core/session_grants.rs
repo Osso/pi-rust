@@ -59,15 +59,22 @@ fn revoke_through_server(id: &JsString) {
     let label = id.to_utf8_lossy();
     for source in ["broker", "network"] {
         match request_revoke(id, source) {
-            Ok(reply) if reply["success"] == true && reply["data"]["status"] == "ok" => {}
-            Ok(reply) => eprintln!("Session grants {label}: {source} revoke: {reply}"),
+            // Without a running pi server (a standalone setup) no grant was made through it.
+            Ok(None) => return,
+            Ok(Some(reply)) if reply["success"] == true && reply["data"]["status"] == "ok" => {}
+            Ok(Some(reply)) => eprintln!("Session grants {label}: {source} revoke: {reply}"),
             Err(error) => eprintln!("Session grants {label}: {source} revoke: {error}"),
         }
     }
 }
 
-fn request_revoke(id: &JsString, source: &str) -> Result<Value, Box<dyn std::error::Error>> {
-    let mut stream = UnixStream::connect(socket_path()?)?;
+/// The server's reply, or `None` when no pi server is listening.
+fn request_revoke(id: &JsString, source: &str) -> Result<Option<Value>, Box<dyn std::error::Error>> {
+    let mut stream = match UnixStream::connect(socket_path()?) {
+        Ok(stream) => stream,
+        Err(error) if is_no_server(&error) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
     let timeout = Some(Duration::from_secs(8));
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
@@ -75,5 +82,12 @@ fn request_revoke(id: &JsString, source: &str) -> Result<Value, Box<dyn std::err
     writeln!(stream, "{request}")?;
     let mut line = String::new();
     BufReader::new(stream).take(65536).read_line(&mut line)?;
-    Ok(serde_json::from_str(&line)?)
+    Ok(Some(serde_json::from_str(&line)?))
+}
+
+fn is_no_server(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+    )
 }
