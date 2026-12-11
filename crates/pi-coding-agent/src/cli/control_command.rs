@@ -4,7 +4,7 @@ use pi_ai::request::CallbackError;
 use std::io::Write;
 
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::config::get_user_state_root;
@@ -62,6 +62,12 @@ pub trait ControlCommandDependencies {
     /// `isVerifiedPiRuntimeProcess(pid)`.
     fn is_pi_process(&self, pid: u32) -> bool {
         is_verified_pi_runtime_process(pid)
+    }
+
+    /// Sends one request to this host's `pi server` and returns its response frame, or `None`
+    /// when no server listens on the socket.
+    fn server_request(&self, request: &JsValue) -> Result<Option<JsValue>, String> {
+        request_local_server(request)
     }
 
     /// `process.kill(pid, "SIGHUP")`.
@@ -143,6 +149,14 @@ fn send(
         return Ok(ControlCommandOutcome::failed());
     }
 
+    if let Some(session_id) = target_session_id.as_ref() {
+        let request =
+            pi_js_compat::js_json!({"type":"send_session_message","sessionId":session_id,"message":parsed.message});
+        let sent = format!("sent to session {} through pi server\n", encode_node_utf8(session_id));
+        if let Some(outcome) = request_through_server(&request, session_id, &sent, dependencies)? {
+            return Ok(outcome);
+        }
+    }
     let id = enqueue_incoming_message(&control_db_path, &parsed.message, target_session_id.as_ref())
         .map_err(CallbackError::from)?;
     let queued = queued_message_line(id, target_session_id.as_ref());
@@ -185,8 +199,13 @@ fn restart(
         return Ok(ControlCommandOutcome::failed());
     };
 
-    let health = read_session_health(dependencies.control_db_path()?, &JsString::from(session_id.as_str()))
-        .map_err(CallbackError::from)?;
+    let session = JsString::from(session_id.as_str());
+    let request = pi_js_compat::js_json!({"type":"restart_session","sessionId":session});
+    let restarted = format!("restarted session {session_id} through pi server\n");
+    if let Some(outcome) = request_through_server(&request, &session, &restarted, dependencies)? {
+        return Ok(outcome);
+    }
+    let health = read_session_health(dependencies.control_db_path()?, &session).map_err(CallbackError::from)?;
     let pid = health
         .filter(|health| health.check_status == SessionCheckStatus::Ok)
         .and_then(|health| health.pid);
@@ -205,6 +224,84 @@ fn restart(
     }
     dependencies.stdout(&format!("signaled session {session_id} (pid {pid})\n"));
     Ok(ControlCommandOutcome::handled())
+}
+
+/// A session that `pi server` runs is reached through it: its worker treats SIGHUP as shutdown.
+/// `None` when no server runs here or it does not own the session.
+fn request_through_server(
+    request: &JsValue,
+    session_id: &JsString,
+    success_text: &str,
+    dependencies: &dyn ControlCommandDependencies,
+) -> Result<Option<ControlCommandOutcome>, CallbackError> {
+    let Some(response) = dependencies.server_request(request).map_err(JsString::from)? else {
+        return Ok(None);
+    };
+    if response.get("success").and_then(JsValue::as_bool) == Some(true) {
+        dependencies.stdout(success_text);
+        return Ok(Some(ControlCommandOutcome::handled()));
+    }
+    let error = response.get("error");
+    let field = |key: &str| {
+        error
+            .and_then(|error| error.get(key))
+            .and_then(JsValue::as_string)
+            .cloned()
+    };
+    if field("code").is_some_and(|code| code == "not_managed") {
+        return Ok(None);
+    }
+    let message = field("message").unwrap_or_else(|| stringify_lossless(&response).into());
+    dependencies.stderr(&encode_node_utf8(&js_format!(
+        "pi server refused session {}: {}\n",
+        session_id,
+        message
+    )));
+    Ok(Some(ControlCommandOutcome::failed()))
+}
+
+/// Restart waits for the worker to reopen its session, which can take a while on a loaded host.
+#[cfg(unix)]
+const SERVER_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+#[cfg(unix)]
+const SERVER_REQUEST_ID: &str = "control-request";
+
+#[cfg(unix)]
+fn request_local_server(request: &JsValue) -> Result<Option<JsValue>, String> {
+    use std::io::{BufRead, BufReader, ErrorKind};
+    let path = pi_coding_agent_base::server_wire::socket_path().map_err(|error| error.to_string())?;
+    let mut socket = match std::os::unix::net::UnixStream::connect(&path) {
+        Ok(socket) => socket,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => return Ok(None),
+        Err(error) => return Err(format!("connect {}: {error}", path.display())),
+    };
+    socket
+        .set_read_timeout(Some(SERVER_REQUEST_TIMEOUT))
+        .map_err(|error| error.to_string())?;
+    let mut request = request.clone();
+    pi_coding_agent_base::server_wire::set_frame_field(&mut request, "id", JsValue::String(SERVER_REQUEST_ID.into()));
+    let hello = pi_js_compat::js_json!({"type":"hello","id":"control-hello","version":1});
+    let lines = format!("{}\n{}\n", stringify_lossless(&hello), stringify_lossless(&request));
+    socket.write_all(lines.as_bytes()).map_err(|error| error.to_string())?;
+    for line in BufReader::new(socket).lines() {
+        let line = line.map_err(|error| format!("pi server did not answer: {error}"))?;
+        let Ok(frame) = parse_lossless(&line) else {
+            continue;
+        };
+        if frame
+            .get("id")
+            .and_then(JsValue::as_string)
+            .is_some_and(|id| id == SERVER_REQUEST_ID)
+        {
+            return Ok(Some(frame));
+        }
+    }
+    Err("pi server closed the connection before answering".to_owned())
+}
+
+#[cfg(not(unix))]
+fn request_local_server(_request: &JsValue) -> Result<Option<JsValue>, String> {
+    Ok(None)
 }
 
 fn last(dependencies: &dyn ControlCommandDependencies) -> Result<ControlCommandOutcome, CallbackError> {

@@ -53,6 +53,14 @@ impl ControlCommandDependencies for Harness {
         self.is_live_pi_process
     }
 
+    /// No `pi server` runs for these fixtures; the daemon path is tested in `server_remote`.
+    fn server_request(
+        &self,
+        _request: &pi_js_compat::js_json::JsValue,
+    ) -> Result<Option<pi_js_compat::js_json::JsValue>, String> {
+        Ok(None)
+    }
+
     fn signal_process(&self, pid: u32) -> Result<(), String> {
         self.signals.lock().unwrap().push(pid);
         match &self.signal_error {

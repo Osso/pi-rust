@@ -139,6 +139,8 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "clone_session" => handle_branch_session(context, false).await,
         "import_session" => handle_import_session(context).await,
         "stop_session" => handle_stop_session(context).await,
+        "restart_session" => super::server_control_requests::handle_restart_session(context).await,
+        "send_session_message" => super::server_control_requests::handle_send_session_message(context).await,
         "delete_session" => handle_delete_session(context).await,
         "rename_session" => handle_rename_session(context).await,
         "archive_session" => handle_archive_session(context).await,
@@ -1132,7 +1134,11 @@ async fn restore_owned_record(state: &ServerState, path: &JsString, record: &JsO
     Ok(())
 }
 
-async fn reopen_owned_session(state: &ServerState, session_id: &JsString, cwd: &JsString) -> Result<(), JsString> {
+pub(super) async fn reopen_owned_session(
+    state: &ServerState,
+    session_id: &JsString,
+    cwd: &JsString,
+) -> Result<(), JsString> {
     let saved =
         find_session_summary(state, session_id)?.ok_or_else(|| JsString::from("it is not in the session directory"))?;
     let resume_path = saved
@@ -1748,7 +1754,7 @@ fn object_with_entry(key: &str, value: JsObject) -> JsValue {
     JsValue::Object(object)
 }
 
-fn find_worker(state: &ServerState, session_id: &JsString) -> Option<SharedWorker> {
+pub(super) fn find_worker(state: &ServerState, session_id: &JsString) -> Option<SharedWorker> {
     state
         .workers
         .lock()
@@ -1757,7 +1763,7 @@ fn find_worker(state: &ServerState, session_id: &JsString) -> Option<SharedWorke
         .cloned()
 }
 
-fn find_session_summary(state: &ServerState, session_id: &JsString) -> Result<Option<JsObject>, JsString> {
+pub(super) fn find_session_summary(state: &ServerState, session_id: &JsString) -> Result<Option<JsObject>, JsString> {
     session_summary_for_id(&worker_snapshot(state), session_id).map_err(|error| error.message().clone())
 }
 
