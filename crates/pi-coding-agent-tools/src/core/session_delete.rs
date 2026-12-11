@@ -123,7 +123,12 @@ async fn delete_session_batch(paths: &[JsString], deleted: &mut Vec<JsString>) -
     let trash_error = trash_session_files(paths).await;
     let (remaining, removed): (Vec<&JsString>, Vec<&JsString>) = paths.iter().partition(|path| exists_sync(path));
     deleted.extend(removed.into_iter().cloned());
-    let method = if remaining.is_empty() { "trash" } else { "unlink" };
+    // Report trash only when trash itself succeeded; an already missing file was not trashed.
+    let method = if trash_error.is_none() && remaining.is_empty() {
+        "trash"
+    } else {
+        "unlink"
+    };
     for path in remaining {
         if let Err(error) = tokio::fs::remove_file(encode_node_utf8(path)).await {
             let error = node_fs_error(&error, "unlink", path);
@@ -250,5 +255,20 @@ mod tests {
         multibyte.push('x');
         let over = [exact[0].clone(), JsString::from(multibyte.as_str())];
         assert_eq!(chunk_session_paths(&over), vec![&over[..1], &over[1..]]);
+    }
+
+    /// QA r145 EED F1: a transcript that is already gone is not reported as moved to trash.
+    #[tokio::test]
+    async fn deleting_an_already_missing_transcript_is_not_reported_as_trashed() {
+        let directory = tempfile::tempdir().unwrap();
+        let missing = directory.path().join("gone.jsonl");
+        let path = JsString::from(missing.to_str().unwrap());
+        assert_eq!(
+            delete_session_tree(&path, None).await,
+            SessionDeleteResult::Success {
+                ok: true,
+                method: "unlink"
+            }
+        );
     }
 }
