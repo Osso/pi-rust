@@ -75,10 +75,14 @@ fn write_prompt_failure(error_id: Option<JsValue>, error: CallbackError) {
     let message = input::property(&thrown, "message")
         .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
         .cloned();
-    write_json_line(&input::response(
+    let mut response = input::response(
         error_id,
         Some(JsValue::String("prompt".into())),
         false,
-        message.map(|value| ("error", value)),
-    ));
+        message.clone().map(|value| ("error", value)),
+    );
+    if let Some(JsValue::String(message)) = &message {
+        insert_login_required(&mut response, message);
+    }
+    write_json_line(&response);
 }

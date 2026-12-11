@@ -19,8 +19,9 @@ use std::time::Duration;
 
 use pi_agent_core::agent::types::AgentEvent;
 use pi_ai::request::{BoxFuture, CallbackError};
-use pi_ai::types::InputSource;
+use pi_ai::types::{InputSource, StopReason};
 use pi_ai::utils::random_uuid::random_uuid;
+use pi_coding_agent_extensions::native_user_extensions::claude_bridge::credentials as bridge_credentials;
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use serde::Serialize;
@@ -294,6 +295,7 @@ async fn parse_command_line(line: &str) -> Option<JsValue> {
 }
 
 /// Writes the command's response, or an error response carrying the caught message.
+/// A login-required failure also carries the structured `loginRequired` provider.
 async fn write_command_result(parsed: &JsValue, result: Result<Option<JsValue>, CallbackError>) {
     let response = match result {
         Ok(Some(response)) => response,
@@ -301,12 +303,54 @@ async fn write_command_result(parsed: &JsValue, result: Result<Option<JsValue>, 
         Err(error) => {
             let message = input::caught_message(&error)
                 .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            input::command_response(parsed, false, Some(("error", JsValue::String(message))))
-                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error))
+            let mut response =
+                input::command_response(parsed, false, Some(("error", JsValue::String(message.clone()))))
+                    .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+            insert_login_required(&mut response, &message);
+            response
         }
     };
     write_json_line(&response);
     wait_for_raw_stdout_backpressure().await;
+}
+
+fn login_required_provider(message: &JsString) -> Option<String> {
+    crate::core::auth_guidance::login_required_provider(message)
+        .or_else(|| bridge_credentials::login_required_provider(message))
+}
+
+fn insert_login_required(frame: &mut JsValue, message: &JsString) {
+    if let (Some(provider), JsValue::Object(object)) = (login_required_provider(message), frame) {
+        object.insert("loginRequired".into(), pi_js_compat::js_json!({"provider": provider}));
+    }
+}
+
+fn login_required_from_assistant(message: &pi_agent_core::agent::types::AgentMessage) -> Option<String> {
+    let assistant = message.as_assistant()?;
+    if assistant.stop_reason != StopReason::Error {
+        return None;
+    }
+    login_required_provider(assistant.error_message.as_ref()?)
+}
+
+fn enrich_login_required_event(event: &AgentSessionEvent, frame: &mut JsValue) {
+    let provider = match event {
+        AgentSessionEvent::Message(message_event) => match &message_event.event {
+            AgentEvent::MessageEnd { message } => login_required_from_assistant(message),
+            _ => None,
+        },
+        AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }) => login_required_from_assistant(message),
+        AgentSessionEvent::Agent(AgentEvent::AgentEnd { messages }) => {
+            messages.iter().rev().find_map(login_required_from_assistant)
+        }
+        AgentSessionEvent::AgentEnd(agent_end) => {
+            agent_end.messages.iter().rev().find_map(login_required_from_assistant)
+        }
+        _ => None,
+    };
+    if let (Some(provider), JsValue::Object(object)) = (provider, frame) {
+        object.insert("loginRequired".into(), pi_js_compat::js_json!({"provider": provider}));
+    }
 }
 
 fn route_extension_ui_response(state: &RpcState, parsed: JsValue) {
@@ -488,7 +532,9 @@ fn subscribe_session_events(state: &Arc<RpcState>, session: &AgentSession) {
         let Some(state) = listener_state.upgrade() else {
             return;
         };
-        write_json_line(&js_json::to_value(event).expect("session event must serialize"));
+        let mut frame = js_json::to_value(event).expect("session event must serialize");
+        enrich_login_required_event(event, &mut frame);
+        write_json_line(&frame);
         if matches!(event, AgentSessionEvent::AgentSettled(_)) {
             state.shutdown_wake.notify_one();
         } else if matches!(event, AgentSessionEvent::SteeringMessageQueued(_))

@@ -183,6 +183,10 @@ bench = false
 doc = false
 
 [[test]]
+name = "rpc_login_required"
+path = "tests/rpc_login_required.rs"
+
+[[test]]
 name = "suite_core_1"
 path = "tests/suite_core_1.rs"
 
