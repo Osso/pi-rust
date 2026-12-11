@@ -138,7 +138,7 @@ pub struct ResolvedPaths {
 }
 
 /// A directory entry that discovery skipped because its name is not valid UTF-8.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct UnreadablePath {
     pub resource_type: ResourceType,
     /// The entry path with each invalid byte sequence shown as U+FFFD.

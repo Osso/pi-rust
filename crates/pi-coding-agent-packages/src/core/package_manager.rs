@@ -87,7 +87,7 @@ struct ResourceAccumulator {
     skills: ResourceMap,
     prompts: ResourceMap,
     themes: ResourceMap,
-    unreadable: Vec<UnreadablePath>,
+    unreadable: indexmap::IndexSet<UnreadablePath>,
     no_themes: bool,
 }
 
@@ -111,12 +111,8 @@ impl ResourceAccumulator {
     }
 
     fn record_unreadable(&mut self, resource_type: ResourceType, paths: Vec<JsString>) {
-        for path in paths {
-            let entry = UnreadablePath { resource_type, path };
-            if !self.unreadable.contains(&entry) {
-                self.unreadable.push(entry);
-            }
-        }
+        let entries = paths.into_iter().map(|path| UnreadablePath { resource_type, path });
+        self.unreadable.extend(entries);
     }
 
     fn into_paths(self) -> ResolvedPaths {
@@ -125,7 +121,7 @@ impl ResourceAccumulator {
             skills: to_resolved(self.skills),
             prompts: to_resolved(self.prompts),
             themes: to_resolved(self.themes),
-            unreadable: self.unreadable,
+            unreadable: self.unreadable.into_iter().collect(),
         }
     }
 }
