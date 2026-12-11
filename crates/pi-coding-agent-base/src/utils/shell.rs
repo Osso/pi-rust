@@ -201,10 +201,15 @@ pub fn get_shell_env() -> Result<BTreeMap<JsString, JsString>, crate::config::Co
     Ok(environment)
 }
 
+const LAST_C0_CONTROL: u16 = 0x1f;
+const INTERLINEAR_ANNOTATION_ANCHOR: u16 = 0xfff9;
+const INTERLINEAR_ANNOTATION_TERMINATOR: u16 = 0xfffb;
+
 /// Whether a UTF-16 unit survives `sanitizeBinaryOutput`.
 pub fn is_shell_display_unit(unit: u16) -> bool {
     let is_layout_control = matches!(unit, 0x09 | 0x0a | 0x0d);
-    let is_display_text = unit > 0x1f && !(0xfff9..=0xfffb).contains(&unit);
+    let is_display_text =
+        unit > LAST_C0_CONTROL && !(INTERLINEAR_ANNOTATION_ANCHOR..=INTERLINEAR_ANNOTATION_TERMINATOR).contains(&unit);
     is_layout_control || is_display_text
 }
 

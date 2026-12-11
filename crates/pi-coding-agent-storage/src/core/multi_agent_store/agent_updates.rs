@@ -1,4 +1,5 @@
 use super::*;
+use pi_js_compat::unicode::{LINE_SEPARATOR, PARAGRAPH_SEPARATOR};
 
 impl MultiAgentStore {
     pub fn pin_agent_slot(
@@ -336,8 +337,20 @@ impl MultiAgentStore {
     }
 }
 
+const C0_CONTROL_START: u16 = 0x0000;
+const C0_CONTROL_END: u16 = 0x001f;
+/// DEL followed by the C1 control block.
+const DELETE_AND_C1_CONTROL_START: u16 = 0x007f;
+const C1_CONTROL_END: u16 = 0x009f;
+
 fn is_display_name_control_unit(unit: u16) -> bool {
-    matches!(unit, 0x0000..=0x001f | 0x007f..=0x009f | 0x2028 | 0x2029)
+    matches!(
+        unit,
+        C0_CONTROL_START..=C0_CONTROL_END
+            | DELETE_AND_C1_CONTROL_START..=C1_CONTROL_END
+            | LINE_SEPARATOR
+            | PARAGRAPH_SEPARATOR
+    )
 }
 
 /// An agent display name is shown on one terminal line: it must be non-blank and contain no

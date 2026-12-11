@@ -5,6 +5,7 @@ use pi_js_compat::js_json::JsString;
 use pi_js_compat::js_json::JsValue as Value;
 use pi_js_compat::js_json::is_truthy as truthy;
 use pi_js_compat::number::js_number_value;
+use pi_js_compat::unicode::is_surrogate;
 
 const TOOLS: [&str; 10] = [
     "Read",
@@ -48,6 +49,8 @@ pub(super) fn original_tool_name(name: &JsString, context: &Context, oauth: bool
         .map_or_else(|| name.clone(), |tool| JsString::from(&tool.name))
 }
 
+const REPLACEMENT_CHARACTER: u16 = 0xFFFD;
+
 // The example's regex replaces BOTH UTF-16 halves, including valid pairs.
 // Do not substitute the core backend's pair-preserving sanitizer.
 fn sanitize(text: &JsString) -> JsString {
@@ -55,8 +58,8 @@ fn sanitize(text: &JsString) -> JsString {
         text.units()
             .iter()
             .map(|unit| {
-                if (0xD800..=0xDFFF).contains(unit) {
-                    0xFFFD
+                if is_surrogate(*unit) {
+                    REPLACEMENT_CHARACTER
                 } else {
                     *unit
                 }

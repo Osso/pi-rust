@@ -1,5 +1,6 @@
 //! Separable key mapper from the pinned Doom overlay; no extension is loaded.
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::unicode::is_surrogate;
 use pi_tui::keys::{matches_key, parse_key};
 
 pub const DOOM_KEYS: &[(&str, u32)] = &[
@@ -101,7 +102,7 @@ fn map_literal_key(units: &[u16], data: &str) -> Vec<u32> {
     }
     if single && first.is_some_and(|unit| unit >= 32) {
         let first = first.unwrap();
-        if (0xd800..=0xdfff).contains(&first) {
+        if is_surrogate(first) {
             return vec![u32::from(first)];
         }
         return vec![u32::from(data.to_lowercase().encode_utf16().next().unwrap())];

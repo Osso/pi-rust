@@ -10,6 +10,8 @@ use photon_rs::transform::{fliph, flipv};
 
 const ORIENTATION_TAG: i64 = 0x0112;
 const JPEG_APP1: u32 = 0xe1;
+/// TIFF byte-order mark `II` (Intel, little-endian).
+const TIFF_LITTLE_ENDIAN_MARK: u32 = 0x4949;
 
 /// Reads the EXIF orientation (1-8) from JPEG or WebP bytes; defaults to 1.
 pub fn read_exif_orientation(bytes: &[u8]) -> u8 {
@@ -81,7 +83,7 @@ fn read_orientation_from_tiff(bytes: &[u8], tiff_start: i64) -> u8 {
     }
 
     let byte_order = (byte_at(bytes, tiff_start) << 8) | byte_at(bytes, tiff_start + 1);
-    let little_endian = byte_order == 0x4949;
+    let little_endian = byte_order == TIFF_LITTLE_ENDIAN_MARK;
 
     let ifd_start = tiff_start + read32(bytes, tiff_start + 4, little_endian);
     if ifd_start + 2 > length {

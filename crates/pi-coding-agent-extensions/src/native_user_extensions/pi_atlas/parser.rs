@@ -3,6 +3,7 @@ use super::data::{self, Dictionary, ModelUsage, Session, SkillUsage, text};
 use super::format::{basename, language_from_path};
 use pi_js_compat::date::{date_parse_utf16, to_iso_string_value};
 use pi_js_compat::js_json::{self, JsString, JsValue};
+use pi_js_compat::unicode::{LINE_SEPARATOR, PARAGRAPH_SEPARATOR};
 
 #[derive(Default)]
 struct SkillState {
@@ -242,8 +243,6 @@ fn discover_skill(blocks: &[JsValue], state: &mut SkillState, warnings: &mut Vec
 
 const ZERO_WIDTH_SPACE: u16 = 0x200b;
 const RIGHT_TO_LEFT_MARK: u16 = 0x200f;
-const LINE_SEPARATOR: u16 = 0x2028;
-const PARAGRAPH_SEPARATOR: u16 = 0x2029;
 const BYTE_ORDER_MARK: u16 = 0xfeff;
 
 /// Zero-width, direction-mark, line/paragraph-separator, and BOM units that render invisibly.

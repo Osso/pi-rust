@@ -1,4 +1,5 @@
 use indexmap::IndexMap;
+use pi_js_compat::unicode::{CARRIAGE_RETURN, LINE_FEED, SPACE, TAB};
 use pi_js_compat::{js_json::JsString, string::trim_js_units};
 
 const MISSION_STATUS_KEY: &str = "mission";
@@ -16,14 +17,10 @@ fn sanitize_status_units(units: &[u16]) -> JsString {
 }
 
 fn append_status_units(output: &mut Vec<u16>, units: &[u16]) {
-    const TAB: u16 = b'\t' as u16;
-    const CR: u16 = b'\r' as u16;
-    const LF: u16 = b'\n' as u16;
-    const SPACE: u16 = b' ' as u16;
     let mut previous_was_space = false;
     for &unit in trim_js_units(units) {
         let unit = match unit {
-            TAB | CR | LF => SPACE,
+            TAB | CARRIAGE_RETURN | LINE_FEED => SPACE,
             other => other,
         };
         if unit != SPACE || !previous_was_space {

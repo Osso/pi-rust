@@ -1,6 +1,7 @@
 //! Edit failure messages: empty old text, not found, duplicate matches with line contexts, and no change.
 
 use super::*;
+use pi_js_compat::unicode::LINE_FEED;
 
 pub fn empty_old_text_error(path: impl Into<JsString>, edit_index: usize, total_edits: usize) -> EditError {
     let path = path.into();
@@ -36,8 +37,6 @@ pub fn not_found_error(path: impl Into<JsString>, edit_index: usize, total_edits
 const DEFAULT_DUPLICATE_CONTEXT_MATCHES: usize = 5;
 const DEFAULT_DUPLICATE_CONTEXT_LINES: usize = 2;
 const DEFAULT_CONTEXT_LINE_MAX_LENGTH: usize = 160;
-pub(super) const CARRIAGE_RETURN: u16 = 0x000d;
-pub(super) const LINE_FEED: u16 = 0x000a;
 
 fn line_number_at_offset(content: &JsString, offset: usize) -> usize {
     content.units()[..offset.min(content.len())]

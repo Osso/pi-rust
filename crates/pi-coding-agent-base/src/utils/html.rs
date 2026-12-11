@@ -45,12 +45,11 @@ pub fn decode_html_entity_at(html: &JsString, index: usize) -> Option<DecodedHtm
 }
 
 fn decode_code_point(code_point: i64) -> Option<JsString> {
-    let point = u32::try_from(code_point).ok().filter(|point| *point <= 0x10ffff)?;
-    let units = if point <= 0xffff {
-        vec![point as u16]
-    } else {
-        let offset = point - 0x10000;
-        vec![0xd800 + (offset >> 10) as u16, 0xdc00 + (offset & 0x3ff) as u16]
+    let point = u32::try_from(code_point).ok()?;
+    // BMP points stay single units, lone surrogates included (`String.fromCodePoint`).
+    let units = match u16::try_from(point) {
+        Ok(unit) => vec![unit],
+        Err(_) => char::from_u32(point)?.encode_utf16(&mut [0; 2]).to_vec(),
     };
     Some(JsString::from_utf16(units))
 }

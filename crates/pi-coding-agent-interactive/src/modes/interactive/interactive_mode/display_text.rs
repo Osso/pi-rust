@@ -1,4 +1,5 @@
 use super::*;
+use pi_js_compat::unicode::is_js_line_terminator_unit;
 
 pub(crate) fn is_skill_invocation(
     text: &JsString,
@@ -73,9 +74,8 @@ pub(crate) fn format_follow_up_preview(message: impl Into<JsString>) -> JsString
 
 fn agent_sender(message: &JsString) -> Option<JsString> {
     let units = message.units();
-    let is_line_end = |unit: u16| matches!(unit, 0x000a | 0x000d | 0x2028 | 0x2029);
     for start in 0..units.len() {
-        if start > 0 && !is_line_end(units[start - 1]) {
+        if start > 0 && !is_js_line_terminator_unit(units[start - 1]) {
             continue;
         }
         const PREFIX: &[u16] = &[45, 32, 97, 103, 101, 110, 116, 58];
@@ -87,12 +87,12 @@ fn agent_sender(message: &JsString) -> Option<JsString> {
         let end = trimmed
             .units()
             .iter()
-            .position(|unit| is_line_end(*unit))
+            .position(|unit| is_js_line_terminator_unit(*unit))
             .unwrap_or(trimmed.len());
         if end > 0 {
             return Some(trimmed.slice(0, end).trim());
         }
-        if line.units().iter().any(|unit| !is_line_end(*unit)) {
+        if line.units().iter().any(|unit| !is_js_line_terminator_unit(*unit)) {
             return Some(JsString::default());
         }
     }

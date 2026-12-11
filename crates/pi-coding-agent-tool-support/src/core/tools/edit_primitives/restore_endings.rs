@@ -1,6 +1,7 @@
 //! Restores the original file's line endings around edited line groups, diffing changed lines to pick each line's ending.
 
 use super::*;
+use pi_js_compat::unicode::{CARRIAGE_RETURN, LINE_FEED};
 
 /// Restores original line endings outside the edited line groups.
 pub fn restore_original_line_endings(

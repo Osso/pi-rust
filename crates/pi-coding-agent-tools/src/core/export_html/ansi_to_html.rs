@@ -9,6 +9,8 @@ const ANSI_COLORS: [&str; 16] = [
 ];
 
 const ESCAPE: u16 = 0x1b;
+/// The 11-bit biased exponent field of an IEEE 754 double.
+const F64_EXPONENT_MASK: u64 = 0x7FF;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct TextStyle {
@@ -448,7 +450,7 @@ fn js_number_to_radix16(value: f64) -> String {
         return "0".to_owned();
     }
     let bits = value.to_bits();
-    let exponent_bits = ((bits >> 52) & 0x7FF) as i32;
+    let exponent_bits = ((bits >> 52) & F64_EXPONENT_MASK) as i32;
     let fraction = bits & ((1 << 52) - 1);
     let (mut mantissa, mut exponent) = if exponent_bits == 0 {
         (fraction, -1074)

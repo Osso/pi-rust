@@ -9,7 +9,7 @@ mod errors;
 mod line_replacement;
 mod matching;
 mod restore_endings;
-use errors::{CARRIAGE_RETURN, LINE_FEED, duplicate_error};
+use errors::duplicate_error;
 use line_replacement::{apply_matched_replacements_preserving_unchanged_lines, split_lines_with_endings};
 use matching::{
     MatchContext, MatchedEdit, ensure_disjoint, ensure_nonempty_edits, find_initial_matches, match_edits,

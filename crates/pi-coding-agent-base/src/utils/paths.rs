@@ -166,8 +166,18 @@ fn starts_with_ascii_case_insensitive(units: &[u16], prefix: &str) -> bool {
         })
 }
 
+const NO_BREAK_SPACE: u16 = 0x00a0;
+const EN_QUAD: u16 = 0x2000;
+const HAIR_SPACE: u16 = 0x200a;
+const NARROW_NO_BREAK_SPACE: u16 = 0x202f;
+const MEDIUM_MATHEMATICAL_SPACE: u16 = 0x205f;
+const IDEOGRAPHIC_SPACE: u16 = 0x3000;
+
 fn is_unicode_path_space(unit: u16) -> bool {
-    matches!(unit, 0x00a0 | 0x2000..=0x200a | 0x202f | 0x205f | 0x3000)
+    matches!(
+        unit,
+        NO_BREAK_SPACE | EN_QUAD..=HAIR_SPACE | NARROW_NO_BREAK_SPACE | MEDIUM_MATHEMATICAL_SPACE | IDEOGRAPHIC_SPACE
+    )
 }
 
 fn normalize_path_options(input: JsString, options: &PathInputOptions) -> JsString {

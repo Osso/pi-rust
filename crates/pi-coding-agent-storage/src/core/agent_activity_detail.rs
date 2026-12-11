@@ -2,6 +2,7 @@
 
 use pi_js_compat::js_json::{JsString, JsValue};
 use pi_js_compat::string::is_js_whitespace_unit;
+use pi_js_compat::unicode::is_high_surrogate;
 
 const DETAIL_ARGUMENT_KEYS: [&str; 10] = [
     "command",
@@ -18,9 +19,6 @@ const DETAIL_ARGUMENT_KEYS: [&str; 10] = [
 
 pub const MAX_ACTIVITY_DETAIL_LENGTH: usize = 160;
 
-const HIGH_SURROGATE_START: u16 = 0xd800;
-const HIGH_SURROGATE_END: u16 = 0xdbff;
-
 pub fn summarize_tool_arguments(args: &JsValue) -> Option<JsString> {
     for key in DETAIL_ARGUMENT_KEYS {
         let Some(value) = args.get(key).and_then(JsValue::as_string) else {
@@ -35,7 +33,7 @@ pub fn summarize_tool_arguments(args: &JsValue) -> Option<JsString> {
             let end = if single_line
                 .units()
                 .get(cut - 1)
-                .is_some_and(|unit| (HIGH_SURROGATE_START..=HIGH_SURROGATE_END).contains(unit))
+                .is_some_and(|unit| is_high_surrogate(*unit))
             {
                 cut - 1
             } else {

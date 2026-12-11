@@ -10,12 +10,11 @@ use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
+use pi_js_compat::unicode::is_high_surrogate;
 use tokio::sync::{oneshot, watch};
 
 const RAW_STDOUT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const RAW_STDOUT_MAX_CHUNK_LENGTH: usize = 1024;
-const HIGH_SURROGATE_START: u16 = 0xD800;
-const HIGH_SURROGATE_END: u16 = 0xDBFF;
 
 struct WriteJob {
     chunk: String,
@@ -93,10 +92,6 @@ pub async fn flush_raw_stdout() {
 }
 
 /// Split on newlines, capping each chunk at 1024 UTF-16 code units like the source.
-fn is_high_surrogate(unit: u16) -> bool {
-    (HIGH_SURROGATE_START..=HIGH_SURROGATE_END).contains(&unit)
-}
-
 fn split_raw_stdout_text(text: &str) -> Vec<String> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let newline = u16::from(b'\n');

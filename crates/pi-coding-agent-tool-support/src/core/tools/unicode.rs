@@ -2,6 +2,7 @@
 
 use icu_normalizer::{ComposingNormalizerBorrowed, DecomposingNormalizerBorrowed};
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::unicode::{is_high_surrogate, is_low_surrogate, is_surrogate};
 
 /// `String.prototype.normalize("NFC")`.
 pub fn normalize_nfc(text: &JsString) -> JsString {
@@ -40,7 +41,7 @@ fn normalize_scalar_runs(text: &JsString, normalize: impl Fn(&[u16]) -> Vec<u16>
             index += 2;
             continue;
         }
-        if (0xd800..=0xdfff).contains(&units[index]) {
+        if is_surrogate(units[index]) {
             output.extend(normalize(&units[start..index]));
             output.push(units[index]);
             start = index + 1;
@@ -52,8 +53,5 @@ fn normalize_scalar_runs(text: &JsString, normalize: impl Fn(&[u16]) -> Vec<u16>
 }
 
 fn is_surrogate_pair(units: &[u16], index: usize) -> bool {
-    (0xd800..=0xdbff).contains(&units[index])
-        && units
-            .get(index + 1)
-            .is_some_and(|next| (0xdc00..=0xdfff).contains(next))
+    is_high_surrogate(units[index]) && units.get(index + 1).is_some_and(|next| is_low_surrogate(*next))
 }
