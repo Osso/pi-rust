@@ -92,11 +92,17 @@ impl AgentSession {
             return Ok(create_tool_call_error_result("Operation aborted"));
         }
         let args = before_context.args_snapshot();
-        let result = match tool
-            .execute(tool_call_id, args.clone(), signal, Arc::new(|_| Ok(())), None)
-            .await
-        {
-            Ok(result) => result,
+        let result = match prepare_tool_execution(tool.as_ref(), &tool_call_id, signal.clone()).await {
+            Ok(execution) => tool
+                .execute(
+                    tool_call_id,
+                    args.clone(),
+                    signal,
+                    Arc::new(|_| Ok(())),
+                    Some(execution),
+                )
+                .await
+                .unwrap_or_else(|error| create_tool_call_error_result(error.message)),
             Err(error) => create_tool_call_error_result(error.message),
         };
         Ok(self.apply_after_tool_call_result(before_context, args, result).await)
@@ -134,6 +140,25 @@ impl AgentSession {
         }
         result
     }
+}
+
+/// The execution identity the agent loop gives a model tool call: its start time and the agent ID
+/// the tool prepares. With it a host= Pyrun call on a tool worker can move to a background job.
+async fn prepare_tool_execution(
+    tool: &dyn pi_agent_core::agent::types::AgentTool,
+    tool_call_id: &str,
+    signal: Option<AbortSignal>,
+) -> Result<pi_agent_core::harness::types::AgentToolExecutionContext, pi_agent_core::agent::types::ToolError> {
+    let agent_id = match tool.prepare_execution() {
+        Some(prepare) => prepare(tool_call_id.to_owned(), signal)
+            .await?
+            .map(|execution| execution.agent_id),
+        None => None,
+    };
+    Ok(pi_agent_core::harness::types::AgentToolExecutionContext {
+        started_at: pi_js_compat::date::js_now_millis(),
+        agent_id,
+    })
 }
 
 fn create_synthetic_tool_call(

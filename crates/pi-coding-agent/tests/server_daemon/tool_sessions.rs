@@ -222,6 +222,118 @@ async fn a_tool_session_stores_its_caller_and_refuses_a_malformed_one() {
     fixture.stop(&mut server).await;
 }
 
+/// A tool session started for the remote agent `laptop/caller/main`, attached in control mode.
+async fn start_called_tool_session(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+) -> serde_json::Value {
+    let caller = json!({"hostId":"laptop","sessionId":"caller","agentId":"main"});
+    let request =
+        json!({"id":"tool","type":"start_session","cwd":fixture.path("work"),"toolSession":true,"caller":caller});
+    let session = daemon_data(daemon_request(client, request).await)["session"].clone();
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"});
+    daemon_data(daemon_request(client, attach).await);
+    session
+}
+
+/// Python that marks `started`, runs past any short auto-detach delay, then prints `remote-pyrun-done`.
+fn slow_pyrun_code(started: &Path) -> String {
+    let started = serde_json::to_string(started).unwrap();
+    format!("import time\nopen({started}, 'w').write('started')\ntime.sleep(3)\nprint('remote-pyrun-done')")
+}
+
+fn worker_frame(session: &serde_json::Value, id: &str, command: serde_json::Value) -> serde_json::Value {
+    json!({
+        "id":id,"type":"session_rpc","sessionId":session["sessionId"],
+        "runtimeInstanceId":session["runtimeInstanceId"],"command":command,
+    })
+}
+
+/// The background-job output path named by a "moved to background" Pyrun result.
+fn background_output_path(result: &serde_json::Value) -> String {
+    let text = result["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("Pyrun evaluation moved to background as job"), "{text}");
+    let (_, path) = text.split_once("Output will be written to ").unwrap();
+    path.trim_end_matches('.').to_owned()
+}
+
+/// Waits for the remote-job notice queued for the caller host, then checks the job's output file.
+async fn assert_caller_notice_and_output(fixture: &RealDaemonFixture, output_path: &str) {
+    use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
+    let relayed = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(relayed) = next_relay_mailbox(&fixture.db(), &"laptop".into(), None).unwrap() {
+                return relayed;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the finished job mails the caller host");
+    let body = relayed.data.get("body").unwrap().as_string().unwrap().to_utf8_lossy();
+    assert!(body.contains("finished (completed)"), "{body}");
+    assert!(body.contains(&format!("Output: {output_path} on ")), "{body}");
+    let output = std::fs::read_to_string(output_path).unwrap();
+    assert!(output.contains("remote-pyrun-done"), "{output}");
+}
+
+/// A host= pyrun_eval still running at the worker's auto-detach delay becomes a background job.
+#[tokio::test]
+async fn a_remote_pyrun_call_auto_detaches_and_its_job_mails_the_caller() {
+    let fixture = RealDaemonFixture::new();
+    let mut server = fixture
+        .server_command()
+        .env("PI_HEADLESS_TOOL_AUTO_DETACH_MS", "500")
+        .spawn()
+        .unwrap();
+    let socket = connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await;
+    let mut client = tokio::io::BufReader::new(socket);
+    let tool = start_called_tool_session(&fixture, &mut client).await;
+    let code = slow_pyrun_code(&fixture.path("work/started"));
+    let call = json!({"type":"call_tool","toolName":"pyrun_eval","params":{"code":code}});
+    let result = worker_rpc(&mut client, &tool, call).await;
+    let output_path = background_output_path(&result);
+    assert_caller_notice_and_output(&fixture, &output_path).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+/// The caller's "move to background" reaches the worker as `detach_running_tool` during `call_tool`.
+#[tokio::test]
+async fn a_running_remote_pyrun_call_moves_to_the_background_on_request() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let tool = start_called_tool_session(&fixture, &mut client).await;
+    let started = fixture.path("work/started");
+    let call = json!({"type":"call_tool","toolName":"pyrun_eval","params":{"code":slow_pyrun_code(&started)}});
+    let frame = worker_frame(&tool, "call", call);
+    client
+        .get_mut()
+        .write_all(format!("{frame}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(30), async {
+        while !started.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the Pyrun code started");
+    let detach = worker_frame(&tool, "detach", json!({"type":"detach_running_tool"}));
+    client
+        .get_mut()
+        .write_all(format!("{detach}\n").as_bytes())
+        .await
+        .unwrap();
+    let detached = daemon_data(daemon_response(&mut client, &json!("detach")).await);
+    assert_eq!(detached["response"]["data"]["detached"], true, "{detached}");
+    let result = daemon_data(daemon_response(&mut client, &json!("call")).await);
+    let output_path = background_output_path(&result["response"]["data"]);
+    assert_caller_notice_and_output(&fixture, &output_path).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 /// A live tool worker is not an abandoned empty session: the startup sweep of the next worker keeps its row.
 #[tokio::test]
 async fn a_running_tool_session_stays_live_and_keeps_its_row_when_another_worker_starts() {

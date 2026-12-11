@@ -1,5 +1,8 @@
 //! A detached job in a tool session mails its finish notice to the remote caller.
 
+#[path = "remote_job_notice/caller_detach.rs"]
+mod caller_detach;
+
 use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
 use pi_coding_agent::core::multi_agent_store::{AgentLifecycle, AgentNode, AgentPermission};
 use pi_coding_agent::core::runtime_process::ProcessIdentity;

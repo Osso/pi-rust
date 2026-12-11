@@ -47,7 +47,7 @@ use crate::core::extensions::types::{
     ExtensionContext, HandlerError, ToolDefinition, ToolRenderContext, ToolRenderResultOptions,
 };
 use crate::core::multi_agent_store::{AgentLifecycle, is_active_lifecycle};
-use crate::core::remote_host::run_remote_tool;
+use crate::core::remote_host::{RemoteToolDetach, run_detachable_remote_tool};
 use crate::core::tool_detach_registry::{DetachSubscription, ToolDetachHandle, ToolDetachRegistry};
 use crate::modes::interactive::components::keybinding_hints::key_hint;
 use crate::modes::interactive::components::visual_truncate::truncate_to_visual_lines;
@@ -621,7 +621,11 @@ pub fn create_bash_tool_definition(cwd: impl Into<JsString>, options: BashToolOp
         let cwd = cwd.clone();
         Box::pin(async move {
             if params.get("host").is_some() {
-                if let Some(result) = execute_remote_bash(ctx.as_ref(), &params, cwd, signal.as_ref()).await? {
+                let detach = tool.detach_registry.clone().map(|registry| RemoteToolDetach {
+                    registry,
+                    tool_call_id: JsString::from(tool_call_id.as_str()),
+                });
+                if let Some(result) = execute_remote_bash(ctx.as_ref(), &params, cwd, signal.as_ref(), detach).await? {
                     return Ok(result);
                 }
                 // An explicit local host uses the original cwd and shell operation.
@@ -659,6 +663,7 @@ async fn execute_remote_bash(
     params: &JsValue,
     cwd: JsString,
     signal: Option<&AbortSignal>,
+    detach: Option<RemoteToolDetach>,
 ) -> Result<Option<AgentToolResult>, HandlerError> {
     let ctx = ctx.ok_or_else(|| HandlerError::new("Remote bash requires an extension context"))?;
     let cwd = params.get("cwd").and_then(JsValue::as_string).cloned().unwrap_or(cwd);
@@ -666,7 +671,8 @@ async fn execute_remote_bash(
         .into_iter()
         .filter_map(|key| params.get(key).map(|value| (JsString::from(key), value.clone())))
         .collect();
-    run_remote_tool(ctx, params.get("host"), cwd, "bash", JsValue::Object(forwarded), signal).await
+    let host = params.get("host");
+    run_detachable_remote_tool(ctx, host, cwd, "bash", JsValue::Object(forwarded), signal, detach).await
 }
 
 /// `createBashTool`: the bash tool wrapped with the shared result cap.

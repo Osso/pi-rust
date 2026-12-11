@@ -27,8 +27,9 @@ use crate::core::extensions::types::{
     ToolResultRenderer, UserMessageContent, UserMessageDelivery, infallible_render_result,
 };
 use crate::core::permissions::presets::SandboxProfileName;
-use crate::core::remote_host::run_remote_tool;
+use crate::core::remote_host::{RemoteToolDetach, run_detachable_remote_tool};
 use crate::core::session_manager::{SessionInfo, SessionManager};
+use crate::core::tool_detach_registry::ToolDetachRegistry;
 use crate::modes::interactive::theme::{Theme, ThemeColor, highlight_code};
 
 use super::eval_tool::{PyrunEvalParams, PyrunPiRequestDispatcher, create_pyrun_eval_executor};
@@ -323,6 +324,7 @@ async fn evaluate_remote_pyrun(
     params: &PyrunEvalParams,
     ctx: &ExtensionContext,
     signal: Option<&pi_js_compat::abort::AbortSignal>,
+    detach: Option<RemoteToolDetach>,
 ) -> Result<Option<AgentToolResult>, HandlerError> {
     let cwd = match &params.cwd {
         Some(cwd) => cwd.clone(),
@@ -333,11 +335,39 @@ async fn evaluate_remote_pyrun(
     if let Some(session_id) = params.session_id.as_ref().filter(|session_id| !session_id.is_empty()) {
         forwarded.insert("session_id".into(), Value::String(session_id.clone()));
     }
-    run_remote_tool(ctx, host.as_ref(), cwd, "pyrun_eval", Value::Object(forwarded), signal).await
+    let forwarded = Value::Object(forwarded);
+    run_detachable_remote_tool(ctx, host.as_ref(), cwd, "pyrun_eval", forwarded, signal, detach).await
 }
 
-/// Who owns an evaluation: a persisted tool call can detach to a durable background job; anything
-/// else (such as a direct RPC `call_tool`) runs in the foreground.
+/// The configured detach registry, else the session's.
+fn resolve_detach_registry(
+    options: &PyrunExtensionOptions,
+    ctx: &ExtensionContext,
+) -> Result<Option<Arc<ToolDetachRegistry>>, HandlerError> {
+    match options.detach_registry.clone() {
+        Some(registry) => Ok(Some(registry)),
+        None => ctx.tool_detach_registry(),
+    }
+}
+
+/// The caller's detach handle for a host= evaluation of a model tool call.
+fn remote_pyrun_detach(
+    options: &PyrunExtensionOptions,
+    call: &ForegroundCall,
+) -> Result<Option<RemoteToolDetach>, HandlerError> {
+    let (Some(_), Some(tool_call_id)) = (&call.params.host, &call.tool_call_id) else {
+        return Ok(None);
+    };
+    Ok(
+        resolve_detach_registry(options, &call.ctx)?.map(|registry| RemoteToolDetach {
+            registry,
+            tool_call_id: JsString::from(tool_call_id.as_str()),
+        }),
+    )
+}
+
+/// Who owns an evaluation: a persisted tool call with an execution identity (a model tool call or
+/// an RPC `call_tool`) can detach to a durable background job; anything else runs in the foreground.
 enum EvaluationOwner {
     Durable {
         store: Arc<crate::core::multi_agent_store::MultiAgentStore>,
@@ -354,10 +384,7 @@ fn evaluation_owner(options: &PyrunExtensionOptions, ctx: &ExtensionContext) -> 
         Some(store) => Some(store),
         None => ctx.multi_agent_store()?,
     };
-    let detach_registry = match options.detach_registry.clone() {
-        Some(registry) => Some(registry),
-        None => ctx.tool_detach_registry()?,
-    };
+    let detach_registry = resolve_detach_registry(options, ctx)?;
     let persisted = store.and_then(|store| store.get_persistence_target().map(|target| (store, target)));
     let agent_id = ctx.tool_execution_agent_id.clone().map(JsString::from);
     Ok(match (persisted, detach_registry, agent_id) {
@@ -427,7 +454,8 @@ async fn evaluate_pyrun(
     bwrap_command: &JsString,
     call: ForegroundCall,
 ) -> Result<AgentToolResult, HandlerError> {
-    if let Some(remote) = evaluate_remote_pyrun(&call.params, &call.ctx, call.signal.as_ref()).await? {
+    let remote_detach = remote_pyrun_detach(options, &call)?;
+    if let Some(remote) = evaluate_remote_pyrun(&call.params, &call.ctx, call.signal.as_ref(), remote_detach).await? {
         return Ok(remote);
     }
     let config = runner_config(&call.ctx, bwrap_command)?;
