@@ -137,6 +137,29 @@ fn rpc_message_end_with_claude_bridge_login_required_carries_provider() {
     session.finish();
 }
 
+/// Credentials removed while the session is open (e.g. a logout in another
+/// process): pre-turn validation passed, the provider request then fails with
+/// the pi-ai missing-key text. `message_end` and `agent_end` carry the provider.
+#[test]
+fn rpc_message_end_with_missing_api_key_carries_provider() {
+    let message = pi_ai::api::missing_api_key::missing_api_key_message("authp");
+    let responses = json!([{"text": "", "stopReason": "error", "errorMessage": message}]).to_string();
+    let mut session = Session::start(&[], &responses);
+    let response = session.command(json!({"id": "p1", "type": "prompt", "message": "hello again"}));
+    assert_eq!(response["success"], json!(true), "{response}");
+    let message_end = wait_assistant_message_end(&mut session);
+    assert_eq!(message_end["message"]["errorMessage"], json!(message), "{message_end}");
+    assert_eq!(
+        message_end["loginRequired"],
+        json!({"provider": "authp"}),
+        "{message_end}"
+    );
+    let _ = session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
+    let agent_end = event_with_type(&session.rust.collected, "agent_end");
+    assert_eq!(agent_end["loginRequired"], json!({"provider": "authp"}), "{agent_end}");
+    session.finish();
+}
+
 /// A non-auth stream failure (provider HTTP 500) carries no field anywhere.
 #[test]
 fn rpc_message_end_with_provider_error_carries_no_login_required() {

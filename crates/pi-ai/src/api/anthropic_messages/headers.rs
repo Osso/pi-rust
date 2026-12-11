@@ -23,7 +23,7 @@ pub(super) fn assert_request_auth(
     {
         return Ok(());
     }
-    Err(format!("No API key for provider: {provider}").into())
+    Err(crate::api::missing_api_key::missing_api_key_message(provider).into())
 }
 
 fn provider_headers(headers: &IndexMap<String, JsString>) -> ProviderHeaders {

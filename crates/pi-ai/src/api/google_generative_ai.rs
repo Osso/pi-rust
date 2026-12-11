@@ -73,10 +73,9 @@ pub fn stream_simple(
     options: SimpleStreamOptions,
 ) -> Result<AssistantMessageEventStream, crate::request::CallbackError> {
     let Some(api_key) = options.stream.request.api_key.clone().filter(|key| !key.is_empty()) else {
-        return Err(crate::request::CallbackError::new(format!(
-            "No API key for provider: {}",
-            model.provider
-        )));
+        return Err(crate::request::CallbackError::new(
+            crate::api::missing_api_key::missing_api_key_message(&model.provider),
+        ));
     };
     let base = build_base_options(&model, &context, Some(&options), Some(&api_key));
     let thinking =
@@ -177,7 +176,7 @@ fn run_stream(model: Model, context: Context, options: GoogleOptions) -> Assista
 
 fn resolve_client(model: &Model, options: &GoogleOptions) -> Result<GoogleClient, String> {
     let Some(api_key) = options.stream.request.api_key.clone().filter(|key| !key.is_empty()) else {
-        return Err(format!("No API key for provider: {}", model.provider));
+        return Err(crate::api::missing_api_key::missing_api_key_message(&model.provider));
     };
     Ok(GoogleClient::generative_ai(
         model,
