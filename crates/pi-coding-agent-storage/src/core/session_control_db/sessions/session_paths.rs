@@ -88,6 +88,7 @@ const DELETED_SESSION_PATH_ROWS: &[&str] = &[
     "DELETE FROM multi_agent_terminal_outbox WHERE session_path = ?",
     "DELETE FROM multi_agent_mailbox_messages WHERE session_path = ?",
     "DELETE FROM multi_agent_counters_v2 WHERE session_path = ?",
+    "DELETE FROM multi_agent_open_questions WHERE session_path = ?",
 ];
 
 /// `removeDeletedSessionsControlData`.
@@ -162,6 +163,18 @@ pub fn relocate_session_control_data(
     })
 }
 
+/// Tables whose rows move with their `session_path` and stamp `updated_at`.
+const RELOCATED_SESSION_PATH_TABLES: &[&str] = &[
+    "session_metadata",
+    "session_sandbox_profiles",
+    "session_network_access",
+    "session_computer_use",
+    "multi_agent_agents",
+    "multi_agent_terminal_outbox",
+    "multi_agent_mailbox_messages",
+    "multi_agent_open_questions",
+];
+
 /// Rewrites every session-keyed row; raw paths are compared before binding.
 fn relocate_session_control_data_in_transaction(
     db: &Connection,
@@ -174,26 +187,10 @@ fn relocate_session_control_data_in_transaction(
     }
     let old_session_path = &encode_node_utf8(old_session_path);
     let new_session_path = &encode_node_utf8(new_session_path);
-    relocate_rows_by_session_path(db, "session_metadata", old_session_path, new_session_path, now)?;
-    relocate_rows_by_session_path(db, "session_sandbox_profiles", old_session_path, new_session_path, now)?;
-    relocate_rows_by_session_path(db, "session_network_access", old_session_path, new_session_path, now)?;
-    relocate_rows_by_session_path(db, "session_computer_use", old_session_path, new_session_path, now)?;
-    relocate_rows_by_session_path(db, "multi_agent_agents", old_session_path, new_session_path, now)?;
+    for table in RELOCATED_SESSION_PATH_TABLES {
+        relocate_rows_by_session_path(db, table, old_session_path, new_session_path, now)?;
+    }
     relocate_multi_agent_runtime_owners(db, old_session_path, new_session_path)?;
-    relocate_rows_by_session_path(
-        db,
-        "multi_agent_terminal_outbox",
-        old_session_path,
-        new_session_path,
-        now,
-    )?;
-    relocate_rows_by_session_path(
-        db,
-        "multi_agent_mailbox_messages",
-        old_session_path,
-        new_session_path,
-        now,
-    )?;
     relocate_multi_agent_counters(db, old_session_path, new_session_path, now)?;
     db.execute(
         "UPDATE runtime_mailbox_listeners SET session_path = ? WHERE session_path = ?",

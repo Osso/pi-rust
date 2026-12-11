@@ -6,8 +6,9 @@ use super::tool_results::tool_result;
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore, PersistenceTarget, is_active_lifecycle};
 use crate::core::session_control_db::{
-    EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxMessageKind,
-    RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message, take_runtime_mailbox_messages_for_delivery,
+    EnqueueStoredRuntimeMailboxMessageInput, OpenQuestion, RuntimeMailboxAddress, RuntimeMailboxMessage,
+    RuntimeMailboxMessageKind, RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+    take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::tools::ask_questions::{
     self, AskQuestionsParams, Question, parse_params, question_result, validate_questions,
@@ -23,6 +24,9 @@ use pi_js_compat::{
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
+
+mod reopen;
+pub(super) use reopen::{redeliver_open_question, wait_for_reopened_answer};
 
 #[cfg(test)]
 mod lossless_tests {
@@ -205,18 +209,30 @@ fn send_open_question(
     params: &AskQuestionsParams,
     ctx: &ExtensionContext,
 ) -> Result<(), HandlerError> {
-    let question_id = answer_message_id(agent_id, request_id);
-    store.open_question(&question_id);
-    let request = ContactParentParams {
-        message: format_parent_request(agent_id, request_id, params),
-        thread_id: Some(question_id.clone()),
-        file_refs: None,
+    let question = OpenQuestion {
+        question_id: answer_message_id(agent_id, request_id),
+        agent_id: agent_id.clone(),
+        request_id: request_id.clone(),
+        body: format_parent_request(agent_id, request_id, params),
+        blocking: params.blocking,
     };
-    let sent = contact_parent(store, &request, Some(ctx)).and_then(|sent| ensure_parent_request_sent(&sent));
+    store.open_question(&question).map_err(store_error)?;
+    let sent =
+        contact_parent(store, &parent_request(&question), Some(ctx)).and_then(|sent| ensure_parent_request_sent(&sent));
     if sent.is_err() {
-        store.close_question(&question_id);
+        store.close_question(&question.question_id).map_err(store_error)?;
     }
     sent
+}
+fn parent_request(question: &OpenQuestion) -> ContactParentParams {
+    ContactParentParams {
+        message: question.body.clone(),
+        thread_id: Some(question.question_id.clone()),
+        file_refs: None,
+    }
+}
+fn store_error(error: crate::core::multi_agent_store::MultiAgentStoreError) -> HandlerError {
+    HandlerError::new(error.message)
 }
 fn ensure_parent_request_sent(sent: &AgentToolResult) -> Result<(), HandlerError> {
     let message = &sent.details.as_ref().unwrap_or(&pi_js_compat::js_json::JS_NULL)["message"];
@@ -305,33 +321,41 @@ fn delivered_answer_result(
     inbox: &Inbox,
     delivered: &RuntimeMailboxMessage,
 ) -> Result<AgentToolResult, HandlerError> {
-    use pi_js_compat::js_json::{self, JsString, JsValue};
-    let parsed = js_json::parse_lossless(&delivered.body).map_err(|error| HandlerError::new(error.into_message()))?;
-    let answer_type = JsValue::String("ask_questions_answer".into());
-    let answer = match parsed.into_parts() {
-        JsValueParts::Object(answer) if answer.get(&JsString::from("type")) == Some(&answer_type) => answer,
-        _ => {
-            return Err(HandlerError::new(
-                JsString::from("Malformed question answer ") + &delivered.store_ref.message_id,
-            ));
-        }
-    };
+    use pi_js_compat::js_json::{JsString, JsValue};
+    let answer = parse_delivered_answer(delivered)?;
     let answers = answer.get(&JsString::from("answers"));
-    let text = format_answer_payload(answers)?;
+    let mut result = question_result(
+        params,
+        answer_text(&answer)?,
+        answers.cloned().unwrap_or(JsValue::Null),
+        false,
+    );
+    let cancelled = answer.get(&JsString::from("cancelled"));
+    record_answer_delivery(result.details.as_mut().unwrap(), cancelled, inbox, delivered);
+    Ok(result)
+}
+
+fn parse_delivered_answer(delivered: &RuntimeMailboxMessage) -> Result<js_json::JsObject, HandlerError> {
+    let parsed = js_json::parse_lossless(&delivered.body).map_err(|error| HandlerError::new(error.into_message()))?;
+    let answer_type = Value::String("ask_questions_answer".into());
+    match parsed.into_parts() {
+        JsValueParts::Object(answer) if answer.get(&JsString::from("type")) == Some(&answer_type) => Ok(answer),
+        _ => Err(HandlerError::new(
+            JsString::from("Malformed question answer ") + &delivered.store_ref.message_id,
+        )),
+    }
+}
+
+/// The text a child receives for a parent answer, as its `ask_questions` result or resume prompt.
+fn answer_text(answer: &js_json::JsObject) -> Result<JsString, HandlerError> {
+    let text = format_answer_payload(answer.get(&JsString::from("answers")))?;
     let cancelled = answer.get(&JsString::from("cancelled"));
     let outcome = if cancelled.is_some_and(js_json::is_truthy) {
         "cancelled"
     } else {
         "answered"
     };
-    let mut result = question_result(
-        params,
-        JsString::from(format!("Parent {outcome} questions:\n")) + text,
-        answers.cloned().unwrap_or(JsValue::Null),
-        false,
-    );
-    record_answer_delivery(result.details.as_mut().unwrap(), cancelled, inbox, delivered);
-    Ok(result)
+    Ok(JsString::from(format!("Parent {outcome} questions:\n")) + text)
 }
 
 fn record_answer_delivery(
@@ -416,19 +440,19 @@ fn answer_question(
     let target = require_active_child(store, &params.agent_id, caller_id.as_ref())?;
     let (persistence, session_id) = require_answer_mailbox(store, &target, ctx, &params.agent_id)?;
     let question_id = answer_message_id(&params.agent_id, &params.request_id);
-    if !store.close_question(&question_id) {
+    let Some(question) = store.close_question(&question_id).map_err(store_error)? else {
         return Err(HandlerError::new(js_format!(
             "Could not answer {}: no open question has requestId {}; it is unknown or already answered",
             params.agent_id,
             params.request_id
         )));
-    }
+    };
     let recipient = RuntimeMailboxAddress {
         agent_id: Some(params.agent_id.clone()),
         session_id,
     };
     if let Err(error) = enqueue_answer(params, recipient, persistence, caller_id.unwrap(), ctx) {
-        store.open_question(&question_id);
+        store.open_question(&question).map_err(store_error)?;
         return Err(error);
     }
     Ok(tool_result(

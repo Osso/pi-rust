@@ -10,6 +10,7 @@ The question tools support local user questions and child-parent question relay.
 - [x] Relay child requests to the direct parent with child-scoped request IDs; nonblocking returns queued, blocking cancellation retains the sent request.
 - [x] Route parent answers only to active direct children in the same persisted control store; blocking claims only its exact child/request and returns durable-acceptance metadata.
 - [x] Persist tool-result mailbox receipts before deleting claimed answers; do not append the tool result twice.
+- [x] A child question stays open in the control database (`multi_agent_open_questions`) until the parent answers it. When a closed parent reopens, a child whose blocking question is still open keeps waiting: the reopened parent receives the stored request again (same requestId and text), `answer_question` succeeds, and the child resumes once with the answer as its prompt. A question answered before the close is not sent again, and that child resumes from its saved context (QA r145 EEC O3, user decision 2026-12-11; `agents_core_runtime::question_reopen::reopened_parent_receives_the_open_question_again_and_its_answer_resumes_the_child_once`, `agents_core_runtime::question_reopen::a_question_answered_before_the_close_is_not_delivered_again`, `session_control_db::open_questions::open_questions_work_in_a_control_database_created_without_their_table`).
 - [x] Serialize panels per UI through settlement even when agent-core abort drops the blocking caller; recover from panel rejection and enqueue nonblocking answers/cancellation correlated by requestId. An aborted or Supervisor-answered request queued behind another panel settles immediately, while the UI queue remains FIFO.
 - [x] When an eligible main session has a configured Supervisor, submit a routed, non-expiring question request and race its answer against the local panel. Mark the stored request `inbox: true` only for TUI sessions; an RPC dialog is listed by its dialog ID while it is shown, and by its stored request after a restart drops it (see server.md).
 - [x] Keep the first local or Supervisor answer; preserve `answeredBy` and Supervisor reason text; notify on escalation without closing the local panel.
@@ -45,7 +46,8 @@ The question tools support local user questions and child-parent question relay.
 - `src/core/tools/ask_questions.rs` — explicit blocking and validation; `ask_questions/queue.rs` — per-UI FIFO and RPC question dialogs; `ask_questions/inbox.rs` — queued inbox delivery; `ask_questions/execution.rs` — question dispatch.
 - `src/core/tools/ask_questions_panel.rs` — UI-local tabbed panel and first-answer completion.
 - `src/core/tools/ask_questions_supervisor.rs` — routed Supervisor question requests and reply handling.
-- `src/bundled_extensions/agents_core/question_relay_tools.rs` — parent request and direct-child answer routing.
+- `src/bundled_extensions/agents_core/question_relay_tools.rs` — parent request and direct-child answer routing; `question_relay_tools/reopen.rs` — re-delivery and answer wait after a parent reopen.
+- `../pi-coding-agent-storage/src/core/session_control_db/open_questions.rs` — durable open child questions.
 - `src/core/agent_session.rs` — tool-result receipt acceptance and finally release.
 
 Paths above are relative to `crates/pi-coding-agent/`.

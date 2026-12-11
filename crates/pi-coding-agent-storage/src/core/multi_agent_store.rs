@@ -196,8 +196,6 @@ struct StoreState {
     agent_order: Vec<JsString>,
     mailbox_messages: HashMap<JsString, AgentMailboxMessage>,
     mailbox_order: Vec<JsString>,
-    /// Answer message IDs of child `ask_questions` requests that still wait for a parent answer.
-    open_questions: HashSet<JsString>,
     abort_handlers: HashMap<JsString, AbortHandler>,
     selected_agent_id: Option<JsString>,
     next_agent_number: i64,

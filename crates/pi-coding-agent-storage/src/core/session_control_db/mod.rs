@@ -11,6 +11,7 @@ mod health;
 mod incoming;
 mod lifecycle;
 mod mailbox;
+mod open_questions;
 mod question_changes;
 mod requests;
 mod retention;
@@ -136,6 +137,7 @@ pub use mailbox::{
     resolve_own_main_runtime_coordination_recipient, retire_runtime_mailbox_listener,
     take_runtime_mailbox_messages_for_delivery,
 };
+pub use open_questions::{OpenQuestion, delete_open_question, insert_open_question, list_open_questions};
 pub use question_changes::{question_list_cutoff, read_question_change_version};
 pub use requests::{
     ArchitectRequest, ArchitectRequestStatus, PostArchitectRequestInput, PostSupervisorRequestInput,

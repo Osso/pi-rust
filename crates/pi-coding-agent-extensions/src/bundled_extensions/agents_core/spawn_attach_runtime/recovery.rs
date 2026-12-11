@@ -1,5 +1,6 @@
 //! Recovering agents whose owning runtime is gone after a restart.
 
+use super::super::dispatch_runtime::AttachedPrompt;
 use super::*;
 
 #[derive(Clone)]
@@ -65,19 +66,7 @@ fn recover_agent(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<()
     if agent.lifecycle != AgentLifecycle::Cancelling
         && let Some(create_attached_session) = recovery_session_factory(input, agent)
     {
-        dispatch_attached_session_agent(&super::super::dispatch_runtime::AttachSessionDispatchInput {
-            create_attached_session: Some(create_attached_session),
-            ctx: input.ctx.clone(),
-            desktop_notifier: Arc::clone(&input.desktop_notifier),
-            dispatches: Arc::clone(&input.dispatches),
-            handles: input.handles.clone(),
-            ownerships: Arc::clone(&input.ownerships),
-            prompt: CRASH_RECOVERY_PROMPT.to_owned().into(),
-            store: Arc::clone(&input.store),
-            target: agent.clone(),
-            waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),
-        })?;
-        return Ok(());
+        return dispatch_recovered_agent(input, agent, create_attached_session);
     }
     if has_live_agent_owner(input, agent)? {
         return Ok(());
@@ -88,6 +77,44 @@ fn recover_agent(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<()
         recover_and_publish_dead_agent(input, agent)?;
     }
     Ok(())
+}
+
+fn dispatch_recovered_agent(
+    input: &RecoverAgentsInput,
+    agent: &AgentSnapshot,
+    create_attached_session: AttachedSessionFactory,
+) -> Result<(), HandlerError> {
+    let prompt = recovery_prompt(input, agent)?;
+    // A re-delivered question records parent contact on the agent, which changes its revision.
+    let target = input.store.get_agent(&agent.id).unwrap_or_else(|| agent.clone());
+    dispatch_attached_session_agent(&super::super::dispatch_runtime::AttachSessionDispatchInput {
+        create_attached_session: Some(create_attached_session),
+        ctx: input.ctx.clone(),
+        desktop_notifier: Arc::clone(&input.desktop_notifier),
+        dispatches: Arc::clone(&input.dispatches),
+        handles: input.handles.clone(),
+        ownerships: Arc::clone(&input.ownerships),
+        prompt,
+        store: Arc::clone(&input.store),
+        target,
+        waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),
+    })?;
+    Ok(())
+}
+
+/// A child that waits on an open blocking question resumes with the parent's answer, and the
+/// reopened parent receives that question again (QA r145 EEC O3, user decision 2026-12-11).
+/// Other children resume from their saved context.
+fn recovery_prompt(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<AttachedPrompt, HandlerError> {
+    let questions = input
+        .store
+        .list_open_questions(&agent.id)
+        .map_err(|error| HandlerError::new(error.message))?;
+    let Some(question) = questions.into_iter().rfind(|question| question.blocking) else {
+        return Ok(AttachedPrompt::Text(CRASH_RECOVERY_PROMPT.into()));
+    };
+    super::super::question_relay_tools::redeliver_open_question(&input.store, &question, &input.ctx)?;
+    Ok(AttachedPrompt::AnswerTo(question))
 }
 
 fn recovery_session_factory(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Option<AttachedSessionFactory> {

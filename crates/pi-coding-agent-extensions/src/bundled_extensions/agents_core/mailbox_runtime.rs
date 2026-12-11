@@ -522,16 +522,22 @@ pub fn contact_parent(
     params: &ContactParentParams,
     ctx: Option<&ExtensionContext>,
 ) -> Result<AgentToolResult, HandlerError> {
-    let current_agent_id = match ctx {
-        Some(ctx) => ctx.multi_agent_agent_id()?,
-        None => None,
-    };
-    let Some(current_agent_id) = current_agent_id else {
+    let Some(current_agent_id) = ctx.map(ExtensionContext::multi_agent_agent_id).transpose()?.flatten() else {
         return Ok(contact_identity_unavailable(params));
     };
+    contact_parent_for(store, &current_agent_id, params, ctx)
+}
+
+/// Sends `params` from `current_agent_id` to its parent; `ctx` routes the runtime mailbox row.
+pub(super) fn contact_parent_for(
+    store: &Arc<MultiAgentStore>,
+    current_agent_id: &JsString,
+    params: &ContactParentParams,
+    ctx: Option<&ExtensionContext>,
+) -> Result<AgentToolResult, HandlerError> {
     let contacted = store
         .contact_parent(
-            &current_agent_id,
+            current_agent_id,
             &ContactParentInput {
                 file_refs: params.file_refs.clone(),
                 body: params.message.clone(),
@@ -544,12 +550,12 @@ pub fn contact_parent(
             deliver_parent_contact(store, &agent, &message, ctx)
         }
         other => {
-            let (error, current) = parent_contact_error(&other, &current_agent_id);
+            let (error, current) = parent_contact_error(&other, current_agent_id);
             Ok(error_tool_result(
                 js_format!("Could not contact parent for {}: {}", current_agent_id, error),
                 json!({
                     "agent": current,
-                    "message": empty_parent_request(&current_agent_id, &params.message),
+                    "message": empty_parent_request(current_agent_id, &params.message),
                 }),
             ))
         }

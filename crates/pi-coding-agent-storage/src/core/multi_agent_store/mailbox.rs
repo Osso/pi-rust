@@ -35,13 +35,45 @@ impl MultiAgentStore {
         }
         Ok(())
     }
-    /// Records a child question that waits for a parent answer; `id` is the answer's mailbox message ID.
-    pub fn open_question(&self, id: &JsString) {
-        self.lock().open_questions.insert(id.clone());
+    /// Records a child question that waits for a parent answer in the control database. Without a
+    /// persistence target nothing is recorded: no parent can receive or answer the question then.
+    pub fn open_question(
+        &self,
+        question: &crate::core::session_control_db::OpenQuestion,
+    ) -> Result<(), MultiAgentStoreError> {
+        let Some(target) = self.get_persistence_target() else {
+            return Ok(());
+        };
+        crate::core::session_control_db::insert_open_question(&target.control_db_path, &target.session_path, question)?;
+        Ok(())
     }
-    /// Closes an open question; `false` when no open question has this ID.
-    pub fn close_question(&self, id: &JsString) -> bool {
-        self.lock().open_questions.remove(id)
+    /// Closes the open question with this answer message ID and returns it; `None` when none is open.
+    pub fn close_question(
+        &self,
+        id: &JsString,
+    ) -> Result<Option<crate::core::session_control_db::OpenQuestion>, MultiAgentStoreError> {
+        let Some(target) = self.get_persistence_target() else {
+            return Ok(None);
+        };
+        Ok(crate::core::session_control_db::delete_open_question(
+            &target.control_db_path,
+            &target.session_path,
+            id,
+        )?)
+    }
+    /// The open questions `agent_id` asked, oldest first.
+    pub fn list_open_questions(
+        &self,
+        agent_id: &JsString,
+    ) -> Result<Vec<crate::core::session_control_db::OpenQuestion>, MultiAgentStoreError> {
+        let Some(target) = self.get_persistence_target() else {
+            return Ok(Vec::new());
+        };
+        Ok(crate::core::session_control_db::list_open_questions(
+            &target.control_db_path,
+            &target.session_path,
+            agent_id,
+        )?)
     }
     pub(super) fn remove_mailbox_message(&self, id: &JsString) {
         let mut state = self.lock();

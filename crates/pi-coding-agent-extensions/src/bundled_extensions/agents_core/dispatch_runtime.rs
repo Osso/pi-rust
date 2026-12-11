@@ -39,6 +39,15 @@ pub struct WaitingDesktopNotificationRegistration {
 pub type WaitingDesktopNotificationHandles =
     Arc<Mutex<HashMap<pi_js_compat::js_json::JsString, WaitingDesktopNotificationRegistration>>>;
 
+/// What an attached dispatch sends its child.
+#[derive(Clone)]
+pub enum AttachedPrompt {
+    Text(JsString),
+    /// The parent's answer to this open blocking question, once the parent gives it; the child does
+    /// not run before then (QA r145 EEC O3).
+    AnswerTo(crate::core::session_control_db::OpenQuestion),
+}
+
 /// `AttachSessionDispatchInput` from `dispatch-runtime.ts`.
 #[derive(Clone)]
 pub struct AttachSessionDispatchInput {
@@ -48,7 +57,7 @@ pub struct AttachSessionDispatchInput {
     pub dispatches: ActiveAgentDispatches,
     pub handles: Option<BackgroundSessionHandles>,
     pub ownerships: Arc<Mutex<HashMap<JsString, Arc<OwnedAgentRuntime>>>>,
-    pub prompt: pi_js_compat::js_json::JsString,
+    pub prompt: AttachedPrompt,
     pub store: Arc<MultiAgentStore>,
     pub target: AgentSnapshot,
     pub waiting_desktop_notifications: WaitingDesktopNotificationHandles,

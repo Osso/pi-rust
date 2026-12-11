@@ -109,7 +109,7 @@ fn dispatch_attached_agent(
         dispatches: Arc::clone(&input.dispatches),
         handles: input.handles.clone(),
         ownerships: Arc::clone(&input.ownerships),
-        prompt: prompt.to_owned(),
+        prompt: super::super::dispatch_runtime::AttachedPrompt::Text(prompt.to_owned()),
         store: Arc::clone(&input.store),
         target: agent.clone(),
         waiting_desktop_notifications: Arc::clone(&input.waiting_desktop_notifications),

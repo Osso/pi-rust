@@ -38,7 +38,6 @@ impl MultiAgentStore {
         current.agent_order.clear();
         current.mailbox_messages.clear();
         current.mailbox_order.clear();
-        current.open_questions.clear();
         current.abort_handlers.clear();
         self.lifecycle_notifications.clear()?;
         self.transitions.clear()?;

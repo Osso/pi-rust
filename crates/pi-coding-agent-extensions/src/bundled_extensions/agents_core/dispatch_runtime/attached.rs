@@ -80,7 +80,50 @@ fn dispatch_reserved_attached_child_session(
     input: &AttachSessionDispatchInput,
     create_attached_session: AttachedSessionFactory,
     reserved_runtime: Arc<OwnedAgentRuntime>,
-) -> BoxFuture<'static, Result<AgentSnapshot, pi_js_compat::js_json::JsString>> {
+) -> BoxFuture<'static, Result<AgentSnapshot, JsString>> {
+    let input = input.clone();
+    Box::pin(async move {
+        let Some(prompt) = resolve_attached_prompt(&input, &reserved_runtime).await? else {
+            return settle_unanswered_runtime(&input.store, &reserved_runtime);
+        };
+        run_attached_child_session(&input, create_attached_session, reserved_runtime, prompt).await
+    })
+}
+
+/// The prompt text; `None` when the runtime aborts before the awaited answer exists.
+async fn resolve_attached_prompt(
+    input: &AttachSessionDispatchInput,
+    reserved_runtime: &OwnedAgentRuntime,
+) -> Result<Option<JsString>, JsString> {
+    match &input.prompt {
+        AttachedPrompt::Text(text) => Ok(Some(text.clone())),
+        AttachedPrompt::AnswerTo(question) => super::super::question_relay_tools::wait_for_reopened_answer(
+            &input.store,
+            question,
+            reserved_runtime.abort_controller.signal(),
+        )
+        .await
+        .map_err(|error| error.message),
+    }
+}
+
+/// A runtime aborted while its child waited for an answer: a cancellation settles the child;
+/// otherwise, as on shutdown, the child stays as it is for the next recovery.
+fn settle_unanswered_runtime(
+    store: &Arc<MultiAgentStore>,
+    reserved_runtime: &Arc<OwnedAgentRuntime>,
+) -> Result<AgentSnapshot, JsString> {
+    let agent = &reserved_runtime.lifecycle.agent;
+    let cancelled = acknowledge_cancelled_runtime(store, &agent.id, Some(reserved_runtime), None)?;
+    Ok(cancelled.unwrap_or_else(|| store.get_agent(&agent.id).unwrap_or_else(|| agent.clone())))
+}
+
+async fn run_attached_child_session(
+    input: &AttachSessionDispatchInput,
+    create_attached_session: AttachedSessionFactory,
+    reserved_runtime: Arc<OwnedAgentRuntime>,
+    prompt: JsString,
+) -> Result<AgentSnapshot, JsString> {
     let factory = attached_child_session_factory(input, create_attached_session);
     if reserved_runtime.lifecycle.agent.lifecycle != AgentLifecycle::WaitingForInput {
         return run_agent_session(RunAgentSessionInput {
@@ -89,20 +132,22 @@ fn dispatch_reserved_attached_child_session(
             ctx: input.ctx.clone(),
             expected_restore_generation: None,
             handles: input.handles.clone(),
-            prompt: input.prompt.clone(),
+            prompt,
             reserved_runtime: Arc::clone(&reserved_runtime),
             running_agent: reserved_runtime.lifecycle.agent.clone(),
             store: Arc::clone(&input.store),
-        });
+        })
+        .await;
     }
-    Box::pin(dispatch_reserved_agent_session(DispatchReservedAgentSessionInput {
+    dispatch_reserved_agent_session(DispatchReservedAgentSessionInput {
         create_child_session: factory,
         ctx: input.ctx.clone(),
         handles: input.handles.clone(),
-        prompt: input.prompt.clone(),
+        prompt,
         reserved_runtime,
         store: Arc::clone(&input.store),
-    }))
+    })
+    .await
 }
 
 fn attached_child_session_factory(

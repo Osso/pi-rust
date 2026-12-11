@@ -212,5 +212,8 @@ mod tool_errors;
 #[path = "agents_core_runtime/profile_model.rs"]
 mod profile_model;
 
+#[path = "agents_core_runtime/question_reopen.rs"]
+mod question_reopen;
+
 use support_1::*;
 use support_2::*;
