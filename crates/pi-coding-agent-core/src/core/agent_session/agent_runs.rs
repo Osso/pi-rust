@@ -46,11 +46,10 @@ impl AgentSession {
         Some((*message, identity))
     }
 
-    pub(super) fn remove_trailing_interrupted_assistant(&self, remove_tool_use_assistant: bool) {
-        self.inner.agent.remove_last_assistant_if(|stop| {
-            matches!(stop, StopReason::Aborted | StopReason::Error)
-                || (remove_tool_use_assistant && stop == StopReason::ToolUse)
-        });
+    pub(super) fn remove_trailing_interrupted_assistant(&self) {
+        self.inner
+            .agent
+            .remove_last_assistant_if(|stop| matches!(stop, StopReason::Aborted | StopReason::Error));
     }
 
     pub(super) fn is_thinking_timeout_dispatch_active(&self, dispatch: &Arc<Mutex<ThinkingTimeoutDispatch>>) -> bool {
@@ -113,7 +112,7 @@ impl AgentSession {
         if !self.is_thinking_timeout_dispatch_active(dispatch) {
             return Ok(());
         }
-        self.remove_trailing_interrupted_assistant(false);
+        self.remove_trailing_interrupted_assistant();
         let continuation = self.continue_agent_with_thinking_timeout(dispatch, true, Vec::new());
         drop(guard);
         continuation.await

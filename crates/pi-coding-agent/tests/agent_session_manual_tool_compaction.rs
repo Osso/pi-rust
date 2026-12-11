@@ -204,14 +204,24 @@ fn seed_manual_tool_compaction_history(fixture: &Fixture) {
 }
 
 fn install_manual_tool_compaction_responses(fixture: &Fixture, prompt_capture: &Arc<Mutex<Vec<String>>>) {
-    let first_prompt_capture = Arc::clone(prompt_capture);
-    let second_prompt_capture = Arc::clone(prompt_capture);
+    let prompt_capture = Arc::clone(prompt_capture);
+    install_hold_then_resume_responses(
+        fixture,
+        Arc::new(move |context: &Context| {
+            let prompt = context.system_prompt.as_ref().map(encode_node_utf8).unwrap_or_default();
+            prompt_capture.lock().unwrap().push(prompt);
+        }),
+    );
+}
+
+type RequestRecorder = Arc<dyn Fn(&Context) + Send + Sync>;
+
+/// Replies with a `hold` tool call, then with `resumed`; `record` sees each request.
+fn install_hold_then_resume_responses(fixture: &Fixture, record: RequestRecorder) {
+    let resume_record = Arc::clone(&record);
     fixture.faux.set_responses(vec![
         pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
-            first_prompt_capture
-                .lock()
-                .unwrap()
-                .push(context.system_prompt.as_ref().map(encode_node_utf8).unwrap_or_default());
+            record(&context);
             Box::pin(async {
                 Ok(faux_assistant_message(
                     vec![pi_ai::providers::faux::faux_tool_call(
@@ -227,10 +237,7 @@ fn install_manual_tool_compaction_responses(fixture: &Fixture, prompt_capture: &
             })
         })),
         pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |context, _, _, _| {
-            second_prompt_capture
-                .lock()
-                .unwrap()
-                .push(context.system_prompt.as_ref().map(encode_node_utf8).unwrap_or_default());
+            resume_record(&context);
             Box::pin(async { Ok(faux_assistant_message("resumed", Default::default())) })
         })),
     ]);
@@ -246,8 +253,93 @@ struct HoldToolCompaction {
     fixture: Fixture,
     probe: HoldToolProbe,
     events: Arc<Mutex<Vec<&'static str>>>,
+    requests: Arc<Mutex<Vec<Context>>>,
     prompt: tokio::task::JoinHandle<Result<(), pi_coding_agent::core::agent_session::AgentSessionError>>,
     compacted: Result<(), String>,
+}
+
+/// Lifecycle events of a turn whose running tool a manual compaction interrupts or waits for.
+const INTERRUPTED_TOOL_TURN: [&str; 5] = [
+    "agent_start",
+    "tool_execution_start",
+    "compaction_end",
+    "tool_execution_end",
+    "agent_end",
+];
+
+/// Extension with the `hold` tool and a `compaction` hook that cancels or supplies a summary.
+fn hold_tool_compaction_factory(probe: &HoldToolProbe, cancel_compaction: bool) -> ExtensionFactory {
+    let (started, release, signal) = (
+        Arc::clone(&probe.started),
+        Arc::clone(&probe.release),
+        Arc::clone(&probe.signal),
+    );
+    Arc::new(move |api| {
+        register_hold_tool(api, &started, &release, &signal);
+        api.on_compaction(move |event: CompactionEvent, _ctx: ExtensionContext| {
+            let compaction = (!cancel_compaction).then(|| {
+                let preparation = &event.preparation;
+                let summary = json!({"summary":"saved summary","firstKeptEntryId":preparation.first_kept_entry_id,
+                    "tokensBefore":preparation.tokens_before});
+                serde_json::from_value(summary).unwrap()
+            });
+            let cancel = Some(cancel_compaction);
+            Box::pin(async move { Ok(Some(CompactionEventResult { cancel, compaction })) })
+                as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    })
+}
+
+/// Seeded history leaves older messages to summarize; the default keep window covers a fresh turn.
+async fn hold_tool_fixture(factory: ExtensionFactory, seed_history: bool) -> Fixture {
+    let compaction = if seed_history {
+        json!({"enabled":false,"keepRecentMessages":1})
+    } else {
+        json!({"enabled":false})
+    };
+    let settings = json!({"retry":{"enabled":false},"compaction":compaction});
+    let fixture = fixture_with_timeout_extension_settings(factory, settings).await;
+    fixture.session.set_active_tools_by_name(&["hold".into()]).unwrap();
+    if seed_history {
+        seed_manual_tool_compaction_history(&fixture);
+    }
+    // Send compaction summaries to the model as the SDK session does.
+    fixture.session.agent().set_convert_to_llm(Arc::new(|messages| {
+        Box::pin(async move { pi_coding_agent::convert_to_llm(&messages) })
+    }));
+    fixture
+}
+
+/// Records the names of the turn, tool and compaction-end events the session emits.
+fn record_lifecycle_events(fixture: &Fixture) -> Arc<Mutex<Vec<&'static str>>> {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&events);
+    fixture.session.subscribe(Arc::new(move |event| {
+        use pi_agent_core::agent::types::AgentEvent;
+        let name = match event {
+            AgentSessionEvent::Agent(AgentEvent::AgentStart) => "agent_start",
+            AgentSessionEvent::Agent(AgentEvent::ToolExecutionStart { .. }) => "tool_execution_start",
+            AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd { .. }) => "tool_execution_end",
+            AgentSessionEvent::CompactionEnd(_) => "compaction_end",
+            AgentSessionEvent::AgentEnd(_) => "agent_end",
+            _ => return,
+        };
+        capture.lock().unwrap().push(name);
+    }));
+    events
+}
+
+/// Installs the `hold`-then-`resumed` replies and records each provider request.
+fn record_hold_then_resume_requests(fixture: &Fixture) -> Arc<Mutex<Vec<Context>>> {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let capture = Arc::clone(&requests);
+    install_hold_then_resume_responses(
+        fixture,
+        Arc::new(move |context: &Context| capture.lock().unwrap().push(context.clone())),
+    );
+    requests
 }
 
 /// Starts a turn whose `hold` tool waits for release, then requests manual compaction.
@@ -257,51 +349,9 @@ async fn compact_during_hold_tool(cancel_compaction: bool, seed_history: bool) -
         release: Arc::new(tokio::sync::Notify::new()),
         signal: Arc::new(Mutex::new(None)),
     };
-    let (started, release, signal) = (
-        Arc::clone(&probe.started),
-        Arc::clone(&probe.release),
-        Arc::clone(&probe.signal),
-    );
-    let factory: ExtensionFactory = Arc::new(move |api| {
-        register_hold_tool(api, &started, &release, &signal);
-        api.on_compaction(move |_event: CompactionEvent, _ctx: ExtensionContext| {
-            Box::pin(async move {
-                Ok(Some(CompactionEventResult {
-                    cancel: Some(cancel_compaction),
-                    compaction: None,
-                }))
-            }) as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
-        })
-        .unwrap();
-        Box::pin(async { Ok(()) })
-    });
-    // Seeded history leaves older messages to summarize; the default keep window covers a fresh turn.
-    let compaction = if seed_history {
-        json!({"enabled":false,"keepRecentMessages":1})
-    } else {
-        json!({"enabled":false})
-    };
-    let fixture =
-        fixture_with_timeout_extension_settings(factory, json!({"retry":{"enabled":false},"compaction":compaction}))
-            .await;
-    fixture.session.set_active_tools_by_name(&["hold".into()]).unwrap();
-    if seed_history {
-        seed_manual_tool_compaction_history(&fixture);
-    }
-    let events = Arc::new(Mutex::new(Vec::new()));
-    let capture = Arc::clone(&events);
-    fixture.session.subscribe(Arc::new(move |event| {
-        let name = match event {
-            AgentSessionEvent::Agent(pi_agent_core::agent::types::AgentEvent::ToolExecutionEnd { .. }) => {
-                "tool_execution_end"
-            }
-            AgentSessionEvent::CompactionEnd(_) => "compaction_end",
-            AgentSessionEvent::AgentEnd(_) => "agent_end",
-            _ => return,
-        };
-        capture.lock().unwrap().push(name);
-    }));
-    install_manual_tool_compaction_responses(&fixture, &Arc::new(Mutex::new(Vec::new())));
+    let fixture = hold_tool_fixture(hold_tool_compaction_factory(&probe, cancel_compaction), seed_history).await;
+    let events = record_lifecycle_events(&fixture);
+    let requests = record_hold_then_resume_requests(&fixture);
     let session = fixture.session.clone();
     let prompt = tokio::spawn(async move { session.prompt("start tool", Default::default()).await });
     tokio::time::timeout(std::time::Duration::from_secs(5), probe.started.notified())
@@ -316,9 +366,20 @@ async fn compact_during_hold_tool(cancel_compaction: bool, seed_history: bool) -
         fixture,
         probe,
         events,
+        requests,
         prompt,
         compacted,
     }
+}
+
+async fn settle_turn(
+    prompt: tokio::task::JoinHandle<Result<(), pi_coding_agent::core::agent_session::AgentSessionError>>,
+) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), prompt)
+        .await
+        .expect("turn settled")
+        .unwrap()
+        .unwrap();
 }
 
 fn persisted_roles(fixture: &Fixture) -> Vec<String> {
@@ -340,6 +401,7 @@ async fn manual_compaction_with_nothing_to_compact_leaves_the_running_turn_alone
         events,
         prompt,
         compacted,
+        ..
     } = compact_during_hold_tool(false, false).await;
     assert_eq!(compacted, Err("Nothing to compact (session too small)".to_owned()));
     let signal = probe.signal.lock().unwrap().clone().expect("tool signal");
@@ -348,15 +410,8 @@ async fn manual_compaction_with_nothing_to_compact_leaves_the_running_turn_alone
         "an impossible compaction must not abort the running tool"
     );
     probe.release.notify_one();
-    tokio::time::timeout(std::time::Duration::from_secs(5), prompt)
-        .await
-        .expect("turn settled")
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec!["compaction_end", "tool_execution_end", "agent_end"]
-    );
+    settle_turn(prompt).await;
+    assert_eq!(*events.lock().unwrap(), INTERRUPTED_TOOL_TURN);
     assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
     assert_eq!(
         persisted_roles(&fixture),
@@ -373,19 +428,13 @@ async fn failed_manual_compaction_ends_and_persists_the_aborted_turn() {
         events,
         prompt,
         compacted,
+        ..
     } = compact_during_hold_tool(true, true).await;
     assert_eq!(compacted, Err("Compaction cancelled".to_owned()));
-    tokio::time::timeout(std::time::Duration::from_secs(5), prompt)
-        .await
-        .expect("aborted turn settled")
-        .unwrap()
-        .unwrap();
+    settle_turn(prompt).await;
     let signal = probe.signal.lock().unwrap().clone().expect("tool signal");
     assert!(signal.aborted());
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec!["compaction_end", "tool_execution_end", "agent_end"]
-    );
+    assert_eq!(*events.lock().unwrap(), INTERRUPTED_TOOL_TURN);
     assert_eq!(fixture.faux.state().lock().unwrap().call_count, 1);
     let roles = persisted_roles(&fixture);
     assert_eq!(
@@ -396,4 +445,49 @@ async fn failed_manual_compaction_ends_and_persists_the_aborted_turn() {
     let last = entries.as_array().unwrap().last().unwrap();
     assert_eq!(last["message"]["stopReason"], "aborted");
     fixture.session.dispose();
+}
+
+#[tokio::test]
+async fn manual_compaction_during_a_running_tool_ends_the_tool_and_keeps_live_and_saved_history_equal() {
+    let HoldToolCompaction {
+        fixture,
+        probe,
+        events,
+        requests,
+        prompt,
+        compacted,
+    } = compact_during_hold_tool(false, true).await;
+    assert_eq!(compacted, Ok(()));
+    settle_turn(prompt).await;
+    assert!(probe.signal.lock().unwrap().clone().expect("tool signal").aborted());
+    let mut expected_events = INTERRUPTED_TOOL_TURN.to_vec();
+    expected_events.extend(["agent_start", "agent_end"]);
+    assert_eq!(*events.lock().unwrap(), expected_events);
+    let live_request = requests.lock().unwrap()[1].messages.clone();
+    let live_tail = serde_json::to_value(live_request.last().unwrap()).unwrap();
+    assert_eq!(
+        (&live_tail["role"], &live_tail["toolCallId"]),
+        (&json!("toolResult"), &json!("hold-call"))
+    );
+    assert_eq!(
+        model_view(&fixture, &live_request),
+        model_view(&fixture, &reopened_request(&fixture))
+    );
+    fixture.session.dispose();
+}
+
+/// The provider messages that a session reopened from the saved entries sends before the resumed reply.
+fn reopened_request(fixture: &Fixture) -> Vec<pi_ai::types::Message> {
+    let mut reopened = fixture.session.session_manager().build_session_context().messages;
+    reopened.pop();
+    pi_coding_agent::convert_to_llm(&reopened).unwrap()
+}
+
+/// What the model receives for `messages` after provider-side normalization.
+fn model_view(fixture: &Fixture, messages: &[pi_ai::types::Message]) -> serde_json::Value {
+    let model = fixture.session.agent().model();
+    serde_json::to_value(pi_ai::api::transform_messages::transform_messages(
+        messages, &model, 0.0,
+    ))
+    .unwrap()
 }

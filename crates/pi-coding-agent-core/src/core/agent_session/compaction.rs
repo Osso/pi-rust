@@ -43,20 +43,32 @@ impl AgentSession {
             self.hold_agent_events();
             self.stop_agent_run().await;
         }
-        self.cancel_background_compaction().await;
-        let controller_abort = AbortController::new();
-        let abort = controller_abort.signal();
-        *lock(&self.inner.compaction_abort_controller) = Some(controller_abort.clone());
-        let source_hint = self.get_compaction_source_hint("manual", false).await;
-        self.emit(&AgentSessionEvent::CompactionStart(CompactionStartEvent {
-            event_type: "compaction_start",
-            reason: "manual".to_owned(),
-            source_hint,
-        }));
-        let started_at = now_millis();
+        let result = self
+            .run_manual_compaction(custom_instructions, uncompactable, was_running_agent_turn)
+            .await;
+        if interrupts_turn {
+            self.end_interrupted_turn(result.is_ok()).await?;
+        }
+        let (compaction_result, should_continue) = result?;
+        if should_continue {
+            self.continue_after_manual_compaction(guard).await?;
+        }
+        Ok(compaction_result)
+    }
+
+    /// Runs one manual compaction between its `compaction_start` and `compaction_end` events.
+    async fn run_manual_compaction(
+        &self,
+        custom_instructions: Option<&JsString>,
+        uncompactable: Option<AgentSessionError>,
+        was_running_agent_turn: bool,
+    ) -> Result<(crate::core::compaction::CompactionResult, bool), AgentSessionError> {
+        let controller_abort = self.start_manual_compaction().await;
         let result = match uncompactable {
             Some(error) => Err(error),
             None => {
+                let abort = controller_abort.signal();
+                let started_at = now_millis();
                 self.compact_with_settings(
                     custom_instructions,
                     &abort,
@@ -68,35 +80,59 @@ impl AgentSession {
                 .await
             }
         };
-        match result {
+        match &result {
             Ok((compaction_result, should_continue)) => {
-                *lock(&self.inner.compaction_abort_controller) = None;
-                self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
-                    event_type: "compaction_end",
-                    reason: "manual".to_owned(),
-                    result: Some(compaction_result.clone()),
-                    aborted: false,
-                    will_retry: should_continue,
-                    error_message: None,
-                })));
-                self.clear_compaction_failure();
-                if interrupts_turn {
-                    self.release_agent_events(false).await?;
-                }
-                if should_continue {
-                    self.continue_after_manual_compaction(was_running_agent_turn, guard)
-                        .await?;
-                }
-                Ok(compaction_result)
+                self.emit_manual_compaction_success(compaction_result, *should_continue)
             }
-            Err(error) => {
-                self.emit_manual_compaction_failure(&controller_abort, &error);
-                if interrupts_turn {
-                    self.release_agent_events(true).await?;
-                }
-                Err(error)
-            }
+            Err(error) => self.emit_manual_compaction_failure(&controller_abort, error),
         }
+        result
+    }
+
+    /// Cancels background compaction, installs the manual controller and emits `compaction_start`.
+    async fn start_manual_compaction(&self) -> AbortController {
+        self.cancel_background_compaction().await;
+        let controller_abort = AbortController::new();
+        *lock(&self.inner.compaction_abort_controller) = Some(controller_abort.clone());
+        let source_hint = self.get_compaction_source_hint("manual", false).await;
+        self.emit(&AgentSessionEvent::CompactionStart(CompactionStartEvent {
+            event_type: "compaction_start",
+            reason: "manual".to_owned(),
+            source_hint,
+        }));
+        controller_abort
+    }
+
+    fn emit_manual_compaction_success(
+        &self,
+        compaction_result: &crate::core::compaction::CompactionResult,
+        will_retry: bool,
+    ) {
+        *lock(&self.inner.compaction_abort_controller) = None;
+        self.emit(&AgentSessionEvent::CompactionEnd(Box::new(CompactionEndEvent {
+            event_type: "compaction_end",
+            reason: "manual".to_owned(),
+            result: Some(compaction_result.clone()),
+            aborted: false,
+            will_retry,
+            error_message: None,
+        })));
+        self.clear_compaction_failure();
+    }
+
+    /// Ends the turn that manual compaction interrupted: its held events are replayed, so every
+    /// started tool and agent run ends and its tool results are saved. After a successful
+    /// compaction the live context is rebuilt from the session, so it includes those results
+    /// exactly as a reopened session does.
+    async fn end_interrupted_turn(&self, compacted: bool) -> Result<(), AgentSessionError> {
+        self.release_agent_events().await?;
+        if compacted {
+            let (context, identities) = lock(&self.inner.session_manager).build_session_context_with_identities();
+            self.inner
+                .agent
+                .set_messages_with_identities(context.messages, identities)?;
+        }
+        Ok(())
     }
 
     fn emit_manual_compaction_failure(&self, controller_abort: &AbortController, error: &AgentSessionError) {
@@ -120,7 +156,6 @@ impl AgentSession {
 
     pub(super) async fn continue_after_manual_compaction(
         &self,
-        remove_tool_use_assistant: bool,
         guard: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<(), AgentSessionError> {
         let result = if self.is_streaming() {
@@ -128,7 +163,7 @@ impl AgentSession {
                 "Agent is already processing. Wait for completion before continuing.",
             ))
         } else {
-            self.remove_trailing_interrupted_assistant(remove_tool_use_assistant);
+            self.remove_trailing_interrupted_assistant();
             let start_messages = self.apply_continuation_before_agent_start().await;
             drop(guard);
             self.run_agent_continuation(start_messages, false).await
@@ -346,14 +381,10 @@ impl AgentSession {
         Ok(None)
     }
 
-    /// Stops holding agent events. Successful compaction replaces the interrupted turn, so its held
-    /// events are dropped; after a failure every held event is replayed so the aborted turn ends and
+    /// Stops holding agent events and replays every held event, so the aborted turn ends and
     /// persists normally. The first replay error is returned after the remaining events are replayed.
-    async fn release_agent_events(&self, replay: bool) -> Result<(), AgentSessionError> {
+    async fn release_agent_events(&self) -> Result<(), AgentSessionError> {
         let events = lock(&self.inner.held_agent_events).take().unwrap_or_default();
-        if !replay {
-            return Ok(());
-        }
         let mut first_error = None;
         for HeldAgentEvent { event, message_end } in events {
             let result = match message_end {
