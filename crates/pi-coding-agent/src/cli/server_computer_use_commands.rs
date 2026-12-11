@@ -39,10 +39,7 @@ pub(super) fn dispatch_local_computer_use_admin(context: &CommandContext<'_>) ->
 
 fn set_computer_use(context: &CommandContext<'_>) -> Result<(), JsString> {
     let Some(enabled) = context.frame.get("enabled").and_then(JsValue::as_bool) else {
-        context.fail(
-            "invalid_request",
-            "set_computer_use needs sessionId and a boolean enabled",
-        );
+        context.fail("invalid_request", "set_computer_use needs a boolean enabled");
         return Ok(());
     };
     let Some(session) = find_admin_session(context)? else {

@@ -79,6 +79,10 @@ async fn daemon_sets_lists_and_publishes_computer_use_across_restarts() {
     invalid["enabled"] = json!("yes");
     let invalid = daemon_request(&mut client, invalid).await;
     assert_eq!(invalid["error"]["code"], "invalid_request", "{invalid}");
+    assert_eq!(
+        invalid["error"]["message"], "set_computer_use needs a boolean enabled",
+        "{invalid}"
+    );
     assert_eq!(computer_use_of(&list_sessions(&mut client).await, "plain"), None);
 
     drop(client);
