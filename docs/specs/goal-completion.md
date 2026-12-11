@@ -6,6 +6,7 @@ The goal completion scheduler in `packages/coding-agent/extensions/goal/src/comp
 
 ### Completion wait
 - [x] On initial and repeated wait decisions, preserve the submitted completion report in the persisted `supervisor-status` message with the wait reason and scheduled review time.
+- [x] A completion review that fails (for example the Supervisor cannot start) shows `Goal review failed: <reason>` with the submitted report in the `supervisor-status` message, the same as the tool result; it is never shown as `Completion report rejected` (QA r141 F1; `goal_extension::part_3::a_failed_completion_review_is_not_shown_as_a_rejected_report`).
 
 ## How it works
 

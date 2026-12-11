@@ -1,6 +1,41 @@
 use super::*;
 
 #[tokio::test]
+async fn a_failed_completion_review_is_not_shown_as_a_rejected_report() {
+    let harness = harness(
+        "completion-review-error",
+        GoalSupervisorResponse::Error {
+            display_id: None,
+            reason: "Supervisor startup failed: no supervisor configured".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship the parser").await;
+    harness.run_agent_start().await;
+    let result = harness
+        .run_tool(json!({"action": "complete", "completionReport": "Parser shipped and tested."}))
+        .await;
+
+    assert_eq!(
+        text_of(&result),
+        "Goal review failed: Supervisor startup failed: no supervisor configured"
+    );
+    let records = harness.records.lock().unwrap();
+    let (_, status) = records
+        .entries
+        .iter()
+        .rev()
+        .find(|(kind, _)| kind == "supervisor-status")
+        .expect("completion review status");
+    assert_eq!(
+        status.as_ref().unwrap()["message"],
+        json!(
+            "Goal review failed: Supervisor startup failed: no supervisor configured\n\nSubmitted report:\nParser shipped and tested."
+        )
+    );
+}
+
+#[tokio::test]
 async fn completion_pause_does_not_suppress_review_for_a_replacement_goal() {
     let harness = harness(
         "completion-pause-replacement",

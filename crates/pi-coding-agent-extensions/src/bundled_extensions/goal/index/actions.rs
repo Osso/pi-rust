@@ -315,11 +315,14 @@ fn completion_rejection_status(
     reason: &JsString,
     completion_report: &JsString,
 ) -> JsString {
-    let rejection =
-        JsString::from("Completion report rejected: ") + reason + "\n\nSubmitted report:\n" + completion_report;
+    let heading = match decision {
+        GoalSupervisorResponse::Error { .. } => "Goal review failed: ",
+        _ => "Completion report rejected: ",
+    };
+    let status = JsString::from(heading) + reason + "\n\nSubmitted report:\n" + completion_report;
     match decision {
-        GoalSupervisorResponse::Continue { instructions, .. } => rejection + "\n\n" + instructions,
-        _ => rejection,
+        GoalSupervisorResponse::Continue { instructions, .. } => status + "\n\n" + instructions,
+        _ => status,
     }
 }
 
