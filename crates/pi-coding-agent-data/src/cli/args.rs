@@ -444,6 +444,8 @@ fn parse_export_terminal(next: Option<&str>, index: &mut usize, result: &mut Arg
     }
 }
 
+const EXPORT_COLUMNS_RANGE_ERROR: &str = "--export-columns must be between 1 and 10000";
+
 fn parse_export_columns(next: Option<&str>, index: &mut usize, result: &mut Args) {
     result.terminal_export = Some(true);
     if next.is_some_and(|value| !value.starts_with("--")) {
@@ -456,9 +458,7 @@ fn parse_export_columns(next: Option<&str>, index: &mut usize, result: &mut Args
     if let Some(columns) = columns {
         result.export_columns = Some(columns);
     } else {
-        result
-            .diagnostics
-            .push(error("--export-columns must be between 1 and 10000"));
+        result.diagnostics.push(error(EXPORT_COLUMNS_RANGE_ERROR));
     }
 }
 
@@ -491,7 +491,12 @@ fn collect_terminal_export_diagnostics(parsed: &Args) -> Vec<Diagnostic> {
             "--export-columns requires --export-terminal <session-file-or-id>",
         ));
     }
-    if parsed.export_columns.is_none() {
+    // A given but invalid width already reported its range error; only a missing flag is reported here.
+    let invalid_width_given = parsed
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message == EXPORT_COLUMNS_RANGE_ERROR);
+    if parsed.export_columns.is_none() && !invalid_width_given {
         diagnostics.push(error("--export-terminal requires --export-columns <positive integer>"));
     }
     let mut incompatible = parsed.clone();

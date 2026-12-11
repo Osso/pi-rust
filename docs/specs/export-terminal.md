@@ -4,7 +4,7 @@
 
 Render the loaded compaction-aware session view with normal collapsed components, disabled images and no bash elapsed label. Remove saved terminal control protocols (DCS, SOS, PM, APC and OSC strings with their payloads, in 7-bit and C1 forms) and binary controls before rendering; preserve only renderer SGR styles in output, reset every line and end with LF. Use global settings read-only for theme/session directory, preserving CLI/environment/settings precedence. Load `keybindings.json` read-only so collapsed rows name the user's expand key.
 
-- [x] Widths above 10000 exit 1 with `--export-columns must be between 1 and 10000`; 10000 renders (`export_terminal::terminal_export_accepts_widths_up_to_ten_thousand_columns`).
+- [x] Widths above 10000, 0 and non-integers exit 1 with only `--export-columns must be between 1 and 10000`; the `requires --export-columns` error is for a missing flag (QA r143 F2). 10000 renders (`export_terminal::terminal_export_accepts_widths_up_to_ten_thousand_columns`).
 - [x] An ID that matches no transcript file is looked up among archived sessions through a read-only control DB connection (exact ID first, then prefix, within `--session-dir` when given). The archive is exported in place: it is not restored, and the control DB is not created or changed (Supervisor-approved 2026-12-08; `export_terminal::terminal_export_finds_an_archived_session_by_id_without_restoring_it`).
 - [x] Saved DCS, SOS, PM, APC and C1 OSC strings are removed with their payloads; the surrounding text is kept (`export_terminal::terminal_export_removes_saved_control_strings_with_their_payload`).
 

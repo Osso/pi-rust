@@ -57,8 +57,7 @@ fn argument_errors_are_colored_by_the_stdout_terminal() {
     assert_eq!(status.code(), Some(1));
     assert_eq!(
         std::fs::read_to_string(&stderr_path).unwrap(),
-        "\u{1b}[31mError: --export-columns must be between 1 and 10000\u{1b}[39m\n\
-         \u{1b}[31mError: --export-terminal requires --export-columns <positive integer>\u{1b}[39m\n"
+        "\u{1b}[31mError: --export-columns must be between 1 and 10000\u{1b}[39m\n"
     );
 }
 
@@ -320,7 +319,14 @@ fn terminal_export_removes_saved_control_strings_with_their_payload() {
 fn terminal_export_accepts_widths_up_to_ten_thousand_columns() {
     let root = tempfile::tempdir().unwrap();
     let path = one_message_session(root.path(), "wide history");
-    for (columns, code) in [("10000", 0), ("10001", 1), ("9007199254740991", 1)] {
+    // QA r143 EDZ F2: an invalid width reports only its range error, not a missing flag.
+    for (columns, code) in [
+        ("10000", 0),
+        ("10001", 1),
+        ("9007199254740991", 1),
+        ("0", 1),
+        ("1.5", 1),
+    ] {
         let output = run_export(
             root.path(),
             &["--export-terminal", path.to_str().unwrap(), "--export-columns", columns],
@@ -332,11 +338,16 @@ fn terminal_export_accepts_widths_up_to_ten_thousand_columns() {
             assert!(output.stdout.is_empty());
             assert_eq!(
                 String::from_utf8(output.stderr).unwrap(),
-                "Error: --export-columns must be between 1 and 10000\n\
-                 Error: --export-terminal requires --export-columns <positive integer>\n"
+                "Error: --export-columns must be between 1 and 10000\n"
             );
         }
     }
+    let missing = run_export(root.path(), &["--export-terminal", path.to_str().unwrap()]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(missing.stderr).unwrap(),
+        "Error: --export-terminal requires --export-columns <positive integer>\n"
+    );
 }
 
 /// QA round 65 (Supervisor-approved 2026-12-08): an archived session exports by its ID through a
