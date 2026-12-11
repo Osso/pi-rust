@@ -1,4 +1,6 @@
 use super::*;
+use crate::core::multi_agent_store::detached_runtime_output_label;
+pub use crate::core::multi_agent_store::is_detached_runtime_agent;
 
 pub fn request_persisted_detached_runtime_cancellation(
     store: &Arc<MultiAgentStore>,
@@ -65,29 +67,6 @@ fn read_detached_cancellation_authority(
     }))
 }
 
-fn detached_runtime_output_label(agent: &AgentSnapshot) -> Option<JsString> {
-    if agent.agent_type != "background" {
-        return None;
-    }
-    agent
-        .result
-        .as_ref()?
-        .file_refs
-        .as_ref()?
-        .iter()
-        .filter_map(|file_ref| file_ref.label.as_ref())
-        .find(|label| is_detached_runtime_output_label(label))
-        .cloned()
-}
-
-pub fn is_detached_runtime_agent(agent: &AgentSnapshot) -> bool {
-    let runtime_worker = agent
-        .worker
-        .as_ref()
-        .is_some_and(|worker| worker.adapter == AgentWorkerAdapterKind::Runtime);
-    agent.detached == Some(true) && runtime_worker && detached_runtime_output_label(agent).is_some()
-}
-
 fn read_authoritative_agent_snapshots(store: &MultiAgentStore) -> Result<Vec<AgentSnapshot>, HandlerError> {
     let Some(persistence) = store.get_persistence_target() else {
         return Ok(store.list_agents());
@@ -138,8 +117,4 @@ pub fn request_direct_detached_runtime_cancellations(
         }
     }
     Ok(())
-}
-
-fn is_detached_runtime_output_label(label: &JsString) -> bool {
-    *label == "Bash output" || *label == "Pyrun output"
 }

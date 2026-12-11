@@ -573,6 +573,31 @@ fn is_terminal_lifecycle(lifecycle: AgentLifecycle) -> bool {
     )
 }
 
+/// The Bash/Pyrun output label of a background job agent.
+pub fn detached_runtime_output_label(agent: &AgentSnapshot) -> Option<JsString> {
+    if agent.agent_type != "background" {
+        return None;
+    }
+    agent
+        .result
+        .as_ref()?
+        .file_refs
+        .as_ref()?
+        .iter()
+        .filter_map(|file_ref| file_ref.label.as_ref())
+        .find(|label| *label == "Bash output" || *label == "Pyrun output")
+        .cloned()
+}
+
+/// A detached Bash/Pyrun job run by its own runner process.
+pub fn is_detached_runtime_agent(agent: &AgentSnapshot) -> bool {
+    let runtime_worker = agent
+        .worker
+        .as_ref()
+        .is_some_and(|worker| worker.adapter == AgentWorkerAdapterKind::Runtime);
+    agent.detached == Some(true) && runtime_worker && detached_runtime_output_label(agent).is_some()
+}
+
 pub fn format_inactive_agent_selection_message(agent: &AgentSnapshot) -> JsString {
     JsString::from("Agent is not active: ") + &agent.display_name + format!(" ({})", lifecycle_name(agent.lifecycle))
 }

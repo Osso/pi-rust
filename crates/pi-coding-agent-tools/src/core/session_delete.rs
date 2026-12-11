@@ -10,6 +10,8 @@ use tokio::io::AsyncReadExt;
 use super::session_control_db::{list_descendant_session_paths, remove_deleted_sessions_control_data};
 use super::tools::node_fs::node_fs_error;
 
+mod background_jobs;
+
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(untagged)]
 pub enum SessionDeleteResult {
@@ -64,6 +66,9 @@ async fn delete_tree_files(path: &JsString, db: Option<&JsString>, deleted: &mut
     };
     paths.push(path.clone());
     if let Some(db) = db {
+        if let Err(error) = background_jobs::stop_background_jobs(db, &paths).await {
+            return failure(error);
+        }
         crate::core::session_grants::revoke_session_root_before_removal(db, path);
     }
     let mut method = "trash";

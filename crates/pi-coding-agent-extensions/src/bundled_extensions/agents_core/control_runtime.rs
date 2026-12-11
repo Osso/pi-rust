@@ -14,8 +14,7 @@ use crate::core::lifecycle_coordinator::{
     DetachedCancellationCommandInput, OwnedLifecycleCommandInput, SteeringCommandInput, SteeringCommandResult,
 };
 use crate::core::multi_agent_store::{
-    AgentLifecycle, AgentMailboxMessage, AgentSnapshot, AgentWorkerAdapterKind, MultiAgentStore, SteeringCheckpoint,
-    is_active_lifecycle,
+    AgentLifecycle, AgentMailboxMessage, AgentSnapshot, MultiAgentStore, SteeringCheckpoint, is_active_lifecycle,
 };
 use crate::core::runtime_process::is_process_identity_alive;
 use crate::core::session_control_db::{

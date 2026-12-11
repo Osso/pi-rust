@@ -392,62 +392,11 @@ fn real_pi_binary_finalizes_a_detached_bash_job() {
 fn recovering_a_killed_runner_stops_its_payload_before_reporting_lost_runtime() {
     use pi_coding_agent::core::lifecycle_coordinator::LifecycleCoordinator;
     let fixture = fixture("2026-07-11T22:00:00.000Z");
-    let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Bash).unwrap();
-    let path_in_fixture = |name: &str| fixture.directory.path().join(name).to_str().unwrap().to_owned();
-    let activation_path = JsString::from(path_in_fixture("activation.json"));
-    let data = manifest(
-        &fixture,
-        &job_id,
-        &activation_path,
-        &JsString::from(path_in_fixture("foreground-completed")),
-        vec!["-c".into(), "while :; do printf x; sleep 0.02; done".into()],
-    );
-    let manifest_path = path_in_fixture("launch.json");
-    write_detached_bash_launch_manifest(&JsString::from(&manifest_path), &data).expect("manifest");
-    let mut runner = std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
-        .arg("--internal-detached-bash-runner")
-        .arg(&manifest_path)
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("spawn pi");
-    let runner_identity = read_process_identity(runner.id()).expect("runner identity");
-    let ownership = fixture
-        .controller
-        .register(&RegisterDetachedJobInput {
-            agent_type: DetachedJobAgentType::Bash,
-            cwd: path_in_fixture("").into(),
-            display_name: "Bash command".into(),
-            job_id: job_id.clone(),
-            process_identity: runner_identity,
-            worker_handle_id: runner.id().to_string().into(),
-            tool_call_id: None,
-            detached: Some(true),
-            file_refs: None,
-        })
-        .expect("register");
-    write_detached_bash_activation(&activation_path, &ownership.identity).expect("activation");
-
-    let output_path = encode_node_utf8(&data.artifacts.output_path);
-    let output_len = || fs::metadata(&output_path).map_or(0, |metadata| metadata.len());
-    let payload_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !payload_path.exists() || output_len() == 0 {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the payload to write output"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let payload = read_payload_identity(&payload_path);
-    let _cleanup = PayloadGroupCleanup(payload.pid);
-    runner.kill().expect("SIGKILL the runner");
-    runner.wait().expect("reap the runner");
+    let mut job = spawn_looping_runner(&fixture);
+    job.runner.kill().expect("SIGKILL the runner");
+    job.runner.wait().expect("reap the runner");
     assert!(
-        is_process_identity_alive(&payload),
+        is_process_identity_alive(&job.payload),
         "the payload outlives its killed runner"
     );
 
@@ -458,7 +407,7 @@ fn recovering_a_killed_runner_stops_its_payload_before_reporting_lost_runtime() 
     )
     .expect("reconcile");
     assert_eq!(recovered, 1);
-    let agent = read_multi_agent_agent(&fixture.control_db_path, &fixture.session_path, &job_id)
+    let agent = read_multi_agent_agent(&fixture.control_db_path, &fixture.session_path, &job.job_id)
         .expect("read")
         .expect("agent");
     assert_eq!(agent.lifecycle, AgentLifecycle::Failed);
@@ -467,13 +416,13 @@ fn recovering_a_killed_runner_stops_its_payload_before_reporting_lost_runtime() 
         Some("lost_runtime")
     );
     let deadline = Instant::now() + Duration::from_secs(2);
-    while is_process_identity_alive(&payload) {
+    while is_process_identity_alive(&job.payload) {
         assert!(Instant::now() < deadline, "recovery must stop the lost job's payload");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let stopped_len = output_len();
+    let stopped_len = job.output_len();
     std::thread::sleep(Duration::from_millis(200));
-    assert_eq!(output_len(), stopped_len, "output must stop growing after recovery");
+    assert_eq!(job.output_len(), stopped_len, "output must stop growing after recovery");
 }
 
 #[test]

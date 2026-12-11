@@ -10,7 +10,7 @@ use crate::core::extensions::types::{
     CloseTranscriptHandler, ExtensionApi, ExtensionCommandContext, HandlerError, NotifyType, SessionShutdownEvent,
     SessionShutdownReason,
 };
-use crate::core::multi_agent_store::AgentSnapshot;
+use crate::core::multi_agent_store::{AgentSnapshot, is_detached_runtime_agent};
 use pi_js_compat::js_json::JsValue;
 
 use super::agents_core::control_runtime::{CLOSE_ALL_AGENTS_EVENT, running_child_agents};
@@ -86,19 +86,54 @@ fn read_running_child_agents(ctx: &ExtensionCommandContext) -> Result<Vec<AgentS
         .map_or_else(Vec::new, |store| running_child_agents(&store)))
 }
 
-async fn confirm_delete(ctx: &ExtensionCommandContext, running: usize) -> Result<bool, HandlerError> {
-    let message = match running {
-        0 => JsString::from("Delete the current session and its child agent sessions, then quit."),
-        1 => JsString::from(
-            "Close the 1 running child agent, delete the current session and its child agent sessions, then quit.",
-        ),
-        count => js_format!(
-            "Close the {} running child agents, delete the current session and its child agent sessions, then quit.",
-            count
-        ),
-    };
+fn read_running_background_job_ids(ctx: &ExtensionCommandContext) -> Result<Vec<JsString>, HandlerError> {
+    Ok(ctx.multi_agent_store()?.map_or_else(Vec::new, |store| {
+        store
+            .list_active_agents()
+            .into_iter()
+            .filter(is_detached_runtime_agent)
+            .map(|agent| agent.id)
+            .collect()
+    }))
+}
+
+fn plural(count: usize, noun: &str) -> String {
+    if count == 1 {
+        format!("1 running {noun}")
+    } else {
+        format!("{count} running {noun}s")
+    }
+}
+
+/// Session deletion stops the running background jobs (user decision 2026-12-10).
+fn delete_confirmation_message(running_children: usize, job_ids: &[JsString]) -> JsString {
+    let mut steps = Vec::new();
+    if running_children > 0 {
+        steps.push(format!("close the {}", plural(running_children, "child agent")));
+    }
+    if !job_ids.is_empty() {
+        let ids: Vec<String> = job_ids.iter().map(JsString::to_utf8_lossy).collect();
+        steps.push(format!(
+            "stop the {} ({})",
+            plural(job_ids.len(), "background job"),
+            ids.join(", ")
+        ));
+    }
+    steps.push("delete the current session and its child agent sessions, then quit.".to_owned());
+    let message = steps.join(", ");
+    let mut chars = message.chars();
+    let capitalized: String = chars
+        .next()
+        .map(|first| first.to_ascii_uppercase())
+        .into_iter()
+        .chain(chars)
+        .collect();
+    JsString::from(capitalized.as_str())
+}
+
+async fn confirm_delete(ctx: &ExtensionCommandContext, message: &JsString) -> Result<bool, HandlerError> {
     ctx.ui()?
-        .confirm(&"Delete session?".into(), &message, None)
+        .confirm(&"Delete session?".into(), message, None)
         .await
         .map_err(HandlerError::from)
 }
@@ -190,7 +225,8 @@ async fn execute_session_command(
     }
     if command == "delete" {
         let running = read_running_child_agents(&ctx)?.len();
-        if !confirm_delete(&ctx, running).await? {
+        let message = delete_confirmation_message(running, &read_running_background_job_ids(&ctx)?);
+        if !confirm_delete(&ctx, &message).await? {
             return Ok(());
         }
         if running > 0 && !close_running_children(pi, &ctx).await? {
@@ -236,8 +272,28 @@ pub fn session_archive_extension(pi: &ExtensionApi) -> Result<(), HandlerError> 
 
 #[cfg(test)]
 mod tests {
-    use super::{CurrentSession, QuitAction, run_quit_action};
+    use super::{CurrentSession, QuitAction, delete_confirmation_message, run_quit_action};
     use pi_js_compat::js_json::JsString;
+
+    #[test]
+    fn delete_confirmation_names_the_background_jobs_it_stops() {
+        assert_eq!(
+            delete_confirmation_message(0, &["bash_1".into()]),
+            JsString::from(
+                "Stop the 1 running background job (bash_1), delete the current session and its child agent sessions, then quit."
+            )
+        );
+        assert_eq!(
+            delete_confirmation_message(2, &["bash_1".into(), "pyrun_3".into()]),
+            JsString::from(
+                "Close the 2 running child agents, stop the 2 running background jobs (bash_1, pyrun_3), delete the current session and its child agent sessions, then quit."
+            )
+        );
+        assert_eq!(
+            delete_confirmation_message(0, &[]),
+            JsString::from("Delete the current session and its child agent sessions, then quit.")
+        );
+    }
 
     #[tokio::test]
     async fn delete_without_close_callback_keeps_the_transcript() {

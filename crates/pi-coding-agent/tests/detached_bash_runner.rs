@@ -254,6 +254,83 @@ impl Drop for PayloadGroupCleanup {
     }
 }
 
+/// A real `--internal-detached-bash-runner` process running an endless `printf` payload.
+struct LoopingRunner {
+    runner: std::process::Child,
+    job_id: JsString,
+    output_path: String,
+    payload: ProcessIdentity,
+    _cleanup: PayloadGroupCleanup,
+}
+
+impl LoopingRunner {
+    fn output_len(&self) -> u64 {
+        fs::metadata(&self.output_path).map_or(0, |metadata| metadata.len())
+    }
+}
+
+/// Spawns a registered detached Bash runner and waits until its payload writes output.
+fn spawn_looping_runner(fixture: &Fixture) -> LoopingRunner {
+    let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Bash).unwrap();
+    let path_in_fixture = |name: &str| fixture.directory.path().join(name).to_str().unwrap().to_owned();
+    let activation_path = JsString::from(path_in_fixture("activation.json"));
+    let data = manifest(
+        fixture,
+        &job_id,
+        &activation_path,
+        &JsString::from(path_in_fixture("foreground-completed")),
+        vec!["-c".into(), "while :; do printf x; sleep 0.02; done".into()],
+    );
+    let manifest_path = path_in_fixture("launch.json");
+    write_detached_bash_launch_manifest(&JsString::from(&manifest_path), &data).expect("manifest");
+    let runner = std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .arg("--internal-detached-bash-runner")
+        .arg(&manifest_path)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn pi");
+    let runner_identity = read_process_identity(runner.id()).expect("runner identity");
+    let ownership = fixture
+        .controller
+        .register(&RegisterDetachedJobInput {
+            agent_type: DetachedJobAgentType::Bash,
+            cwd: path_in_fixture("").into(),
+            display_name: "Bash command".into(),
+            job_id: job_id.clone(),
+            process_identity: runner_identity,
+            worker_handle_id: runner.id().to_string().into(),
+            tool_call_id: None,
+            detached: Some(true),
+            file_refs: None,
+        })
+        .expect("register");
+    write_detached_bash_activation(&activation_path, &ownership.identity).expect("activation");
+
+    let output_path = encode_node_utf8(&data.artifacts.output_path);
+    let output_len = || fs::metadata(&output_path).map_or(0, |metadata| metadata.len());
+    let payload_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !payload_path.exists() || output_len() == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for the payload to write output"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let payload = read_payload_identity(&payload_path);
+    LoopingRunner {
+        runner,
+        job_id,
+        output_path,
+        _cleanup: PayloadGroupCleanup(payload.pid),
+        payload,
+    }
+}
+
 fn read_payload_identity(path: &Path) -> ProcessIdentity {
     let data = fs::read_to_string(path).expect("payload identity file");
     let value = js_json::parse_lossless(&data).expect("payload identity JSON");
@@ -318,3 +395,6 @@ mod part_1;
 
 #[path = "detached_bash_runner/part_2.rs"]
 mod part_2;
+
+#[path = "detached_bash_runner/part_3.rs"]
+mod part_3;
