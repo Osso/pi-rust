@@ -61,10 +61,10 @@ fn quoted_provider_after<'a>(message: &'a str, marker: &str) -> Option<&'a str> 
     (!rest[..end].is_empty()).then_some(&rest[..end])
 }
 
+/// The provider of `format_no_api_key_found_message`: `No API key found for {provider}.\n\n…`.
 fn provider_after<'a>(message: &'a str, marker: &str) -> Option<&'a str> {
-    let rest = &message[message.find(marker)? + marker.len()..];
-    let end = rest.find('.')?;
-    (!rest[..end].is_empty()).then_some(&rest[..end])
+    let (provider, _) = message.strip_prefix(marker)?.split_once(".\n\n")?;
+    (!provider.is_empty()).then_some(provider)
 }
 
 fn login_provider_before<'a>(message: &'a str, marker: &str) -> Option<&'a str> {
@@ -122,6 +122,8 @@ mod tests {
 
         let single = format_no_api_key_found_message("faux").unwrap();
         assert_eq!(login_required_provider(&single), Some("faux".into()));
+        let dotted = format_no_api_key_found_message("vertex.eu").unwrap();
+        assert_eq!(login_required_provider(&dotted), Some("vertex.eu".into()));
 
         let oauth = "Authentication failed for \"openai\". Credentials may have expired or network is unavailable. Run '/login openai' to re-authenticate.";
         assert_eq!(login_required_provider(&oauth.into()), Some("openai".into()));
