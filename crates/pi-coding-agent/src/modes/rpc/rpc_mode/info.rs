@@ -290,7 +290,6 @@ async fn reload_session(state: &RpcState, session: &AgentSession, command: &JsVa
     }
     state.clear_extension_statuses()?;
     state.runtime.reload(None).await?;
-    runtime_diagnostics::write_diagnostics_to_stderr(&state.runtime.take_settings_diagnostics("reload"));
     let loader = state.runtime.services().resource_loader;
     runtime_diagnostics::write_resource_diagnostics_to_stderr(loader.as_ref());
     let diagnostics = serialize(&runtime_diagnostics::resource_diagnostics(loader.as_ref()))?;

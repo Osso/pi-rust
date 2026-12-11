@@ -464,10 +464,8 @@ fn rpc_reload_reports_settings_file_errors_on_stderr() {
     );
 }
 
-/// A change while the global settings.json is invalid applies for this run, leaves the file as it
-/// is and is reported once where a failed save is reported (QA r144 EEB-3, decided 2026-12-11).
-#[test]
-fn rpc_change_while_settings_are_invalid_applies_and_warns_once_without_saving() {
+/// Starts RPC with a reasoning model `local/thinker` and the given global settings.json text.
+fn start_with_thinker_and_settings(settings: &str) -> (Session, TempDir) {
     let config = tempfile::tempdir().unwrap();
     let models_json = config.path().join("models.json");
     std::fs::write(
@@ -475,9 +473,17 @@ fn rpc_change_while_settings_are_invalid_applies_and_warns_once_without_saving()
         r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","apiKey":"fixture-key","models":[{"id":"thinker","reasoning":true}]}}}"#,
     )
     .unwrap();
-    let broken = r#"{"defaultProvider": "mock", BROKEN"#;
     let env = [("PI_HARNESS_MODELS_JSON", models_json.to_str().unwrap())];
-    let mut s = Session::start_with_settings(&env, RESPONSES, Some(broken));
+    (Session::start_with_settings(&env, RESPONSES, Some(settings)), config)
+}
+
+/// A change while the global settings.json is invalid applies for this run, leaves the file as it
+/// is and is reported on stderr right after the command that made it, once, labeled with that
+/// command; `reload` adds no second report (QA r144 EEB-3, decided 2026-12-11).
+#[test]
+fn rpc_change_while_settings_are_invalid_applies_and_warns_once_without_saving() {
+    let broken = r#"{"defaultProvider": "mock", BROKEN"#;
+    let (mut s, _config) = start_with_thinker_and_settings(broken);
     for command in [
         json!({"id":"model","type":"set_model","provider":"local","modelId":"thinker"}),
         json!({"id":"thinking","type":"set_thinking_level","level":"minimal"}),
@@ -494,12 +500,36 @@ fn rpc_change_while_settings_are_invalid_applies_and_warns_once_without_saving()
     let settings_path = s.root.path().join("agent/settings.json");
     let (_lines, code, error) = s.rpc.finish();
     assert_eq!(code, 0, "{error}");
-    let warning = format!(
-        "Warning: (reload, global settings) Settings not saved: {} is invalid; the change applies only to this run",
+    let not_saved = format!(
+        "global settings) Settings not saved: {} is invalid; the change applies only to this run",
         settings_path.display()
     );
-    assert_eq!(error.matches(&warning).count(), 1, "{error}");
+    for command in ["set_model", "set_thinking_level", "set_auto_compaction"] {
+        let warning = format!("Warning: ({command}, {not_saved}");
+        assert_eq!(error.matches(&warning).count(), 1, "{command}: {error}");
+    }
+    assert_eq!(error.matches(&not_saved).count(), 3, "{error}");
     assert_eq!(std::fs::read_to_string(&settings_path).unwrap(), broken);
+}
+
+/// A settings change saved normally writes nothing to stderr (QA r144 EEB-3).
+#[test]
+fn rpc_settings_change_saved_normally_writes_no_warning() {
+    let (mut s, _config) = start_with_thinker_and_settings(r#"{"theme":"dark"}"#);
+    for command in [
+        json!({"id":"model","type":"set_model","provider":"local","modelId":"thinker"}),
+        json!({"id":"thinking","type":"set_thinking_level","level":"minimal"}),
+    ] {
+        let response = s.command(command);
+        assert_eq!(response["success"], true, "{response}");
+    }
+    let settings_path = s.root.path().join("agent/settings.json");
+    let (_lines, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    assert_eq!(error, "");
+    let saved: Value = serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    assert_eq!(saved["defaultThinkingLevel"], "minimal", "{saved}");
+    assert_eq!(saved["theme"], "dark", "{saved}");
 }
 
 #[test]

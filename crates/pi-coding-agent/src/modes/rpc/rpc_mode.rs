@@ -277,6 +277,7 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
 
     state.commands_in_flight.fetch_add(1, Ordering::SeqCst);
     let result = input::handle_command(state, &parsed).await;
+    input::report_settings_diagnostics(state, &parsed);
     write_command_result(&parsed, result).await;
     state.commands_in_flight.fetch_sub(1, Ordering::SeqCst);
     check_shutdown_requested(state).await;

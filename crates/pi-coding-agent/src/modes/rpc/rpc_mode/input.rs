@@ -290,6 +290,17 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
     }
 }
 
+/// Writes the settings errors pending after a command to stderr, labeled with the command type,
+/// so a change that could not be saved is reported at once (QA r144 EEB-3, decided 2026-12-11).
+pub(super) fn report_settings_diagnostics(state: &RpcState, command: &JsValue) {
+    let tag = command
+        .get("type")
+        .and_then(JsValue::as_string)
+        .map(JsString::to_utf8_lossy)
+        .unwrap_or_default();
+    write_diagnostics_to_stderr(&state.runtime.take_settings_diagnostics(&tag));
+}
+
 type UserMessage = (JsString, Option<Vec<pi_ai::types::ImageContent>>);
 
 /// Reads the `message` and `images` of `prompt`, `steer` or `follow_up`. A message with no
