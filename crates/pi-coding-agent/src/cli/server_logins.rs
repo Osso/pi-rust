@@ -223,6 +223,26 @@ fn list_login_status(storage: &AuthStorage, providers: &LoginProviders) -> JsVal
     pi_js_compat::js_json!({"logins": logins})
 }
 
+/// Runs the provider's login flow and publishes its final status or error.
+fn spawn_login(
+    storage: AuthStorage,
+    provider: String,
+    callbacks: Arc<LoginCallbacks>,
+    result_tx: watch::Sender<Option<LoginResult>>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let result = storage
+            .login(&provider, callbacks)
+            .await
+            .map(|()| {
+                let (logged_in, expires) = status(&storage, &provider);
+                pi_js_compat::js_json!({"id": provider, "loggedIn": logged_in, "expires": expires})
+            })
+            .map_err(error_text);
+        result_tx.send_replace(Some(result));
+    })
+}
+
 impl PendingLogins {
     async fn cancel_provider(&self, provider: &str) {
         let mut flows = self.flows.lock().await;
@@ -256,18 +276,7 @@ impl PendingLogins {
         {
             let mut flows = self.flows.lock().await;
             Self::cancel_provider_locked(&mut flows, &provider).await;
-            let task_provider = provider.clone();
-            let task = tokio::spawn(async move {
-                let result = storage
-                    .login(&task_provider, callbacks)
-                    .await
-                    .map(|()| {
-                        let (logged_in, expires) = status(&storage, &task_provider);
-                        pi_js_compat::js_json!({"id": task_provider, "loggedIn": logged_in, "expires": expires})
-                    })
-                    .map_err(error_text);
-                result_tx.send_replace(Some(result));
-            });
+            let task = spawn_login(storage, provider.clone(), callbacks, result_tx);
             flows.insert(
                 login_id.clone(),
                 PendingLogin {
@@ -278,14 +287,7 @@ impl PendingLogins {
                 },
             );
         }
-        let weak_flows = Arc::downgrade(&self.flows);
-        let expiring_id = login_id.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(LOGIN_LIFETIME).await;
-            if let Some(flows) = weak_flows.upgrade() {
-                flows.lock().await.remove(&expiring_id);
-            }
-        });
+        self.expire_after_lifetime(login_id.clone());
         match start_rx.await {
             Ok(data) => context.respond(data),
             Err(_) => {
@@ -298,6 +300,17 @@ impl PendingLogins {
             }
         }
         Ok(())
+    }
+
+    /// Forgets the flow `LOGIN_LIFETIME` after it started, whether or not it finished.
+    fn expire_after_lifetime(&self, login_id: String) {
+        let weak_flows = Arc::downgrade(&self.flows);
+        tokio::spawn(async move {
+            tokio::time::sleep(LOGIN_LIFETIME).await;
+            if let Some(flows) = weak_flows.upgrade() {
+                flows.lock().await.remove(&login_id);
+            }
+        });
     }
 
     async fn finish(&self, context: &CommandContext<'_>) -> Result<(), JsString> {

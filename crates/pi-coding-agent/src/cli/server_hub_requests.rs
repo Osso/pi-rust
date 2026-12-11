@@ -59,25 +59,31 @@ fn response_id(frame: &JsValue) -> Option<JsString> {
     })
 }
 
-/// Creates the hub-local request path. Each request still uses ordinary hub forwarding and response correlation.
-pub fn create_local_hub_request(state: &Arc<ServerState>) -> Option<HubRequest> {
-    let pending = Arc::new(Mutex::new(IndexMap::<JsString, oneshot::Sender<JsValue>>::new()));
-    let response_pending = Arc::clone(&pending);
-    let send: ClientSend = Arc::new(move |frame| {
+type PendingLocalResponses = Arc<Mutex<IndexMap<JsString, oneshot::Sender<JsValue>>>>;
+
+/// The local client's send path: completes the pending request each response frame answers.
+fn deliver_local_responses(pending: PendingLocalResponses) -> ClientSend {
+    Arc::new(move |frame| {
         if frame.get("type").and_then(JsValue::as_string) != Some(&JsString::from("response")) {
             return;
         }
         let Some(id) = response_id(&frame) else {
             return;
         };
-        if let Some(sender) = response_pending
+        if let Some(sender) = pending
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .shift_remove(&id)
         {
             let _ = sender.send(frame);
         }
-    });
+    })
+}
+
+/// Creates the hub-local request path. Each request still uses ordinary hub forwarding and response correlation.
+pub fn create_local_hub_request(state: &Arc<ServerState>) -> Option<HubRequest> {
+    let pending = PendingLocalResponses::default();
+    let send = deliver_local_responses(Arc::clone(&pending));
     let hub_client = state
         .hub
         .lock()
@@ -92,10 +98,17 @@ pub fn create_local_hub_request(state: &Arc<ServerState>) -> Option<HubRequest> 
         hub_client: Some(hub_client),
         via_hub_link: false,
     }));
-    let state = Arc::downgrade(state);
-    let next = Arc::new(AtomicU64::new(0));
+    Some(send_local_hub_requests(Arc::downgrade(state), client, pending))
+}
 
-    Some(HubRequest::new(move |mut frame| {
+/// Runs each request frame as a command from `client` under a fresh `local-<n>` id.
+fn send_local_hub_requests(
+    state: std::sync::Weak<ServerState>,
+    client: SharedClient,
+    pending: PendingLocalResponses,
+) -> HubRequest {
+    let next = Arc::new(AtomicU64::new(0));
+    HubRequest::new(move |mut frame| {
         let number = next.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
         let id: JsString = format!("local-{number}").into();
         frame.insert("id".into(), JsValue::String(id.clone()));
@@ -117,7 +130,7 @@ pub fn create_local_hub_request(state: &Arc<ServerState>) -> Option<HubRequest> 
                 .await
                 .unwrap_or_else(|_| offline_response(&disconnected_frame, "This server is no longer available"))
         })
-    }))
+    })
 }
 
 struct PendingLinkRequest {

@@ -87,49 +87,39 @@ fn listed(title: &str, lines: &[JsString]) -> JsString {
     js_format!("{}\n{}", title, JsString::join(&shown, "\n"))
 }
 
-async fn unpublished_work(repo: &JsString, branch: &JsString) -> Result<Vec<JsString>, MoveError> {
-    let status_args = [
-        JsString::from("-C"),
-        repo.clone(),
-        "status".into(),
-        "--porcelain".into(),
-    ];
-    let status = git(&status_args).await;
+/// `git -C <dir>` followed by `args`.
+fn in_repo(dir: &JsString, args: &[&str]) -> Vec<JsString> {
+    let mut argv = vec![JsString::from("-C"), dir.clone()];
+    argv.extend(args.iter().map(|arg| JsString::from(*arg)));
+    argv
+}
+
+fn listed_output(title: JsString, output: &JsString) -> JsString {
+    let lines = output.split('\n').collect::<Vec<_>>();
+    listed(&title.to_utf8_lossy(), &lines)
+}
+
+async fn uncommitted_changes(repo: &JsString) -> Result<Option<JsString>, MoveError> {
+    let status = git(&in_repo(repo, &["status", "--porcelain"])).await;
     if !status.ok {
         return Err(MoveError::new(
             "git_failed",
             js_format!("git status failed in {}: {}", repo, status.stderr),
         ));
     }
-    let mut problems = Vec::new();
-    if !status.stdout.is_empty() {
-        let lines = status.stdout.split('\n').collect::<Vec<_>>();
-        problems.push(listed(
-            &js_format!("Uncommitted changes in {}:", repo).to_utf8_lossy(),
-            &lines,
-        ));
-    }
+    Ok((!status.stdout.is_empty())
+        .then(|| listed_output(js_format!("Uncommitted changes in {}:", repo), &status.stdout)))
+}
+
+async fn unpushed_commits(repo: &JsString, branch: &JsString) -> Result<Option<JsString>, MoveError> {
     let remote_branch = js_format!("refs/remotes/origin/{}", branch);
-    let pushed_args = [
-        JsString::from("-C"),
-        repo.clone(),
-        "rev-parse".into(),
-        "--verify".into(),
-        "-q".into(),
-        remote_branch.clone(),
-    ];
+    let mut pushed_args = in_repo(repo, &["rev-parse", "--verify", "-q"]);
+    pushed_args.push(remote_branch.clone());
     if !git(&pushed_args).await.ok {
-        problems.push(js_format!("Branch {} is not pushed to origin.", branch));
-        return Ok(problems);
+        return Ok(Some(js_format!("Branch {} is not pushed to origin.", branch)));
     }
-    let range = js_format!("{}..HEAD", remote_branch);
-    let ahead_args = [
-        JsString::from("-C"),
-        repo.clone(),
-        "log".into(),
-        "--format=%h %s".into(),
-        range,
-    ];
+    let mut ahead_args = in_repo(repo, &["log", "--format=%h %s"]);
+    ahead_args.push(js_format!("{}..HEAD", remote_branch));
     let ahead = git(&ahead_args).await;
     if !ahead.ok {
         return Err(MoveError::new(
@@ -137,40 +127,28 @@ async fn unpublished_work(repo: &JsString, branch: &JsString) -> Result<Vec<JsSt
             js_format!("git log failed in {}: {}", repo, ahead.stderr),
         ));
     }
-    if !ahead.stdout.is_empty() {
-        let lines = ahead.stdout.split('\n').collect::<Vec<_>>();
-        problems.push(listed(
-            &js_format!("Commits not on origin/{}:", branch).to_utf8_lossy(),
-            &lines,
-        ));
-    }
-    Ok(problems)
+    Ok((!ahead.stdout.is_empty())
+        .then(|| listed_output(js_format!("Commits not on origin/{}:", branch), &ahead.stdout)))
 }
 
-/// Plans the target folder, refusing git work that is not present on the source branch's origin.
-pub async fn plan_missing_folder(cwd: &JsString) -> Result<FolderPlan, MoveError> {
-    if !is_directory(cwd) {
-        return Ok(FolderPlan::Create);
+/// Refuses a repository whose checkout has changes or commits that are not on origin.
+async fn ensure_published(repo_top: &JsString, branch: &JsString) -> Result<(), MoveError> {
+    let mut problems = Vec::new();
+    problems.extend(uncommitted_changes(repo_top).await?);
+    problems.extend(unpushed_commits(repo_top, branch).await?);
+    if problems.is_empty() {
+        return Ok(());
     }
-    let top_args = [
-        JsString::from("-C"),
-        cwd.clone(),
-        "rev-parse".into(),
-        "--show-toplevel".into(),
-    ];
-    let top = git(&top_args).await;
-    if !top.ok {
-        return Ok(FolderPlan::Create);
-    }
-    let repo_top = top.stdout;
-    let origin_args = [
-        JsString::from("-C"),
-        repo_top.clone(),
-        "remote".into(),
-        "get-url".into(),
-        "origin".into(),
-    ];
-    let origin = git(&origin_args).await;
+    let mut paragraphs = vec![js_format!(
+        "The target must clone {}, which has work that is not on origin.",
+        repo_top
+    )];
+    paragraphs.extend(problems);
+    Err(MoveError::new("unpublished_changes", JsString::join(&paragraphs, "\n")))
+}
+
+async fn repo_origin(repo_top: &JsString) -> Result<JsString, MoveError> {
+    let origin = git(&in_repo(repo_top, &["remote", "get-url", "origin"])).await;
     if !origin.ok {
         return Err(MoveError::new(
             "no_origin",
@@ -180,44 +158,45 @@ pub async fn plan_missing_folder(cwd: &JsString) -> Result<FolderPlan, MoveError
             ),
         ));
     }
-    let branch_args = [
-        JsString::from("-C"),
-        repo_top.clone(),
-        "symbolic-ref".into(),
-        "--short".into(),
-        "-q".into(),
-        "HEAD".into(),
-    ];
-    let branch = git(&branch_args).await.stdout;
+    Ok(origin.stdout)
+}
+
+async fn repo_branch(repo_top: &JsString) -> Result<JsString, MoveError> {
+    let branch = git(&in_repo(repo_top, &["symbolic-ref", "--short", "-q", "HEAD"]))
+        .await
+        .stdout;
     if branch.is_empty() {
         return Err(MoveError::new(
             "detached_head",
             js_format!("{} has a detached HEAD: check out a branch first.", repo_top),
         ));
     }
-    let problems = unpublished_work(&repo_top, &branch).await?;
-    if !problems.is_empty() {
-        let mut paragraphs = vec![js_format!(
-            "The target must clone {}, which has work that is not on origin.",
-            repo_top
-        )];
-        paragraphs.extend(problems);
-        return Err(MoveError::new("unpublished_changes", JsString::join(&paragraphs, "\n")));
+    Ok(branch)
+}
+
+/// Plans the target folder, refusing git work that is not present on the source branch's origin.
+pub async fn plan_missing_folder(cwd: &JsString) -> Result<FolderPlan, MoveError> {
+    if !is_directory(cwd) {
+        return Ok(FolderPlan::Create);
     }
-    let git_dir = git(&[
-        "-C".into(),
-        repo_top.clone(),
-        "rev-parse".into(),
-        "--absolute-git-dir".into(),
-    ])
-    .await;
-    let common_dir = git(&[
-        "-C".into(),
-        repo_top.clone(),
-        "rev-parse".into(),
-        "--path-format=absolute".into(),
-        "--git-common-dir".into(),
-    ])
+    let top = git(&in_repo(cwd, &["rev-parse", "--show-toplevel"])).await;
+    if !top.ok {
+        return Ok(FolderPlan::Create);
+    }
+    let repo_top = top.stdout;
+    let origin = repo_origin(&repo_top).await?;
+    let branch = repo_branch(&repo_top).await?;
+    ensure_published(&repo_top, &branch).await?;
+    plan_repo_folder(repo_top, origin, branch).await
+}
+
+/// A clone for an ordinary checkout, or a worktree of a non-bare repository.
+async fn plan_repo_folder(repo_top: JsString, origin: JsString, branch: JsString) -> Result<FolderPlan, MoveError> {
+    let git_dir = git(&in_repo(&repo_top, &["rev-parse", "--absolute-git-dir"])).await;
+    let common_dir = git(&in_repo(
+        &repo_top,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    ))
     .await;
     if !git_dir.ok || !common_dir.ok {
         return Err(MoveError::new(
@@ -227,7 +206,7 @@ pub async fn plan_missing_folder(cwd: &JsString) -> Result<FolderPlan, MoveError
     }
     if git_dir.stdout == common_dir.stdout {
         return Ok(FolderPlan::Clone {
-            origin: origin.stdout,
+            origin,
             branch,
             repo_path: repo_top,
         });
@@ -239,7 +218,7 @@ pub async fn plan_missing_folder(cwd: &JsString) -> Result<FolderPlan, MoveError
         ));
     }
     Ok(FolderPlan::Worktree {
-        origin: origin.stdout,
+        origin,
         branch,
         repo_path: node_dirname(&common_dir.stdout),
         worktree_path: repo_top,
@@ -268,39 +247,74 @@ fn create_directory(path: &JsString) -> Result<(), MoveError> {
         .map_err(|error| MoveError::new("server_error", node_fs_error(&error, "mkdir", path)))
 }
 
+/// Fails when the prepared clone or worktree does not contain the session folder.
+fn expect_folder(cwd: &JsString, source: &str) -> Result<(), MoveError> {
+    if is_directory(&target_folder(cwd)) {
+        return Ok(());
+    }
+    Err(MoveError::new(
+        "folder_failed",
+        js_format!("{} is not in the {}.", cwd, source),
+    ))
+}
+
+async fn clone_target(
+    cwd: &JsString,
+    origin: &JsString,
+    branch: &JsString,
+    repo_path: &JsString,
+) -> Result<JsString, MoveError> {
+    let repo = target_folder(repo_path);
+    create_directory(&node_dirname(&repo))?;
+    run_git(&[
+        "clone".into(),
+        "--branch".into(),
+        branch.clone(),
+        "--".into(),
+        origin.clone(),
+        repo,
+    ])
+    .await?;
+    expect_folder(cwd, "clone")?;
+    Ok(js_format!("Cloned {} to {} on branch {}.", origin, repo_path, branch))
+}
+
+/// Fetches the target's existing repository, or clones it for a new worktree.
+async fn ensure_worktree_repo(repo: &JsString, origin: &JsString) -> Result<(), MoveError> {
+    if Path::new(&encode_node_utf8(repo)).exists() {
+        return run_git(&["-C".into(), repo.clone(), "fetch".into(), "origin".into()]).await;
+    }
+    create_directory(&node_dirname(repo))?;
+    run_git(&["clone".into(), "--".into(), origin.clone(), repo.clone()]).await
+}
+
+async fn add_worktree(repo: &JsString, worktree_path: &JsString, branch: &JsString) -> Result<(), MoveError> {
+    let worktree = target_folder(worktree_path);
+    create_directory(&node_dirname(&worktree))?;
+    run_git(&[
+        "-C".into(),
+        repo.clone(),
+        "worktree".into(),
+        "add".into(),
+        worktree,
+        branch.clone(),
+    ])
+    .await
+}
+
 /// Carries out a folder plan on the target and returns the user-facing summary.
 pub async fn prepare_folder(cwd: &JsString, plan: &FolderPlan) -> Result<JsString, MoveError> {
-    let folder = target_folder(cwd);
     match plan {
         FolderPlan::Existing => Ok(js_format!("Uses the existing folder {}.", cwd)),
         FolderPlan::Create => {
-            create_directory(&folder)?;
+            create_directory(&target_folder(cwd))?;
             Ok(js_format!("Created {}; the folder is empty.", cwd))
         }
         FolderPlan::Clone {
             origin,
             branch,
             repo_path,
-        } => {
-            let repo = target_folder(repo_path);
-            create_directory(&node_dirname(&repo))?;
-            run_git(&[
-                "clone".into(),
-                "--branch".into(),
-                branch.clone(),
-                "--".into(),
-                origin.clone(),
-                repo,
-            ])
-            .await?;
-            if !is_directory(&folder) {
-                return Err(MoveError::new(
-                    "folder_failed",
-                    js_format!("{} is not in the clone.", cwd),
-                ));
-            }
-            Ok(js_format!("Cloned {} to {} on branch {}.", origin, repo_path, branch))
-        }
+        } => clone_target(cwd, origin, branch, repo_path).await,
         FolderPlan::Worktree {
             origin,
             branch,
@@ -308,29 +322,9 @@ pub async fn prepare_folder(cwd: &JsString, plan: &FolderPlan) -> Result<JsStrin
             worktree_path,
         } => {
             let repo = target_folder(repo_path);
-            if Path::new(&encode_node_utf8(&repo)).exists() {
-                run_git(&["-C".into(), repo.clone(), "fetch".into(), "origin".into()]).await?;
-            } else {
-                create_directory(&node_dirname(&repo))?;
-                run_git(&["clone".into(), "--".into(), origin.clone(), repo.clone()]).await?;
-            }
-            let worktree = target_folder(worktree_path);
-            create_directory(&node_dirname(&worktree))?;
-            run_git(&[
-                "-C".into(),
-                repo.clone(),
-                "worktree".into(),
-                "add".into(),
-                worktree,
-                branch.clone(),
-            ])
-            .await?;
-            if !is_directory(&folder) {
-                return Err(MoveError::new(
-                    "folder_failed",
-                    js_format!("{} is not in the worktree.", cwd),
-                ));
-            }
+            ensure_worktree_repo(&repo, origin).await?;
+            add_worktree(&repo, worktree_path, branch).await?;
+            expect_folder(cwd, "worktree")?;
             Ok(js_format!(
                 "Added the worktree {} on branch {} to {}.",
                 worktree_path,

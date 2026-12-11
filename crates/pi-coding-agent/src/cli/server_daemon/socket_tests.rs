@@ -10,7 +10,7 @@ use rustix::io::Errno;
 use rustix::net::sockopt::socket_acceptconn;
 use rustix::process::{getppid, umask};
 
-use super::{
+use super::socket_bind::{
     FEDERATION_SOCKET_CREATION_MASK, SOCKET_BIND_WORKER_PATH, SOCKET_CREATION_MASK, bind_inherited_server_socket,
     bind_private_server_socket,
 };

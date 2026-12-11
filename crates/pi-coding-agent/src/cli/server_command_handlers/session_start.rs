@@ -1,0 +1,314 @@
+//! Validation and launch of `start_session` workers.
+
+use super::*;
+
+#[derive(Clone)]
+pub(super) struct SessionStartRequest {
+    pub(super) cwd: JsString,
+    pub(super) resume_session_id: Option<JsString>,
+    pub(super) resume_path: Option<JsString>,
+    pub(super) subagent_of: Option<JsString>,
+    pub(super) root_ref: Option<String>,
+    pub(super) tool_caller: Option<String>,
+}
+
+pub(super) fn validate_session_start(
+    context: &CommandContext<'_>,
+    tool_session: bool,
+) -> Result<Option<SessionStartRequest>, JsString> {
+    let Some(cwd) = validate_session_cwd(context)? else {
+        return Ok(None);
+    };
+    let subagent_of = match requested_subagent_parent(context) {
+        Ok(parent) => parent,
+        Err(()) => return Ok(None),
+    };
+    let root_ref = match requested_root_ref(context, subagent_of.is_some() || tool_session) {
+        Ok(root) => root,
+        Err(()) => return Ok(None),
+    };
+    let Ok(tool_caller) = requested_tool_caller(context, tool_session) else {
+        return Ok(None);
+    };
+    if context.frame.get("resumeSessionId").is_some() {
+        return validate_session_resume(context, cwd);
+    }
+    Ok(Some(SessionStartRequest {
+        cwd,
+        resume_session_id: None,
+        resume_path: None,
+        subagent_of,
+        root_ref,
+        tool_caller,
+    }))
+}
+
+/// A resumed session keeps its recorded parent, root, and caller, so the frame's are dropped.
+pub(super) fn validate_session_resume(
+    context: &CommandContext<'_>,
+    cwd: JsString,
+) -> Result<Option<SessionStartRequest>, JsString> {
+    let resume_session_id = match requested_resume_session_id(context) {
+        Ok(Some(session_id)) => session_id,
+        Ok(None) | Err(()) => return Ok(None),
+    };
+    let Some(resume_path) = find_resume_path(context, &resume_session_id)? else {
+        return Ok(None);
+    };
+    Ok(Some(SessionStartRequest {
+        cwd,
+        resume_session_id: Some(resume_session_id),
+        resume_path: Some(resume_path),
+        subagent_of: None,
+        root_ref: None,
+        tool_caller: None,
+    }))
+}
+
+/// The remote agent whose tool calls a tool session runs; it is mailed when a detached job ends.
+pub(super) fn requested_tool_caller(context: &CommandContext<'_>, tool_session: bool) -> Result<Option<String>, ()> {
+    let Some(caller) = context.frame.get("caller") else {
+        return Ok(None);
+    };
+    if tool_session && let Ok(Some(caller)) = remote_parent_ref(Some(caller)) {
+        return Ok(Some(encode_node_utf8(&caller)));
+    }
+    context.fail(
+        "invalid_request",
+        "caller requires a tool session and must be { hostId, sessionId, agentId } with non-empty strings without '/'",
+    );
+    Err(())
+}
+
+/// A dispatched child or a caller's tool session inherits the caller's root session.
+pub(super) fn requested_root_ref(context: &CommandContext<'_>, has_caller: bool) -> Result<Option<String>, ()> {
+    let Some(value) = context.frame.get("rootRef") else {
+        return Ok(None);
+    };
+    let root = value.as_string().map(encode_node_utf8);
+    if has_caller
+        && let Some(root) = root
+        && let Some((host, session)) = root.split_once('/')
+        && !host.is_empty()
+        && !session.is_empty()
+        && !session.contains('/')
+    {
+        return Ok(Some(root));
+    }
+    context.fail(
+        "invalid_request",
+        "rootRef requires a parent or tool session and must be <host>/<session>",
+    );
+    Err(())
+}
+
+pub(super) fn requested_subagent_parent(context: &CommandContext<'_>) -> Result<Option<JsString>, ()> {
+    let parent = if let Ok(parent) = remote_parent_ref(context.frame.get("parent")) {
+        parent
+    } else {
+        context.fail(
+            "invalid_request",
+            "parent must be { hostId, sessionId, agentId } with non-empty strings without '/'",
+        );
+        return Err(());
+    };
+    if parent.is_some() && context.frame.get("resumeSessionId").is_some() {
+        context.fail(
+            "invalid_request",
+            "parent applies only to a new session; a resumed session keeps its own",
+        );
+        return Err(());
+    }
+    Ok(parent)
+}
+
+pub(super) fn remote_parent_ref(parent: Option<&JsValue>) -> Result<Option<JsString>, ()> {
+    let Some(parent) = parent else {
+        return Ok(None);
+    };
+    let Some(host_id) = parent.get("hostId").and_then(JsValue::as_string) else {
+        return Err(());
+    };
+    let Some(session_id) = parent.get("sessionId").and_then(JsValue::as_string) else {
+        return Err(());
+    };
+    let Some(agent_id) = parent.get("agentId").and_then(JsValue::as_string) else {
+        return Err(());
+    };
+    let parts = [host_id, session_id, agent_id];
+    if parts
+        .iter()
+        .any(|part| part.is_empty() || encode_node_utf8(part).contains('/'))
+    {
+        return Err(());
+    }
+    Ok(Some(js_format!("pi-host://{}/{}/{}", host_id, session_id, agent_id)))
+}
+
+pub(super) fn validate_session_cwd(context: &CommandContext<'_>) -> Result<Option<JsString>, JsString> {
+    let Some(JsValue::String(cwd)) = context.frame.get("cwd") else {
+        context.fail("invalid_request", "cwd must be a non-empty path");
+        return Ok(None);
+    };
+    if cwd.is_empty() {
+        context.fail("invalid_request", "cwd must be a non-empty path");
+        return Ok(None);
+    }
+    let cwd = if cwd == "~" {
+        pi_js_compat::node_os::homedir().map_err(|error| error.message)?
+    } else {
+        cwd.clone()
+    };
+    if !is_directory(&cwd) {
+        context.fail(
+            "invalid_cwd",
+            js_format!("cwd is not a directory on this machine: {}", cwd),
+        );
+        return Ok(None);
+    }
+    Ok(Some(cwd))
+}
+
+pub(super) fn requested_resume_session_id(context: &CommandContext<'_>) -> Result<Option<JsString>, ()> {
+    match context.frame.get("resumeSessionId") {
+        Some(JsValue::String(session_id)) => Ok(Some(session_id.clone())),
+        Some(_) => {
+            context.fail("invalid_request", "resumeSessionId must be a string");
+            Err(())
+        }
+        None => Ok(None),
+    }
+}
+
+pub(super) fn find_resume_path(
+    context: &CommandContext<'_>,
+    session_id: &JsString,
+) -> Result<Option<JsString>, JsString> {
+    if context
+        .state
+        .workers
+        .lock()
+        .expect("server worker map lock")
+        .contains_key(session_id)
+    {
+        context.fail("already_running", "Session is already managed by this server");
+        return Ok(None);
+    }
+    let Some(existing) = find_session_summary(context.state, session_id)? else {
+        context.fail("not_found", "Saved session was not found");
+        return Ok(None);
+    };
+    let Some(path) = existing.get("sessionPath").and_then(JsValue::as_string).cloned() else {
+        context.fail("not_found", "Saved session was not found");
+        return Ok(None);
+    };
+    if existing.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
+        context.fail("already_running", "Session has a live writer");
+        return Ok(None);
+    }
+    Ok(Some(path))
+}
+
+pub(super) fn refuse_remote_execution(context: &CommandContext<'_>) {
+    context.fail(
+        "remote_execution_refused",
+        js_format!(
+            "{} refuses remote tools and sub-agents (server.allowRemoteExecution is false)",
+            server_host_id()
+        ),
+    );
+}
+
+pub(super) fn read_configured_grant_store() -> Option<RemoteGrantStore> {
+    let agent_dir = crate::config::get_agent_dir().ok()?;
+    Some(RemoteGrantStore::new(encode_node_utf8(&agent_dir)))
+}
+
+pub(super) fn read_start_grant_hash(context: &CommandContext<'_>, tool_session: bool) -> Result<Option<String>, ()> {
+    let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
+    let remote_execution = tool_session || context.frame.contains_key("parent");
+    let requires_grant = via_hub_link && !context.state.allow_remote_execution && remote_execution;
+    if !requires_grant {
+        return Ok(None);
+    }
+    // The start frame carries a bearer token, not a verified grantee identity.
+    let token = context.frame.get("grant").and_then(JsValue::as_string);
+    read_configured_grant_store()
+        .and_then(|store| store.find_issued_remote_grant_hash(token))
+        .map(Some)
+        .ok_or(())
+}
+
+pub(super) fn read_tool_owner(frame: &JsObject) -> Option<ToolOwner> {
+    let owner: ToolOwner = pi_js_compat::js_json::from_value(frame.get("toolOwner")?).ok()?;
+    (owner.process.pid != 0 && owner.process.start_time_ticks != 0 && !owner.host_id.is_empty()).then_some(owner)
+}
+
+pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let tool_session = context.frame.get("toolSession") == Some(&JsValue::Bool(true));
+    let Ok(grant_hash) = read_start_grant_hash(context, tool_session) else {
+        refuse_remote_execution(context);
+        return Ok(());
+    };
+    let Some(request) = validate_session_start(context, tool_session)? else {
+        return Ok(());
+    };
+    let worker = start_requested_worker(context, &request, tool_session).await?;
+    if tool_session {
+        worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remote_tool_grant_hash = grant_hash;
+    }
+    // Computer use is local only (user decision 2026-12-11): a session started here for a remote caller gets no session_computer_use row.
+    let identity = ServerSessionIdentity {
+        root_ref: request.root_ref.as_deref(),
+        tool_caller: request.tool_caller.as_deref(),
+    };
+    let session_id = register_started_worker(
+        context.state,
+        Arc::clone(&worker),
+        request.resume_session_id.as_ref(),
+        identity,
+    )
+    .await?;
+    if tool_session {
+        worker.lock().expect("worker state lock").tool_owner = read_tool_owner(context.frame);
+    }
+    respond_started_session(context, &session_id)
+}
+
+/// Launches the worker for a validated start, with the executable a resumed session last ran.
+pub(super) async fn start_requested_worker(
+    context: &CommandContext<'_>,
+    request: &SessionStartRequest,
+    tool_session: bool,
+) -> Result<SharedWorker, JsString> {
+    let name = context.frame.get("name").and_then(JsValue::as_string).cloned();
+    let executable = request
+        .resume_session_id
+        .as_ref()
+        .and_then(|id| context.state.worker_executables.get(id));
+    start_worker(
+        &context.state.default_worker_executable,
+        request.cwd.clone(),
+        request.resume_path.clone(),
+        name,
+        request.subagent_of.clone(),
+        tool_session,
+        executable.map(|p| (p.as_path(), MappedLaunch::Request)),
+    )
+    .await
+}
+
+pub(super) fn respond_started_session(context: &CommandContext<'_>, session_id: &JsString) -> Result<(), JsString> {
+    let session = find_session_summary(context.state, session_id)?;
+    let mut data = JsObject::new();
+    if let Some(session) = session {
+        data.insert("session".into(), JsValue::Object(session));
+    }
+    context.respond(JsValue::Object(data));
+    // Listings hid the session while it started; subscribers see it as server-owned now.
+    context.publish_updates();
+    Ok(())
+}

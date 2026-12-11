@@ -25,7 +25,7 @@ Session archive storage archives and restores session files without changing tra
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/idle_session_archive.rs` — archive lifecycle.
-- `crates/pi-coding-agent/tests/server_daemon.rs::daemon_unarchive_failure_preserves_archive_and_retry_publishes_update` — preserved compressed data and metadata after failed restore, then successful retry.
+- `crates/pi-coding-agent/tests/server_daemon/session_admin.rs::daemon_unarchive_failure_preserves_archive_and_retry_publishes_update` — preserved compressed data and metadata after failed restore, then successful retry.
 - `crates/pi-coding-agent/tests/idle_session_archive.rs::archive_and_restore_preserve_file_mode` — both publication directions preserve mode and bytes.
 - `crates/pi-coding-agent/tests/idle_session_archive.rs::archive_failure_rolls_back_publication` — blocked metadata directory preserves original error fields and restores original transcript.
 - `crates/pi-coding-agent/tests/idle_session_archive.rs::archive_restore_prefers_newer_plain_and_clears_metadata` — relocated and legacy archived flags, newer plain transcript and archive removal.

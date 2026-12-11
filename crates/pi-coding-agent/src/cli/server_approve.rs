@@ -301,16 +301,7 @@ fn register(
 ) -> (JsString, oneshot::Receiver<Decision>) {
     let text = JsString::from(format!("{}\n\n{}", request.message, request.detail));
     let options = request.options.into_iter().map(JsString::from).collect::<Vec<_>>();
-    let labels = options
-        .iter()
-        .map(|option| JsValue::object([("label", JsValue::String(option.clone()))]))
-        .collect();
-    let questions = JsValue::Array(vec![JsValue::object([
-        ("question", JsValue::String(text.clone())),
-        ("header", JsValue::String(request.title.into())),
-        ("options", JsValue::Array(labels)),
-        ("multiSelect", JsValue::Bool(false)),
-    ])]);
+    let questions = approval_questions(&text, request.title.into(), &options);
     let question = DirectQuestion {
         dialog_id: dialog_id.clone(),
         tool_call_id: dialog_id.clone(),
@@ -335,6 +326,20 @@ fn register(
         .expect("approval prompts lock")
         .insert(question_id.clone(), approval);
     (question_id, decided)
+}
+
+/// The single-choice `ask_questions` payload that shows one approval prompt.
+fn approval_questions(text: &JsString, title: JsString, options: &[JsString]) -> JsValue {
+    let labels = options
+        .iter()
+        .map(|option| JsValue::object([("label", JsValue::String(option.clone()))]))
+        .collect();
+    JsValue::Array(vec![JsValue::object([
+        ("question", JsValue::String(text.clone())),
+        ("header", JsValue::String(title)),
+        ("options", JsValue::Array(labels)),
+        ("multiSelect", JsValue::Bool(false)),
+    ])])
 }
 
 /// The reply for how the prompt ended. A decision that raced the timer or the disconnect wins.

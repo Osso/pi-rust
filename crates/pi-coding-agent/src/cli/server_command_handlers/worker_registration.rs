@@ -1,0 +1,168 @@
+//! Registers a started worker under its session ID once it reports ready.
+
+use super::*;
+
+/// The tree root and remote caller a started session is registered with.
+#[derive(Clone, Copy, Default)]
+pub(super) struct ServerSessionIdentity<'a> {
+    pub(super) root_ref: Option<&'a str>,
+    pub(super) tool_caller: Option<&'a str>,
+}
+
+pub(super) async fn register_started_worker(
+    state: &ServerState,
+    worker: SharedWorker,
+    resume_session_id: Option<&JsString>,
+    identity: ServerSessionIdentity<'_>,
+) -> Result<JsString, JsString> {
+    let reservation = match reserve_starting_worker(state, &worker, resume_session_id) {
+        Ok(reservation) => reservation,
+        Err(error) => {
+            terminate_starting_worker(&worker).await;
+            return Err(error);
+        }
+    };
+    let result = register_ready_worker(state, &reservation, &worker, resume_session_id, identity).await;
+    if result.is_err() {
+        remove_starting_worker(state, &reservation, &worker).await;
+    }
+    result
+}
+
+pub(super) async fn register_ready_worker(
+    state: &ServerState,
+    reservation: &JsString,
+    worker: &SharedWorker,
+    resume_session_id: Option<&JsString>,
+    identity: ServerSessionIdentity<'_>,
+) -> Result<JsString, JsString> {
+    let session_id = verify_worker_start(worker, resume_session_id).await?;
+    let (path, tool_session) = {
+        let worker = worker.lock().expect("worker state lock");
+        (worker.session_path.clone(), worker.tool_session)
+    };
+    if let Some(path) = path {
+        let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+        crate::core::session_control_db::register_server_session(
+            &db,
+            &path,
+            identity.root_ref,
+            tool_session,
+            identity.tool_caller,
+        )
+        .map_err(|error| error.message().clone())?;
+    } else if identity.root_ref.is_some() || identity.tool_caller.is_some() {
+        return Err("Started session has no path".into());
+    }
+    install_started_worker(state, reservation, &session_id, Arc::clone(worker))?;
+    Ok(session_id)
+}
+
+pub(super) fn reserve_starting_worker(
+    state: &ServerState,
+    worker: &SharedWorker,
+    resume_session_id: Option<&JsString>,
+) -> Result<JsString, JsString> {
+    let runtime_id = worker.lock().expect("worker state lock").runtime_instance_id.clone();
+    let reservation = resume_session_id
+        .cloned()
+        .unwrap_or_else(|| pi_js_compat::js_format!("starting:{}", runtime_id));
+    let mut workers = state.workers.lock().expect("server worker map lock");
+    if workers.contains_key(&reservation) {
+        return Err("Session is already managed by this server".into());
+    }
+    if let Some(session_id) = resume_session_id.filter(|id| !id.is_empty()) {
+        worker.lock().expect("worker state lock").session_id = session_id.clone();
+    }
+    workers.insert(reservation.clone(), Arc::clone(worker));
+    Ok(reservation)
+}
+
+pub(super) async fn remove_starting_worker(state: &ServerState, reservation: &JsString, worker: &SharedWorker) {
+    {
+        let mut workers = state.workers.lock().expect("server worker map lock");
+        remove_owned_worker(&mut workers, reservation, worker);
+    }
+    terminate_starting_worker(worker).await;
+}
+
+pub(super) async fn terminate_starting_worker(worker: &SharedWorker) {
+    let process = worker.lock().expect("worker state lock").child.clone();
+    if let Some(process) = process {
+        process.kill().await;
+    }
+}
+
+pub(super) fn install_started_worker(
+    state: &ServerState,
+    reservation: &JsString,
+    session_id: &JsString,
+    worker: SharedWorker,
+) -> Result<(), JsString> {
+    let mut workers = state.workers.lock().expect("server worker map lock");
+    if workers
+        .get(session_id)
+        .is_some_and(|existing| !Arc::ptr_eq(existing, &worker))
+    {
+        return Err("Session is already managed by this server".into());
+    }
+    workers.shift_remove(reservation);
+    let (cwd, tool_session) = {
+        let mut worker = worker.lock().expect("worker state lock");
+        worker.session_id = session_id.clone();
+        (worker.cwd.clone(), worker.tool_session)
+    };
+    workers.insert(session_id.clone(), Arc::clone(&worker));
+    if !tool_session {
+        remember_owned_session(&owned_sessions_path()?, session_id, &cwd)?;
+    }
+    spawn_worker_ownership_cleanup(state, session_id.clone(), worker);
+    Ok(())
+}
+
+pub(super) async fn verify_worker_start(
+    worker: &SharedWorker,
+    resume_session_id: Option<&JsString>,
+) -> Result<JsString, JsString> {
+    let response = rpc_command_until_exit(worker, rpc_command_frame("get_state")).await?;
+    let (session_id, session_path) = read_worker_start_state(&response, resume_session_id)?;
+    worker.lock().expect("worker state lock").session_path = session_path;
+    Ok(session_id)
+}
+
+pub(super) fn read_worker_start_state(
+    response: &JsValue,
+    resume_session_id: Option<&JsString>,
+) -> Result<(JsString, Option<JsString>), JsString> {
+    let Some(data) = response.get("data").filter(|value| value.is_object()) else {
+        return Err(worker_startup_error(response));
+    };
+    if response.get("success").and_then(JsValue::as_bool) != Some(true) {
+        return Err(worker_startup_error(response));
+    }
+    let Some(session_id) = data
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .filter(|id| !id.is_empty())
+    else {
+        return Err(JsString::from("RPC worker did not report a session ID"));
+    };
+    validate_resumed_session_id(session_id, resume_session_id)?;
+    let session_path = data.get("sessionFile").and_then(JsValue::as_string).cloned();
+    Ok((session_id.clone(), session_path))
+}
+
+pub(super) fn worker_startup_error(response: &JsValue) -> JsString {
+    JsString::from(format!("RPC worker startup failed: {}", stringify_lossless(response)))
+}
+
+pub(super) fn validate_resumed_session_id(session_id: &JsString, expected: Option<&JsString>) -> Result<(), JsString> {
+    if let Some(expected) = expected.filter(|expected| *expected != session_id) {
+        return Err(pi_js_compat::js_format!(
+            "Resumed worker opened {}, expected {}",
+            session_id,
+            expected
+        ));
+    }
+    Ok(())
+}

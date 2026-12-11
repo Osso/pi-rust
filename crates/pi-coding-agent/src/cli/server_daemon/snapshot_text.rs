@@ -38,12 +38,10 @@ fn same_json_text(left: &JsValue, right: &JsValue) -> bool {
                 pending.extend(left.iter().zip(right));
             }
             (JsValue::Object(left), JsValue::Object(right)) if left.len() == right.len() => {
-                for ((left_key, left_value), (right_key, right_value)) in left.iter().zip(right) {
-                    if left_key != right_key {
-                        return false;
-                    }
-                    pending.push((left_value, right_value));
+                if !left.keys().eq(right.keys()) {
+                    return false;
                 }
+                pending.extend(left.values().zip(right.values()));
             }
             _ => return false,
         }

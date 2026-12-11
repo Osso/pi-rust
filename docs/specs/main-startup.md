@@ -35,7 +35,7 @@ The CLI startup follows frozen `packages/coding-agent/src/main.ts` at `258073c32
 - [x] `--no-builtin-tools` also leaves off extension tools that replace a built-in under the same name (the sandboxed `bash`, `read`, ..., first-party `ask_questions`); extension-only tools stay active, and a default session is unchanged because every built-in is on by default (QA r88; `main_process::no_builtin_tools_also_disables_extension_replacements_of_built_ins`).
 - [x] `pi extensions` escapes tabs in the selected display label (the full path for duplicates) as `\t` before measuring columns. Except on Windows, double each run of backslashes immediately before `t` or a tab first. Preserve other backslashes and the loaded path.
 - [x] Dispatch `pi server` before question and control commands.
-- [x] Pass the first-party multi-agent store and steering callback to RPC mode when orchestration is available; use the runtime's current session ID when callbacks run (`main_runner.rs` `RpcAgentControls`; `server_daemon::repin5_rpc_steering_wakes_real_wait_agent`, `get_agents` daemon cases).
+- [x] Pass the first-party multi-agent store and steering callback to RPC mode when orchestration is available; use the runtime's current session ID when callbacks run (`main_runner.rs` `RpcAgentControls`; `server_daemon::rpc_control::repin5_rpc_steering_wakes_real_wait_agent`, `get_agents` daemon cases).
 
 ## How it works
 

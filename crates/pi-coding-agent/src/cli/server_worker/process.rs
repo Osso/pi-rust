@@ -1,0 +1,306 @@
+//! Spawns and supervises `pi --mode rpc` worker processes and their standard streams.
+
+use super::*;
+
+/// The compiled server reports mapped spawn failures differently during startup restore.
+#[derive(Clone, Copy)]
+pub enum MappedLaunch {
+    Request,
+    Restore,
+}
+
+/// Starts a native `pi --mode rpc` worker and supervises its standard streams and exit.
+/// A tool session worker gets `--tool-session`, so it never starts a model turn on its own.
+pub async fn start_worker(
+    default_executable: &std::path::Path,
+    cwd: JsString,
+    resume_path: Option<JsString>,
+    name: Option<JsString>,
+    subagent_of: Option<JsString>,
+    tool_session: bool,
+    mapped: Option<(&std::path::Path, MappedLaunch)>,
+) -> Result<SharedWorker, JsString> {
+    let executable = mapped.map_or(default_executable, |(path, _)| path);
+    let mut command = Command::new(executable);
+    // current_exe resolves the libexec/pi-rust/pi symlink to bin/pi-rust on Linux.
+    if mapped.is_some() || executable.ends_with("pi-rust") {
+        command.arg0("pi-rpc");
+    }
+    command
+        .arg("--mode")
+        .arg("rpc")
+        .current_dir(encode_node_utf8(&cwd))
+        .env_clear()
+        .envs(pi_js_compat::process_env::vars());
+    if let Some(resume_path) = resume_path.as_ref().filter(|path| !path.is_empty()) {
+        command.arg("--session").arg(encode_node_utf8(resume_path));
+    }
+    if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
+        command.arg("--name").arg(encode_node_utf8(name));
+    }
+    if let Some(parent) = subagent_of.as_ref().filter(|parent| !parent.is_empty()) {
+        command.arg("--subagent-of").arg(encode_node_utf8(parent));
+    }
+    if tool_session {
+        command.arg("--tool-session");
+    }
+    let worker = spawn_worker_command(&mut command, cwd, name, mapped.map(|(_, launch)| launch))?;
+    worker.lock().expect("worker state lock").tool_session = tool_session;
+    Ok(worker)
+}
+
+pub(super) fn spawn_worker_command(
+    command: &mut Command,
+    cwd: JsString,
+    name: Option<JsString>,
+    mapped: Option<MappedLaunch>,
+) -> Result<SharedWorker, JsString> {
+    command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let program = JsString::from(command.as_std().get_program().to_string_lossy().as_ref());
+            let message = worker_spawn_diagnostic(&error, &program, mapped)?;
+            return failed_worker(cwd, name, message);
+        }
+    };
+    let stdout = take_worker_stdout(&mut child)?;
+    let stdin = child.stdin.take();
+    let stderr = child.stderr.take();
+    let runtime_instance_id = pi_ai::utils::random_uuid::random_uuid()
+        .map(JsString::from)
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let (terminate, termination) = oneshot::channel();
+    let (exited, exit_receiver) = watch::channel(None);
+    let child_control = Arc::new(WorkerProcess::new(terminate, exit_receiver));
+    let worker = build_worker_state(
+        cwd,
+        name,
+        runtime_instance_id,
+        Some(child_control),
+        stdin,
+        JsString::default(),
+    );
+    record_worker_process(&worker, &child);
+    supervise_worker_process(child, stdout, stderr, termination, exited, &worker);
+    Ok(worker)
+}
+
+pub(super) fn record_worker_process(worker: &SharedWorker, child: &Child) {
+    let mut worker = worker.lock().expect("worker state lock");
+    worker.pid = child.id();
+    worker.process_identity = worker
+        .pid
+        .and_then(|pid| crate::core::runtime_process::read_process_identity(pid).ok());
+}
+
+/// Ok supplies stderr for the pending get_state reply; Err fails startup directly.
+pub(super) fn worker_spawn_diagnostic(
+    error: &std::io::Error,
+    program: &JsString,
+    mapped: Option<MappedLaunch>,
+) -> Result<JsString, JsString> {
+    use nix::errno::Errno;
+    match (mapped, error.raw_os_error().map(Errno::from_raw)) {
+        (Some(_), Some(Errno::ENOEXEC)) => Err("ENOEXEC: unknown error, posix_spawn 'pi-rpc'".into()),
+        (Some(MappedLaunch::Restore), Some(Errno::ENOENT | Errno::EACCES)) => Err("RPC worker stdin is closed".into()),
+        (Some(MappedLaunch::Request), Some(Errno::ENOENT)) => {
+            Ok("ENOENT: no such file or directory, posix_spawn 'pi-rpc'".into())
+        }
+        (Some(MappedLaunch::Request), Some(Errno::EACCES)) => {
+            Ok("EACCES: permission denied, posix_spawn 'pi-rpc'".into())
+        }
+        _ => Ok(pi_js_compat::node_fs::node_spawn_error_record(error, program).message),
+    }
+}
+
+pub(super) fn supervise_worker_process(
+    child: Child,
+    stdout: ChildStdout,
+    stderr: Option<ChildStderr>,
+    termination: oneshot::Receiver<oneshot::Sender<bool>>,
+    exited: watch::Sender<Option<std::process::ExitStatus>>,
+    worker: &SharedWorker,
+) {
+    spawn_stdout_reader(stdout, Arc::clone(worker));
+    if let Some(stderr) = stderr {
+        spawn_stderr_reader(stderr, Arc::clone(worker));
+    }
+    spawn_exit_watcher(Some((child, termination)), Arc::clone(worker), exited);
+}
+
+pub(super) fn take_worker_stdout(child: &mut Child) -> Result<ChildStdout, JsString> {
+    if let Some(stdout) = child.stdout.take() {
+        Ok(stdout)
+    } else {
+        let _ = crate::utils::child_process::send_child_sigterm(child);
+        Err(JsString::from("RPC worker stdout is not piped"))
+    }
+}
+
+pub(super) fn failed_worker(cwd: JsString, name: Option<JsString>, error: JsString) -> Result<SharedWorker, JsString> {
+    let runtime_instance_id = pi_ai::utils::random_uuid::random_uuid()
+        .map(JsString::from)
+        .map_err(|failure| JsString::from(failure.to_string()))?;
+    let (exited, exit_receiver) = watch::channel(None);
+    let (terminate, _termination) = oneshot::channel();
+    let child_control = Arc::new(WorkerProcess::new(terminate, exit_receiver));
+    let worker = build_worker_state(cwd, name, runtime_instance_id, Some(child_control), None, error);
+    worker.lock().expect("worker state lock").spawn_error = true;
+    spawn_exit_watcher(None, Arc::clone(&worker), exited);
+    Ok(worker)
+}
+
+pub(super) fn build_worker_state(
+    cwd: JsString,
+    name: Option<JsString>,
+    runtime_instance_id: JsString,
+    child: Option<Arc<WorkerProcess>>,
+    stdin: Option<tokio::process::ChildStdin>,
+    stderr: JsString,
+) -> SharedWorker {
+    Arc::new(Mutex::new(Worker {
+        child,
+        stdin: stdin.map(|stdin| Arc::new(AsyncMutex::new(stdin))),
+        session_id: JsString::default(),
+        session_path: None,
+        cwd,
+        name,
+        runtime_instance_id,
+        turn: SessionTurn {
+            busy: false,
+            since: now_iso(),
+        },
+        sequence: 0,
+        request_number: 0,
+        pending: IndexMap::new(),
+        clients: Vec::new(),
+        direct_questions: IndexMap::new(),
+        pending_dialogs: IndexMap::new(),
+        answered_direct_questions: IndexMap::<JsString, AnsweredDirectQuestion>::new(),
+        stderr,
+        tool_session: false,
+        tool_owner: None,
+        remote_tool_grant_hash: None,
+        spawn_error: false,
+        pid: None,
+        process_identity: None,
+        message_updates: MessageUpdateThrottle::default(),
+    }))
+}
+
+/// Reads worker stdout lines and sends a held `message_update` when its interval ends.
+pub(super) fn spawn_stdout_reader<R>(stdout: R, worker: SharedWorker)
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stdout);
+        // `read_until` keeps partially read bytes here when the flush timer wins the select.
+        let mut bytes = Vec::new();
+        loop {
+            let deadline = message_update_deadline(&worker.lock().expect("worker state lock"));
+            let read = tokio::select! {
+                read = reader.read_until(b'\n', &mut bytes) => read,
+                () = sleep_until_deadline(deadline) => {
+                    flush_pending_message_update(&mut worker.lock().expect("worker state lock"));
+                    continue;
+                }
+            };
+            if !matches!(read, Ok(length) if length > 0) {
+                break;
+            }
+            let line = String::from_utf8_lossy(trim_line_ending(&bytes));
+            parse_worker_line(&mut worker.lock().expect("worker state lock"), &line);
+            bytes.clear();
+        }
+        flush_pending_message_update(&mut worker.lock().expect("worker state lock"));
+    });
+}
+
+pub(super) fn trim_line_ending(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    line.strip_suffix(b"\r").unwrap_or(line)
+}
+
+pub(super) fn spawn_stderr_reader<R>(stderr: R, worker: SharedWorker)
+where
+    R: AsyncRead + Unpin + Send + 'static,
+{
+    tokio::spawn(async move {
+        let mut reader = BufReader::new(stderr);
+        let mut buffer = [0; 4096];
+        loop {
+            match reader.read(&mut buffer).await {
+                Ok(0) | Err(_) => break,
+                Ok(length) => {
+                    let chunk = String::from_utf8_lossy(&buffer[..length]);
+                    let mut worker = worker.lock().expect("worker state lock");
+                    append_worker_stderr(&mut worker, &chunk);
+                }
+            }
+        }
+    });
+}
+
+/// Waits for the worker to exit, sending SIGTERM first when termination is requested.
+pub(super) async fn wait_for_worker_exit(
+    mut child: Child,
+    terminate: oneshot::Receiver<oneshot::Sender<bool>>,
+) -> Option<std::process::ExitStatus> {
+    tokio::select! {
+        status = child.wait() => status.ok(),
+        request = terminate => {
+            if let Ok(acknowledge) = request {
+                let signalled = crate::utils::child_process::send_child_sigterm(&child).is_ok();
+                let _ = acknowledge.send(signalled);
+            }
+            child.wait().await.ok()
+        }
+    }
+}
+
+pub(super) fn spawn_exit_watcher(
+    process: Option<(Child, oneshot::Receiver<oneshot::Sender<bool>>)>,
+    worker: SharedWorker,
+    exited: watch::Sender<Option<std::process::ExitStatus>>,
+) {
+    tokio::spawn(async move {
+        let status = match process {
+            Some((child, terminate)) => wait_for_worker_exit(child, terminate).await,
+            None => None,
+        };
+        let mut worker = worker.lock().expect("worker state lock");
+        worker.stdin = None;
+        worker.pending_dialogs.clear();
+        worker.pending.clear();
+        let _ = exited.send(status);
+    });
+}
+
+/// The response a pending command gets when its worker exits: the worker's stderr, or a
+/// plain notice when the worker exited silently.
+pub(super) fn worker_exit_response(stderr: &JsString, command: &JsString) -> JsValue {
+    let error = if stderr.is_empty() {
+        JsString::from("RPC worker exited")
+    } else {
+        stderr.clone()
+    };
+    JsValue::object([
+        ("type", JsValue::String("response".into())),
+        ("command", JsValue::String(command.clone())),
+        ("success", JsValue::Bool(false)),
+        ("error", JsValue::String(error)),
+    ])
+}
+
+pub(super) fn append_worker_stderr(worker: &mut Worker, text: &str) {
+    worker.stderr.push_str(text);
+    let length = worker.stderr.len();
+    if length > WORKER_STDERR_LIMIT {
+        worker.stderr = worker.stderr.slice(length - WORKER_STDERR_LIMIT, length);
+    }
+}

@@ -225,6 +225,19 @@ fn archived_session_summary(
         },
     );
     summary.insert("status".into(), JsValue::String("ended".into()));
+    insert_archived_health(&mut summary, session, health);
+    summary.insert("owner".into(), JsValue::String("external".into()));
+    summary.insert("attachment".into(), JsValue::String("none".into()));
+    summary.insert("sessionPath".into(), JsValue::String(session.session_path.clone()));
+    summary
+}
+
+/// The liveness fields of an ended session: its last recorded health, or never checked.
+fn insert_archived_health(
+    summary: &mut JsObject,
+    session: &SessionMetadata,
+    health: Option<&crate::core::session_health::SessionHealthRecord>,
+) {
     summary.insert(
         "checkStatus".into(),
         JsValue::String(health.map_or("never", |record| record.check_status.as_str()).into()),
@@ -241,10 +254,6 @@ fn archived_session_summary(
             |value| JsValue::String(value.into()),
         ),
     );
-    summary.insert("owner".into(), JsValue::String("external".into()));
-    summary.insert("attachment".into(), JsValue::String("none".into()));
-    summary.insert("sessionPath".into(), JsValue::String(session.session_path.clone()));
-    summary
 }
 
 fn list_archived_session_summaries(

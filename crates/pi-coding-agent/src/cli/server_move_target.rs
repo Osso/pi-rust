@@ -274,47 +274,33 @@ async fn prepare_cwd(context: &CommandContext<'_>) -> ReceiveResult {
     Ok(())
 }
 
-fn begin(context: &CommandContext<'_>) -> ReceiveResult {
-    let Some(JsValue::Array(values)) = context.frame.get("files") else {
-        return Err(protocol_error(
-            "invalid_request",
-            "files must list the session's transcripts, the main one first",
-        ));
+/// The transcripts a `begin` frame lists, the main one first; `None` when any is invalid.
+fn requested_files(frame: &JsObject) -> Option<Vec<MovedFile>> {
+    let Some(JsValue::Array(values)) = frame.get("files") else {
+        return None;
     };
-    let Some(main) = values.first().and_then(moved_file_from_frame) else {
-        return Err(protocol_error(
-            "invalid_request",
-            "files must list the session's transcripts, the main one first",
-        ));
-    };
-    let Some(files) = values.iter().map(moved_file_from_frame).collect::<Option<Vec<_>>>() else {
-        return Err(protocol_error(
-            "invalid_request",
-            "files must list the session's transcripts, the main one first",
-        ));
-    };
-    if let Some(existing) = existing_session_path(&main.metadata.id)? {
-        return Err(protocol_error(
-            "already_exists",
-            pi_js_compat::js_format!("The session is already on this machine: {}", existing),
-        ));
-    }
-    let transfer_id: JsString = pi_ai::utils::random_uuid::random_uuid()
-        .map_err(|error| JsString::from(error.to_string()))?
-        .into();
-    let receiving = files
+    let files = values.iter().map(moved_file_from_frame).collect::<Option<Vec<_>>>()?;
+    (!files.is_empty()).then_some(files)
+}
+
+fn receiving_files(files: Vec<MovedFile>, transfer_id: &JsString) -> Result<Vec<ReceivingFile>, JsString> {
+    files
         .into_iter()
         .map(|moved| {
             let target_path = target_path_for(&moved)?;
             Ok(ReceivingFile {
                 moved,
-                temp_path: target_path.clone() + MOVE_TEMP_MARKER + &transfer_id,
+                temp_path: target_path.clone() + MOVE_TEMP_MARKER + transfer_id,
                 target_path,
                 written: 0,
             })
         })
-        .collect::<Result<Vec<_>, JsString>>()?;
-    for file in &receiving {
+        .collect()
+}
+
+/// Creates each owner-only temp file, removing them all when one cannot be created.
+fn create_temp_files(receiving: &[ReceivingFile]) -> Result<(), JsString> {
+    for file in receiving {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -323,10 +309,31 @@ fn begin(context: &CommandContext<'_>) -> ReceiveResult {
             options.mode(0o600);
         }
         if let Err(error) = options.open(encode_node_utf8(&file.temp_path)) {
-            discard(&receiving);
-            return Err(node_fs_error(&error, "open", &file.temp_path).into());
+            discard(receiving);
+            return Err(node_fs_error(&error, "open", &file.temp_path));
         }
     }
+    Ok(())
+}
+
+fn begin(context: &CommandContext<'_>) -> ReceiveResult {
+    let files = requested_files(context.frame).ok_or_else(|| {
+        protocol_error(
+            "invalid_request",
+            "files must list the session's transcripts, the main one first",
+        )
+    })?;
+    if let Some(existing) = existing_session_path(&files[0].metadata.id)? {
+        return Err(protocol_error(
+            "already_exists",
+            pi_js_compat::js_format!("The session is already on this machine: {}", existing),
+        ));
+    }
+    let transfer_id: JsString = pi_ai::utils::random_uuid::random_uuid()
+        .map_err(|error| JsString::from(error.to_string()))?
+        .into();
+    let receiving = receiving_files(files, &transfer_id)?;
+    create_temp_files(&receiving)?;
     let paths = receiving
         .iter()
         .map(|file| JsValue::String(file.target_path.clone()))
@@ -342,33 +349,23 @@ fn begin(context: &CommandContext<'_>) -> ReceiveResult {
     Ok(())
 }
 
-fn chunk(context: &CommandContext<'_>) -> ReceiveResult {
-    let transfer_id = required_string(context.frame, "transferId").unwrap_or_default();
-    let index = context
-        .frame
-        .get("index")
-        .and_then(|value| match value {
-            JsValue::Number(number) => Some(*number),
-            _ => None,
-        })
-        .unwrap_or(f64::NAN);
+fn frame_number(frame: &JsObject, key: &str) -> Option<f64> {
+    match frame.get(key)? {
+        JsValue::Number(number) => Some(*number),
+        _ => None,
+    }
+}
+
+fn chunk_index(frame: &JsObject) -> Result<usize, ReceiveError> {
+    let index = frame_number(frame, "index").unwrap_or(f64::NAN);
     if !index.is_finite() || index < 0.0 || index.fract() != 0.0 {
         return Err(protocol_error("invalid_request", "index and data are required"));
     }
-    let data = required_string(context.frame, "data")
-        .ok_or_else(|| protocol_error("invalid_request", "index and data are required"))?;
-    let offset = context.frame.get("offset").and_then(|value| match value {
-        JsValue::Number(number) => Some(*number),
-        _ => None,
-    });
-    let bytes = pi_js_compat::base64::buffer_from_base64(data);
-    let mut guard = transfers().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let files = guard
-        .get_mut(&transfer_id)
-        .ok_or_else(|| protocol_error("not_found", "No transfer with this transferId is open here"))?;
-    let file = files
-        .get_mut(index as usize)
-        .ok_or_else(|| protocol_error("invalid_request", "index and data are required"))?;
+    Ok(index as usize)
+}
+
+/// Appends a chunk that starts at the file's written offset and returns the new offset.
+fn append_chunk(file: &mut ReceivingFile, offset: Option<f64>, bytes: &[u8]) -> Result<u64, ReceiveError> {
     if offset != Some(file.written as f64) {
         let received = offset.map_or_else(|| "undefined".to_owned(), |value| value.to_string());
         return Err(protocol_error(
@@ -384,28 +381,61 @@ fn chunk(context: &CommandContext<'_>) -> ReceiveResult {
         .open(encode_node_utf8(&file.temp_path))
         .map_err(|error| node_fs_error(&error, "open", &file.temp_path))?;
     output
-        .write_all(&bytes)
+        .write_all(bytes)
         .map_err(|error| node_file_write_error_record(&error).message)?;
     file.written += bytes.len() as u64;
-    let written = file.written;
+    Ok(file.written)
+}
+
+fn chunk(context: &CommandContext<'_>) -> ReceiveResult {
+    let transfer_id = required_string(context.frame, "transferId").unwrap_or_default();
+    let index = chunk_index(context.frame)?;
+    let data = required_string(context.frame, "data")
+        .ok_or_else(|| protocol_error("invalid_request", "index and data are required"))?;
+    let offset = frame_number(context.frame, "offset");
+    let bytes = pi_js_compat::base64::buffer_from_base64(data);
+    let mut guard = transfers().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let files = guard
+        .get_mut(&transfer_id)
+        .ok_or_else(|| protocol_error("not_found", "No transfer with this transferId is open here"))?;
+    let file = files
+        .get_mut(index)
+        .ok_or_else(|| protocol_error("invalid_request", "index and data are required"))?;
+    let written = append_chunk(file, offset, &bytes)?;
     drop(guard);
     context.respond(JsValue::object([("written", JsValue::Number(written as f64))]));
     Ok(())
 }
 
-fn map_parent_header(file: &ReceivingFile, files: &[ReceivingFile]) -> Result<(), JsString> {
+/// The received transcript bytes, decompressed when the transcript is archived.
+fn read_received_transcript(file: &ReceivingFile, archived: bool) -> Result<Vec<u8>, JsString> {
     let bytes =
         fs::read(encode_node_utf8(&file.temp_path)).map_err(|error| node_read_error(&error, &file.temp_path))?;
-    let archived = file.moved.source_path.ends_with(ARCHIVED_SESSION_SUFFIX);
-    let raw = if archived {
-        zstd::stream::decode_all(bytes.as_slice()).map_err(|error| JsString::from(error.to_string()))?
+    if !archived {
+        return Ok(bytes);
+    }
+    zstd::stream::decode_all(bytes.as_slice()).map_err(|error| JsString::from(error.to_string()))
+}
+
+fn write_received_transcript(file: &ReceivingFile, archived: bool, text: String) -> Result<(), JsString> {
+    let output = if archived {
+        zstd::stream::encode_all(text.as_bytes(), 0).map_err(|error| JsString::from(error.to_string()))?
     } else {
-        bytes
+        text.into_bytes()
     };
-    let text = String::from_utf8_lossy(&raw);
+    let mut transcript = File::create(encode_node_utf8(&file.temp_path))
+        .map_err(|error| node_fs_error(&error, "open", &file.temp_path))?;
+    transcript
+        .write_all(&output)
+        .map_err(|error| node_file_write_error_record(&error).message)
+}
+
+/// The transcript text with its header's `parentSession` mapped to the moved parent, or
+/// `None` when the header needs no change.
+fn remap_parent_header(text: &str, files: &[ReceivingFile]) -> Result<Option<String>, JsString> {
     let (header_line, remainder) = match text.split_once('\n') {
         Some((header, rest)) => (header, Some(rest)),
-        None => (text.as_ref(), None),
+        None => (text, None),
     };
     let mut header = parse_lossless(header_line)
         .map_err(|error| JsString::from(error.to_string()))?
@@ -413,26 +443,26 @@ fn map_parent_header(file: &ReceivingFile, files: &[ReceivingFile]) -> Result<()
         .ok_or_else(|| JsString::from("Moved transcript header is not an object"))?;
     let parent = header.get("parentSession").and_then(JsValue::as_string).cloned();
     let Some(target_parent) = map_source_path(files, parent.as_ref()) else {
-        return Ok(());
+        return Ok(None);
     };
     if parent.as_ref() == Some(&target_parent) {
-        return Ok(());
+        return Ok(None);
     }
     header.insert("parentSession".into(), JsValue::String(target_parent));
-    let rewritten = match remainder {
-        Some(rest) => format!("{}\n{}", stringify_lossless(&JsValue::Object(header)), rest),
-        None => stringify_lossless(&JsValue::Object(header)),
-    };
-    let output = if archived {
-        zstd::stream::encode_all(rewritten.as_bytes(), 0).map_err(|error| JsString::from(error.to_string()))?
-    } else {
-        rewritten.into_bytes()
-    };
-    let mut transcript = File::create(encode_node_utf8(&file.temp_path))
-        .map_err(|error| node_fs_error(&error, "open", &file.temp_path))?;
-    transcript
-        .write_all(&output)
-        .map_err(|error| node_file_write_error_record(&error).message)
+    let header = stringify_lossless(&JsValue::Object(header));
+    Ok(Some(match remainder {
+        Some(rest) => format!("{}\n{}", header, rest),
+        None => header,
+    }))
+}
+
+fn map_parent_header(file: &ReceivingFile, files: &[ReceivingFile]) -> Result<(), JsString> {
+    let archived = file.moved.source_path.ends_with(ARCHIVED_SESSION_SUFFIX);
+    let raw = read_received_transcript(file, archived)?;
+    match remap_parent_header(&String::from_utf8_lossy(&raw), files)? {
+        Some(rewritten) => write_received_transcript(file, archived, rewritten),
+        None => Ok(()),
+    }
 }
 
 fn commit(context: &CommandContext<'_>) -> ReceiveResult {

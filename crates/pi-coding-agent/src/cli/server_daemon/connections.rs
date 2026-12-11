@@ -1,0 +1,399 @@
+//! Client and spoke-link connections on the daemon socket.
+
+use super::*;
+
+#[cfg(unix)]
+pub(super) async fn serve_connection(
+    socket: UnixStream,
+    state: Arc<ServerState>,
+    clients: ServerClients,
+    mut shutdown: watch::Receiver<bool>,
+) {
+    let (reader, writer) = socket.into_split();
+    let (output, mut writer_task) = FrameWriteQueue::spawn(writer);
+    let client = create_socket_client(&output, &state, &clients);
+    let mut link = SocketLink::default();
+    let outcome = {
+        let read = read_socket_frames(
+            reader,
+            output.clone(),
+            Arc::clone(&client),
+            Arc::clone(&state),
+            Arc::clone(&clients),
+            &mut link,
+        );
+        tokio::pin!(read);
+        tokio::select! {
+            result = &mut read => ConnectionExit::Read(result),
+            result = &mut writer_task => ConnectionExit::Writer(result),
+            _ = wait_for_shutdown(&mut shutdown) => ConnectionExit::Shutdown,
+        }
+    };
+    log_connection_exit(&outcome);
+    release_connection(link, &client, &state, &clients);
+    // Drain queued output on EOF only while the daemon is still running.
+    output.finish();
+    finish_connection_writer(writer_task, outcome, wait_for_shutdown(&mut shutdown)).await;
+}
+
+#[cfg(unix)]
+pub(super) fn log_connection_exit(outcome: &ConnectionExit) {
+    match outcome {
+        ConnectionExit::Read(Err(error)) => eprintln!("pi server connection: {}", encode_node_utf8(error)),
+        ConnectionExit::Writer(Ok(Err(error))) => eprintln!("pi server connection: {error}"),
+        ConnectionExit::Writer(Err(error)) => eprintln!("pi server connection: {error}"),
+        _ => {}
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SocketLink {
+    pub(super) token: Option<HubLinkToken>,
+    pub(super) relay: Option<LinkRelay>,
+    pub(super) requests: Option<LinkRequestHandler>,
+    /// Set when the spoke's hello advertised a heartbeat: pings go out and silence ends the link.
+    pub(super) heartbeat: bool,
+    pub(super) pings: Option<JoinHandle<()>>,
+}
+
+#[cfg(unix)]
+pub(super) fn release_connection(
+    mut link: SocketLink,
+    client: &SharedClient,
+    state: &ServerState,
+    clients: &ServerClients,
+) {
+    drop(link.relay.take());
+    if let Some(pings) = link.pings.take() {
+        pings.abort();
+    }
+    if let Some(requests) = link.requests.take() {
+        requests.close();
+    }
+    let Some(link) = link.token else {
+        release_protocol_client(client, state, clients);
+        return;
+    };
+    if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+        hub.disconnect(&link);
+    }
+    (state.publish_updates)();
+}
+
+#[cfg(unix)]
+pub(super) async fn finish_connection_writer(
+    mut writer_task: JoinHandle<Result<(), FrameWriteFailure>>,
+    outcome: ConnectionExit,
+    stop_writer: impl Future<Output = ()>,
+) {
+    if writer_task.is_finished() {
+        return;
+    }
+    if matches!(outcome, ConnectionExit::Read(Ok(()))) {
+        tokio::select! {
+            result = &mut writer_task => {
+                if let Err(error) = result && !error.is_cancelled() {
+                    eprintln!("pi server connection: {error}");
+                }
+                return;
+            }
+            _ = stop_writer => {}
+        }
+    }
+    writer_task.abort();
+    let _ = writer_task.await;
+}
+
+pub(super) enum ConnectionExit {
+    Read(Result<(), JsString>),
+    Writer(Result<Result<(), FrameWriteFailure>, tokio::task::JoinError>),
+    Shutdown,
+}
+
+#[cfg(unix)]
+pub(super) fn create_socket_client(
+    output: &FrameWriteQueue,
+    state: &ServerState,
+    clients: &ServerClients,
+) -> SharedClient {
+    create_client(queue_frame_sender(output), state, clients)
+}
+
+#[cfg(unix)]
+pub(in crate::cli) fn create_client(send: ClientSend, state: &ServerState, clients: &ServerClients) -> SharedClient {
+    let hub_client = state
+        .hub
+        .lock()
+        .expect("server hub lock")
+        .as_mut()
+        .map(|hub| hub.add_client(Arc::clone(&send)));
+    let client = Arc::new(Mutex::new(Client {
+        send,
+        attachments: Mutex::new(IndexMap::new()),
+        subscriptions: Mutex::new(IndexSet::new()),
+        hub_client,
+        via_hub_link: false,
+    }));
+    clients.lock().expect("server clients lock").push(Arc::clone(&client));
+    client
+}
+
+#[cfg(unix)]
+pub(super) fn queue_frame_sender(output: &FrameWriteQueue) -> ClientSend {
+    let output = output.clone();
+    Arc::new(move |frame| {
+        let _ = output.enqueue(&frame);
+    })
+}
+
+#[cfg(unix)]
+pub(super) async fn read_socket_frames(
+    mut reader: tokio::net::unix::OwnedReadHalf,
+    output: FrameWriteQueue,
+    client: SharedClient,
+    state: Arc<ServerState>,
+    clients: ServerClients,
+    link: &mut SocketLink,
+) -> Result<(), JsString> {
+    let mut decoder = FrameDecoder::default();
+    let mut buffer = [0_u8; 8192];
+    loop {
+        let count = read_link(&mut reader, &mut buffer, link.heartbeat).await?;
+        if count == 0 {
+            return Ok(());
+        }
+        let flow = decoder
+            .push(&buffer[..count], |decoded| {
+                dispatch_socket_frame(decoded, &output, &client, &state, &clients, link)
+            })
+            .map_err(|error| JsString::from(error.to_string()))?;
+        if flow.is_break() {
+            return Ok(());
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn dispatch_socket_frame(
+    decoded: DecodedFrame,
+    output: &FrameWriteQueue,
+    client: &SharedClient,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+    link: &mut SocketLink,
+) -> ControlFlow<()> {
+    let DecodedFrame::Object(frame) = decoded else {
+        let _ = output.enqueue(&invalid_json_response());
+        return ControlFlow::Continue(());
+    };
+    if let Some(token) = link.token.as_ref() {
+        dispatch_link_frame(&frame, state, token, link.relay.as_ref(), link.requests.as_ref());
+        return ControlFlow::Continue(());
+    }
+    let is_hello = frame
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "link_hello");
+    if is_hello {
+        return accept_socket_link(&frame, output, client, state, clients, link);
+    }
+    dispatch_command(frame.into_object().unwrap_or_default(), Arc::clone(client), state);
+    ControlFlow::Continue(())
+}
+
+#[cfg(unix)]
+pub(super) fn dispatch_link_frame(
+    frame: &JsValue,
+    state: &ServerState,
+    token: &HubLinkToken,
+    relay: Option<&LinkRelay>,
+    requests: Option<&LinkRequestHandler>,
+) {
+    match frame.get("type").and_then(JsValue::as_string) {
+        Some(kind) if kind == "relay" => {
+            if let Some(relay) = relay {
+                relay.receive(frame);
+            }
+        }
+        Some(kind) if kind == "link_load" => receive_link_load(frame, state, token),
+        Some(kind) if kind == PING_TYPE => {}
+        Some(kind) if kind == "link_request" => {
+            if let Some(requests) = requests {
+                requests.receive(frame);
+            }
+        }
+        _ => {
+            if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+                hub.accept(token, frame);
+            }
+            let question_update = frame
+                .get("type")
+                .and_then(JsValue::as_string)
+                .is_some_and(|kind| kind == "question_updated");
+            let question_snapshot = frame
+                .get("command")
+                .and_then(JsValue::as_string)
+                .is_some_and(|command| command == "list_questions");
+            if question_update || question_snapshot {
+                (state.publish_updates)();
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn receive_link_load(frame: &JsValue, state: &ServerState, token: &HubLinkToken) {
+    let Some(load) = parse_load(frame.get("load")) else {
+        let value = frame.get("load").map_or_else(|| "undefined".into(), stringify_lossless);
+        eprintln!("pi server hub: invalid link_load from {}: {}", token.host_id(), value);
+        return;
+    };
+    if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
+        hub.set_load(token, load);
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn accept_socket_link(
+    frame: &JsValue,
+    output: &FrameWriteQueue,
+    client: &SharedClient,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+    link: &mut SocketLink,
+) -> ControlFlow<()> {
+    let Some((token, peer)) = register_link(frame, output, state) else {
+        return ControlFlow::Break(());
+    };
+    release_protocol_client(client, state, clients);
+    link.token = Some(token);
+    link.heartbeat = advertises_heartbeat(frame);
+    if link.heartbeat {
+        link.pings = Some(start_pings(output.clone()));
+    }
+    match start_link_relay(RelayRole::Hub, peer.clone(), queue_frame_sender(output)) {
+        Ok(relay) => {
+            link.relay = Some(relay);
+            link.requests = LinkRequestHandler::new(state, peer, queue_frame_sender(output));
+            ControlFlow::Continue(())
+        }
+        Err(error) => {
+            eprintln!("pi server connection: {}", encode_node_utf8(&error));
+            ControlFlow::Break(())
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(super) fn invalid_json_response() -> JsValue {
+    frame_object([
+        ("type", JsValue::String("response".into())),
+        ("success", JsValue::Bool(false)),
+        (
+            "error",
+            frame_object([
+                ("code", JsValue::String("invalid_json".into())),
+                ("message", JsValue::String("Invalid JSON frame".into())),
+            ]),
+        ),
+    ])
+}
+
+#[cfg(unix)]
+pub(super) fn register_link(
+    frame: &JsValue,
+    output: &FrameWriteQueue,
+    state: &ServerState,
+) -> Option<(HubLinkToken, JsString)> {
+    let mut guard = state.hub.lock().expect("server hub lock");
+    let Some(hub) = guard.as_mut() else {
+        return reject_link_hello(output, "not_hub", "This server is not the hub");
+    };
+    let (host_id, server_instance_id, home) = match validate_link_hello(frame, &hub.host_id) {
+        Ok(identity) => identity,
+        Err(message) => return reject_link_hello(output, "invalid_link_hello", message),
+    };
+    let Some(link) = hub.register(
+        host_id,
+        server_instance_id.clone(),
+        queue_frame_sender(output),
+        home.cloned(),
+    ) else {
+        return reject_link_hello(
+            output,
+            "duplicate_host",
+            &format!("A live link already exists for {}", encode_node_utf8(host_id)),
+        );
+    };
+    let mut ack = frame_object([
+        ("type", JsValue::String("link_hello_ack".into())),
+        ("version", JsValue::Number(PROTOCOL_VERSION as f64)),
+        ("hostId", JsValue::String(hub.host_id.clone())),
+    ]);
+    if advertises_heartbeat(frame) {
+        let (key, value) = heartbeat_entry();
+        set_frame_field(&mut ack, key, value);
+    }
+    let _ = output.enqueue(&ack);
+    Some((link, host_id.clone()))
+}
+
+#[cfg(unix)]
+pub(super) fn validate_link_hello<'a>(
+    frame: &'a JsValue,
+    hub_host_id: &JsString,
+) -> Result<(&'a JsString, &'a JsString, Option<&'a JsString>), &'static str> {
+    let version_valid = frame.get("version").and_then(JsValue::as_f64) == Some(PROTOCOL_VERSION as f64);
+    let host_id = frame
+        .get("hostId")
+        .and_then(JsValue::as_string)
+        .filter(|host| !host.is_empty());
+    let server_instance_id = frame.get("serverInstanceId").and_then(JsValue::as_string);
+    let home = match frame.get("home") {
+        None => None,
+        Some(JsValue::String(home)) => Some(home),
+        Some(_) => return Err("version 1, hostId, and serverInstanceId are required; home is a string"),
+    };
+    let (true, Some(host_id), Some(server_instance_id)) = (version_valid, host_id, server_instance_id) else {
+        return Err("version 1, hostId, and serverInstanceId are required; home is a string");
+    };
+    if host_id == hub_host_id {
+        return Err("A spoke cannot use the hub's host ID");
+    }
+    Ok((host_id, server_instance_id, home))
+}
+
+#[cfg(unix)]
+pub(super) fn reject_link_hello(
+    output: &FrameWriteQueue,
+    code: &str,
+    message: &str,
+) -> Option<(HubLinkToken, JsString)> {
+    let response = frame_object([
+        ("type", JsValue::String("link_hello_rejected".into())),
+        (
+            "error",
+            frame_object([
+                ("code", JsValue::String(code.into())),
+                ("message", JsValue::String(message.into())),
+            ]),
+        ),
+    ]);
+    let _ = output.enqueue(&response);
+    None
+}
+
+#[cfg(unix)]
+pub(in crate::cli) fn release_protocol_client(client: &SharedClient, state: &ServerState, clients: &ServerClients) {
+    clients
+        .lock()
+        .expect("server clients lock")
+        .retain(|existing| !Arc::ptr_eq(existing, client));
+    let hub_client = client.lock().expect("client lock").hub_client.clone();
+    if let Some(hub_client) = hub_client
+        && let Some(hub) = state.hub.lock().expect("server hub lock").as_mut()
+    {
+        hub.remove_client(&hub_client);
+    }
+    release_client(client, &state.workers);
+}

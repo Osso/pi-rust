@@ -141,25 +141,28 @@ async fn serve_client(mut stream: UnixStream, db: JsString, host: String, worker
 
 fn resolve(request: Request, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
     match request {
-        Request::Root(request) => {
-            let Some((root_host, id)) = request.root_ref.split_once('/') else {
-                return json!({"status":"error"});
-            };
-            if root_host.is_empty() || id.is_empty() || id.contains('/') {
-                return json!({"status":"error"});
-            }
-            if root_host != host {
-                return match read_foreign_root_state(db, &request.root_ref) {
-                    Ok(state) => json!({"state":state}),
-                    Err(error) => database_error(error),
-                };
-            }
-            match read_session_identity(db, &id.into()) {
-                Ok(identity) => json!({"state":identity.map_or("deleted", |identity| identity.state)}),
-                Err(error) => database_error(error),
-            }
-        }
+        Request::Root(request) => resolve_root(&request.root_ref, db, host),
         Request::Process(request) => resolve_process(request, db, workers),
+    }
+}
+
+/// The lifecycle state of the root session named by a `<host>/<id>` reference.
+fn resolve_root(root_ref: &str, db: &JsString, host: &str) -> Value {
+    let Some((root_host, id)) = root_ref.split_once('/') else {
+        return json!({"status":"error"});
+    };
+    if root_host.is_empty() || id.is_empty() || id.contains('/') {
+        return json!({"status":"error"});
+    }
+    if root_host != host {
+        return match read_foreign_root_state(db, root_ref) {
+            Ok(state) => json!({"state":state}),
+            Err(error) => database_error(error),
+        };
+    }
+    match read_session_identity(db, &id.into()) {
+        Ok(identity) => json!({"state":identity.map_or("deleted", |identity| identity.state)}),
+        Err(error) => database_error(error),
     }
 }
 

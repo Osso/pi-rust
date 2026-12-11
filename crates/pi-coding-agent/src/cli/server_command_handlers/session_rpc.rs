@@ -1,0 +1,194 @@
+//! `session_rpc`: forwards an attached client's RPC command to the session worker.
+
+use super::*;
+
+pub(super) struct SessionRpcRequest {
+    pub(super) worker: SharedWorker,
+    pub(super) command: JsObject,
+    pub(super) command_type: JsString,
+}
+
+pub(super) async fn handle_session_rpc(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let Some(request) = validate_session_rpc(context)? else {
+        return Ok(());
+    };
+    let response = execute_session_rpc(request, context).await?;
+    context.respond(JsValue::object([("response", JsValue::Object(response))]));
+    Ok(())
+}
+
+pub(super) fn validate_session_rpc(context: &CommandContext<'_>) -> Result<Option<SessionRpcRequest>, JsString> {
+    let Some((session_id, runtime_id, command)) = session_rpc_frame(context) else {
+        context.fail(
+            "invalid_request",
+            "sessionId, runtimeInstanceId, and command are required",
+        );
+        return Ok(None);
+    };
+    let Some((worker, mode)) = attached_rpc_worker(context, &session_id, &runtime_id) else {
+        return Ok(None);
+    };
+    let command_type = frame_string(command.get("type"))?;
+    if !authorize_attached_rpc(context, &worker, mode, &command_type) {
+        return Ok(None);
+    }
+    Ok(Some(SessionRpcRequest {
+        worker,
+        command,
+        command_type,
+    }))
+}
+
+pub(super) fn authorize_attached_rpc(
+    context: &CommandContext<'_>,
+    worker: &SharedWorker,
+    mode: AttachmentMode,
+    command_type: &JsString,
+) -> bool {
+    if is_identity_change(command_type) {
+        context.fail(
+            "identity_change_rejected",
+            "Identity-changing RPC commands are disabled in v1",
+        );
+        return false;
+    }
+    let read_only = is_read_only_rpc(command_type);
+    if mode == AttachmentMode::Observe && !read_only {
+        context.fail("read_only", "Observer attachment cannot send this RPC command");
+        return false;
+    }
+    if read_only || cached_tool_grant_allows_write(context, worker) {
+        return true;
+    }
+    refuse_remote_execution(context);
+    false
+}
+
+pub(super) fn cached_tool_grant_allows_write(context: &CommandContext<'_>, worker: &SharedWorker) -> bool {
+    let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
+    if !via_hub_link {
+        return true;
+    }
+    let hash = worker.lock().expect("worker state lock").remote_tool_grant_hash.clone();
+    let Some(hash) = hash else {
+        return true;
+    };
+    read_configured_grant_store().is_some_and(|store| store.is_issued_remote_grant_hash(&hash))
+}
+
+pub(super) fn session_rpc_frame(context: &CommandContext<'_>) -> Option<(JsString, JsString, JsObject)> {
+    let (Some(JsValue::String(session_id)), Some(JsValue::String(runtime_id)), Some(JsValue::Object(command))) = (
+        context.frame.get("sessionId"),
+        context.frame.get("runtimeInstanceId"),
+        context.frame.get("command"),
+    ) else {
+        return None;
+    };
+    Some((session_id.clone(), runtime_id.clone(), command.clone()))
+}
+
+pub(super) fn attached_rpc_worker(
+    context: &CommandContext<'_>,
+    session_id: &JsString,
+    runtime_id: &JsString,
+) -> Option<(SharedWorker, AttachmentMode)> {
+    let Some(worker) = find_worker(context.state, session_id) else {
+        context.fail("not_attached", "Attach to the session first");
+        return None;
+    };
+    let (_, worker_runtime_id) = worker_details(&worker);
+    let Some(mode) = client_attachment_mode(context.client, session_id, &worker_runtime_id) else {
+        context.fail("not_attached", "Attach to the session first");
+        return None;
+    };
+    if runtime_id != &worker_runtime_id {
+        context.fail("stale_runtime", "Runtime instance ID does not match");
+        return None;
+    }
+    Some((worker, mode))
+}
+
+/// The client's attachment mode for the session's current worker; an attachment to a worker
+/// that has since exited does not carry over to its replacement.
+pub(super) fn client_attachment_mode(
+    client: &Arc<std::sync::Mutex<Client>>,
+    session_id: &JsString,
+    worker_runtime_id: &JsString,
+) -> Option<AttachmentMode> {
+    client
+        .lock()
+        .expect("client lock")
+        .attachments
+        .lock()
+        .expect("client attachments lock")
+        .get(session_id)
+        .filter(|attachment| attachment.runtime_instance_id == *worker_runtime_id)
+        .map(|attachment| attachment.mode)
+}
+
+pub(super) fn is_identity_change(command_type: &JsString) -> bool {
+    ["new_session", "switch_session", "fork", "clone", "import_session"]
+        .contains(&command_type.to_utf8_lossy().as_str())
+}
+
+pub(super) fn is_read_only_rpc(command_type: &JsString) -> bool {
+    // Summary materialization calls the model and is cancellable; like summary edits, it requires control.
+    [
+        "get_state",
+        "get_messages",
+        "get_agents",
+        "get_commands",
+        "get_tree",
+        "get_fork_messages",
+        "get_entries",
+        "get_last_assistant_text",
+        "get_session_stats",
+    ]
+    .contains(&command_type.to_utf8_lossy().as_str())
+}
+
+pub(super) async fn execute_session_rpc(
+    request: SessionRpcRequest,
+    context: &CommandContext<'_>,
+) -> Result<JsObject, JsString> {
+    if request.command_type == "extension_ui_response" {
+        write_worker_line(&request.worker, JsValue::Object(request.command.clone())).await?;
+        let dialog_id = frame_string(request.command.get("id"))?;
+        if remove_dialog_state(&request.worker, &dialog_id) {
+            context.publish_updates();
+        }
+        return Ok(synthetic_extension_response(&request.command));
+    }
+    let response = rpc_command(&request.worker, request.command.clone()).await?;
+    rpc_response_with_original_id(&response, &request.command)
+}
+
+pub(super) fn remove_dialog_state(worker: &SharedWorker, dialog_id: &JsString) -> bool {
+    let mut worker = worker.lock().expect("worker state lock");
+    crate::cli::server_worker::dismiss_answered_dialog(&mut worker, dialog_id);
+    let key = crate::cli::server_worker::question_key(&worker.session_id, dialog_id);
+    worker.direct_questions.shift_remove(&key).is_some()
+}
+
+pub(super) fn synthetic_extension_response(command: &JsObject) -> JsObject {
+    let mut response = JsObject::new();
+    response.insert("type".into(), JsValue::String("response".into()));
+    response.insert("command".into(), JsValue::String("extension_ui_response".into()));
+    response.insert("success".into(), JsValue::Bool(true));
+    if let Some(id) = command.get("id") {
+        response.insert("id".into(), id.clone());
+    }
+    response
+}
+
+pub(super) fn rpc_response_with_original_id(response: &JsValue, command: &JsObject) -> Result<JsObject, JsString> {
+    let Some(mut response) = response.as_object().cloned() else {
+        return Err(JsString::from("RPC worker returned a non-object response"));
+    };
+    if let Some(id) = command.get("id") {
+        response.insert("id".into(), id.clone());
+    } else {
+        response.shift_remove("id");
+    }
+    Ok(response)
+}

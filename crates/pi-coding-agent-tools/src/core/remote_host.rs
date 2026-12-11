@@ -1,9 +1,8 @@
 //! Hub protocol client and reusable remote tool sessions (`agents-core/src/remote-host.ts`).
 
 use std::collections::HashMap;
-use std::ops::ControlFlow;
 use std::process::Stdio;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 use futures_util::FutureExt;
 use futures_util::future::{Shared, join_all};
@@ -11,24 +10,23 @@ use pi_agent_core::AgentToolResult;
 use pi_ai::request::BoxFuture;
 use pi_coding_agent_base::config::get_agent_dir;
 pub use pi_coding_agent_base::server_wire::server_host_id;
-use pi_coding_agent_base::server_wire::{
-    DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, default_hub_command, socket_path,
-};
+use pi_coding_agent_base::server_wire::{FrameWriteQueue, default_hub_command, socket_path};
 use pi_coding_agent_storage::core::runtime_process::{ProcessIdentity, read_process_identity};
 use pi_coding_agent_storage::core::server_remote_grants::RemoteGrantStore;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, to_js_string};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
-use tokio::process::{Child, Command};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
-use tokio::task::JoinHandle;
 
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 
 mod detach;
+mod hub_io;
 pub use detach::RemoteToolDetach;
 use detach::register_remote_detach;
+use hub_io::{read_hub_frames, reap_connector, wait_for_close, watch_hub_writer};
 
 const HUB_CLOSED: &str = "Connection to pi server hub closed";
 const CALL_ABORTED: &str = "Remote tool call aborted";
@@ -295,93 +293,6 @@ fn load_hub_settings(ctx: &ExtensionContext) -> Result<HubSettings, JsString> {
         .transpose()
         .map_err(|error| JsString::from(error.to_string()))?;
     Ok(HubSettings { host, command })
-}
-
-async fn wait_for_close(closed: &mut watch::Receiver<Option<JsString>>) -> JsString {
-    loop {
-        if let Some(error) = closed.borrow().clone() {
-            return error;
-        }
-        if closed.changed().await.is_err() {
-            return HUB_CLOSED.into();
-        }
-    }
-}
-
-async fn reap_connector(mut child: Child, mut closed: watch::Receiver<Option<JsString>>) {
-    tokio::select! {
-        _ = child.wait() => {},
-        _ = wait_for_close(&mut closed) => {
-            // A closed client no longer needs the connector. Reap it even if SIGTERM raced with its exit.
-            let _ = crate::utils::child_process::send_child_sigterm(&child);
-            let _ = child.wait().await;
-        }
-    }
-}
-
-async fn read_hub_frames<R: AsyncRead + Unpin>(
-    mut input: R,
-    state: Weak<HubState>,
-    mut closed: watch::Receiver<Option<JsString>>,
-) {
-    let mut decoder = FrameDecoder::default();
-    let mut chunk = [0u8; 8192];
-    loop {
-        let read = tokio::select! {
-            _ = wait_for_close(&mut closed) => return,
-            read = input.read(&mut chunk) => read,
-        };
-        let Some(hub) = state.upgrade() else { return };
-        if let Err(error) = accept_hub_read(&hub, &mut decoder, &chunk, read) {
-            hub.fail(error);
-            return;
-        }
-    }
-}
-
-fn accept_hub_read(
-    hub: &HubState,
-    decoder: &mut FrameDecoder,
-    chunk: &[u8],
-    read: std::io::Result<usize>,
-) -> Result<(), JsString> {
-    let count = read.map_err(|error| js_format!("Pi server hub connection failed: {}", error.to_string()))?;
-    if count == 0 {
-        return Err(HUB_CLOSED.into());
-    }
-    let decoded = decoder
-        .push(&chunk[..count], |frame| match frame {
-            DecodedFrame::Object(frame) => {
-                hub.accept(frame);
-                ControlFlow::Continue(())
-            }
-            DecodedFrame::Invalid(_) => ControlFlow::Break(()),
-        })
-        .map_err(|error| js_format!("Pi server hub connection failed: {}", error.to_string()))?;
-    if decoded.is_break() {
-        return Err("Invalid frame from pi server hub".into());
-    }
-    Ok(())
-}
-
-async fn watch_hub_writer(
-    mut task: JoinHandle<Result<(), FrameWriteFailure>>,
-    state: Weak<HubState>,
-    mut closed: watch::Receiver<Option<JsString>>,
-) {
-    let error = tokio::select! {
-        _ = wait_for_close(&mut closed) => {
-            task.abort();
-            return;
-        },
-        result = &mut task => match result {
-            Ok(Err(error)) => js_format!("Pi server hub connection failed: {}", error.to_string()),
-            Ok(Ok(())) | Err(_) => HUB_CLOSED.into(),
-        }
-    };
-    if let Some(hub) = state.upgrade() {
-        hub.fail(error);
-    }
 }
 
 /// Trims a supplied host and retains the tool-specific validation message.
