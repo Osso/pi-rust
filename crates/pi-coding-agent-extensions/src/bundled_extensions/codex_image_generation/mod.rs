@@ -204,20 +204,11 @@ async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<ImageCo
         .generate_image(params, request.signal)
         .await
         .map_err(|error| format_request_error(&error, Some("Proxy image generation failed")))?;
-    let image = response
-        .data
-        .get("data")
-        .and_then(Value::as_array)
-        .and_then(|items| items.first())
+    let encoded = response.data["data"][0]["b64_json"]
+        .as_string()
         .ok_or(NO_IMAGE_MESSAGE)?;
-    let encoded = image
-        .get("b64_json")
-        .and_then(Value::as_string)
-        .ok_or(NO_IMAGE_MESSAGE)?;
-    Ok(ImageContent::new(
-        encoded.to_utf8().map_err(|_| NO_IMAGE_MESSAGE)?,
-        "image/png",
-    ))
+    let data = encoded.to_utf8().map_err(|_| NO_IMAGE_MESSAGE)?;
+    Ok(ImageContent::new(data, "image/png"))
 }
 
 async fn run_image_generation(request: ImageGenerationRequest) -> Result<ImageContent, JsString> {
