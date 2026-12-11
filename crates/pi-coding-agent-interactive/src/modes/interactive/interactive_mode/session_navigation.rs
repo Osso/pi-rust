@@ -42,7 +42,29 @@ impl InteractiveMode {
         self.show_selector_with_focus(&component(selector), focus);
     }
 
+    /// Before a user-chosen navigation or session switch: ends the running turn while its
+    /// listeners still exist, so its end events arrive (QA r139 F2), and returns queued messages
+    /// to the editor. Tool-initiated transitions never come here: waiting for their own turn
+    /// would never finish.
+    pub(super) async fn end_running_turn_for_user_transition(&self) -> Result<(), CallbackError> {
+        if !self.session().is_streaming() {
+            return Ok(());
+        }
+        self.restore_queued_messages_to_editor(true)?;
+        if let Err(error) = self.session().abort().await {
+            self.show_error(error.message());
+        }
+        // The turn's `agent_end` may still be queued when the session is replaced, and the new
+        // session ignores it, so stop the working loader here.
+        self.stop_working_loader();
+        Ok(())
+    }
+
     pub(super) async fn fork_from_entry(&self, entry_id: &JsString) {
+        if let Err(error) = self.end_running_turn_for_user_transition().await {
+            self.show_error(&error.message);
+            return;
+        }
         let status = self
             .runtime
             .fork(entry_id, crate::core::agent_session_runtime::ForkPosition::Before, None)
@@ -164,12 +186,7 @@ impl InteractiveMode {
             return Ok(());
         };
 
-        if self.session().is_streaming() {
-            self.restore_queued_messages_to_editor(true)?;
-            if let Err(error) = self.session().abort().await {
-                self.show_error(error.message());
-            }
-        }
+        self.end_running_turn_for_user_transition().await?;
 
         let mode_id = self.ui_id.get();
         let original_on_escape = self.default_editor.borrow().on_escape.clone();
@@ -420,6 +437,10 @@ impl InteractiveMode {
             with_mode(mode_id, |mode| {
                 mode.close_session_selector();
                 tokio::task::spawn_local(async move {
+                    if let Err(error) = mode.end_running_turn_for_user_transition().await {
+                        mode.show_error(&error.message);
+                        return;
+                    }
                     if let Err(error) = mode.handle_resume_session(&path, None).await {
                         mode.show_error(&error.message);
                     }

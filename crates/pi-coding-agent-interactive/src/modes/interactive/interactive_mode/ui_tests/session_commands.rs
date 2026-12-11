@@ -333,3 +333,79 @@ async fn running_bash_warning_uses_the_interrupt_key_text() {
         })
         .await;
 }
+
+/// QA r139 F2: `/clone` during a running turn ends that turn first, so its working loader stops
+/// instead of spinning on in the clone.
+#[tokio::test(flavor = "current_thread")]
+async fn clone_during_a_running_turn_ends_the_turn_and_its_working_loader() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, terminal, faux, _temp) = build_mode().await;
+            let mut events = start(&mode).await;
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let factory_entered = Arc::clone(&entered);
+            faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+                move |_, options, _, _| {
+                    let entered = Arc::clone(&factory_entered);
+                    Box::pin(async move {
+                        let signal = options
+                            .expect("request options")
+                            .stream
+                            .request
+                            .signal
+                            .expect("abort signal");
+                        entered.notify_one();
+                        signal.wait().await;
+                        Ok(faux_assistant_message(
+                            "aborted response",
+                            pi_ai::providers::faux::FauxAssistantMessageOptions {
+                                stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                                ..Default::default()
+                            },
+                        ))
+                    })
+                },
+            ))]);
+            let outgoing = mode.session();
+            let prompt = tokio::task::spawn_local({
+                let outgoing = outgoing.clone();
+                async move { outgoing.prompt("start working", PromptOptions::default()).await }
+            });
+            tokio::time::timeout(Duration::from_secs(5), entered.notified())
+                .await
+                .unwrap();
+            pump(&mode, &mut events, &terminal, |_| {
+                status_text(&mode).contains("Thinking...")
+            })
+            .await;
+
+            mode.submit(JsString::from("/clone")).await.unwrap();
+            let chat_text = |mode: &Rc<InteractiveMode>| {
+                String::from_utf16_lossy(
+                    crate::utils::ansi::strip_ansi(&JsString::join(mode.chat_container.borrow_mut().render(80), "\n"))
+                        .units(),
+                )
+            };
+            pump(&mode, &mut events, &terminal, |_| {
+                chat_text(&mode).contains("Cloned to new session")
+            })
+            .await;
+            for _ in 0..20 {
+                pump(&mode, &mut events, &terminal, |_| true).await;
+            }
+            let status = String::from_utf16_lossy(status_text(&mode).units());
+            assert!(!status.contains("Thinking..."), "{status:?}");
+            assert!(!outgoing.is_streaming(), "the outgoing turn ended before the clone");
+            assert!(
+                mode.loading_animation.borrow().is_none(),
+                "no working loader in the clone"
+            );
+            tokio::time::timeout(Duration::from_secs(5), prompt)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            mode.stop().unwrap();
+        })
+        .await;
+}

@@ -30,6 +30,7 @@ impl InteractiveMode {
             self.show_status("Import cancelled");
             return Ok(());
         }
+        self.end_running_turn_for_user_transition().await?;
         self.clear_session_transition_status();
         match self.runtime.import_from_jsonl(&path, None).await {
             Ok(result) => self.show_import_result(&path, result.cancelled),
@@ -516,13 +517,19 @@ impl InteractiveMode {
             self.show_status("Nothing to clone yet");
             return Ok(());
         };
+        self.end_running_turn_for_user_transition().await?;
+        let leaf_id = self
+            .session()
+            .session_manager()
+            .get_leaf_id()
+            .cloned()
+            .unwrap_or(leaf_id);
         let runtime = self.runtime.clone();
         match runtime
             .fork(&leaf_id, crate::core::agent_session_runtime::ForkPosition::At, None)
             .await
         {
             Ok(result) if !result.cancelled => {
-                self.editor().borrow_mut().set_text(&JsString::from(""))?;
                 self.show_status("Cloned to new session");
             }
             Ok(_) => {

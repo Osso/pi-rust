@@ -152,6 +152,10 @@ impl InteractiveMode {
     }
 
     pub(super) async fn handle_clear_command(&self) {
+        if let Err(error) = self.end_running_turn_for_user_transition().await {
+            self.show_error(&error.message);
+            return;
+        }
         self.stop_working_loader();
         self.status_container.borrow_mut().clear();
         let runtime = self.runtime.clone();

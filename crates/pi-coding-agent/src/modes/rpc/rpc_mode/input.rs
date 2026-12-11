@@ -444,6 +444,11 @@ async fn dispatch_transition(
     command: &JsValue,
     tag: &str,
 ) -> Result<Option<JsValue>, CallbackError> {
+    // The outgoing session's listeners go away with it: end its turn first, so the client gets
+    // that turn's `agent_end` (QA r139 F2). Tool-initiated switches skip this path.
+    if session.is_streaming() {
+        session.abort().await?;
+    }
     let data = match tag {
         "new_session" => dispatch_new_session(state, command).await?,
         "switch_session" => dispatch_switch_session(state, command).await?,

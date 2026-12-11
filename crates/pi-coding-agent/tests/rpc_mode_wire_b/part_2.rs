@@ -497,3 +497,31 @@ fn rpc_abort_cancels_a_running_manual_compaction() {
     let (_, code, error) = s.rpc.finish();
     assert_eq!(code, 0, "{error}");
 }
+
+/// QA r139 F2: a session transition during a running turn ends that turn first, so the client
+/// gets one `agent_end` for each `agent_start`.
+#[test]
+fn rpc_session_transitions_end_the_running_turn_first() {
+    for transition in [
+        json!({"id":"transition","type":"clone"}),
+        json!({"id":"transition","type":"new_session"}),
+    ] {
+        let mut s = Session::start_with_settings(
+            &[("PI_HARNESS_BASH_TOOL", "1")],
+            r#"[{"tool":{"name":"bash","arguments":{"command":"true"},"id":"bash-held"}},{"text":"Ran it.","endTurn":"done","toolId":"finish-held"}]"#,
+            Some(r#"{"approvalPreset":"ask-me"}"#),
+        );
+        assert_eq!(s.prompt("prompt", "Run one command")["success"], true);
+        s.rpc.wait_for(|line| line.contains("\"method\":\"select\""));
+        let response = s.command(transition.clone());
+        assert_eq!(response["success"], true, "{response}");
+        let (lines, code, error) = s.rpc.finish();
+        assert_eq!(code, 0, "{error}");
+        let count = |kind: &str| {
+            let needle = format!("\"type\":\"{kind}\"");
+            lines.iter().filter(|line| line.contains(&needle)).count()
+        };
+        assert_eq!(count("agent_start"), 1, "{transition}");
+        assert_eq!(count("agent_end"), 1, "{transition}: the running turn must end");
+    }
+}
