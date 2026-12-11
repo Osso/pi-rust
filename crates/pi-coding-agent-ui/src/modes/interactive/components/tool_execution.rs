@@ -60,6 +60,13 @@ fn into_component_ref<T: Component + 'static>(component: Rc<RefCell<T>>) -> Comp
     component
 }
 
+fn find_built_in_tool_definition(cwd: &JsString, tool_name: &str) -> Option<ToolDefinition> {
+    create_all_tool_definitions(cwd, ToolsOptions::default())
+        .into_iter()
+        .find(|(name, _)| name.as_str() == tool_name)
+        .map(|(_, definition)| definition)
+}
+
 fn background_fn(background: ThemeBg) -> pi_tui::components::text::StyleFn {
     Rc::new(move |text: &JsString| with_theme(|theme| theme.bg(background, text)))
 }
@@ -120,22 +127,14 @@ impl ToolExecutionComponent {
         let tool_name = tool_name.into();
         let tool_title = render_utils::sanitize_tool_display_text(&JsString::from(tool_name.as_str()));
         let cwd = cwd.into();
-        let built_in_tool_definition = create_all_tool_definitions(&cwd, ToolsOptions::default())
-            .into_iter()
-            .find(|(name, _)| name.as_str() == tool_name)
-            .map(|(_, definition)| definition);
-
+        let built_in_tool_definition = find_built_in_tool_definition(&cwd, &tool_name);
         let pending_bg = background_fn(ThemeBg::ToolPendingBg);
-        let content_box = Rc::new(RefCell::new(BoxComponent::new(1, 0, Some(Rc::clone(&pending_bg)))));
-        let content_text = Rc::new(RefCell::new(Text::with_background("", 1, 0, pending_bg)));
-        let self_render_container = Rc::new(RefCell::new(Container::new()));
-
-        let mut component = Self {
+        Self::mount(Self {
             self_weak: Weak::new(),
             container: Container::new(),
-            content_box,
-            content_text,
-            self_render_container,
+            content_box: Rc::new(RefCell::new(BoxComponent::new(1, 0, Some(Rc::clone(&pending_bg))))),
+            content_text: Rc::new(RefCell::new(Text::with_background("", 1, 0, pending_bg))),
+            self_render_container: Rc::new(RefCell::new(Container::new())),
             call_renderer_component: None,
             result_renderer_component: None,
             result_renderer_last_component: None,
@@ -163,10 +162,12 @@ impl ToolExecutionComponent {
             result: None,
             converted_images: HashMap::new(),
             invalidate_requested: Arc::new(AtomicBool::new(false)),
-        };
+        })
+    }
 
+    /// Adds the shell children, shares the component, and renders its initial display.
+    fn mount(mut component: Self) -> Rc<RefCell<Self>> {
         component.mount_shell();
-
         let component = Rc::new(RefCell::new(component));
         component.borrow_mut().self_weak = Rc::downgrade(&component);
         component.borrow_mut().update_display();
