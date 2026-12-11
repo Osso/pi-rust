@@ -39,7 +39,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn add_message_to_chat(&self, message: &AgentMessage, populate_history: bool) {
-        let coordination = crate::modes::interactive::coordination_visibility::is_coordination_message(message);
+        let coordination = crate::core::coordination_visibility::is_coordination_message(message);
         let previous_child_count = self.chat_container.borrow().children().len();
         match message {
             AgentMessage::User(user) => {
@@ -47,10 +47,7 @@ impl InteractiveMode {
                 if message_text.is_empty() {
                     return;
                 }
-                let text = crate::modes::interactive::coordination_visibility::compact_coordination_text(
-                    &message_text,
-                    coordination,
-                );
+                let text = crate::core::coordination_visibility::compact_coordination_text(&message_text, coordination);
                 let is_skill_block = self.render_user_chat_components(&text);
                 if populate_history
                     && user.input_source != Some(pi_ai::types::InputSource::Extension)

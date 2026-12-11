@@ -6,7 +6,7 @@ impl InteractiveMode {
         &self,
         visible_only: bool,
     ) -> (Vec<QueuedMessagePreview>, Vec<QueuedMessagePreview>) {
-        use crate::modes::interactive::coordination_visibility::is_coordination_preview;
+        use crate::core::coordination_visibility::is_coordination_preview;
         let hide = visible_only
             && self.settings(
                 pi_coding_agent_core::core::settings_manager::SettingsManager::get_hide_coordination_messages,

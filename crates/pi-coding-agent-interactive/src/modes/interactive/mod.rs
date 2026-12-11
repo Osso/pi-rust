@@ -2,7 +2,6 @@
 
 pub use pi_coding_agent_ui::modes::interactive::{components, login_options, model_search};
 pub(crate) mod compaction_queue_delivery;
-pub mod coordination_visibility;
 pub mod editor_dialog_restore;
 pub mod interactive_mode;
 pub mod interactive_root_compositor;

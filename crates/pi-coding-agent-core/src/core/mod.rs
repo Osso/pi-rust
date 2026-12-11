@@ -3,6 +3,7 @@ pub mod agent_session_runtime;
 pub mod agent_session_services;
 pub mod blocked_turn_mailbox;
 pub(crate) mod compaction_retry;
+pub mod coordination_visibility;
 pub(crate) mod provider_diagnostics;
 pub mod provider_restriction_recovery;
 pub mod sdk;

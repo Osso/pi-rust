@@ -330,7 +330,8 @@ impl AgentSession {
         runner.set_tool_result_relocation_handlers(prepare_tool_result, activate_tool_result);
     }
 
-    /// All user messages from the session, for the fork selector.
+    /// All user messages from the session, for the fork selector. Coordination notices (mailbox
+    /// and job notices) are system text, not user messages (QA r139 F4).
     pub fn get_user_messages_for_forking(&self) -> Vec<UserMessageForForking> {
         let entries = lock(&self.inner.session_manager).get_entries();
         let mut result = Vec::new();
@@ -341,6 +342,9 @@ impl AgentSession {
             let AgentMessage::User(user) = message.message.as_ref() else {
                 continue;
             };
+            if crate::core::coordination_visibility::is_coordination_message(&message.message) {
+                continue;
+            }
             let text = user_message_text(&user.content);
             if !text.is_empty() {
                 result.push(UserMessageForForking {

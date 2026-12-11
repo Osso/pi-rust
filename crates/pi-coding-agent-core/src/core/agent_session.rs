@@ -325,6 +325,7 @@ mod extension_bindings;
 mod mailbox_polling;
 mod message_persistence;
 mod model_selection;
+mod notice_redelivery;
 mod prompting;
 mod retry;
 mod runtime_mailbox;

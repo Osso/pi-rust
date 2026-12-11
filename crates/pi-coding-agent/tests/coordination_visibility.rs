@@ -1,7 +1,7 @@
 use pi_agent_core::agent::AgentMessage;
 use pi_ai::types::InputSource;
 use pi_coding_agent::core::agent_session::QueuedMessagePreview;
-use pi_coding_agent::modes::interactive::coordination_visibility::{
+use pi_coding_agent::core::coordination_visibility::{
     compact_coordination_text, is_coordination_message, is_coordination_preview,
 };
 use pi_js_compat::js_json::{self, JsString};

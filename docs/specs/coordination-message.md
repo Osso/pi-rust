@@ -17,7 +17,7 @@ Match pinned `258073c32` `coordination-message.ts` and `coordination-visibility.
 ## Implementation inventory
 
 - `src/modes/interactive/components/coordination_message.rs`: conditional Container and typed child state forwarding.
-- `crates/pi-coding-agent-interactive/src/modes/interactive/coordination_visibility.rs`: classify coordination messages and compact mailbox text.
+- `crates/pi-coding-agent-core/src/core/coordination_visibility.rs`: classify coordination messages and compact mailbox text.
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode.rs`: compact user text before rendering; classify/wrap new chat components.
 
 ## Tests asserting this spec

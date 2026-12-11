@@ -86,6 +86,7 @@ impl AgentSession {
         summary: ResolvedTreeSummary,
     ) -> Result<NavigateTreeResult, AgentSessionError> {
         let from_extension = summary.from_extension;
+        let unanswered_notice = self.find_unanswered_notice(preparation.old_leaf_id.as_ref());
         let (editor_text, summary_entry, had_summary) = self.apply_tree_navigation(
             target_entry,
             target_id,
@@ -105,6 +106,9 @@ impl AgentSession {
             from_extension,
         )
         .await;
+        if let Some((notice_id, notice)) = unanswered_notice {
+            self.redeliver_notice(&notice_id, notice);
+        }
         Ok(NavigateTreeResult {
             editor_text,
             cancelled: false,
