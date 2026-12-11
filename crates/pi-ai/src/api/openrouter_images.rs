@@ -99,7 +99,7 @@ async fn request_images(
         .api_key
         .as_ref()
         .filter(|key| !key.is_empty())
-        .ok_or_else(|| format!("No API key for provider: {}", model.provider))?;
+        .ok_or_else(|| crate::api::missing_api_key::missing_api_key_message(&model.provider))?;
     let params = build_effective_params(model, context, options).await?;
     let client = build_client(model, api_key, options);
     let response = send_with_retries(&client, params, options).await?;

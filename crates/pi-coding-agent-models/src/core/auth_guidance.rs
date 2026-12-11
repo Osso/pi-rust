@@ -54,6 +54,11 @@ pub fn format_no_api_key_found_message(provider: &str) -> Result<JsString, Confi
     ))
 }
 
+/// The request-auth error when a provider that needs an Authorization header has no key.
+pub fn no_api_key_for_request_message(provider: &str) -> JsString {
+    js_format!("No API key found for \"{}\"", provider)
+}
+
 fn quoted_provider_after<'a>(message: &'a str, marker: &str) -> Option<&'a str> {
     let start = message.find(marker)? + marker.len();
     let rest = &message[start..];
@@ -76,8 +81,9 @@ fn login_provider_before<'a>(message: &'a str, marker: &str) -> Option<&'a str> 
 
 /// Provider that owns a runtime-owned login-required message, if any.
 ///
-/// The builders in this module and [`crate::core::auth_storage`] own these
-/// exact forms; provider HTTP errors are deliberately not matched.
+/// The builders in this module, [`crate::core::auth_storage`] and
+/// `pi_ai::api::missing_api_key` own these exact forms; provider HTTP errors are
+/// deliberately not matched.
 pub fn login_required_provider(message: &JsString) -> Option<String> {
     let text = message.to_utf8().ok()?;
     if text.starts_with("No API key found for any member of pool ") {
@@ -89,6 +95,11 @@ pub fn login_required_provider(message: &JsString) -> Option<String> {
             .next()
             .filter(|provider| !provider.is_empty())
             .map(str::to_owned);
+    }
+    if let Some(quoted) = text.strip_prefix("No API key found for \"")
+        && let Some(provider) = quoted.strip_suffix('"')
+    {
+        return (!provider.is_empty()).then(|| provider.to_owned());
     }
     if text.starts_with("No API key found for ") {
         let provider = provider_after(&text, "No API key found for ")?;
@@ -108,7 +119,7 @@ pub fn login_required_provider(message: &JsString) -> Option<String> {
             return Some(provider.to_owned());
         }
     }
-    None
+    pi_ai::api::missing_api_key::missing_api_key_provider(&text).map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -122,6 +133,10 @@ mod tests {
 
         let single = format_no_api_key_found_message("faux").unwrap();
         assert_eq!(login_required_provider(&single), Some("faux".into()));
+        let request = no_api_key_for_request_message("custom-provider");
+        assert_eq!(login_required_provider(&request), Some("custom-provider".into()));
+        let stream = pi_ai::api::missing_api_key::missing_api_key_message("authp").into();
+        assert_eq!(login_required_provider(&stream), Some("authp".into()));
         let dotted = format_no_api_key_found_message("vertex.eu").unwrap();
         assert_eq!(login_required_provider(&dotted), Some("vertex.eu".into()));
 

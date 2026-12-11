@@ -227,7 +227,7 @@ fn get_client_api_key(
     if has_header(headers, "authorization") || has_header(headers, "cf-aig-authorization") {
         return Ok("unused".into());
     }
-    Err(format!("No API key for provider: {provider}"))
+    Err(crate::api::missing_api_key::missing_api_key_message(provider))
 }
 
 fn has_tool_history(messages: &[Message]) -> bool {

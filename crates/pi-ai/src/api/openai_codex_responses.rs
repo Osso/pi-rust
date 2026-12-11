@@ -300,7 +300,7 @@ pub fn stream_simple(
         .api_key
         .clone()
         .filter(|key| !key.is_empty())
-        .ok_or_else(|| CallbackError::new(format!("No API key for provider: {}", model.provider)))?;
+        .ok_or_else(|| CallbackError::new(crate::api::missing_api_key::missing_api_key_message(&model.provider)))?;
 
     let base = build_base_options(&model, &context, Some(&options), Some(&api_key));
     let reasoning_effort = options.reasoning.and_then(|reasoning| {
@@ -506,7 +506,9 @@ fn codex_api_key<'a>(
         .api_key
         .as_ref()
         .filter(|key| !key.is_empty())
-        .ok_or_else(|| CodexStreamError::Transport(format!("No API key for provider: {}", model.provider).into()))
+        .ok_or_else(|| {
+            CodexStreamError::Transport(crate::api::missing_api_key::missing_api_key_message(&model.provider).into())
+        })
 }
 
 /// The request body after the `on_payload` hook, which may replace it.

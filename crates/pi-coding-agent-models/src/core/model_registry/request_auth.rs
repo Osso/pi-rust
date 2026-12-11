@@ -117,7 +117,7 @@ impl ModelRegistry {
         if config.auth_header {
             let Some(key) = key.as_ref().filter(|key| !key.is_empty()) else {
                 return Ok(ResolvedRequestAuth::Err {
-                    error: js_format!("No API key found for \"{}\"", model.provider),
+                    error: crate::core::auth_guidance::no_api_key_for_request_message(&model.provider),
                 });
             };
             headers.insert("Authorization".into(), Some(JsString::from("Bearer ") + key));
