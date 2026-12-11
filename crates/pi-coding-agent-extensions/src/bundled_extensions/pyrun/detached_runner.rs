@@ -194,7 +194,10 @@ pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Optio
         );
         run_detached_pyrun_settlement(&manifest, &client).await
     } else {
-        let runner = PyrunRunnerClient::new(runner_options);
+        let runner = PyrunRunnerClient::new(runner_options).with_payload_identity_path(node_join(
+            &manifest.data.artifacts.directory,
+            crate::core::runtime_process::PAYLOAD_IDENTITY_FILE,
+        ));
         let outcome = run_detached_pyrun_settlement(&manifest, &runner).await;
         runner.dispose();
         outcome

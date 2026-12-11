@@ -102,6 +102,51 @@ pub fn read_process_group_id(pid: u32) -> Result<u64, ProcessIdentityError> {
     read_process_stat(pid).map(|stat| stat.process_group_id)
 }
 
+/// File in a detached job's artifact directory that records its payload process.
+pub const PAYLOAD_IDENTITY_FILE: &str = "payload.json";
+
+/// The detached payload process and the process group it leads or joined.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PayloadProcessIdentity {
+    pub pgid: u64,
+    pub pid: u32,
+    pub start_time_ticks: u64,
+}
+
+/// Reads the identity of `pid` and its current process group.
+pub fn read_payload_process_identity(pid: u32) -> Result<PayloadProcessIdentity, ProcessIdentityError> {
+    let stat = read_process_stat(pid)?;
+    Ok(PayloadProcessIdentity {
+        pgid: stat.process_group_id,
+        pid,
+        start_time_ticks: stat.identity.start_time_ticks,
+    })
+}
+
+/// SIGKILLs the payload's process group while the recorded payload process still lives in it.
+/// A reused pid, or a payload that left its group, never matches and is never signalled.
+pub fn kill_payload_process_group(identity: &PayloadProcessIdentity) -> Result<(), ProcessIdentityError> {
+    let live = read_process_stat(identity.pid).ok().filter(|stat| {
+        !matches!(stat.state.as_str(), "Z" | "X")
+            && stat.identity.start_time_ticks == identity.start_time_ticks
+            && stat.process_group_id == identity.pgid
+    });
+    let Some(group) = live
+        .and_then(|_| i32::try_from(identity.pgid).ok())
+        .and_then(Pid::from_raw)
+    else {
+        return Ok(());
+    };
+    match rustix::process::kill_process_group(group, rustix::process::Signal::KILL) {
+        Ok(()) | Err(Errno::SRCH) => Ok(()),
+        Err(source) => Err(error(format!(
+            "Could not stop payload process group {}: {source}",
+            identity.pgid
+        ))),
+    }
+}
+
 pub fn is_process_identity_alive(identity: &ProcessIdentity) -> bool {
     read_process_identity_liveness(identity).unwrap_or(false)
 }

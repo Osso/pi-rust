@@ -298,7 +298,10 @@ fn spawn_detached_bash_payload(
         command: &manifest.data.command,
         cwd: &manifest.data.cwd,
         env: Some(&env),
-        identity_path: &node_join(&manifest.data.artifacts.directory, "payload.json"),
+        identity_path: &node_join(
+            &manifest.data.artifacts.directory,
+            crate::core::runtime_process::PAYLOAD_IDENTITY_FILE,
+        ),
         stderr_path: &manifest.data.artifacts.output_path,
         stdout_path: &manifest.data.artifacts.output_path,
     })?;

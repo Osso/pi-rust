@@ -10,12 +10,10 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 
+use crate::core::runtime_process::{PayloadProcessIdentity, read_payload_process_identity};
 use crate::utils::paths::node_dirname;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
-use serde::Serialize;
-
-use crate::core::runtime_process::{read_process_group_id, read_process_identity};
 
 /// `exec 3<&0 </dev/null` reproduces the source's fd-3 gate on stdin.
 const PAYLOAD_GATE_SCRIPT: &str = r#"exec 3<&0 </dev/null; IFS= read -r _ <&3 || exit 125; exec "$@""#;
@@ -69,14 +67,6 @@ pub struct GatedDetachedPayloadInput<'a> {
 pub struct GatedDetachedPayloadExit {
     pub exit_code: Option<i32>,
     pub signal: Option<i32>,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct PayloadIdentity {
-    pgid: u64,
-    pid: u32,
-    start_time_ticks: u64,
 }
 
 #[derive(Debug)]
@@ -140,16 +130,7 @@ impl GatedDetachedPayload {
     }
 
     pub fn persist_identity(&mut self) -> Result<(), DetachedPayloadError> {
-        let identity = read_process_identity(self.pid)
-            .map_err(|source| io::Error::other(crate::core::extensions::types::HandlerError::new(source.message)))?;
-        let identity = PayloadIdentity {
-            pgid: read_process_group_id(self.pid).map_err(|source| {
-                io::Error::other(crate::core::extensions::types::HandlerError::new(source.message))
-            })?,
-            pid: identity.pid,
-            start_time_ticks: identity.start_time_ticks,
-        };
-        write_identity_file(&self.identity_path, &identity)?;
+        persist_payload_identity(&self.identity_path, self.pid)?;
         self.identity_persisted = true;
         Ok(())
     }
@@ -200,7 +181,14 @@ fn open_shared_output_file(stdout_path: &JsString, stderr_path: &JsString) -> Re
         .map_err(|error| node_filesystem_error(&error, "open", stdout_path))
 }
 
-fn write_identity_file(path: &JsString, identity: &PayloadIdentity) -> Result<(), DetachedPayloadError> {
+/// Records `pid` and its process group so dead-runtime recovery can stop an orphaned payload.
+pub fn persist_payload_identity(path: &JsString, pid: u32) -> Result<(), DetachedPayloadError> {
+    let identity = read_payload_process_identity(pid)
+        .map_err(|source| io::Error::other(crate::core::extensions::types::HandlerError::new(source.message)))?;
+    write_identity_file(path, &identity)
+}
+
+fn write_identity_file(path: &JsString, identity: &PayloadProcessIdentity) -> Result<(), DetachedPayloadError> {
     let temporary_path = js_format!("{}.tmp", path);
     let mut file = OpenOptions::new()
         .create(true)

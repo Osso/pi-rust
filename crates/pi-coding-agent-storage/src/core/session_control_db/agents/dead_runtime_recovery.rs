@@ -342,12 +342,37 @@ fn first_result_file_path(agent: &Map) -> Option<&JsString> {
     file_refs.first()?.get("path")?.as_string()
 }
 
+/// A job reported `lost_runtime` must not keep running: stop the payload its dead runner
+/// recorded next to the job output.
+fn stop_orphaned_payload(agent: &Map) -> Result<(), ControlDbError> {
+    use crate::core::runtime_process::{PAYLOAD_IDENTITY_FILE, PayloadProcessIdentity, kill_payload_process_group};
+    let Some(output_path) = first_result_file_path(agent) else {
+        return Ok(());
+    };
+    let identity_path = std::path::Path::new(&encode_node_utf8(output_path)).with_file_name(PAYLOAD_IDENTITY_FILE);
+    let data = match std::fs::read_to_string(&identity_path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(ControlDbError::new(format!(
+                "Could not read payload identity {}: {error}",
+                identity_path.display()
+            )));
+        }
+    };
+    let identity: PayloadProcessIdentity = serde_json::from_str(&data).map_err(|error| {
+        ControlDbError::new(format!("Invalid payload identity {}: {error}", identity_path.display()))
+    })?;
+    kill_payload_process_group(&identity).map_err(|error| ControlDbError::new(error.message))
+}
+
 pub(super) fn persist_dead_runtime_recovery(
     db: &Connection,
     expected_owner: &MultiAgentRuntimeOwnershipIdentity,
     plan: &DeadRuntimeRecoveryPlan,
     supervisor_authority: Option<&SupervisorRecoveryAuthority>,
 ) -> Result<Option<RecoverDeadMultiAgentRuntimeResult>, ControlDbError> {
+    stop_orphaned_payload(&plan.updated_agent)?;
     with_immediate_transaction(db, |db| {
         if !release_dead_runtime_ownership_if_current(db, expected_owner, plan, supervisor_authority)? {
             return Ok(None);

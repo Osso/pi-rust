@@ -19,6 +19,49 @@ fn matches_a_live_process_only_at_its_exact_start_time() {
 }
 
 #[test]
+fn stops_a_payload_group_only_while_its_recorded_identity_matches() {
+    use pi_coding_agent::core::runtime_process::{
+        PayloadProcessIdentity, kill_payload_process_group, read_payload_process_identity,
+    };
+    use std::os::unix::process::CommandExt;
+    let spawn_group_leader = || Command::new("sleep").arg("30").process_group(0).spawn().expect("sleep");
+    let mut payload = spawn_group_leader();
+    let mut other_group = spawn_group_leader();
+    let identity = read_payload_process_identity(payload.id()).expect("payload identity");
+    assert_eq!(identity.pgid, u64::from(payload.id()));
+    let mismatches = [
+        // A reused pid has a different start time.
+        PayloadProcessIdentity {
+            start_time_ticks: identity.start_time_ticks + 1,
+            ..identity.clone()
+        },
+        // The payload is no longer in the recorded group.
+        PayloadProcessIdentity {
+            pgid: u64::from(other_group.id()),
+            ..identity.clone()
+        },
+    ];
+    for mismatch in &mismatches {
+        kill_payload_process_group(mismatch).expect("mismatch is a no-op");
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            payload.try_wait().unwrap().is_none(),
+            "{mismatch:?} must not be signalled"
+        );
+        assert!(
+            other_group.try_wait().unwrap().is_none(),
+            "{mismatch:?} must not be signalled"
+        );
+    }
+    other_group.kill().unwrap();
+    other_group.wait().unwrap();
+    kill_payload_process_group(&identity).expect("kill");
+    let status = payload.wait().unwrap();
+    assert_eq!(std::os::unix::process::ExitStatusExt::signal(&status), Some(9));
+    kill_payload_process_group(&identity).expect("an exited payload is a no-op");
+}
+
+#[test]
 fn reports_missing_processes_as_dead() {
     let identity = read_process_identity(std::process::id()).unwrap();
     let missing = ProcessIdentity {

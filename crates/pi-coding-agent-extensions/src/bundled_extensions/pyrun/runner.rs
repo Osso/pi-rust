@@ -240,6 +240,8 @@ struct RunnerState {
 #[derive(Clone)]
 pub struct PyrunRunnerClient {
     options: PyrunRunnerOptions,
+    /// Where a detached job records each runner process it spawns.
+    payload_identity_path: Option<JsString>,
     state: Arc<Mutex<RunnerState>>,
     next_generation: Arc<AtomicU64>,
     next_request: Arc<AtomicU64>,
@@ -289,6 +291,7 @@ impl PyrunRunnerClient {
     pub fn new(options: PyrunRunnerOptions) -> Self {
         Self {
             options,
+            payload_identity_path: None,
             state: Arc::new(Mutex::new(RunnerState {
                 process: None,
                 pending: VecDeque::new(),
@@ -297,6 +300,13 @@ impl PyrunRunnerClient {
             next_request: Arc::new(AtomicU64::new(0)),
             startup: Arc::new(AsyncMutex::new(())),
         }
+    }
+
+    /// Records the identity of each spawned runner process at `path` before it gets a request,
+    /// so dead-runtime recovery can stop it once its detached job runner is gone.
+    pub fn with_payload_identity_path(mut self, path: JsString) -> Self {
+        self.payload_identity_path = Some(path);
+        self
     }
 
     /// `evaluate`.
@@ -425,9 +435,10 @@ impl PyrunRunnerClient {
         }
 
         let (mut child, detached) = self.spawn_runner_process()?;
+        let pid = child.id();
+        self.persist_payload_identity(pid, detached)?;
         let (stdin, stdout, stderr) = take_runner_pipes(&mut child)?;
         let generation = now_generation(&self.next_generation);
-        let pid = child.id();
         let stdin = Arc::new(AsyncMutex::new(RunnerInput(stdin)));
         let stderr_buffer = Arc::new(Mutex::new(JsString::default()));
         let process = ProcessHandle {
@@ -444,6 +455,16 @@ impl PyrunRunnerClient {
         spawn_runner_stderr_reader(stderr, stderr_for_reader);
         spawn_runner_exit_observer(Arc::clone(&self.state), &process, child, detached);
         Ok(process)
+    }
+
+    fn persist_payload_identity(&self, pid: Option<u32>, detached: bool) -> Result<(), PyrunRunnerError> {
+        let (Some(path), Some(pid)) = (&self.payload_identity_path, pid) else {
+            return Ok(());
+        };
+        crate::core::detached_job_bootstrap::persist_payload_identity(path, pid).map_err(|error| {
+            terminate_process(Some(pid), detached, self.options.inherited_process_group_id);
+            PyrunRunnerError::new(error.message())
+        })
     }
 
     fn clone_current_process(&self) -> Option<ProcessHandle> {
