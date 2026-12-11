@@ -34,42 +34,7 @@ fn append_new_session_fixture_output(mode_id: usize) {
 
 async fn exercise_new_command_keeps_output_rendered_by_the_session_rebind() {
     let mode_id = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let extension_runtime = crate::core::extensions::create_extension_runtime();
-    let factory: crate::core::extensions::ExtensionFactory = Arc::new({
-        let mode_id = mode_id.clone();
-        move |api| {
-            let mode_id = mode_id.clone();
-            api.on_session_start(
-                move |event: crate::core::extensions::SessionStartEvent,
-                      _: crate::core::extensions::ExtensionContext|
-                      -> crate::core::extensions::BoxFuture<'static, Result<Option<()>, HandlerError>> {
-                    if event.reason == crate::core::extensions::SessionStartReason::New {
-                        append_new_session_fixture_output(mode_id.load(Ordering::SeqCst));
-                    }
-                    Box::pin(async { Ok(None) })
-                },
-            )
-            .unwrap();
-            Box::pin(async { Ok(()) })
-        }
-    });
-    let extension = crate::core::extensions::load_extension_from_factory(
-        factory,
-        &"/tmp".into(),
-        Arc::new(crate::core::event_bus::EventBusController::new()),
-        extension_runtime.clone(),
-        &"/tmp/new-session-output".into(),
-    )
-    .await
-    .unwrap();
-    let loader = Arc::new(StaticResourceLoader {
-        extensions: Some(crate::core::extensions::LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: Vec::new(),
-            runtime: extension_runtime,
-        }),
-        ..Default::default()
-    });
+    let loader = new_session_output_loader(mode_id.clone()).await;
     let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
     mode_id.store(mode.ui_id.get(), Ordering::SeqCst);
     let _events = start(&mode).await;
@@ -81,6 +46,25 @@ async fn exercise_new_command_keeps_output_rendered_by_the_session_rebind() {
     mode.stop().unwrap();
 }
 
+async fn new_session_output_loader(mode_id: Arc<std::sync::atomic::AtomicUsize>) -> Arc<StaticResourceLoader> {
+    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+        let mode_id = mode_id.clone();
+        api.on_session_start(
+            move |event: crate::core::extensions::SessionStartEvent,
+                  _: crate::core::extensions::ExtensionContext|
+                  -> crate::core::extensions::BoxFuture<'static, Result<Option<()>, HandlerError>> {
+                if event.reason == crate::core::extensions::SessionStartReason::New {
+                    append_new_session_fixture_output(mode_id.load(Ordering::SeqCst));
+                }
+                Box::pin(async { Ok(None) })
+            },
+        )
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    single_extension_loader(factory, "/tmp/new-session-output").await
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn compact_keeps_a_draft_typed_while_compaction_runs_like_frozen() {
     tokio::task::LocalSet::new()
@@ -89,52 +73,8 @@ async fn compact_keeps_a_draft_typed_while_compaction_runs_like_frozen() {
 }
 
 async fn exercise_compact_keeps_a_draft_typed_while_compaction_runs_like_frozen() {
-    let entered = Arc::new(tokio::sync::Notify::new());
-    let release = Arc::new(tokio::sync::Notify::new());
-    let extension_runtime = crate::core::extensions::create_extension_runtime();
-    let factory: crate::core::extensions::ExtensionFactory = Arc::new({
-        let entered = entered.clone();
-        let release = release.clone();
-        move |api| {
-            let entered = entered.clone();
-            let release = release.clone();
-            api.on_session_compaction_source(
-                move |_: crate::core::extensions::SessionCompactionSourceEvent,
-                      _: crate::core::extensions::ExtensionContext|
-                      -> crate::core::extensions::BoxFuture<
-                    'static,
-                    Result<Option<crate::core::extensions::SessionCompactionSourceResult>, HandlerError>,
-                > {
-                    let entered = entered.clone();
-                    let release = release.clone();
-                    Box::pin(async move {
-                        entered.notify_one();
-                        release.notified().await;
-                        Ok(None)
-                    })
-                },
-            )
-            .unwrap();
-            Box::pin(async { Ok(()) })
-        }
-    });
-    let extension = crate::core::extensions::load_extension_from_factory(
-        factory,
-        &"/tmp".into(),
-        Arc::new(crate::core::event_bus::EventBusController::new()),
-        extension_runtime.clone(),
-        &"/tmp/held-compaction".into(),
-    )
-    .await
-    .unwrap();
-    let loader = Arc::new(StaticResourceLoader {
-        extensions: Some(crate::core::extensions::LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: Vec::new(),
-            runtime: extension_runtime,
-        }),
-        ..Default::default()
-    });
+    let gate = NotifyGate::new();
+    let loader = held_compaction_loader(gate.clone()).await;
     let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
 
     mode.editor()
@@ -143,14 +83,12 @@ async fn exercise_compact_keeps_a_draft_typed_while_compaction_runs_like_frozen(
         .unwrap();
     let submit_mode = Rc::clone(&mode);
     let submission = tokio::task::spawn_local(async move { submit_mode.submit(JsString::from("/compact")).await });
-    tokio::time::timeout(Duration::from_secs(5), entered.notified())
-        .await
-        .expect("compaction should start");
+    gate.wait_entered().await;
     mode.editor()
         .borrow_mut()
         .set_text(&JsString::from("investigate the next step"))
         .unwrap();
-    release.notify_one();
+    gate.release.notify_one();
     tokio::time::timeout(Duration::from_secs(10), submission)
         .await
         .expect("compaction submit should finish")
@@ -158,6 +96,30 @@ async fn exercise_compact_keeps_a_draft_typed_while_compaction_runs_like_frozen(
         .unwrap();
 
     assert_eq!(mode.editor().borrow().get_text().unwrap(), "investigate the next step");
+}
+
+async fn held_compaction_loader(gate: NotifyGate) -> Arc<StaticResourceLoader> {
+    use crate::core::extensions::{SessionCompactionSourceEvent, SessionCompactionSourceResult};
+    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
+        let gate = gate.clone();
+        api.on_session_compaction_source(
+            move |_: SessionCompactionSourceEvent,
+                  _: crate::core::extensions::ExtensionContext|
+                  -> crate::core::extensions::BoxFuture<
+                'static,
+                Result<Option<SessionCompactionSourceResult>, HandlerError>,
+            > {
+                let gate = gate.clone();
+                Box::pin(async move {
+                    gate.hold().await;
+                    Ok(None)
+                })
+            },
+        )
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    });
+    single_extension_loader(factory, "/tmp/held-compaction").await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -238,22 +200,29 @@ async fn loaded_resources_show_context_rules_and_skills() {
 }
 
 async fn exercise_loaded_resources_show_context_rules_and_skills() {
-    let loader = Arc::new(StaticResourceLoader {
+    let (mode, _terminal, _faux, _temp) = build_mode_with_loader(context_rules_and_skill_loader(), None).await;
+    let _events = start(&mode).await;
+    mode.show_loaded_resources(false, false).unwrap();
+    let rendered = pi_tui::utils::strip_terminal_sequences(JsString::join(
+        mode.loaded_resources_container.borrow_mut().render(220),
+        "\n",
+    ));
+    for expected in [
+        "[Context]",
+        "AGENTS.md",
+        "[User Rules]",
+        "01-identity.md",
+        "[Skills]",
+        "commit",
+    ] {
+        assert!(rendered.contains(expected), "{rendered:?}");
+    }
+}
+
+fn context_rules_and_skill_loader() -> Arc<dyn crate::core::resource_loader::ResourceLoader> {
+    Arc::new(StaticResourceLoader {
         skills: crate::core::resource_loader::LoadedSkills {
-            skills: vec![crate::core::skills::Skill {
-                name: JsString::from("commit"),
-                description: JsString::from("commit work"),
-                file_path: JsString::from("/tmp/skill/SKILL.md"),
-                base_dir: JsString::from("/tmp/skill"),
-                source_info: crate::core::source_info::SourceInfo {
-                    path: JsString::from("/tmp/skill/SKILL.md"),
-                    source: JsString::from("local"),
-                    scope: crate::core::source_info::SourceScope::Project,
-                    origin: crate::core::source_info::SourceOrigin::TopLevel,
-                    base_dir: Some(JsString::from("/tmp/skill")),
-                },
-                disable_model_invocation: false,
-            }],
+            skills: vec![commit_skill()],
             diagnostics: Vec::new(),
         },
         agents_files: crate::core::resource_loader::LoadedAgentsFiles {
@@ -269,20 +238,24 @@ async fn exercise_loaded_resources_show_context_rules_and_skills() {
             }],
         },
         ..StaticResourceLoader::default()
-    }) as Arc<dyn crate::core::resource_loader::ResourceLoader>;
-    let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
-    let _events = start(&mode).await;
-    mode.show_loaded_resources(false, false).unwrap();
-    let rendered = pi_tui::utils::strip_terminal_sequences(JsString::join(
-        mode.loaded_resources_container.borrow_mut().render(220),
-        "\n",
-    ));
-    assert!(rendered.contains("[Context]"), "{rendered:?}");
-    assert!(rendered.contains("AGENTS.md"), "{rendered:?}");
-    assert!(rendered.contains("[User Rules]"), "{rendered:?}");
-    assert!(rendered.contains("01-identity.md"), "{rendered:?}");
-    assert!(rendered.contains("[Skills]"), "{rendered:?}");
-    assert!(rendered.contains("commit"), "{rendered:?}");
+    })
+}
+
+fn commit_skill() -> crate::core::skills::Skill {
+    crate::core::skills::Skill {
+        name: JsString::from("commit"),
+        description: JsString::from("commit work"),
+        file_path: JsString::from("/tmp/skill/SKILL.md"),
+        base_dir: JsString::from("/tmp/skill"),
+        source_info: crate::core::source_info::SourceInfo {
+            path: JsString::from("/tmp/skill/SKILL.md"),
+            source: JsString::from("local"),
+            scope: crate::core::source_info::SourceScope::Project,
+            origin: crate::core::source_info::SourceOrigin::TopLevel,
+            base_dir: Some(JsString::from("/tmp/skill")),
+        },
+        disable_model_invocation: false,
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -38,67 +38,15 @@ async fn fixture_streams_keep_their_responses_across_other_registry_refreshes() 
 async fn clipboard_temp_file_waits_for_agent_settlement_after_steered_submission() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let (mode, terminal, faux, temp) = build_mode().await;
-            let mut events = start(&mode).await;
-            let file = temp.path().join("pi-clipboard-image.png");
-            std::fs::write(&file, "data").expect("clipboard file");
-            mode.clipboard_temp_files.borrow_mut().track(js_path(&file));
-
-            let entered = Arc::new(tokio::sync::Notify::new());
-            let release = Arc::new(tokio::sync::Notify::new());
-            let observed_file = Arc::new(Mutex::new(None));
-            let response_entered = Arc::clone(&entered);
-            let response_release = Arc::clone(&release);
-            let file_seen_by_model = file.clone();
-            let model_file_state = Arc::clone(&observed_file);
-            faux.set_responses(vec![
-                pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
-                    let entered = Arc::clone(&response_entered);
-                    let release = Arc::clone(&response_release);
-                    Box::pin(async move {
-                        entered.notify_one();
-                        release.notified().await;
-                        Ok(faux_assistant_message("Working", Default::default()))
-                    })
-                })),
-                pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
-                    let file = file_seen_by_model.clone();
-                    let observed_file = Arc::clone(&model_file_state);
-                    Box::pin(async move {
-                        *observed_file.lock().expect("file-state lock") = Some(file.exists());
-                        Ok(faux_assistant_message("Described", Default::default()))
-                    })
-                })),
-            ]);
-
-            let session = mode.session();
-            let initial =
-                tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
-            tokio::time::timeout(Duration::from_secs(5), entered.notified())
-                .await
-                .expect("initial response should start");
-
-            let steer = js_format!("describe {}", js_path(&file));
-            let submit_mode = Rc::clone(&mode);
-            let submit_text = steer.clone();
+            let mut run = HeldClipboardRun::start().await;
+            let submit_mode = Rc::clone(&run.mode);
+            let submit_text = run.describe_prompt();
             let submission = tokio::task::spawn_local(async move {
                 submit_mode.submit_main_loop_input(&submit_text).await;
             });
-            pump(&mode, &mut events, &terminal, |_| submission.is_finished()).await;
+            run.pump_until(|| submission.is_finished()).await;
             submission.await.expect("interactive submission task");
-            assert!(file.exists(), "the queued prompt still needs the clipboard file");
-
-            release.notify_one();
-            pump(&mode, &mut events, &terminal, |_| !file.exists()).await;
-            tokio::time::timeout(Duration::from_secs(5), initial)
-                .await
-                .expect("agent run should settle")
-                .expect("prompt task")
-                .expect("prompt result");
-
-            assert_eq!(*observed_file.lock().expect("file-state lock"), Some(true));
-            assert!(!file.exists(), "settlement should remove the referenced file");
-            mode.stop().unwrap();
+            run.finish().await;
         })
         .await;
 }
@@ -117,49 +65,9 @@ async fn streaming_follow_up_cleans_clipboard_file_after_agent_settlement() {
 async fn assert_streaming_submission_cleans_clipboard_file(follow_up: bool) {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let (mode, terminal, faux, temp) = build_mode().await;
-            let mut events = start(&mode).await;
-            let file = temp.path().join("pi-clipboard-image.png");
-            std::fs::write(&file, "data").expect("clipboard file");
-            mode.clipboard_temp_files.borrow_mut().track(js_path(&file));
-
-            let entered = Arc::new(tokio::sync::Notify::new());
-            let release = Arc::new(tokio::sync::Notify::new());
-            let observed_file = Arc::new(Mutex::new(None));
-            let first_entered = Arc::clone(&entered);
-            let first_release = Arc::clone(&release);
-            let file_seen_by_model = file.clone();
-            let model_file_state = Arc::clone(&observed_file);
-            faux.set_responses(vec![
-                pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
-                    let entered = Arc::clone(&first_entered);
-                    let release = Arc::clone(&first_release);
-                    Box::pin(async move {
-                        entered.notify_one();
-                        release.notified().await;
-                        Ok(faux_assistant_message("Working", Default::default()))
-                    })
-                })),
-                pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
-                    let file = file_seen_by_model.clone();
-                    let observed_file = Arc::clone(&model_file_state);
-                    Box::pin(async move {
-                        *observed_file.lock().expect("file-state lock") = Some(file.exists());
-                        Ok(faux_assistant_message("Described", Default::default()))
-                    })
-                })),
-            ]);
-
-            let session = mode.session();
-            let initial =
-                tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
-            tokio::time::timeout(Duration::from_secs(5), entered.notified())
-                .await
-                .expect("initial response should start");
-
-            let prompt = js_format!("describe {}", js_path(&file));
-            let submit_mode = Rc::clone(&mode);
-            let submit_text = prompt.clone();
+            let mut run = HeldClipboardRun::start().await;
+            let submit_mode = Rc::clone(&run.mode);
+            let submit_text = run.describe_prompt();
             let submission = tokio::task::spawn_local(async move {
                 if follow_up {
                     submit_mode.editor().borrow_mut().set_text(&submit_text).unwrap();
@@ -168,23 +76,104 @@ async fn assert_streaming_submission_cleans_clipboard_file(follow_up: bool) {
                     submit_mode.submit(submit_text).await
                 }
             });
-            pump(&mode, &mut events, &terminal, |_| submission.is_finished()).await;
+            run.pump_until(|| submission.is_finished()).await;
             submission.await.expect("streaming submission task").unwrap();
-            assert!(file.exists(), "the queued prompt still needs the clipboard file");
-
-            release.notify_one();
-            pump(&mode, &mut events, &terminal, |_| !file.exists()).await;
-            tokio::time::timeout(Duration::from_secs(5), initial)
-                .await
-                .expect("agent run should settle")
-                .expect("prompt task")
-                .expect("prompt result");
-
-            assert_eq!(*observed_file.lock().expect("file-state lock"), Some(true));
-            assert!(!file.exists(), "settlement should remove the referenced file");
-            mode.stop().unwrap();
+            run.finish().await;
         })
         .await;
+}
+
+/// A tracked clipboard file plus an agent run held inside its first response.
+struct HeldClipboardRun {
+    mode: Rc<InteractiveMode>,
+    terminal: Rc<RefCell<CaptureTerminal>>,
+    events: tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent>,
+    file: std::path::PathBuf,
+    gate: NotifyGate,
+    observed_file: Arc<Mutex<Option<bool>>>,
+    initial: tokio::task::JoinHandle<Result<(), AgentSessionError>>,
+    _faux: Arc<pi_ai::providers::faux::FauxProviderHandle>,
+    _temp: tempfile::TempDir,
+}
+
+impl HeldClipboardRun {
+    async fn start() -> Self {
+        let (mode, terminal, faux, temp) = build_mode().await;
+        let events = start(&mode).await;
+        let file = temp.path().join("pi-clipboard-image.png");
+        std::fs::write(&file, "data").expect("clipboard file");
+        mode.clipboard_temp_files.borrow_mut().track(js_path(&file));
+        let gate = NotifyGate::new();
+        let observed_file = Arc::new(Mutex::new(None));
+        faux.set_responses(vec![
+            held_working_response(gate.clone()),
+            file_observing_response(file.clone(), Arc::clone(&observed_file)),
+        ]);
+        let session = mode.session();
+        let initial = tokio::task::spawn_local(async move { session.prompt("start", PromptOptions::default()).await });
+        tokio::time::timeout(Duration::from_secs(5), gate.entered.notified())
+            .await
+            .expect("initial response should start");
+        Self {
+            mode,
+            terminal,
+            events,
+            file,
+            gate,
+            observed_file,
+            initial,
+            _faux: faux,
+            _temp: temp,
+        }
+    }
+
+    fn describe_prompt(&self) -> JsString {
+        js_format!("describe {}", js_path(&self.file))
+    }
+
+    async fn pump_until(&mut self, done: impl Fn() -> bool) {
+        pump(&self.mode, &mut self.events, &self.terminal, |_| done()).await;
+    }
+
+    /// The queued prompt keeps the file until the held run settles, then settlement removes it.
+    async fn finish(mut self) {
+        assert!(self.file.exists(), "the queued prompt still needs the clipboard file");
+        self.gate.release.notify_one();
+        let file = self.file.clone();
+        self.pump_until(|| !file.exists()).await;
+        tokio::time::timeout(Duration::from_secs(5), self.initial)
+            .await
+            .expect("agent run should settle")
+            .expect("prompt task")
+            .expect("prompt result");
+        assert_eq!(*self.observed_file.lock().expect("file-state lock"), Some(true));
+        assert!(!self.file.exists(), "settlement should remove the referenced file");
+        self.mode.stop().unwrap();
+    }
+}
+
+fn held_working_response(gate: NotifyGate) -> pi_ai::providers::faux::FauxResponseStep {
+    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+        let gate = gate.clone();
+        Box::pin(async move {
+            gate.hold().await;
+            Ok(faux_assistant_message("Working", Default::default()))
+        })
+    }))
+}
+
+fn file_observing_response(
+    file: std::path::PathBuf,
+    observed_file: Arc<Mutex<Option<bool>>>,
+) -> pi_ai::providers::faux::FauxResponseStep {
+    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+        let file = file.clone();
+        let observed_file = Arc::clone(&observed_file);
+        Box::pin(async move {
+            *observed_file.lock().expect("file-state lock") = Some(file.exists());
+            Ok(faux_assistant_message("Described", Default::default()))
+        })
+    }))
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -42,8 +42,9 @@ mod clipboard_and_queue;
 mod coordination_and_relocation;
 mod mode_fixture;
 use mode_fixture::{
-    TestModeSetup, build_mode_with_extra_providers, build_mode_with_loader, build_mode_with_settings, init_dark_theme,
-    js_path, pump, start_ui, take_test_user_input, take_test_user_inputs,
+    NotifyGate, TestModeSetup, build_mode_with_extra_providers, build_mode_with_loader, build_mode_with_settings,
+    build_mode_with_setup, init_dark_theme, js_path, pump, single_extension_loader, start_ui, take_test_user_input,
+    take_test_user_inputs, type_and_submit,
 };
 pub(super) use mode_fixture::{build_mode, build_mode_with_persisted_session, start};
 mod reload_and_settings;

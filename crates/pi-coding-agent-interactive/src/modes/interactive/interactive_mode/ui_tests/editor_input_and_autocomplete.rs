@@ -22,40 +22,11 @@ async fn escape_closes_editor_overlay_before_interrupting(open_input: &str, draf
             let (mode, terminal, faux, _temp) = build_mode().await;
             mode.settings_mut(|settings| settings.set_quiet_startup(true));
             let entered = Arc::new(tokio::sync::Notify::new());
-            let started = Arc::clone(&entered);
-            faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
-                move |_, options, _, _| {
-                    let started = Arc::clone(&started);
-                    Box::pin(async move {
-                        let signal = options.unwrap().stream.request.signal.unwrap();
-                        started.notify_one();
-                        signal.wait().await;
-                        Ok(faux_assistant_message(
-                            "aborted response",
-                            pi_ai::providers::faux::FauxAssistantMessageOptions {
-                                stop_reason: Some(pi_ai::types::StopReason::Aborted),
-                                ..Default::default()
-                            },
-                        ))
-                    })
-                },
-            ))]);
+            faux.set_responses(vec![response_held_until_abort(Arc::clone(&entered))]);
             let run = tokio::task::spawn_local(Rc::clone(&mode).run());
-            assert!(wait_for_terminal_text(&terminal, "faux-1").await, "startup");
-
-            terminal.borrow_mut().send_input("hold the turn");
-            assert!(wait_for_terminal_text(&terminal, "hold the turn").await, "typed prompt");
-            terminal.borrow_mut().send_input("\r");
-            tokio::time::timeout(Duration::from_secs(5), entered.notified())
-                .await
-                .expect("the turn starts");
+            start_held_turn(&terminal, &entered).await;
             terminal.borrow_mut().send_input(open_input);
-            for _ in 0..200 {
-                if mode.editor().borrow().takes_cancel_key() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            poll_every_10ms(200, || mode.editor().borrow().takes_cancel_key()).await;
             assert!(mode.editor().borrow().takes_cancel_key(), "the overlay opens");
 
             terminal.borrow_mut().send_input("\x1b");
@@ -67,12 +38,7 @@ async fn escape_closes_editor_overlay_before_interrupting(open_input: &str, draf
             assert_eq!(mode.editor().borrow().get_text().unwrap(), draft_after_close);
 
             terminal.borrow_mut().send_input("\x1b");
-            for _ in 0..100 {
-                if !mode.session().is_streaming() {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            poll_every_10ms(100, || !mode.session().is_streaming()).await;
             assert!(!mode.session().is_streaming(), "the next Escape interrupts the turn");
 
             mode.shutdown_requested.set(true);
@@ -83,6 +49,46 @@ async fn escape_closes_editor_overlay_before_interrupting(open_input: &str, draf
                 .unwrap();
         })
         .await;
+}
+
+/// A response that signals `entered`, then stays open until the request is aborted.
+fn response_held_until_abort(entered: Arc<tokio::sync::Notify>) -> pi_ai::providers::faux::FauxResponseStep {
+    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
+        let started = Arc::clone(&entered);
+        Box::pin(async move {
+            let signal = options.unwrap().stream.request.signal.unwrap();
+            started.notify_one();
+            signal.wait().await;
+            Ok(faux_assistant_message(
+                "aborted response",
+                pi_ai::providers::faux::FauxAssistantMessageOptions {
+                    stop_reason: Some(pi_ai::types::StopReason::Aborted),
+                    ..Default::default()
+                },
+            ))
+        })
+    }))
+}
+
+/// Types and submits a prompt once startup renders, then waits for its turn to start.
+async fn start_held_turn(terminal: &RefCell<CaptureTerminal>, entered: &tokio::sync::Notify) {
+    assert!(wait_for_terminal_text(terminal, "faux-1").await, "startup");
+    terminal.borrow_mut().send_input("hold the turn");
+    assert!(wait_for_terminal_text(terminal, "hold the turn").await, "typed prompt");
+    terminal.borrow_mut().send_input("\r");
+    tokio::time::timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .expect("the turn starts");
+}
+
+/// Checks `done` up to `attempts` times, sleeping 10 ms between checks.
+async fn poll_every_10ms(attempts: usize, done: impl Fn() -> bool) {
+    for _ in 0..attempts {
+        if done() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -269,6 +275,28 @@ async fn streaming_template_submission_is_steered() {
 
 async fn autocomplete_shadow_loader() -> Arc<StaticResourceLoader> {
     let extension_runtime = crate::core::extensions::create_extension_runtime();
+    let extensions = load_shadow_command_extensions(&extension_runtime).await;
+    Arc::new(StaticResourceLoader {
+        prompts: crate::core::resource_loader::LoadedPrompts {
+            prompts: ["model", "alpha", "solo", "reload"]
+                .into_iter()
+                .map(virtual_prompt)
+                .collect(),
+            diagnostics: Vec::new(),
+        },
+        extensions: Some(crate::core::extensions::LoadExtensionsResult {
+            extensions,
+            errors: Vec::new(),
+            runtime: extension_runtime,
+        }),
+        ..Default::default()
+    })
+}
+
+/// Four extensions that each register one command; `model` and `alpha` are registered twice.
+async fn load_shadow_command_extensions(
+    extension_runtime: &crate::core::extensions::ExtensionRuntime,
+) -> Vec<crate::core::extensions::Extension> {
     let mut extensions = Vec::new();
     for (index, name) in ["model", "model", "alpha", "alpha"].into_iter().enumerate() {
         let name = name.to_owned();
@@ -289,38 +317,25 @@ async fn autocomplete_shadow_loader() -> Arc<StaticResourceLoader> {
             .unwrap(),
         );
     }
-    let prompts = ["model", "alpha", "solo", "reload"]
-        .into_iter()
-        .map(|name| {
-            let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
-            crate::core::prompt_templates::PromptTemplate {
-                name: name.into(),
-                description: JsString::from(format!("{name} template")),
-                argument_hint: None,
-                content: "template".into(),
-                source_info: crate::core::source_info::create_synthetic_source_info(
-                    &file_path,
-                    &crate::core::source_info::SyntheticSourceInfoOptions {
-                        source: "test".into(),
-                        scope: None,
-                        origin: None,
-                        base_dir: None,
-                    },
-                ),
-                file_path,
-            }
-        })
-        .collect();
-    Arc::new(StaticResourceLoader {
-        prompts: crate::core::resource_loader::LoadedPrompts {
-            prompts,
-            diagnostics: Vec::new(),
-        },
-        extensions: Some(crate::core::extensions::LoadExtensionsResult {
-            extensions,
-            errors: Vec::new(),
-            runtime: extension_runtime,
-        }),
-        ..Default::default()
-    })
+    extensions
+}
+
+fn virtual_prompt(name: &str) -> crate::core::prompt_templates::PromptTemplate {
+    let file_path = JsString::from(format!("/virtual/prompts/{name}.md"));
+    crate::core::prompt_templates::PromptTemplate {
+        name: name.into(),
+        description: JsString::from(format!("{name} template")),
+        argument_hint: None,
+        content: "template".into(),
+        source_info: crate::core::source_info::create_synthetic_source_info(
+            &file_path,
+            &crate::core::source_info::SyntheticSourceInfoOptions {
+                source: "test".into(),
+                scope: None,
+                origin: None,
+                base_dir: None,
+            },
+        ),
+        file_path,
+    }
 }

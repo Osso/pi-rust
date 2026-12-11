@@ -219,12 +219,6 @@ async fn supervisor_answer_closes_visible_and_covered_questions_before_render() 
 }
 
 async fn exercise_supervisor_answer_closes_visible_and_covered_questions_before_render() {
-    use crate::core::extensions::types::ContextTool;
-    use crate::core::session_control_db::{
-        SupervisorReplyRoute, claim_next_supervisor_request, complete_supervisor_request,
-    };
-    use crate::core::tools::ask_questions::AskQuestionsTool;
-    use pi_coding_agent_core::supervisor::mail::send_supervisor_reply;
     use pi_js_compat::js_json as json;
 
     let settings = SettingsManager::in_memory(
@@ -234,43 +228,61 @@ async fn exercise_supervisor_answer_closes_visible_and_covered_questions_before_
         SettingsManagerCreateOptions::default(),
     );
     let (mode, terminal, _faux, _temp) = build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
-    let mut events = start(&mode).await;
+    let events = start(&mode).await;
     let editor = mode.ui.get_focused_component().unwrap();
     mode.editor().borrow_mut().set_text(&"original draft".into()).unwrap();
     let context = mode.session().extension_runner().create_context();
-    let db = context.control_db_path().unwrap().unwrap();
-    let ui = context.ui().unwrap();
-    let claim = JsString::from("test-supervisor-worker");
-
+    let mut probe = SupervisorQuestionProbe {
+        db: context.control_db_path().unwrap().unwrap(),
+        ui: context.ui().unwrap(),
+        claim: JsString::from("test-supervisor-worker"),
+        mode,
+        terminal,
+        events,
+        context,
+        editor,
+    };
     for (request_id, prompt, covered) in [("visible", "Which color?", false), ("covered", "Which shade?", true)] {
-        terminal.borrow_mut().writes.clear();
-        let running = tokio::spawn(AskQuestionsTool::new().execute(
-            request_id.into(),
-            json!({"blocking":true,"questions":[{"question":prompt,"options":[{"label":"Blue"},{"label":"Red"}]}]}),
-            None,
-            None,
-            Some(context.clone()),
-            None,
-        ));
-        pump(&mode, &mut events, &terminal, |output| output.contains(prompt)).await;
-        let request = claim_next_supervisor_request(&db, &claim).unwrap().unwrap();
-        let route: SupervisorReplyRoute = json::from_value(request.reply_to.as_ref().unwrap()).unwrap();
-        assert_eq!(route.request_id, request_id);
+        probe
+            .assert_supervisor_answer_closes_question(request_id, prompt, covered)
+            .await;
+    }
+    probe.mode.stop().unwrap();
+}
 
-        let cover = covered.then(|| ui.input(&"Unrelated input".into(), None, None));
-        mode.handle_ui_requests().await;
-        let top = mode.ui.get_focused_component().unwrap();
-        mode.ui.render_now().unwrap();
+struct SupervisorQuestionProbe {
+    mode: Rc<InteractiveMode>,
+    terminal: Rc<RefCell<CaptureTerminal>>,
+    events: tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent>,
+    context: crate::core::extensions::ExtensionContext,
+    db: JsString,
+    ui: Arc<dyn ExtensionUiContext>,
+    claim: JsString,
+    editor: ComponentRef,
+}
+
+impl SupervisorQuestionProbe {
+    /// Asks a blocking question, optionally covers it with an unrelated input dialog, answers it
+    /// through the Supervisor, and checks focus returns to the editor with its draft intact.
+    async fn assert_supervisor_answer_closes_question(&mut self, request_id: &str, prompt: &str, covered: bool) {
+        use pi_js_compat::js_json as json;
+        self.terminal.borrow_mut().writes.clear();
+        let running = tokio::spawn(self.ask_blocking_question(request_id, prompt));
+        pump(&self.mode, &mut self.events, &self.terminal, |output| {
+            output.contains(prompt)
+        })
+        .await;
+        let (claimed_id, route) = self.claim_question(request_id);
+
+        let cover = covered.then(|| self.ui.input(&"Unrelated input".into(), None, None));
+        self.mode.handle_ui_requests().await;
+        let top = self.mode.ui.get_focused_component().unwrap();
+        self.mode.ui.render_now().unwrap();
         if covered {
-            assert!(terminal.borrow().output().contains("Unrelated input"));
+            assert!(self.terminal.borrow().output().contains("Unrelated input"));
         }
 
-        let response = json!({"kind":"answer","answers":{(prompt):{"answer":"Blue","reason":"evidence"}}});
-        complete_supervisor_request(&db, request.id, &claim, &response).unwrap();
-        let reply = json!({"requestKind":"question","response":response})
-            .into_object()
-            .unwrap();
-        send_supervisor_reply(&db, &"test-supervisor".into(), &route, &reply).unwrap();
+        self.answer_as_supervisor(claimed_id, &route, prompt);
         let result = tokio::time::timeout(Duration::from_secs(5), running)
             .await
             .expect("Supervisor answer settled")
@@ -281,20 +293,71 @@ async fn exercise_supervisor_answer_closes_visible_and_covered_questions_before_
             json!({(prompt):"Blue (Supervisor: evidence)"})
         );
 
-        mode.handle_ui_requests().await;
-        mode.ui.render_now().unwrap();
+        self.mode.handle_ui_requests().await;
+        self.mode.ui.render_now().unwrap();
         if let Some(cover) = cover {
-            assert!(Rc::ptr_eq(&top, &mode.ui.get_focused_component().unwrap()));
-            terminal.borrow_mut().send_input("unrelated answer");
-            terminal.borrow_mut().send_input("\r");
-            mode.ui.process_events();
-            assert_eq!(cover.await.unwrap(), Some("unrelated answer".into()));
-            mode.ui.render_now().unwrap();
+            self.answer_cover_input(&top, cover).await;
         }
-        assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-        assert_eq!(mode.editor().borrow().get_text().unwrap(), "original draft");
+        assert!(Rc::ptr_eq(&self.editor, &self.mode.ui.get_focused_component().unwrap()));
+        assert_eq!(self.mode.editor().borrow().get_text().unwrap(), "original draft");
     }
-    mode.stop().unwrap();
+
+    fn ask_blocking_question(
+        &self,
+        request_id: &str,
+        prompt: &str,
+    ) -> BoxFuture<'static, Result<pi_agent_core::agent::types::AgentToolResult, pi_agent_core::ToolError>> {
+        use crate::core::extensions::types::ContextTool;
+        use crate::core::tools::ask_questions::AskQuestionsTool;
+        AskQuestionsTool::new().execute(
+            request_id.into(),
+            pi_js_compat::js_json!({"blocking":true,"questions":[{"question":prompt,"options":[{"label":"Blue"},{"label":"Red"}]}]}),
+            None,
+            None,
+            Some(self.context.clone()),
+            None,
+        )
+    }
+
+    fn claim_question(&self, request_id: &str) -> (i64, crate::core::session_control_db::SupervisorReplyRoute) {
+        use crate::core::session_control_db::{SupervisorReplyRoute, claim_next_supervisor_request};
+        let request = claim_next_supervisor_request(&self.db, &self.claim).unwrap().unwrap();
+        let route: SupervisorReplyRoute =
+            pi_js_compat::js_json::from_value(request.reply_to.as_ref().unwrap()).unwrap();
+        assert_eq!(route.request_id, request_id);
+        (request.id, route)
+    }
+
+    fn answer_as_supervisor(
+        &self,
+        claimed_id: i64,
+        route: &crate::core::session_control_db::SupervisorReplyRoute,
+        prompt: &str,
+    ) {
+        use crate::core::session_control_db::complete_supervisor_request;
+        use pi_coding_agent_core::supervisor::mail::send_supervisor_reply;
+        use pi_js_compat::js_json as json;
+        let response = json!({"kind":"answer","answers":{(prompt):{"answer":"Blue","reason":"evidence"}}});
+        complete_supervisor_request(&self.db, claimed_id, &self.claim, &response).unwrap();
+        let reply = json!({"requestKind":"question","response":response})
+            .into_object()
+            .unwrap();
+        send_supervisor_reply(&self.db, &"test-supervisor".into(), route, &reply).unwrap();
+    }
+
+    /// The cover dialog keeps focus after the question closes and still accepts its own answer.
+    async fn answer_cover_input(
+        &self,
+        top: &ComponentRef,
+        cover: BoxFuture<'_, Result<Option<JsString>, CallbackError>>,
+    ) {
+        assert!(Rc::ptr_eq(top, &self.mode.ui.get_focused_component().unwrap()));
+        self.terminal.borrow_mut().send_input("unrelated answer");
+        self.terminal.borrow_mut().send_input("\r");
+        self.mode.ui.process_events();
+        assert_eq!(cover.await.unwrap(), Some("unrelated answer".into()));
+        self.mode.ui.render_now().unwrap();
+    }
 }
 
 fn signal_dialog_options(controller: &pi_js_compat::abort::AbortController) -> ExtensionUiDialogOptions {

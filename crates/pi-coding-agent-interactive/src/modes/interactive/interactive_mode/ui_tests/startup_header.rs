@@ -59,6 +59,19 @@ fn expected_compact_header_hints() -> Vec<JsString> {
 }
 
 fn expected_expanded_header_hints() -> Vec<JsString> {
+    expanded_header_hint_pairs()
+        .into_iter()
+        .map(|(key, description)| {
+            expected_header_row(
+                &fixture_header_hint(key, description),
+                key.len() + 1 + description.len(),
+            )
+        })
+        .collect()
+}
+
+/// Expanded startup hints as (key, description), with platform-specific keys.
+fn expanded_header_hint_pairs() -> [(&'static str, &'static str); 20] {
     let suspend = if cfg!(target_os = "windows") { "" } else { "ctrl+z" };
     let (follow_up, dequeue) = if cfg!(target_os = "macos") {
         ("option+enter", "option+up")
@@ -88,14 +101,6 @@ fn expected_expanded_header_hints() -> Vec<JsString> {
         (paste_image, "to paste image"),
         ("drop files", "to attach"),
     ]
-    .into_iter()
-    .map(|(key, description)| {
-        expected_header_row(
-            &fixture_header_hint(key, description),
-            key.len() + 1 + description.len(),
-        )
-    })
-    .collect()
 }
 
 fn expected_startup_header_frame(version: &JsString, expanded: bool) -> Vec<JsString> {
@@ -243,49 +248,14 @@ async fn exercise_registered_header_expands_with_resources_and_chat_and_restores
     let (mode, _terminal, _faux, _temp) = build_mode().await;
     mode.build_header();
     let compact = mode.header_container.borrow_mut().render(100);
-    mode.loaded_resources_container
-        .borrow_mut()
-        .add_child(component(ExpandableText::new(
-            || "resource-collapsed".into(),
-            || "resource-expanded".into(),
-            false,
-            0,
-            0,
-        )));
-    mode.chat_container
-        .borrow_mut()
-        .add_child(component(ExpandableText::new(
-            || "chat-collapsed".into(),
-            || "chat-expanded".into(),
-            false,
-            0,
-            0,
-        )));
-    mode.chat_container
-        .borrow_mut()
-        .add_child(component(Text::new("plain child", 0, 0)));
+    add_expandable_resource_and_chat_children(&mode);
     mode.set_tools_expanded(true).unwrap();
     let expanded = mode.header_container.borrow_mut().render(100);
     assert_ne!(expanded, compact);
     assert_header_expansion_children(&mode, true);
     for expandable in [true, false] {
         mode.set_tools_expanded(true).unwrap();
-        mode.set_extension_header(Some(Arc::new(move |_| {
-            let expanded = Rc::new(Cell::new(false));
-            let set_expanded: Option<HeaderExpansionHandler> = expandable.then(|| {
-                let expanded = expanded.clone();
-                let handler: HeaderExpansionHandler = Rc::new(move |value| {
-                    expanded.set(value);
-                    Ok(())
-                });
-                handler
-            });
-            Ok(crate::core::extensions::types::ExtensionUiHeader {
-                component: Box::new(ExpansionHeaderFixture { expanded, expandable }),
-                set_expanded,
-            })
-        })))
-        .unwrap();
+        register_expansion_header(&mode, expandable);
         assert_registered_header_frame(&mode, if expandable { "custom-expanded" } else { "custom" });
         for flag in [true, false, true] {
             mode.set_tools_expanded(flag).unwrap();
@@ -308,6 +278,50 @@ async fn exercise_registered_header_expands_with_resources_and_chat_and_restores
         1
     );
     mode.stop().unwrap();
+}
+
+fn add_expandable_resource_and_chat_children(mode: &InteractiveMode) {
+    mode.loaded_resources_container
+        .borrow_mut()
+        .add_child(component(ExpandableText::new(
+            || "resource-collapsed".into(),
+            || "resource-expanded".into(),
+            false,
+            0,
+            0,
+        )));
+    mode.chat_container
+        .borrow_mut()
+        .add_child(component(ExpandableText::new(
+            || "chat-collapsed".into(),
+            || "chat-expanded".into(),
+            false,
+            0,
+            0,
+        )));
+    mode.chat_container
+        .borrow_mut()
+        .add_child(component(Text::new("plain child", 0, 0)));
+}
+
+/// Registers an extension header that follows tool expansion only when `expandable`.
+fn register_expansion_header(mode: &InteractiveMode, expandable: bool) {
+    mode.set_extension_header(Some(Arc::new(move |_| {
+        let expanded = Rc::new(Cell::new(false));
+        let set_expanded: Option<HeaderExpansionHandler> = expandable.then(|| {
+            let expanded = expanded.clone();
+            let handler: HeaderExpansionHandler = Rc::new(move |value| {
+                expanded.set(value);
+                Ok(())
+            });
+            handler
+        });
+        Ok(crate::core::extensions::types::ExtensionUiHeader {
+            component: Box::new(ExpansionHeaderFixture { expanded, expandable }),
+            set_expanded,
+        })
+    })))
+    .unwrap();
 }
 
 #[tokio::test(flavor = "current_thread")]

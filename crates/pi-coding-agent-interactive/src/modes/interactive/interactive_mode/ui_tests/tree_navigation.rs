@@ -34,10 +34,7 @@ async fn tree_selector_navigates_to_the_selected_entry() {
             .await;
             assert!(mode.session().messages().len() >= 2);
 
-            terminal.borrow_mut().send_input("/tree");
-            mode.ui.process_events();
-            terminal.borrow_mut().send_input("\r");
-            mode.ui.process_events();
+            type_and_submit(&mode, &terminal, "/tree");
             let output = pump(&mode, &mut events, &terminal, |output| output.contains("Session Tree")).await;
             assert!(output.contains("Session Tree"));
 

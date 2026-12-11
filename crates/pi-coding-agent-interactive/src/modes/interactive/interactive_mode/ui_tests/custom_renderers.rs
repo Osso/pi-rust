@@ -6,7 +6,6 @@ pub(super) async fn build_mode_with_custom_entry_renderer() -> (
     Arc<pi_ai::providers::faux::FauxProviderHandle>,
     tempfile::TempDir,
 ) {
-    let runtime = crate::core::extensions::create_extension_runtime();
     let factory: crate::core::extensions::ExtensionFactory = Arc::new(|api| {
         api.register_entry_renderer(
             "test-entry",
@@ -28,23 +27,7 @@ pub(super) async fn build_mode_with_custom_entry_renderer() -> (
         .expect("entry renderer");
         Box::pin(async { Ok(()) })
     });
-    let extension = crate::core::extensions::load_extension_from_factory(
-        factory,
-        &JsString::from("/tmp"),
-        Arc::new(crate::core::event_bus::EventBusController::new()),
-        runtime.clone(),
-        &JsString::from("/tmp/test-extension"),
-    )
-    .await
-    .expect("extension");
-    let loader = Arc::new(StaticResourceLoader {
-        extensions: Some(crate::core::extensions::LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: Vec::new(),
-            runtime,
-        }),
-        ..Default::default()
-    }) as Arc<dyn crate::core::resource_loader::ResourceLoader>;
+    let loader = single_extension_loader(factory, "/tmp/test-extension").await;
     build_mode_with_loader(loader, None).await
 }
 
@@ -54,7 +37,6 @@ async fn build_mode_with_custom_message_renderers() -> (
     Arc<pi_ai::providers::faux::FauxProviderHandle>,
     tempfile::TempDir,
 ) {
-    let runtime = crate::core::extensions::create_extension_runtime();
     let factory: crate::core::extensions::ExtensionFactory = Arc::new(|api| {
         api.register_message_renderer(
             JsString::from_utf16(vec![0xd800]),
@@ -85,23 +67,7 @@ async fn build_mode_with_custom_message_renderers() -> (
         .unwrap();
         Box::pin(async { Ok(()) })
     });
-    let extension = crate::core::extensions::load_extension_from_factory(
-        factory,
-        &JsString::from("/tmp"),
-        Arc::new(crate::core::event_bus::EventBusController::new()),
-        runtime.clone(),
-        &JsString::from("/tmp/raw-role-extension"),
-    )
-    .await
-    .unwrap();
-    let loader = Arc::new(StaticResourceLoader {
-        extensions: Some(crate::core::extensions::LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: vec![],
-            runtime,
-        }),
-        ..Default::default()
-    }) as Arc<dyn crate::core::resource_loader::ResourceLoader>;
+    let loader = single_extension_loader(factory, "/tmp/raw-role-extension").await;
     build_mode_with_loader(loader, None).await
 }
 
@@ -267,34 +233,19 @@ async fn unknown_slash_command_is_not_steered_to_the_selected_agent() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let store = test_store();
-            let id = spawn_agent(&store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
-            let mut child = store.get_agent(&id).unwrap();
-            child.parent_id = Some("main".into());
-            child.revision += 1;
-            store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+            let id = publish_child_writer(&store);
             let steered = Arc::new(Mutex::new(Vec::<String>::new()));
             let recorded = Arc::clone(&steered);
-            let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
-                StaticResourceLoader::new(),
-                None,
-                SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
-                Vec::new(),
-                serde_json::Map::new(),
-                false,
-                TestModeSetup {
-                    multi_agent_store: Some(store.clone()),
-                    steer_multi_agent: Some(Arc::new(move |_, message, _| {
-                        recorded.lock().unwrap().push(format!("{message:?}"));
-                        Box::pin(async { Ok(()) })
-                    })),
-                    ..Default::default()
-                },
-            )
+            let (mode, _terminal, _faux, _temp) = build_mode_with_setup(TestModeSetup {
+                multi_agent_store: Some(store.clone()),
+                steer_multi_agent: Some(Arc::new(move |_, message, _| {
+                    recorded.lock().unwrap().push(format!("{message:?}"));
+                    Box::pin(async { Ok(()) })
+                })),
+                ..Default::default()
+            })
             .await;
-            assert!(matches!(
-                store.select_agent_view_with_status(&id),
-                crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
-            ));
+            assert_selects_agent_view(&store, &id);
             mode.submit("/madeup".into()).await.unwrap();
             let input = take_test_user_input(&mode).await;
             mode.submit_main_loop_input(&input).await;
@@ -314,33 +265,18 @@ async fn rejected_child_steering_shows_the_coordinator_error() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let store = test_store();
-            let id = spawn_agent(&store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
-            let mut child = store.get_agent(&id).unwrap();
-            child.parent_id = Some("main".into());
-            child.revision += 1;
-            store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
-            let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
-                StaticResourceLoader::new(),
-                None,
-                SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
-                Vec::new(),
-                serde_json::Map::new(),
-                false,
-                TestModeSetup {
-                    multi_agent_store: Some(store.clone()),
-                    steer_multi_agent: Some(Arc::new(|agent_id, _, _| {
-                        Box::pin(async move {
-                            Err(JsString::from("Could not steer ") + &agent_id + ": runtime ownership unavailable")
-                        })
-                    })),
-                    ..Default::default()
-                },
-            )
+            let id = publish_child_writer(&store);
+            let (mode, _terminal, _faux, _temp) = build_mode_with_setup(TestModeSetup {
+                multi_agent_store: Some(store.clone()),
+                steer_multi_agent: Some(Arc::new(|agent_id, _, _| {
+                    Box::pin(async move {
+                        Err(JsString::from("Could not steer ") + &agent_id + ": runtime ownership unavailable")
+                    })
+                })),
+                ..Default::default()
+            })
             .await;
-            assert!(matches!(
-                store.select_agent_view_with_status(&id),
-                crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
-            ));
+            assert_selects_agent_view(&store, &id);
             mode.submit("check the config".into()).await.unwrap();
             let chat = chat_text(&mode);
             let expected = format!(
@@ -371,32 +307,17 @@ async fn exercise_escape_cancellation_reports_the_returned_child_outcome() {
         ),
     ] {
         let store = test_store();
-        let id = spawn_agent(&store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
-        let mut child = store.get_agent(&id).unwrap();
-        child.parent_id = Some("main".into());
-        child.revision += 1;
-        store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
-        let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
-            StaticResourceLoader::new(),
-            None,
-            SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
-            Vec::new(),
-            serde_json::Map::new(),
-            false,
-            TestModeSetup {
-                multi_agent_store: Some(store.clone()),
-                cancel_multi_agent: Some(Arc::new(move |_| {
-                    let outcome = outcome.clone();
-                    Box::pin(async move { Ok(outcome) })
-                })),
-                ..Default::default()
-            },
-        )
+        let id = publish_child_writer(&store);
+        let (mode, _terminal, _faux, _temp) = build_mode_with_setup(TestModeSetup {
+            multi_agent_store: Some(store.clone()),
+            cancel_multi_agent: Some(Arc::new(move |_| {
+                let outcome = outcome.clone();
+                Box::pin(async move { Ok(outcome) })
+            })),
+            ..Default::default()
+        })
         .await;
-        assert!(matches!(
-            store.select_agent_view_with_status(&id),
-            crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
-        ));
+        assert_selects_agent_view(&store, &id);
         assert!(mode.cancel_selected_agent_turn());
         for () in std::iter::repeat_n((), 20) {
             tokio::task::yield_now().await;
@@ -410,22 +331,13 @@ async fn exercise_escape_cancellation_reports_the_returned_child_outcome() {
 async fn selected_agent_history_persistence_error_is_reported_and_restores_submitted_text() {
     tokio::task::LocalSet::new().run_until(async {
             let store = test_store();
-            let id = spawn_agent(&store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
-            let mut child = store.get_agent(&id).unwrap();
-            child.parent_id = Some("main".into());
-            child.revision += 1;
-            store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
-            let (mode, _terminal, _faux, temp) = build_mode_with_extra_providers(
-                StaticResourceLoader::new(), None,
-                SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
-                Vec::new(), serde_json::Map::new(), false,
-                TestModeSetup {
+            let id = publish_child_writer(&store);
+            let (mode, _terminal, _faux, temp) = build_mode_with_setup(TestModeSetup {
                     multi_agent_store: Some(store.clone()),
                     steer_multi_agent: Some(Arc::new(|_, _, _| Box::pin(async { Ok(()) }))),
                     ..Default::default()
-                },
-            ).await;
-            assert!(matches!(store.select_agent_view_with_status(&id), crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)));
+                }).await;
+            assert_selects_agent_view(&store, &id);
             let database = temp.path().join("failing-steering-history.db");
             let editor = CustomEditor::new(
                 Rc::new(InteractiveTuiHost(Rc::clone(&mode.ui))),
@@ -446,4 +358,21 @@ async fn selected_agent_history_persistence_error_is_reported_and_restores_submi
             assert_eq!(editor.borrow().get_history(), vec![JsString::from("persist me")]);
             assert_eq!(connection.query_row("SELECT count(*) FROM prompt_history", [], |row| row.get::<_, i64>(0)).unwrap(), 0);
         }).await;
+}
+
+/// Publishes a pinned "writer" child of the main session into `store`.
+fn publish_child_writer(store: &MultiAgentStore) -> JsString {
+    let id = spawn_agent(store, "writer", Some(1), Some(&"/tmp/child.jsonl".into()), None);
+    let mut child = store.get_agent(&id).unwrap();
+    child.parent_id = Some("main".into());
+    child.revision += 1;
+    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+    id
+}
+
+fn assert_selects_agent_view(store: &MultiAgentStore, id: &JsString) {
+    assert!(matches!(
+        store.select_agent_view_with_status(id),
+        crate::core::multi_agent_store::AgentViewSelectionResult::Ok(_)
+    ));
 }

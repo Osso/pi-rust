@@ -212,18 +212,10 @@ pub(super) async fn build_mode_with_store(
     Arc<pi_ai::providers::faux::FauxProviderHandle>,
     tempfile::TempDir,
 ) {
-    build_mode_with_extra_providers(
-        StaticResourceLoader::new(),
-        None,
-        SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
-        Vec::new(),
-        serde_json::Map::new(),
-        false,
-        TestModeSetup {
-            multi_agent_store: Some(store),
-            ..Default::default()
-        },
-    )
+    build_mode_with_setup(TestModeSetup {
+        multi_agent_store: Some(store),
+        ..Default::default()
+    })
     .await
 }
 

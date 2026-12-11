@@ -298,10 +298,7 @@ pub(super) async fn open_settings(
     events: &mut tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent>,
     terminal: &Rc<RefCell<CaptureTerminal>>,
 ) {
-    terminal.borrow_mut().send_input("/settings");
-    mode.ui.process_events();
-    terminal.borrow_mut().send_input("\r");
-    mode.ui.process_events();
+    type_and_submit(mode, terminal, "/settings");
     for _ in 0..100 {
         mode.drain_actions().await;
         mode.handle_ui_requests().await;
@@ -473,10 +470,7 @@ async fn trust_selector_saves_decision_and_reports_status() {
             let mut events = start(&mode).await;
             pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
 
-            terminal.borrow_mut().send_input("/trust");
-            mode.ui.process_events();
-            terminal.borrow_mut().send_input("\r");
-            mode.ui.process_events();
+            type_and_submit(&mode, &terminal, "/trust");
             let output = pump(&mode, &mut events, &terminal, |output| output.contains("Project trust")).await;
             assert!(output.contains("Project trust"));
 

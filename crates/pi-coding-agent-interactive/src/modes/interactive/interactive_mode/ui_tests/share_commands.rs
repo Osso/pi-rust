@@ -48,52 +48,39 @@ async fn share_export_probe_loader(
     mode_id: Arc<std::sync::atomic::AtomicUsize>,
     loader_observations: Arc<Mutex<Vec<bool>>>,
 ) -> Arc<StaticResourceLoader> {
-    use crate::core::extensions::types::ToolDefinition;
-
-    let runtime = crate::core::extensions::create_extension_runtime();
     let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
-        let mode_id = Arc::clone(&mode_id);
-        let loader_observations = Arc::clone(&loader_observations);
-        api.register_tool(ToolDefinition {
-            name: "share_probe".into(),
-            label: "share probe".into(),
-            description: "Observe the editor during HTML export".into(),
-            parameters: serde_json::json!({"type":"object"}),
-            prompt_snippet: None,
-            prompt_guidelines: None,
-            approval_required: None,
-            approval_kind: None,
-            render_shell: None,
-            prepare_arguments: None,
-            prepare_execution: None,
-            execution_mode: None,
-            execute: Arc::new(|_, _, _, _, _| Box::pin(async { Err(HandlerError::new("render-only fixture")) })),
-            render_call: Some(Arc::new(move |_, _, _| {
-                observe_share_export_loader(mode_id.load(Ordering::SeqCst), &loader_observations);
-                Ok(component(Text::new("export probe", 0, 0)))
-            })),
-            render_result: None,
-        })
-        .unwrap();
+        api.register_tool(share_probe_tool(Arc::clone(&mode_id), Arc::clone(&loader_observations)))
+            .unwrap();
         Box::pin(async { Ok(()) })
     });
-    let extension = crate::core::extensions::load_extension_from_factory(
-        factory,
-        &"/tmp".into(),
-        Arc::new(crate::core::event_bus::EventBusController::new()),
-        runtime.clone(),
-        &"/tmp/share-probe".into(),
-    )
-    .await
-    .unwrap();
-    Arc::new(StaticResourceLoader {
-        extensions: Some(crate::core::extensions::LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: Vec::new(),
-            runtime,
-        }),
-        ..Default::default()
-    })
+    single_extension_loader(factory, "/tmp/share-probe").await
+}
+
+/// A render-only tool whose call renderer records whether the share loader is visible.
+fn share_probe_tool(
+    mode_id: Arc<std::sync::atomic::AtomicUsize>,
+    loader_observations: Arc<Mutex<Vec<bool>>>,
+) -> crate::core::extensions::types::ToolDefinition {
+    crate::core::extensions::types::ToolDefinition {
+        name: "share_probe".into(),
+        label: "share probe".into(),
+        description: "Observe the editor during HTML export".into(),
+        parameters: serde_json::json!({"type":"object"}),
+        prompt_snippet: None,
+        prompt_guidelines: None,
+        approval_required: None,
+        approval_kind: None,
+        render_shell: None,
+        prepare_arguments: None,
+        prepare_execution: None,
+        execution_mode: None,
+        execute: Arc::new(|_, _, _, _, _| Box::pin(async { Err(HandlerError::new("render-only fixture")) })),
+        render_call: Some(Arc::new(move |_, _, _| {
+            observe_share_export_loader(mode_id.load(Ordering::SeqCst), &loader_observations);
+            Ok(component(Text::new("export probe", 0, 0)))
+        })),
+        render_result: None,
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -275,13 +262,7 @@ fn assert_concurrent_share_parent(child_env: &str) {
     let sandbox = tempfile::tempdir().unwrap();
     let gh = sandbox.path().join("gh");
     let uploads = sandbox.path().join("uploads.jsonl");
-    std::fs::write(
-            &gh,
-            "#!/usr/bin/env python3\nimport base64, json, os, sys, time\nif sys.argv[1:3] == ['auth', 'status']:\n    raise SystemExit(0)\ntime.sleep(0.3)\npath = sys.argv[4]\ntry:\n    with open(path, encoding='utf-8') as source:\n        html = source.read()\n    encoded = html.split('<script id=\\\"session-data\\\" type=\\\"application/json\\\">', 1)[1].split('</script>', 1)[0]\n    data = base64.b64decode(encoded).decode('utf-8')\n    record = {'path': path, 'length': len(html), 'markers': [marker for marker in ('share-session-a', 'share-session-b') if marker in data]}\nexcept OSError as error:\n    record = {'path': path, 'error': str(error)}\nwith open(os.environ['PI_SHARE_UPLOADS'], 'a', encoding='utf-8') as output:\n    output.write(json.dumps(record) + '\\n')\nprint('https://gist.github.com/alice/id')\n",
-        )
-        .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    write_recording_gh_script(&gh);
     let child = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -306,7 +287,25 @@ fn assert_concurrent_share_parent(child_env: &str) {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_separate_share_exports(&uploaded);
-    let mut leftovers: Vec<_> = std::fs::read_dir(sandbox.path())
+    assert_only_fixture_files_remain(sandbox.path());
+}
+
+/// Fake `gh` that records each uploaded export's path, size, and session markers to `PI_SHARE_UPLOADS`.
+#[cfg(unix)]
+fn write_recording_gh_script(gh: &Path) {
+    std::fs::write(
+            gh,
+            "#!/usr/bin/env python3\nimport base64, json, os, sys, time\nif sys.argv[1:3] == ['auth', 'status']:\n    raise SystemExit(0)\ntime.sleep(0.3)\npath = sys.argv[4]\ntry:\n    with open(path, encoding='utf-8') as source:\n        html = source.read()\n    encoded = html.split('<script id=\\\"session-data\\\" type=\\\"application/json\\\">', 1)[1].split('</script>', 1)[0]\n    data = base64.b64decode(encoded).decode('utf-8')\n    record = {'path': path, 'length': len(html), 'markers': [marker for marker in ('share-session-a', 'share-session-b') if marker in data]}\nexcept OSError as error:\n    record = {'path': path, 'error': str(error)}\nwith open(os.environ['PI_SHARE_UPLOADS'], 'a', encoding='utf-8') as output:\n    output.write(json.dumps(record) + '\\n')\nprint('https://gist.github.com/alice/id')\n",
+        )
+        .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(gh, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+/// Share temp directories are cleaned up; only the fixture files stay in the sandbox.
+#[cfg(unix)]
+fn assert_only_fixture_files_remain(sandbox: &Path) {
+    let mut leftovers: Vec<_> = std::fs::read_dir(sandbox)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();

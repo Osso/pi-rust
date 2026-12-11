@@ -52,6 +52,26 @@ pub(super) async fn build_mode_with_settings(
     .await
 }
 
+pub(super) async fn build_mode_with_setup(
+    setup: TestModeSetup,
+) -> (
+    Rc<InteractiveMode>,
+    Rc<RefCell<CaptureTerminal>>,
+    Arc<pi_ai::providers::faux::FauxProviderHandle>,
+    tempfile::TempDir,
+) {
+    build_mode_with_extra_providers(
+        StaticResourceLoader::new(),
+        None,
+        SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+        Vec::new(),
+        serde_json::Map::new(),
+        false,
+        setup,
+    )
+    .await
+}
+
 pub(in super::super) async fn build_mode_with_persisted_session() -> (
     Rc<InteractiveMode>,
     Rc<RefCell<CaptureTerminal>>,
@@ -146,85 +166,93 @@ fn fixture_agent(faux: &pi_ai::providers::faux::FauxProviderHandle, session_mana
     .expect("agent")
 }
 
-fn fixture_runtime_factory(
-    loader: &Arc<dyn crate::core::resource_loader::ResourceLoader>,
+#[derive(Clone)]
+struct FixtureRuntimeParts {
+    loader: Arc<dyn crate::core::resource_loader::ResourceLoader>,
     initial_active_tool_names: Option<Vec<String>>,
-    settings: SettingsManager,
-    model_registry: &ModelRegistry,
-    faux: &Arc<pi_ai::providers::faux::FauxProviderHandle>,
+    settings: Arc<Mutex<SettingsManager>>,
+    model_registry: ModelRegistry,
+    faux: Arc<pi_ai::providers::faux::FauxProviderHandle>,
+    diagnostics: Vec<AgentSessionRuntimeDiagnostic>,
+}
+
+impl FixtureRuntimeParts {
+    fn create_runtime(
+        self,
+        request: CreateAgentSessionRuntimeOptions,
+    ) -> Result<CreateAgentSessionRuntimeResult, CallbackError> {
+        let services = AgentSessionServices {
+            cwd: request.cwd.clone(),
+            agent_dir: request.agent_dir.clone(),
+            auth_storage: self.model_registry.auth_storage().clone(),
+            model_registry: self.model_registry.clone(),
+            settings_manager: Arc::clone(&self.settings),
+            resource_loader: Arc::clone(&self.loader),
+            diagnostics: self.diagnostics.clone(),
+        };
+        let diagnostics = self.diagnostics.clone();
+        let session = AgentSession::new(self.session_config(request)).map_err(|error| error.to_string())?;
+        Ok(CreateAgentSessionRuntimeResult {
+            session,
+            services,
+            diagnostics,
+            model_fallback_message: None,
+        })
+    }
+
+    fn session_config(self, request: CreateAgentSessionRuntimeOptions) -> AgentSessionConfig {
+        AgentSessionConfig {
+            agent: fixture_agent(&self.faux, &request.session_manager),
+            session_manager: Arc::new(Mutex::new(request.session_manager)),
+            settings_manager: self.settings,
+            control_db_path: Some(js_format!("{}/control.sqlite", request.agent_dir)),
+            agent_dir: Some(request.agent_dir),
+            cwd: request.cwd,
+            scoped_models: Vec::new(),
+            resource_loader: self.loader,
+            model_registry: self.model_registry,
+            initial_active_tool_names: self.initial_active_tool_names,
+            allowed_tool_names: None,
+            excluded_tool_names: None,
+            permission_prompt_tool: None,
+            base_tools: Vec::new(),
+            custom_tools: Vec::new(),
+            custom_tool_definitions: Vec::new(),
+            multi_agent_runtime_role: None,
+            multi_agent_execution_capability: None,
+            thinking_phase_timeout_ms: None,
+            no_supervisor: None,
+            supervisor_decision_requester: None,
+            multi_agent_store: None,
+            multi_agent_agent_id: None,
+            multi_agent_parent_session_id: None,
+            multi_agent_requires_agent_id: false,
+            disable_runtime_coordination_inbound: false,
+            keep_runtime_liveness: false,
+            on_shared_channel_message_delivered: None,
+            extension_runner_ref: None,
+            session_start_event: request.session_start_event,
+        }
+    }
+}
+
+fn fixture_runtime_factory(
+    parts: FixtureRuntimeParts,
     setup: &TestModeSetup,
 ) -> crate::core::agent_session_runtime::CreateAgentSessionRuntimeFactory {
-    let model_registry = model_registry.clone();
-    let faux = faux.clone();
-    let loader = Arc::clone(loader);
-    let settings = Arc::new(Mutex::new(settings));
     let observer = setup.runtime_request_observer.clone();
     let failure = setup.runtime_factory_failure.clone();
-    let runtime_diagnostics = setup.runtime_diagnostics.clone();
     Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
         if let Some(observer) = &observer {
             observer(&request);
         }
-        let model_registry = model_registry.clone();
-        let faux = faux.clone();
-        let loader = Arc::clone(&loader);
-        let settings = Arc::clone(&settings);
-        let initial_active_tool_names = initial_active_tool_names.clone();
+        let parts = parts.clone();
         let failure = failure.clone();
-        let runtime_diagnostics = runtime_diagnostics.clone();
         Box::pin(async move {
             if let Some(failure) = failure.as_ref().and_then(|failure| failure.lock().unwrap().clone()) {
                 return Err(failure);
             }
-            let agent = fixture_agent(&faux, &request.session_manager);
-            let settings_manager = Arc::clone(&settings);
-            let session = AgentSession::new(AgentSessionConfig {
-                agent,
-                session_manager: Arc::new(Mutex::new(request.session_manager)),
-                settings_manager: Arc::clone(&settings_manager),
-                cwd: request.cwd.clone(),
-                scoped_models: Vec::new(),
-                resource_loader: Arc::clone(&loader),
-                model_registry: model_registry.clone(),
-                initial_active_tool_names,
-                allowed_tool_names: None,
-                excluded_tool_names: None,
-                permission_prompt_tool: None,
-                agent_dir: Some(request.agent_dir.clone()),
-                control_db_path: Some(js_format!("{}/control.sqlite", request.agent_dir)),
-                base_tools: Vec::new(),
-                custom_tools: Vec::new(),
-                custom_tool_definitions: Vec::new(),
-                multi_agent_runtime_role: None,
-                multi_agent_execution_capability: None,
-                thinking_phase_timeout_ms: None,
-                no_supervisor: None,
-                supervisor_decision_requester: None,
-                multi_agent_store: None,
-                multi_agent_agent_id: None,
-                multi_agent_parent_session_id: None,
-                multi_agent_requires_agent_id: false,
-                disable_runtime_coordination_inbound: false,
-                keep_runtime_liveness: false,
-                on_shared_channel_message_delivered: None,
-                extension_runner_ref: None,
-                session_start_event: request.session_start_event,
-            })
-            .map_err(|error| error.to_string())?;
-            Ok(CreateAgentSessionRuntimeResult {
-                session,
-                services: AgentSessionServices {
-                    cwd: request.cwd,
-                    agent_dir: request.agent_dir,
-                    auth_storage: model_registry.auth_storage().clone(),
-                    model_registry,
-                    settings_manager,
-                    resource_loader: loader,
-                    diagnostics: runtime_diagnostics.clone(),
-                },
-                diagnostics: runtime_diagnostics,
-                model_fallback_message: None,
-            })
+            parts.create_runtime(request)
         }) as pi_ai::request::BoxFuture<'static, Result<CreateAgentSessionRuntimeResult, CallbackError>>
     }) as crate::core::agent_session_runtime::CreateAgentSessionRuntimeFactory
 }
@@ -261,14 +289,15 @@ pub(super) async fn build_mode_with_extra_providers(
         scripted_registry::register_scripted_provider(&model_registry, provider);
     }
 
-    let factory = fixture_runtime_factory(
-        &loader,
+    let parts = FixtureRuntimeParts {
+        loader,
         initial_active_tool_names,
-        settings,
-        &model_registry,
-        &faux,
-        &setup,
-    );
+        settings: Arc::new(Mutex::new(settings)),
+        model_registry,
+        faux: faux.clone(),
+        diagnostics: setup.runtime_diagnostics.clone(),
+    };
+    let factory = fixture_runtime_factory(parts, &setup);
     let session_manager = if persist_session {
         let session_dir = Path::new(&cwd).join("sessions").display().to_string();
         SessionManager::create(&JsString::from(&cwd), Some(&JsString::from(&session_dir)), None)
@@ -310,6 +339,66 @@ pub(super) async fn build_mode_with_extra_providers(
     )
     .expect("interactive mode");
     (mode, terminal, faux, temp)
+}
+
+/// A pair of notifications: the held code signals `entered`, then waits for `release`.
+#[derive(Clone)]
+pub(super) struct NotifyGate {
+    pub(super) entered: Arc<tokio::sync::Notify>,
+    pub(super) release: Arc<tokio::sync::Notify>,
+}
+
+impl NotifyGate {
+    pub(super) fn new() -> Self {
+        Self {
+            entered: Arc::new(tokio::sync::Notify::new()),
+            release: Arc::new(tokio::sync::Notify::new()),
+        }
+    }
+
+    pub(super) async fn hold(&self) {
+        self.entered.notify_one();
+        self.release.notified().await;
+    }
+
+    pub(super) async fn wait_entered(&self) {
+        tokio::time::timeout(Duration::from_secs(5), self.entered.notified())
+            .await
+            .unwrap();
+    }
+}
+
+/// Resource loader that carries one extension built from `factory`, registered at `path`.
+pub(super) async fn single_extension_loader(
+    factory: crate::core::extensions::ExtensionFactory,
+    path: &str,
+) -> Arc<StaticResourceLoader> {
+    let runtime = crate::core::extensions::create_extension_runtime();
+    let extension = crate::core::extensions::load_extension_from_factory(
+        factory,
+        &"/tmp".into(),
+        Arc::new(crate::core::event_bus::EventBusController::new()),
+        runtime.clone(),
+        &path.into(),
+    )
+    .await
+    .unwrap();
+    Arc::new(StaticResourceLoader {
+        extensions: Some(crate::core::extensions::LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime,
+        }),
+        ..Default::default()
+    })
+}
+
+/// Types `text` into the editor and presses Enter, processing input after each step.
+pub(super) fn type_and_submit(mode: &InteractiveMode, terminal: &RefCell<CaptureTerminal>, text: &str) {
+    terminal.borrow_mut().send_input(text);
+    mode.ui.process_events();
+    terminal.borrow_mut().send_input("\r");
+    mode.ui.process_events();
 }
 
 pub(super) fn js_path(path: &Path) -> JsString {

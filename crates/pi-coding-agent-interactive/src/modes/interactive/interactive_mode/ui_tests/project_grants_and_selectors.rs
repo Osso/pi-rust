@@ -35,28 +35,11 @@ async fn build_grants_mode(
         observed.lock().unwrap().push((session, fields.clone()));
         Box::pin(async move { Ok(grant_fixture_response(&fields, network_available)) })
     });
-    let runtime = crate::core::extensions::create_extension_runtime();
     let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
         let result = crate::bundled_extensions::session_grants::register_with_provider(api, Arc::clone(&provider));
         Box::pin(async move { result })
     });
-    let extension = crate::core::extensions::load_extension_from_factory(
-        factory,
-        &"/tmp".into(),
-        Arc::new(crate::core::event_bus::EventBusController::new()),
-        runtime.clone(),
-        &"/tmp/grants-extension".into(),
-    )
-    .await
-    .unwrap();
-    let loader = Arc::new(StaticResourceLoader {
-        extensions: Some(crate::core::extensions::LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: Vec::new(),
-            runtime,
-        }),
-        ..Default::default()
-    });
+    let loader = single_extension_loader(factory, "/tmp/grants-extension").await;
     let (mode, terminal, _faux, temp) = build_mode_with_loader(loader, None).await;
     (mode, terminal, temp, calls)
 }
@@ -64,10 +47,7 @@ async fn build_grants_mode(
 async fn exercise_grants_command(network_available: bool, navigation: &[&str], expected: Vec<Value>) {
     let (mode, terminal, _temp, calls) = build_grants_mode(network_available).await;
     let mut events = start(&mode).await;
-    terminal.borrow_mut().send_input("/grants");
-    mode.ui.process_events();
-    terminal.borrow_mut().send_input("\r");
-    mode.ui.process_events();
+    type_and_submit(&mode, &terminal, "/grants");
     let network_text = if network_available {
         "Revoke all grants"
     } else {
@@ -90,6 +70,11 @@ async fn exercise_grants_command(network_available: bool, navigation: &[&str], e
     })
     .await;
     assert!(output.contains("Session grants revoked"), "{output:?}");
+    assert_grant_calls(&mode, &calls, expected);
+}
+
+/// Every grant request carried the current session id, and the request fields match `expected`.
+fn assert_grant_calls(mode: &InteractiveMode, calls: &GrantCalls, expected: Vec<Value>) {
     let calls = calls.lock().unwrap();
     assert_eq!(
         calls.iter().map(|(_, fields)| fields.clone()).collect::<Vec<_>>(),

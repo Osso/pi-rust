@@ -10,69 +10,8 @@ async fn session_transition_stops_outgoing_working_loader() {
 async fn exercise_session_transition_stops_outgoing_working_loader() {
     let mut observations = Vec::new();
     for resume in [false, true] {
-        let switch_entered = Arc::new(tokio::sync::Notify::new());
-        let switch_release = Arc::new(tokio::sync::Notify::new());
-        let loader = held_session_switch_loader(switch_entered.clone(), switch_release.clone()).await;
-        let (mode, terminal, faux, temp) = build_mode_with_loader(loader, None).await;
-        let mut events = start(&mode).await;
-        let model_entered = Arc::new(tokio::sync::Notify::new());
-        let model_release = Arc::new(tokio::sync::Notify::new());
-        faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new({
-            let entered = model_entered.clone();
-            let release = model_release.clone();
-            move |_, _, _, _| {
-                let entered = entered.clone();
-                let release = release.clone();
-                Box::pin(async move {
-                    entered.notify_one();
-                    release.notified().await;
-                    Ok(faux_assistant_message("outgoing response", Default::default()))
-                })
-            }
-        }))]);
-        let outgoing = mode.session();
-        let outgoing_id = outgoing.session_id();
-        let ctx = outgoing.extension_runner().create_command_context();
-        let prompt =
-            tokio::task::spawn_local(async move { outgoing.prompt("start working", PromptOptions::default()).await });
-        tokio::time::timeout(Duration::from_secs(5), model_entered.notified())
-            .await
-            .unwrap();
-        pump(&mode, &mut events, &terminal, |_| {
-            status_text(&mode).contains("Thinking...")
-        })
-        .await;
-        assert!(mode.session().is_streaming());
-        let working_loader = mode.loading_animation.borrow().as_ref().unwrap().clone();
-        assert_eq!(working_loader_state(&mode, &working_loader), (false, false, false));
-
-        let transition = if resume {
-            let target = write_resume_test_session(&mode.cwd(), &js_path(&temp.path().join("targets")), false);
-            ctx.switch_session(target, None)
-        } else {
-            ctx.new_session(None)
-        };
-        let transition = tokio::task::spawn_local(transition);
-        mode.handle_ui_requests().await;
-        tokio::time::timeout(Duration::from_secs(5), switch_entered.notified())
-            .await
-            .unwrap();
-        assert_eq!(mode.session().session_id(), outgoing_id);
-        let before = working_loader_state(&mode, &working_loader);
-        switch_release.notify_one();
-        pump(&mode, &mut events, &terminal, |_| transition.is_finished()).await;
-        assert!(!transition.await.unwrap().unwrap().cancelled);
-        assert_ne!(mode.session().session_id(), outgoing_id);
-        assert!(!mode.session().is_streaming());
-        let after = working_loader_state(&mode, &working_loader);
+        let (before, after) = observe_transition_loader_state(resume).await;
         observations.push((if resume { "resume" } else { "new" }, before, after));
-
-        model_release.notify_one();
-        let _outgoing_result = tokio::time::timeout(Duration::from_secs(5), prompt)
-            .await
-            .unwrap()
-            .unwrap();
-        mode.stop().unwrap();
     }
     let cleared = (true, true, true);
     assert_eq!(
@@ -82,7 +21,91 @@ async fn exercise_session_transition_stops_outgoing_working_loader() {
     );
 }
 
-fn working_loader_state(mode: &Rc<InteractiveMode>, loader: &ComponentRef) -> (bool, bool, bool) {
+type LoaderState = (bool, bool, bool);
+
+/// Holds a streaming prompt and a session switch, returning the working loader state around the switch.
+async fn observe_transition_loader_state(resume: bool) -> (LoaderState, LoaderState) {
+    let switch_gate = NotifyGate::new();
+    let loader = held_session_switch_loader(switch_gate.clone()).await;
+    let (mode, terminal, faux, temp) = build_mode_with_loader(loader, None).await;
+    let mut events = start(&mode).await;
+    let model_gate = NotifyGate::new();
+    faux.set_responses(vec![held_outgoing_response(model_gate.clone())]);
+    let outgoing = mode.session();
+    let outgoing_id = outgoing.session_id();
+    let ctx = outgoing.extension_runner().create_command_context();
+    let prompt =
+        tokio::task::spawn_local(async move { outgoing.prompt("start working", PromptOptions::default()).await });
+    model_gate.wait_entered().await;
+    let working_loader = wait_for_working_loader(&mode, &mut events, &terminal).await;
+
+    let transition = tokio::task::spawn_local(start_session_transition(&ctx, &mode, temp.path(), resume));
+    mode.handle_ui_requests().await;
+    switch_gate.wait_entered().await;
+    assert_eq!(mode.session().session_id(), outgoing_id);
+    let before = working_loader_state(&mode, &working_loader);
+    switch_gate.release.notify_one();
+    pump(&mode, &mut events, &terminal, |_| transition.is_finished()).await;
+    assert!(!transition.await.unwrap().unwrap().cancelled);
+    assert_ne!(mode.session().session_id(), outgoing_id);
+    assert!(!mode.session().is_streaming());
+    let after = working_loader_state(&mode, &working_loader);
+
+    release_outgoing_prompt(&model_gate, prompt).await;
+    mode.stop().unwrap();
+    (before, after)
+}
+
+/// Lets the held outgoing response finish; its result is irrelevant after the switch.
+async fn release_outgoing_prompt(
+    model_gate: &NotifyGate,
+    prompt: tokio::task::JoinHandle<Result<(), AgentSessionError>>,
+) {
+    model_gate.release.notify_one();
+    let _outgoing_result = tokio::time::timeout(Duration::from_secs(5), prompt)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+/// Waits for the streaming prompt's "Thinking..." loader and checks it is live.
+async fn wait_for_working_loader(
+    mode: &Rc<InteractiveMode>,
+    events: &mut tokio::sync::mpsc::UnboundedReceiver<SessionDisplayEvent>,
+    terminal: &Rc<RefCell<CaptureTerminal>>,
+) -> ComponentRef {
+    pump(mode, events, terminal, |_| status_text(mode).contains("Thinking...")).await;
+    assert!(mode.session().is_streaming());
+    let working_loader = mode.loading_animation.borrow().as_ref().unwrap().clone();
+    assert_eq!(working_loader_state(mode, &working_loader), (false, false, false));
+    working_loader
+}
+
+fn start_session_transition(
+    ctx: &crate::core::extensions::ExtensionCommandContext,
+    mode: &InteractiveMode,
+    temp: &Path,
+    resume: bool,
+) -> BoxFuture<'static, Result<SessionTransitionResult, HandlerError>> {
+    if resume {
+        let target = write_resume_test_session(&mode.cwd(), &js_path(&temp.join("targets")), false);
+        ctx.switch_session(target, None)
+    } else {
+        ctx.new_session(None)
+    }
+}
+
+fn held_outgoing_response(gate: NotifyGate) -> pi_ai::providers::faux::FauxResponseStep {
+    pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+        let gate = gate.clone();
+        Box::pin(async move {
+            gate.hold().await;
+            Ok(faux_assistant_message("outgoing response", Default::default()))
+        })
+    }))
+}
+
+fn working_loader_state(mode: &Rc<InteractiveMode>, loader: &ComponentRef) -> LoaderState {
     let running = loader
         .borrow_mut()
         .as_any_mut()
@@ -97,24 +120,17 @@ fn working_loader_state(mode: &Rc<InteractiveMode>, loader: &ComponentRef) -> (b
     )
 }
 
-async fn held_session_switch_loader(
-    entered: Arc<tokio::sync::Notify>,
-    release: Arc<tokio::sync::Notify>,
-) -> Arc<StaticResourceLoader> {
+async fn held_session_switch_loader(gate: NotifyGate) -> Arc<StaticResourceLoader> {
     use crate::core::extensions::{ExtensionContext, SessionBeforeSwitchEvent, SessionBeforeSwitchResult};
-    let runtime = crate::core::extensions::create_extension_runtime();
     let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
-        let entered = entered.clone();
-        let release = release.clone();
+        let gate = gate.clone();
         api.on_session_before_switch(
             move |_: SessionBeforeSwitchEvent,
                   _: ExtensionContext|
                   -> BoxFuture<'static, Result<Option<SessionBeforeSwitchResult>, HandlerError>> {
-                let entered = entered.clone();
-                let release = release.clone();
+                let gate = gate.clone();
                 Box::pin(async move {
-                    entered.notify_one();
-                    release.notified().await;
+                    gate.hold().await;
                     Ok(None)
                 })
             },
@@ -122,23 +138,7 @@ async fn held_session_switch_loader(
         .unwrap();
         Box::pin(async { Ok(()) })
     });
-    let extension = crate::core::extensions::load_extension_from_factory(
-        factory,
-        &"/tmp".into(),
-        Arc::new(crate::core::event_bus::EventBusController::new()),
-        runtime.clone(),
-        &"/tmp/held-session-switch".into(),
-    )
-    .await
-    .unwrap();
-    Arc::new(StaticResourceLoader {
-        extensions: Some(crate::core::extensions::LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: Vec::new(),
-            runtime,
-        }),
-        ..Default::default()
-    })
+    single_extension_loader(factory, "/tmp/held-session-switch").await
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -182,10 +182,7 @@ async fn resume_selector_switches_to_the_selected_session() {
             let target_file = target.get_session_file().expect("target file");
             assert!(exists_sync(target_file));
 
-            terminal.borrow_mut().send_input("/resume");
-            mode.ui.process_events();
-            terminal.borrow_mut().send_input("\r");
-            mode.ui.process_events();
+            type_and_submit(&mode, &terminal, "/resume");
             pump(&mode, &mut events, &terminal, |output| {
                 output.contains("Resume Session")
             })
@@ -221,26 +218,17 @@ async fn resume_selector_switches_to_the_selected_session() {
         .await;
 }
 
-async fn default_footer_loader_with_held_resume_start(
-    entered: Arc<tokio::sync::Notify>,
-    release: Arc<tokio::sync::Notify>,
-) -> Arc<StaticResourceLoader> {
-    use crate::core::extensions::{
-        ExtensionContext, ExtensionFactory, LoadExtensionsResult, SessionStartEvent, SessionStartReason,
-        create_extension_runtime, load_extension_from_factory,
-    };
+async fn default_footer_loader_with_held_resume_start(gate: NotifyGate) -> Arc<StaticResourceLoader> {
+    use crate::core::extensions::{ExtensionContext, ExtensionFactory, SessionStartEvent, SessionStartReason};
     use pi_coding_agent_extensions::bundled_extensions::default_footer::default_footer_extension;
 
     let factory: ExtensionFactory = Arc::new(move |api| {
-        let entered = entered.clone();
-        let release = release.clone();
+        let gate = gate.clone();
         let result = api.on_session_start(move |event: SessionStartEvent, _ctx: ExtensionContext| {
-            let entered = entered.clone();
-            let release = release.clone();
+            let gate = gate.clone();
             Box::pin(async move {
                 if event.reason == SessionStartReason::Resume {
-                    entered.notify_one();
-                    release.notified().await;
+                    gate.hold().await;
                 }
                 Ok(None)
             }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
@@ -251,24 +239,7 @@ async fn default_footer_loader_with_held_resume_start(
                 .and_then(|()| default_footer_extension(api, &Default::default())),
         ))
     });
-    let runtime = create_extension_runtime();
-    let extension = load_extension_from_factory(
-        factory,
-        &"/tmp".into(),
-        Arc::new(crate::core::event_bus::EventBusController::new()),
-        runtime.clone(),
-        &"<first-party:default-footer>".into(),
-    )
-    .await
-    .unwrap();
-    Arc::new(StaticResourceLoader {
-        extensions: Some(LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: Vec::new(),
-            runtime,
-        }),
-        ..Default::default()
-    })
+    single_extension_loader(factory, "<first-party:default-footer>").await
 }
 
 fn write_resume_footer_target(cwd: &JsString, session_dir: &JsString) -> JsString {
@@ -296,9 +267,8 @@ fn write_resume_footer_target(cwd: &JsString, session_dir: &JsString) -> JsStrin
 async fn resume_never_renders_core_stats_between_default_footers() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let entered = Arc::new(tokio::sync::Notify::new());
-            let release = Arc::new(tokio::sync::Notify::new());
-            let loader = default_footer_loader_with_held_resume_start(entered.clone(), release.clone()).await;
+            let gate = NotifyGate::new();
+            let loader = default_footer_loader_with_held_resume_start(gate.clone()).await;
             let (mode, terminal, _faux, temp) = build_mode_with_loader(loader, None).await;
             let _events = start_ui(&mode).await;
             mode.handle_ui_requests().await;
@@ -315,13 +285,11 @@ async fn resume_never_renders_core_stats_between_default_footers() {
                 let mode = mode.clone();
                 async move { mode.handle_resume_session(&target, None).await.unwrap() }
             });
-            tokio::time::timeout(Duration::from_secs(5), entered.notified())
-                .await
-                .expect("resumed session started binding extensions");
+            gate.wait_entered().await;
             mode.ui.flush_pending_renders().unwrap();
             assert!(terminal.borrow().output().contains("footer target reply"));
 
-            release.notify_one();
+            gate.release.notify_one();
             let result = tokio::time::timeout(Duration::from_secs(5), resume)
                 .await
                 .unwrap()
@@ -401,10 +369,7 @@ async fn logout_selector_removes_the_stored_api_key() {
             let mut events = start(&mode).await;
             pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
 
-            terminal.borrow_mut().send_input("/logout");
-            mode.ui.process_events();
-            terminal.borrow_mut().send_input("\r");
-            mode.ui.process_events();
+            type_and_submit(&mode, &terminal, "/logout");
             pump(&mode, &mut events, &terminal, |output| output.contains("faux")).await;
 
             terminal.borrow_mut().send_input("\r");

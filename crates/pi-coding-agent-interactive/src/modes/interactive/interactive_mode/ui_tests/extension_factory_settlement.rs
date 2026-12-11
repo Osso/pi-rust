@@ -16,6 +16,17 @@ impl ExtensionUiComponent for AsyncEditorForm {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SettlementCase {
+    overlay: bool,
+    early: bool,
+    reject: bool,
+}
+
+type FactoryRelease = tokio::sync::oneshot::Sender<Result<(), JsString>>;
+type FactoryPending = tokio::sync::oneshot::Receiver<Result<(), JsString>>;
+type CustomResult = Result<Option<pi_js_compat::js_json::JsValue>, CallbackError>;
+
 #[tokio::test(flavor = "current_thread")]
 async fn extension_ui_async_factory_settlement_orders_mount_restore_and_early_done() {
     tokio::task::LocalSet::new()
@@ -24,7 +35,8 @@ async fn extension_ui_async_factory_settlement_orders_mount_restore_and_early_do
             let _events = start(&mode).await;
             for overlay in [false, true] {
                 for (early, reject) in [(false, false), (false, true), (true, false), (true, true)] {
-                    assert_async_factory_settlement(&mode, &terminal, overlay, early, reject).await;
+                    let case = SettlementCase { overlay, early, reject };
+                    assert_async_factory_settlement(&mode, &terminal, case).await;
                 }
             }
         })
@@ -34,103 +46,124 @@ async fn extension_ui_async_factory_settlement_orders_mount_restore_and_early_do
 async fn assert_async_factory_settlement(
     mode: &InteractiveMode,
     terminal: &RefCell<CaptureTerminal>,
-    overlay: bool,
-    early: bool,
-    reject: bool,
+    case: SettlementCase,
 ) {
     mode.editor().borrow_mut().set_text(&JsString::from("before")).unwrap();
     let editor = mode.ui.get_focused_component().unwrap();
     let (release, pending) = tokio::sync::oneshot::channel::<Result<(), JsString>>();
-    let pending = Arc::new(std::sync::Mutex::new(Some(pending)));
     let handles = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted = handles.clone();
     let disposed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let counted_disposal = disposed.clone();
     let ui = mode.ui_context();
-    let mut result = Some(ui.custom(
-        Arc::new(move |context, done| {
-            let pending = pending.lock().unwrap().take().unwrap();
-            let disposed = counted_disposal.clone();
-            if early {
-                done.call(Some(pi_js_compat::js_json!("early")));
-            }
-            Ok(Box::pin(async move {
-                pending.await.unwrap()?;
-                let component: Box<dyn ExtensionUiComponent> = Box::new(AsyncEditorForm {
-                    form: LocalEditorForm {
-                        editor: RefCell::new(pi_tui::components::editor::Editor::new(
-                            Rc::new(context.tui),
-                            crate::modes::interactive::theme::get_editor_theme(),
-                            pi_tui::components::editor::EditorOptions::default(),
-                        )),
-                        done,
-                    },
-                    disposed,
-                });
-                Ok(component)
-            }))
-        }),
-        Some(ExtensionUiCustomOptions {
-            overlay: Some(overlay),
-            on_handle: Some(Arc::new(move |_| {
-                counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            })),
-            ..Default::default()
-        }),
-    ));
+    let result = ui.custom(
+        async_editor_factory(pending, case.early, disposed.clone()),
+        Some(counting_custom_options(case.overlay, handles.clone())),
+    );
     assert_pending_factory_keeps_editor(mode, terminal, &editor, ui.as_ref()).await;
-    let early_result = if early {
-        Some(result.take().unwrap().await)
+    if case.early {
+        let early_result = result.await;
+        release_factory(release, case.reject).await;
+        assert_eq!(early_result.unwrap(), Some(pi_js_compat::js_json!("early")));
+        assert_editor_restored(mode, &editor, "during", "late settlement must not restore twice");
     } else {
-        None
-    };
-    release
-        .send(if reject {
-            Err(JsString::from("async failure"))
-        } else {
-            Ok(())
-        })
-        .unwrap();
-    tokio::task::yield_now().await;
-    tokio::task::yield_now().await;
-    if early {
-        assert_eq!(early_result.unwrap().unwrap(), Some(pi_js_compat::js_json!("early")));
-        assert!(!mode.ui.has_overlay_entries());
-        assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-        assert_eq!(
-            mode.editor().borrow().get_text().unwrap(),
-            "during",
-            "late settlement must not restore twice"
-        );
-    } else if reject {
-        assert_eq!(result.take().unwrap().await, Err(CallbackError::new("async failure")));
-        assert!(!mode.ui.has_overlay_entries());
-        assert!(Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-        assert_eq!(
-            mode.editor().borrow().get_text().unwrap(),
-            if overlay { "during" } else { "before" }
-        );
-    } else {
-        assert_eq!(mode.ui.has_overlay_entries(), overlay);
-        assert!(!Rc::ptr_eq(&editor, &mode.ui.get_focused_component().unwrap()));
-        terminal.borrow_mut().writes.clear();
-        mode.ui.render_now().unwrap();
-        terminal.borrow_mut().send_input("\r");
-        mode.ui.process_events();
-        assert_eq!(result.take().unwrap().await.unwrap(), Some(pi_js_compat::js_json!("")));
-        assert_eq!(
-            mode.editor().borrow().get_text().unwrap(),
-            if overlay { "during" } else { "before" }
-        );
+        release_factory(release, case.reject).await;
+        settle_released_factory(mode, terminal, &editor, result, case).await;
     }
+    assert_settlement_counts(mode, case, &disposed, &handles);
+}
+
+fn async_editor_factory(
+    pending: FactoryPending,
+    early: bool,
+    disposed: Arc<std::sync::atomic::AtomicUsize>,
+) -> crate::core::extensions::types::ExtensionUiCustomFactory {
+    let pending = Arc::new(std::sync::Mutex::new(Some(pending)));
+    Arc::new(move |context, done| {
+        let pending = pending.lock().unwrap().take().unwrap();
+        let disposed = disposed.clone();
+        if early {
+            done.call(Some(pi_js_compat::js_json!("early")));
+        }
+        Ok(Box::pin(async move {
+            pending.await.unwrap()?;
+            let form = LocalEditorForm {
+                editor: RefCell::new(pi_tui::components::editor::Editor::new(
+                    Rc::new(context.tui),
+                    crate::modes::interactive::theme::get_editor_theme(),
+                    pi_tui::components::editor::EditorOptions::default(),
+                )),
+                done,
+            };
+            let component: Box<dyn ExtensionUiComponent> = Box::new(AsyncEditorForm { form, disposed });
+            Ok(component)
+        }))
+    })
+}
+
+fn counting_custom_options(overlay: bool, handles: Arc<std::sync::atomic::AtomicUsize>) -> ExtensionUiCustomOptions {
+    ExtensionUiCustomOptions {
+        overlay: Some(overlay),
+        on_handle: Some(Arc::new(move |_| {
+            handles.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })),
+        ..Default::default()
+    }
+}
+
+async fn release_factory(release: FactoryRelease, reject: bool) {
+    let outcome = if reject {
+        Err(JsString::from("async failure"))
+    } else {
+        Ok(())
+    };
+    release.send(outcome).unwrap();
+    tokio::task::yield_now().await;
+    tokio::task::yield_now().await;
+}
+
+async fn settle_released_factory(
+    mode: &InteractiveMode,
+    terminal: &RefCell<CaptureTerminal>,
+    editor: &ComponentRef,
+    result: impl std::future::Future<Output = CustomResult>,
+    case: SettlementCase,
+) {
+    let restored_text = if case.overlay { "during" } else { "before" };
+    if case.reject {
+        assert_eq!(result.await, Err(CallbackError::new("async failure")));
+        assert_editor_restored(mode, editor, restored_text, "rejected factory restores the editor");
+        return;
+    }
+    assert_eq!(mode.ui.has_overlay_entries(), case.overlay);
+    assert!(!Rc::ptr_eq(editor, &mode.ui.get_focused_component().unwrap()));
+    terminal.borrow_mut().writes.clear();
+    mode.ui.render_now().unwrap();
+    terminal.borrow_mut().send_input("\r");
+    mode.ui.process_events();
+    assert_eq!(result.await.unwrap(), Some(pi_js_compat::js_json!("")));
+    assert_eq!(mode.editor().borrow().get_text().unwrap(), restored_text);
+}
+
+fn assert_editor_restored(mode: &InteractiveMode, editor: &ComponentRef, text: &str, message: &str) {
+    assert!(!mode.ui.has_overlay_entries());
+    assert!(Rc::ptr_eq(editor, &mode.ui.get_focused_component().unwrap()));
+    assert_eq!(mode.editor().borrow().get_text().unwrap(), text, "{message}");
+}
+
+fn assert_settlement_counts(
+    mode: &InteractiveMode,
+    case: SettlementCase,
+    disposed: &std::sync::atomic::AtomicUsize,
+    handles: &std::sync::atomic::AtomicUsize,
+) {
+    let mounted = !case.early && !case.reject;
     assert_eq!(
         disposed.load(std::sync::atomic::Ordering::SeqCst),
-        usize::from(!early && !reject),
+        usize::from(mounted),
         "unmounted components must not receive dispose"
     );
     assert_eq!(
         handles.load(std::sync::atomic::Ordering::SeqCst),
-        usize::from(overlay && !early && !reject)
+        usize::from(case.overlay && mounted)
     );
     assert!(!mode.ui.has_overlay_entries());
 }
@@ -175,6 +208,34 @@ async fn exercise_extension_ui_retained_done_after_rejection_preserves_unrelated
 
 async fn assert_retained_done_after_rejection(mode: &InteractiveMode, overlay: bool, synchronous: bool) {
     mode.editor().borrow_mut().set_text(&JsString::from("before")).unwrap();
+    let done = reject_custom_and_retain_done(mode, overlay, synchronous).await;
+    mode.editor()
+        .borrow_mut()
+        .set_text(&JsString::from("after rejection"))
+        .unwrap();
+    let unrelated = overlay.then(|| {
+        mode.extension_factory_context()
+            .tui
+            .show_overlay(Box::new(StaticWidget), None)
+    });
+    done.call(None);
+    assert_eq!(
+        mode.ui.has_overlay_entries(),
+        overlay,
+        "Done after rejection must preserve unrelated overlays"
+    );
+    if let Some(unrelated) = unrelated {
+        assert!(unrelated.is_focused());
+        unrelated.hide();
+    }
+    assert_eq!(
+        mode.editor().borrow().get_text().unwrap(),
+        if overlay { "after rejection" } else { "before" }
+    );
+    assert_second_done_is_ignored(mode, &done);
+}
+
+async fn reject_custom_and_retain_done(mode: &InteractiveMode, overlay: bool, synchronous: bool) -> ExtensionUiDone {
     let retained = Rc::new(RefCell::new(None::<ExtensionUiDone>));
     let saved = retained.clone();
     let (send, receive) = tokio::sync::oneshot::channel();
@@ -196,34 +257,10 @@ async fn assert_retained_done_after_rejection(mode: &InteractiveMode, overlay: b
     .unwrap();
     tokio::task::yield_now().await;
     assert_eq!(receive.await.unwrap(), Err(CallbackError::new("rejected")));
-    mode.editor()
-        .borrow_mut()
-        .set_text(&JsString::from("after rejection"))
-        .unwrap();
-    let unrelated = if overlay {
-        Some(
-            mode.extension_factory_context()
-                .tui
-                .show_overlay(Box::new(StaticWidget), None),
-        )
-    } else {
-        None
-    };
-    let done = retained.borrow().clone().unwrap();
-    done.call(None);
-    assert_eq!(
-        mode.ui.has_overlay_entries(),
-        overlay,
-        "Done after rejection must preserve unrelated overlays"
-    );
-    if let Some(unrelated) = unrelated {
-        assert!(unrelated.is_focused());
-        unrelated.hide();
-    }
-    assert_eq!(
-        mode.editor().borrow().get_text().unwrap(),
-        if overlay { "after rejection" } else { "before" }
-    );
+    retained.borrow().clone().unwrap()
+}
+
+fn assert_second_done_is_ignored(mode: &InteractiveMode, done: &ExtensionUiDone) {
     mode.editor()
         .borrow_mut()
         .set_text(&JsString::from("after close"))

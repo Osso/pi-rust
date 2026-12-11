@@ -18,10 +18,7 @@ async fn fork_selector_forks_from_the_selected_user_message() {
             })
             .await;
 
-            terminal.borrow_mut().send_input("/fork");
-            mode.ui.process_events();
-            terminal.borrow_mut().send_input("\r");
-            mode.ui.process_events();
+            type_and_submit(&mode, &terminal, "/fork");
             pump(&mode, &mut events, &terminal, |output| {
                 output.contains("Fork from Message")
             })
@@ -151,10 +148,7 @@ async fn scoped_models_selector_updates_session_scope_and_persists_selection() {
             let mut events = start(&mode).await;
             pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
 
-            terminal.borrow_mut().send_input("/scoped-models");
-            mode.ui.process_events();
-            terminal.borrow_mut().send_input("\r");
-            mode.ui.process_events();
+            type_and_submit(&mode, &terminal, "/scoped-models");
             let output = pump(&mode, &mut events, &terminal, |output| {
                 output.contains("Model Configuration")
             })
@@ -224,10 +218,7 @@ async fn scoped_models_selector_preserves_thinking_levels_when_toggling_and_savi
 
             let mut events = start(&mode).await;
             pump(&mode, &mut events, &terminal, |output| output.contains("faux-1")).await;
-            terminal.borrow_mut().send_input("/scoped-models");
-            mode.ui.process_events();
-            terminal.borrow_mut().send_input("\r");
-            mode.ui.process_events();
+            type_and_submit(&mode, &terminal, "/scoped-models");
             let output = pump(&mode, &mut events, &terminal, |output| {
                 output.contains("Model Configuration")
             })

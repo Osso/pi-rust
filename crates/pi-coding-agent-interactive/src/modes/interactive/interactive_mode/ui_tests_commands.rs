@@ -242,14 +242,7 @@ fn import_case(case: &str) -> (Value, std::path::PathBuf, String) {
     )
     .unwrap();
     let path = root.path().join("imported session.jsonl");
-    let stored_cwd = if case.starts_with("cwd-") {
-        cwd.join("deleted-project")
-    } else {
-        cwd.clone()
-    };
-    let header = json!({"type":"session","version":3,"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","timestamp":"1970-01-01T00:00:00.000Z","cwd":stored_cwd});
-    let message = json!({"type":"message","id":"abc12345","parentId":null,"timestamp":"1970-01-01T00:00:00.000Z","message":{"role":"user","content":"Imported content","timestamp":0}});
-    let bytes = format!("{header}\n{message}\n");
+    let bytes = import_session_bytes(&cwd, case);
     if case != "missing" {
         std::fs::write(&path, &bytes).unwrap();
     }
@@ -259,18 +252,34 @@ fn import_case(case: &str) -> (Value, std::path::PathBuf, String) {
         .output()
         .unwrap();
     let actual = result(&output, "IMPORT_RESULT ");
-    let exit = if matches!(case, "factory" | "factory-string" | "factory-object" | "memory") {
-        1
-    } else {
-        0
-    };
-    assert_eq!(output.status.code(), Some(exit), "{case}: {output:?}");
+    assert_eq!(output.status.code(), Some(import_exit_code(case)), "{case}: {output:?}");
     if case == "missing" {
         assert!(!path.exists());
     } else {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), bytes);
     }
     (actual, path, bytes)
+}
+
+/// One-message session JSONL; `cwd-*` cases store a cwd that does not exist.
+fn import_session_bytes(cwd: &Path, case: &str) -> String {
+    let stored_cwd = if case.starts_with("cwd-") {
+        cwd.join("deleted-project")
+    } else {
+        cwd.to_path_buf()
+    };
+    let header = json!({"type":"session","version":3,"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","timestamp":"1970-01-01T00:00:00.000Z","cwd":stored_cwd});
+    let message = json!({"type":"message","id":"abc12345","parentId":null,"timestamp":"1970-01-01T00:00:00.000Z","message":{"role":"user","content":"Imported content","timestamp":0}});
+    format!("{header}\n{message}\n")
+}
+
+/// Fatal import failures exit the child with status 1.
+fn import_exit_code(case: &str) -> i32 {
+    if matches!(case, "factory" | "factory-string" | "factory-object" | "memory") {
+        1
+    } else {
+        0
+    }
 }
 
 #[test]
@@ -454,22 +463,12 @@ fn write_help_package(root: &Path) {
 fn help_case(case: &str) -> Value {
     let root = tempfile::tempdir().unwrap();
     write_help_package(root.path());
-    let changelog = if case == "changelog-empty" {
-        ""
-    } else if case == "changelog-refresh" {
-        "## [9.8.7]\n- Original guide [Old doc](docs/old.md)\n"
-    } else {
-        "## [9.8.7]\n- Latest guide\n\n## [1.2.3]\n- Middle\n\n## [1.0.0]\n- Old\n"
-    };
-    std::fs::write(root.path().join("CHANGELOG.md"), changelog).unwrap();
-    let bindings = if case == "hotkeys-custom" {
-        json!({"app.clear":["alt+x","ctrl+shift+z"],"tui.editor.cursorUp":[],"app.model.cycleForward":"f6"})
-    } else if case == "hotkeys-pipe" {
-        json!({"tui.editor.cursorLineStart":"|"})
-    } else {
-        json!({})
-    };
-    std::fs::write(root.path().join("keybindings.json"), bindings.to_string()).unwrap();
+    std::fs::write(root.path().join("CHANGELOG.md"), help_case_changelog(case)).unwrap();
+    std::fs::write(
+        root.path().join("keybindings.json"),
+        help_case_keybindings(case).to_string(),
+    )
+    .unwrap();
     let output = child("help_notices_child")
         .env("PI_PACKAGE_DIR", root.path())
         .env("PI_CODING_AGENT_DIR", root.path())
@@ -487,6 +486,26 @@ fn help_case(case: &str) -> Value {
         .unwrap();
     assert!(output.status.success(), "{case}: {output:?}");
     result(&output, "HELP_RESULT ")["output"].clone()
+}
+
+fn help_case_changelog(case: &str) -> &'static str {
+    if case == "changelog-empty" {
+        ""
+    } else if case == "changelog-refresh" {
+        "## [9.8.7]\n- Original guide [Old doc](docs/old.md)\n"
+    } else {
+        "## [9.8.7]\n- Latest guide\n\n## [1.2.3]\n- Middle\n\n## [1.0.0]\n- Old\n"
+    }
+}
+
+fn help_case_keybindings(case: &str) -> Value {
+    if case == "hotkeys-custom" {
+        json!({"app.clear":["alt+x","ctrl+shift+z"],"tui.editor.cursorUp":[],"app.model.cycleForward":"f6"})
+    } else if case == "hotkeys-pipe" {
+        json!({"tui.editor.cursorLineStart":"|"})
+    } else {
+        json!({})
+    }
 }
 
 #[cfg(target_os = "linux")]

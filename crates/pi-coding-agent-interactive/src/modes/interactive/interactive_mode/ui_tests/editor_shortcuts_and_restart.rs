@@ -98,56 +98,8 @@ async fn build_mode_with_restart_extension() -> (
     RestartOutcome,
     RestartCalls,
 ) {
-    let runtime = crate::core::extensions::create_extension_runtime();
     let outcome: RestartOutcome = Arc::new(Mutex::new(None));
-    let command_outcome = Arc::clone(&outcome);
-    let factory: crate::core::extensions::ExtensionFactory = Arc::new(move |api| {
-        let command_outcome = Arc::clone(&command_outcome);
-        api.register_command(
-            "restart-test",
-            None,
-            None,
-            Arc::new(
-                move |_args: JsString, ctx: crate::core::extensions::ExtensionCommandContext| {
-                    let command_outcome = Arc::clone(&command_outcome);
-                    Box::pin(async move {
-                        let result = match ctx.restart(Some(crate::core::extensions::types::RestartOptions {
-                            notice: None,
-                            process: None,
-                        })) {
-                            Ok(future) => future.await.map_err(|error| error.message),
-                            Err(error) => Err(error.message),
-                        };
-                        *command_outcome.lock().unwrap() = Some(result);
-                        Ok(())
-                    })
-                        as crate::core::extensions::BoxFuture<
-                            'static,
-                            Result<(), crate::core::extensions::HandlerError>,
-                        >
-                },
-            ),
-        )
-        .expect("restart command");
-        Box::pin(async { Ok(()) })
-    });
-    let extension = crate::core::extensions::load_extension_from_factory(
-        factory,
-        &JsString::from("/tmp"),
-        Arc::new(crate::core::event_bus::EventBusController::new()),
-        runtime.clone(),
-        &JsString::from("/tmp/restart-extension"),
-    )
-    .await
-    .expect("extension");
-    let loader = Arc::new(StaticResourceLoader {
-        extensions: Some(crate::core::extensions::LoadExtensionsResult {
-            extensions: vec![extension],
-            errors: Vec::new(),
-            runtime,
-        }),
-        ..Default::default()
-    }) as Arc<dyn crate::core::resource_loader::ResourceLoader>;
+    let loader = single_extension_loader(restart_command_factory(Arc::clone(&outcome)), "/tmp/restart-extension").await;
     let calls: RestartCalls = Arc::new(Mutex::new(Vec::new()));
     let (mode, terminal, _faux, temp) = build_mode_with_extra_providers(
         loader,
@@ -160,6 +112,43 @@ async fn build_mode_with_restart_extension() -> (
     )
     .await;
     (mode, terminal, temp, outcome, calls)
+}
+
+/// Registers `/restart-test`, which requests a restart and records its outcome.
+fn restart_command_factory(outcome: RestartOutcome) -> crate::core::extensions::ExtensionFactory {
+    Arc::new(move |api| {
+        let command_outcome = Arc::clone(&outcome);
+        api.register_command(
+            "restart-test",
+            None,
+            None,
+            Arc::new(
+                move |_args: JsString, ctx: crate::core::extensions::ExtensionCommandContext| {
+                    let command_outcome = Arc::clone(&command_outcome);
+                    Box::pin(async move {
+                        *command_outcome.lock().unwrap() = Some(request_restart(&ctx).await);
+                        Ok(())
+                    })
+                        as crate::core::extensions::BoxFuture<
+                            'static,
+                            Result<(), crate::core::extensions::HandlerError>,
+                        >
+                },
+            ),
+        )
+        .expect("restart command");
+        Box::pin(async { Ok(()) })
+    })
+}
+
+async fn request_restart(ctx: &crate::core::extensions::ExtensionCommandContext) -> Result<(), JsString> {
+    match ctx.restart(Some(crate::core::extensions::types::RestartOptions {
+        notice: None,
+        process: None,
+    })) {
+        Ok(future) => future.await.map_err(|error| error.message),
+        Err(error) => Err(error.message),
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -199,10 +188,7 @@ async fn command_restart_always_restarts_the_process_and_propagates_errors() {
                 }));
             }
 
-            terminal.borrow_mut().send_input("/restart-test");
-            mode.ui.process_events();
-            terminal.borrow_mut().send_input("\r");
-            mode.ui.process_events();
+            type_and_submit(&mode, &terminal, "/restart-test");
 
             let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
             while outcome.lock().unwrap().is_none() && tokio::time::Instant::now() < deadline {
