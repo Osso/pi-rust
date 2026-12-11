@@ -1,6 +1,7 @@
 //! QA r142 F1: a signal exit while the external editor is open removes the draft file
 //! (`docs/specs/external-editor.md`: "Finally, attempt unlink").
 
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,8 @@ fn open_editor(fixture: &Fixture, child: &mut pty::PtyChild) -> PathBuf {
     let draft = PathBuf::from(read_written_file(&fixture.work.join("editor-draft"), child));
     let content = std::fs::read_to_string(&draft).expect("draft file exists while the editor is open");
     assert_eq!(content, "signal draft");
+    let mode = std::fs::metadata(&draft).expect("draft metadata").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "the draft is readable only by its owner (mode {mode:o})");
     draft
 }
 

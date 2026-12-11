@@ -45,7 +45,7 @@ impl InteractiveMode {
         if let Some(error) = node_path_argument_error(path) {
             return Err(CallbackError::from(NativeNodeError::from(error)));
         }
-        std::fs::write(encode_node_utf8(path), encode_node_utf8(text))
+        write_private_draft(path, text)
             .map_err(|error| CallbackError::from(NativeNodeError::from(node_fs_error_record(&error, "open", path))))?;
         self.ui.stop()?;
         let banner = js_format!(
@@ -220,4 +220,18 @@ impl InteractiveMode {
             .await
             .map_err(CallbackError::from)
     }
+}
+
+/// Writes the external editor draft readable only by its owner (mode 0600): the draft sits in the
+/// shared temporary directory while the editor is open (user decision 2026-12-11).
+fn write_private_draft(path: &JsString, text: &JsString) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(encode_node_utf8(path))?
+        .write_all(encode_node_utf8(text).as_bytes())
 }
