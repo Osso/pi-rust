@@ -550,6 +550,8 @@ struct CachedRemoteToolSession {
     hub: HubConnection,
     host: JsString,
     session: Mutex<RemoteToolSession>,
+    /// Set once the worker is stopped; an aborted call and shutdown may both close it.
+    closed: tokio::sync::OnceCell<()>,
 }
 
 impl CachedRemoteToolSession {
@@ -592,6 +594,7 @@ async fn open_cached_remote_tool_session(
             hub,
             host: key.host,
             session: Mutex::new(session),
+            closed: tokio::sync::OnceCell::new(),
         })),
         Err(error) => {
             hub.close();
@@ -631,10 +634,15 @@ async fn close_remote_tool_session(entry: CacheEntry) {
     let Ok(cached) = entry.as_ref().clone().await else {
         return;
     };
-    if !cached.hub.is_closed() {
-        stop_remote_tool_session(&cached.hub, &cached.host, &cached.session()).await;
-    }
-    cached.hub.close();
+    cached
+        .closed
+        .get_or_init(|| async {
+            if !cached.hub.is_closed() {
+                stop_remote_tool_session(&cached.hub, &cached.host, &cached.session()).await;
+            }
+            cached.hub.close();
+        })
+        .await;
 }
 
 /// Stops every tool worker opened by this process, only on main-session shutdown.

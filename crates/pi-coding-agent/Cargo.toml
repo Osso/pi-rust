@@ -802,3 +802,7 @@ path = "tests/example_sdk_skills.rs"
 [[test]]
 name = "remote_job_notice"
 path = "tests/remote_job_notice.rs"
+
+[[test]]
+name = "remote_tool_close"
+path = "tests/remote_tool_close.rs"
