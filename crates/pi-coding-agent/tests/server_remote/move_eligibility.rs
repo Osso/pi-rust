@@ -189,20 +189,30 @@ impl Daemon {
     /// by itself. Besides the link, the daemon keeps an owner-probe client connection through the
     /// same connector command while it caches tool workers owned by remote sessions.
     pub(super) fn kill_hub_connectors(&self) {
+        let connectors = self.hub_connectors();
+        assert!(!connectors.is_empty(), "the spoke daemon runs no hub connector");
+        for pid in connectors {
+            signal_connector(pid, rustix::process::Signal::KILL);
+        }
+    }
+
+    /// Stops (SIGSTOP) every hub connector: the link stays open but carries nothing, like a
+    /// half-open TCP connection. Returns the frozen PIDs.
+    pub(super) fn freeze_hub_connectors(&self) -> Vec<i32> {
+        let connectors = self.hub_connectors();
+        for pid in &connectors {
+            signal_connector(*pid, rustix::process::Signal::STOP);
+        }
+        connectors
+    }
+
+    pub(super) fn hub_connectors(&self) -> Vec<i32> {
         let daemon = self.process.id().expect("running daemon").to_string();
-        let connectors: Vec<i32> = std::fs::read_dir("/proc")
+        std::fs::read_dir("/proc")
             .unwrap()
             .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
             .filter(|pid| is_hub_connector(*pid, &daemon))
-            .collect();
-        assert!(!connectors.is_empty(), "the spoke daemon runs no hub connector");
-        for pid in connectors {
-            let pid = rustix::process::Pid::from_raw(pid).unwrap();
-            match rustix::process::kill_process(pid, rustix::process::Signal::KILL) {
-                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-                Err(error) => panic!("kill hub connector {pid:?}: {error}"),
-            }
-        }
+            .collect()
     }
 
     pub(super) async fn stop(mut self) {
@@ -343,6 +353,14 @@ impl Session {
             )
             .await;
         assert_eq!(stopped["session"]["status"], "ended");
+    }
+}
+
+fn signal_connector(pid: i32, signal: rustix::process::Signal) {
+    let pid = rustix::process::Pid::from_raw(pid).unwrap();
+    match rustix::process::kill_process(pid, signal) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+        Err(error) => panic!("signal hub connector {pid:?}: {error}"),
     }
 }
 

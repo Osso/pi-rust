@@ -31,6 +31,7 @@ mod server_federation;
 pub mod server_hub;
 pub mod server_hub_requests;
 pub mod server_launch;
+pub mod server_link_heartbeat;
 pub mod server_list_directory;
 pub mod server_load;
 pub mod server_logins;

@@ -7,7 +7,6 @@ use std::time::Duration;
 
 use indexmap::{IndexMap, IndexSet};
 use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
-use tokio::io::AsyncReadExt;
 use tokio::process::{Child, ChildStdin, ChildStdout};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -15,6 +14,7 @@ use tokio::task::JoinHandle;
 use crate::cli::server_command::{Client, ClientSend, ServerClients, ServerState, SharedClient, SharedWorker};
 use crate::cli::server_command_handlers::{dispatch_command, release_client};
 use crate::cli::server_hub_requests::LinkRequester;
+use crate::cli::server_link_heartbeat::{advertises_heartbeat, read_link, start_pings};
 use crate::cli::server_load::{LOAD_INTERVAL, MachineLoad, MachineLoadSampler, load_frame};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
 use crate::core::host_relay_store::RelayRole;
@@ -24,6 +24,7 @@ use pi_coding_agent_base::server_wire::{
 
 const INITIAL_DELAY_MS: u64 = 1_000;
 const MAX_DELAY_MS: u64 = 30_000;
+const CONNECTOR_EXIT_GRACE: Duration = Duration::from_secs(5);
 
 /// Computes the jittered retry delay for a zero-based reconnect attempt.
 pub fn reconnect_delay(attempt: usize, random_value: f64) -> u64 {
@@ -111,7 +112,7 @@ async fn run_link_child(
             _ = wait_for_stop(stop) => LinkExit::Stopped,
         }
     };
-    if let Some(task) = link.load_task.take() {
+    for task in [link.load_task.take(), link.ping_task.take()].into_iter().flatten() {
         task.abort();
     }
     finish_link_child(&mut child, stop, outcome).await;
@@ -181,6 +182,9 @@ struct SpokeLinkState {
     clients: IndexMap<String, SharedClient>,
     relay: Option<LinkRelay>,
     load_task: Option<JoinHandle<()>>,
+    /// Set when the hub's ack advertised a heartbeat: pings go out and silence ends the link.
+    heartbeat: bool,
+    ping_task: Option<JoinHandle<()>>,
     requester: Arc<LinkRequester>,
 }
 
@@ -195,10 +199,7 @@ async fn read_hub_output(
     let mut decoder = FrameDecoder::default();
     let mut buffer = [0_u8; 8192];
     loop {
-        let count = stdout
-            .read(&mut buffer)
-            .await
-            .map_err(|error| JsString::from(error.to_string()))?;
+        let count = read_link(&mut stdout, &mut buffer, link.heartbeat).await?;
         if count == 0 {
             return Ok(HubReadExit::Ended);
         }
@@ -273,6 +274,10 @@ fn acknowledge_hub_link(
         return ControlFlow::Break(());
     }
     start_load_reports(link, writer);
+    link.heartbeat = advertises_heartbeat(&JsValue::Object(hello_ack.clone()));
+    if link.heartbeat {
+        link.ping_task = Some(start_pings(writer.clone()));
+    }
     ControlFlow::Continue(())
 }
 
@@ -436,9 +441,12 @@ fn drop_client(client: &SharedClient, clients: &ServerClients, workers: &Arc<Mut
     release_client(client, workers);
 }
 
+/// A connector on a dead link may not exit on SIGTERM (a stopped or wedged ssh); kill it then.
 async fn terminate_and_wait(child: &mut Child) {
     let _ = crate::utils::child_process::send_child_sigterm(child);
-    let _ = child.wait().await;
+    if tokio::time::timeout(CONNECTOR_EXIT_GRACE, child.wait()).await.is_err() {
+        let _ = child.kill().await;
+    }
 }
 
 async fn wait_for_child_close(child: &mut Child, stop: &mut watch::Receiver<bool>) {

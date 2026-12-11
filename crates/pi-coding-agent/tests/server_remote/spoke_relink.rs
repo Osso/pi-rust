@@ -178,3 +178,39 @@ async fn a_remote_child_survives_a_restart_of_its_spoke_daemon() {
         .await;
     pair.finish().await;
 }
+
+/// Incident 2026-12-10 11:53–12:37: the aso link's connection died without a reset, so both
+/// daemons kept reading a silent link for 44 minutes and aso stayed unreachable.
+#[tokio::test]
+async fn a_silent_hub_link_is_closed_and_relinked() {
+    let model = Model::new().await;
+    let hub_machine = Machine::new("hub-id", model.endpoint, None);
+    let spoke_machine = Machine::new(SPOKE, model.endpoint, Some(&hub_machine));
+    let (hub, mut hub_client) = hub_machine.start_daemon().await;
+    let (spoke, spoke_client) = spoke_machine.start_daemon().await;
+    wait_online(&mut hub_client, SPOKE).await;
+    let mut watcher = hub_machine.connect().await;
+    watcher.checked("list_machines", json!({})).await;
+
+    let frozen = spoke.freeze_hub_connectors();
+    assert!(!frozen.is_empty(), "the spoke daemon runs no hub connector");
+    watcher.wait_machine_status(SPOKE, "offline").await;
+    watcher.wait_machine_status(SPOKE, "online").await;
+    let replaced = spoke.hub_connectors();
+    assert!(
+        replaced.iter().all(|pid| !frozen.contains(pid)),
+        "the frozen connector was replaced: frozen {frozen:?}, now {replaced:?}"
+    );
+    let started = hub_client
+        .checked(
+            "start_session",
+            json!({"hostId":SPOKE, "cwd":spoke_machine.path("work")}),
+        )
+        .await;
+    assert!(started["session"]["sessionId"].is_string(), "{started}");
+
+    drop((hub_client, spoke_client, watcher));
+    spoke.stop().await;
+    hub.stop().await;
+    model.finish().await.unwrap();
+}

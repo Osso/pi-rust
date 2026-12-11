@@ -20,7 +20,7 @@ use pi_js_compat::js_json::{
 use rustix::fs::{FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat};
 use rustix::net::{SocketAddrUnix, bind, listen};
 use rustix::process::umask;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::net::{TcpListener, UnixListener, UnixSocket, UnixStream};
 use tokio::sync::{mpsc, watch};
@@ -43,6 +43,7 @@ use crate::cli::server_federation::launch_configured_federation;
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_hub_requests::{LinkRequestHandler, LinkRequester, create_local_hub_request};
 use crate::cli::server_launch::remove_stale_socket;
+use crate::cli::server_link_heartbeat::{PING_TYPE, advertises_heartbeat, heartbeat_entry, read_link, start_pings};
 use crate::cli::server_load::{LOAD_INTERVAL, parse_load};
 use crate::cli::server_question_utils::{QuestionPoll, WorkerQuestionView, any_user_question_answered, poll_questions};
 use crate::cli::server_relay::{LinkRelay, start_link_relay};
@@ -55,7 +56,7 @@ use crate::core::runtime_process::read_process_identity_liveness;
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent_base::server_wire::{
     DecodedFrame, FrameDecoder, FrameWriteFailure, FrameWriteQueue, default_hub_command, frame_object, server_host_id,
-    socket_path,
+    set_frame_field, socket_path,
 };
 
 #[cfg(unix)]
@@ -544,6 +545,7 @@ fn launch_configured_spoke(
         ("hostId", JsValue::String(host_id.clone())),
         ("serverInstanceId", JsValue::String(state.server_instance_id.clone())),
         ("home", JsValue::String(home)),
+        heartbeat_entry(),
     ]);
     let requester = Arc::new(LinkRequester::default());
     *state.hub_request.lock().expect("hub request lock") = Some(requester.hub_request());
@@ -787,11 +789,17 @@ struct SocketLink {
     token: Option<HubLinkToken>,
     relay: Option<LinkRelay>,
     requests: Option<LinkRequestHandler>,
+    /// Set when the spoke's hello advertised a heartbeat: pings go out and silence ends the link.
+    heartbeat: bool,
+    pings: Option<JoinHandle<()>>,
 }
 
 #[cfg(unix)]
 fn release_connection(mut link: SocketLink, client: &SharedClient, state: &ServerState, clients: &ServerClients) {
     drop(link.relay.take());
+    if let Some(pings) = link.pings.take() {
+        pings.abort();
+    }
     if let Some(requests) = link.requests.take() {
         requests.close();
     }
@@ -879,10 +887,7 @@ async fn read_socket_frames(
     let mut decoder = FrameDecoder::default();
     let mut buffer = [0_u8; 8192];
     loop {
-        let count = reader
-            .read(&mut buffer)
-            .await
-            .map_err(|error| JsString::from(error.to_string()))?;
+        let count = read_link(&mut reader, &mut buffer, link.heartbeat).await?;
         if count == 0 {
             return Ok(());
         }
@@ -940,6 +945,7 @@ fn dispatch_link_frame(
             }
         }
         Some(kind) if kind == "link_load" => receive_link_load(frame, state, token),
+        Some(kind) if kind == PING_TYPE => {}
         Some(kind) if kind == "link_request" => {
             if let Some(requests) = requests {
                 requests.receive(frame);
@@ -990,6 +996,10 @@ fn accept_socket_link(
     };
     release_protocol_client(client, state, clients);
     link.token = Some(token);
+    link.heartbeat = advertises_heartbeat(frame);
+    if link.heartbeat {
+        link.pings = Some(start_pings(output.clone()));
+    }
     match start_link_relay(RelayRole::Hub, peer.clone(), queue_frame_sender(output)) {
         Ok(relay) => {
             link.relay = Some(relay);
@@ -1040,11 +1050,15 @@ fn register_link(frame: &JsValue, output: &FrameWriteQueue, state: &ServerState)
             &format!("A live link already exists for {}", encode_node_utf8(host_id)),
         );
     };
-    let ack = frame_object([
+    let mut ack = frame_object([
         ("type", JsValue::String("link_hello_ack".into())),
         ("version", JsValue::Number(PROTOCOL_VERSION as f64)),
         ("hostId", JsValue::String(hub.host_id.clone())),
     ]);
+    if advertises_heartbeat(frame) {
+        let (key, value) = heartbeat_entry();
+        set_frame_field(&mut ack, key, value);
+    }
     let _ = output.enqueue(&ack);
     Some((link, host_id.clone()))
 }
