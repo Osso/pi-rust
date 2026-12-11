@@ -162,6 +162,13 @@ fn an_open_owner_reports_a_job_whose_runner_died_on_its_mailbox_poll() {
         &mut owner,
         &format!("while :; do echo x >> '{}'; sleep 0.05; done", beat.display()),
     );
+    // Under load the payload can start after the detach returns; kill the runner only once the
+    // payload runs, so the recovery below has a payload to stop.
+    let started = Instant::now();
+    while !beat.exists() {
+        assert!(started.elapsed() < POLL_TICK_TIMEOUT, "the detached payload never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     kill_job_runner(&fixture, &control_db, "bash_1");
     while requests.try_recv().is_ok() {}
 
