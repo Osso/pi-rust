@@ -20,6 +20,9 @@ Port frozen `core/empty-session-cleanup.ts`. [Traceability](../porting/traceabil
   runtime's listener registration accepts its own claim and makes it generation 1; `list_sessions`
   does not retire a generation-0 claim (QA r136 F4, 2026-12-11).
   Test: `session_control_db::part_7::empty_cleanup_sweep_keeps_a_new_session_before_its_runtime_registers`.
+- [x] (QA r137 F6) `list_sessions` writes a session's health only while the session has a metadata row, in the same statement, so a listing that read a session before its removal does not re-create its `session_health` row. The sweep also removes `session_health` rows of sessions without a metadata row whose PID is absent or not a live Pi process; a live session without metadata keeps its row.
+  Tests: `session_control_db::part_7::list_sessions_does_not_recreate_health_for_a_session_removed_during_the_listing`,
+  `session_control_db::part_7::empty_cleanup_sweep_removes_ended_health_rows_without_metadata`.
 - [x] Otherwise remove control metadata first; unlink a still-existing transcript second. Preserve
   native failure records and prior side effects.
   Test: `session_control_db::empty_cleanup_removes_metadata_before_unlink_and_handles_missing_file`.

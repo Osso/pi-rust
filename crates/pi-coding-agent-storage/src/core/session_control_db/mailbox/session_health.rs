@@ -58,7 +58,7 @@ pub(crate) fn session_health_from_row(row: SessionHealthRow) -> SessionHealthRec
     }
 }
 
-const UPSERT_SESSION_HEALTH_SQL: &str = "
+const SESSION_HEALTH_INSERT_SQL: &str = "
 		INSERT INTO session_health (
 			session_id,
 			agent_generation,
@@ -69,8 +69,9 @@ const UPSERT_SESSION_HEALTH_SQL: &str = "
 			checked_generation,
 			check_latency_ms,
 			updated_at
-		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		)";
+
+const SESSION_HEALTH_ON_CONFLICT_SQL: &str = "
 		ON CONFLICT(session_id) DO UPDATE SET
 			agent_generation = excluded.agent_generation,
 			pid = excluded.pid,
@@ -83,8 +84,30 @@ const UPSERT_SESSION_HEALTH_SQL: &str = "
 		";
 
 pub(crate) fn write_session_health_row(db: &Connection, health: &SessionHealthRecord) -> Result<(), ControlDbError> {
+    upsert_session_health_row(db, "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)", health)
+}
+
+/// Writes the health of a session that has a metadata row. A listing that read the session
+/// before its removal does not re-create its row (QA r137 F6).
+pub(crate) fn write_listed_session_health_row(
+    db: &Connection,
+    health: &SessionHealthRecord,
+) -> Result<(), ControlDbError> {
+    upsert_session_health_row(
+        db,
+        "SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9
+		 WHERE EXISTS (SELECT 1 FROM session_metadata WHERE id = ?1)",
+        health,
+    )
+}
+
+fn upsert_session_health_row(
+    db: &Connection,
+    values_sql: &str,
+    health: &SessionHealthRecord,
+) -> Result<(), ControlDbError> {
     db.execute(
-        UPSERT_SESSION_HEALTH_SQL,
+        &format!("{SESSION_HEALTH_INSERT_SQL} {values_sql} {SESSION_HEALTH_ON_CONFLICT_SQL}"),
         params![
             health.session_id,
             health.agent_generation,

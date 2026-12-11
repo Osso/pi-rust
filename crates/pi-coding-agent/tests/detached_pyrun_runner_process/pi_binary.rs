@@ -177,6 +177,50 @@ print(json.dumps({"executed": request["code"], "type": "completed", "value": 42}
     assert!(output.contains(r#""value":42"#), "{output}");
 }
 
+/// QA r137 F7: Pyrun reports a raised exception as `Error: <message>`. The failed job records the
+/// message once, so its owner notice reads `Error: PYBOOM`, not `Error: Error: PYBOOM`.
+#[tokio::test]
+async fn a_failed_pyrun_job_notice_shows_the_evaluation_error_once() {
+    let fixture = fixture("2026-07-11T22:00:00.000Z");
+    let runner_command = write_runner(
+        fixture.directory.path(),
+        r#"
+import json, sys
+request = json.loads(sys.stdin.readline())
+print(json.dumps({"type": "error", "executed": request["code"], "console": [], "error": "Error: PYBOOM"}), flush=True)
+"#,
+    );
+    let job_id = JsString::from("agent_pyboom");
+    let activation = fixture.directory.path().join("activation.json");
+    let data = manifest(
+        &fixture,
+        &job_id,
+        activation.to_str().expect("utf-8 test path"),
+        &runner_command,
+    );
+    let mut runner = launch_owned_pi_pyrun_runner(&fixture, &data, &job_id);
+    assert!(runner.wait().expect("reap runner").success());
+
+    let agent = read_agent(&fixture, &job_id);
+    assert_eq!(agent.lifecycle, AgentLifecycle::Failed);
+    assert_eq!(agent.error.map(|error| error.message), Some(JsString::from("PYBOOM")));
+    let notices: Vec<String> = rusqlite::Connection::open(&fixture.control_db_path)
+        .unwrap()
+        .prepare(
+            "SELECT json_extract(data, '$.body') FROM multi_agent_mailbox_messages WHERE message_id LIKE 'terminal:%'",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(
+        notices[0].starts_with("Background job agent_pyboom finished (failed).\nError: PYBOOM\nOutput: "),
+        "{notices:?}"
+    );
+}
+
 #[tokio::test]
 async fn pi_binary_reports_a_runner_failure_to_the_runner_error_file() {
     let directory = tempfile::tempdir().expect("temp dir");

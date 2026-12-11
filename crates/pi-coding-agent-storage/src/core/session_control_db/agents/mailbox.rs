@@ -307,6 +307,25 @@ pub fn mark_multi_agent_mailbox_message_delivered(
     )? == 1)
 }
 
+/// A reported job outcome settles the job's pending owner notice (`terminal:<job>:...`): once
+/// `wait_agent` has reported how a detached job ended, the notice would report it again (QA r137 F1).
+pub fn consume_detached_job_terminal_notice(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    job_id: &JsString,
+) -> Result<usize, ControlDbError> {
+    let session_path: JsString = session_path.into();
+    let prefix = js_format!("terminal:{}:", job_id);
+    with_control_db(&control_db_path.into(), |db| {
+        Ok(db.execute(
+            "DELETE FROM multi_agent_mailbox_messages
+             WHERE session_path = ?1 AND substr(message_id, 1, length(?2)) = ?2
+               AND CASE WHEN json_valid(data) THEN json_extract(data, '$.status') END = 'pending'",
+            params![session_path, prefix],
+        )?)
+    })
+}
+
 /// `markMultiAgentMailboxMessageFailed`.
 pub fn mark_multi_agent_mailbox_message_failed(
     control_db_path: impl Into<JsString>,

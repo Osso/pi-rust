@@ -53,7 +53,9 @@ pub use listeners::{
     resolve_own_main_runtime_coordination_recipient, retire_runtime_mailbox_listener,
 };
 pub(super) use session_health::decode_session_health_row;
-pub(crate) use session_health::{read_session_health_row, session_health_from_row, write_session_health_row};
+pub(crate) use session_health::{
+    read_session_health_row, session_health_from_row, write_listed_session_health_row, write_session_health_row,
+};
 
 const UPSERT_RUNTIME_MAILBOX_LISTENER_SQL: &str = "
 	INSERT INTO runtime_mailbox_listeners (

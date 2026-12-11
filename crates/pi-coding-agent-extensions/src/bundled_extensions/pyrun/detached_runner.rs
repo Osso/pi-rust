@@ -612,6 +612,12 @@ async fn finalize_detached_pyrun_settlement(
     }
 }
 
+/// A Pyrun evaluation error reads `Error: <message>`. The job records the message alone, because
+/// its owner notice and its restored tool result add the `Error: ` label (QA r137 F7).
+fn pyrun_error_message(error: &JsString) -> JsString {
+    error.strip_prefix("Error: ").unwrap_or_else(|| error.clone())
+}
+
 fn pyrun_settlement_outcome(settlement: &PyrunSettlement) -> DetachedJobOutcome {
     if let Some(result) = &settlement.result {
         if result.result_type == "error" {
@@ -619,7 +625,8 @@ fn pyrun_settlement_outcome(settlement: &PyrunSettlement) -> DetachedJobOutcome 
                 error: crate::core::multi_agent_store::AgentError {
                     message: result
                         .error
-                        .clone()
+                        .as_ref()
+                        .map(pyrun_error_message)
                         .unwrap_or_else(|| "Pyrun evaluation failed".to_owned().into()),
                     code: None,
                 },

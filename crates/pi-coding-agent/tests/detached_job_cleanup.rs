@@ -616,3 +616,57 @@ fn repin_prunes_thousands_of_expired_foreground_jobs_in_one_pass() {
     assert_eq!(result.deleted_directories.len(), directories.len());
     assert!(directories.iter().all(|directory| !directory.exists()));
 }
+
+fn backdate_tree(directory: &std::path::Path, at: SystemTime) {
+    for entry in fs::read_dir(directory).expect("job directory") {
+        let path = entry.expect("entry").path();
+        fs::File::open(&path)
+            .expect("job file")
+            .set_times(fs::FileTimes::new().set_modified(at))
+            .expect("backdate file");
+    }
+    fs::File::open(directory)
+        .expect("job directory handle")
+        .set_times(fs::FileTimes::new().set_modified(at))
+        .expect("backdate directory");
+}
+
+#[test]
+fn an_expired_orphan_job_directory_is_pruned_even_when_another_session_has_the_same_job_id() {
+    let fixture = fixture();
+    let expired = fixture_system_now() - Duration::from_secs(25 * 60 * 60);
+    // The deleted session left `bash_1` without a completion marker or a control row.
+    let orphan = create_foreground_artifact(std::path::Path::new(&fixture.root), "bash_1", None, None);
+    backdate_tree(&orphan, expired);
+    // Another session owns its own `bash_1`, and this session still owns `bash_2`.
+    persist_artifact(
+        &fixture,
+        "2026-11-02T00-00-00-000Z_other",
+        "bash_1",
+        "running",
+        RECENT_AT,
+        None,
+    );
+    let session_name = orphan
+        .parent()
+        .unwrap()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let owned = persist_artifact(&fixture, &session_name, "bash_2", "running", RECENT_AT, None);
+    backdate_tree(std::path::Path::new(&owned), expired);
+
+    let result = cleanup(&fixture);
+
+    assert_eq!(
+        result.deleted_directories,
+        vec![JsString::from(orphan.to_string_lossy().into_owned())],
+        "only the unowned orphan is pruned"
+    );
+    assert!(
+        exists_sync(&JsString::from(owned.as_str())),
+        "a job with its own session's row stays"
+    );
+}

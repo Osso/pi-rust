@@ -20,7 +20,7 @@ use crate::core::multi_agent_store::AgentSnapshot;
 use crate::core::session_archive_storage::{ARCHIVED_SESSION_SUFFIX, is_archived_session_file};
 use crate::core::session_control_db::{
     MultiAgentAgentKey, delete_released_terminal_multi_agent_agents,
-    list_detached_artifact_agents_updated_at_or_before, list_multi_agent_agent_ids,
+    list_detached_artifact_agents_updated_at_or_before, list_multi_agent_agent_keys,
 };
 use crate::utils::paths::{node_basename, node_dirname, node_extname, node_join, node_resolve};
 
@@ -104,7 +104,11 @@ fn collect_artifact_inventory(
         .map(|candidate| candidate.directory_path.clone())
         .collect();
     let orphan_policy = OrphanJobPolicy {
-        owned_job_ids: list_multi_agent_agent_ids(control_db_path).map_err(|error| error.message().clone())?,
+        owned_jobs: list_multi_agent_agent_keys(control_db_path)
+            .map_err(|error| error.message().clone())?
+            .into_iter()
+            .map(|(session_path, job_id)| (artifact_session_name(&session_path), job_id))
+            .collect(),
         expired_at: now - DETACHED_ARTIFACT_MAX_AGE_MS,
     };
     inventory.candidates.extend(
@@ -443,7 +447,9 @@ fn is_expired_row_without_output_directory(agent: &AgentSnapshot, expired_at: f6
 }
 
 struct OrphanJobPolicy {
-    owned_job_ids: HashSet<JsString>,
+    /// `(artifact session directory name, job ID)` of every job with a control row. Job IDs such
+    /// as `bash_1` repeat across sessions, so ownership is per session.
+    owned_jobs: HashSet<(JsString, JsString)>,
     expired_at: f64,
 }
 
@@ -466,7 +472,8 @@ fn collect_foreground_artifact_candidates(
         for session_name in list_child_directories(&jobs_root)? {
             let session_jobs = node_join(&jobs_root, &session_name);
             for job_id in list_child_directories(&session_jobs)? {
-                let orphan_cutoff = (!orphans.owned_job_ids.contains(&job_id)).then_some(orphans.expired_at);
+                let owned = orphans.owned_jobs.contains(&(session_name.clone(), job_id.clone()));
+                let orphan_cutoff = (!owned).then_some(orphans.expired_at);
                 let directory = node_join(&session_jobs, job_id);
                 if let Some(candidate) = foreground_artifact_candidate(&directory, references, errors, orphan_cutoff) {
                     candidates.push(candidate);
@@ -622,13 +629,7 @@ fn detached_artifact_directory(
         return Ok(None);
     }
     let directory_path = resolve_path(&node_dirname(output_path))?;
-    let plain_session_path = if is_archived_session_file(session_path) {
-        session_path.slice(0, session_path.len() - ARCHIVED_SESSION_SUFFIX.len())
-    } else {
-        session_path.clone()
-    };
-    let name = node_basename(&plain_session_path);
-    let session_name = name.slice(0, name.len() - node_extname(&name).len());
+    let session_name = artifact_session_name(session_path);
     if !is_path_segment(&session_name) {
         return Ok(None);
     }
@@ -648,6 +649,18 @@ fn detached_artifact_directory(
         return Ok(None);
     };
     verify_artifact_directory(&directory_path, owning_root, &session_name, job_id)
+}
+
+/// The `detached-jobs/<name>` directory name of a session: its transcript basename without the
+/// extension, the same for a plain and an archived transcript.
+fn artifact_session_name(session_path: &JsString) -> JsString {
+    let plain_session_path = if is_archived_session_file(session_path) {
+        session_path.slice(0, session_path.len() - ARCHIVED_SESSION_SUFFIX.len())
+    } else {
+        session_path.clone()
+    };
+    let name = node_basename(&plain_session_path);
+    name.slice(0, name.len() - node_extname(&name).len())
 }
 
 fn verify_artifact_directory(

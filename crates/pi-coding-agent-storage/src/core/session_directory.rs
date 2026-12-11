@@ -10,7 +10,7 @@ use crate::core::runtime_process::is_pi_runtime_process_alive;
 use crate::core::session_control_db::{
     ControlDbError, RuntimeMailboxAddress, SessionMetadata, list_active_main_session_metadata,
     list_active_session_metadata, list_runtime_mailbox_listeners, list_runtime_mailbox_listeners_for_main_session,
-    list_session_health, read_session_health, retire_runtime_mailbox_listener, write_session_health,
+    list_session_health, read_session_health, retire_runtime_mailbox_listener, write_listed_session_health,
 };
 use crate::core::session_health::{
     SESSION_CHECK_STALE_MS, SessionCheckStatus, SessionDirectoryEntry, SessionHealthRecord, SessionLiveStatus,
@@ -222,7 +222,7 @@ fn sync_bound_session_health(
     let Some(next) = synchronized_bound_session_health(&existing, binding, now_iso) else {
         return Ok(());
     };
-    write_session_health(control_db_path, &next)?;
+    write_listed_session_health(control_db_path, &next)?;
     health_map.insert(session_id.clone(), next);
     Ok(())
 }
@@ -244,7 +244,7 @@ fn retire_unbound_session_health_if_needed(
         return Ok(());
     }
     let retired = end_session_health(&existing, now_iso);
-    write_session_health(control_db_path, &retired)?;
+    write_listed_session_health(control_db_path, &retired)?;
     health_map.insert(metadata.id.clone(), retired);
     Ok(())
 }

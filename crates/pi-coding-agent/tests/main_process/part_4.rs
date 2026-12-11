@@ -90,6 +90,82 @@ fn print_reopen_delivers_a_pending_job_notice_before_the_user_message() {
     assert!(prompts[1].contains("user question"), "{prompts:?}");
 }
 
+/// QA r137 F1: when `wait_agent` is the first to find that a job's runner died, it reports the
+/// lost job, and the owner session does not get the same outcome again as a notice turn when it
+/// is reopened. QA r137 F2: the error names the job's runner, not the owner session.
+#[test]
+fn wait_agent_reporting_a_lost_job_settles_its_owner_notice() {
+    let fixture = fixture();
+    let (port, requests) = spawn_reply_by_prompt_server();
+    write_models_with_api_key(&fixture, port);
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
+    )
+    .expect("settings.json");
+    let control_db = fixture.state_dir.join("control.sqlite");
+    let mut owner = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
+    let session_id = start_persisted_session(&mut owner);
+    detach_bash_waiting_for(&mut owner, &fixture.work.join("never-released"));
+    kill_job_runner(&fixture, &control_db, "bash_1");
+
+    owner.send(json!({"id": "wait", "type": "call_tool", "toolName": "wait_agent", "params": {}}));
+    let wait = owner.response("wait").to_string();
+    assert!(wait.contains("Job runner process exited"), "{wait}");
+    assert!(!wait.contains("owner process"), "{wait}");
+    let pending_notices = rusqlite::Connection::open(&control_db)
+        .expect("control DB")
+        .query_row(
+            "SELECT count(*) FROM multi_agent_mailbox_messages WHERE message_id LIKE 'terminal:bash_1:%'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )
+        .expect("terminal notices");
+    assert_eq!(
+        pending_notices, 0,
+        "wait_agent reported the job; its notice must not stay pending"
+    );
+    drop(owner);
+    while requests.try_recv().is_ok() {}
+
+    let output = run_rust(
+        &fixture,
+        &["-p", "--offline", "--session", &session_id, "user question"],
+    );
+    assert_eq!(output.stdout, "user-ack\n", "{}", output.stderr);
+    let prompts = std::iter::from_fn(|| requests.try_recv().ok())
+        .map(|request| last_user_message(&request))
+        .collect::<Vec<_>>();
+    assert_eq!(prompts.len(), 1, "the lost job is reported a second time: {prompts:?}");
+}
+
+/// SIGKILLs the detached runner of `job_id`, read from the job's runtime ownership. The pid must
+/// belong to this test's runner: its command line names the fixture's job artifacts.
+fn kill_job_runner(fixture: &Fixture, control_db: &Path, job_id: &str) {
+    let identity: String = rusqlite::Connection::open(control_db)
+        .expect("control DB")
+        .query_row(
+            "SELECT process_identity FROM multi_agent_runtime_owners WHERE agent_id = ?",
+            [job_id],
+            |row| row.get(0),
+        )
+        .expect("job runner identity");
+    let pid = serde_json::from_str::<Value>(&identity).expect("identity JSON")["pid"]
+        .as_i64()
+        .expect("runner pid") as i32;
+    let cmdline = std::fs::read(format!("/proc/{pid}/cmdline")).expect("runner cmdline");
+    let cmdline = String::from_utf8_lossy(&cmdline);
+    assert!(
+        cmdline.contains("--internal-detached-bash-runner") && cmdline.contains(&*fixture.agent_dir.to_string_lossy()),
+        "pid {pid} is not this test's runner: {cmdline}"
+    );
+    rustix::process::kill_process(
+        rustix::process::Pid::from_raw(pid).expect("runner pid"),
+        rustix::process::Signal::KILL,
+    )
+    .expect("SIGKILL the runner");
+}
+
 /// Starts an owner session, moves a bash call to the background, leaves the session and finishes
 /// the job, so its notice stays pending in the control DB. Returns the owner's session ID.
 fn leave_a_pending_job_notice(fixture: &Fixture, port: u16, requests: &Receiver<Vec<u8>>) -> String {

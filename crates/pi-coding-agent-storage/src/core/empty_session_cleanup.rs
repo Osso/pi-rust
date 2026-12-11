@@ -7,9 +7,11 @@ use pi_js_compat::node_fs::exists_sync;
 
 use super::runtime_process::is_pi_runtime_process_alive;
 use super::session_control_db::{
-    EmptyMainSessionCandidate, list_empty_main_session_candidates, read_session_health,
-    remove_empty_sessions_control_data, session_owns_running_detached_job,
+    EmptyMainSessionCandidate, list_empty_main_session_candidates, list_session_health_without_metadata,
+    read_session_health, remove_empty_sessions_control_data, remove_session_health_without_metadata,
+    session_owns_running_detached_job,
 };
+use super::session_health::SessionHealthRecord;
 use super::session_manager::{KnownSessionEntry, SessionEntry, SessionManager};
 use crate::utils::paths::node_resolve;
 use pi_js_compat::js_json::JsValue;
@@ -87,8 +89,25 @@ fn read_candidate_is_abandoned(db: &JsString, session: &EmptyMainSessionCandidat
         return Ok(false);
     }
     let health = read_session_health(db, &session.id).map_err(CallbackError::from)?;
-    let pid = health.and_then(|health| health.pid).filter(|pid| *pid != 0);
-    Ok(!pid.is_some_and(is_pi_runtime_process_alive))
+    Ok(!health.as_ref().is_some_and(has_live_pi_pid))
+}
+
+fn has_live_pi_pid(health: &SessionHealthRecord) -> bool {
+    health
+        .pid
+        .filter(|pid| *pid != 0)
+        .is_some_and(is_pi_runtime_process_alive)
+}
+
+/// Health rows of ended sessions that have no metadata row: nothing reads them, and nothing else
+/// removes them (QA r137 F6). A live session without metadata keeps its row.
+fn sweep_orphan_session_health(db: &JsString) -> Result<(), CallbackError> {
+    let orphans: Vec<_> = list_session_health_without_metadata(db)
+        .map_err(CallbackError::from)?
+        .into_iter()
+        .filter(|health| !has_live_pi_pid(health))
+        .collect();
+    remove_session_health_without_metadata(db, &orphans).map_err(CallbackError::from)
 }
 
 pub fn sweep_abandoned_empty_sessions(db: &JsString) -> Result<usize, CallbackError> {
@@ -102,5 +121,6 @@ pub fn sweep_abandoned_empty_sessions(db: &JsString) -> Result<usize, CallbackEr
         })
         .collect::<Result<Vec<_>, _>>()?;
     remove_empty_sessions_control_data(db, &abandoned).map_err(CallbackError::from)?;
+    sweep_orphan_session_health(db)?;
     Ok(abandoned.len())
 }

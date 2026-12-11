@@ -19,10 +19,11 @@ use crate::core::runtime_coordination_format::{
 };
 use crate::core::session_control_db::{
     RuntimeMailboxAddress, RuntimeMailboxMessage, SharedChannelMessage, advance_shared_channel_cursor,
-    has_pending_runtime_coordination_message, is_runtime_coordination_mailbox_message,
-    list_shared_channel_messages_after, read_active_multi_agent_agents, read_multi_agent_agents,
-    read_shared_channel_cursor, read_shared_channel_tail, release_runtime_mailbox_message_claim,
-    resolve_own_main_runtime_coordination_recipient, take_runtime_mailbox_messages_for_delivery,
+    consume_detached_job_terminal_notice, has_pending_runtime_coordination_message,
+    is_runtime_coordination_mailbox_message, list_shared_channel_messages_after, read_active_multi_agent_agents,
+    read_multi_agent_agents, read_shared_channel_cursor, read_shared_channel_tail,
+    release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
+    take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::terminal_outbox_delivery::{DeliverTerminalOutboxOptions, deliver_terminal_outbox_projections};
 use crate::core::tools::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
@@ -417,8 +418,28 @@ fn consume_agent_wake(
         )? {
             return Ok(pending);
         }
+        settle_reported_job_notices(
+            &persistence.control_db_path,
+            &persistence.session_path,
+            std::iter::once(agent),
+        )?;
     }
     Ok(tool_result(format_agent_status(agent), json!({"agent": agent})))
+}
+
+/// A wait that reports how a detached job ended settles the job's pending owner notice, so the
+/// owner does not get the same outcome again as a notice turn (QA r137 F1). The reverse order is
+/// settled when the owner accepts the notice.
+fn settle_reported_job_notices<'a>(
+    control_db_path: &JsString,
+    session_path: &JsString,
+    agents: impl IntoIterator<Item = &'a AgentSnapshot>,
+) -> Result<(), HandlerError> {
+    for agent in agents.into_iter().filter(|agent| agent.detached == Some(true)) {
+        consume_detached_job_terminal_notice(control_db_path, session_path, &agent.id)
+            .map_err(|error| HandlerError::new(error.message()))?;
+    }
+    Ok(())
 }
 
 fn runtime_coordination_recipient(
@@ -714,6 +735,7 @@ fn consume_pending_terminal_notifications(
             .mark_mailbox_message_delivered(&message.id)
             .map_err(|error| HandlerError::new(error.message))?;
     }
+    settle_reported_job_notices(control_db_path, session_path, pending.iter().map(|(agent, _)| agent))?;
     let text = pi_js_compat::js_json::JsString::join(
         pending
             .iter()

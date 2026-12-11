@@ -5,6 +5,7 @@ Detached job cleanup prunes terminal and foreground job artifacts. The pinned so
 ## What it must do
 
 - [x] Count one directory once when a terminal row and a foreground completion marker both identify it; duplicate discovery must not trigger byte-cap deletion.
+- [x] A job directory without a completion marker is pruned 24 h after its last write unless its own session (the `detached-jobs/<session>` name) still has a control row for that job ID. Job IDs repeat across sessions, so another session's `bash_1` does not keep it (QA r137 F8: folders of deleted sessions stayed forever). Test: `detached_job_cleanup::an_expired_orphan_job_directory_is_pruned_even_when_another_session_has_the_same_job_id`.
 - [x] Locate job output under the original session basename when the transcript path ends in the archive suffix, for both agent-root and session-local storage.
 
 ## How it works

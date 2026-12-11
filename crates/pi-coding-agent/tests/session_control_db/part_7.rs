@@ -537,6 +537,82 @@ fn empty_cleanup_sweep_keeps_a_new_session_before_its_runtime_registers() {
     assert_eq!(cursors, 0);
 }
 
+/// QA r137 F6: `list_sessions` read a closing session, and the session was removed before the
+/// listing wrote that session's health. The listing must not re-create the removed health row.
+#[test]
+fn list_sessions_does_not_recreate_health_for_a_session_removed_during_the_listing() {
+    use pi_coding_agent::core::session_control_db::{EmptyMainSessionCandidate, remove_empty_sessions_control_data};
+    use pi_coding_agent::core::session_directory::{SessionDirectoryOptions, list_sessions};
+    let (root, db) = temp_db();
+    let db = JsString::from(db);
+    let closing = empty_cleanup_metadata(root.path(), "closing", "closing.jsonl");
+    write_session_metadata(&db, &closing).unwrap();
+    let mut health = empty_session_health("closing", "2026-12-11T00:00:00.000Z");
+    health.pid = Some(i32::MAX as u32);
+    health.agent_generation = 1;
+    write_session_health(&db, &health).unwrap();
+    // A live session's listener makes the listing probe a process after it read the rows above.
+    let live = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: "live".into(),
+    };
+    register_runtime_mailbox_listener(&db, &live, std::process::id(), None, Default::default()).unwrap();
+    let removal_db = db.clone();
+    let removed = std::sync::Once::new();
+    let options = SessionDirectoryOptions {
+        is_runtime_process_alive: Some(std::sync::Arc::new(move |_| {
+            removed.call_once(|| {
+                let session = EmptyMainSessionCandidate {
+                    id: "closing".into(),
+                    session_path: closing.session_path.clone(),
+                };
+                remove_empty_sessions_control_data(&removal_db, &[session]).unwrap();
+            });
+            true
+        })),
+        ..Default::default()
+    };
+
+    list_sessions(&db, &options).unwrap();
+
+    assert!(read_session_health(&db, &"closing".into()).unwrap().is_none());
+}
+
+/// QA r137 F6: health rows of ended sessions without metadata are removed by the sweep; a live
+/// session's row and a listed session's row stay.
+#[test]
+fn empty_cleanup_sweep_removes_ended_health_rows_without_metadata() {
+    use pi_coding_agent::core::empty_session_cleanup::sweep_abandoned_empty_sessions;
+    use pi_coding_agent::core::session_control_db::list_session_health;
+    let (root, db) = temp_db();
+    let db = JsString::from(db);
+    let mut listed = empty_cleanup_metadata(root.path(), "listed", "listed.jsonl");
+    listed.message_count = 1;
+    write_session_metadata(&db, &listed).unwrap();
+    for (id, pid) in [
+        ("listed", None),
+        ("ended", None),
+        ("crashed", Some(i32::MAX as u32)),
+        ("running", Some(std::process::id())),
+    ] {
+        let mut health = empty_session_health(id, "2026-12-11T00:00:00.000Z");
+        health.pid = pid;
+        health.agent_generation = 1;
+        health.check_status = SessionCheckStatus::Dead;
+        write_session_health(&db, &health).unwrap();
+    }
+
+    sweep_abandoned_empty_sessions(&db).unwrap();
+
+    let mut ids: Vec<_> = list_session_health(&db)
+        .unwrap()
+        .into_iter()
+        .map(|health| health.session_id)
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["listed", "running"].map(JsString::from));
+}
+
 #[test]
 fn empty_cleanup_sweep_selects_all_before_deleting_any() {
     use pi_coding_agent::core::empty_session_cleanup::sweep_abandoned_empty_sessions;
@@ -584,10 +660,11 @@ fn empty_cleanup_sweep_removes_a_finished_jobs_rows_with_the_session() {
         rusqlite::params![path, r#"{"id":"message_1","status":"pending"}"#, at],
     )
     .unwrap();
-    for session_id in ["jobowner", "other"] {
+    // "other" is a live session without metadata: the sweep keeps its rows.
+    for (session_id, pid) in [("jobowner", i32::MAX as u32), ("other", std::process::id())] {
         conn.execute(
             "INSERT INTO session_health (session_id, agent_generation, pid, check_status, updated_at) VALUES (?1, 1, ?2, 'dead', ?3)",
-            rusqlite::params![session_id, i32::MAX, at],
+            rusqlite::params![session_id, pid, at],
         )
         .unwrap();
         conn.execute(

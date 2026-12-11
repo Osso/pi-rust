@@ -174,12 +174,15 @@ const DETACHED_ARTIFACT_AGENTS_SQL: &str = "SELECT session_path, agent_id, data
 				          session_path,
 				          agent_id";
 
-/// Every agent ID that owns a control-database row, independent of its lifecycle or session.
-pub fn list_multi_agent_agent_ids(control_db_path: impl Into<JsString>) -> Result<HashSet<JsString>, ControlDbError> {
+/// Every `(session path, agent ID)` pair that owns a control-database row, independent of its
+/// lifecycle.
+pub fn list_multi_agent_agent_keys(
+    control_db_path: impl Into<JsString>,
+) -> Result<Vec<(JsString, JsString)>, ControlDbError> {
     with_control_db(&control_db_path.into(), |db| {
-        let mut statement = db.prepare("SELECT DISTINCT agent_id FROM multi_agent_agents")?;
-        let rows = statement.query_map([], |row| row.get::<_, JsString>(0))?;
-        rows.collect::<Result<HashSet<_>, _>>().map_err(ControlDbError::from)
+        let mut statement = db.prepare("SELECT session_path, agent_id FROM multi_agent_agents")?;
+        let rows = statement.query_map([], |row| Ok((row.get::<_, JsString>(0)?, row.get::<_, JsString>(1)?)))?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(ControlDbError::from)
     })
 }
 

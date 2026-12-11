@@ -273,11 +273,7 @@ pub(super) fn prepare_dead_runtime_recovery(
         "error".into(),
         pi_js_compat::js_json!({
             "code": "lost_runtime",
-            "message": if cancelling {
-                "Cancellation requested; agent owner process exited before terminal confirmation."
-            } else {
-                "Agent owner process exited before terminal confirmation."
-            },
+            "message": lost_runtime_message(&agent, cancelling),
         }),
     );
     updated_agent.insert(
@@ -317,6 +313,18 @@ pub(super) fn prepare_dead_runtime_recovery(
         updated_agent_data: js_json::stringify_object_lossless(&updated_agent),
         updated_agent,
     })
+}
+
+/// A detached job's runtime is its own runner process, not the session that owns the job, so its
+/// message names the runner (QA r137 F2).
+fn lost_runtime_message(agent: &Map, cancelling: bool) -> &'static str {
+    let detached_job = agent.get("detached").and_then(Value::as_bool) == Some(true);
+    match (detached_job, cancelling) {
+        (true, true) => "Cancellation requested; job runner process exited before terminal confirmation.",
+        (true, false) => "Job runner process exited before terminal confirmation.",
+        (false, true) => "Cancellation requested; agent owner process exited before terminal confirmation.",
+        (false, false) => "Agent owner process exited before terminal confirmation.",
+    }
 }
 
 fn prepare_lost_runtime_transport(

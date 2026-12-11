@@ -251,7 +251,8 @@ fn gap_control_store_dead_detached_recovery_honors_suppression() {
 }
 
 /// QA r135 F4: a detached job whose runtime was lost tells its owner, in plain text, the error
-/// and the job's output file.
+/// and the job's output file. QA r137 F2: the error names the job's runner process, not the
+/// owner session.
 #[test]
 fn dead_detached_job_recovery_sends_its_owner_a_plain_text_lost_runtime_notice() {
     let (_dir, db) = temp_db();
@@ -300,7 +301,7 @@ fn dead_detached_job_recovery_sends_its_owner_a_plain_text_lost_runtime_notice()
     assert_eq!(
         stored_terminal_notice_bodies(&db),
         [
-            "Background job bash_3 finished (lost_runtime).\nError: Agent owner process exited before terminal confirmation.\nOutput: /fixture/jobs/bash_3/output.log"
+            "Background job bash_3 finished (lost_runtime).\nError: Job runner process exited before terminal confirmation.\nOutput: /fixture/jobs/bash_3/output.log"
         ]
     );
 }
@@ -377,6 +378,9 @@ fn gap_control_store_superseded_owner_recovery_replays_without_new_outbox_row() 
         assert_eq!(*terminal_revision, expected_revision);
         assert_eq!(agent["lifecycle"], pi_js_compat::js_json!(expected_lifecycle));
         assert_eq!(agent["error"]["code"], pi_js_compat::js_json!("lost_runtime"));
+        // A child agent's runtime is its owner process (QA r137 F2 keeps this wording).
+        let message = agent["error"]["message"].as_string().unwrap().to_utf8().unwrap();
+        assert!(message.contains("gent owner process exited"), "{message}");
         let ownership = dbops::read_multi_agent_runtime_ownership(&db, path, &"child".into())
             .unwrap()
             .unwrap();
