@@ -340,6 +340,8 @@ impl Editor {
         let prompt_cell = tui.create_fixed_cell();
         let padding_x = options.padding_x.filter(|padding| *padding != usize::MAX).unwrap_or(0);
         let autocomplete_max_visible = options.autocomplete_max_visible.map_or(5, |max| max.clamp(3, 20));
+        let trigger_characters = default_trigger_characters();
+        let border_color = theme.border_color.clone();
         let mut editor = Self {
             state: EditorState::empty(),
             focused: false,
@@ -357,24 +359,11 @@ impl Editor {
             screen_origin: None,
             last_width: 80,
             scroll_offset: 0,
-            border_color: Rc::new(|text: &JsString| text.clone()),
+            border_color,
             autocomplete_provider: None,
-            autocomplete_trigger_characters: DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS
-                .iter()
-                .map(|value| JsString::from(*value))
-                .collect(),
-            autocomplete_trigger_pattern: build_trigger_pattern(
-                &DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS
-                    .iter()
-                    .map(|value| JsString::from(*value))
-                    .collect::<Vec<_>>(),
-            ),
-            autocomplete_debounce_pattern: build_debounce_pattern(
-                &DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS
-                    .iter()
-                    .map(|value| JsString::from(*value))
-                    .collect::<Vec<_>>(),
-            ),
+            autocomplete_trigger_pattern: build_trigger_pattern(&trigger_characters),
+            autocomplete_debounce_pattern: build_debounce_pattern(&trigger_characters),
+            autocomplete_trigger_characters: trigger_characters,
             autocomplete_list: None,
             autocomplete_state: None,
             autocomplete_prefix: JsString::default(),
@@ -407,7 +396,6 @@ impl Editor {
             on_change: None,
             disable_submit: false,
         };
-        editor.border_color = editor.theme.border_color.clone();
         editor.set_working_indicator(None).expect("default frames are one cell");
         editor
     }
@@ -645,6 +633,13 @@ fn escape_character_class(value: &JsString) -> JsString {
         result.push_unit(*unit);
     }
     result
+}
+
+fn default_trigger_characters() -> Vec<JsString> {
+    DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS
+        .iter()
+        .map(|value| JsString::from(*value))
+        .collect()
 }
 
 fn build_trigger_pattern(trigger_characters: &[JsString]) -> Regex {

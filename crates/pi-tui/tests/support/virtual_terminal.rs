@@ -208,6 +208,18 @@ impl Emulator {
         let params: Vec<i64> = body.split(';').map(|value| value.parse::<i64>().unwrap_or(0)).collect();
         let first = params.first().copied().unwrap_or(0);
         match final_byte {
+            'A' | 'B' | 'C' | 'D' | 'G' | 'H' | 'f' => self.move_cursor(final_byte, &params),
+            'J' => self.erase_display(first),
+            'K' => self.erase_line(first),
+            'm' => self.apply_sgr(&params),
+            _ => {}
+        }
+        index + 1
+    }
+
+    fn move_cursor(&mut self, final_byte: char, params: &[i64]) {
+        let first = params.first().copied().unwrap_or(0);
+        match final_byte {
             'A' => {
                 let amount = first.max(1) as usize;
                 self.cursor_row = self.cursor_row.saturating_sub(amount);
@@ -233,31 +245,35 @@ impl Emulator {
                 self.cursor_row = row.min(self.rows.saturating_sub(1));
                 self.cursor_col = col.min(self.columns.saturating_sub(1));
             }
-            'J' => match first {
-                2 => {
-                    self.screen = (0..self.rows).map(|_| Self::blank_row(self.columns)).collect();
-                }
-                3 => {
-                    self.scrollback.clear();
-                    self.screen = (0..self.rows).map(|_| Self::blank_row(self.columns)).collect();
-                }
-                _ => {
-                    self.erase_to_end_of_line();
-                    for row in self.cursor_row + 1..self.rows {
-                        self.screen[row] = Self::blank_row(self.columns);
-                    }
-                }
-            },
-            'K' => match first {
-                2 => {
-                    self.screen[self.cursor_row] = Self::blank_row(self.columns);
-                }
-                _ => self.erase_to_end_of_line(),
-            },
-            'm' => self.apply_sgr(&params),
             _ => {}
         }
-        index + 1
+    }
+
+    fn erase_display(&mut self, mode: i64) {
+        match mode {
+            2 => {
+                self.screen = (0..self.rows).map(|_| Self::blank_row(self.columns)).collect();
+            }
+            3 => {
+                self.scrollback.clear();
+                self.screen = (0..self.rows).map(|_| Self::blank_row(self.columns)).collect();
+            }
+            _ => {
+                self.erase_to_end_of_line();
+                for row in self.cursor_row + 1..self.rows {
+                    self.screen[row] = Self::blank_row(self.columns);
+                }
+            }
+        }
+    }
+
+    fn erase_line(&mut self, mode: i64) {
+        match mode {
+            2 => {
+                self.screen[self.cursor_row] = Self::blank_row(self.columns);
+            }
+            _ => self.erase_to_end_of_line(),
+        }
     }
 
     fn erase_to_end_of_line(&mut self) {
@@ -291,35 +307,43 @@ impl Emulator {
 
     fn resize(&mut self, columns: usize, rows: usize) {
         if columns != self.columns {
-            for row in self.scrollback.iter_mut().chain(self.screen.iter_mut()) {
-                row.resize(columns, Cell::blank());
-                for cell in row.iter_mut() {
-                    if cell.width > 1 && cell.text.is_empty() {
-                        *cell = Cell::blank();
-                    }
-                }
-            }
-            self.columns = columns;
-            self.cursor_col = self.cursor_col.min(columns.saturating_sub(1));
+            self.resize_columns(columns);
         }
         if rows != self.rows {
-            let cursor_absolute = self.scrollback.len() + self.cursor_row;
-            let mut buffer: Vec<Vec<Cell>> = self.scrollback.drain(..).chain(self.screen.drain(..)).collect();
-            while buffer.len() < rows {
-                buffer.push(Self::blank_row(self.columns));
-            }
-            let keep_from = (cursor_absolute + 1).saturating_sub(rows);
-            let split = buffer.len().saturating_sub(rows).max(keep_from);
-            let split = split.min(buffer.len());
-            self.scrollback = buffer[..split].to_vec();
-            self.screen = buffer[split..].to_vec();
-            while self.screen.len() < rows {
-                self.screen.push(Self::blank_row(self.columns));
-            }
-            self.rows = rows;
-            self.cursor_row = cursor_absolute.saturating_sub(self.scrollback.len());
-            self.cursor_row = self.cursor_row.min(rows.saturating_sub(1));
+            self.resize_rows(rows);
         }
+    }
+
+    fn resize_columns(&mut self, columns: usize) {
+        for row in self.scrollback.iter_mut().chain(self.screen.iter_mut()) {
+            row.resize(columns, Cell::blank());
+            for cell in row.iter_mut() {
+                if cell.width > 1 && cell.text.is_empty() {
+                    *cell = Cell::blank();
+                }
+            }
+        }
+        self.columns = columns;
+        self.cursor_col = self.cursor_col.min(columns.saturating_sub(1));
+    }
+
+    fn resize_rows(&mut self, rows: usize) {
+        let cursor_absolute = self.scrollback.len() + self.cursor_row;
+        let mut buffer: Vec<Vec<Cell>> = self.scrollback.drain(..).chain(self.screen.drain(..)).collect();
+        while buffer.len() < rows {
+            buffer.push(Self::blank_row(self.columns));
+        }
+        let keep_from = (cursor_absolute + 1).saturating_sub(rows);
+        let split = buffer.len().saturating_sub(rows).max(keep_from);
+        let split = split.min(buffer.len());
+        self.scrollback = buffer[..split].to_vec();
+        self.screen = buffer[split..].to_vec();
+        while self.screen.len() < rows {
+            self.screen.push(Self::blank_row(self.columns));
+        }
+        self.rows = rows;
+        self.cursor_row = cursor_absolute.saturating_sub(self.scrollback.len());
+        self.cursor_row = self.cursor_row.min(rows.saturating_sub(1));
     }
 }
 

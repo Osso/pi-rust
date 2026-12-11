@@ -249,10 +249,7 @@ impl Editor {
     }
 
     pub(super) fn set_autocomplete_trigger_characters(&mut self, trigger_characters: Vec<JsString>) {
-        let mut next: Vec<JsString> = DEFAULT_AUTOCOMPLETE_TRIGGER_CHARACTERS
-            .iter()
-            .map(|value| JsString::from(*value))
-            .collect();
+        let mut next = default_trigger_characters();
         for character in trigger_characters {
             if character.encode_utf16().count() != 1
                 || character == "/"

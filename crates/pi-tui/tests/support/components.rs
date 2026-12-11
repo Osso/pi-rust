@@ -76,50 +76,37 @@ impl Focusable for TestComponent {
     }
 }
 
-/// Create a non-focusable test component and its observable state.
-pub fn test_component(lines: &[&str]) -> (ComponentRef, Rc<RefCell<TestState>>) {
-    let state = Rc::new(RefCell::new(TestState {
-        lines: lines.iter().map(|line| JsString::from(*line)).collect(),
-        ..TestState::default()
-    }));
+fn build_component(
+    lines: &[&str],
+    focus: Option<Rc<Cell<bool>>>,
+    wants_input: bool,
+) -> (ComponentRef, Rc<RefCell<TestState>>) {
+    let state = Rc::new(RefCell::new(TestState::default()));
+    state.borrow_mut().set_lines(lines);
     let component = component(TestComponent {
         state: Rc::clone(&state),
-        focus: None,
-        wants_input: true,
+        focus,
+        wants_input,
         wants_key_release: false,
     });
     (component, state)
 }
 
+/// Create a non-focusable test component and its observable state.
+pub fn test_component(lines: &[&str]) -> (ComponentRef, Rc<RefCell<TestState>>) {
+    build_component(lines, None, true)
+}
+
 /// Create a focusable test component, its state, and its focus flag.
 pub fn focusable_component(lines: &[&str]) -> (ComponentRef, Rc<RefCell<TestState>>, Rc<Cell<bool>>) {
-    let state = Rc::new(RefCell::new(TestState {
-        lines: lines.iter().map(|line| JsString::from(*line)).collect(),
-        ..TestState::default()
-    }));
     let focus = Rc::new(Cell::new(false));
-    let component = component(TestComponent {
-        state: Rc::clone(&state),
-        focus: Some(Rc::clone(&focus)),
-        wants_input: true,
-        wants_key_release: false,
-    });
+    let (component, state) = build_component(lines, Some(Rc::clone(&focus)), true);
     (component, state, focus)
 }
 
 /// Component with no input handler (`handleInput` absent in the source).
 pub fn passive_component(lines: &[&str]) -> (ComponentRef, Rc<RefCell<TestState>>) {
-    let state = Rc::new(RefCell::new(TestState {
-        lines: lines.iter().map(|line| JsString::from(*line)).collect(),
-        ..TestState::default()
-    }));
-    let component = component(TestComponent {
-        state: Rc::clone(&state),
-        focus: None,
-        wants_input: false,
-        wants_key_release: false,
-    });
-    (component, state)
+    build_component(lines, None, false)
 }
 
 /// Container plus its component handle.
