@@ -2,44 +2,26 @@ use super::*;
 use serde_json::json;
 
 const TERMINAL_NOTICE_KIND: &str = "detached_job_completed";
+const NOTICE_TEXT: &str = "Background job bash_1 finished (completed).";
 
 /// QA r135 F3: a detached job that finishes while its owner session is closed leaves its terminal
 /// notice pending. Reopening the owner with `--session` delivers it at once as an idle-triggered
-/// turn, exactly once, without a user prompt.
+/// turn, exactly once, without a user prompt. QA r135 F4: the notice is plain text with the job
+/// ID, its outcome and its output file. QA r136 F3: after the notice, `wait_agent` does not
+/// report the same job again.
 #[test]
 fn rpc_reopen_delivers_a_detached_job_notice_queued_while_the_owner_was_closed() {
     let fixture = fixture();
     let (port, requests) = spawn_sse_capture_server();
-    write_models_with_api_key(&fixture, port);
-    std::fs::write(
-        fixture.agent_dir.join("settings.json"),
-        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
-    )
-    .expect("settings.json");
-    let release = fixture.work.join("release");
-
-    let mut owner = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
-    let session_id = start_persisted_session(&mut owner);
-    detach_bash_waiting_for(&mut owner, &release);
-    // Leave the owner session so that no live listener can receive the job's wake.
-    owner.send(json!({"id": "new", "type": "new_session"}));
-    assert_eq!(owner.response("new")["success"], true);
-
-    std::fs::write(&release, "").expect("release the detached job");
+    let session_id = leave_a_pending_job_notice(&fixture, port, &requests);
     let control_db = fixture.state_dir.join("control.sqlite");
-    wait_for_terminal_notice_status(&control_db, Some("pending"));
-    drop(owner);
-    while requests.try_recv().is_ok() {}
 
     let mut reopened = spawn_rpc(&fixture, &["--session", &session_id]);
     reopened.wait_for_frame("idle-triggered notice turn", |frame| frame["type"] == "agent_end");
     let request = requests
         .recv_timeout(RPC_RESPONSE_TIMEOUT)
         .expect("notice turn provider request");
-    assert!(
-        String::from_utf8_lossy(&request).contains(TERMINAL_NOTICE_KIND),
-        "the provider request carries the job notice"
-    );
+    assert_plain_text_notice(&last_user_message(&request));
 
     reopened.send(json!({"id": "messages", "type": "get_messages"}));
     let messages = reopened.response("messages");
@@ -47,10 +29,150 @@ fn rpc_reopen_delivers_a_detached_job_notice_queued_while_the_owner_was_closed()
         .as_array()
         .expect("RPC messages")
         .iter()
-        .filter(|message| message["role"] == "user" && message["content"].to_string().contains(TERMINAL_NOTICE_KIND))
+        .filter(|message| message["role"] == "user" && message["content"].to_string().contains(NOTICE_TEXT))
         .count();
     assert_eq!(notices, 1, "{messages}");
     wait_for_terminal_notice_status(&control_db, None);
+
+    reopened.send(json!({"id": "wait", "type": "call_tool", "toolName": "wait_agent", "params": {}}));
+    let wait = reopened.response("wait");
+    assert!(
+        !wait.to_string().contains("bash_1"),
+        "wait_agent reports the job again: {wait}"
+    );
+}
+
+/// A notice stored by an older Pi, whose body is the structured `multi_agent_terminal` record,
+/// is rewritten to the plain-text notice when the control DB is opened.
+#[test]
+fn rpc_reopen_delivers_a_structured_job_notice_stored_by_an_older_pi_as_plain_text() {
+    let fixture = fixture();
+    let (port, requests) = spawn_sse_capture_server();
+    let session_id = leave_a_pending_job_notice(&fixture, port, &requests);
+    let control_db = fixture.state_dir.join("control.sqlite");
+    let old_body = json!({"agentId": "bash_1", "eventKind": TERMINAL_NOTICE_KIND, "terminalRevision": 2, "type": "multi_agent_terminal"});
+    let changed = rusqlite::Connection::open(&control_db)
+        .expect("control DB")
+        .execute(
+            "UPDATE multi_agent_mailbox_messages SET data = json_set(data, '$.body', ?) WHERE message_id LIKE 'terminal:%'",
+            [old_body.to_string()],
+        )
+        .expect("store the old notice format");
+    assert_eq!(changed, 1);
+
+    let reopened = spawn_rpc(&fixture, &["--session", &session_id]);
+    reopened.wait_for_frame("idle-triggered notice turn", |frame| frame["type"] == "agent_end");
+    let request = requests
+        .recv_timeout(RPC_RESPONSE_TIMEOUT)
+        .expect("notice turn provider request");
+    assert_plain_text_notice(&last_user_message(&request));
+    wait_for_terminal_notice_status(&control_db, None);
+}
+
+/// QA r135 F3 (print mode): `pi -p --session <id> "message"` delivers the pending job notice as
+/// its own turn first, then runs the user's turn; stdout is the reply to the user's message.
+#[test]
+fn print_reopen_delivers_a_pending_job_notice_before_the_user_message() {
+    let fixture = fixture();
+    let (port, requests) = spawn_reply_by_prompt_server();
+    let session_id = leave_a_pending_job_notice(&fixture, port, &requests);
+
+    let output = run_rust(
+        &fixture,
+        &["-p", "--offline", "--session", &session_id, "user question"],
+    );
+    assert_eq!(output.stdout, "user-ack\n", "{}", output.stderr);
+    let prompts = std::iter::from_fn(|| requests.try_recv().ok())
+        .map(|request| last_user_message(&request))
+        .collect::<Vec<_>>();
+    assert_eq!(prompts.len(), 2, "{prompts:?}");
+    assert!(prompts[0].contains(NOTICE_TEXT), "{prompts:?}");
+    assert!(prompts[1].contains("user question"), "{prompts:?}");
+}
+
+/// Starts an owner session, moves a bash call to the background, leaves the session and finishes
+/// the job, so its notice stays pending in the control DB. Returns the owner's session ID.
+fn leave_a_pending_job_notice(fixture: &Fixture, port: u16, requests: &Receiver<Vec<u8>>) -> String {
+    write_models_with_api_key(fixture, port);
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
+    )
+    .expect("settings.json");
+    let release = fixture.work.join("release");
+
+    let mut owner = spawn_rpc(fixture, &["--model", "demo/demo-model"]);
+    let session_id = start_persisted_session(&mut owner);
+    detach_bash_waiting_for(&mut owner, &release);
+    // Leave the owner session so that no live listener can receive the job's wake.
+    owner.send(json!({"id": "new", "type": "new_session"}));
+    assert_eq!(owner.response("new")["success"], true);
+
+    std::fs::write(&release, "").expect("release the detached job");
+    wait_for_terminal_notice_status(&fixture.state_dir.join("control.sqlite"), Some("pending"));
+    drop(owner);
+    while requests.try_recv().is_ok() {}
+    session_id
+}
+
+/// The notice names the job, its outcome and its output file, as plain text.
+fn assert_plain_text_notice(prompt: &str) {
+    assert!(prompt.contains(NOTICE_TEXT), "{prompt}");
+    assert!(prompt.contains("\nSummary: "), "{prompt}");
+    let output = prompt
+        .lines()
+        .find_map(|line| line.strip_prefix("Output: "))
+        .unwrap_or_else(|| panic!("no output path: {prompt}"));
+    assert!(output.ends_with("output.log"), "{prompt}");
+    assert!(
+        std::fs::read_to_string(output).is_ok_and(|text| text.contains("finished")),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("multi_agent_terminal"), "{prompt}");
+}
+
+/// The text of the last user message in an OpenAI chat-completions request, skipping the
+/// session-name reminder that follows the prompt in an unnamed session.
+fn last_user_message(request: &[u8]) -> String {
+    let request: Value = serde_json::from_slice(request).expect("provider request JSON");
+    request["messages"]
+        .as_array()
+        .expect("request messages")
+        .iter()
+        .filter(|message| message["role"] == "user")
+        .map(|message| match &message["content"] {
+            Value::String(text) => text.clone(),
+            Value::Array(parts) => parts.iter().filter_map(|part| part["text"].as_str()).collect(),
+            content => panic!("unexpected user content: {content}"),
+        })
+        .rfind(|text| !text.starts_with("This session has no name yet."))
+        .expect("a user message")
+}
+
+/// A provider that answers a job notice with "notice-ack" and any other prompt with "user-ack".
+fn spawn_reply_by_prompt_server() -> (u16, Receiver<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("mock provider listener");
+    let port = listener.local_addr().expect("mock provider address").port();
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = stream.expect("mock provider request");
+            let Some(request) = read_provider_request(&mut stream) else {
+                continue;
+            };
+            let reply = if last_user_message(&request).contains("Background job") {
+                "notice-ack"
+            } else {
+                "user-ack"
+            };
+            let _ = sender.send(request);
+            write_sse(
+                &mut stream,
+                &SSE_BODY.replace("\"content\":\"hello\"", &format!("\"content\":\"{reply}\"")),
+            );
+        }
+    });
+    (port, receiver)
 }
 
 fn spawn_rpc(fixture: &Fixture, args: &[&str]) -> RpcProcess {

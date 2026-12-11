@@ -24,8 +24,48 @@ pub(crate) struct DetachedJobTerminalNotice<'a> {
     pub(crate) terminal_revision: i64,
     pub(crate) event_kind: &'a str,
     pub(crate) terminal_at: &'a JsString,
+    /// The job's agent record in its terminal state: it names the outcome and the output file.
+    pub(crate) terminal_agent: &'a Map,
+}
+
+impl DetachedJobTerminalNotice<'_> {
     /// The job's output file on this host, when known.
-    pub(crate) output_path: Option<&'a JsString>,
+    pub(crate) fn output_path(&self) -> Option<&JsString> {
+        detached_job_output_path(self.terminal_agent)
+    }
+}
+
+/// A detached job lists its output file first among its result file references.
+pub(crate) fn detached_job_output_path(agent: &Map) -> Option<&JsString> {
+    let file_refs = agent.get("result")?.get("fileRefs")?.as_array()?;
+    file_refs.first()?.get("path")?.as_string()
+}
+
+/// The status a terminal event kind reports: `detached_job_completed` is `completed`.
+pub(crate) fn detached_job_status(event_kind: &str) -> &str {
+    event_kind.strip_prefix("detached_job_").unwrap_or(event_kind)
+}
+
+/// The owner's plain-text notice: the job ID, its outcome (error or summary) and its output file.
+fn local_job_notice_body(agent_id: &JsString, event_kind: &str, terminal_agent: Option<&Map>) -> JsString {
+    let mut lines = vec![js_format!(
+        "Background job {} finished ({}).",
+        agent_id,
+        detached_job_status(event_kind)
+    )];
+    if let Some(agent) = terminal_agent {
+        let error = agent.get("error").and_then(|error| error.get("message"));
+        let summary = agent.get("result").and_then(|result| result.get("summary"));
+        match (error.and_then(Value::as_string), summary.and_then(Value::as_string)) {
+            (Some(error), _) => lines.push(js_format!("Error: {}", error)),
+            (None, Some(summary)) => lines.push(js_format!("Summary: {}", summary)),
+            (None, None) => {}
+        }
+        if let Some(path) = detached_job_output_path(agent) {
+            lines.push(js_format!("Output: {}", path));
+        }
+    }
+    JsString::join(lines, "\n")
 }
 
 /// Mail for the owner session, or for the remote caller when the owner is a tool session.
@@ -83,12 +123,7 @@ fn build_local_terminal_notice_input(
 }
 
 fn build_terminal_mailbox_message(notice: &DetachedJobTerminalNotice<'_>, message_id: &JsString) -> JsValue {
-    let body = js_json::stringify_lossless(&pi_js_compat::js_json!({
-        "agentId": notice.agent_id,
-        "eventKind": notice.event_kind,
-        "terminalRevision": notice.terminal_revision,
-        "type": "multi_agent_terminal",
-    }));
+    let body = local_job_notice_body(notice.agent_id, notice.event_kind, Some(notice.terminal_agent));
     pi_js_compat::js_json!({
         "body": body,
         "createdAt": notice.terminal_at,
@@ -123,4 +158,71 @@ pub(crate) fn persist_prepared_terminal_transport(
         ],
     )?;
     Ok(())
+}
+
+/// Rewrites pending owner notices stored before 2026-12-10, whose body was the structured
+/// `{"type":"multi_agent_terminal",...}` record, into the plain-text notice.
+pub(crate) fn migrate_structured_terminal_notices(db: &Connection) -> Result<(), ControlDbError> {
+    let mut statement = db.prepare(
+        "SELECT rowid, session_path, data FROM multi_agent_mailbox_messages
+         WHERE message_id LIKE 'terminal:%'
+           AND CASE WHEN json_valid(data) THEN json_extract(data, '$.status') END = 'pending'
+           AND CASE WHEN json_valid(json_extract(data, '$.body'))
+               THEN json_extract(json_extract(data, '$.body'), '$.type') END = 'multi_agent_terminal'",
+    )?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (rowid, session_path, data) in rows {
+        let Some(body) = migrated_terminal_notice_body(db, &session_path, &data)? else {
+            continue;
+        };
+        let mut message = parse_stored_json_object_lossless(&data, &JsString::from("terminal notice"))?;
+        message.insert("body".into(), Value::String(body));
+        db.execute(
+            "UPDATE multi_agent_mailbox_messages SET data = ? WHERE rowid = ? AND data = ?",
+            params![js_json::stringify_object_lossless(&message), rowid, data],
+        )?;
+    }
+    Ok(())
+}
+
+fn migrated_terminal_notice_body(
+    db: &Connection,
+    session_path: &str,
+    data: &str,
+) -> Result<Option<JsString>, ControlDbError> {
+    let message = parse_stored_json_object_lossless(data, &JsString::from("terminal notice"))?;
+    let Some(record) = message
+        .get("body")
+        .and_then(Value::as_string)
+        .and_then(super::super::parse_json_object_lossless)
+    else {
+        return Ok(None);
+    };
+    let (Some(agent_id), Some(event_kind)) = (
+        record.get("agentId").and_then(Value::as_string),
+        record.get("eventKind").and_then(Value::as_string),
+    ) else {
+        return Ok(None);
+    };
+    let agent_data: Option<String> = db
+        .query_row(
+            "SELECT data FROM multi_agent_agents WHERE session_path = ? AND agent_id = ?",
+            params![session_path, agent_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let agent = agent_data.as_deref().and_then(super::super::parse_json_object_lossless);
+    Ok(Some(local_job_notice_body(
+        agent_id,
+        &encode_node_utf8(event_kind),
+        agent.as_ref(),
+    )))
 }

@@ -170,6 +170,8 @@ fn write_print_outcome(state: &PrintState, last_prompt_added_messages: bool) -> 
 
 async fn run_prompts(state: &Arc<PrintState>, options: &PrintModeOptions) -> Result<bool, CallbackError> {
     rebind_session(state).await?;
+    // Mail queued while the session was closed, such as a job notice, gets its own turn first.
+    state.current_session().drain_runtime_mailbox_on_wake().await;
     let mut last_prompt_added_messages = true;
     if let Some(message) = options.initial_message.as_ref().filter(|message| !message.is_empty()) {
         let has_images = options.initial_images.as_ref().is_some_and(|images| !images.is_empty());

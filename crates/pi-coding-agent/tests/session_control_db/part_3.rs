@@ -250,6 +250,76 @@ fn gap_control_store_dead_detached_recovery_honors_suppression() {
     assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
 }
 
+/// QA r135 F4: a detached job whose runtime was lost tells its owner, in plain text, the error
+/// and the job's output file.
+#[test]
+fn dead_detached_job_recovery_sends_its_owner_a_plain_text_lost_runtime_notice() {
+    let (_dir, db) = temp_db();
+    let path = "/fixture/root.jsonl";
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let supervisor = register_gap_supervisor(&db, path);
+    let mut old = supervisor.process_identity.clone();
+    old.incarnation = Some("superseded".into());
+    let mut job = agent_node("bash_3", Some("main"), AgentLifecycle::Running);
+    job.detached = Some(true);
+    job.result = Some(pi_coding_agent::core::multi_agent_store::AgentResult {
+        duration_ms: None,
+        file_refs: Some(vec![pi_coding_agent::core::multi_agent_store::AgentFileReference {
+            label: Some("Bash output".into()),
+            path: "/fixture/jobs/bash_3/output.log".into(),
+        }]),
+        summary: None,
+        tool_call_id: None,
+    });
+    create_multi_agent_child_with_runtime_ownership(
+        &db,
+        &CreateMultiAgentChildWithRuntimeOwnershipInput {
+            session_path: path.into(),
+            agent_id: "bash_3".into(),
+            process_identity: old.clone(),
+            owner: owner("supervisor"),
+            now_iso: now.clone(),
+            agent: job,
+        },
+    )
+    .unwrap();
+    dbops::recover_dead_multi_agent_runtime(
+        &db,
+        &dbops::RecoverDeadMultiAgentRuntimeInput {
+            expected_owner: dbops::MultiAgentRuntimeOwnershipIdentity {
+                session_path: path.into(),
+                agent_id: "bash_3".into(),
+                process_identity: old,
+                owner: owner("supervisor"),
+            },
+            now_iso: now,
+            supervisor,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        stored_terminal_notice_bodies(&db),
+        [
+            "Background job bash_3 finished (lost_runtime).\nError: Agent owner process exited before terminal confirmation.\nOutput: /fixture/jobs/bash_3/output.log"
+        ]
+    );
+}
+
+/// The stored bodies of owner notices, read without opening the control DB through Pi (which
+/// would rewrite an old-format body).
+pub(super) fn stored_terminal_notice_bodies(db: &str) -> Vec<String> {
+    rusqlite::Connection::open(db)
+        .unwrap()
+        .prepare(
+            "SELECT json_extract(data, '$.body') FROM multi_agent_mailbox_messages WHERE message_id LIKE 'terminal:%'",
+        )
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
 #[test]
 fn gap_control_store_superseded_owner_recovery_replays_without_new_outbox_row() {
     for (cancelling, expected_lifecycle, expected_revision) in [(false, "failed", 2), (true, "aborted", 3)] {

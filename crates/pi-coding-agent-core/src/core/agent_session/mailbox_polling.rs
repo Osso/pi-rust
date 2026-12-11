@@ -52,8 +52,9 @@ impl AgentSession {
         });
     }
 
-    /// The drain a wake signal, a poll tick or [`Self::wake_runtime_mailbox`] runs.
-    async fn drain_runtime_mailbox_on_wake(&self) {
+    /// The drain a wake signal, a poll tick or [`Self::wake_runtime_mailbox`] runs. Print mode
+    /// awaits it before the user's prompt, so pending mail gets its own turn first.
+    pub async fn drain_runtime_mailbox_on_wake(&self) {
         if let Err(error) = self.drain_runtime_coordination().await {
             crate::core::sqlite::report_background_sqlite_error(
                 "Failed to drain runtime coordination messages:",

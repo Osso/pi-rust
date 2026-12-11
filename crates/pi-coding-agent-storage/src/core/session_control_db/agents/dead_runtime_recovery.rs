@@ -302,8 +302,13 @@ pub(super) fn prepare_dead_runtime_recovery(
     updated_agent.insert("revision".into(), Value::Number(terminal_revision as f64));
     updated_agent.insert("updatedAt".into(), Value::String(now_iso.into()));
     updated_agent.shift_remove("worker");
-    let terminal_transport =
-        prepare_lost_runtime_transport(db, &agent, expected_owner, terminal_revision, &JsString::from(now_iso))?;
+    let terminal_transport = prepare_lost_runtime_transport(
+        db,
+        &updated_agent,
+        expected_owner,
+        terminal_revision,
+        &JsString::from(now_iso),
+    )?;
     Ok(DeadRuntimeRecoveryPlan {
         agent_data,
         process_identity_data: serialize_process_identity(&expected_owner.process_identity),
@@ -316,12 +321,12 @@ pub(super) fn prepare_dead_runtime_recovery(
 
 fn prepare_lost_runtime_transport(
     db: &Connection,
-    agent: &Map,
+    terminal_agent: &Map,
     expected_owner: &MultiAgentRuntimeOwnershipIdentity,
     terminal_revision: i64,
     terminal_at: &JsString,
 ) -> Result<Option<PreparedTerminalTransport>, ControlDbError> {
-    if !should_notify_detached_job_owner(agent) {
+    if !should_notify_detached_job_owner(terminal_agent) {
         return Ok(None);
     }
     let notice = DetachedJobTerminalNotice {
@@ -331,22 +336,16 @@ fn prepare_lost_runtime_transport(
         terminal_revision,
         event_kind: "lost_runtime",
         terminal_at,
-        output_path: first_result_file_path(agent),
+        terminal_agent,
     };
     Ok(Some(prepare_detached_agent_terminal_transport(db, &notice)?))
-}
-
-/// A detached job lists its output file first among its result file references.
-fn first_result_file_path(agent: &Map) -> Option<&JsString> {
-    let file_refs = agent.get("result")?.get("fileRefs")?.as_array()?;
-    file_refs.first()?.get("path")?.as_string()
 }
 
 /// A job reported `lost_runtime` must not keep running: stop the payload its dead runner
 /// recorded next to the job output.
 fn stop_orphaned_payload(agent: &Map) -> Result<(), ControlDbError> {
     use crate::core::runtime_process::{PAYLOAD_IDENTITY_FILE, PayloadProcessIdentity, kill_payload_process_group};
-    let Some(output_path) = first_result_file_path(agent) else {
+    let Some(output_path) = detached_job_output_path(agent) else {
         return Ok(());
     };
     let identity_path = std::path::Path::new(&encode_node_utf8(output_path)).with_file_name(PAYLOAD_IDENTITY_FILE);

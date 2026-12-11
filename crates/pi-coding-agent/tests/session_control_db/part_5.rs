@@ -555,10 +555,14 @@ fn finalize_detached_job_records_terminal_transport_and_artifacts() {
     let file_refs = result.file_refs.expect("file refs");
     assert_eq!(file_refs[0].path, "/tmp/output.log");
 
+    // Read the stored body before any Pi call reopens the DB.
+    assert_eq!(
+        super::part_3::stored_terminal_notice_bodies(&db),
+        ["Background job bash_1 finished (completed).\nSummary: ok\nOutput: /tmp/output.log"]
+    );
     let messages = list_runtime_mailbox_messages(&db).expect("messages");
     assert_eq!(messages.len(), 1);
     assert_eq!(messages[0].kind, RuntimeMailboxMessageKind::System);
-    assert!(messages[0].body.contains("\"type\":\"multi_agent_terminal\""));
     assert_eq!(
         messages[0].store_ref.message_id,
         "terminal:bash_1:2:detached_job_completed"

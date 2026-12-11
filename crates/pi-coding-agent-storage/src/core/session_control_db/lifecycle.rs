@@ -364,12 +364,13 @@ fn build_detached_job_finalization_plan(
     let terminal_revision = stored_agent_revision(agent) + 1;
     let context = js_format!("multi_agent_agents:{}#{}", session_path, terminal.job_id);
     let event_kind = format!("detached_job_{terminal_lifecycle}");
-    let (terminal_agent_data, terminal_agent_snapshot) =
-        serialize_detached_job_terminal_agent(agent, terminal, terminal_lifecycle, terminal_revision, &context)?;
+    let terminal_agent = build_terminal_agent(agent, terminal, terminal_lifecycle, terminal_revision)?;
+    let terminal_agent_data = js_json::stringify_object_lossless(&terminal_agent);
+    let terminal_agent_snapshot = parse_agent_snapshot(&terminal_agent_data, &context)?;
     let terminal_transport = prepare_detached_job_owner_transport(
         db,
         &session_path,
-        agent,
+        &terminal_agent,
         ownership,
         terminal,
         terminal_revision,
@@ -387,29 +388,17 @@ fn build_detached_job_finalization_plan(
     }))))
 }
 
-fn serialize_detached_job_terminal_agent(
-    agent: &JsObject,
-    terminal: &DetachedJobTerminalInput,
-    terminal_lifecycle: &'static str,
-    terminal_revision: i64,
-    context: &JsString,
-) -> Result<(String, AgentSnapshot), ControlDbError> {
-    let terminal_agent = build_terminal_agent(agent, terminal, terminal_lifecycle, terminal_revision)?;
-    let terminal_agent_data = js_json::stringify_lossless(&JsValue::Object(terminal_agent));
-    let terminal_agent_snapshot = parse_agent_snapshot(&terminal_agent_data, context)?;
-    Ok((terminal_agent_data, terminal_agent_snapshot))
-}
-
+/// The owner's notice for the job, built from its terminal agent record.
 fn prepare_detached_job_owner_transport(
     db: &Connection,
     session_path: &str,
-    agent: &JsObject,
+    terminal_agent: &JsObject,
     ownership: &MultiAgentRuntimeOwnershipRow,
     terminal: &DetachedJobTerminalInput,
     terminal_revision: i64,
     event_kind: &str,
 ) -> Result<Option<PreparedTerminalTransport>, ControlDbError> {
-    if !super::agents::should_notify_detached_job_owner(agent) {
+    if !super::agents::should_notify_detached_job_owner(terminal_agent) {
         return Ok(None);
     }
     let owner = MultiAgentRuntimeOwnerIdentity {
@@ -423,7 +412,7 @@ fn prepare_detached_job_owner_transport(
         terminal_revision,
         event_kind,
         terminal_at: &terminal.terminal_at,
-        output_path: Some(&terminal.output.path),
+        terminal_agent,
     };
     Ok(Some(prepare_detached_agent_terminal_transport(db, &notice)?))
 }

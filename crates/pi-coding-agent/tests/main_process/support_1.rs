@@ -280,15 +280,28 @@ pub(super) fn spawn_sse_capture_server() -> (u16, std::sync::mpsc::Receiver<Vec<
 }
 
 pub(super) fn serve_sse(mut stream: TcpStream, capture: Option<std::sync::mpsc::Sender<Vec<u8>>>, body: &str) {
+    let Some(request) = read_provider_request(&mut stream) else {
+        return;
+    };
+    if let Some(sender) = capture {
+        sender
+            .send(request)
+            .expect("request capture receiver remains available");
+    }
+    write_sse(&mut stream, body);
+}
+
+/// The body of one provider request, or `None` when the client closed the connection first.
+pub(super) fn read_provider_request(stream: &mut TcpStream) -> Option<Vec<u8>> {
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
     let mut request = Vec::new();
     let mut buffer = [0_u8; 4096];
     loop {
         let Ok(read) = stream.read(&mut buffer) else {
-            return;
+            return None;
         };
         if read == 0 {
-            return;
+            return None;
         }
         request.extend_from_slice(&buffer[..read]);
         let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
@@ -304,15 +317,14 @@ pub(super) fn serve_sse(mut stream: TcpStream, capture: Option<std::sync::mpsc::
             break;
         }
     }
-    if let Some(sender) = capture {
-        let body_start = request
-            .windows(4)
-            .position(|window| window == b"\r\n\r\n")
-            .expect("provider request headers");
-        sender
-            .send(request[body_start + 4..].to_vec())
-            .expect("request capture receiver remains available");
-    }
+    let body_start = request
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .expect("provider request headers");
+    Some(request[body_start + 4..].to_vec())
+}
+
+pub(super) fn write_sse(stream: &mut TcpStream, body: &str) {
     let response = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
         body.len(),

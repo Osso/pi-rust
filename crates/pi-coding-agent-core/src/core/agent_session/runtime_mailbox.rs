@@ -287,6 +287,22 @@ impl AgentSession {
         result.map(|_| false)
     }
 
+    /// An accepted detached-job notice (`terminal:` store ref) reports the job's outcome, so the
+    /// job's pending completion or failure notification is settled and `wait_agent` does not
+    /// report it again.
+    fn settle_detached_job_notifications(&self, message: &RuntimeMailboxMessage) -> Result<(), AgentSessionError> {
+        let (Some(store), Some(job_id)) = (self.inner.multi_agent_store.as_ref(), message.sender.agent_id.as_ref())
+        else {
+            return Ok(());
+        };
+        if !message.store_ref.message_id.starts_with("terminal:") {
+            return Ok(());
+        }
+        store.consume_completion_notifications_for_agent(job_id)?;
+        store.consume_failure_notifications_for_agent(job_id)?;
+        Ok(())
+    }
+
     pub(super) fn record_detached_tool_call_completion(&self, message: &RuntimeMailboxMessage) {
         let Some(store) = self.inner.multi_agent_store.as_ref() else {
             return;
@@ -367,6 +383,7 @@ impl AgentSession {
         }
         for message in messages {
             self.mark_store_mailbox_message_delivered(message)?;
+            self.settle_detached_job_notifications(message)?;
             self.record_detached_tool_call_completion(message);
         }
         Ok(())

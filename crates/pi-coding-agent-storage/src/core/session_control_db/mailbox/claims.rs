@@ -492,18 +492,6 @@ pub(crate) fn is_lifecycle_notification_payload(message: &Map) -> bool {
     {
         return true;
     }
-    let body = message
-        .get("body")
-        .and_then(Value::as_string)
-        .and_then(super::parse_json_object_lossless);
-    if body
-        .as_ref()
-        .and_then(|body| body.get("type"))
-        .and_then(Value::as_string)
-        .is_some_and(|kind| kind == "multi_agent_terminal")
-    {
-        return true;
-    }
     message
         .get("threadId")
         .and_then(Value::as_string)

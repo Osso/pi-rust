@@ -323,6 +323,7 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
 		ON multi_agent_mailbox_messages({})",
         super::retention::MAILBOX_CREATED_AT_MS_SQL
     ))?;
+    super::agents::migrate_structured_terminal_notices(db)?;
     super::retention::cleanup_expired_messages(db)?;
     Ok(())
 }
