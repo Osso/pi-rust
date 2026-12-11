@@ -21,23 +21,8 @@ pub async fn run(
     let output = Arc::new(Mutex::new(Ok(output)));
     let stream_output = Arc::clone(&output);
     session.subscribe(Arc::new(move |event| {
-        if let AgentSessionEvent::Message(AgentMessageEvent {
-            event: AgentEvent::MessageUpdate {
-                assistant_message_event,
-                ..
-            },
-            ..
-        }) = event
-            && let AssistantMessageEvent::TextDelta { delta, .. } = assistant_message_event.as_ref()
-        {
-            let mut output = stream_output.lock().expect("output mutex poisoned");
-            if let Ok(writer) = output.as_mut()
-                && let Err(error) = writer
-                    .write_all(encode_node_utf8(delta).as_bytes())
-                    .and_then(|()| writer.flush())
-            {
-                *output = Err(error);
-            }
+        if let Some(delta) = text_delta(event) {
+            write_delta(&stream_output, delta);
         }
     }));
     let outcome = async {
@@ -61,6 +46,35 @@ pub async fn run(
     // Rust equivalent of the source's finally, including prompt/output failures.
     session.dispose();
     outcome
+}
+
+fn text_delta(event: &AgentSessionEvent) -> Option<&JsString> {
+    let AgentSessionEvent::Message(AgentMessageEvent {
+        event: AgentEvent::MessageUpdate {
+            assistant_message_event,
+            ..
+        },
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    match assistant_message_event.as_ref() {
+        AssistantMessageEvent::TextDelta { delta, .. } => Some(delta),
+        _ => None,
+    }
+}
+
+/// The first write failure is kept and later deltas are dropped.
+fn write_delta<W: Write>(output: &Mutex<std::io::Result<W>>, delta: &JsString) {
+    let mut output = output.lock().expect("output mutex poisoned");
+    if let Ok(writer) = output.as_mut()
+        && let Err(error) = writer
+            .write_all(encode_node_utf8(delta).as_bytes())
+            .and_then(|()| writer.flush())
+    {
+        *output = Err(error);
+    }
 }
 
 mod error;

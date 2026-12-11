@@ -54,15 +54,24 @@ async fn execute(params: Value, ctx: ExtensionContext) -> Result<AgentToolResult
     if questions.is_empty() {
         return Ok(error("Error: No questions provided"));
     }
+    normalize_questions(&mut questions);
+    let details = run_questionnaire(&ctx, questions.clone()).await?;
+    if details["cancelled"] == pi_js_compat::js_json!(true) {
+        return Ok(result("User cancelled the questionnaire".into(), details));
+    }
+    let message = summarize_answers(&questions, &details);
+    Ok(result(message, details))
+}
+fn normalize_questions(questions: &mut [Value]) {
     for (i, q) in questions.iter_mut().enumerate() {
         if q["label"].as_string().is_none_or(JsString::is_empty) {
             q["label"] = json!(js_format!("Q{}", i + 1));
         }
         q["allowOther"] = json!(q["allowOther"] != pi_js_compat::js_json!(false));
     }
-    let source = questions.clone();
-    let details = ctx
-        .ui()?
+}
+async fn run_questionnaire(ctx: &ExtensionContext, source: Vec<Value>) -> Result<Value, HandlerError> {
+    ctx.ui()?
         .custom(
             Arc::new(move |context, done| {
                 pi_coding_agent::core::extensions::ready_custom_component(Box::new(Questionnaire {
@@ -83,12 +92,7 @@ async fn execute(params: Value, ctx: ExtensionContext) -> Result<AgentToolResult
             None,
         )
         .await?
-        .ok_or_else(|| HandlerError::new("questionnaire custom UI returned no result"))?;
-    if details["cancelled"] == pi_js_compat::js_json!(true) {
-        return Ok(result("User cancelled the questionnaire".into(), details));
-    }
-    let message = summarize_answers(&questions, &details);
-    Ok(result(message, details))
+        .ok_or_else(|| HandlerError::new("questionnaire custom UI returned no result"))
 }
 fn summarize_answers(questions: &[Value], details: &Value) -> JsString {
     JsString::join(
@@ -241,33 +245,14 @@ impl Questionnaire {
         lines.push(JsString::default());
         for q in &self.questions {
             if let Some(answer) = state.answers.get(q["id"].as_string().unwrap()) {
-                let summary = theme.fg(C::Muted, &js_format!("{}: ", q["label"].as_string().unwrap()))
-                    + &theme.fg(
-                        C::Text,
-                        &js_format!(
-                            "{}{}",
-                            if answer["wasCustom"] == pi_js_compat::js_json!(true) {
-                                "(wrote) "
-                            } else {
-                                ""
-                            },
-                            answer["label"].as_string().unwrap()
-                        ),
-                    );
-                wrap_prefixed(lines, width, " ", &summary);
+                wrap_prefixed(lines, width, " ", self.answer_summary(q, answer));
             }
         }
         lines.push(JsString::default());
         if self.all_answered(state) {
             wrap_prefixed(lines, width, " ", theme.fg(C::Success, "Press Enter to submit"));
         } else {
-            let missing = JsString::join(
-                self.questions
-                    .iter()
-                    .filter(|q| !state.answers.contains_key(q["id"].as_string().unwrap()))
-                    .map(|q| q["label"].as_string().unwrap()),
-                ", ",
-            );
+            let missing = self.missing_labels(state);
             wrap_prefixed(
                 lines,
                 width,
@@ -275,6 +260,31 @@ impl Questionnaire {
                 theme.fg(C::Warning, &js_format!("Unanswered: {}", missing)),
             );
         }
+    }
+    fn answer_summary(&self, q: &Value, answer: &Value) -> JsString {
+        let theme = &self.theme;
+        theme.fg(C::Muted, &js_format!("{}: ", q["label"].as_string().unwrap()))
+            + &theme.fg(
+                C::Text,
+                &js_format!(
+                    "{}{}",
+                    if answer["wasCustom"] == pi_js_compat::js_json!(true) {
+                        "(wrote) "
+                    } else {
+                        ""
+                    },
+                    answer["label"].as_string().unwrap()
+                ),
+            )
+    }
+    fn missing_labels(&self, state: &State) -> JsString {
+        JsString::join(
+            self.questions
+                .iter()
+                .filter(|q| !state.answers.contains_key(q["id"].as_string().unwrap()))
+                .map(|q| q["label"].as_string().unwrap()),
+            ", ",
+        )
     }
     fn navigate_tab(&self, state: &mut State, data: &JsString) -> bool {
         if self.questions.len() <= 1 {

@@ -23,22 +23,7 @@ pub async fn run(
         current
             .skills
             .retain(|skill| skill.name.contains("browser") || skill.name.contains("search"));
-        current.skills.push(Skill {
-            name: "my-skill".into(),
-            description: "Custom project instructions".into(),
-            file_path: "/virtual/SKILL.md".into(),
-            base_dir: "/virtual".into(),
-            source_info: create_synthetic_source_info(
-                &JsString::from("/virtual/SKILL.md"),
-                &SyntheticSourceInfoOptions {
-                    source: "sdk".into(),
-                    scope: None,
-                    origin: None,
-                    base_dir: None,
-                },
-            ),
-            disable_model_invocation: false,
-        });
+        current.skills.push(sdk_skill());
         current
     }));
     let loader = Arc::new(DefaultResourceLoader::new(loader_options)?);
@@ -51,6 +36,24 @@ pub async fn run(
     writeln!(output, "Session created with filtered skills").map_err(|e| JsString::from(e.to_string()))?;
     session.dispose();
     Ok(session)
+}
+fn sdk_skill() -> Skill {
+    Skill {
+        name: "my-skill".into(),
+        description: "Custom project instructions".into(),
+        file_path: "/virtual/SKILL.md".into(),
+        base_dir: "/virtual".into(),
+        source_info: create_synthetic_source_info(
+            &JsString::from("/virtual/SKILL.md"),
+            &SyntheticSourceInfoOptions {
+                source: "sdk".into(),
+                scope: None,
+                origin: None,
+                base_dir: None,
+            },
+        ),
+        disable_model_invocation: false,
+    }
 }
 fn report_discovered_skills(
     loader: &DefaultResourceLoader,

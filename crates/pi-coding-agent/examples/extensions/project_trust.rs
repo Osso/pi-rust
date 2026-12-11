@@ -38,13 +38,20 @@ async fn request_project_trust(
         ),
         Some(NotifyType::Info),
     )?;
-    let undecided = ProjectTrustEventResult {
-        trusted: ProjectTrustEventDecision::Undecided,
-        remember: None,
-    };
     if !ctx.has_ui {
-        return Ok(undecided);
+        return Ok(trust_decision(None));
     }
+    let choice = select_trust_choice(&ctx, &event.cwd).await?;
+    if choice
+        .as_ref()
+        .is_some_and(|choice| choice == "Trust with note and remember")
+    {
+        request_trust_note(&ctx).await?;
+    }
+    Ok(trust_decision(choice.as_ref()))
+}
+
+async fn select_trust_choice(ctx: &ProjectTrustContext, cwd: &JsString) -> Result<Option<JsString>, HandlerError> {
     let choices = [
         "Trust and remember",
         "Trust with note and remember",
@@ -53,37 +60,26 @@ async fn request_project_trust(
         "Let built-in prompt decide",
     ]
     .map(str::to_owned);
-    let choice = ctx
+    Ok(ctx
         .ui
         .select(
-            &js_format!("Project trust for:\n{}", event.cwd),
+            &js_format!("Project trust for:\n{}", cwd),
             &choices.iter().map(JsString::from).collect::<Vec<_>>(),
             None,
         )
-        .await?;
-    let result = match choice.as_ref() {
-        Some(choice) if choice == "Trust with note and remember" => {
-            request_trust_note(&ctx).await?;
-            ProjectTrustEventResult {
-                trusted: ProjectTrustEventDecision::Yes,
-                remember: Some(true),
-            }
+        .await?)
+}
+
+fn trust_decision(choice: Option<&JsString>) -> ProjectTrustEventResult {
+    let (trusted, remember) = match choice {
+        Some(choice) if choice == "Trust with note and remember" || choice == "Trust and remember" => {
+            (ProjectTrustEventDecision::Yes, Some(true))
         }
-        Some(choice) if choice == "Trust and remember" => ProjectTrustEventResult {
-            trusted: ProjectTrustEventDecision::Yes,
-            remember: Some(true),
-        },
-        Some(choice) if choice == "Trust this session" => ProjectTrustEventResult {
-            trusted: ProjectTrustEventDecision::Yes,
-            remember: None,
-        },
-        Some(choice) if choice == "Do not trust this session" => ProjectTrustEventResult {
-            trusted: ProjectTrustEventDecision::No,
-            remember: None,
-        },
-        _ => undecided,
+        Some(choice) if choice == "Trust this session" => (ProjectTrustEventDecision::Yes, None),
+        Some(choice) if choice == "Do not trust this session" => (ProjectTrustEventDecision::No, None),
+        _ => (ProjectTrustEventDecision::Undecided, None),
     };
-    Ok(result)
+    ProjectTrustEventResult { trusted, remember }
 }
 
 async fn request_trust_note(ctx: &ProjectTrustContext) -> Result<(), HandlerError> {

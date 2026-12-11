@@ -13,7 +13,9 @@ use pi_ai::{
         AnthropicMessagesCompat, AssistantMessage, AssistantMessageEvent, Context, ErrorReason, Model, ModelCompat,
         StopReason,
     },
-    utils::event_stream::{AssistantMessageEventStream, create_assistant_message_event_stream},
+    utils::event_stream::{
+        AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
+    },
 };
 use pi_coding_agent::core::{
     extensions::ExtensionApi,
@@ -21,7 +23,7 @@ use pi_coding_agent::core::{
 };
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, JsValue};
 use std::sync::{Arc, Mutex};
 const CLIENT_ID: &str = "da4edff2e6ebd2bc3208611e2768bc1c1dd7be791dc5ff26ca34ca9ee44f7d4b";
 const REDIRECT: &str = "http://127.0.0.1:8080/callback";
@@ -48,6 +50,17 @@ impl State {
         if let Some(token) = self.cache.lock().unwrap().as_ref().filter(|t| t.expires > now) {
             return Ok(token.clone());
         }
+        let data = self.request_direct_access(access).await?;
+        let headers = direct_token_headers(&data)?;
+        let token = DirectToken {
+            token: data["token"].as_string().cloned().unwrap_or_else(JsString::default),
+            headers,
+            expires: now + 25.0 * 60.0 * 1000.0,
+        };
+        *self.cache.lock().unwrap() = Some(token.clone());
+        Ok(token)
+    }
+    async fn request_direct_access(&self, access: &JsString) -> Result<JsValue, CallbackError> {
         let response = self
             .runtime
             .fetch
@@ -76,24 +89,7 @@ impl State {
                 format!("Failed to get direct access token: {status} {body}")
             }));
         }
-        let data = pi_js_compat::js_json::parse_lossless(&body).map_err(|e| CallbackError::new(e.into_message()))?;
-        let headers = data["headers"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(key, value)| {
-                key.to_utf8()
-                    .map(|name| (name, value.as_string().cloned()))
-                    .map_err(|error| CallbackError::new(error.to_string()))
-            })
-            .collect::<Result<_, _>>()?;
-        let token = DirectToken {
-            token: data["token"].as_string().cloned().unwrap_or_else(JsString::default),
-            headers,
-            expires: now + 25.0 * 60.0 * 1000.0,
-        };
-        *self.cache.lock().unwrap() = Some(token.clone());
-        Ok(token)
+        pi_js_compat::js_json::parse_lossless(&body).map_err(|e| CallbackError::new(e.into_message()))
     }
     async fn exchange(
         &self,
@@ -136,6 +132,18 @@ impl State {
         ))
     }
 }
+fn direct_token_headers(data: &JsValue) -> Result<pi_ai::types::ProviderHeaders, CallbackError> {
+    data["headers"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .map(|(key, value)| {
+            key.to_utf8()
+                .map(|name| (name, value.as_string().cloned()))
+                .map_err(|error| CallbackError::new(error.to_string()))
+        })
+        .collect()
+}
 struct GitlabOAuth(Arc<State>);
 impl GitlabOAuth {
     fn login(
@@ -146,20 +154,8 @@ impl GitlabOAuth {
         Box::pin(async move {
             let pkce = generate_pkce_with(|b| state.runtime.random.fill(b))?;
             let uuid = state.runtime.random.uuid()?;
-            let url = url_with_query(
-                "https://gitlab.com/oauth/authorize",
-                &[
-                    ("client_id", CLIENT_ID),
-                    ("redirect_uri", REDIRECT),
-                    ("response_type", "code"),
-                    ("scope", "api"),
-                    ("code_challenge", &pkce.challenge),
-                    ("code_challenge_method", "S256"),
-                    ("state", &uuid),
-                ],
-            );
             interaction.on_auth(OAuthAuthInfo {
-                url: JsString::from(url),
+                url: JsString::from(authorize_url(&pkce.challenge, &uuid)),
                 instructions: None,
             })?;
             let code = prompt_authorization_code(interaction.as_ref()).await?;
@@ -203,6 +199,20 @@ impl GitlabOAuth {
                 .map_err(Into::into)
         })
     }
+}
+fn authorize_url(challenge: &str, state: &str) -> String {
+    url_with_query(
+        "https://gitlab.com/oauth/authorize",
+        &[
+            ("client_id", CLIENT_ID),
+            ("redirect_uri", REDIRECT),
+            ("response_type", "code"),
+            ("scope", "api"),
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
+            ("state", state),
+        ],
+    )
 }
 async fn prompt_authorization_code(interaction: &dyn OAuthLoginCallbacks) -> Result<String, CallbackError> {
     let callback = interaction
@@ -307,56 +317,77 @@ impl GitlabDuo {
         let backends = self.backends.clone();
         let models = catalog();
         tokio::spawn(async move {
-            let run = async {
-                let key = options
-                    .stream
-                    .request
-                    .api_key
-                    .as_ref()
-                    .filter(|s| !s.is_empty())
-                    .ok_or_else(|| {
-                        CallbackError::new("No GitLab access token. Run /login gitlab-duo or set GITLAB_TOKEN")
-                    })?;
-                let index = models
-                    .iter()
-                    .position(|m| m.id == model.id)
-                    .ok_or_else(|| CallbackError::new(format!("Unknown model: {}", model.id)))?;
-                let direct = state.direct_token(key).await?;
-                let mut headers = direct.headers;
-                headers.insert("Authorization".into(), Some(js_format!("Bearer {}", direct.token)));
-                let anthropic = index < 5;
-                let inner_model = proxy_model(&model, anthropic);
-                let mut options = options;
-                options.stream.request.api_key = Some("gitlab-duo".into());
-                options.stream.request.headers = Some(headers);
-                let mut stream = if anthropic {
-                    backends.anthropic.stream_simple(inner_model, context, options)
-                } else {
-                    backends.openai.stream_simple(inner_model, context, options)
-                }?;
-                while let Some(event) = stream.next().await {
-                    tx.push(event.map_err(|e| CallbackError::new(e.to_string()))?);
-                }
-                Ok::<_, CallbackError>(())
-            }
-            .await;
-            if let Err(error) = run {
-                let error_message = match error.error_or_string_message() {
-                    Ok(message) => message,
-                    Err(rejection) => pi_js_compat::callback_error::throw_callback_uncaught(rejection),
-                };
-                let mut message = AssistantMessage::empty(&model.api, &model.provider, &model.id, state.runtime.now());
-                message.stop_reason = StopReason::Error;
-                message.error_message = Some(error_message);
-                tx.push(AssistantMessageEvent::Error {
-                    reason: ErrorReason::Error,
-                    error: message,
-                });
+            let proxy = ProxyStream {
+                state: &state,
+                backends: &backends,
+                models: &models,
+                tx: &tx,
+            };
+            if let Err(error) = proxy.forward(&model, context, options).await {
+                push_stream_error(&tx, &model, state.runtime.now(), error);
             }
             tx.end(None);
         });
         rx
     }
+}
+
+struct ProxyStream<'a> {
+    state: &'a State,
+    backends: &'a Backends,
+    models: &'a [ProviderModelInput],
+    tx: &'a AssistantMessageEventSender,
+}
+impl ProxyStream<'_> {
+    async fn forward(
+        &self,
+        model: &Model,
+        context: Context,
+        mut options: SimpleStreamOptions,
+    ) -> Result<(), CallbackError> {
+        let key = options
+            .stream
+            .request
+            .api_key
+            .as_ref()
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| CallbackError::new("No GitLab access token. Run /login gitlab-duo or set GITLAB_TOKEN"))?;
+        let index = self
+            .models
+            .iter()
+            .position(|m| m.id == model.id)
+            .ok_or_else(|| CallbackError::new(format!("Unknown model: {}", model.id)))?;
+        let direct = self.state.direct_token(key).await?;
+        let mut headers = direct.headers;
+        headers.insert("Authorization".into(), Some(js_format!("Bearer {}", direct.token)));
+        let anthropic = index < 5;
+        let inner_model = proxy_model(model, anthropic);
+        options.stream.request.api_key = Some("gitlab-duo".into());
+        options.stream.request.headers = Some(headers);
+        let mut stream = if anthropic {
+            self.backends.anthropic.stream_simple(inner_model, context, options)
+        } else {
+            self.backends.openai.stream_simple(inner_model, context, options)
+        }?;
+        while let Some(event) = stream.next().await {
+            self.tx.push(event.map_err(|e| CallbackError::new(e.to_string()))?);
+        }
+        Ok(())
+    }
+}
+
+fn push_stream_error(tx: &AssistantMessageEventSender, model: &Model, now: f64, error: CallbackError) {
+    let error_message = match error.error_or_string_message() {
+        Ok(message) => message,
+        Err(rejection) => pi_js_compat::callback_error::throw_callback_uncaught(rejection),
+    };
+    let mut message = AssistantMessage::empty(&model.api, &model.provider, &model.id, now);
+    message.stop_reason = StopReason::Error;
+    message.error_message = Some(error_message);
+    tx.push(AssistantMessageEvent::Error {
+        reason: ErrorReason::Error,
+        error: message,
+    });
 }
 
 #[cfg(test)]

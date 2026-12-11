@@ -1,81 +1,116 @@
 //! Replace the active session and rebind session-local subscriptions.
 mod error;
 mod resources;
+use pi_ai::types::Model;
 use pi_coding_agent::core::{
     agent_session::{AgentSession, AgentSessionEvent, ExtensionBindings},
     agent_session_runtime::{
-        AgentSessionRuntime, CreateAgentSessionFromServicesOptions, CreateAgentSessionRuntimeFactory,
-        CreateAgentSessionRuntimeOptions, CreateAgentSessionRuntimeResult, CreateAgentSessionServicesOptions,
-        create_agent_session_from_services, create_agent_session_runtime, create_agent_session_services,
+        AgentSessionRuntime, AgentSessionServices, CreateAgentSessionFromServicesOptions,
+        CreateAgentSessionRuntimeFactory, CreateAgentSessionRuntimeOptions, CreateAgentSessionRuntimeResult,
+        CreateAgentSessionServicesOptions, create_agent_session_from_services, create_agent_session_runtime,
+        create_agent_session_services,
     },
+    extensions::types::SessionStartEvent,
+    model_registry::ModelRegistry,
+    resource_loader::ResourceLoader,
     sdk::CreateAgentSessionOptions,
     session_manager::{SessionManager, get_default_session_dir},
     settings_manager::SettingsManager,
 };
-use pi_js_compat::js_json::{JsString, encode_node_utf8};
+use pi_js_compat::js_json::{JsObject, JsString, encode_node_utf8};
 use pi_js_compat::node_fs::{InspectStyle, stylize};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 type Subscription = (AgentSession, u64);
 
+/// Options captured from the example caller and reused for every runtime session.
+#[derive(Clone)]
+struct FactoryInputs {
+    no_supervisor: Option<bool>,
+    agent_dir: Option<JsString>,
+    model_registry: Option<ModelRegistry>,
+    model: Option<Model>,
+    resource_loader: Option<Arc<dyn ResourceLoader>>,
+    settings: Option<JsObject>,
+}
+
 fn create_factory(options: CreateAgentSessionOptions) -> CreateAgentSessionRuntimeFactory {
-    let runtime = options.model_registry;
-    let model = options.model;
-    let loader = options.resource_loader;
-    let agent_dir = options.agent_dir;
-    let settings = options
-        .settings_manager
-        .map(|s| s.lock().expect("settings mutex poisoned").get_global_settings());
-    Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
-        let runtime = runtime.clone();
-        let model = model.clone();
-        let loader = loader.clone();
-        let agent_dir = agent_dir.clone();
-        let settings = settings.clone();
-        Box::pin(async move {
-            let services = create_agent_session_services(CreateAgentSessionServicesOptions {
-                cwd: request.cwd,
-                agent_dir,
-                model_registry: runtime,
-                settings_manager: settings.map(|s| SettingsManager::in_memory(s, Default::default())),
-                auth_storage: None,
-                extension_flag_values: None,
-                resource_loader_options: None,
-                resource_loader: loader,
-                resource_loader_reload_options: None,
-            })
-            .await?;
-            let diagnostics = services.diagnostics.clone();
-            let result = create_agent_session_from_services(CreateAgentSessionFromServicesOptions {
-                no_supervisor: options.no_supervisor,
-                services: services.clone(),
-                session_manager: request.session_manager,
-                model,
-                thinking_level: None,
-                scoped_models: Vec::new(),
-                tools: None,
-                exclude_tools: None,
-                no_tools: None,
-                permission_prompt_tool: None,
-                multi_agent_runtime_role: None,
-                multi_agent_execution_capability: None,
-                custom_tools: Vec::new(),
-                base_tools: Vec::new(),
-                multi_agent_store: None,
-                on_shared_channel_message_delivered: None,
-                session_start_event: request.session_start_event,
-                tool_session: false,
-            })
-            .await?;
-            Ok(CreateAgentSessionRuntimeResult {
-                session: result.session,
-                services,
-                diagnostics,
-                model_fallback_message: result.model_fallback_message,
-            })
-        })
+    let inputs = FactoryInputs {
+        no_supervisor: options.no_supervisor,
+        agent_dir: options.agent_dir,
+        model_registry: options.model_registry,
+        model: options.model,
+        resource_loader: options.resource_loader,
+        settings: options
+            .settings_manager
+            .map(|s| s.lock().expect("settings mutex poisoned").get_global_settings()),
+    };
+    Arc::new(move |request: CreateAgentSessionRuntimeOptions| Box::pin(create_runtime_session(inputs.clone(), request)))
+}
+
+async fn create_runtime_session(
+    inputs: FactoryInputs,
+    request: CreateAgentSessionRuntimeOptions,
+) -> Result<CreateAgentSessionRuntimeResult, pi_ai::request::CallbackError> {
+    let services = create_agent_session_services(CreateAgentSessionServicesOptions {
+        cwd: request.cwd,
+        agent_dir: inputs.agent_dir,
+        model_registry: inputs.model_registry,
+        settings_manager: inputs
+            .settings
+            .map(|s| SettingsManager::in_memory(s, Default::default())),
+        auth_storage: None,
+        extension_flag_values: None,
+        resource_loader_options: None,
+        resource_loader: inputs.resource_loader,
+        resource_loader_reload_options: None,
     })
+    .await?;
+    let diagnostics = services.diagnostics.clone();
+    let result = create_agent_session_from_services(session_from_services_options(
+        inputs.no_supervisor,
+        services.clone(),
+        request.session_manager,
+        inputs.model,
+        request.session_start_event,
+    ))
+    .await?;
+    Ok(CreateAgentSessionRuntimeResult {
+        session: result.session,
+        services,
+        diagnostics,
+        model_fallback_message: result.model_fallback_message,
+    })
+}
+
+fn session_from_services_options(
+    no_supervisor: Option<bool>,
+    services: AgentSessionServices,
+    session_manager: SessionManager,
+    model: Option<Model>,
+    session_start_event: Option<SessionStartEvent>,
+) -> CreateAgentSessionFromServicesOptions {
+    CreateAgentSessionFromServicesOptions {
+        no_supervisor,
+        services,
+        session_manager,
+        model,
+        thinking_level: None,
+        scoped_models: Vec::new(),
+        tools: None,
+        exclude_tools: None,
+        no_tools: None,
+        permission_prompt_tool: None,
+        multi_agent_runtime_role: None,
+        multi_agent_execution_capability: None,
+        custom_tools: Vec::new(),
+        base_tools: Vec::new(),
+        multi_agent_store: None,
+        on_shared_channel_message_delivered: None,
+        session_start_event,
+        tool_session: false,
+    }
 }
 
 pub async fn create_runtime(

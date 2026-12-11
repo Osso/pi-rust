@@ -58,27 +58,14 @@ fn number_text(value: &Value) -> String {
 }
 
 fn render_call(name: &str, args: &Value, theme: &Theme) -> JsString {
-    let title = if name == "bash" { "$ " } else { name };
     let title = if name == "bash" {
-        JsString::from(title)
+        JsString::from("$ ")
     } else {
-        js_format!("{} ", title)
+        js_format!("{} ", name)
     };
     let mut text = theme.fg(ThemeColor::ToolTitle, theme.bold(&title));
     if name == "bash" {
-        let command = args["command"].as_string().cloned().unwrap_or_else(JsString::default);
-        let command = if command.encode_utf16().count() > 80 {
-            js_format!("{}...", command.slice(0, 77))
-        } else {
-            command.to_owned()
-        };
-        text.push_str(theme.fg(ThemeColor::Accent, &command));
-        if truthy(&args["timeout"]) {
-            text.push_str(theme.fg(
-                ThemeColor::Dim,
-                &js_format!(" (timeout: {}s)", number_text(&args["timeout"])),
-            ));
-        }
+        append_bash_call(&mut text, args, theme);
         return text;
     }
     text.push_str(theme.fg(
@@ -86,12 +73,7 @@ fn render_call(name: &str, args: &Value, theme: &Theme) -> JsString {
         args["path"].as_string().cloned().unwrap_or_else(JsString::default),
     ));
     if name == "read" && (truthy(&args["offset"]) || truthy(&args["limit"])) {
-        let parts = ["offset", "limit"]
-            .into_iter()
-            .filter(|key| truthy(&args[*key]))
-            .map(|key| js_format!("{}={}", key, number_text(&args[key])))
-            .collect::<Vec<_>>();
-        text.push_str(theme.fg(ThemeColor::Dim, &js_format!(" ({})", JsString::join(parts, ", "))));
+        append_read_range(&mut text, args, theme);
     }
     if name == "write" {
         let count = args["content"]
@@ -103,6 +85,31 @@ fn render_call(name: &str, args: &Value, theme: &Theme) -> JsString {
         text.push_str(theme.fg(ThemeColor::Dim, &js_format!(" ({} lines)", count)));
     }
     text
+}
+
+fn append_bash_call(text: &mut JsString, args: &Value, theme: &Theme) {
+    let command = args["command"].as_string().cloned().unwrap_or_else(JsString::default);
+    let command = if command.encode_utf16().count() > 80 {
+        js_format!("{}...", command.slice(0, 77))
+    } else {
+        command.to_owned()
+    };
+    text.push_str(theme.fg(ThemeColor::Accent, &command));
+    if truthy(&args["timeout"]) {
+        text.push_str(theme.fg(
+            ThemeColor::Dim,
+            &js_format!(" (timeout: {}s)", number_text(&args["timeout"])),
+        ));
+    }
+}
+
+fn append_read_range(text: &mut JsString, args: &Value, theme: &Theme) {
+    let parts = ["offset", "limit"]
+        .into_iter()
+        .filter(|key| truthy(&args[*key]))
+        .map(|key| js_format!("{}={}", key, number_text(&args[key])))
+        .collect::<Vec<_>>();
+    text.push_str(theme.fg(ThemeColor::Dim, &js_format!(" ({})", JsString::join(parts, ", "))));
 }
 
 fn first_text(result: &AgentToolResult) -> Option<&JsString> {
@@ -230,35 +237,37 @@ fn render_edit(result: &AgentToolResult, expanded: bool, theme: &Theme) -> JsStr
         return theme.fg(ThemeColor::Success, "Applied");
     }
     let lines = diff.split('\n').collect::<Vec<_>>();
-    let additions = lines
-        .iter()
-        .filter(|line| diff_color(line) == ThemeColor::Success)
-        .count();
-    let removals = lines
-        .iter()
-        .filter(|line| diff_color(line) == ThemeColor::Error)
-        .count();
-    let mut text = js_format!(
+    let mut text = diff_summary(&lines, theme);
+    if expanded {
+        append_diff_lines(&mut text, &lines, theme);
+    }
+    text
+}
+
+fn diff_summary(lines: &[JsString], theme: &Theme) -> JsString {
+    let count = |color: ThemeColor| lines.iter().filter(|line| diff_color(line) == color).count();
+    let (additions, removals) = (count(ThemeColor::Success), count(ThemeColor::Error));
+    js_format!(
         "{}{}{}",
         theme.fg(ThemeColor::Success, &js_format!("+{}", additions)),
         theme.fg(ThemeColor::Dim, " / "),
         theme.fg(ThemeColor::Error, &js_format!("-{}", removals))
-    );
-    if expanded {
-        for line in lines.iter().take(30) {
-            text.push_str(&js_format!("\n{}", theme.fg(diff_color(line), line)));
-        }
-        if lines.len() > 30 {
-            text.push_str(&js_format!(
-                "\n{}",
-                theme.fg(
-                    ThemeColor::Muted,
-                    &js_format!("... {} more diff lines", lines.len() - 30)
-                )
-            ));
-        }
+    )
+}
+
+fn append_diff_lines(text: &mut JsString, lines: &[JsString], theme: &Theme) {
+    for line in lines.iter().take(30) {
+        text.push_str(&js_format!("\n{}", theme.fg(diff_color(line), line)));
     }
-    text
+    if lines.len() > 30 {
+        text.push_str(&js_format!(
+            "\n{}",
+            theme.fg(
+                ThemeColor::Muted,
+                &js_format!("... {} more diff lines", lines.len() - 30)
+            )
+        ));
+    }
 }
 
 fn append_lines(text: &mut JsString, lines: &[JsString], limit: usize, theme: &Theme) {

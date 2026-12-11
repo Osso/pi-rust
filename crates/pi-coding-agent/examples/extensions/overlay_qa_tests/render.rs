@@ -38,7 +38,7 @@ pub(super) fn row(m: &Model, line: &JsString, inner: usize, color: ThemeColor) -
         fg(m, color, "│")
     )
 }
-fn plain_box(m: &Model, lines: Vec<JsString>, width: usize, color: ThemeColor) -> Vec<JsString> {
+pub(super) fn plain_box(m: &Model, lines: Vec<JsString>, width: usize, color: ThemeColor) -> Vec<JsString> {
     let inner = width.saturating_sub(2).max(1);
     let mut result = vec![fg(m, color, js_format!("╭{}╮", "─".repeat(inner)))];
     result.extend(lines.iter().map(|s| row(m, &JsString::from(s), inner, color)));
@@ -169,20 +169,7 @@ fn render_passive(m: &Model, s: &State, width: usize) -> Vec<JsString> {
                 " {}",
                 dim(m, format!("focused={} inputs={}", m.focused.get(), s.inputs))
             ),
-            js_format!(
-                " {}",
-                dim(
-                    m,
-                    &js_format!(
-                        "last: {}",
-                        if s.last_input.is_empty() {
-                            JsString::from("none")
-                        } else {
-                            s.last_input.clone()
-                        }
-                    )
-                )
-            ),
+            js_format!(" {}", dim(m, &js_format!("last: {}", last_input_label(s)))),
             "".into(),
             js_format!(" > {}", display),
             "".into(),
@@ -193,6 +180,14 @@ fn render_passive(m: &Model, s: &State, width: usize) -> Vec<JsString> {
         width,
         "Non-Capturing Demo",
     )
+}
+
+fn last_input_label(s: &State) -> JsString {
+    if s.last_input.is_empty() {
+        JsString::from("none")
+    } else {
+        s.last_input.clone()
+    }
 }
 
 fn render_focus(m: &Model, width: usize) -> Vec<JsString> {
@@ -255,43 +250,41 @@ fn sidepanel(m: &Model, s: &State, width: usize) -> Vec<JsString> {
         ),
         separator.clone(),
     ];
-    for (i, item) in ["Dashboard", "Messages", "Settings", "Help", "About"]
+    result.extend(sidepanel_menu(m, s.selected, inner));
+    result.push(separator);
+    result.extend(sidepanel_hints(m, inner));
+    result.push(fg(m, ThemeColor::Border, js_format!("╰{}╯", "─".repeat(inner))));
+    result
+}
+fn sidepanel_menu(m: &Model, selected: usize, inner: usize) -> Vec<JsString> {
+    ["Dashboard", "Messages", "Settings", "Help", "About"]
         .iter()
         .enumerate()
-    {
-        let line = if i == s.selected {
-            js_format!("{}{}", accent(m, "→ "), accent(m, *item))
-        } else {
-            js_format!("  {}", item)
-        };
-        result.push(row(m, &JsString::from(&line), inner, ThemeColor::Border));
-    }
-    result.push(separator);
-    for (color, text) in [
+        .map(|(i, item)| {
+            let line = if i == selected {
+                js_format!("{}{}", accent(m, "→ "), accent(m, *item))
+            } else {
+                js_format!("  {}", item)
+            };
+            row(m, &JsString::from(&line), inner, ThemeColor::Border)
+        })
+        .collect()
+}
+fn sidepanel_hints(m: &Model, inner: usize) -> Vec<JsString> {
+    [
         (ThemeColor::Warning, " ⚠ Resize terminal < 100 cols"),
         (ThemeColor::Warning, "   to see panel auto-hide"),
         (ThemeColor::Dim, " Uses visible: (w) => w >= 100"),
         (ThemeColor::Dim, " ↑↓ navigate | Esc close"),
-    ] {
-        result.push(row(m, &fg(m, color, text), inner, ThemeColor::Border));
-    }
-    result.push(fg(m, ThemeColor::Border, js_format!("╰{}╯", "─".repeat(inner))));
-    result
+    ]
+    .into_iter()
+    .map(|(color, text)| row(m, &fg(m, color, text), inner, ThemeColor::Border))
+    .collect()
 }
 fn animation(m: &Model, s: &State, width: usize) -> Vec<JsString> {
     let inner = width.saturating_sub(2).max(1);
-    let bar_width = inner.saturating_sub(4).max(12);
-    let pos = (((s.frame as f64 / 10.).sin() + 1.) * (bar_width - 10) as f64 / 2.)
-        .floor()
-        .max(0.) as usize;
-    let bar = js_format!(
-        "{}{}{}",
-        " ".repeat(pos),
-        accent(m, "██████████"),
-        " ".repeat((bar_width - 10).saturating_sub(pos))
-    );
-    let rgb = hsl_to_rgb((s.frame * 3 % 360) as f64 / 360., 0.8, 0.5);
-    let block = js_format!("\x1b[48;2;{};{};{}m{}\x1b[0m", rgb[0], rgb[1], rgb[2], "  ".repeat(10));
+    let bar = bouncing_bar(m, s.frame, inner);
+    let block = color_block(s.frame);
     plain_box(
         m,
         vec![
@@ -316,6 +309,22 @@ fn animation(m: &Model, s: &State, width: usize) -> Vec<JsString> {
         width,
         ThemeColor::Border,
     )
+}
+fn bouncing_bar(m: &Model, frame: usize, inner: usize) -> JsString {
+    let bar_width = inner.saturating_sub(4).max(12);
+    let pos = (((frame as f64 / 10.).sin() + 1.) * (bar_width - 10) as f64 / 2.)
+        .floor()
+        .max(0.) as usize;
+    js_format!(
+        "{}{}{}",
+        " ".repeat(pos),
+        accent(m, "██████████"),
+        " ".repeat((bar_width - 10).saturating_sub(pos))
+    )
+}
+fn color_block(frame: usize) -> JsString {
+    let rgb = hsl_to_rgb((frame * 3 % 360) as f64 / 360., 0.8, 0.5);
+    js_format!("\x1b[48;2;{};{};{}m{}\x1b[0m", rgb[0], rgb[1], rgb[2], "  ".repeat(10))
 }
 fn hsl_to_rgb(h: f64, s: f64, l: f64) -> [u8; 3] {
     if s == 0. {
@@ -342,8 +351,8 @@ fn hsl_to_rgb(h: f64, s: f64, l: f64) -> [u8; 3] {
         (value * 255.).round() as u8
     })
 }
-fn streaming(m: &Model, s: &State, width: usize) -> Vec<JsString> {
-    let focused = if s.focus_index == -1 {
+fn streaming_focus_label(m: &Model, s: &State) -> JsString {
+    if s.focus_index == -1 {
         fg(m, ThemeColor::Success, "Controller (this panel)")
     } else {
         JsString::from(
@@ -353,7 +362,10 @@ fn streaming(m: &Model, s: &State, width: usize) -> Vec<JsString> {
                 .map_or("?", |entry| panels::STREAM_LABELS[entry.index])
                 .to_string(),
         )
-    };
+    }
+}
+fn streaming(m: &Model, s: &State, width: usize) -> Vec<JsString> {
+    let focused = streaming_focus_label(m, s);
     let separator = dim(m, " ─".repeat(width.saturating_sub(2) / 2));
     let mut lines = vec![
         "".into(),

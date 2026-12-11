@@ -139,64 +139,69 @@ fn tool(p: &Value, th: &Theme) -> JsString {
     let a = &p["arguments"];
     let path = tool_path(&name, a);
     match name {
-        name if name == "bash" => {
-            th.fg(C::Muted, "$ ")
-                + &th.fg(
-                    C::ToolOutput,
-                    preview(
-                        &a["command"]
-                            .as_string()
-                            .filter(|s| !s.is_empty())
-                            .cloned()
-                            .unwrap_or_else(|| JsString::from("...")),
-                        60,
-                    ),
-                )
-        }
-        name if name == "read" => {
-            let mut s = th.fg(C::Muted, "read ") + &th.fg(C::Accent, &path);
-            let line_range = format_read_line_range(a.get("offset"), a.get("limit"));
-            if !line_range.is_empty() {
-                s.push_str(th.fg(C::Warning, &line_range));
-            }
-            s
-        }
-        name if name == "write" => {
-            let n = text(&a["content"]).split('\n').count();
-            let mut s = th.fg(C::Muted, "write ") + &th.fg(C::Accent, &path);
-            if n > 1 {
-                s.push_str(th.fg(C::Dim, &js_format!(" ({} lines)", n)));
-            }
-            s
-        }
+        name if name == "bash" => bash_tool(a, th),
+        name if name == "read" => read_tool(a, th, &path),
+        name if name == "write" => write_tool(a, th, &path),
         name if name == "edit" || name == "ls" => th.fg(C::Muted, &js_format!("{} ", name)) + &th.fg(C::Accent, &path),
-        name if name == "find" => {
-            th.fg(C::Muted, "find ")
-                + &th.fg(
-                    C::Accent,
-                    a["pattern"]
-                        .as_string()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or(&JsString::from("*")),
-                )
-                + &th.fg(C::Dim, &js_format!(" in {}", path))
-        }
+        name if name == "find" => find_tool(a, th, &path),
         name if name == "grep" => {
             th.fg(C::Muted, "grep ")
                 + &th.fg(C::Accent, &js_format!("/{}/", text(&a["pattern"])))
                 + &th.fg(C::Dim, &js_format!(" in {}", path))
         }
-        _ => {
-            th.fg(C::Accent, name)
-                + &th.fg(
-                    C::Dim,
-                    &js_format!(
-                        " {}",
-                        preview(&JsString::from(pi_js_compat::js_json::stringify_lossless(a)), 50)
-                    ),
-                )
-        }
+        _ => other_tool(&name, a, th),
     }
+}
+fn bash_tool(a: &Value, th: &Theme) -> JsString {
+    th.fg(C::Muted, "$ ")
+        + &th.fg(
+            C::ToolOutput,
+            preview(
+                &a["command"]
+                    .as_string()
+                    .filter(|s| !s.is_empty())
+                    .cloned()
+                    .unwrap_or_else(|| JsString::from("...")),
+                60,
+            ),
+        )
+}
+fn read_tool(a: &Value, th: &Theme, path: &JsString) -> JsString {
+    let mut s = th.fg(C::Muted, "read ") + &th.fg(C::Accent, path);
+    let line_range = format_read_line_range(a.get("offset"), a.get("limit"));
+    if !line_range.is_empty() {
+        s.push_str(th.fg(C::Warning, &line_range));
+    }
+    s
+}
+fn write_tool(a: &Value, th: &Theme, path: &JsString) -> JsString {
+    let n = text(&a["content"]).split('\n').count();
+    let mut s = th.fg(C::Muted, "write ") + &th.fg(C::Accent, path);
+    if n > 1 {
+        s.push_str(th.fg(C::Dim, &js_format!(" ({} lines)", n)));
+    }
+    s
+}
+fn find_tool(a: &Value, th: &Theme, path: &JsString) -> JsString {
+    th.fg(C::Muted, "find ")
+        + &th.fg(
+            C::Accent,
+            a["pattern"]
+                .as_string()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&JsString::from("*")),
+        )
+        + &th.fg(C::Dim, &js_format!(" in {}", path))
+}
+fn other_tool(name: &JsString, a: &Value, th: &Theme) -> JsString {
+    th.fg(C::Accent, name)
+        + &th.fg(
+            C::Dim,
+            &js_format!(
+                " {}",
+                preview(&JsString::from(pi_js_compat::js_json::stringify_lossless(a)), 50)
+            ),
+        )
 }
 fn tool_path(name: &JsString, a: &Value) -> JsString {
     let mut path = a["file_path"]
@@ -369,6 +374,15 @@ fn render_expanded_single(r: &Value, th: &Theme, header: JsString, stats: JsStri
     component(c)
 }
 
+fn group_status_text(chain: bool, success: usize, fail: usize, running: usize, total: usize) -> JsString {
+    if chain {
+        js_format!("{}/{} steps", success, total)
+    } else if running > 0 {
+        js_format!("{}/{} done, {} running", success + fail, total, running)
+    } else {
+        js_format!("{}/{} tasks", success, total)
+    }
+}
 fn render_group_result(rs: &[Value], chain: bool, options: &ToolRenderResultOptions, th: &Theme) -> ComponentRef {
     let running = if chain {
         0
@@ -389,13 +403,7 @@ fn render_group_result(rs: &[Value], chain: bool, options: &ToolRenderResultOpti
         .count();
     let fail = rs.len() - success - running;
     let (role, icon) = group_status_icon(chain, success, rs.len(), running, fail);
-    let status = if chain {
-        js_format!("{}/{} steps", success, rs.len())
-    } else if running > 0 {
-        js_format!("{}/{} done, {} running", success + fail, rs.len(), running)
-    } else {
-        js_format!("{}/{} tasks", success, rs.len())
-    };
+    let status = group_status_text(chain, success, fail, running, rs.len());
     let header = th.fg(role, icon)
         + " "
         + &th.fg(C::ToolTitle, th.bold(if chain { "chain " } else { "parallel " }))

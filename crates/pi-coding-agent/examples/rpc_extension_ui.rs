@@ -26,6 +26,35 @@ const RESET: &str = "\x1b[0m";
 fn field(v: &Value, key: &str, default: &str) -> JsString {
     v[key].as_string().cloned().unwrap_or_else(|| JsString::from(default))
 }
+fn choices(labels: &[&str]) -> Vec<JsString> {
+    labels.iter().copied().map(JsString::from).collect()
+}
+fn confirm_title(req: &Value) -> JsString {
+    if let Some(message) = req["message"].as_string().filter(|s| !s.is_empty()) {
+        js_format!("{}: {}", field(req, "title", "undefined"), message)
+    } else {
+        field(req, "title", "Confirm")
+    }
+}
+fn input_title(req: &Value) -> JsString {
+    if let Some(p) = req["placeholder"].as_string().filter(|s| !s.is_empty()) {
+        js_format!("{} ({})", field(req, "title", "undefined"), p)
+    } else {
+        field(req, "title", "Input")
+    }
+}
+fn tool_result_line(data: &Value) -> JsString {
+    js_format!(
+        "{}[result: {}...]{}",
+        DIM,
+        clipped(
+            data.get("result")
+                .map_or_else(|| "undefined".into(), pi_js_compat::js_json::stringify_lossless),
+            120
+        ),
+        RESET
+    )
+}
 fn clipped(s: impl Into<JsString>, n: usize) -> JsString {
     let s = s.into();
     s.slice(0, n.min(s.len()))
@@ -216,20 +245,12 @@ impl RpcExtensionUi {
         match &value {
             command if command == "/select" => self.select(
                 "Pick a color".into(),
-                ["Red", "Green", "Blue", "Yellow"]
-                    .map(JsString::from)
-                    .to_vec()
-                    .into_iter()
-                    .collect::<Vec<_>>(),
+                choices(&["Red", "Green", "Blue", "Yellow"]),
                 Completion::Local("select"),
             ),
             command if command == "/confirm" => self.select(
                 "Are you sure?".into(),
-                ["Yes", "No"]
-                    .map(JsString::from)
-                    .to_vec()
-                    .into_iter()
-                    .collect::<Vec<_>>(),
+                choices(&["Yes", "No"]),
                 Completion::Local("confirm"),
             ),
             command if command == "/input" => self.input("Enter your name".into(), None, Completion::Local("input")),
@@ -251,15 +272,16 @@ impl RpcExtensionUi {
             match action {
                 Action::Submit(s) => self.submit(&s),
                 Action::Complete(value) => self.complete(value),
-                Action::Escape => {
-                    if self.streaming {
-                        self.commands.push(json!({"type":"abort"}));
-                        self.log.append(format!("{YELLOW}[aborted]{RESET}"));
-                    } else {
-                        self.exit = true;
-                    }
-                }
+                Action::Escape => self.escape(),
             }
+        }
+    }
+    fn escape(&mut self) {
+        if self.streaming {
+            self.commands.push(json!({"type":"abort"}));
+            self.log.append(format!("{YELLOW}[aborted]{RESET}"));
+        } else {
+            self.exit = true;
         }
     }
     fn extension_request(&mut self, req: &Value) {
@@ -276,25 +298,13 @@ impl RpcExtensionUi {
                     .collect(),
                 Completion::Rpc { id, confirm: false },
             ),
-            matched_tag if matched_tag == "confirm" => {
-                let title = if let Some(message) = req["message"].as_string().filter(|s| !s.is_empty()) {
-                    js_format!("{}: {}", field(req, "title", "undefined"), message)
-                } else {
-                    field(req, "title", "Confirm")
-                };
-                self.select(
-                    title,
-                    ["Yes", "No"].map(JsString::from).to_vec(),
-                    Completion::Rpc { id, confirm: true },
-                );
-            }
+            matched_tag if matched_tag == "confirm" => self.select(
+                confirm_title(req),
+                choices(&["Yes", "No"]),
+                Completion::Rpc { id, confirm: true },
+            ),
             matched_tag if matched_tag == "input" => {
-                let title = if let Some(p) = req["placeholder"].as_string().filter(|s| !s.is_empty()) {
-                    js_format!("{} ({})", field(req, "title", "undefined"), p)
-                } else {
-                    field(req, "title", "Input")
-                };
-                self.input(title, None, Completion::Rpc { id, confirm: false });
+                self.input(input_title(req), None, Completion::Rpc { id, confirm: false })
             }
             matched_tag if matched_tag == "editor" => self.input(
                 field(req, "title", "Editor"),
@@ -310,20 +320,7 @@ impl RpcExtensionUi {
     }
     fn log_notification(&mut self, req: &Value, method: JsString) {
         match method {
-            matched_tag if matched_tag == "notify" => {
-                let color = match field(req, "notifyType", "info") {
-                    matched_tag if matched_tag == "error" => RED,
-                    matched_tag if matched_tag == "warning" => YELLOW,
-                    _ => MAGENTA,
-                };
-                self.log.append(js_format!(
-                    "{}{}Notification:{} {}",
-                    color,
-                    BOLD,
-                    RESET,
-                    field(req, "message", "undefined")
-                ));
-            }
+            matched_tag if matched_tag == "notify" => self.log_notify(req),
             matched_tag if matched_tag == "setStatus" => self.log.append(js_format!(
                 "{}{}Notification:{} {}[status: {}]{} {}",
                 MAGENTA,
@@ -334,28 +331,44 @@ impl RpcExtensionUi {
                 RESET,
                 field(req, "statusText", "(cleared)")
             )),
-            matched_tag if matched_tag == "setWidget" => {
-                if let Some(lines) = req["widgetLines"].as_array().filter(|a| !a.is_empty()) {
-                    self.log.append(js_format!(
-                        "{}{}Notification:{} {}[widget: {}]{}",
-                        MAGENTA,
-                        BOLD,
-                        RESET,
-                        DIM,
-                        field(req, "widgetKey", "undefined"),
-                        RESET
-                    ));
-                    for line in lines {
-                        self.log.append(js_format!(
-                            "  {}{}{}",
-                            DIM,
-                            line.as_string().cloned().unwrap_or_else(|| JsString::from("undefined")),
-                            RESET
-                        ));
-                    }
-                }
-            }
+            matched_tag if matched_tag == "setWidget" => self.log_widget(req),
             _ => {}
+        }
+    }
+    fn log_notify(&mut self, req: &Value) {
+        let color = match field(req, "notifyType", "info") {
+            matched_tag if matched_tag == "error" => RED,
+            matched_tag if matched_tag == "warning" => YELLOW,
+            _ => MAGENTA,
+        };
+        self.log.append(js_format!(
+            "{}{}Notification:{} {}",
+            color,
+            BOLD,
+            RESET,
+            field(req, "message", "undefined")
+        ));
+    }
+    fn log_widget(&mut self, req: &Value) {
+        let Some(lines) = req["widgetLines"].as_array().filter(|a| !a.is_empty()) else {
+            return;
+        };
+        self.log.append(js_format!(
+            "{}{}Notification:{} {}[widget: {}]{}",
+            MAGENTA,
+            BOLD,
+            RESET,
+            DIM,
+            field(req, "widgetKey", "undefined"),
+            RESET
+        ));
+        for line in lines {
+            self.log.append(js_format!(
+                "  {}{}{}",
+                DIM,
+                line.as_string().cloned().unwrap_or_else(|| JsString::from("undefined")),
+                RESET
+            ));
         }
     }
     pub fn receive(&mut self, data: &Value) {
@@ -369,13 +382,7 @@ impl RpcExtensionUi {
                     field(data, "error", "undefined")
                 ))
             }
-            matched_tag if matched_tag == "agent_start" => {
-                if !self.streaming {
-                    self.streaming = true;
-                    self.has_text = false;
-                    self.dots = 1;
-                }
-            }
+            matched_tag if matched_tag == "agent_start" => self.start_streaming(),
             matched_tag if matched_tag == "extension_ui_request" => self.extension_request(data),
             matched_tag
                 if matched_tag == "message_update"
@@ -389,21 +396,19 @@ impl RpcExtensionUi {
                 field(data, "toolName", "undefined"),
                 RESET
             )),
-            matched_tag if matched_tag == "tool_execution_end" => self.log.append(js_format!(
-                "{}[result: {}...]{}",
-                DIM,
-                clipped(
-                    data.get("result")
-                        .map_or_else(|| "undefined".into(), pi_js_compat::js_json::stringify_lossless),
-                    120
-                ),
-                RESET
-            )),
+            matched_tag if matched_tag == "tool_execution_end" => self.log.append(tool_result_line(data)),
             matched_tag if matched_tag == "agent_end" => {
                 self.streaming = false;
                 self.log.append("");
             }
             _ => {}
+        }
+    }
+    fn start_streaming(&mut self) {
+        if !self.streaming {
+            self.streaming = true;
+            self.has_text = false;
+            self.dots = 1;
         }
     }
     fn append_text_delta(&mut self, data: &Value) {
@@ -513,19 +518,9 @@ pub async fn run(
     let mut stderr = child.stderr.take().expect("piped stderr");
     let (mut errors, stderr_open) = read_rpc_startup_stderr(&mut stderr).await?;
     if child.try_wait().map_err(|e| e.to_string())?.is_some() {
-        let stderr = String::from_utf8_lossy(&errors);
-        return Ok(RunOutcome {
-            code: 1,
-            stdout: JsString::default(),
-            stderr: JsString::from(format!("Agent exited immediately. Stderr:\n{stderr}\n")),
-        });
+        return Ok(immediate_exit(&errors));
     }
-    let tui = TUI::new(terminal);
-    let app = Rc::new(RefCell::new(RpcExtensionUi::new()));
-    let component: pi_tui::tui::ComponentRef = app.clone();
-    tui.add_child(component.clone());
-    tui.set_focus(Some(component));
-    tui.start().map_err(|e| e.to_string())?;
+    let (tui, app) = start_tui(terminal)?;
     let mut stdin = child.stdin.take().expect("piped stdin");
     let mut reader = BufReader::new(child.stdout.take().expect("piped stdout"));
     let event_loop = drive_rpc_events(
@@ -538,17 +533,13 @@ pub async fn run(
         &app,
     )
     .await;
-    tui.flush_pending()
-        .unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));
-    tui.stop()?;
+    stop_tui(&tui)?;
     if event_loop.is_err() {
         child.start_kill().map_err(|e| e.to_string())?;
         child.wait().await.map_err(|e| e.to_string())?;
     }
     let Some(status) = event_loop? else {
-        if let Some(pid) = child.id().and_then(|p| rustix::process::Pid::from_raw(p as i32)) {
-            rustix::process::kill_process(pid, rustix::process::Signal::TERM).map_err(|e| e.to_string())?;
-        }
+        terminate_child(&child)?;
         return Ok(RunOutcome {
             code: 0,
             stdout: JsString::default(),
@@ -556,6 +547,41 @@ pub async fn run(
         });
     };
     Ok(report_child_exit(status, &errors))
+}
+
+fn immediate_exit(errors: &[u8]) -> RunOutcome {
+    let stderr = String::from_utf8_lossy(errors);
+    RunOutcome {
+        code: 1,
+        stdout: JsString::default(),
+        stderr: JsString::from(format!("Agent exited immediately. Stderr:\n{stderr}\n")),
+    }
+}
+
+fn start_tui(
+    terminal: Rc<RefCell<dyn Terminal>>,
+) -> Result<(Rc<TUI>, Rc<RefCell<RpcExtensionUi>>), pi_js_compat::callback_error::CallbackError> {
+    let tui = TUI::new(terminal);
+    let app = Rc::new(RefCell::new(RpcExtensionUi::new()));
+    let component: pi_tui::tui::ComponentRef = app.clone();
+    tui.add_child(component.clone());
+    tui.set_focus(Some(component));
+    tui.start().map_err(|e| e.to_string())?;
+    Ok((tui, app))
+}
+
+fn stop_tui(tui: &TUI) -> Result<(), pi_js_compat::callback_error::CallbackError> {
+    tui.flush_pending()
+        .unwrap_or_else(|error| pi_coding_agent::utils::uncaught::throw_callback_uncaught(error));
+    tui.stop()?;
+    Ok(())
+}
+
+fn terminate_child(child: &tokio::process::Child) -> Result<(), String> {
+    if let Some(pid) = child.id().and_then(|p| rustix::process::Pid::from_raw(p as i32)) {
+        rustix::process::kill_process(pid, rustix::process::Signal::TERM).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 fn report_child_exit(status: std::process::ExitStatus, errors: &[u8]) -> RunOutcome {

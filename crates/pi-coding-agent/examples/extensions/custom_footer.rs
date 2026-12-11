@@ -26,6 +26,23 @@ fn format_tokens(value: f64) -> String {
 
 impl ExtensionUiComponent for CustomFooter {
     fn render(&self, width: usize) -> Vec<pi_js_compat::js_json::JsString> {
+        let left = self.theme.fg(ThemeColor::Dim, self.usage_label());
+        let right = self.theme.fg(ThemeColor::Dim, self.model_label());
+        let pad = " ".repeat(
+            width
+                .saturating_sub(visible_width(&left) + visible_width(&right))
+                .max(1),
+        );
+        vec![truncate_to_width(&js_format!("{}{}{}", left, pad, right), width)]
+    }
+    fn invalidate(&self) {}
+    fn dispose(&self) {
+        self.subscription.lock().expect("footer subscription lock").take();
+    }
+}
+
+impl CustomFooter {
+    fn usage_label(&self) -> String {
         let manager = self.ctx.session_manager().expect("active footer context");
         let branch = manager.get_branch(None);
         let (mut input, mut output, mut cost) = (0.0, 0.0, 0.0);
@@ -36,15 +53,15 @@ impl ExtensionUiComponent for CustomFooter {
                 cost += message.usage.cost.total;
             }
         }
-        let left = self.theme.fg(
-            ThemeColor::Dim,
-            format!(
-                "↑{} ↓{} ${}",
-                format_tokens(input),
-                format_tokens(output),
-                to_fixed(cost, 3)
-            ),
-        );
+        format!(
+            "↑{} ↓{} ${}",
+            format_tokens(input),
+            format_tokens(output),
+            to_fixed(cost, 3)
+        )
+    }
+
+    fn model_label(&self) -> JsString {
         let branch = self
             .data
             .get_git_branch()
@@ -58,17 +75,7 @@ impl ExtensionUiComponent for CustomFooter {
             .map(|model| model.id)
             .filter(|id| !id.is_empty())
             .unwrap_or_else(|| "no-model".into());
-        let right = self.theme.fg(ThemeColor::Dim, &js_format!("{}{}", model, branch));
-        let pad = " ".repeat(
-            width
-                .saturating_sub(visible_width(&left) + visible_width(&right))
-                .max(1),
-        );
-        vec![truncate_to_width(&js_format!("{}{}{}", left, pad, right), width)]
-    }
-    fn invalidate(&self) {}
-    fn dispose(&self) {
-        self.subscription.lock().expect("footer subscription lock").take();
+        js_format!("{}{}", model, branch)
     }
 }
 

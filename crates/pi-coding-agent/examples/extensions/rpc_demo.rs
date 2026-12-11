@@ -21,6 +21,9 @@ pub fn rpc_demo_extension(pi: &ExtensionApi, turns: Arc<AtomicU64>) -> Result<()
         Box::pin(confirm_clear(event, ctx))
             as BoxFuture<'static, Result<Option<SessionBeforeSwitchResult>, HandlerError>>
     })?;
+    register_demo_commands(pi)
+}
+fn register_demo_commands(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.register_command(
         "rpc-input",
         Some("Prompt for text input (demonstrates ctx.ui.input in RPC)".into()),

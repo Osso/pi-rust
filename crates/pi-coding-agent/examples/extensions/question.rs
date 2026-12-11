@@ -75,7 +75,27 @@ async fn execute(params: Value, ctx: ExtensionContext) -> Result<AgentToolResult
     if labels.is_empty() {
         return Ok(result("Error: No options provided".into(), details));
     }
-    let answer = ctx
+    let answer = ask_question(&ctx, params).await?;
+    let Some(answer) = answer.filter(|a| !a.is_null()) else {
+        return Ok(result("User cancelled the selection".into(), details));
+    };
+    details["answer"] = answer["answer"].clone();
+    details["wasCustom"] = answer["wasCustom"].clone();
+    Ok(result(answer_message(&answer), details))
+}
+fn answer_message(answer: &Value) -> JsString {
+    if answer["wasCustom"] == pi_js_compat::js_json!(true) {
+        js_format!("User wrote: {}", answer["answer"].as_string().unwrap())
+    } else {
+        js_format!(
+            "User selected: {}. {}",
+            pi_js_compat::js_json::to_js_string(&answer["index"]).expect("answer index converts to JS text"),
+            answer["answer"].as_string().unwrap()
+        )
+    }
+}
+async fn ask_question(ctx: &ExtensionContext, params: Value) -> Result<Option<Value>, HandlerError> {
+    Ok(ctx
         .ui()?
         .custom(
             Arc::new(move |context, done| {
@@ -94,22 +114,7 @@ async fn execute(params: Value, ctx: ExtensionContext) -> Result<AgentToolResult
             }),
             None,
         )
-        .await?;
-    let Some(answer) = answer.filter(|a| !a.is_null()) else {
-        return Ok(result("User cancelled the selection".into(), details));
-    };
-    details["answer"] = answer["answer"].clone();
-    details["wasCustom"] = answer["wasCustom"].clone();
-    let message = if answer["wasCustom"] == pi_js_compat::js_json!(true) {
-        js_format!("User wrote: {}", answer["answer"].as_string().unwrap())
-    } else {
-        js_format!(
-            "User selected: {}. {}",
-            pi_js_compat::js_json::to_js_string(&answer["index"]).expect("answer index converts to JS text"),
-            answer["answer"].as_string().unwrap()
-        )
-    };
-    Ok(result(message, details))
+        .await?)
 }
 struct State {
     option: usize,
@@ -195,6 +200,20 @@ impl ExtensionUiComponent for QuestionForm {
             theme.fg(C::Text, self.params["question"].as_string().unwrap()),
         );
         lines.push(JsString::default());
+        let options = self.option_rows();
+        option_lines(&mut lines, width, theme, &options, state.option as i64, state.editing);
+        if state.editing {
+            editor_lines(&mut lines, width, theme, &mut state.editor.editor);
+        }
+        lines.push(JsString::default());
+        wrap_prefixed(&mut lines, width, " ", theme.fg(C::Dim, form_hint(state.editing)));
+        lines.push(theme.fg(C::Accent, "─".repeat(width)));
+        state.cache = Some(lines.clone());
+        lines
+    }
+}
+impl QuestionForm {
+    fn option_rows(&self) -> Vec<(JsString, Option<JsString>, bool)> {
         let mut options = self.params["options"]
             .as_array()
             .unwrap()
@@ -208,27 +227,14 @@ impl ExtensionUiComponent for QuestionForm {
             })
             .collect::<Vec<_>>();
         options.push(("Type something.".into(), None, true));
-        option_lines(&mut lines, width, theme, &options, state.option as i64, state.editing);
-        if state.editing {
-            editor_lines(&mut lines, width, theme, &mut state.editor.editor);
-        }
-        lines.push(JsString::default());
-        wrap_prefixed(
-            &mut lines,
-            width,
-            " ",
-            theme.fg(
-                C::Dim,
-                if state.editing {
-                    "Enter to submit • Esc to go back"
-                } else {
-                    "↑↓ navigate • Enter to select • Esc to cancel"
-                },
-            ),
-        );
-        lines.push(theme.fg(C::Accent, "─".repeat(width)));
-        state.cache = Some(lines.clone());
-        lines
+        options
+    }
+}
+fn form_hint(editing: bool) -> &'static str {
+    if editing {
+        "Enter to submit • Esc to go back"
+    } else {
+        "↑↓ navigate • Enter to select • Esc to cancel"
     }
 }
 fn text(value: JsString) -> ComponentRef {

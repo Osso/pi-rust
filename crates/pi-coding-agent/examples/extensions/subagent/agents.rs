@@ -69,47 +69,52 @@ fn load_agents(dir: &Path, source: &str) -> Result<Vec<AgentConfig>, JsString> {
     let mut agents = Vec::new();
     for entry in entries {
         let path = entry.path();
-        if !entry.file_name().to_string_lossy().ends_with(".md") {
-            continue;
-        }
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if !kind.is_file() && !kind.is_symlink() {
+        if !is_agent_file(&entry) {
             continue;
         }
         let Ok(bytes) = std::fs::read(&path) else {
             continue;
         };
-        let parsed =
-            parse_frontmatter(JsString::from(String::from_utf8_lossy(&bytes).as_ref())).map_err(|e| e.to_string())?;
-        let f = parsed.frontmatter;
-        let (Some(name), Some(description)) = (
-            f["name"].as_string().filter(|s| !s.is_empty()),
-            f["description"].as_string().filter(|s| !s.is_empty()),
-        ) else {
-            continue;
-        };
-        let tools = f["tools"]
-            .as_string()
-            .map(|s| {
-                s.split(',')
-                    .map(|text| text.trim())
-                    .filter(|s| !s.is_empty())
-                    .collect::<Vec<_>>()
-            })
-            .filter(|v| !v.is_empty());
-        agents.push(AgentConfig {
-            name: name.into(),
-            description: description.into(),
-            tools,
-            model: f["model"].as_string().cloned(),
-            system_prompt: parsed.body,
-            source: source.into(),
-            file_path: path,
-        });
+        if let Some(agent) = parse_agent(&bytes, source, path)? {
+            agents.push(agent);
+        }
     }
     Ok(agents)
+}
+fn is_agent_file(entry: &std::fs::DirEntry) -> bool {
+    if !entry.file_name().to_string_lossy().ends_with(".md") {
+        return false;
+    }
+    entry.file_type().is_ok_and(|kind| kind.is_file() || kind.is_symlink())
+}
+fn parse_agent(bytes: &[u8], source: &str, path: PathBuf) -> Result<Option<AgentConfig>, JsString> {
+    let parsed =
+        parse_frontmatter(JsString::from(String::from_utf8_lossy(bytes).as_ref())).map_err(|e| e.to_string())?;
+    let f = parsed.frontmatter;
+    let (Some(name), Some(description)) = (
+        f["name"].as_string().filter(|s| !s.is_empty()),
+        f["description"].as_string().filter(|s| !s.is_empty()),
+    ) else {
+        return Ok(None);
+    };
+    let tools = f["tools"]
+        .as_string()
+        .map(|s| {
+            s.split(',')
+                .map(|text| text.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+        })
+        .filter(|v| !v.is_empty());
+    Ok(Some(AgentConfig {
+        name: name.into(),
+        description: description.into(),
+        tools,
+        model: f["model"].as_string().cloned(),
+        system_prompt: parsed.body,
+        source: source.into(),
+        file_path: path,
+    }))
 }
 pub fn format_agent_list(agents: &[AgentConfig], max_items: i64) -> Value {
     if agents.is_empty() {

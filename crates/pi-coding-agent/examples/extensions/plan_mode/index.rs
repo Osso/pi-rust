@@ -24,6 +24,27 @@ pub fn plan_mode_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let state: Shared = Arc::default();
     register_plan_controls(pi, &state)?;
     register_plan_constraints(pi, &state)?;
+    register_plan_lifecycle(pi, &state)
+}
+fn track_turn_progress(
+    api: &ExtensionApi,
+    shared: &Shared,
+    ctx: &ExtensionContext,
+    event: &TurnEndEvent,
+) -> Result<(), HandlerError> {
+    let mut s = shared.lock().unwrap();
+    if !s.executing || s.todos.is_empty() {
+        return Ok(());
+    }
+    let Some(text) = assistant_text(&js_json::to_value(&event.message).unwrap()) else {
+        return Ok(());
+    };
+    if mark_completed_steps(&text, &mut s.todos) > 0 {
+        update(&s, ctx)?;
+    }
+    persist(api, &s)
+}
+fn register_plan_lifecycle(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let api = pi.clone();
     let shared = state.clone();
     pi.on_turn_end(
@@ -31,21 +52,15 @@ pub fn plan_mode_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             let api = api.clone();
             let shared = shared.clone();
             Box::pin(async move {
-                let mut s = shared.lock().unwrap();
-                if !s.executing || s.todos.is_empty() {
-                    return Ok(None);
-                }
-                let Some(text) = assistant_text(&js_json::to_value(&event.message).unwrap()) else {
-                    return Ok(None);
-                };
-                if mark_completed_steps(&text, &mut s.todos) > 0 {
-                    update(&s, &ctx)?;
-                }
-                persist(&api, &s)?;
+                track_turn_progress(&api, &shared, &ctx, &event)?;
                 Ok(None)
             })
         },
     )?;
+    register_plan_finish(pi, state)?;
+    register_plan_restore(pi, state)
+}
+fn register_plan_finish(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let api = pi.clone();
     let shared = state.clone();
     pi.on_agent_end(
@@ -58,6 +73,9 @@ pub fn plan_mode_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         },
     )?;
+    Ok(())
+}
+fn register_plan_restore(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let api = pi.clone();
     let shared = state.clone();
     pi.on_session_start(
@@ -92,6 +110,10 @@ fn register_plan_controls(pi: &ExtensionApi, state: &Shared) -> Result<(), Handl
         }),
     )?;
     register_todos_command(pi, state)?;
+    register_plan_shortcut(pi, state)
+}
+
+fn register_plan_shortcut(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let api = pi.clone();
     let shared = state.clone();
     pi.register_shortcut(
@@ -159,6 +181,11 @@ fn register_plan_constraints(pi: &ExtensionApi, state: &Shared) -> Result<(), Ha
             })
         },
     ) as ToolGateHandle)?;
+    register_context_filter(pi, state)?;
+    register_plan_prompt(pi, state)
+}
+
+fn register_context_filter(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
     let shared = state.clone();
     pi.on_context(
         move |event: ContextEvent,
@@ -180,14 +207,41 @@ fn register_plan_constraints(pi: &ExtensionApi, state: &Shared) -> Result<(), Ha
             })
         },
     )?;
-    let shared = state.clone();
-    pi.on_before_agent_start(move|_:BeforeAgentStartEvent,_:ExtensionContext|->BoxFuture<'static,Result<Option<BeforeAgentStartEventResult>,HandlerError>>{
-        let s=shared.lock().unwrap();
-        let message=if s.enabled {Some(custom_message("plan-mode-context",PLAN_CONTEXT.into(),false))}
-        else if s.executing&&!s.todos.is_empty(){Some(custom_message("plan-execution-context",js_format!("[EXECUTING PLAN - Full tool access enabled]\n\nRemaining steps:\n{}\n\nExecute each step in order.\nAfter completing a step, include a [DONE:n] tag in your response.",remaining(&s.todos)),false))}else{None};
-        Box::pin(async move{Ok(message.map(|message|BeforeAgentStartEventResult{message:Some(message),system_prompt:None}))})
-    })?;
     Ok(())
+}
+
+fn register_plan_prompt(pi: &ExtensionApi, state: &Shared) -> Result<(), HandlerError> {
+    let shared = state.clone();
+    pi.on_before_agent_start(
+        move |_: BeforeAgentStartEvent,
+              _: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
+            let message = plan_context_message(&shared.lock().unwrap());
+            Box::pin(async move {
+                Ok(message.map(|message| BeforeAgentStartEventResult {
+                    message: Some(message),
+                    system_prompt: None,
+                }))
+            })
+        },
+    )?;
+    Ok(())
+}
+fn plan_context_message(s: &State) -> Option<CustomMessagePayload> {
+    if s.enabled {
+        Some(custom_message("plan-mode-context", PLAN_CONTEXT.into(), false))
+    } else if s.executing && !s.todos.is_empty() {
+        Some(custom_message(
+            "plan-execution-context",
+            js_format!(
+                "[EXECUTING PLAN - Full tool access enabled]\n\nRemaining steps:\n{}\n\nExecute each step in order.\nAfter completing a step, include a [DONE:n] tag in your response.",
+                remaining(&s.todos)
+            ),
+            false,
+        ))
+    } else {
+        None
+    }
 }
 fn keep_normal_context(v: &Value) -> bool {
     if v["customType"] == json!("plan-mode-context") {
@@ -342,39 +396,11 @@ async fn finish_turn(
     ctx: &ExtensionContext,
     messages: &Value,
 ) -> Result<(), HandlerError> {
-    {
-        let mut s = shared.lock().unwrap();
-        if s.executing && !s.todos.is_empty() {
-            complete_execution_if_finished(pi, &mut s, ctx)?;
-            return Ok(());
-        }
-        if !s.enabled || !ctx.has_ui()? {
-            return Ok(());
-        }
-        if let Some(text) = messages.as_array().into_iter().flatten().rev().find_map(assistant_text) {
-            let extracted = extract_todo_items(&text);
-            if !extracted.is_empty() {
-                s.todos = extracted;
-            }
-        }
-        if s.todos.is_empty() {
-            return Ok(());
-        }
-        persist(pi, &s)?;
+    if !capture_plan(pi, shared, ctx, messages)? {
+        return Ok(());
     }
     let todos = shared.lock().unwrap().todos.clone();
-    let list = JsString::join(
-        todos
-            .iter()
-            .enumerate()
-            .map(|(i, t)| js_format!("{}. ☐ {}", i + 1, t.text)),
-        "\n",
-    );
-    let plan_message = custom_message(
-        "plan-todo-list",
-        js_format!("**Plan Steps ({}):**\n\n{}", todos.len(), list),
-        true,
-    );
+    let plan_message = plan_todo_message(&todos);
     let choice = ctx
         .ui()?
         .select(
@@ -393,6 +419,47 @@ async fn finish_turn(
         refine_plan(pi, ctx, plan_message).await?;
     }
     Ok(())
+}
+/// Returns whether a freshly captured plan should be offered for execution.
+fn capture_plan(
+    pi: &ExtensionApi,
+    shared: &Shared,
+    ctx: &ExtensionContext,
+    messages: &Value,
+) -> Result<bool, HandlerError> {
+    let mut s = shared.lock().unwrap();
+    if s.executing && !s.todos.is_empty() {
+        complete_execution_if_finished(pi, &mut s, ctx)?;
+        return Ok(false);
+    }
+    if !s.enabled || !ctx.has_ui()? {
+        return Ok(false);
+    }
+    if let Some(text) = messages.as_array().into_iter().flatten().rev().find_map(assistant_text) {
+        let extracted = extract_todo_items(&text);
+        if !extracted.is_empty() {
+            s.todos = extracted;
+        }
+    }
+    if s.todos.is_empty() {
+        return Ok(false);
+    }
+    persist(pi, &s)?;
+    Ok(true)
+}
+fn plan_todo_message(todos: &[TodoItem]) -> CustomMessagePayload {
+    let list = JsString::join(
+        todos
+            .iter()
+            .enumerate()
+            .map(|(i, t)| js_format!("{}. ☐ {}", i + 1, t.text)),
+        "\n",
+    );
+    custom_message(
+        "plan-todo-list",
+        js_format!("**Plan Steps ({}):**\n\n{}", todos.len(), list),
+        true,
+    )
 }
 async fn refine_plan(
     pi: &ExtensionApi,

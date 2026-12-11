@@ -244,29 +244,8 @@ fn load_file(path: &JsString, label: &str, logger: &Logger) -> Result<IndexMap<J
     if !exists_sync(path) {
         return Ok(IndexMap::new());
     }
-    let content = match std::fs::read(encode_node_utf8(path)) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-        Err(error) => {
-            logger(js_format!(
-                "Failed to load {} presets from {}: Error: {}",
-                label,
-                path,
-                pi_js_compat::node_fs::node_read_error(&error, path)
-            ));
-            return Ok(IndexMap::new());
-        }
-    };
-    let data = match js_json::parse_lossless(&content) {
-        Ok(data) => data,
-        Err(error) => {
-            logger(js_format!(
-                "Failed to load {} presets from {}: SyntaxError: {}",
-                label,
-                path,
-                error.message()
-            ));
-            return Ok(IndexMap::new());
-        }
+    let Some(data) = read_preset_json(path, label, logger) else {
+        return Ok(IndexMap::new());
     };
     let object = data
         .as_object()
@@ -280,6 +259,33 @@ fn load_file(path: &JsString, label: &str, logger: &Logger) -> Result<IndexMap<J
             ))
         })
         .collect()
+}
+/// Logs read and parse failures; `None` means the file contributes no presets.
+fn read_preset_json(path: &JsString, label: &str, logger: &Logger) -> Option<js_json::JsValue> {
+    let content = match std::fs::read(encode_node_utf8(path)) {
+        Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+        Err(error) => {
+            logger(js_format!(
+                "Failed to load {} presets from {}: Error: {}",
+                label,
+                path,
+                pi_js_compat::node_fs::node_read_error(&error, path)
+            ));
+            return None;
+        }
+    };
+    match js_json::parse_lossless(&content) {
+        Ok(data) => Some(data),
+        Err(error) => {
+            logger(js_format!(
+                "Failed to load {} presets from {}: SyntaxError: {}",
+                label,
+                path,
+                error.message()
+            ));
+            None
+        }
+    }
 }
 fn load_presets(cwd: &JsString, logger: &Logger) -> Result<IndexMap<JsString, Preset>, HandlerError> {
     let mut presets = load_file(
@@ -496,29 +502,24 @@ fn description(preset: &Preset) -> JsString {
     }
     JsString::join(parts, " | ")
 }
-async fn select(pi: &ExtensionApi, shared: &Shared, ctx: &ExtensionContext) -> Result<(), HandlerError> {
-    let items = {
-        let state = shared.lock().unwrap();
-        state
-            .presets
-            .iter()
-            .map(|(name, preset)| SelectItem {
-                value: name.clone(),
-                label: if state.active.as_ref() == Some(name) {
-                    js_format!("{} (active)", name)
-                } else {
-                    name.clone()
-                },
-                description: Some(description(preset)),
-            })
-            .collect::<Vec<_>>()
-    };
-    if items.is_empty() {
-        return no_presets(ctx);
-    }
-    let mut items = items;
-    items.push(SelectItem::new("(none)", "(none)").with_description("Clear active preset, restore defaults"));
-    let value = ctx
+fn preset_items(shared: &Shared) -> Vec<SelectItem> {
+    let state = shared.lock().unwrap();
+    state
+        .presets
+        .iter()
+        .map(|(name, preset)| SelectItem {
+            value: name.clone(),
+            label: if state.active.as_ref() == Some(name) {
+                js_format!("{} (active)", name)
+            } else {
+                name.clone()
+            },
+            description: Some(description(preset)),
+        })
+        .collect()
+}
+async fn pick_preset(ctx: &ExtensionContext, items: Vec<SelectItem>) -> Result<Option<JsValue>, HandlerError> {
+    Ok(ctx
         .ui()?
         .custom(
             Arc::new(move |context, done| {
@@ -531,7 +532,15 @@ async fn select(pi: &ExtensionApi, shared: &Shared, ctx: &ExtensionContext) -> R
             }),
             None,
         )
-        .await?;
+        .await?)
+}
+async fn select(pi: &ExtensionApi, shared: &Shared, ctx: &ExtensionContext) -> Result<(), HandlerError> {
+    let mut items = preset_items(shared);
+    if items.is_empty() {
+        return no_presets(ctx);
+    }
+    items.push(SelectItem::new("(none)", "(none)").with_description("Clear active preset, restore defaults"));
+    let value = pick_preset(ctx, items).await?;
     let Some(name) = value.as_ref().and_then(JsValue::as_string).filter(|s| !s.is_empty()) else {
         return Ok(());
     };

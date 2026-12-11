@@ -13,7 +13,7 @@ pub async fn run(
     session_dir: Option<&JsString>,
     mut output: impl Write,
 ) -> Result<Vec<SessionInfo>, pi_ai::request::CallbackError> {
-    let [mut memory, mut new, mut continued, opened] = options;
+    let [memory, new, continued, opened] = options;
     let paths = resources::options(&memory)?;
     let cwd = paths.cwd;
     let dir = match session_dir {
@@ -21,8 +21,23 @@ pub async fn run(
         None => get_default_session_dir(&cwd, Some(&paths.agent_dir)).map_err(pi_ai::request::CallbackError::from)?,
     };
     let control_db = memory.control_db_path.clone();
+    run_in_memory_session(memory, &cwd, &mut output).await?;
+    run_new_session(new, &cwd, &dir, &mut output).await?;
+    run_continued_session(continued, &cwd, &dir, &mut output).await?;
+    let sessions = SessionManager::list(&cwd, Some(&dir), None, control_db.as_ref())
+        .map_err(pi_ai::request::CallbackError::from)?;
+    report_sessions(&sessions, &mut output)?;
+    open_first_session(opened, &sessions, cwd, &dir, &mut output).await?;
+    Ok(sessions)
+}
+
+async fn run_in_memory_session(
+    mut memory: CreateAgentSessionOptions,
+    cwd: &JsString,
+    output: &mut impl Write,
+) -> Result<(), pi_ai::request::CallbackError> {
     memory.session_manager =
-        Some(SessionManager::in_memory(Some(&cwd), None).map_err(pi_ai::request::CallbackError::from)?);
+        Some(SessionManager::in_memory(Some(cwd), None).map_err(pi_ai::request::CallbackError::from)?);
     let session = create_agent_session(memory).await?.session;
     writeln!(
         output,
@@ -31,9 +46,18 @@ pub async fn run(
     )
     .map_err(|e| JsString::from(e.to_string()))?;
     session.dispose();
+    Ok(())
+}
+
+async fn run_new_session(
+    mut new: CreateAgentSessionOptions,
+    cwd: &JsString,
+    dir: &JsString,
+    output: &mut impl Write,
+) -> Result<(), pi_ai::request::CallbackError> {
     new.cwd = Some(cwd.clone());
     new.session_manager =
-        Some(SessionManager::create(&cwd, Some(&dir), None).map_err(pi_ai::request::CallbackError::from)?);
+        Some(SessionManager::create(cwd, Some(dir), None).map_err(pi_ai::request::CallbackError::from)?);
     let session = create_agent_session(new).await?.session;
     writeln!(
         output,
@@ -42,9 +66,18 @@ pub async fn run(
     )
     .map_err(|e| JsString::from(e.to_string()))?;
     session.dispose();
+    Ok(())
+}
+
+async fn run_continued_session(
+    mut continued: CreateAgentSessionOptions,
+    cwd: &JsString,
+    dir: &JsString,
+    output: &mut impl Write,
+) -> Result<(), pi_ai::request::CallbackError> {
     continued.cwd = Some(cwd.clone());
     continued.session_manager =
-        Some(SessionManager::continue_recent(&cwd, Some(&dir)).map_err(pi_ai::request::CallbackError::from)?);
+        Some(SessionManager::continue_recent(cwd, Some(dir)).map_err(pi_ai::request::CallbackError::from)?);
     let result = create_agent_session(continued).await?;
     if let Some(message) = result.model_fallback_message {
         writeln!(output, "Note: {}", encode_node_utf8(&message)).map_err(|e| JsString::from(e.to_string()))?;
@@ -56,11 +89,7 @@ pub async fn run(
     )
     .map_err(|e| JsString::from(e.to_string()))?;
     result.session.dispose();
-    let sessions = SessionManager::list(&cwd, Some(&dir), None, control_db.as_ref())
-        .map_err(pi_ai::request::CallbackError::from)?;
-    report_sessions(&sessions, &mut output)?;
-    open_first_session(opened, &sessions, cwd, &dir, &mut output).await?;
-    Ok(sessions)
+    Ok(())
 }
 
 async fn open_first_session(

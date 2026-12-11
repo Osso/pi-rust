@@ -20,25 +20,9 @@ pub async fn run(
             None,
         )?,
     };
-    for (provider, id, label) in [
-        ("anthropic", "claude-opus-4-5", "Found model"),
-        ("my-provider", "my-model", "Found custom model"),
-    ] {
-        if let Some(model) = runtime.find(provider, id) {
-            writeln!(output, "{label}: {}/{}", model.provider, model.id).map_err(|e| JsString::from(e.to_string()))?;
-        }
-    }
+    report_known_models(&runtime, &mut output)?;
     let available = runtime.get_available().map_err(pi_ai::request::CallbackError::from)?;
-    let names: Vec<_> = available.iter().map(|m| format!("{}/{}", m.provider, m.id)).collect();
-    writeln!(
-        output,
-        "Available models: {}",
-        pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_fs::inspect_console_value_with_colors(
-            &pi_js_compat::js_json::to_value(&names).map_err(|error| JsString::from(error.to_string()))?,
-            colors,
-        ))
-    )
-    .map_err(|e| JsString::from(e.to_string()))?;
+    report_available(&available, &mut output, colors)?;
     if let Some(model) = available.first() {
         options.model = Some(model.clone());
         options.model_registry = Some(runtime);
@@ -53,6 +37,29 @@ pub async fn run(
         .await?;
     }
     Ok(())
+}
+fn report_known_models(runtime: &ModelRegistry, output: &mut impl Write) -> Result<(), JsString> {
+    for (provider, id, label) in [
+        ("anthropic", "claude-opus-4-5", "Found model"),
+        ("my-provider", "my-model", "Found custom model"),
+    ] {
+        if let Some(model) = runtime.find(provider, id) {
+            writeln!(output, "{label}: {}/{}", model.provider, model.id).map_err(|e| JsString::from(e.to_string()))?;
+        }
+    }
+    Ok(())
+}
+fn report_available(available: &[pi_ai::types::Model], output: &mut impl Write, colors: bool) -> Result<(), JsString> {
+    let names: Vec<_> = available.iter().map(|m| format!("{}/{}", m.provider, m.id)).collect();
+    writeln!(
+        output,
+        "Available models: {}",
+        pi_js_compat::js_json::encode_node_utf8(&pi_js_compat::node_fs::inspect_console_value_with_colors(
+            &pi_js_compat::js_json::to_value(&names).map_err(|error| JsString::from(error.to_string()))?,
+            colors,
+        ))
+    )
+    .map_err(|e| JsString::from(e.to_string()))
 }
 #[tokio::main(flavor = "current_thread")]
 pub async fn main() -> Result<(), error::ExampleError> {

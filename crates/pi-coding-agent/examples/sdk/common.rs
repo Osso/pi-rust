@@ -22,25 +22,8 @@ pub async fn stream<W: Write + Send + 'static>(
     let stream_failure = Arc::clone(&failure);
     let stream_output = Arc::clone(&output);
     session.subscribe(Arc::new(move |event| {
-        if let AgentSessionEvent::Message(AgentMessageEvent {
-            event: AgentEvent::MessageUpdate {
-                assistant_message_event,
-                ..
-            },
-            ..
-        }) = event
-            && let AssistantMessageEvent::TextDelta { delta, .. } = assistant_message_event.as_ref()
-        {
-            let mut failure = stream_failure.lock().expect("failure mutex poisoned");
-            if failure.is_none() {
-                let mut writer = stream_output.lock().expect("output mutex poisoned");
-                if let Err(error) = writer
-                    .write_all(encode_node_utf8(delta).as_bytes())
-                    .and_then(|()| writer.flush())
-                {
-                    *failure = Some(JsString::from(error.to_string()));
-                }
-            }
+        if let Some(delta) = text_delta(event) {
+            write_delta(&stream_failure, &stream_output, delta);
         }
     }));
     let outcome = async {
@@ -60,6 +43,38 @@ pub async fn stream<W: Write + Send + 'static>(
     .await;
     session.dispose();
     outcome
+}
+
+fn text_delta(event: &AgentSessionEvent) -> Option<&JsString> {
+    let AgentSessionEvent::Message(AgentMessageEvent {
+        event: AgentEvent::MessageUpdate {
+            assistant_message_event,
+            ..
+        },
+        ..
+    }) = event
+    else {
+        return None;
+    };
+    match assistant_message_event.as_ref() {
+        AssistantMessageEvent::TextDelta { delta, .. } => Some(delta),
+        _ => None,
+    }
+}
+
+/// Records only the first writer failure; later deltas are dropped.
+fn write_delta<W: Write>(failure: &Mutex<Option<JsString>>, output: &Mutex<W>, delta: &JsString) {
+    let mut failure = failure.lock().expect("failure mutex poisoned");
+    if failure.is_some() {
+        return;
+    }
+    let mut writer = output.lock().expect("output mutex poisoned");
+    if let Err(error) = writer
+        .write_all(encode_node_utf8(delta).as_bytes())
+        .and_then(|()| writer.flush())
+    {
+        *failure = Some(JsString::from(error.to_string()));
+    }
 }
 
 fn complete_prompt(

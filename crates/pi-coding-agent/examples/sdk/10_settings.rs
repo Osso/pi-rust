@@ -19,7 +19,7 @@ pub async fn run(
     mut output: impl Write,
     mut warnings: impl Write,
 ) -> Result<JsValue, pi_ai::request::CallbackError> {
-    let [mut custom, mut test] = options;
+    let [mut custom, test] = options;
     let paths = resources::options(&custom)?;
     let from_disk = SettingsManager::create(&paths.cwd, Some(&paths.agent_dir), Default::default())
         .map_err(pi_ai::request::CallbackError::from)?;
@@ -44,6 +44,13 @@ pub async fn run(
     writeln!(output, "Session created with custom settings").map_err(|e| JsString::from(e.to_string()))?;
     session.dispose();
     let snapshot = persist_thinking_level(&manager, &mut warnings)?;
+    run_in_memory_session(test, &mut output).await?;
+    Ok(snapshot)
+}
+async fn run_in_memory_session(
+    mut test: CreateAgentSessionOptions,
+    output: &mut impl Write,
+) -> Result<(), pi_ai::request::CallbackError> {
     test.settings_manager = Some(Arc::new(Mutex::new(SettingsManager::in_memory(
         js_json!({"compaction":{"enabled":false},"retry":{"enabled":false}})
             .as_object()
@@ -56,7 +63,7 @@ pub async fn run(
     let session = create_agent_session(test).await?.session;
     writeln!(output, "Test session created with in-memory settings").map_err(|e| JsString::from(e.to_string()))?;
     session.dispose();
-    Ok(snapshot)
+    Ok(())
 }
 fn persist_thinking_level(manager: &Mutex<SettingsManager>, warnings: &mut impl Write) -> Result<JsValue, JsString> {
     let mut manager = manager.lock().expect("settings mutex poisoned");

@@ -51,23 +51,23 @@ async fn deliver(
         return Ok(());
     }
     let content = message_content(name, args);
-    let options = if idle {
-        None
-    } else {
-        Some(SendUserMessageOptions {
-            deliver_as: Some(if name == "steer" {
-                UserMessageDelivery::Steer
-            } else {
-                UserMessageDelivery::FollowUp
-            }),
-            expand_prompt_templates: None,
-        })
-    };
+    let options = (!idle).then(|| delivery_options(name));
     api.send_user_message(content, options)?;
     if !idle && name == "followup" {
         ui.notify(&JsString::from("Follow-up queued"), Some(NotifyType::Info))?;
     }
     Ok(())
+}
+
+fn delivery_options(name: &str) -> SendUserMessageOptions {
+    SendUserMessageOptions {
+        deliver_as: Some(if name == "steer" {
+            UserMessageDelivery::Steer
+        } else {
+            UserMessageDelivery::FollowUp
+        }),
+        expand_prompt_templates: None,
+    }
 }
 
 fn message_content(name: &str, args: JsString) -> UserMessageContent {

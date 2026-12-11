@@ -151,8 +151,14 @@ async fn run_handoff(args: JsString, ctx: ExtensionCommandContext) -> Result<(),
         ui.notify(&JsString::from("No conversation to hand off"), Some(NotifyType::Error))?;
         return Ok(());
     }
+    let prompt = handoff_prompt(&messages, &goal)?;
+    let draft = generate_draft(&ctx, model, prompt).await?;
+    edit_draft_and_replace(&ctx, draft, parent).await
+}
+
+fn handoff_prompt(messages: &[AgentMessage], goal: &JsString) -> Result<JsString, HandlerError> {
     let conversation = serialize_conversation_with_arguments(
-        &convert_to_llm(&messages).map_err(|error| HandlerError::new(error.message()))?,
+        &convert_to_llm(messages).map_err(|error| HandlerError::new(error.message()))?,
         &|value| {
             truncate_for_summary(
                 JsString::from(pi_js_compat::js_json::stringify_lossless(value)),
@@ -161,13 +167,11 @@ async fn run_handoff(args: JsString, ctx: ExtensionCommandContext) -> Result<(),
         },
         |text, max_chars| truncate_for_summary(text.clone(), max_chars),
     );
-    let prompt = js_format!(
+    Ok(js_format!(
         "## Conversation History\n\n{}\n\n## User's Goal for New Thread\n\n{}",
         conversation,
         goal
-    );
-    let draft = generate_draft(&ctx, model, prompt).await?;
-    edit_draft_and_replace(&ctx, draft, parent).await
+    ))
 }
 
 async fn generate_draft(
@@ -226,7 +230,11 @@ async fn complete_draft(
             .map_err(|error| HandlerError::new(error.to_string()))
     }
     .await;
-    let result = match response {
+    done.call(Some(draft_value(response)));
+}
+
+fn draft_value(response: Result<pi_ai::types::AssistantMessage, HandlerError>) -> Value {
+    match response {
         Ok(response) if response.stop_reason != StopReason::Aborted => {
             let text = JsString::join(
                 response
@@ -246,8 +254,7 @@ async fn complete_draft(
             eprintln!("Handoff generation failed: Error: {error}");
             Value::Null
         }
-    };
-    done.call(Some(result));
+    }
 }
 
 async fn request_options(
@@ -304,25 +311,29 @@ async fn edit_draft_and_replace(
         return Ok(());
     };
     let result = ctx
-        .new_session(Some(NewSessionOptions {
-            parent_session,
-            with_session: Some(Arc::new(move |replacement| {
-                let edited = edited.clone();
-                Box::pin(async move {
-                    let ui = replacement.ui()?;
-                    ui.set_editor_text(&edited)?;
-                    ui.notify(
-                        &JsString::from("Handoff ready. Submit when ready."),
-                        Some(NotifyType::Info),
-                    )?;
-                    Ok(())
-                })
-            })),
-            ..Default::default()
-        }))
+        .new_session(Some(handoff_session_options(parent_session, edited)))
         .await?;
     if result.cancelled {
         ui.notify(&JsString::from("New session cancelled"), Some(NotifyType::Info))?;
     }
     Ok(())
+}
+
+fn handoff_session_options(parent_session: Option<JsString>, edited: JsString) -> NewSessionOptions {
+    NewSessionOptions {
+        parent_session,
+        with_session: Some(Arc::new(move |replacement| {
+            let edited = edited.clone();
+            Box::pin(async move {
+                let ui = replacement.ui()?;
+                ui.set_editor_text(&edited)?;
+                ui.notify(
+                    &JsString::from("Handoff ready. Submit when ready."),
+                    Some(NotifyType::Info),
+                )?;
+                Ok(())
+            })
+        })),
+        ..Default::default()
+    }
 }

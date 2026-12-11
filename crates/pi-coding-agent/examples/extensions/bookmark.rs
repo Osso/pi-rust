@@ -20,12 +20,7 @@ fn register_bookmark(pi: &ExtensionApi) -> Result<(), HandlerError> {
         Arc::new(move |args, ctx| {
             let api = api.clone();
             Box::pin(async move {
-                let trimmed = args.trim();
-                let label = if trimmed.is_empty() {
-                    pi_js_compat::js_format!("bookmark-{}", js_number_to_string(js_now_millis()))
-                } else {
-                    trimmed
-                };
+                let label = bookmark_label(args.trim());
                 let entries = ctx.session_manager()?.get_entries();
                 let id = entries.iter().rev().find_map(last_assistant_id);
                 let ui = ctx.ui()?;
@@ -73,6 +68,14 @@ fn register_unbookmark(pi: &ExtensionApi) -> Result<(), HandlerError> {
         }),
     )
     .map_err(HandlerError::new)
+}
+
+fn bookmark_label(trimmed: JsString) -> JsString {
+    if trimmed.is_empty() {
+        pi_js_compat::js_format!("bookmark-{}", js_number_to_string(js_now_millis()))
+    } else {
+        trimmed
+    }
 }
 
 fn last_assistant_id(entry: &SessionEntry) -> Option<&JsString> {

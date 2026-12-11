@@ -132,13 +132,35 @@ async fn handle_interactive_shell(
         return Ok(None);
     }
     if ctx.mode()? != ExtensionMode::Tui {
-        return Ok(Some(UserBashEventResult {
-            operations: None,
-            result: Some(JsValue::from(
-                json!({"output":"(interactive commands require TUI)","exitCode":1,"cancelled":false,"truncated":false}),
-            )),
-        }));
+        return Ok(Some(bash_result("(interactive commands require TUI)", 1)));
     }
+    let result = run_in_tui(&ctx, command, env).await?;
+    let code = result.as_ref().and_then(|v| v.as_f64().map(|code| code as i64));
+    Ok(Some(bash_result(&completion_output(code), code.unwrap_or(1))))
+}
+fn bash_result(output: &str, exit_code: i64) -> UserBashEventResult {
+    UserBashEventResult {
+        operations: None,
+        result: Some(JsValue::from(
+            json!({"output":output,"exitCode":exit_code,"cancelled":false,"truncated":false}),
+        )),
+    }
+}
+fn completion_output(code: Option<i64>) -> String {
+    if code == Some(0) {
+        "(interactive command completed successfully)".into()
+    } else {
+        format!(
+            "(interactive command exited with code {})",
+            code.map_or("null".into(), |c| c.to_string())
+        )
+    }
+}
+async fn run_in_tui(
+    ctx: &ExtensionContext,
+    command: JsString,
+    env: Environment,
+) -> Result<Option<JsValue>, HandlerError> {
     let error = Arc::new(Mutex::new(None));
     let captured = error.clone();
     let result = ctx
@@ -160,21 +182,7 @@ async fn handle_interactive_shell(
     if let Some(error) = error.lock().unwrap().take() {
         return Err(HandlerError::from(error));
     }
-    let code = result.as_ref().and_then(|v| v.as_f64().map(|code| code as i64));
-    let output = if code == Some(0) {
-        "(interactive command completed successfully)".into()
-    } else {
-        format!(
-            "(interactive command exited with code {})",
-            code.map_or("null".into(), |c| c.to_string())
-        )
-    };
-    Ok(Some(UserBashEventResult {
-        operations: None,
-        result: Some(JsValue::from(
-            json!({"output":output,"exitCode":code.unwrap_or(1),"cancelled":false,"truncated":false}),
-        )),
-    }))
+    Ok(result)
 }
 
 fn run_inherited(

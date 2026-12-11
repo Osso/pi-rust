@@ -134,12 +134,7 @@ async fn drive(
         .unwrap_or_else(|| Arc::clone(&runtime.fetch));
     let response = anthropic_sdk::execute(&request, fetch, options.stream.request.signal.clone())
         .await
-        .map_err(|e| match e {
-            pi_ai::utils::provider_retry::ProviderRequestError::Abort(_) => JsString::from("Request was aborted"),
-            pi_ai::utils::provider_retry::ProviderRequestError::Provider(e) => e.message,
-            pi_ai::utils::provider_retry::ProviderRequestError::Other(e) => e.message,
-            pi_ai::utils::provider_retry::ProviderRequestError::RetryDelayLimit(e) => JsString::from(e.to_string()),
-        })?;
+        .map_err(request_error_message)?;
     let mut reader = AnthropicEventReader::new(response.body, options.stream.request.signal.clone());
     while let Some(event) = reader.next_event().await? {
         apply_stream_event(sender, model, context, output, &event, oauth);
@@ -154,6 +149,17 @@ async fn drive(
         return Err("Request was aborted".into());
     }
     Ok(())
+}
+fn request_error_message(
+    error: pi_ai::utils::provider_retry::ProviderRequestError<pi_ai::request::CallbackError>,
+) -> JsString {
+    use pi_ai::utils::provider_retry::ProviderRequestError;
+    match error {
+        ProviderRequestError::Abort(_) => JsString::from("Request was aborted"),
+        ProviderRequestError::Provider(e) => e.message,
+        ProviderRequestError::Other(e) => e.message,
+        ProviderRequestError::RetryDelayLimit(e) => JsString::from(e.to_string()),
+    }
 }
 fn apply_stream_event(
     sender: &AssistantMessageEventSender,
@@ -225,31 +231,15 @@ fn delta_block(sender: &AssistantMessageEventSender, output: &mut Value, event: 
     };
     let block = &mut output["content"].as_array_mut().expect("content array")[index];
     let delta = &event["delta"];
-    let (kind, field, delta_field) = match (delta["type"].as_string(), block["type"].as_string()) {
-        (Some(delta_type), Some(block_type)) if delta_type == "text_delta" && block_type == "text" => {
-            ("text_delta", "text", "text")
-        }
-        (Some(delta_type), Some(block_type)) if delta_type == "thinking_delta" && block_type == "thinking" => {
-            ("thinking_delta", "thinking", "thinking")
-        }
-        (Some(delta_type), Some(block_type)) if delta_type == "input_json_delta" && block_type == "toolCall" => {
-            ("toolcall_delta", "partialJson", "partial_json")
-        }
-        (Some(delta_type), Some(block_type)) if delta_type == "signature_delta" && block_type == "thinking" => {
-            block["thinkingSignature"] = json!(js_format!(
-                "{}{}",
-                block["thinkingSignature"]
-                    .as_string()
-                    .cloned()
-                    .unwrap_or_else(JsString::default),
-                delta["signature"]
-                    .as_string()
-                    .cloned()
-                    .unwrap_or_else(JsString::default)
-            ));
-            return;
-        }
-        _ => return,
+    let (Some(delta_type), Some(block_type)) = (delta["type"].as_string(), block["type"].as_string()) else {
+        return;
+    };
+    if delta_type == "signature_delta" && block_type == "thinking" {
+        append_signature(block, delta);
+        return;
+    }
+    let Some((kind, field, delta_field)) = delta_fields(delta_type, block_type) else {
+        return;
     };
     block[field] = json!(js_format!(
         "{}{}",
@@ -263,6 +253,30 @@ fn delta_block(sender: &AssistantMessageEventSender, output: &mut Value, event: 
         sender,
         json!({"type":kind,"contentIndex":index,"delta":delta[delta_field],"partial":output}),
     );
+}
+fn delta_fields(delta_type: &JsString, block_type: &JsString) -> Option<(&'static str, &'static str, &'static str)> {
+    if delta_type == "text_delta" && block_type == "text" {
+        Some(("text_delta", "text", "text"))
+    } else if delta_type == "thinking_delta" && block_type == "thinking" {
+        Some(("thinking_delta", "thinking", "thinking"))
+    } else if delta_type == "input_json_delta" && block_type == "toolCall" {
+        Some(("toolcall_delta", "partialJson", "partial_json"))
+    } else {
+        None
+    }
+}
+fn append_signature(block: &mut Value, delta: &JsValue) {
+    block["thinkingSignature"] = json!(js_format!(
+        "{}{}",
+        block["thinkingSignature"]
+            .as_string()
+            .cloned()
+            .unwrap_or_else(JsString::default),
+        delta["signature"]
+            .as_string()
+            .cloned()
+            .unwrap_or_else(JsString::default)
+    ));
 }
 fn end_block(sender: &AssistantMessageEventSender, output: &mut Value, event: &JsValue) {
     let Some(index) = block_index(output, event) else {

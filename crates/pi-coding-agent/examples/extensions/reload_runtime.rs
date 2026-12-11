@@ -18,6 +18,10 @@ pub fn reload_runtime_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         }),
     )?;
+    register_reload_tool(pi)
+}
+
+fn register_reload_tool(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let api = pi.clone();
     pi.register_tool(ToolDefinition {
         name: "reload_runtime".into(),

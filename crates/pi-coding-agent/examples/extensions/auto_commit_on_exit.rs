@@ -18,20 +18,7 @@ pub fn auto_commit_on_exit_extension(pi: &ExtensionApi) -> Result<(), HandlerErr
                     return Ok(None);
                 }
                 let entries = ctx.session_manager()?.get_entries();
-                let text = last_assistant_text(&entries)?;
-                let first = text
-                    .split('\n')
-                    .next()
-                    .filter(|line| !line.is_empty())
-                    .unwrap_or("Work in progress");
-                let length = utf16_len(first);
-                // String-typed UI boundary replaces a split surrogate, matching the
-                // terminal and Node's git argv encoding (compatibility.md §Out of scope).
-                let commit = format!(
-                    "[pi] {}{}",
-                    utf16_slice_to_utf8(first, 0, length.min(50)),
-                    if length > 50 { "..." } else { "" }
-                );
+                let commit = commit_message(&last_assistant_text(&entries)?);
                 api.exec("git".into(), vec!["add".into(), "-A".into()], None).await?;
                 let result = api
                     .exec("git".into(), vec!["commit".into(), "-m".into(), commit.clone()], None)
@@ -47,6 +34,22 @@ pub fn auto_commit_on_exit_extension(pi: &ExtensionApi) -> Result<(), HandlerErr
         },
     )
     .map_err(HandlerError::new)
+}
+
+fn commit_message(text: &str) -> String {
+    let first = text
+        .split('\n')
+        .next()
+        .filter(|line| !line.is_empty())
+        .unwrap_or("Work in progress");
+    let length = utf16_len(first);
+    // String-typed UI boundary replaces a split surrogate, matching the
+    // terminal and Node's git argv encoding (compatibility.md §Out of scope).
+    format!(
+        "[pi] {}{}",
+        utf16_slice_to_utf8(first, 0, length.min(50)),
+        if length > 50 { "..." } else { "" }
+    )
 }
 
 fn last_assistant_text(entries: &[SessionEntry]) -> Result<String, HandlerError> {

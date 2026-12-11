@@ -111,26 +111,32 @@ impl Panel {
         };
         self.inputs.borrow_mut().push(JsString::from(label));
     }
+    fn focus_input_line(&self, focused: bool, inner: usize) -> JsString {
+        let mut input = self.input.borrow_mut();
+        input.set_focused(focused);
+        input
+            .render(inner.saturating_sub(8).max(1))
+            .first()
+            .cloned()
+            .unwrap_or_default()
+    }
+    fn recent_keys(&self) -> JsString {
+        let keys = self.inputs.borrow();
+        if keys.is_empty() {
+            "(none)".into()
+        } else {
+            JsString::join(&keys[keys.len().saturating_sub(6)..], " ")
+        }
+    }
     fn focus_render(&self, model: &Model, width: usize) -> Vec<JsString> {
         let inner = width.saturating_sub(2).max(1);
         let theme = &model.theme;
         let focused = self.focused.get();
         let color = if focused { COLORS[self.index] } else { ThemeColor::Dim };
         let fg = |c, s: &str| theme.fg(c, s);
-        let mut input = self.input.borrow_mut();
-        input.set_focused(focused);
-        let input_line = input
-            .render(inner.saturating_sub(8).max(1))
-            .first()
-            .cloned()
-            .unwrap_or_default();
-        let keys = self.inputs.borrow();
-        let recent = if keys.is_empty() {
-            "(none)".into()
-        } else {
-            JsString::join(&keys[keys.len().saturating_sub(6)..], " ")
-        };
-        let content = [
+        let input_line = self.focus_input_line(focused, inner);
+        let recent = self.recent_keys();
+        let content = vec![
             js_format!(
                 " {} {}",
                 fg(COLORS[self.index], LABELS[self.index]),
@@ -146,10 +152,7 @@ impl Panel {
             fg(ThemeColor::Dim, " Tab/Shift+Tab focus"),
             fg(ThemeColor::Dim, " Esc/Ctrl+D dismiss"),
         ];
-        let mut result = vec![fg(color, &format!("╭{}╮", "─".repeat(inner)))];
-        result.extend(content.iter().map(|s| render::row(model, s, inner, color)));
-        result.push(fg(color, &format!("╰{}╯", "─".repeat(inner))));
-        result
+        render::plain_box(model, content, width, color)
     }
     fn streaming_render(&self, model: &Model, width: usize) -> Vec<JsString> {
         let inner = width.saturating_sub(2).max(1);
@@ -181,19 +184,23 @@ impl Panel {
             "".into(),
             fg(ThemeColor::Dim, " Tab | Esc"),
         ];
-        let mut result = vec![fg(color, &format!("╭{}╮", "─".repeat(inner)))];
-        result.extend(content.iter().map(|s| {
-            js_format!(
-                "{}{}{}{}",
-                fg(color, "│"),
-                s,
-                " ".repeat(inner.saturating_sub(visible_width(s))),
-                fg(color, "│")
-            )
-        }));
-        result.push(fg(color, &format!("╰{}╯", "─".repeat(inner))));
-        result
+        padded_box(model, &content, inner, color)
     }
+}
+fn padded_box(model: &Model, content: &[JsString], inner: usize, color: ThemeColor) -> Vec<JsString> {
+    let fg = |c, s: &str| model.theme.fg(c, s);
+    let mut result = vec![fg(color, &format!("╭{}╮", "─".repeat(inner)))];
+    result.extend(content.iter().map(|s| {
+        js_format!(
+            "{}{}{}{}",
+            fg(color, "│"),
+            s,
+            " ".repeat(inner.saturating_sub(visible_width(s))),
+            fg(color, "│")
+        )
+    }));
+    result.push(fg(color, &format!("╰{}╯", "─".repeat(inner))));
+    result
 }
 impl ExtensionUiComponent for Panel {
     fn focused(&self) -> Option<bool> {

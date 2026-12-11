@@ -63,34 +63,13 @@ struct State {
 fn initial(high_score: i64, level: i32) -> State {
     State {
         player: Player { x: WIDTH / 2, lives: 3 },
-        aliens: (0..5)
-            .flat_map(|row| {
-                (0..11).map(move |col| Alien {
-                    x: 4 + col * 5,
-                    y: 2 + row * 2,
-                    r#type: if row == 0 {
-                        2
-                    } else if row < 3 {
-                        1
-                    } else {
-                        0
-                    },
-                    alive: true,
-                })
-            })
-            .collect(),
+        aliens: alien_formation(),
         alien_direction: 1,
         alien_move_counter: 0,
         alien_move_delay: 5.max(20 - level * 2),
         alien_dropping: false,
         bullets: Vec::new(),
-        shields: [8, 22, 36, 50]
-            .into_iter()
-            .map(|x| Shield {
-                x,
-                segments: vec![vec![true; 4], vec![true; 4], vec![true, false, false, true]],
-            })
-            .collect(),
+        shields: initial_shields(),
         score: 0,
         high_score,
         level,
@@ -98,6 +77,33 @@ fn initial(high_score: i64, level: i32) -> State {
         victory: false,
         alien_shoot_counter: 0,
     }
+}
+fn alien_formation() -> Vec<Alien> {
+    (0..5)
+        .flat_map(|row| {
+            (0..11).map(move |col| Alien {
+                x: 4 + col * 5,
+                y: 2 + row * 2,
+                r#type: if row == 0 {
+                    2
+                } else if row < 3 {
+                    1
+                } else {
+                    0
+                },
+                alive: true,
+            })
+        })
+        .collect()
+}
+fn initial_shields() -> Vec<Shield> {
+    [8, 22, 36, 50]
+        .into_iter()
+        .map(|x| Shield {
+            x,
+            segments: vec![vec![true; 4], vec![true; 4], vec![true, false, false, true]],
+        })
+        .collect()
 }
 fn random_unit() -> f64 {
     let mut bytes = [0; 8];
@@ -116,47 +122,50 @@ pub(crate) fn space_invaders_extension_with_random(api: &ExtensionApi, random: R
         Arc::new(move |_, ctx| {
             let pi = pi.clone();
             let random = random.clone();
-            Box::pin(async move {
-                if ctx.mode()? != ExtensionMode::Tui {
-                    ctx.ui()?.notify(
-                        &JsString::from("Space Invaders requires interactive mode"),
-                        Some(NotifyType::Error),
-                    )?;
-                    return Ok(());
-                }
-                let saved = read_saved_game(&ctx)?;
-                let error = Arc::new(Mutex::new(None));
-                let captured = error.clone();
-                let save: Save = Arc::new(move |state| {
-                    if let Err(e) = pi.append_entry(
-                        &JsString::from("space-invaders-save"),
-                        Some(JsValue::from(state.map_or(Value::Null, |s| json!(s)))),
-                    ) {
-                        *captured.lock().unwrap() = Some(e);
-                    }
-                });
-                ctx.ui()?
-                    .custom(
-                        Arc::new(move |context, done| {
-                            pi_coding_agent::core::extensions::ready_custom_component(Box::new(Invaders::new(
-                                context.tui,
-                                done,
-                                save.clone(),
-                                saved.clone(),
-                                random.clone(),
-                            )))
-                        }),
-                        None,
-                    )
-                    .await?;
-                if let Some(error) = error.lock().unwrap().take() {
-                    return Err(error);
-                }
-                Ok(())
-            })
+            Box::pin(async move { play_invaders(pi, random, ctx).await })
         }),
     )
     .map_err(HandlerError::new)
+}
+async fn play_invaders(pi: ExtensionApi, random: Random, ctx: ExtensionCommandContext) -> Result<(), HandlerError> {
+    if ctx.mode()? != ExtensionMode::Tui {
+        ctx.ui()?.notify(
+            &JsString::from("Space Invaders requires interactive mode"),
+            Some(NotifyType::Error),
+        )?;
+        return Ok(());
+    }
+    let saved = read_saved_game(&ctx)?;
+    let error = Arc::new(Mutex::new(None));
+    let save = save_callback(pi, error.clone());
+    ctx.ui()?
+        .custom(
+            Arc::new(move |context, done| {
+                pi_coding_agent::core::extensions::ready_custom_component(Box::new(Invaders::new(
+                    context.tui,
+                    done,
+                    save.clone(),
+                    saved.clone(),
+                    random.clone(),
+                )))
+            }),
+            None,
+        )
+        .await?;
+    if let Some(error) = error.lock().unwrap().take() {
+        return Err(error);
+    }
+    Ok(())
+}
+fn save_callback(pi: ExtensionApi, captured: Arc<Mutex<Option<HandlerError>>>) -> Save {
+    Arc::new(move |state| {
+        if let Err(e) = pi.append_entry(
+            &JsString::from("space-invaders-save"),
+            Some(JsValue::from(state.map_or(Value::Null, |s| json!(s)))),
+        ) {
+            *captured.lock().unwrap() = Some(e);
+        }
+    })
 }
 fn read_saved_game(ctx: &ExtensionContext) -> Result<Option<State>, HandlerError> {
     let entries = ctx.session_manager()?.get_entries();
@@ -194,6 +203,28 @@ struct Inner {
 }
 impl Inner {
     fn tick(&mut self, random: &Random) {
+        self.move_player_and_fire();
+        let s = &mut self.state;
+        for bullet in &mut s.bullets {
+            bullet.y += bullet.direction;
+        }
+        s.bullets.retain(|b| b.y >= 0 && b.y < HEIGHT);
+        s.alien_move_counter += 1;
+        if s.alien_move_counter >= s.alien_move_delay {
+            s.alien_move_counter = 0;
+            move_aliens(s);
+        }
+        s.alien_shoot_counter += 1;
+        if s.alien_shoot_counter >= 30 {
+            s.alien_shoot_counter = 0;
+            alien_shoot(s, random);
+        }
+        check_collisions(s);
+        if s.aliens.iter().all(|a| !a.alive) {
+            s.victory = true;
+        }
+    }
+    fn move_player_and_fire(&mut self) {
         self.player_move_counter += 1;
         if self.player_move_counter >= 2 {
             self.player_move_counter = 0;
@@ -217,25 +248,6 @@ impl Inner {
                 direction: -1,
             });
             self.fire_cooldown = 8;
-        }
-        let s = &mut self.state;
-        for bullet in &mut s.bullets {
-            bullet.y += bullet.direction;
-        }
-        s.bullets.retain(|b| b.y >= 0 && b.y < HEIGHT);
-        s.alien_move_counter += 1;
-        if s.alien_move_counter >= s.alien_move_delay {
-            s.alien_move_counter = 0;
-            move_aliens(s);
-        }
-        s.alien_shoot_counter += 1;
-        if s.alien_shoot_counter >= 30 {
-            s.alien_shoot_counter = 0;
-            alien_shoot(s, random);
-        }
-        check_collisions(s);
-        if s.aliens.iter().all(|a| !a.alive) {
-            s.victory = true;
         }
     }
 }

@@ -56,49 +56,52 @@ pub(crate) fn snake_extension_with_random(pi: &ExtensionApi, random: Random) -> 
         Arc::new(move |_, ctx| {
             let api = api.clone();
             let random = random.clone();
-            Box::pin(async move {
-                if ctx.mode()? != ExtensionMode::Tui {
-                    ctx.ui()?.notify(
-                        &JsString::from("Snake requires interactive mode"),
-                        Some(NotifyType::Error),
-                    )?;
-                    return Ok(());
-                }
-                let saved = read_saved_game(&ctx)?;
-                // Surface write errors through the command rather than discarding them
-                // in the component callback.
-                let error = Arc::new(Mutex::new(None));
-                let captured = error.clone();
-                let save: Save = Arc::new(move |state| {
-                    if let Err(e) = api.append_entry(
-                        &JsString::from("snake-save"),
-                        Some(JsValue::from(state.map_or(Value::Null, |s| json!(s)))),
-                    ) {
-                        *captured.lock().unwrap() = Some(e);
-                    }
-                });
-                ctx.ui()?
-                    .custom(
-                        Arc::new(move |context, done| {
-                            pi_coding_agent::core::extensions::ready_custom_component(Box::new(Snake::new(
-                                context.tui,
-                                done,
-                                save.clone(),
-                                saved.clone(),
-                                random.clone(),
-                            )))
-                        }),
-                        None,
-                    )
-                    .await?;
-                if let Some(error) = error.lock().unwrap().take() {
-                    return Err(error);
-                }
-                Ok(())
-            })
+            Box::pin(async move { play_snake(api, random, ctx).await })
         }),
     )
     .map_err(HandlerError::new)
+}
+async fn play_snake(api: ExtensionApi, random: Random, ctx: ExtensionCommandContext) -> Result<(), HandlerError> {
+    if ctx.mode()? != ExtensionMode::Tui {
+        ctx.ui()?.notify(
+            &JsString::from("Snake requires interactive mode"),
+            Some(NotifyType::Error),
+        )?;
+        return Ok(());
+    }
+    let saved = read_saved_game(&ctx)?;
+    // Surface write errors through the command rather than discarding them
+    // in the component callback.
+    let error = Arc::new(Mutex::new(None));
+    let save = save_callback(api, error.clone());
+    ctx.ui()?
+        .custom(
+            Arc::new(move |context, done| {
+                pi_coding_agent::core::extensions::ready_custom_component(Box::new(Snake::new(
+                    context.tui,
+                    done,
+                    save.clone(),
+                    saved.clone(),
+                    random.clone(),
+                )))
+            }),
+            None,
+        )
+        .await?;
+    if let Some(error) = error.lock().unwrap().take() {
+        return Err(error);
+    }
+    Ok(())
+}
+fn save_callback(api: ExtensionApi, captured: Arc<Mutex<Option<HandlerError>>>) -> Save {
+    Arc::new(move |state| {
+        if let Err(e) = api.append_entry(
+            &JsString::from("snake-save"),
+            Some(JsValue::from(state.map_or(Value::Null, |s| json!(s)))),
+        ) {
+            *captured.lock().unwrap() = Some(e);
+        }
+    })
 }
 fn read_saved_game(ctx: &ExtensionContext) -> Result<Option<State>, HandlerError> {
     let entries = ctx.session_manager()?.get_entries();
@@ -379,23 +382,31 @@ fn render_state(s: &State, paused: bool, width: usize) -> Vec<String> {
     lines.push(pad(box_line(&title, box_width), width));
     lines.push(pad(dim(&format!(" ├{horizontal}┤")), width));
     for y in 0..HEIGHT {
-        let mut row = String::new();
-        for x in 0..effective {
-            let point = Point { x: x as i32, y };
-            row += &if s.snake[0] == point {
-                green("██")
-            } else if s.snake[1..].contains(&point) {
-                green("▓▓")
-            } else if s.food == point {
-                red("◆ ")
-            } else {
-                "  ".into()
-            };
-        }
-        lines.push(pad(dim(" │") + &row + &dim("│"), width));
+        lines.push(pad(dim(" │") + &board_row(s, y, effective) + &dim("│"), width));
     }
     lines.push(pad(dim(&format!(" ├{horizontal}┤")), width));
-    let footer = if paused {
+    lines.push(pad(box_line(&footer(s, paused), box_width), width));
+    lines.push(pad(dim(&format!(" ╰{horizontal}╯")), width));
+    lines
+}
+fn board_row(s: &State, y: i32, effective: usize) -> String {
+    let mut row = String::new();
+    for x in 0..effective {
+        let point = Point { x: x as i32, y };
+        row += &if s.snake[0] == point {
+            green("██")
+        } else if s.snake[1..].contains(&point) {
+            green("▓▓")
+        } else if s.food == point {
+            red("◆ ")
+        } else {
+            "  ".into()
+        };
+    }
+    row
+}
+fn footer(s: &State, paused: bool) -> String {
+    if paused {
         format!(
             "{} Press any key to continue, {} to quit",
             yellow(&bold("PAUSED")),
@@ -410,8 +421,5 @@ fn render_state(s: &State, paused: bool, width: usize) -> Vec<String> {
         )
     } else {
         format!("↑↓←→ or WASD to move, {} pause, {} quit", bold("ESC"), bold("Q"))
-    };
-    lines.push(pad(box_line(&footer, box_width), width));
-    lines.push(pad(dim(&format!(" ╰{horizontal}╯")), width));
-    lines
+    }
 }

@@ -20,10 +20,32 @@ async fn extract_questions(
     message: UserMessage,
     signal: pi_js_compat::abort::AbortSignal,
 ) -> Result<pi_ai::types::AssistantMessage, pi_ai::request::CallbackError> {
+    let auth = registry.get_api_key_and_headers(&model).await?;
+    let request = request_options(auth, &model, signal)?;
+    pi_ai::compat::complete(
+        model,
+        Context {
+            system_prompt: Some(SYSTEM_PROMPT.into()),
+            messages: vec![Message::User(message)],
+            tools: None,
+        },
+        StreamOptions {
+            request,
+            ..Default::default()
+        },
+    )
+    .await
+    .map_err(|error| pi_ai::request::CallbackError::new(error.message))
+}
+
+fn request_options(
+    auth: pi_coding_agent::core::model_registry::ResolvedRequestAuth,
+    model: &pi_ai::types::Model,
+    signal: pi_js_compat::abort::AbortSignal,
+) -> Result<pi_ai::request::ProviderRequestOptions, pi_ai::request::CallbackError> {
     use pi_ai::request::{CallbackError, ProviderRequestOptions};
     use pi_coding_agent::core::model_registry::ResolvedRequestAuth;
-    let auth = registry.get_api_key_and_headers(&model).await?;
-    let request = match auth {
+    Ok(match auth {
         ResolvedRequestAuth::Ok {
             api_key: Some(key),
             headers,
@@ -42,21 +64,7 @@ async fn extract_questions(
             )));
         }
         ResolvedRequestAuth::Err { error } => return Err(CallbackError::new(error)),
-    };
-    pi_ai::compat::complete(
-        model,
-        Context {
-            system_prompt: Some(SYSTEM_PROMPT.into()),
-            messages: vec![Message::User(message)],
-            tools: None,
-        },
-        StreamOptions {
-            request,
-            ..Default::default()
-        },
-    )
-    .await
-    .map_err(|error| CallbackError::new(error.message))
+    })
 }
 
 const SYSTEM_PROMPT: &str = r#"You are a question extractor. Given text from a conversation, extract any questions that need answering and format them for the user to fill in.

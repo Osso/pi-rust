@@ -1,59 +1,71 @@
 //! Opt-in native inline-bash example. Commands execute in the explicitly loaded cwd.
 use pi_coding_agent::core::extensions::*;
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_regex::JsRegex;
 use pi_js_compat::string::{js_trim, replace, utf16_slice_to_utf8};
 
 pub fn inline_bash_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let api = pi.clone();
-    let pattern = pi_js_compat::js_regex::JsRegex::new(r"!\{([^}]+)\}").expect("constant inline pattern");
+    let pattern = JsRegex::new(r"!\{([^}]+)\}").expect("constant inline pattern");
     pi.on_input(
         move |event: InputEvent,
               ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<InputEventResult>, HandlerError>> {
             let api = api.clone();
             let pattern = pattern.clone();
-            Box::pin(async move {
-                let start = event.text.trim_start();
-                if start.starts_with('!') && !start.starts_with("!{") {
-                    return Ok(Some(InputEventResult::Continue));
-                }
-                let matches: Vec<_> = pattern
-                    .captures_iter(&event.text)
-                    .map(|m| {
-                        (
-                            m.get(0).expect("full inline match").text(),
-                            m.get(1).expect("inline command capture").text(),
-                        )
-                    })
-                    .collect();
-                if matches.is_empty() {
-                    return Ok(Some(InputEventResult::Continue));
-                }
-                let mut result = event.text;
-                let mut summaries = Vec::new();
-                for (full, command) in matches {
-                    let (replacement, summary) = expand_command(&api, &command).await;
-                    result = replace(&result, &full, replacement);
-                    summaries.push(summary);
-                }
-                if ctx.has_ui()? {
-                    ctx.ui()?.notify(
-                        &pi_js_compat::js_format!(
-                            "Expanded {} inline command(s):\n{}",
-                            summaries.len(),
-                            JsString::join(summaries, "\n")
-                        ),
-                        Some(NotifyType::Info),
-                    )?;
-                }
-                Ok(Some(InputEventResult::Transform {
-                    text: result,
-                    images: event.images,
-                }))
-            })
+            Box::pin(async move { expand_input(&api, &pattern, event, ctx).await })
         },
     )
     .map_err(HandlerError::new)
+}
+
+async fn expand_input(
+    api: &ExtensionApi,
+    pattern: &JsRegex,
+    event: InputEvent,
+    ctx: ExtensionContext,
+) -> Result<Option<InputEventResult>, HandlerError> {
+    let start = event.text.trim_start();
+    if start.starts_with('!') && !start.starts_with("!{") {
+        return Ok(Some(InputEventResult::Continue));
+    }
+    let matches = inline_commands(pattern, &event.text);
+    if matches.is_empty() {
+        return Ok(Some(InputEventResult::Continue));
+    }
+    let mut result = event.text;
+    let mut summaries = Vec::new();
+    for (full, command) in matches {
+        let (replacement, summary) = expand_command(api, &command).await;
+        result = replace(&result, &full, replacement);
+        summaries.push(summary);
+    }
+    if ctx.has_ui()? {
+        ctx.ui()?.notify(
+            &pi_js_compat::js_format!(
+                "Expanded {} inline command(s):\n{}",
+                summaries.len(),
+                JsString::join(summaries, "\n")
+            ),
+            Some(NotifyType::Info),
+        )?;
+    }
+    Ok(Some(InputEventResult::Transform {
+        text: result,
+        images: event.images,
+    }))
+}
+
+fn inline_commands(pattern: &JsRegex, text: &JsString) -> Vec<(JsString, JsString)> {
+    pattern
+        .captures_iter(text)
+        .map(|m| {
+            (
+                m.get(0).expect("full inline match").text(),
+                m.get(1).expect("inline command capture").text(),
+            )
+        })
+        .collect()
 }
 
 async fn expand_command(api: &ExtensionApi, command: &JsString) -> (JsString, JsString) {

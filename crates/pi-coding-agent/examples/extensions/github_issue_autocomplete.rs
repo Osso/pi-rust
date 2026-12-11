@@ -31,29 +31,7 @@ pub fn github_issue_autocomplete_extension(pi: &ExtensionApi) -> Result<(), Hand
 }
 async fn install_issue_provider(api: ExtensionApi, ctx: ExtensionContext) -> Result<Option<()>, HandlerError> {
     let ui = ctx.ui()?;
-    let result = api
-        .exec(
-            "git".into(),
-            vec!["remote".into(), "-v".into()],
-            Some(exec_options(&ctx.cwd()?)),
-        )
-        .await?;
-    if result.code != 0 {
-        ui.notify(
-            &JsString::from("github-issue-autocomplete: cwd is not a git repository"),
-            Some(NotifyType::Error),
-        )?;
-        return Ok(None);
-    }
-    let repo = result
-        .stdout
-        .lines()
-        .find_map(|line| line.split_whitespace().nth(1).and_then(parse_repo));
-    let Some(repo) = repo else {
-        ui.notify(
-            &JsString::from("github-issue-autocomplete: cwd is not a GitHub repository"),
-            Some(NotifyType::Error),
-        )?;
+    let Some(repo) = find_github_repo(&api, &ctx, ui.as_ref()).await? else {
         return Ok(None);
     };
     let cwd = ctx.cwd()?;
@@ -76,6 +54,38 @@ async fn install_issue_provider(api: ExtensionApi, ctx: ExtensionContext) -> Res
         })
     }));
     Ok(None)
+}
+
+async fn find_github_repo(
+    api: &ExtensionApi,
+    ctx: &ExtensionContext,
+    ui: &dyn ExtensionUiContext,
+) -> Result<Option<String>, HandlerError> {
+    let result = api
+        .exec(
+            "git".into(),
+            vec!["remote".into(), "-v".into()],
+            Some(exec_options(&ctx.cwd()?)),
+        )
+        .await?;
+    if result.code != 0 {
+        ui.notify(
+            &JsString::from("github-issue-autocomplete: cwd is not a git repository"),
+            Some(NotifyType::Error),
+        )?;
+        return Ok(None);
+    }
+    let repo = result
+        .stdout
+        .lines()
+        .find_map(|line| line.split_whitespace().nth(1).and_then(parse_repo));
+    if repo.is_none() {
+        ui.notify(
+            &JsString::from("github-issue-autocomplete: cwd is not a GitHub repository"),
+            Some(NotifyType::Error),
+        )?;
+    }
+    Ok(repo)
 }
 
 fn exec_options(cwd: &JsString) -> ExtensionExecOptions {
@@ -103,22 +113,12 @@ async fn load_issues(
     repo: String,
     ui: Arc<dyn ExtensionUiContext>,
 ) -> Result<Option<Vec<Issue>>, pi_js_compat::callback_error::CallbackError> {
-    let args = [
-        "issue",
-        "list",
-        "--repo",
-        &repo,
-        "--state",
-        "open",
-        "--limit",
-        "100",
-        "--json",
-        "number,title,state",
-    ]
-    .map(str::to_owned)
-    .to_vec();
     let result = api
-        .exec("gh".into(), args, Some(exec_options(&JsString::from(&cwd))))
+        .exec(
+            "gh".into(),
+            gh_issue_args(&repo),
+            Some(exec_options(&JsString::from(&cwd))),
+        )
         .await?;
     if result.code != 0 {
         let stderr = js_trim(&result.stderr);
@@ -147,6 +147,22 @@ async fn load_issues(
             Ok(None)
         }
     }
+}
+fn gh_issue_args(repo: &str) -> Vec<String> {
+    [
+        "issue",
+        "list",
+        "--repo",
+        repo,
+        "--state",
+        "open",
+        "--limit",
+        "100",
+        "--json",
+        "number,title,state",
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 fn issue_number(issue: &Issue) -> String {
     pi_js_compat::number::js_number_to_string(issue.number)

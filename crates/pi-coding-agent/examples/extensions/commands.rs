@@ -38,12 +38,7 @@ async fn list_commands(api: &ExtensionApi, args: &JsString, ctx: ExtensionComman
         .collect();
     let ui = ctx.ui()?;
     if filtered.is_empty() {
-        let message = if source_filter.is_empty() {
-            JsString::from("No commands found")
-        } else {
-            js_format!("No {} commands found", source_filter)
-        };
-        ui.notify(&JsString::from(&message), Some(NotifyType::Info))?;
+        ui.notify(&no_commands_message(&source_filter), Some(NotifyType::Info))?;
         return Ok(());
     }
 
@@ -58,14 +53,7 @@ async fn list_commands(api: &ExtensionApi, args: &JsString, ctx: ExtensionComman
     else {
         return Ok(());
     };
-    if selected.is_empty() || selected.starts_with("---") {
-        return Ok(());
-    }
-    // JS removes one UTF-16 code unit, not one scalar. An unmatched surrogate
-    // cannot match any name in the native String input domain.
-    let end = selected.find(" - ").unwrap_or(selected.len());
-    let name = selected.slice(1, end);
-    let Some(command) = commands.iter().find(|command| name == command.name) else {
+    let Some(command) = selected_command(&selected, &commands) else {
         return Ok(());
     };
     if !command.source_info.path.is_empty()
@@ -80,6 +68,25 @@ async fn list_commands(api: &ExtensionApi, args: &JsString, ctx: ExtensionComman
         ui.notify(&command.source_info.path, Some(NotifyType::Info))?;
     }
     Ok(())
+}
+
+fn no_commands_message(source_filter: &JsString) -> JsString {
+    if source_filter.is_empty() {
+        JsString::from("No commands found")
+    } else {
+        js_format!("No {} commands found", source_filter)
+    }
+}
+
+fn selected_command<'a>(selected: &JsString, commands: &'a [SlashCommandInfo]) -> Option<&'a SlashCommandInfo> {
+    if selected.is_empty() || selected.starts_with("---") {
+        return None;
+    }
+    // JS removes one UTF-16 code unit, not one scalar. An unmatched surrogate
+    // cannot match any name in the native String input domain.
+    let end = selected.find(" - ").unwrap_or(selected.len());
+    let name = selected.slice(1, end);
+    commands.iter().find(|command| name == command.name)
 }
 
 fn group_commands(filtered: &[&SlashCommandInfo]) -> Vec<JsString> {

@@ -68,21 +68,8 @@ impl CustomOAuth {
         let runtime = self.0.clone();
         Box::pin(async move {
             let pkce = generate_pkce_with(|bytes| runtime.random.fill(bytes))?;
-            let url = url_with_query(
-                "https://claude.ai/oauth/authorize",
-                &[
-                    ("code", "true"),
-                    ("client_id", CLIENT_ID),
-                    ("response_type", "code"),
-                    ("redirect_uri", REDIRECT_URI),
-                    ("scope", "org:create_api_key user:profile user:inference"),
-                    ("code_challenge", &pkce.challenge),
-                    ("code_challenge_method", "S256"),
-                    ("state", &pkce.verifier),
-                ],
-            );
             interaction.on_auth(OAuthAuthInfo {
-                url: JsString::from(url),
+                url: JsString::from(authorize_url(&pkce.challenge, &pkce.verifier)),
                 instructions: None,
             })?;
             let answer = interaction
@@ -92,12 +79,7 @@ impl CustomOAuth {
                     allow_empty: None,
                 })
                 .await?;
-            let mut parts = answer.split('#');
-            let mut body = json!({"grant_type":"authorization_code", "client_id":CLIENT_ID,
-                "code":parts.next().unwrap_or_default(), "redirect_uri":REDIRECT_URI, "code_verifier":pkce.verifier});
-            if let Some(state) = parts.next() {
-                body["state"] = json!(state);
-            }
+            let body = authorization_code_body(&answer, &pkce.verifier);
             exchange_token(&runtime, body, None, "Token exchange failed")
                 .await
                 .map_err(Into::into)
@@ -117,6 +99,32 @@ impl CustomOAuth {
                 .map_err(Into::into)
         })
     }
+}
+
+fn authorize_url(challenge: &str, verifier: &str) -> String {
+    url_with_query(
+        "https://claude.ai/oauth/authorize",
+        &[
+            ("code", "true"),
+            ("client_id", CLIENT_ID),
+            ("response_type", "code"),
+            ("redirect_uri", REDIRECT_URI),
+            ("scope", "org:create_api_key user:profile user:inference"),
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
+            ("state", verifier),
+        ],
+    )
+}
+
+fn authorization_code_body(answer: &JsString, verifier: &str) -> serde_json::Value {
+    let mut parts = answer.split('#');
+    let mut body = json!({"grant_type":"authorization_code", "client_id":CLIENT_ID,
+        "code":parts.next().unwrap_or_default(), "redirect_uri":REDIRECT_URI, "code_verifier":verifier});
+    if let Some(state) = parts.next() {
+        body["state"] = json!(state);
+    }
+    body
 }
 
 async fn exchange_token(

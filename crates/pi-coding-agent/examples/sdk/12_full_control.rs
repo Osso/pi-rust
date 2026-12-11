@@ -47,7 +47,14 @@ pub async fn configure_options(
         system_prompt: Some("You are a minimal assistant.\nAvailable: read, bash. Be concise.".into()),
         ..Default::default()
     }));
-    options.settings_manager = Some(Arc::new(Mutex::new(SettingsManager::in_memory(
+    options.settings_manager = Some(Arc::new(Mutex::new(minimal_settings())));
+    options.session_manager =
+        Some(SessionManager::in_memory(options.cwd.as_ref(), None).map_err(pi_ai::request::CallbackError::from)?);
+    Ok(options)
+}
+
+fn minimal_settings() -> SettingsManager {
+    SettingsManager::in_memory(
         (json!({"compaction":{"enabled":false},"retry":{"enabled":true,"maxRetries":2}})
             .as_object()
             .expect("settings object")
@@ -56,10 +63,7 @@ pub async fn configure_options(
         .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
         .collect::<pi_js_compat::js_json::JsObject>(),
         Default::default(),
-    ))));
-    options.session_manager =
-        Some(SessionManager::in_memory(options.cwd.as_ref(), None).map_err(pi_ai::request::CallbackError::from)?);
-    Ok(options)
+    )
 }
 
 pub async fn run(

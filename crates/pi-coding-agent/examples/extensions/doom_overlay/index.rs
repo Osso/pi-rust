@@ -44,13 +44,7 @@ pub fn doom_overlay_extension(
                 }
                 let ui = ctx.ui()?;
                 ui.notify(&JsString::from("Loading DOOM..."), Some(NotifyType::Info))?;
-                let args = args.trim();
-                let wad = if args.is_empty() {
-                    ensure_wad().await
-                } else {
-                    Some(args.to_owned())
-                };
-                let Some(wad) = wad.filter(|wad| !wad.is_empty()) else {
+                let Some(wad) = resolve_wad(&args, &ensure_wad).await else {
                     ui.notify(
                         &JsString::from("Failed to download DOOM WAD file. Check your internet connection."),
                         Some(NotifyType::Error),
@@ -58,12 +52,7 @@ pub fn doom_overlay_extension(
                     return Ok(());
                 };
                 if let Err(error) = show_game(&*ui, &active, &load_engine, wad).await {
-                    // Display the string form of the error, including its error name.
-                    let message = match error.thrown_value() {
-                        pi_js_compat::abort::AbortReason::Error(error)
-                        | pi_js_compat::abort::AbortReason::DomException(error) => error.string_value(),
-                        pi_js_compat::abort::AbortReason::Value(_) => error.error_or_string_message()?,
-                    };
+                    let message = load_failure_message(&error)?;
                     ui.notify(&js_format!("Failed to load DOOM: {}", message), Some(NotifyType::Error))?;
                     *active.lock().unwrap() = Active::default();
                 }
@@ -72,6 +61,28 @@ pub fn doom_overlay_extension(
         }),
     )
     .map_err(HandlerError::new)
+}
+
+async fn resolve_wad(args: &JsString, ensure_wad: &EnsureWad) -> Option<JsString> {
+    let args = args.trim();
+    let wad = if args.is_empty() {
+        ensure_wad().await
+    } else {
+        Some(args.to_owned())
+    };
+    wad.filter(|wad| !wad.is_empty())
+}
+
+/// Display the string form of the error, including its error name.
+fn load_failure_message(
+    error: &pi_js_compat::callback_error::CallbackError,
+) -> Result<JsString, pi_js_compat::callback_error::CallbackError> {
+    Ok(match error.thrown_value() {
+        pi_js_compat::abort::AbortReason::Error(error) | pi_js_compat::abort::AbortReason::DomException(error) => {
+            error.string_value()
+        }
+        pi_js_compat::abort::AbortReason::Value(_) => error.error_or_string_message()?,
+    })
 }
 
 async fn show_game(
@@ -109,21 +120,25 @@ async fn show_game(
                 resume,
             )?))
         }),
-        Some(ExtensionUiCustomOptions {
-            overlay: Some(true),
-            overlay_options: Some(Arc::new(|| ExtensionUiOverlayOptions {
-                width: Some(pi_tui::tui::SizeValue::Percent(75.0)),
-                max_height: Some(pi_tui::tui::SizeValue::Percent(95.0)),
-                anchor: Some(pi_tui::tui::OverlayAnchor::Center),
-                margin: Some(pi_tui::tui::OverlayMargin {
-                    top: Some(1),
-                    ..Default::default()
-                }),
-                ..Default::default()
-            })),
-            ..Default::default()
-        }),
+        Some(overlay_options()),
     )
     .await?;
     Ok(())
+}
+
+fn overlay_options() -> ExtensionUiCustomOptions {
+    ExtensionUiCustomOptions {
+        overlay: Some(true),
+        overlay_options: Some(Arc::new(|| ExtensionUiOverlayOptions {
+            width: Some(pi_tui::tui::SizeValue::Percent(75.0)),
+            max_height: Some(pi_tui::tui::SizeValue::Percent(95.0)),
+            anchor: Some(pi_tui::tui::OverlayAnchor::Center),
+            margin: Some(pi_tui::tui::OverlayMargin {
+                top: Some(1),
+                ..Default::default()
+            }),
+            ..Default::default()
+        })),
+        ..Default::default()
+    }
 }

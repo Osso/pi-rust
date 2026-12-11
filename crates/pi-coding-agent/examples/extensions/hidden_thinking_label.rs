@@ -15,6 +15,10 @@ pub fn hidden_thinking_label_extension(pi: &ExtensionApi) -> Result<(), HandlerE
             Ok(None)
         }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })?;
+    register_thinking_label_command(pi, label)
+}
+
+fn register_thinking_label_command(pi: &ExtensionApi, label: Arc<Mutex<JsString>>) -> Result<(), HandlerError> {
     pi.register_command(
         "thinking-label",
         Some("Set the hidden thinking label. Use without args to reset.".into()),

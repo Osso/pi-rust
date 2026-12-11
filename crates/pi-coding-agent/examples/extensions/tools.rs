@@ -57,40 +57,45 @@ fn register_tool_selector(pi: &ExtensionApi, enabled: Arc<Mutex<IndexSet<String>
         Arc::new(move |_, ctx| {
             let api = api.clone();
             let enabled = enabled.clone();
-            Box::pin(async move {
-                if ctx.mode()? != ExtensionMode::Tui {
-                    ctx.ui()?
-                        .notify(&JsString::from("/tools requires TUI mode"), Some(NotifyType::Error))?;
-                    return Ok(());
-                }
-                let names = api.get_all_tools()?.into_iter().map(|t| t.name).collect::<Vec<_>>();
-                let error = Arc::new(Mutex::new(None));
-                let failure = error.clone();
-                ctx.ui()?
-                    .custom(
-                        Arc::new(move |context, done| {
-                            pi_coding_agent::core::extensions::ready_custom_component(Box::new(ToolSelector {
-                                names: names.clone(),
-                                enabled: enabled.clone(),
-                                api: api.clone(),
-                                cursor: Mutex::default(),
-                                theme: context.theme.read(),
-                                tui: context.tui,
-                                done,
-                                error: failure.clone(),
-                            }))
-                        }),
-                        None,
-                    )
-                    .await?;
-                if let Some(error) = error.lock().unwrap().take() {
-                    return Err(error);
-                }
-                Ok(())
-            })
+            Box::pin(async move { select_tools(api, enabled, ctx).await })
         }),
     )
     .map_err(HandlerError::new)
+}
+async fn select_tools(
+    api: ExtensionApi,
+    enabled: Arc<Mutex<IndexSet<String>>>,
+    ctx: ExtensionCommandContext,
+) -> Result<(), HandlerError> {
+    if ctx.mode()? != ExtensionMode::Tui {
+        ctx.ui()?
+            .notify(&JsString::from("/tools requires TUI mode"), Some(NotifyType::Error))?;
+        return Ok(());
+    }
+    let names = api.get_all_tools()?.into_iter().map(|t| t.name).collect::<Vec<_>>();
+    let error = Arc::new(Mutex::new(None));
+    let failure = error.clone();
+    ctx.ui()?
+        .custom(
+            Arc::new(move |context, done| {
+                pi_coding_agent::core::extensions::ready_custom_component(Box::new(ToolSelector {
+                    names: names.clone(),
+                    enabled: enabled.clone(),
+                    api: api.clone(),
+                    cursor: Mutex::default(),
+                    theme: context.theme.read(),
+                    tui: context.tui,
+                    done,
+                    error: failure.clone(),
+                }))
+            }),
+            None,
+        )
+        .await?;
+    if let Some(error) = error.lock().unwrap().take() {
+        return Err(error);
+    }
+    Ok(())
 }
 fn restore(pi: &ExtensionApi, enabled: &Mutex<IndexSet<String>>, ctx: &ExtensionContext) -> Result<(), HandlerError> {
     let all = pi.get_all_tools()?;
@@ -152,10 +157,9 @@ impl ToolSelector {
             list.handle_input(&JsString::from(key));
         }
     }
-    fn list(&self) -> SettingsList {
+    fn setting_items(&self) -> Vec<SettingItem> {
         let enabled = self.enabled.lock().unwrap();
-        let items = self
-            .names
+        self.names
             .iter()
             .map(|name| SettingItem {
                 id: JsString::from(name.clone()),
@@ -165,8 +169,10 @@ impl ToolSelector {
                 values: Some(vec!["enabled".into(), "disabled".into()]),
                 submenu: None,
             })
-            .collect();
-        drop(enabled);
+            .collect()
+    }
+    fn list(&self) -> SettingsList {
+        let items = self.setting_items();
         let api = self.api.clone();
         let enabled = self.enabled.clone();
         let done = self.done.clone();
@@ -177,22 +183,7 @@ impl ToolSelector {
             (self.names.len() + 2).min(15),
             get_settings_list_theme(),
             Rc::new(move |id, value| {
-                let names = {
-                    let mut enabled = enabled.lock().unwrap();
-                    if value == "enabled" {
-                        enabled.insert(id.to_utf8().expect("selected tool ID must be a Unicode scalar string"));
-                    } else {
-                        enabled.shift_remove(&id.to_utf8().expect("selected tool ID must be a Unicode scalar string"));
-                    }
-                    enabled.iter().cloned().collect::<Vec<_>>()
-                };
-                let result = api.set_active_tools(names.clone()).and_then(|()| {
-                    api.append_entry(
-                        &JsString::from("tools-config"),
-                        Some(JsValue::from(json!({"enabledTools":names}))),
-                    )
-                });
-                if let Err(failure) = result {
+                if let Err(failure) = toggle_tool(&api, &enabled, id, value) {
                     *error.lock().unwrap() = Some(failure);
                     done.call(None);
                 }
@@ -203,6 +194,28 @@ impl ToolSelector {
         self.replay_selection(&mut list);
         list
     }
+}
+fn toggle_tool(
+    api: &ExtensionApi,
+    enabled: &Mutex<IndexSet<String>>,
+    id: &JsString,
+    value: &JsString,
+) -> Result<(), HandlerError> {
+    let names = {
+        let mut enabled = enabled.lock().unwrap();
+        if value == "enabled" {
+            enabled.insert(id.to_utf8().expect("selected tool ID must be a Unicode scalar string"));
+        } else {
+            enabled.shift_remove(&id.to_utf8().expect("selected tool ID must be a Unicode scalar string"));
+        }
+        enabled.iter().cloned().collect::<Vec<_>>()
+    };
+    api.set_active_tools(names.clone()).and_then(|()| {
+        api.append_entry(
+            &JsString::from("tools-config"),
+            Some(JsValue::from(json!({"enabledTools":names}))),
+        )
+    })
 }
 impl ExtensionUiComponent for ToolSelector {
     fn render(&self, width: usize) -> Vec<pi_js_compat::js_json::JsString> {

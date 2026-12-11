@@ -19,7 +19,11 @@ const PIRATE_PROMPT: &str = "\n\nIMPORTANT: You are now in PIRATE MODE. You must
 
 pub fn pirate_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let mode = Arc::new(AtomicBool::new(false));
-    let toggle = mode.clone();
+    register_pirate_command(pi, mode.clone())?;
+    register_pirate_prompt(pi, mode)
+}
+
+fn register_pirate_command(pi: &ExtensionApi, toggle: Arc<AtomicBool>) -> Result<(), HandlerError> {
     pi.register_command(
         "pirate",
         Some("Toggle pirate mode (agent speaks like a pirate)".into()),
@@ -39,6 +43,10 @@ pub fn pirate_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         }),
     )?;
+    Ok(())
+}
+
+fn register_pirate_prompt(pi: &ExtensionApi, mode: Arc<AtomicBool>) -> Result<(), HandlerError> {
     pi.on_before_agent_start(
         move |event: BeforeAgentStartEvent,
               _ctx|

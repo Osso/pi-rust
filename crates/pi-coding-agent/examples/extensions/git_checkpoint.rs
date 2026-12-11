@@ -18,6 +18,11 @@ pub fn git_checkpoint_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
 }
 
 fn register_checkpoint_capture(pi: &ExtensionApi, state: &Arc<Mutex<Checkpoints>>) -> Result<(), HandlerError> {
+    register_leaf_tracking(pi, state)?;
+    register_turn_stash(pi, state)
+}
+
+fn register_leaf_tracking(pi: &ExtensionApi, state: &Arc<Mutex<Checkpoints>>) -> Result<(), HandlerError> {
     let tool_state = state.clone();
     pi.on_tool_result(
         move |_: ToolResultEvent,
@@ -36,6 +41,10 @@ fn register_checkpoint_capture(pi: &ExtensionApi, state: &Arc<Mutex<Checkpoints>
             })
         },
     )?;
+    Ok(())
+}
+
+fn register_turn_stash(pi: &ExtensionApi, state: &Arc<Mutex<Checkpoints>>) -> Result<(), HandlerError> {
     let turn_state = state.clone();
     let api = pi.clone();
     pi.on_turn_start(

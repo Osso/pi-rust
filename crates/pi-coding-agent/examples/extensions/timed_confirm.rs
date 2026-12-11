@@ -107,13 +107,17 @@ async fn confirm_with_signal(ctx: ExtensionCommandContext) -> Result<(), Handler
         )
         .await?;
     timer.abort();
-    let (message, level) = if confirmed {
+    let (message, level) = confirm_outcome(confirmed, &signal);
+    ui.notify(&JsString::from(message), Some(level))?;
+    Ok(())
+}
+
+fn confirm_outcome(confirmed: bool, signal: &pi_js_compat::abort::AbortSignal) -> (&'static str, NotifyType) {
+    if confirmed {
         ("Confirmed by user!", NotifyType::Info)
     } else if signal.aborted() {
         ("Dialog timed out (auto-cancelled)", NotifyType::Warning)
     } else {
         ("Cancelled by user", NotifyType::Info)
-    };
-    ui.notify(&JsString::from(message), Some(level))?;
-    Ok(())
+    }
 }

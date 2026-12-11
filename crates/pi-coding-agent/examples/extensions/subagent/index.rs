@@ -120,29 +120,10 @@ async fn execute(
     let tasks = params["tasks"].as_array().filter(|v| !v.is_empty());
     let single = !text(&params["agent"]).is_empty() && !text(&params["task"]).is_empty();
     if usize::from(chain.is_some()) + usize::from(tasks.is_some()) + usize::from(single) != 1 {
-        let available = JsString::join(
-            discovery.agents.iter().map(|a| js_format!("{} ({})", a.name, a.source)),
-            ", ",
-        );
-        return Ok(result(
-            js_format!(
-                "Invalid parameters. Provide exactly one mode.\nAvailable agents: {}",
-                if available.is_empty() {
-                    JsString::from("none")
-                } else {
-                    available
-                }
-            ),
-            details("single", &scope, &discovery, vec![]),
-            false,
-        ));
+        return Ok(invalid_mode_result(&scope, &discovery));
     }
     let mode = dispatch_mode(chain.is_some(), tasks.is_some());
-    if scope != "user"
-        && params["confirmProjectAgents"].as_bool().unwrap_or(true)
-        && ctx.has_ui()?
-        && !confirm_project_agents(&params, &discovery, &ctx).await?
-    {
+    if project_agents_declined(&params, &scope, &discovery, &ctx).await? {
         return Ok(result(
             "Canceled: project-local agents not approved.".into(),
             details(mode, &scope, &discovery, vec![]),
@@ -158,6 +139,24 @@ async fn execute(
     }
     let r = run_single(&dispatch, &params, None, signal, update, base.clone()).await?;
     Ok(single_result(r, base))
+}
+fn invalid_mode_result(scope: &JsString, discovery: &AgentDiscoveryResult) -> AgentToolResult {
+    let available = JsString::join(
+        discovery.agents.iter().map(|a| js_format!("{} ({})", a.name, a.source)),
+        ", ",
+    );
+    result(
+        js_format!(
+            "Invalid parameters. Provide exactly one mode.\nAvailable agents: {}",
+            if available.is_empty() {
+                JsString::from("none")
+            } else {
+                available
+            }
+        ),
+        details("single", scope, discovery, vec![]),
+        false,
+    )
 }
 fn dispatch_mode(has_chain: bool, has_tasks: bool) -> &'static str {
     if has_chain {
@@ -183,6 +182,17 @@ fn single_result(r: Value, base: Value) -> AgentToolResult {
     let mut d = base;
     d["results"] = json!([r]);
     result(content, d, is_error)
+}
+async fn project_agents_declined(
+    params: &Value,
+    scope: &JsString,
+    discovery: &AgentDiscoveryResult,
+    ctx: &ExtensionContext,
+) -> Result<bool, HandlerError> {
+    Ok(scope != "user"
+        && params["confirmProjectAgents"].as_bool().unwrap_or(true)
+        && ctx.has_ui()?
+        && !confirm_project_agents(params, discovery, ctx).await?)
 }
 async fn confirm_project_agents(
     params: &Value,
@@ -230,12 +240,7 @@ async fn run_chain(
     let mut results = Vec::<Value>::new();
     let mut previous = JsString::default();
     for (i, item) in chain.iter().enumerate() {
-        let mut item = item.clone();
-        item["task"] = json!(pi_js_compat::string::replace_global(
-            text(&item["task"]),
-            "{previous}",
-            &previous
-        ));
+        let item = chain_step(item, &previous);
         let callback = chain_update(&results, &base, update);
         let r = run_single(dispatch, &item, Some(i + 1), signal.clone(), callback, base.clone()).await?;
         previous = output(&r["messages"]);
@@ -264,6 +269,15 @@ async fn run_chain(
         base,
         false,
     ))
+}
+fn chain_step(item: &Value, previous: &JsString) -> Value {
+    let mut item = item.clone();
+    item["task"] = json!(pi_js_compat::string::replace_global(
+        text(&item["task"]),
+        "{previous}",
+        previous
+    ));
+    item
 }
 fn chain_update(
     results: &[Value],
@@ -312,6 +326,28 @@ async fn run_parallel(
             .map(|t| empty_result(&text(&t["agent"]), &text(&t["task"]), -1))
             .collect::<Vec<_>>(),
     ));
+    let jobs = spawn_parallel_jobs(dispatch, tasks, &all, signal, update, &base);
+    let mut results = Vec::new();
+    for job in jobs {
+        results.push(job.await.map_err(|e| HandlerError::new(e.to_string()))??);
+    }
+    let success = results.iter().filter(|r| !failed(r)).count();
+    let summaries = parallel_summaries(&results);
+    base["results"] = json!(results);
+    Ok(result(
+        js_format!("Parallel: {}/{} succeeded\n\n{}", success, tasks.len(), summaries),
+        base,
+        false,
+    ))
+}
+fn spawn_parallel_jobs(
+    dispatch: &Dispatch,
+    tasks: &[Value],
+    all: &Arc<Mutex<Vec<Value>>>,
+    signal: &Option<AbortSignal>,
+    update: &Option<AgentToolUpdateCallback>,
+    base: &Value,
+) -> Vec<tokio::task::JoinHandle<Result<Value, HandlerError>>> {
     let semaphore = Arc::new(tokio::sync::Semaphore::new(4));
     let mut jobs = Vec::new();
     for (index, item) in tasks.iter().cloned().enumerate() {
@@ -333,18 +369,7 @@ async fn run_parallel(
             Ok::<_, HandlerError>(r)
         }));
     }
-    let mut results = Vec::new();
-    for job in jobs {
-        results.push(job.await.map_err(|e| HandlerError::new(e.to_string()))??);
-    }
-    let success = results.iter().filter(|r| !failed(r)).count();
-    let summaries = parallel_summaries(&results);
-    base["results"] = json!(results);
-    Ok(result(
-        js_format!("Parallel: {}/{} succeeded\n\n{}", success, tasks.len(), summaries),
-        base,
-        false,
-    ))
+    jobs
 }
 fn parallel_update(
     index: usize,
@@ -448,17 +473,7 @@ async fn run_single(
         r["step"] = json!(step);
     }
     let Some(agent) = dispatch.agents.iter().find(|a| a.name == name) else {
-        let names = JsString::join(dispatch.agents.iter().map(|a| js_format!("\"{}\"", a.name)), ", ");
-        r["exitCode"] = json!(1);
-        r["stderr"] = json!(js_format!(
-            "Unknown agent: \"{}\". Available agents: {}.",
-            name,
-            if names.is_empty() {
-                JsString::from("none")
-            } else {
-                names
-            }
-        ));
+        mark_unknown_agent(&mut r, &name, &dispatch.agents);
         return Ok(r);
     };
     r["agentSource"] = json!(agent.source);
@@ -466,15 +481,7 @@ async fn run_single(
         r["model"] = json!(model);
     }
     let (args, prompt) = subagent_arguments(agent, &task)?;
-    let mut command = Command::new(&dispatch.invocation.program);
-    command
-        .args(dispatch.invocation.prefix.iter().map(encode_node_utf8))
-        .args(args.iter().map(encode_node_utf8))
-        .current_dir(encode_node_utf8(item["cwd"].as_string().unwrap_or(&dispatch.cwd)))
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped());
-    let Ok(mut child) = command.spawn() else {
+    let Ok(mut child) = subagent_command(dispatch, item, &args).spawn() else {
         r["exitCode"] = json!(1);
         return Ok(r);
     };
@@ -494,6 +501,30 @@ async fn run_single(
         return Err(HandlerError::new("Subagent was aborted"));
     }
     Ok(r)
+}
+fn mark_unknown_agent(r: &mut Value, name: &JsString, agents: &[AgentConfig]) {
+    let names = JsString::join(agents.iter().map(|a| js_format!("\"{}\"", a.name)), ", ");
+    r["exitCode"] = json!(1);
+    r["stderr"] = json!(js_format!(
+        "Unknown agent: \"{}\". Available agents: {}.",
+        name,
+        if names.is_empty() {
+            JsString::from("none")
+        } else {
+            names
+        }
+    ));
+}
+fn subagent_command(dispatch: &Dispatch, item: &Value, args: &[JsString]) -> Command {
+    let mut command = Command::new(&dispatch.invocation.program);
+    command
+        .args(dispatch.invocation.prefix.iter().map(encode_node_utf8))
+        .args(args.iter().map(encode_node_utf8))
+        .current_dir(encode_node_utf8(item["cwd"].as_string().unwrap_or(&dispatch.cwd)))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    command
 }
 type PromptFile = (tempfile::TempDir, PathBuf);
 

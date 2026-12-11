@@ -432,6 +432,10 @@ pub fn tic_tac_toe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     register_game_lifecycle(pi, &game)?;
     register_game_renderers(pi)?;
     register_game_command(pi, &game)?;
+    register_action_tool(pi, &game)?;
+    register_see_board_tool(pi, game)
+}
+fn register_action_tool(pi: &ExtensionApi, game: &SharedGame) -> Result<(), HandlerError> {
     let state = game.clone();
     let api = pi.clone();
     pi.register_tool(ToolDefinition {
@@ -447,7 +451,9 @@ pub fn tic_tac_toe_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             let summary=prefix+&theme.fg(C::Muted,first_text(result));
             render_tool_result(summary,result,options.expanded,theme)
         })),
-    })?;
+    })
+}
+fn register_see_board_tool(pi: &ExtensionApi, game: SharedGame) -> Result<(), HandlerError> {
     pi.register_tool(ToolDefinition {
         name:"tic_tac_toe_see_board".into(),label:"See Board".into(),description:"Return the current tic-tac-toe board state and YOUR cursor position (Player O). Takes no arguments. Use this if you need the current state restated mid-turn (for example after a failed play). The user's cursor is never exposed.".into(),
         prompt_snippet:Some("Inspect the tic-tac-toe board and your cursor".into()),prompt_guidelines:None,
@@ -495,26 +501,39 @@ async fn open_game(api: ExtensionApi, game: SharedGame, ctx: ExtensionCommandCon
     ctx.ui()?
         .custom(
             Arc::new(move |context, done| {
-                let data = Arc::new(Mutex::new(ComponentData {
-                    state: current_state(&game),
-                    tui: context.tui,
-                    version: 0,
-                    cached_version: None,
-                    cached_width: 0,
-                    cached_lines: vec![],
-                }));
-                game.lock().unwrap().component = Some(data.clone());
-                pi_coding_agent::core::extensions::ready_custom_component(Box::new(GameComponent {
-                    data,
-                    game: game.clone(),
-                    api: api.clone(),
+                pi_coding_agent::core::extensions::ready_custom_component(Box::new(mount_game_component(
+                    &game,
+                    &api,
+                    context.tui,
                     done,
-                }))
+                )))
             }),
             None,
         )
         .await?;
     Ok(())
+}
+fn mount_game_component(
+    game: &SharedGame,
+    api: &ExtensionApi,
+    tui: ExtensionUiTui,
+    done: ExtensionUiDone,
+) -> GameComponent {
+    let data = Arc::new(Mutex::new(ComponentData {
+        state: current_state(game),
+        tui,
+        version: 0,
+        cached_version: None,
+        cached_width: 0,
+        cached_lines: vec![],
+    }));
+    game.lock().unwrap().component = Some(data.clone());
+    GameComponent {
+        data,
+        game: game.clone(),
+        api: api.clone(),
+        done,
+    }
 }
 
 fn register_game_lifecycle(pi: &ExtensionApi, game: &SharedGame) -> Result<(), HandlerError> {
@@ -538,6 +557,9 @@ fn register_game_lifecycle(pi: &ExtensionApi, game: &SharedGame) -> Result<(), H
             })
         },
     )?;
+    register_game_prompt(pi, game)
+}
+fn register_game_prompt(pi: &ExtensionApi, game: &SharedGame) -> Result<(), HandlerError> {
     let state = game.clone();
     pi.on_before_agent_start(
         move |event: BeforeAgentStartEvent,

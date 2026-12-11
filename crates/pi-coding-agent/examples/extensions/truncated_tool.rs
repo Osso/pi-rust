@@ -41,19 +41,7 @@ async fn execute(params: &Value, cwd: &JsString) -> Result<AgentToolResult, Hand
     let pattern = params["pattern"]
         .as_string()
         .ok_or_else(|| HandlerError::new("pattern must be a string"))?;
-    let mut args = vec![
-        JsString::from("rg"),
-        JsString::from("--line-number"),
-        JsString::from("--color=never"),
-    ];
-    if let Some(glob) = nonempty(params, "glob") {
-        args.extend([JsString::from("--glob"), glob.clone()]);
-    }
-    args.extend([
-        pattern.clone(),
-        nonempty(params, "path").cloned().unwrap_or_else(|| JsString::from(".")),
-    ]);
-    let command = JsString::join(args, " ");
+    let command = rg_command(params, pattern);
     let output = run_search(&command, cwd).await?;
     let mut details = json!({"pattern":pattern});
     for key in ["path", "glob"] {
@@ -78,6 +66,21 @@ async fn execute(params: &Value, cwd: &JsString) -> Result<AgentToolResult, Hand
         return Ok(result("No matches found".into(), details));
     }
     summarize_matches(output.as_ref(), details).await
+}
+fn rg_command(params: &Value, pattern: &JsString) -> JsString {
+    let mut args = vec![
+        JsString::from("rg"),
+        JsString::from("--line-number"),
+        JsString::from("--color=never"),
+    ];
+    if let Some(glob) = nonempty(params, "glob") {
+        args.extend([JsString::from("--glob"), glob.clone()]);
+    }
+    args.extend([
+        pattern.clone(),
+        nonempty(params, "path").cloned().unwrap_or_else(|| JsString::from(".")),
+    ]);
+    JsString::join(args, " ")
 }
 async fn summarize_matches(output: &str, mut details: Value) -> Result<AgentToolResult, HandlerError> {
     let truncation = truncate_head(
@@ -140,16 +143,7 @@ fn render_result(result: &AgentToolResult, options: &ToolRenderResultOptions, th
         return text;
     }
     if let Some(TextOrImageContent::Text(content)) = result.content.first() {
-        let lines: Vec<_> = content.text.split('\n').collect();
-        for line in lines.iter().take(20) {
-            text.push_str(&js_format!("\n{}", theme.fg(C::Dim, line)));
-        }
-        if lines.len() > 20 {
-            text.push_str(&js_format!(
-                "\n{}",
-                theme.fg(C::Muted, "... (use read tool to see full output)")
-            ));
-        }
+        append_preview(&mut text, &content.text, theme);
     }
     if let Some(path) = details["fullOutputPath"].as_string().filter(|p| !p.is_empty()) {
         text.push_str(&js_format!(
@@ -158,6 +152,19 @@ fn render_result(result: &AgentToolResult, options: &ToolRenderResultOptions, th
         ));
     }
     text
+}
+
+fn append_preview(text: &mut JsString, output: &JsString, theme: &Theme) {
+    let lines: Vec<_> = output.split('\n').collect();
+    for line in lines.iter().take(20) {
+        text.push_str(&js_format!("\n{}", theme.fg(C::Dim, line)));
+    }
+    if lines.len() > 20 {
+        text.push_str(&js_format!(
+            "\n{}",
+            theme.fg(C::Muted, "... (use read tool to see full output)")
+        ));
+    }
 }
 
 async fn run_search(command: &JsString, cwd: &JsString) -> Result<std::process::Output, HandlerError> {

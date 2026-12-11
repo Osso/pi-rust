@@ -19,38 +19,13 @@ pub async fn run(
 ) -> Result<(Vec<PromptTemplate>, AgentSession), pi_ai::request::CallbackError> {
     let mut loader_options = resources::options(&options)?;
     loader_options.prompts_override = Some(Arc::new(|mut current| {
-        current.prompts.push(PromptTemplate {
-            name: "deploy".into(),
-            description: "Deploy the application".into(),
-            file_path: "/virtual/prompts/deploy.md".into(),
-            argument_hint: None,
-            source_info: create_synthetic_source_info(
-                &JsString::from("/virtual/prompts/deploy.md"),
-                &SyntheticSourceInfoOptions {
-                    source: "sdk".into(),
-                    scope: None,
-                    origin: None,
-                    base_dir: None,
-                },
-            ),
-            content: "# Deploy Instructions\n\n1. Build: npm run build\n2. Test: npm test\n3. Deploy: npm run deploy"
-                .into(),
-        });
+        current.prompts.push(deploy_template());
         current
     }));
     let loader = Arc::new(DefaultResourceLoader::new(loader_options)?);
     loader.reload().await?;
     let discovered = loader.get_prompts().prompts;
-    writeln!(output, "Discovered prompt templates:").map_err(|e| JsString::from(e.to_string()))?;
-    for template in &discovered {
-        writeln!(
-            output,
-            "  /{}: {}",
-            encode_node_utf8(&template.name),
-            encode_node_utf8(&template.description)
-        )
-        .map_err(|e| JsString::from(e.to_string()))?;
-    }
+    list_templates(&mut output, &discovered)?;
     options.resource_loader = Some(loader);
     options.session_manager =
         Some(SessionManager::in_memory(options.cwd.as_ref(), None).map_err(pi_ai::request::CallbackError::from)?);
@@ -60,6 +35,38 @@ pub async fn run(
         .map_err(|e| JsString::from(e.to_string()))?;
     session.dispose();
     Ok((discovered, session))
+}
+fn deploy_template() -> PromptTemplate {
+    PromptTemplate {
+        name: "deploy".into(),
+        description: "Deploy the application".into(),
+        file_path: "/virtual/prompts/deploy.md".into(),
+        argument_hint: None,
+        source_info: create_synthetic_source_info(
+            &JsString::from("/virtual/prompts/deploy.md"),
+            &SyntheticSourceInfoOptions {
+                source: "sdk".into(),
+                scope: None,
+                origin: None,
+                base_dir: None,
+            },
+        ),
+        content: "# Deploy Instructions\n\n1. Build: npm run build\n2. Test: npm test\n3. Deploy: npm run deploy"
+            .into(),
+    }
+}
+fn list_templates(output: &mut impl Write, discovered: &[PromptTemplate]) -> Result<(), JsString> {
+    writeln!(output, "Discovered prompt templates:").map_err(|e| JsString::from(e.to_string()))?;
+    for template in discovered {
+        writeln!(
+            output,
+            "  /{}: {}",
+            encode_node_utf8(&template.name),
+            encode_node_utf8(&template.description)
+        )
+        .map_err(|e| JsString::from(e.to_string()))?;
+    }
+    Ok(())
 }
 #[tokio::main(flavor = "current_thread")]
 pub async fn main() -> Result<(), error::ExampleError> {

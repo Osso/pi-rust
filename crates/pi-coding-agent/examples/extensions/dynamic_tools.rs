@@ -36,14 +36,24 @@ fn register_echo_tool(
     {
         return Ok(false);
     }
+    pi.register_tool(echo_tool_definition(name, label, prefix))?;
+    Ok(true)
+}
+
+fn echo_tool_definition(name: &str, label: &str, prefix: &str) -> ToolDefinition {
     let tool_name = name.to_owned();
     let tool_prefix = prefix.to_owned();
-    pi.register_tool(ToolDefinition::define(ToolDefinition {
+    ToolDefinition::define(ToolDefinition {
         name: name.into(),
         label: label.into(),
         description: format!("Echo a message with prefix: {prefix}").into(),
-        prompt_snippet: Some(JsString::from(format!("Echo back user-provided text with {} prefix", js_trim(prefix)))),
-        prompt_guidelines: Some(vec!["Use echo_session when the user asks for exact echo output.".into()]),
+        prompt_snippet: Some(JsString::from(format!(
+            "Echo back user-provided text with {} prefix",
+            js_trim(prefix)
+        ))),
+        prompt_guidelines: Some(vec![
+            "Use echo_session when the user asks for exact echo output.".into(),
+        ]),
         parameters: json!({"type":"object","properties":{"message":{"type":"string","description":"Message to echo"}},"required":["message"]}),
         approval_required: None,
         approval_kind: None,
@@ -54,14 +64,11 @@ fn register_echo_tool(
         execute: Arc::new(move |_id, params, _signal, _on_update, _ctx| {
             let name = tool_name.clone();
             let prefix = tool_prefix.clone();
-            Box::pin(async move {
-                echo_result(&params, &name, &prefix)
-            })
+            Box::pin(async move { echo_result(&params, &name, &prefix) })
         }),
         render_call: None,
         render_result: None,
-    }))?;
-    Ok(true)
+    })
 }
 
 fn echo_result(
@@ -84,8 +91,13 @@ fn echo_result(
 
 pub fn dynamic_tools_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let names = Arc::new(Mutex::new(HashSet::new()));
+    register_session_echo(pi, names.clone())?;
+    register_add_echo_command(pi, names)
+}
+
+fn register_session_echo(pi: &ExtensionApi, names: Arc<Mutex<HashSet<String>>>) -> Result<(), HandlerError> {
     let start_api = pi.clone();
-    let start_names = names.clone();
+    let start_names = names;
     pi.on_session_start(move |_event: SessionStartEvent, ctx: ExtensionContext| {
         let pi = start_api.clone();
         let names = start_names.clone();
@@ -98,6 +110,10 @@ pub fn dynamic_tools_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             Ok(None)
         }) as BoxFuture<'static, Result<Option<()>, HandlerError>>
     })?;
+    Ok(())
+}
+
+fn register_add_echo_command(pi: &ExtensionApi, names: Arc<Mutex<HashSet<String>>>) -> Result<(), HandlerError> {
     let command_api = pi.clone();
     pi.register_command(
         "add-echo-tool",

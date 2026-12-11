@@ -40,6 +40,20 @@ fn number(n: f64) -> String {
 
 pub fn todo_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let state = Arc::new(Mutex::new(State::default()));
+    register_todo_restore(pi, &state)?;
+    register_todo_tool(pi, &state)?;
+    pi.register_command(
+        "todos",
+        Some("Show all todos on the current branch".into()),
+        None,
+        Arc::new(move |_, ctx| {
+            let state = state.clone();
+            Box::pin(async move { show_todos(&state, ctx).await })
+        }),
+    )
+    .map_err(HandlerError::new)
+}
+fn register_todo_restore(pi: &ExtensionApi, state: &Arc<Mutex<State>>) -> Result<(), HandlerError> {
     let start = state.clone();
     pi.on_session_start(
         move |_: SessionStartEvent, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
@@ -60,30 +74,33 @@ pub fn todo_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
             })
         },
     )?;
+    Ok(())
+}
+fn register_todo_tool(pi: &ExtensionApi, state: &Arc<Mutex<State>>) -> Result<(), HandlerError> {
     let execute = state.clone();
     pi.register_tool(ToolDefinition {
         name:"todo".into(),label:"Todo".into(),description:"Manage a todo list. Actions: list, add (text), toggle (id), clear".into(),
         parameters:serde_json::json!({"type":"object","properties":{"action":{"type":"string","enum":["list","add","toggle","clear"]},"text":{"type":"string","description":"Todo text (for add)"},"id":{"type":"number","description":"Todo ID (for toggle)"}},"required":["action"]}),
         prompt_snippet:None,prompt_guidelines:None,approval_required:None,approval_kind:None,render_shell:None,prepare_arguments:None,prepare_execution:None,execution_mode:None,
         execute:Arc::new(move|_,params,_,_,_|{let state=execute.clone();Box::pin(async move {Ok(execute_todo(&mut state.lock().unwrap(),&params))})}),
-        render_call:Some(infallible_render_call(|args,th,_| {
-            let mut text=th.fg(C::ToolTitle,th.bold("todo "))+&th.fg(C::Muted,args["action"].as_string().unwrap_or(&JsString::from("undefined")));
-            if let Some(value)=args["text"].as_string().filter(|v|!v.is_empty()){text.push_str(&js_format!(" {}", th.fg(C::Dim,&js_format!("\"{}\"", value))));}
-            if let Some(id)=args["id"].as_f64(){text.push_str(&js_format!(" {}", th.fg(C::Accent,&js_format!("#{}", number(id)))));}
-            text_component(text)
-        })),
+        render_call:Some(infallible_render_call(|args,th,_|text_component(render_call(args,th)))),
         render_result:Some(infallible_render_result(|result,options,th,_|text_component(render_result(result,options.expanded,th)))),
     })?;
-    pi.register_command(
-        "todos",
-        Some("Show all todos on the current branch".into()),
-        None,
-        Arc::new(move |_, ctx| {
-            let state = state.clone();
-            Box::pin(async move { show_todos(&state, ctx).await })
-        }),
-    )
-    .map_err(HandlerError::new)
+    Ok(())
+}
+fn render_call(args: &Value, th: &Theme) -> JsString {
+    let mut text = th.fg(C::ToolTitle, th.bold("todo "))
+        + &th.fg(
+            C::Muted,
+            args["action"].as_string().unwrap_or(&JsString::from("undefined")),
+        );
+    if let Some(value) = args["text"].as_string().filter(|v| !v.is_empty()) {
+        text.push_str(&js_format!(" {}", th.fg(C::Dim, &js_format!("\"{}\"", value))));
+    }
+    if let Some(id) = args["id"].as_f64() {
+        text.push_str(&js_format!(" {}", th.fg(C::Accent, &js_format!("#{}", number(id)))));
+    }
+    text
 }
 async fn show_todos(state: &Mutex<State>, ctx: ExtensionCommandContext) -> Result<(), HandlerError> {
     if ctx.mode()? != ExtensionMode::Tui {
@@ -136,34 +153,8 @@ fn execute_todo(state: &mut State, params: &Value) -> AgentToolResult {
         .cloned()
         .unwrap_or_else(|| JsString::from("undefined"));
     let (text, error) = match &action {
-        action if action == "list" => (
-            if state.todos.is_empty() {
-                "No todos".into()
-            } else {
-                JsString::join(
-                    state
-                        .todos
-                        .iter()
-                        .map(|t| js_format!("[{}] #{}: {}", if t.done { "x" } else { " " }, number(t.id), t.text))
-                        .collect::<Vec<_>>(),
-                    "\n",
-                )
-            },
-            None,
-        ),
-        action if action == "add" => match params["text"].as_string().filter(|s| !s.is_empty()) {
-            None => ("Error: text required for add".into(), Some("text required".into())),
-            Some(text) => {
-                let id = state.next_id;
-                state.next_id += 1.0;
-                state.todos.push(Todo {
-                    id,
-                    text: text.into(),
-                    done: false,
-                });
-                (js_format!("Added todo #{}: {}", number(id), text), None)
-            }
-        },
+        action if action == "list" => (list_text(&state.todos), None),
+        action if action == "add" => add(state, params),
         action if action == "toggle" => toggle(state, params),
         action if action == "clear" => {
             let count = state.todos.len();
@@ -175,6 +166,9 @@ fn execute_todo(state: &mut State, params: &Value) -> AgentToolResult {
             Some(js_format!("unknown action: {}", other)),
         ),
     };
+    todo_result(action, state, text, error)
+}
+fn todo_result(action: JsString, state: &State, text: JsString, error: Option<JsString>) -> AgentToolResult {
     let action = if ["list", "add", "toggle", "clear"].iter().any(|name| action == *name) {
         action
     } else {
@@ -190,6 +184,31 @@ fn execute_todo(state: &mut State, params: &Value) -> AgentToolResult {
         is_error: None,
         terminate: None,
     }
+}
+fn list_text(todos: &[Todo]) -> JsString {
+    if todos.is_empty() {
+        return "No todos".into();
+    }
+    JsString::join(
+        todos
+            .iter()
+            .map(|t| js_format!("[{}] #{}: {}", if t.done { "x" } else { " " }, number(t.id), t.text))
+            .collect::<Vec<_>>(),
+        "\n",
+    )
+}
+fn add(state: &mut State, params: &Value) -> (JsString, Option<JsString>) {
+    let Some(text) = params["text"].as_string().filter(|s| !s.is_empty()) else {
+        return ("Error: text required for add".into(), Some("text required".into()));
+    };
+    let id = state.next_id;
+    state.next_id += 1.0;
+    state.todos.push(Todo {
+        id,
+        text: text.into(),
+        done: false,
+    });
+    (js_format!("Added todo #{}: {}", number(id), text), None)
 }
 fn toggle(state: &mut State, params: &Value) -> (JsString, Option<JsString>) {
     let Some(id) = params["id"].as_f64() else {
@@ -277,6 +296,30 @@ struct TodoList {
     theme: Arc<Theme>,
     done: ExtensionUiDone,
 }
+impl TodoList {
+    fn push_todo_lines(&self, lines: &mut Vec<JsString>, width: usize) {
+        let th = &self.theme;
+        let done = self.todos.iter().filter(|t| t.done).count();
+        lines.push(truncate_to_width(
+            &js_format!(
+                "  {}",
+                th.fg(C::Muted, &js_format!("{}/{} completed", done, self.todos.len()))
+            ),
+            width,
+        ));
+        lines.push(JsString::default());
+        for t in &self.todos {
+            let check = if t.done {
+                th.fg(C::Success, "✓")
+            } else {
+                th.fg(C::Dim, "○")
+            };
+            let id = th.fg(C::Accent, &js_format!("#{}", number(t.id)));
+            let text = th.fg(if t.done { C::Dim } else { C::Text }, &t.text);
+            lines.push(truncate_to_width(&js_format!("  {} {} {}", check, id, text), width));
+        }
+    }
+}
 impl ExtensionUiComponent for TodoList {
     fn handle_input(&self, data: &pi_js_compat::js_json::JsString) {
         if matches_key(data, "escape") || matches_key(data, "ctrl+c") {
@@ -299,25 +342,7 @@ impl ExtensionUiComponent for TodoList {
                 width,
             ));
         } else {
-            let done = self.todos.iter().filter(|t| t.done).count();
-            lines.push(truncate_to_width(
-                &js_format!(
-                    "  {}",
-                    th.fg(C::Muted, &js_format!("{}/{} completed", done, self.todos.len()))
-                ),
-                width,
-            ));
-            lines.push(JsString::default());
-            for t in &self.todos {
-                let check = if t.done {
-                    th.fg(C::Success, "✓")
-                } else {
-                    th.fg(C::Dim, "○")
-                };
-                let id = th.fg(C::Accent, &js_format!("#{}", number(t.id)));
-                let text = th.fg(if t.done { C::Dim } else { C::Text }, &t.text);
-                lines.push(truncate_to_width(&js_format!("  {} {} {}", check, id, text), width));
-            }
+            self.push_todo_lines(&mut lines, width);
         }
         lines.push(JsString::default());
         lines.push(truncate_to_width(

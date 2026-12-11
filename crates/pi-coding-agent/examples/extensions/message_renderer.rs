@@ -26,14 +26,7 @@ fn register_status_renderer(pi: &ExtensionApi) -> Result<(), HandlerError> {
                 .and_then(|details| details["level"].as_string())
                 .cloned()
                 .unwrap_or_else(|| JsString::from("info"));
-            let color = if level == "error" {
-                ThemeColor::Error
-            } else if level == "warn" {
-                ThemeColor::Warning
-            } else {
-                ThemeColor::Success
-            };
-            let prefix = theme.fg(color, &js_format!("[{}]", level.to_uppercase()));
+            let prefix = theme.fg(level_color(&level), &js_format!("[{}]", level.to_uppercase()));
             let value = pi_js_compat::js_json::to_value(&message.content).expect("custom message content serializes");
             let content = pi_js_compat::js_json::to_js_string(&value).expect("typed custom content converts to text");
             let mut text = js_format!("{} {}", prefix, content);
@@ -59,6 +52,37 @@ fn register_status_renderer(pi: &ExtensionApi) -> Result<(), HandlerError> {
     Ok(())
 }
 
+fn level_color(level: &JsString) -> ThemeColor {
+    if level == "error" {
+        ThemeColor::Error
+    } else if level == "warn" {
+        ThemeColor::Warning
+    } else {
+        ThemeColor::Success
+    }
+}
+
+fn parse_status(trimmed: JsString) -> (JsString, JsString) {
+    let parts: Vec<_> = JsRegex::new(r"\S+")
+        .expect("valid status token regex")
+        .find_iter(&trimmed)
+        .map(|part| part.text())
+        .collect();
+    if let Some(level) = parts.first().filter(|level| *level == "warn" || *level == "error") {
+        let content = JsString::join(&parts[1..], " ");
+        (
+            level.clone(),
+            if content.is_empty() {
+                JsString::from("Status update")
+            } else {
+                content
+            },
+        )
+    } else {
+        (JsString::from("info"), trimmed)
+    }
+}
+
 fn register_status_command(pi: &ExtensionApi) -> Result<(), HandlerError> {
     let api = pi.clone();
     pi.register_command(
@@ -68,26 +92,7 @@ fn register_status_command(pi: &ExtensionApi) -> Result<(), HandlerError> {
         Arc::new(move |args, _| {
             let api = api.clone();
             Box::pin(async move {
-                let trimmed = args.trim();
-                let parts: Vec<_> = JsRegex::new(r"\S+")
-                    .expect("valid status token regex")
-                    .find_iter(&trimmed)
-                    .map(|part| part.text())
-                    .collect();
-                let (level, content) =
-                    if let Some(level) = parts.first().filter(|level| *level == "warn" || *level == "error") {
-                        let content = JsString::join(&parts[1..], " ");
-                        (
-                            level.clone(),
-                            if content.is_empty() {
-                                JsString::from("Status update")
-                            } else {
-                                content
-                            },
-                        )
-                    } else {
-                        (JsString::from("info"), trimmed)
-                    };
+                let (level, content) = parse_status(args.trim());
                 api.send_message(
                     CustomMessagePayload {
                         custom_type: "status-update".into(),

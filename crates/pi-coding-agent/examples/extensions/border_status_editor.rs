@@ -91,6 +91,25 @@ impl EditorBehavior for BorderStatus {
             .expect("live UI")
             .theme()
             .unwrap_or_else(|error| pi_js_compat::callback_error::throw_callback_uncaught(error));
+        let top = match self.spinner_frame() {
+            Some(frame) => theme.fg(ThemeColor::Accent, format!(" {frame} ")),
+            None => JsString::default(),
+        };
+        let bottom_left = theme.fg(ThemeColor::Muted, self.model_label());
+        let bottom_right = theme.fg(ThemeColor::Muted, self.location_label());
+        let border = editor.get_border_color();
+        lines[0] = fit_border(&top, &JsString::from(""), width, border.as_ref());
+        let last = lines.len() - 1;
+        lines[last] = fit_border(&bottom_left, &bottom_right, width, border.as_ref());
+        lines
+    }
+}
+impl BorderStatus {
+    fn spinner_frame(&self) -> Option<&'static str> {
+        let state = self.state.lock().expect("spinner state");
+        state.working.then(|| FRAMES[state.index])
+    }
+    fn model_label(&self) -> String {
         let model = self
             .ctx
             .model()
@@ -99,16 +118,9 @@ impl EditorBehavior for BorderStatus {
             .unwrap_or_else(|| "no model".to_owned());
         let thinking = serde_json::to_value(self.api.get_thinking_level().expect("live thinking level"))
             .expect("thinking level serializes");
-        let state = self.state.lock().expect("spinner state");
-        let top = if state.working {
-            theme.fg(ThemeColor::Accent, format!(" {} ", FRAMES[state.index]))
-        } else {
-            JsString::default()
-        };
-        let bottom_left = theme.fg(
-            ThemeColor::Muted,
-            format!(" {model} · {} ", thinking.as_str().expect("thinking level is a string")),
-        );
+        format!(" {model} · {} ", thinking.as_str().expect("thinking level is a string"))
+    }
+    fn location_label(&self) -> JsString {
         let cwd = self.ctx.cwd().expect("live cwd");
         let cwd = match std::env::var("HOME") {
             Ok(home) if !home.is_empty() && cwd.starts_with(&home) => {
@@ -118,15 +130,7 @@ impl EditorBehavior for BorderStatus {
         };
         let branch = self.branch.lock().expect("branch state");
         let branch = branch.as_ref().map(|b| format!(" ({b})")).unwrap_or_default();
-        let bottom_right = theme.fg(
-            ThemeColor::Muted,
-            &js_format!(" {} · {}{} ", format_context(&self.ctx), cwd, branch),
-        );
-        let border = editor.get_border_color();
-        lines[0] = fit_border(&top, &JsString::from(""), width, border.as_ref());
-        let last = lines.len() - 1;
-        lines[last] = fit_border(&bottom_left, &bottom_right, width, border.as_ref());
-        lines
+        js_format!(" {} · {}{} ", format_context(&self.ctx), cwd, branch)
     }
 }
 struct EmptyFooter;
