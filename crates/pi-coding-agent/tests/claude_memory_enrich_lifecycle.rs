@@ -201,9 +201,10 @@ fn event(prompt: &str) -> BeforeAgentStartEvent {
     }
 }
 
+/// Waits for the child's first complete log line; the file exists before the line is flushed.
 async fn wait_for_file(path: &std::path::Path) {
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !path.exists() {
+        while !fs::read_to_string(path).is_ok_and(|log| log.ends_with('\n')) {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
