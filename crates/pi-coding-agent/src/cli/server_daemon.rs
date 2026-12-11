@@ -58,8 +58,12 @@ use pi_coding_agent_base::server_wire::{
     socket_path,
 };
 
+#[cfg(unix)]
+mod snapshot_text;
 #[cfg(all(test, target_os = "linux"))]
 mod socket_tests;
+#[cfg(unix)]
+use snapshot_text::{UpdateSnapshot, snapshot_entries};
 
 const SERVER_DIR_MODE: u32 = 0o700;
 const SOCKET_BIND_WORKER_MODE: &str = "--internal-server-socket-bind";
@@ -83,9 +87,6 @@ const SOCKET_LISTEN_BACKLOG: i32 = if cfg!(any(
 const UPDATE_INTERVAL: Duration = Duration::from_millis(500);
 const OWNER_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const SESSION_UPDATE_INTERVAL_MS: i64 = 2_000;
-
-type SnapshotEntry = (String, JsValue);
-type UpdateSnapshot = IndexMap<JsString, SnapshotEntry>;
 
 #[derive(Default)]
 struct PublishedSessions {
@@ -1135,7 +1136,7 @@ fn publish_updates(
         .expect("server hub lock")
         .as_ref()
         .map_or_else(Vec::new, ServerHub::cached_questions);
-    let (current_sessions, current_questions, open_asks) = collect_update_snapshots(workers, &remote)?;
+    let (current_sessions, current_questions, open_asks) = collect_update_snapshots(workers, &remote, &previous)?;
     let (session_events, question_events) = {
         let mut revisions = revisions.lock().expect("server revisions lock");
         (
@@ -1224,7 +1225,11 @@ mod session_update_tests {
 
     fn session_snapshot(activity: &str) -> UpdateSnapshot {
         let session = pi_js_compat::js_json!({"sessionId":"live","agents":[{"id":"helper","activity":activity}]});
-        snapshot_entries(vec![session.as_object().unwrap().clone()], "sessionId")
+        snapshot_entries(
+            vec![session.as_object().unwrap().clone()],
+            "sessionId",
+            &UpdateSnapshot::new(),
+        )
     }
 
     #[test]
@@ -1316,6 +1321,7 @@ fn next_revision_event(revision: &mut u64, event_type: &str, value_key: &'static
 fn collect_update_snapshots(
     workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
     remote: &[JsValue],
+    previous: &UpdateSnapshots,
 ) -> Result<(UpdateSnapshot, UpdateSnapshot, std::collections::HashSet<i64>), JsString> {
     let workers = workers.lock().expect("server worker map lock");
     let sessions = session_summaries(&workers).map_err(|error| error.message().clone())?;
@@ -1330,22 +1336,10 @@ fn collect_update_snapshots(
     let QuestionPoll { questions, open_asks } =
         poll_questions(&worker_views, remote).map_err(|error| error.message().clone())?;
     Ok((
-        snapshot_entries(sessions, "sessionId"),
-        snapshot_entries(questions, "questionId"),
+        snapshot_entries(sessions, "sessionId", &previous.sessions.summaries),
+        snapshot_entries(questions, "questionId", &previous.questions),
         open_asks,
     ))
-}
-
-#[cfg(unix)]
-fn snapshot_entries(entries: Vec<JsObject>, id_key: &str) -> IndexMap<JsString, (String, JsValue)> {
-    entries
-        .into_iter()
-        .filter_map(|entry| {
-            let id = entry.get(id_key)?.as_string()?.clone();
-            let value = JsValue::Object(entry);
-            Some((id, (stringify_lossless(&value), value)))
-        })
-        .collect()
 }
 
 #[cfg(unix)]
