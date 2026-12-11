@@ -6,6 +6,7 @@ Frozen `modes/interactive/theme/theme.ts` defines theme loading, styling, global
 
 - [x] Custom discovery sorts raw filenames, ignores empty/invalid theme names and preserves built-in/custom/registered precedence.
 - [x] `--no-themes` disables theme discovery and name lookup from the agent `themes/` directory and package or extension resources. The settings picker still offers `dark`, `light`, and themes loaded from explicit `--theme <path>` arguments. A saved setting that names an excluded theme reports the existing theme-not-found error and uses `dark`. The rule covers the whole process, including startup prompts such as project trust that render before the main TUI.
+- [x] 2026-12-11 (QA r146 EEF-3): A theme file that `pi config` disabled in the agent `themes/` directory (settings `"themes": ["-themes/<file>.json"]`) is filtered with the same global-settings rule as disabled extensions and skills. It is not offered in the `/settings` Theme picker, and it is not loaded by name at startup or by `/settings`. A saved setting that names it reports the theme-not-found error and uses `dark`, as `--no-themes` does. `pi config` still lists it so the user can enable it again.
 - [x] Registered empty sourcePath fails like absent sourcePath; export key order uses JS indexed-property enumeration.
 - [x] All style/adaptor callbacks preserve UTF-16 and live theme swaps; settings cursor retains its factory-time theme. The editor's idle `›` prompt is styled at each render, so a theme switch or file reload recolors it. Markdown strikethrough does not require initialized theme.
 - [x] Watch the custom directory, accepting only the watched filename, and debounce reload by 100 ms.
@@ -36,6 +37,8 @@ Frozen `modes/interactive/theme/theme.ts` defines theme loading, styling, global
 - `crates/pi-coding-agent/tests/main_interactive.rs::no_themes_restricts_settings_picker_to_builtins_and_explicit_paths` — picker contents with and without `--no-themes`.
 - `crates/pi-coding-agent/tests/main_interactive.rs::no_themes_applies_to_the_project_trust_prompt` — the trust prompt never renders an excluded saved theme.
 - `crates/pi-coding-agent/tests/main_interactive.rs::no_themes_reports_saved_custom_theme_missing_and_applies_dark` — startup error and rendered dark palette for an excluded saved theme.
+- `crates/pi-coding-agent/tests/main_interactive.rs::disabled_agent_theme_is_not_offered_in_settings_picker` — a `pi config`-disabled agent theme is absent from the picker; an enabled sibling stays.
+- `crates/pi-coding-agent/tests/main_interactive.rs::disabled_saved_agent_theme_reports_missing_and_applies_dark` — startup error and rendered dark palette for a disabled saved theme.
 - `crates/pi-coding-agent/tests/raw_theme_native.rs` and `crates/pi-coding-agent/tests/raw_theme_error.rs` — raw name, path, variable references and error text.
 - `crates/pi-tui/tests/editor_rendering.rs::idle_prompt_prefix_follows_a_live_theme_change` — the idle prompt uses the prefix style current at render time.
 - `crates/pi-js-compat/tests/math_round.rs` — exact JS gray rounding.

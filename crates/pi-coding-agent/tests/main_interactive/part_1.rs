@@ -150,6 +150,48 @@ fn no_themes_reports_saved_custom_theme_missing_and_applies_dark() {
     assert!(!outcome.stdout.contains("\x1b[38;2;18;52;86m"), "{text:?}");
 }
 
+/// QA r146 EEF-3: a theme that `pi config` disabled is not offered by `/settings`; enabled agent themes still are.
+#[test]
+fn disabled_agent_theme_is_not_offered_in_settings_picker() {
+    let fixture = fixture();
+    let themes = fixture.agent_dir.join("themes");
+    std::fs::create_dir_all(&themes).unwrap();
+    write_custom_theme(&themes.join("saved-custom.json"), "saved-custom");
+    write_custom_theme(&themes.join("still-enabled.json"), "still-enabled");
+    let settings = r#"{"theme":"dark","themes":["-themes/saved-custom.json"]}"#;
+    std::fs::write(fixture.agent_dir.join("settings.json"), settings).unwrap();
+
+    let picker = render_settings_theme_picker(&fixture, &[]);
+    assert!(picker.contains("still-enabled"), "{picker:?}");
+    assert!(!picker.contains("saved-custom"), "{picker:?}");
+}
+
+/// QA r146 EEF-3: a saved theme that `pi config` disabled is not applied by name at startup.
+#[test]
+fn disabled_saved_agent_theme_reports_missing_and_applies_dark() {
+    let fixture = fixture();
+    write_saved_custom_theme(&fixture);
+    let settings = r#"{"theme":"saved-custom","themes":["-themes/saved-custom.json"]}"#;
+    std::fs::write(fixture.agent_dir.join("settings.json"), settings).unwrap();
+    let mut env = agent_environment(&fixture);
+    env.extend([("COLORTERM".into(), "truecolor".into()), ("NO_COLOR".into(), "".into())]);
+    let outcome = run_under_pty(
+        &fixture,
+        &[],
+        &env,
+        &double_ctrl_c("to show full startup help and loaded resources."),
+    );
+    let text = encode_node_utf8(&visible(&outcome.stdout));
+    assert_eq!(outcome.code, 0, "{text:?}");
+    assert!(
+        text.contains("Failed to load theme \"saved-custom\": Theme not found: saved-custom"),
+        "{text:?}"
+    );
+    assert!(text.contains("Fell back to dark theme."), "{text:?}");
+    assert!(outcome.stdout.contains("\x1b[38;2;138;190;183m"), "{text:?}");
+    assert!(!outcome.stdout.contains("\x1b[38;2;18;52;86m"), "{text:?}");
+}
+
 /// The project-trust prompt runs on a worker thread before the TUI; `--no-themes` must apply there
 /// too, so the excluded custom accent never renders.
 #[test]

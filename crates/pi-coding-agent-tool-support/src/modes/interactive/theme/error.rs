@@ -22,6 +22,7 @@ pub enum ThemeError {
     NotFound(JsString),
     NoSourcePath(JsString),
     NotInitialized,
+    Settings(JsString),
 }
 
 impl ThemeError {
@@ -46,6 +47,7 @@ impl ThemeError {
             Self::NotFound(name) => js_format!("Theme not found: {}", name),
             Self::NoSourcePath(name) => js_format!("Theme \"{}\" does not have a source path for export", name),
             Self::NotInitialized => "Theme not initialized. Call initTheme() first.".into(),
+            Self::Settings(message) => message.clone(),
         }
     }
 

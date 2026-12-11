@@ -1,6 +1,8 @@
 //! Theme discovery, JSON validation and loading from built-in and custom files.
 
 use super::*;
+use crate::core::package_manager::{DefaultPackageManager, ResourceType, SettingsManagerStore};
+use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 
 fn read_theme_file(path: &JsString) -> Result<JsString, ThemeError> {
     let encoded_path = encode_node_utf8(path);
@@ -101,32 +103,60 @@ fn get_custom_theme_infos() -> Result<Vec<ThemeInfo>, ThemeError> {
     if !exists_sync(&custom_themes_dir) {
         return Ok(result);
     }
-    let directory = custom_themes_dir.clone();
+    let filter = user_resource_filter()?;
+    for file in sorted_file_names(&custom_themes_dir)? {
+        let file = pi_js_compat::node_fs::decode_node_path(&file);
+        if !file.ends_with(".json") {
+            continue;
+        }
+        let theme_path = js_format!("{}/{}", custom_themes_dir, file);
+        if is_custom_theme_enabled(&filter, &theme_path)?
+            && let Some(theme_info) = custom_theme_info(theme_path)
+        {
+            result.push(theme_info);
+        }
+    }
+    Ok(result)
+}
+
+fn sorted_file_names(directory: &JsString) -> Result<Vec<std::ffi::OsString>, ThemeError> {
     let scan_error = |error| ThemeError::Io {
-        message: node_fs_error(&error, "scandir", &directory),
+        message: node_fs_error(&error, "scandir", directory),
     };
-    let mut files = fs::read_dir(encode_node_utf8(&custom_themes_dir))
+    let mut files = fs::read_dir(encode_node_utf8(directory))
         .map_err(scan_error)?
         .map(|entry| entry.map(|entry| entry.file_name()).map_err(scan_error))
         .collect::<Result<Vec<_>, _>>()?;
     // libuv scandir sorts raw names before Node decodes them as UTF-8.
     files.sort();
-    for file in files {
-        let file = pi_js_compat::node_fs::decode_node_path(&file);
-        if !file.ends_with(".json") {
-            continue;
-        }
-        let theme_path = js_format!("{}/{}", directory, file);
-        if let Ok(custom_theme) = load_theme_from_path(&theme_path, None)
-            && let Some(name) = custom_theme.name.filter(|name| !name.is_empty())
-        {
-            result.push(ThemeInfo {
-                name,
-                path: Some(theme_path),
-            });
-        }
-    }
-    Ok(result)
+    Ok(files)
+}
+
+fn custom_theme_info(theme_path: JsString) -> Option<ThemeInfo> {
+    let name = load_theme_from_path(&theme_path, None).ok()?.name?;
+    (!name.is_empty()).then_some(ThemeInfo {
+        name,
+        path: Some(theme_path),
+    })
+}
+
+/// Package manager over the global settings, which hold the `pi config` theme toggles.
+fn user_resource_filter() -> Result<DefaultPackageManager, ThemeError> {
+    let agent_dir = crate::config::get_agent_dir()?;
+    // Only global settings filter agent-directory resources, so no project settings are read.
+    let options = SettingsManagerCreateOptions {
+        project_trusted: Some(false),
+    };
+    let settings = SettingsManager::create(&agent_dir, Some(&agent_dir), options)
+        .map_err(|error| ThemeError::Settings(error.message().clone()))?;
+    DefaultPackageManager::new(&agent_dir, &agent_dir, Arc::new(SettingsManagerStore::new(settings)))
+        .map_err(|error| ThemeError::Settings(error.message().clone()))
+}
+
+fn is_custom_theme_enabled(filter: &DefaultPackageManager, theme_path: &JsString) -> Result<bool, ThemeError> {
+    filter
+        .is_user_auto_resource_enabled(ResourceType::Themes, theme_path)
+        .map_err(|error| ThemeError::Settings(error.message().clone()))
 }
 
 pub(super) fn assert_theme_name_is_valid(name: &JsString) -> Result<(), ThemeError> {
@@ -365,7 +395,7 @@ pub(super) fn load_theme_json(name: &JsString) -> Result<ThemeJson, ThemeError> 
         return Err(ThemeError::NotFound(name.into()));
     };
     let theme_path = custom_themes_dir + "/" + name + ".json";
-    if !exists_sync(&theme_path) {
+    if !exists_sync(&theme_path) || !is_custom_theme_enabled(&user_resource_filter()?, &theme_path)? {
         return Err(ThemeError::NotFound(name.into()));
     }
     let content = read_theme_file(&theme_path)?;

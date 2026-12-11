@@ -418,6 +418,17 @@ impl DefaultPackageManager {
         discovered
     }
 
+    /// Whether the global settings filters (`pi config` toggles) enable `path`, a file that
+    /// auto-discovery found in the agent directory.
+    pub fn is_user_auto_resource_enabled(
+        &self,
+        resource_type: ResourceType,
+        path: &JsString,
+    ) -> Result<bool, PackageManagerError> {
+        let global_settings = self.settings.global_settings();
+        is_enabled_by_overrides(path, global_settings.resource_entries(resource_type), &self.agent_dir)
+    }
+
     /// Resolved non-pattern settings entries of `resource_type`, project scope first.
     pub fn settings_entry_paths(&self, resource_type: ResourceType) -> Result<Vec<JsString>, PackageManagerError> {
         let project_base_dir = node_join(&self.cwd, &config::package_config().config_dir_name);
