@@ -202,19 +202,22 @@ fn convert_assistant_content(
 }
 
 /// Anthropic rejects an assistant turn with text after its tool_use ("does not support
-/// assistant message prefill"). A replayed hosted-tool summary can land there, so later text
-/// moves before the first tool_use; thinking keeps its place for its signature.
+/// assistant message prefill"). A replayed hosted-tool summary can land there, so each text
+/// moves before the tool_use blocks directly ahead of it. It never crosses a thinking block:
+/// text placed before signed thinking changes that block's verified prefix.
 fn move_text_before_tool_uses(blocks: Vec<JsValue>) -> Vec<JsValue> {
     let is_kind = |block: &JsValue, kind: &str| block["type"].as_string().is_some_and(|value| value == kind);
-    let Some(first_tool_use) = blocks.iter().position(|block| is_kind(block, "tool_use")) else {
-        return blocks;
-    };
-    let mut blocks = blocks;
-    let tail = blocks.split_off(first_tool_use);
-    let (late_text, rest): (Vec<_>, Vec<_>) = tail.into_iter().partition(|block| is_kind(block, "text"));
-    blocks.extend(late_text);
-    blocks.extend(rest);
-    blocks
+    let mut ordered: Vec<JsValue> = Vec::with_capacity(blocks.len());
+    for block in blocks {
+        let mut position = ordered.len();
+        if is_kind(&block, "text") {
+            while position > 0 && is_kind(&ordered[position - 1], "tool_use") {
+                position -= 1;
+            }
+        }
+        ordered.insert(position, block);
+    }
+    ordered
 }
 
 fn assistant_text_block(text: &JsString) -> JsValue {

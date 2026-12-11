@@ -72,6 +72,48 @@ async fn text_replayed_after_a_tool_call_is_sent_before_it() {
     assert_eq!(blocks.as_array().unwrap().len(), 2, "{blocks}");
 }
 
+/// Text moved ahead of signed thinking would change that block's verified prefix, so text
+/// after a thinking block stays behind it.
+#[tokio::test]
+async fn text_after_signed_thinking_does_not_move_before_it() {
+    let (_events, _result, requests) = run_stream(
+        model("anthropic", "claude-haiku-4-5", None),
+        context(
+            json!([
+                user(json!("check the lamp")),
+                {"role": "assistant", "content": [
+                    {"type": "toolCall", "id": "call_1", "name": "bash", "arguments": {}},
+                    {"type": "thinking", "thinking": "now search", "thinkingSignature": "sig-b"},
+                    {"type": "text", "text": "Searching next."},
+                    {"type": "toolCall", "id": "call_2", "name": "bash", "arguments": {}}
+                ], "api": "anthropic-messages", "provider": "anthropic", "model": "claude-haiku-4-5",
+                 "usage": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "totalTokens": 0,
+                           "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0, "total": 0}},
+                 "stopReason": "toolUse", "timestamp": 2},
+                {"role": "toolResult", "toolCallId": "call_1", "toolName": "bash",
+                 "content": [{"type": "text", "text": "ok"}], "isError": false, "timestamp": 3},
+                {"role": "toolResult", "toolCallId": "call_2", "toolName": "bash",
+                 "content": [{"type": "text", "text": "ok"}], "isError": false, "timestamp": 4}
+            ]),
+            None,
+            None,
+        ),
+        json!({"apiKey": "test-key", "cacheRetention": "none"}),
+        vec![sse_response(sse(&minimal_events(None)))],
+        None,
+    )
+    .await;
+
+    let body: Value = serde_json::from_str(requests[0]["body"].as_str().expect("body")).expect("json");
+    let kinds: Vec<&str> = body["messages"][1]["content"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|block| block["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["tool_use", "thinking", "text", "tool_use"]);
+}
+
 #[tokio::test]
 async fn errored_tool_images_follow_grouped_results_in_order() {
     let result = |id: &str, error: bool, content: Value| {
