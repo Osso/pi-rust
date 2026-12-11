@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Remove stale per-hash build dirs from the cargo target dirs of this repo.
 
-Cargo keeps one `<profile>/build/<crate>/<hash>` dir per feature/flag set and
+Cargo keeps one `<profile>/build/<crate>/<hash>` dir per compilation unit
+(lib, each test or bench target, build script) and per feature/flag set, and
 never deletes old ones, so the shared target dirs grow by tens of GiB a day.
-A hash dir is removed when another hash of the same crate is newer and the dir
-was not touched for `--idle-minutes` (default 60). A build that still needs a
+A hash dir is removed when another hash of the same unit (same fingerprint
+name, for example `test-integration-test-suite_core.json`) is newer and the dir
+was not touched for `--idle-minutes` (default 60). Different units of one
+crate are never compared: they are all live (a running test suite execs them).
+A dir without a fingerprint is kept. A build that still needs a
 removed dir rebuilds it. A profile whose cargo lock is held (a build is
 running) is skipped; the lock is held while pruning so no build starts.
 
@@ -51,17 +55,29 @@ def tree_size(path: Path) -> int:
     return total
 
 
+def unit_key(hash_dir: Path) -> tuple[str, ...]:
+    """The compilation unit a hash dir builds: its fingerprint `*.json` names."""
+    try:
+        return tuple(sorted(f.name for f in (hash_dir / "fingerprint").iterdir() if f.suffix == ".json"))
+    except FileNotFoundError:
+        return ()
+
+
 def prune_build_dir(build: Path, cutoff: float) -> int:
     freed = 0
     for crate in build.iterdir():
         hashes = [h for h in crate.iterdir() if h.is_dir() and HASH.fullmatch(h.name)] if crate.is_dir() else []
-        if len(hashes) < 2:
-            continue
-        dated = sorted((newest_mtime(h), h) for h in hashes)
-        for mtime, stale in dated[:-1]:
-            if mtime < cutoff:
-                freed += tree_size(stale)
-                shutil.rmtree(stale, ignore_errors=True)
+        units: dict[tuple[str, ...], list[Path]] = {}
+        for hash_dir in hashes:
+            key = unit_key(hash_dir)
+            if key:
+                units.setdefault(key, []).append(hash_dir)
+        for versions in units.values():
+            dated = sorted((newest_mtime(h), h) for h in versions)
+            for mtime, stale in dated[:-1]:
+                if mtime < cutoff:
+                    freed += tree_size(stale)
+                    shutil.rmtree(stale, ignore_errors=True)
     return freed
 
 
