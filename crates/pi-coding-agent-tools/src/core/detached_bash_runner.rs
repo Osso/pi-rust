@@ -238,7 +238,8 @@ pub fn launch_detached_bash_runner(
     )?;
     let invocation = runner_invocation_outside_service(invocation, &cgroup);
     let source_env: std::collections::BTreeMap<_, _> = pi_js_compat::process_env::vars().into_iter().collect();
-    let minimal_env = ["HOME", "PATH"]
+    // The runner names this server's host ID in a remote caller's finish notice.
+    let minimal_env = ["HOME", "PATH", "PI_SERVER_HOST_ID"]
         .into_iter()
         .filter_map(|key| source_env.get(key).map(|value| (key.to_owned(), value.clone())))
         .collect();

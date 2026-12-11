@@ -298,6 +298,47 @@ async fn a_remote_pyrun_call_auto_detaches_and_its_job_mails_the_caller() {
     fixture.stop(&mut server).await;
 }
 
+/// A host= bash job names the server host ID, which the detached bash runner must inherit, in
+/// its notice to the caller; with a host ID that differs from the hostname, `host=` must route to it.
+#[tokio::test]
+async fn a_remote_bash_job_notice_names_the_server_host_id() {
+    let fixture = RealDaemonFixture::new();
+    let mut server = fixture
+        .server_command()
+        .env("PI_SERVER_HOST_ID", "tool-session-spoke")
+        .env("PI_HEADLESS_TOOL_AUTO_DETACH_MS", "500")
+        .spawn()
+        .unwrap();
+    let socket = connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await;
+    let mut client = tokio::io::BufReader::new(socket);
+    let tool = start_called_tool_session(&fixture, &mut client).await;
+    let call = json!({"type":"call_tool","toolName":"bash","params":{"command":"sleep 3; echo remote-bash-done"}});
+    let result = worker_rpc(&mut client, &tool, call).await;
+    let text = result["result"]["content"][0]["text"].as_str().unwrap().to_owned();
+    assert!(text.contains("Command moved to background as job"), "{text}");
+    let relayed = tokio::time::timeout(Duration::from_secs(60), async {
+        loop {
+            if let Some(relayed) =
+                pi_coding_agent::core::host_relay_store::next_relay_mailbox(&fixture.db(), &"laptop".into(), None)
+                    .unwrap()
+            {
+                return relayed;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("the finished job mails the caller host");
+    let body = relayed.data.get("body").unwrap().as_string().unwrap().to_utf8_lossy();
+    assert!(body.contains(" on tool-session-spoke finished (completed)."), "{body}");
+    assert!(
+        body.ends_with("on tool-session-spoke; read it with host=tool-session-spoke."),
+        "{body}"
+    );
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 /// The caller's "move to background" reaches the worker as `detach_running_tool` during `call_tool`.
 #[tokio::test]
 async fn a_running_remote_pyrun_call_moves_to_the_background_on_request() {
