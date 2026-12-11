@@ -2,6 +2,7 @@
 //! prompts, themes, context files, rules and system prompts into the loader state.
 
 use super::*;
+use crate::core::package_manager::{ResourceType as PackageResourceType, UnreadablePath};
 
 impl DefaultResourceLoader {
     /// Forces untrusted project settings and loads user/global plus temporary extensions.
@@ -95,7 +96,7 @@ impl DefaultResourceLoader {
     }
 
     async fn resolve_resource_sets(&self) -> Result<ResolvedResourceSets, JsString> {
-        let (resolved_paths, cli_paths) = self.resolve_package_and_cli_paths().await?;
+        let (mut resolved_paths, mut cli_paths) = self.resolve_package_and_cli_paths().await?;
 
         let mut metadata_by_path: IndexMap<JsString, PathMetadata> = IndexMap::new();
         let enabled_extensions = enabled_paths(&resolved_paths.extensions, &mut metadata_by_path);
@@ -122,6 +123,8 @@ impl DefaultResourceLoader {
             enabled_prompts,
             enabled_themes,
             metadata_by_path,
+            unreadable: std::mem::take(&mut resolved_paths.unreadable),
+            cli_unreadable: std::mem::take(&mut cli_paths.unreadable),
         })
     }
 
@@ -177,10 +180,14 @@ impl DefaultResourceLoader {
         let skill_paths = self.merge_paths(&primary_paths, &self.additional_skill_paths)?;
         state.last_skill_paths = skill_paths.clone();
         self.update_skills_from_paths(state, &skill_paths)?;
+        let kind = PackageResourceType::Skills;
+        state
+            .skill_diagnostics
+            .extend(resource_sets.unreadable_name_warnings(kind, self.no_skills));
         self.push_missing_path_diagnostics(
             &mut state.skill_diagnostics,
-            &self.additional_skill_paths,
-            "Skill path does not exist",
+            &self.missing_path_candidates(&self.additional_skill_paths, kind, self.no_skills)?,
+            (ResourceDiagnosticType::Warning, "skill path does not exist"),
             PathCheck::Local,
         )?;
         Ok(())
@@ -198,10 +205,14 @@ impl DefaultResourceLoader {
         let prompt_paths = self.merge_paths(&primary_paths, &self.additional_prompt_template_paths)?;
         state.last_prompt_paths = prompt_paths.clone();
         self.update_prompts_from_paths(state, &prompt_paths)?;
+        let (kind, disabled) = (PackageResourceType::Prompts, self.no_prompt_templates);
+        state
+            .prompt_diagnostics
+            .extend(resource_sets.unreadable_name_warnings(kind, disabled));
         self.push_missing_path_diagnostics(
             &mut state.prompt_diagnostics,
-            &self.additional_prompt_template_paths,
-            "Prompt template path does not exist",
+            &self.missing_path_candidates(&self.additional_prompt_template_paths, kind, disabled)?,
+            (ResourceDiagnosticType::Error, "Prompt template path does not exist"),
             PathCheck::Local,
         )?;
         Ok(())
@@ -220,17 +231,33 @@ impl DefaultResourceLoader {
         self.push_missing_path_diagnostics(
             &mut state.theme_diagnostics,
             &self.additional_theme_paths,
-            "Theme path does not exist",
+            (ResourceDiagnosticType::Error, "Theme path does not exist"),
             PathCheck::Any,
         )?;
         Ok(())
     }
 
+    /// CLI paths, then the settings entries of `resource_type` unless that resource type is disabled.
+    fn missing_path_candidates(
+        &self,
+        cli_paths: &[JsString],
+        resource_type: PackageResourceType,
+        disabled: bool,
+    ) -> Result<Vec<JsString>, JsString> {
+        let mut paths = cli_paths.to_vec();
+        if !disabled {
+            let settings_paths = self.package_manager.settings_entry_paths(resource_type);
+            paths.extend(settings_paths.map_err(|error| error.message().clone())?);
+        }
+        Ok(paths)
+    }
+
+    /// Reports each path that does not exist once, the single missing-path rule for CLI and settings paths.
     fn push_missing_path_diagnostics(
         &self,
         diagnostics: &mut Vec<ResourceDiagnostic>,
         paths: &[JsString],
-        message: &str,
+        (diagnostic_type, message): (ResourceDiagnosticType, &str),
         check: PathCheck,
     ) -> Result<(), JsString> {
         for path in paths {
@@ -248,7 +275,7 @@ impl DefaultResourceLoader {
                 continue;
             }
             diagnostics.push(ResourceDiagnostic {
-                diagnostic_type: ResourceDiagnosticType::Error,
+                diagnostic_type,
                 message: message.into(),
                 path: Some(resolved),
                 collision: None,
@@ -403,6 +430,25 @@ struct ResolvedResourceSets {
     cli_prompts: Vec<JsString>,
     cli_themes: Vec<JsString>,
     metadata_by_path: IndexMap<JsString, PathMetadata>,
+    unreadable: Vec<UnreadablePath>,
+    cli_unreadable: Vec<UnreadablePath>,
+}
+
+impl ResolvedResourceSets {
+    /// Skip warnings for `resource_type` entries with non-UTF-8 names; settings and auto-discovered
+    /// entries count only when that resource type is enabled.
+    fn unreadable_name_warnings(
+        &self,
+        resource_type: PackageResourceType,
+        disabled: bool,
+    ) -> impl Iterator<Item = ResourceDiagnostic> + '_ {
+        let enabled = if disabled { &[][..] } else { &self.unreadable[..] };
+        self.cli_unreadable
+            .iter()
+            .chain(enabled)
+            .filter(move |entry| entry.resource_type == resource_type)
+            .map(|entry| ResourceDiagnostic::non_utf8_name(entry.path.clone()))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

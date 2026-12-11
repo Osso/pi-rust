@@ -19,6 +19,7 @@ use crate::core::keybindings::KeybindingsManager;
 use crate::core::model_resolver::{ScopedModel, resolve_model_scope};
 use crate::core::share_gist::create_session_gist;
 use crate::core::trust_manager::{ProjectTrustDecision, ProjectTrustStore, ProjectTrustStoreEntry};
+use crate::modes::runtime_diagnostics;
 use crate::utils::changelog::{normalize_changelog_links_for_entry, parse_changelog};
 use crate::utils::paths::{PathInputOptions, resolve_path};
 
@@ -289,8 +290,14 @@ async fn reload_session(state: &RpcState, session: &AgentSession, command: &JsVa
     }
     state.clear_extension_statuses()?;
     state.runtime.reload(None).await?;
-    crate::modes::runtime_diagnostics::write_diagnostics_to_stderr(&state.runtime.take_settings_diagnostics("reload"));
-    Ok(success_without_data(command))
+    runtime_diagnostics::write_diagnostics_to_stderr(&state.runtime.take_settings_diagnostics("reload"));
+    let loader = state.runtime.services().resource_loader;
+    runtime_diagnostics::write_resource_diagnostics_to_stderr(loader.as_ref());
+    let diagnostics = serialize(&runtime_diagnostics::resource_diagnostics(loader.as_ref()))?;
+    Ok(success_response(
+        command,
+        pi_js_compat::js_json!({"diagnostics":diagnostics}),
+    ))
 }
 
 async fn import_session(state: &RpcState, command: &JsValue) -> Result<JsValue, CallbackError> {

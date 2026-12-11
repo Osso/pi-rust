@@ -45,3 +45,15 @@ pub struct ResourceDiagnostic {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collision: Option<ResourceCollision>,
 }
+
+impl ResourceDiagnostic {
+    /// Warning for a skipped directory entry whose name is not valid UTF-8; `lossy_path` shows it with U+FFFD.
+    pub fn non_utf8_name(lossy_path: JsString) -> Self {
+        Self {
+            diagnostic_type: ResourceDiagnosticType::Warning,
+            message: "name is not valid UTF-8; skipped".into(),
+            path: Some(lossy_path),
+            collision: None,
+        }
+    }
+}

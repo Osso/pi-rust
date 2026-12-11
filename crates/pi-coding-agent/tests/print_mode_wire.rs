@@ -38,5 +38,8 @@ mod part_1;
 #[path = "print_mode_wire/part_2.rs"]
 mod part_2;
 
+#[path = "print_mode_wire/resource_paths.rs"]
+mod resource_paths;
+
 use support_1::*;
 use support_2::*;

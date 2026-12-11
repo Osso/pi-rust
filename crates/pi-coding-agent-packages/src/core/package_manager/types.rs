@@ -133,6 +133,16 @@ pub struct ResolvedPaths {
     pub skills: Vec<ResolvedResource>,
     pub prompts: Vec<ResolvedResource>,
     pub themes: Vec<ResolvedResource>,
+    /// Discovered entries skipped because their names are not valid UTF-8.
+    pub unreadable: Vec<UnreadablePath>,
+}
+
+/// A directory entry that discovery skipped because its name is not valid UTF-8.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct UnreadablePath {
+    pub resource_type: ResourceType,
+    /// The entry path with each invalid byte sequence shown as U+FFFD.
+    pub path: JsString,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,7 +343,8 @@ pub enum ParsedSource {
     Local(LocalSource),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ResourceType {
     Extensions,
     Skills,

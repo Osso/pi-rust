@@ -70,7 +70,9 @@ impl DefaultPackageManager {
         accumulator: &mut ResourceAccumulator,
         metadata: &PathMetadata,
     ) {
-        for file in collect_resource_files(dir, resource_type) {
+        let discovered = collect_resource_files(dir, resource_type);
+        accumulator.record_unreadable(resource_type, discovered.unreadable);
+        for file in discovered.paths {
             add_resource(accumulator.target(resource_type), &file, metadata.clone(), true);
         }
     }
@@ -105,7 +107,9 @@ impl DefaultPackageManager {
         accumulator: &mut ResourceAccumulator,
         metadata: &PathMetadata,
     ) -> Result<(), PackageManagerError> {
-        let all_files = Self::collect_manifest_files(package_root, resource_type)?;
+        let discovered = Self::collect_manifest_files(package_root, resource_type)?;
+        accumulator.record_unreadable(resource_type, discovered.unreadable);
+        let all_files = discovered.paths;
         if user_patterns.is_empty() {
             for file in &all_files {
                 add_resource(accumulator.target(resource_type), file, metadata.clone(), false);
@@ -127,22 +131,22 @@ impl DefaultPackageManager {
     pub(super) fn collect_manifest_files(
         package_root: &JsString,
         resource_type: ResourceType,
-    ) -> Result<Vec<JsString>, PackageManagerError> {
+    ) -> Result<Discovered, PackageManagerError> {
         if let Some(manifest) = read_pi_manifest(&node_join(package_root, "package.json")) {
             let empty = Vec::new();
             let entries = resource_type.manifest_entries(&manifest).unwrap_or(&empty);
-            let all_files = Self::collect_files_from_manifest_entries(entries, package_root, resource_type);
+            let mut discovered = Self::collect_files_from_manifest_entries(entries, package_root, resource_type);
             let manifest_patterns = get_override_patterns(entries);
-            if manifest_patterns.is_empty() {
-                return Ok(all_files);
+            if !manifest_patterns.is_empty() {
+                let enabled = apply_patterns(&discovered.paths, &manifest_patterns, package_root)?;
+                discovered.paths.retain(|file| enabled.contains(file));
             }
-            let enabled = apply_patterns(&all_files, &manifest_patterns, package_root)?;
-            return Ok(all_files.into_iter().filter(|file| enabled.contains(file)).collect());
+            return Ok(discovered);
         }
 
         let convention_dir = node_join(package_root, resource_type.directory_name());
         if !exists_sync(&convention_dir) {
-            return Ok(Vec::new());
+            return Ok(Discovered::default());
         }
         Ok(collect_resource_files(&convention_dir, resource_type))
     }
@@ -157,7 +161,9 @@ impl DefaultPackageManager {
         let Some(entries) = entries else {
             return Ok(());
         };
-        let all_files = Self::collect_files_from_manifest_entries(entries, root, resource_type);
+        let discovered = Self::collect_files_from_manifest_entries(entries, root, resource_type);
+        accumulator.record_unreadable(resource_type, discovered.unreadable);
+        let all_files = discovered.paths;
         let patterns = get_override_patterns(entries);
         let enabled_paths = apply_patterns(&all_files, &patterns, root)?;
         for file in &all_files {
@@ -172,7 +178,7 @@ impl DefaultPackageManager {
         entries: &[JsString],
         root: &JsString,
         resource_type: ResourceType,
-    ) -> Vec<JsString> {
+    ) -> Discovered {
         let resolved: Vec<JsString> = entries
             .iter()
             .filter(|entry| !is_override_pattern(entry))
@@ -201,11 +207,10 @@ impl DefaultPackageManager {
             return Ok(());
         }
         let (plain, patterns) = split_patterns(entries);
-        let resolved_plain: Vec<JsString> = plain
-            .iter()
-            .map(|entry| resolve_input(entry, base_dir))
-            .collect::<Result<_, _>>()?;
-        let all_files = Self::collect_files_from_paths(&resolved_plain, resource_type);
+        let resolved_plain = resolve_entries(&plain, base_dir)?;
+        let discovered = Self::collect_files_from_paths(&resolved_plain, resource_type);
+        accumulator.record_unreadable(resource_type, discovered.unreadable);
+        let all_files = discovered.paths;
         let enabled_paths = apply_patterns(&all_files, &patterns, base_dir)?;
         for file in &all_files {
             add_resource(
@@ -385,32 +390,52 @@ impl DefaultPackageManager {
     pub(super) fn add_resources(
         accumulator: &mut ResourceAccumulator,
         resource_type: ResourceType,
-        paths: Vec<JsString>,
+        discovered: Discovered,
         metadata: &PathMetadata,
         overrides: &[JsString],
         base_dir: &JsString,
     ) -> Result<(), PackageManagerError> {
-        for path in paths {
+        accumulator.record_unreadable(resource_type, discovered.unreadable);
+        for path in discovered.paths {
             let enabled = is_enabled_by_overrides(&path, overrides, base_dir)?;
             add_resource(accumulator.target(resource_type), &path, metadata.clone(), enabled);
         }
         Ok(())
     }
 
-    pub(super) fn collect_files_from_paths(paths: &[JsString], resource_type: ResourceType) -> Vec<JsString> {
-        let mut files = Vec::new();
+    pub(super) fn collect_files_from_paths(paths: &[JsString], resource_type: ResourceType) -> Discovered {
+        let mut discovered = Discovered::default();
         for path in paths {
             let Ok(stat) = std::fs::metadata(encode_node_utf8(path)) else {
                 continue;
             };
             if stat.is_file() {
-                files.push(path.clone());
+                discovered.paths.push(path.clone());
             } else if stat.is_dir() {
-                files.extend(collect_resource_files(path, resource_type));
+                discovered.extend(collect_resource_files(path, resource_type));
             }
         }
-        files
+        discovered
     }
+
+    /// Resolved non-pattern settings entries of `resource_type`, project scope first.
+    pub fn settings_entry_paths(&self, resource_type: ResourceType) -> Result<Vec<JsString>, PackageManagerError> {
+        let project_base_dir = node_join(&self.cwd, &config::package_config().config_dir_name);
+        let scopes = [
+            (self.settings.project_settings(), project_base_dir),
+            (self.settings.global_settings(), self.agent_dir.clone()),
+        ];
+        let mut paths = Vec::new();
+        for (settings, base_dir) in &scopes {
+            let (plain, _) = split_patterns(settings.resource_entries(resource_type));
+            paths.extend(resolve_entries(&plain, base_dir)?);
+        }
+        Ok(paths)
+    }
+}
+
+fn resolve_entries(entries: &[JsString], base_dir: &JsString) -> Result<Vec<JsString>, PackageManagerError> {
+    entries.iter().map(|entry| resolve_input(entry, base_dir)).collect()
 }
 
 /// Auto-discovered resource directories of one scope with their metadata and settings overrides.

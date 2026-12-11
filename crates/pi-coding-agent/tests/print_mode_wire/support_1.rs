@@ -177,6 +177,13 @@ impl Fixture {
 }
 
 pub(super) fn resource_diagnostic_process(fixture: &Fixture, args: &[&str]) -> ModeHarness {
+    let mut all_args = vec!["--no-skills", "--no-prompt-templates"];
+    all_args.extend_from_slice(args);
+    resource_discovery_process(fixture, &all_args)
+}
+
+/// Real `pi` with global, settings and CLI skill and prompt-template discovery enabled.
+pub(super) fn resource_discovery_process(fixture: &Fixture, args: &[&str]) -> ModeHarness {
     let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
     command
         .args([
@@ -184,8 +191,6 @@ pub(super) fn resource_diagnostic_process(fixture: &Fixture, args: &[&str]) -> M
             "--no-supervisor",
             "--no-session",
             "--no-extensions",
-            "--no-skills",
-            "--no-prompt-templates",
             "--provider",
             "openai",
             "--model",

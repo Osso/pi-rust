@@ -35,6 +35,8 @@ The resource loader discovers extensions, skills, prompts, themes, context files
 ### Startup diagnostics
 
 - [x] In print, JSON and RPC modes, report each loaded skill and prompt-template diagnostic once as `Warning: <message>` on stderr, appending `: <path>` when present. Preserve the loader's message wording and leave the interactive resource display unchanged. Tests: `print_mode_wire::print_text_warns_once_for_missing_skill_without_changing_stdout`, `print_mode_wire::print_json_warns_once_for_invalid_prompt_template_without_changing_stdout`, `print_mode_wire::rpc_warns_once_for_missing_prompt_template_without_changing_protocol` (user-approved 2026-12-09, QA r88).
+- [x] (user decision 2026-12-11, QA r142 F4) Skip a prompt-template or skill directory entry whose name is not valid UTF-8 with the warning `name is not valid UTF-8; skipped` and its path (invalid bytes shown as U+FFFD). This covers global, project, settings, package and CLI directories. Tests: `print_mode_wire::resource_paths::print_warns_for_non_utf8_names_in_global_prompt_and_skill_dirs`, `print_mode_wire::resource_paths::print_warns_for_non_utf8_names_in_cli_prompt_and_skill_dirs`.
+- [x] (user decision 2026-12-11, QA r142 F5) A settings `skills` or `prompts` entry (not a pattern) that does not exist gets the same warning as the same `--skill` or `--prompt-template` path: `skill path does not exist` or `Prompt template path does not exist`, with the resolved path. One missing-path check covers CLI and settings paths; it is skipped for settings entries when `--no-skills` or `--no-prompt-templates` disables that resource type. Test: `print_mode_wire::resource_paths::print_warns_for_missing_settings_skill_and_prompt_paths_like_cli_paths`.
 
 ### Resource metadata
 

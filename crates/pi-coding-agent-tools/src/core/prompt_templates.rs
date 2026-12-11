@@ -1,6 +1,6 @@
 //! Coding-agent prompt templates (`core/prompt-templates.ts`).
 
-use crate::core::skills::is_under_path;
+use crate::core::skills::{is_under_path, read_sorted_dir, utf8_entry_name};
 use pi_js_compat::string::is_js_whitespace_unit;
 use std::fs;
 
@@ -361,21 +361,13 @@ fn load_templates_from_dir(
 ) -> LoadPromptTemplatesResult {
     let mut loaded = LoadPromptTemplatesResult::default();
     // readdirSync throws as one operation; individual file errors become diagnostics.
-    let entries = match fs::read_dir(encode_node_utf8(dir)) {
-        Ok(entries) => entries,
-        Err(_) => return loaded,
+    let Ok(entries) = read_sorted_dir(dir) else {
+        return loaded;
     };
-    let mut entries = match entries.collect::<Result<Vec<_>, _>>() {
-        Ok(entries) => entries,
-        Err(_) => return loaded,
-    };
-    entries.sort_by(|left, right| {
-        left.file_name()
-            .as_encoded_bytes()
-            .cmp(right.file_name().as_encoded_bytes())
-    });
     for entry in entries {
-        let name = JsString::from(entry.file_name().to_string_lossy().as_ref());
+        let Some(name) = utf8_entry_name(dir, &entry, &mut loaded.diagnostics) else {
+            continue;
+        };
         let path = node_join(dir, &name);
         let is_file = fs::metadata(encode_node_utf8(&path)).is_ok_and(|metadata| metadata.is_file());
         if !is_file || !name.ends_with(".md") {

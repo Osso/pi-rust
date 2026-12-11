@@ -12,6 +12,7 @@ This feature parses command arguments, substitutes them into prompt templates, a
 - [x] For directory and explicit-file discovery, skip a `.md` file whose basename contains ASCII space (U+0020). Before reading the file, emit one `warning` with its resolved path and the message `Prompt template filenames must not contain spaces.` Keep warnings in discovery order.
 - [x] Accept spaces in parent directories, tabs and nonbreaking spaces in filenames, and the filename `.md` (template name `.md`) in `--prompt-template` files and directories. Automatic discovery of the global and project `prompts/` directories skips dotfiles like every resource scan, so a file named `.md` there is not loaded (QA r111). Do not apply the filename check to programmatic templates.
 - [x] In resource-loader output, prompt-load warnings precede name-collision diagnostics.
+- [x] (user decision 2026-12-11, QA r142 F4) Directory discovery skips an entry whose name is not valid UTF-8 and emits one `warning` `name is not valid UTF-8; skipped` with its path, invalid bytes shown as U+FFFD (`print_mode_wire::resource_paths::print_warns_for_non_utf8_names_in_cli_prompt_and_skill_dirs`).
 - [x] Use string-valued `description` and `argument-hint` frontmatter fields; use the first non-empty body line when `description` is not a string, and omit a non-string hint.
 
 ## How it works

@@ -11,7 +11,7 @@
 {"id":"trust-set","type":"response","command":"set_project_trust","success":true,"data":{"cwd":"<cwd>","decision":true,"path":"<cwd>"}}
 {"id":"trust-read-after","type":"response","command":"get_project_trust","success":true,"data":{"cwd":"<cwd>","decision":true,"path":"<cwd>"}}
 {"id":"continue-empty","type":"response","command":"continue","success":true}
-{"id":"reload","type":"response","command":"reload","success":true}
+{"id":"reload","type":"response","command":"reload","success":true,"data":{"diagnostics":[]}}
 {"id":"set-cwd","type":"response","command":"set_cwd","success":true,"data":{"cwd":"<cwd>/other"}}
 {"id":"import","type":"response","command":"import_session","success":true,"data":{"cancelled":false}}
 {"id":"changelog","type":"response","command":"get_changelog","success":true,"data":{"changelog":"## 1.0.0\n\nNative fixture."}}

@@ -219,28 +219,21 @@ fn scan_skill_directory(
     root: &JsString,
     result: &mut LoadSkillsResult,
 ) -> Result<(), JsString> {
-    let mut entries = fs::read_dir(encode_node_utf8(dir))
-        .map_err(|error| JsString::from(error.to_string()))?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| JsString::from(error.to_string()))?;
-    entries.sort_by(|left, right| {
-        left.file_name()
-            .as_encoded_bytes()
-            .cmp(right.file_name().as_encoded_bytes())
-    });
+    let entries = read_sorted_dir(dir).map_err(|error| JsString::from(error.to_string()))?;
     if let Some(path) = find_declared_skill_path(&entries, dir, matcher)? {
         merge_skill_result(result, load_skill_from_file(&path, source));
         return Ok(());
     }
     for entry in entries {
-        let name = JsString::from(entry.file_name().to_string_lossy().as_ref());
+        let Some(name) = utf8_entry_name(dir, &entry, &mut result.diagnostics) else {
+            continue;
+        };
         if name.starts_with('.') || name == "node_modules" {
             continue;
         }
         let path = node_join(dir, &name);
-        let metadata = match fs::metadata(encode_node_utf8(&path)) {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
+        let Ok(metadata) = fs::metadata(encode_node_utf8(&path)) else {
+            continue;
         };
         if is_ignored(matcher, &path, metadata.is_dir())? {
             continue;
@@ -255,6 +248,32 @@ fn scan_skill_directory(
         }
     }
     Ok(())
+}
+
+/// Directory entries sorted by their raw name bytes.
+pub(crate) fn read_sorted_dir(dir: &JsString) -> std::io::Result<Vec<fs::DirEntry>> {
+    let mut entries = fs::read_dir(encode_node_utf8(dir))?.collect::<Result<Vec<_>, _>>()?;
+    entries.sort_by(|left, right| {
+        left.file_name()
+            .as_encoded_bytes()
+            .cmp(right.file_name().as_encoded_bytes())
+    });
+    Ok(entries)
+}
+
+/// The entry name; a name that is not valid UTF-8 instead adds a skip warning naming its lossy path.
+pub(crate) fn utf8_entry_name(
+    dir: &JsString,
+    entry: &fs::DirEntry,
+    diagnostics: &mut Vec<ResourceDiagnostic>,
+) -> Option<JsString> {
+    let name = entry.file_name();
+    let utf8_name = name.to_str().map(JsString::from);
+    if utf8_name.is_none() {
+        let lossy_path = node_join(dir, pi_js_compat::node_fs::decode_node_path(&name));
+        diagnostics.push(ResourceDiagnostic::non_utf8_name(lossy_path));
+    }
+    utf8_name
 }
 
 fn find_declared_skill_path(

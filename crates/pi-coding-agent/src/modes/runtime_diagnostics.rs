@@ -1,6 +1,7 @@
 //! Runtime diagnostic reporting shared by CLI startup and non-interactive modes.
 
 use crate::core::agent_session_runtime::{AgentSessionRuntime, AgentSessionRuntimeDiagnostic};
+use crate::core::diagnostics::ResourceDiagnostic;
 use crate::core::resource_loader::ResourceLoader;
 use crate::utils::chalk::Chalk;
 use pi_coding_agent_base::console::console_error;
@@ -24,13 +25,17 @@ pub fn write_diagnostics_to_stderr(diagnostics: &[AgentSessionRuntimeDiagnostic]
     }
 }
 
-/// Report skill and prompt-template load problems at headless startup, including their paths.
+/// Skill, then prompt-template diagnostics of the loaded resources.
+pub fn resource_diagnostics(loader: &dyn ResourceLoader) -> Vec<ResourceDiagnostic> {
+    let mut diagnostics = loader.get_skills().diagnostics;
+    diagnostics.extend(loader.get_prompts().diagnostics);
+    diagnostics
+}
+
+/// Report skill and prompt-template load problems after a headless load or reload, including their paths.
 pub fn write_resource_diagnostics_to_stderr(loader: &dyn ResourceLoader) {
-    let diagnostics: Vec<_> = loader
-        .get_skills()
-        .diagnostics
+    let diagnostics: Vec<_> = resource_diagnostics(loader)
         .into_iter()
-        .chain(loader.get_prompts().diagnostics)
         .map(|diagnostic| {
             let message = match diagnostic.path.filter(|path| !path.is_empty()) {
                 Some(path) => js_format!("{}: {}", diagnostic.message, path),

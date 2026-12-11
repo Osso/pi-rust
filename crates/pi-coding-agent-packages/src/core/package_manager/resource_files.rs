@@ -1,15 +1,57 @@
 use super::*;
 
-struct IgnoreState(Ignore);
+/// Resource paths found by one discovery walk, plus the lossy paths of entries it skipped because
+/// their names are not valid UTF-8.
+#[derive(Debug, Default)]
+pub(super) struct Discovered {
+    pub(super) paths: Vec<JsString>,
+    pub(super) unreadable: Vec<JsString>,
+}
 
-impl IgnoreState {
-    fn new(_root_dir: &JsString) -> Self {
-        Self(Ignore::new())
+impl Discovered {
+    pub(super) fn extend(&mut self, other: Discovered) {
+        self.paths.extend(other.paths);
+        self.unreadable.extend(other.unreadable);
+    }
+}
+
+/// One discovery walk: its ignore rules and the entries it skipped for non-UTF-8 names.
+struct WalkState {
+    ignore: Ignore,
+    unreadable: Vec<JsString>,
+}
+
+impl WalkState {
+    fn new() -> Self {
+        Self {
+            ignore: Ignore::new(),
+            unreadable: Vec::new(),
+        }
     }
 
     fn add(&mut self, patterns: &[JsString]) {
         for pattern in patterns {
-            self.0.add(pattern);
+            self.ignore.add(pattern);
+        }
+    }
+
+    /// Sorted entries of `dir` with UTF-8 names; records the lossy paths of the others.
+    fn entries(&mut self, dir: &JsString) -> Vec<std::fs::DirEntry> {
+        let (named, unreadable): (Vec<_>, Vec<_>) = read_dir_entries(dir)
+            .into_iter()
+            .partition(|entry| entry.file_name().to_str().is_some());
+        self.unreadable.extend(
+            unreadable
+                .iter()
+                .map(|entry| node_join(dir, pi_js_compat::node_fs::decode_node_path(&entry.file_name()))),
+        );
+        named
+    }
+
+    fn finish(self, paths: Vec<JsString>) -> Discovered {
+        Discovered {
+            paths,
+            unreadable: self.unreadable,
         }
     }
 
@@ -19,13 +61,13 @@ impl IgnoreState {
         } else {
             path.to_owned()
         };
-        self.0
+        self.ignore
             .ignores(path)
             .expect("discovery supplies a nonempty root-relative path")
     }
 }
 
-fn add_ignore_rules(state: &mut IgnoreState, dir: &JsString, root_dir: &JsString) {
+fn add_ignore_rules(state: &mut WalkState, dir: &JsString, root_dir: &JsString) {
     let relative_dir = relative_path(root_dir, dir).expect("resolved discovery paths");
     let prefix = if relative_dir.is_empty() {
         JsString::default()
@@ -119,21 +161,21 @@ fn collect_files(
     dir: &JsString,
     resource_type: ResourceType,
     skip_node_modules: bool,
-    ignore: &mut IgnoreState,
+    walk: &mut WalkState,
     root_dir: &JsString,
 ) -> Vec<JsString> {
     let mut files = Vec::new();
     if !exists_sync(dir) {
         return files;
     }
-    add_ignore_rules(ignore, dir, root_dir);
+    add_ignore_rules(walk, dir, root_dir);
 
-    for entry in read_dir_entries(dir) {
+    for entry in walk.entries(dir) {
         let Some((name, full_path, metadata)) = read_resource_entry(dir, &entry, skip_node_modules) else {
             continue;
         };
         let rel_path = to_posix_path(&relative_path(root_dir, &full_path).expect("resolved discovery paths"));
-        if ignore.ignores(&rel_path, metadata.is_dir()) {
+        if walk.ignores(&rel_path, metadata.is_dir()) {
             continue;
         }
         if metadata.is_dir() {
@@ -141,7 +183,7 @@ fn collect_files(
                 &full_path,
                 resource_type,
                 skip_node_modules,
-                ignore,
+                walk,
                 root_dir,
             ));
         } else if metadata.is_file() && resource_type.matches_file_name(&name) {
@@ -154,17 +196,17 @@ fn collect_files(
 fn collect_skill_entries(
     dir: &JsString,
     mode: SkillDiscoveryMode,
-    ignore: &mut IgnoreState,
+    walk: &mut WalkState,
     root_dir: &JsString,
 ) -> Vec<JsString> {
     let mut entries = Vec::new();
     if !exists_sync(dir) {
         return entries;
     }
-    add_ignore_rules(ignore, dir, root_dir);
-    let dir_entries = read_dir_entries(dir);
+    add_ignore_rules(walk, dir, root_dir);
+    let dir_entries = walk.entries(dir);
 
-    if let Some(skill) = find_skill_manifest(dir, &dir_entries, ignore, root_dir) {
+    if let Some(skill) = find_skill_manifest(dir, &dir_entries, walk, root_dir) {
         return vec![skill];
     }
 
@@ -177,9 +219,9 @@ fn collect_skill_entries(
             continue;
         };
         let rel_path = to_posix_path(&relative_path(root_dir, &full_path).expect("resolved discovery paths"));
-        if metadata.is_dir() && !ignore.ignores(&rel_path, true) {
-            entries.extend(collect_skill_entries(&full_path, mode, ignore, root_dir));
-        } else if markdown_here && metadata.is_file() && name.ends_with(".md") && !ignore.ignores(&rel_path, false) {
+        if metadata.is_dir() && !walk.ignores(&rel_path, true) {
+            entries.extend(collect_skill_entries(&full_path, mode, walk, root_dir));
+        } else if markdown_here && metadata.is_file() && name.ends_with(".md") && !walk.ignores(&rel_path, false) {
             entries.push(full_path);
         }
     }
@@ -189,7 +231,7 @@ fn collect_skill_entries(
 fn find_skill_manifest(
     dir: &JsString,
     entries: &[std::fs::DirEntry],
-    ignore: &IgnoreState,
+    walk: &WalkState,
     root_dir: &JsString,
 ) -> Option<JsString> {
     let entry = entries
@@ -197,12 +239,13 @@ fn find_skill_manifest(
         .find(|entry| pi_js_compat::node_fs::decode_node_path(&entry.file_name()) == "SKILL.md")?;
     let (_, path, metadata) = read_visible_entry(dir, entry)?;
     let relative = to_posix_path(&relative_path(root_dir, &path).expect("resolved discovery paths"));
-    (metadata.is_file() && !ignore.ignores(&relative, false)).then_some(path)
+    (metadata.is_file() && !walk.ignores(&relative, false)).then_some(path)
 }
 
-pub(super) fn collect_auto_skill_entries(dir: &JsString, mode: SkillDiscoveryMode) -> Vec<JsString> {
-    let mut ignore = IgnoreState::new(dir);
-    collect_skill_entries(dir, mode, &mut ignore, dir)
+pub(super) fn collect_auto_skill_entries(dir: &JsString, mode: SkillDiscoveryMode) -> Discovered {
+    let mut walk = WalkState::new();
+    let paths = collect_skill_entries(dir, mode, &mut walk, dir);
+    walk.finish(paths)
 }
 
 fn collect_ancestor_skill_dirs(start_dir: &JsString, children: &[&str]) -> Result<Vec<JsString>, PackageManagerError> {
@@ -225,34 +268,34 @@ pub(super) fn collect_ancestor_tool_skill_dirs(start_dir: &JsString) -> Result<V
     collect_ancestor_skill_dirs(start_dir, &[".codex/skills", ".claude/skills"])
 }
 
-fn collect_flat_files(dir: &JsString, suffix: &str) -> Vec<JsString> {
+fn collect_flat_files(dir: &JsString, suffix: &str) -> Discovered {
     let mut entries = Vec::new();
+    let mut walk = WalkState::new();
     if !exists_sync(dir) {
-        return entries;
+        return walk.finish(entries);
     }
-    let mut ignore = IgnoreState::new(dir);
-    add_ignore_rules(&mut ignore, dir, dir);
+    add_ignore_rules(&mut walk, dir, dir);
 
-    for entry in read_dir_entries(dir) {
+    for entry in walk.entries(dir) {
         let Some((name, full_path, metadata)) = read_visible_entry(dir, &entry) else {
             continue;
         };
         let rel_path = to_posix_path(&relative_path(dir, &full_path).expect("resolved discovery paths"));
-        if ignore.ignores(&rel_path, false) {
+        if walk.ignores(&rel_path, false) {
             continue;
         }
         if metadata.is_file() && name.ends_with(suffix) {
             entries.push(full_path);
         }
     }
-    entries
+    walk.finish(entries)
 }
 
-pub(super) fn collect_auto_prompt_entries(dir: &JsString) -> Vec<JsString> {
+pub(super) fn collect_auto_prompt_entries(dir: &JsString) -> Discovered {
     collect_flat_files(dir, ".md")
 }
 
-pub(super) fn collect_auto_theme_entries(dir: &JsString) -> Vec<JsString> {
+pub(super) fn collect_auto_theme_entries(dir: &JsString) -> Discovered {
     collect_flat_files(dir, ".json")
 }
 
@@ -285,24 +328,23 @@ fn resolve_extension_entries(dir: &JsString) -> Option<Vec<JsString>> {
     None
 }
 
-pub(super) fn collect_auto_extension_entries(dir: &JsString) -> Vec<JsString> {
+pub(super) fn collect_auto_extension_entries(dir: &JsString) -> Discovered {
     let mut entries = Vec::new();
+    let mut walk = WalkState::new();
     if !exists_sync(dir) {
-        return entries;
+        return walk.finish(entries);
     }
     if let Some(root_entries) = resolve_extension_entries(dir) {
-        return root_entries;
+        return walk.finish(root_entries);
     }
+    add_ignore_rules(&mut walk, dir, dir);
 
-    let mut ignore = IgnoreState::new(dir);
-    add_ignore_rules(&mut ignore, dir, dir);
-
-    for entry in read_dir_entries(dir) {
+    for entry in walk.entries(dir) {
         let Some((name, full_path, metadata)) = read_visible_entry(dir, &entry) else {
             continue;
         };
         let rel_path = to_posix_path(&relative_path(dir, &full_path).expect("resolved discovery paths"));
-        if ignore.ignores(&rel_path, metadata.is_dir()) {
+        if walk.ignores(&rel_path, metadata.is_dir()) {
             continue;
         }
         if metadata.is_file() && (name.ends_with(".ts") || name.ends_with(".js")) {
@@ -313,16 +355,17 @@ pub(super) fn collect_auto_extension_entries(dir: &JsString) -> Vec<JsString> {
             entries.extend(resolved_entries);
         }
     }
-    entries
+    walk.finish(entries)
 }
 
-pub(super) fn collect_resource_files(dir: &JsString, resource_type: ResourceType) -> Vec<JsString> {
+pub(super) fn collect_resource_files(dir: &JsString, resource_type: ResourceType) -> Discovered {
     match resource_type {
         ResourceType::Skills => collect_auto_skill_entries(dir, SkillDiscoveryMode::Pi),
         ResourceType::Extensions => collect_auto_extension_entries(dir),
         ResourceType::Prompts | ResourceType::Themes => {
-            let mut ignore = IgnoreState::new(dir);
-            collect_files(dir, resource_type, true, &mut ignore, dir)
+            let mut walk = WalkState::new();
+            let paths = collect_files(dir, resource_type, true, &mut walk, dir);
+            walk.finish(paths)
         }
     }
 }

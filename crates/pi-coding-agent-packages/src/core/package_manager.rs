@@ -62,7 +62,7 @@ pub use types::{
     ConfiguredPackage, InstalledScope, LocalSource, MetadataOrigin, MissingSourceAction, MissingSourceHandler,
     NpmSource, PackageManagerError, PackageSettingsSnapshot, PackageSettingsStore, PackageUpdate, PackageUpdateType,
     ParsedSource, PathMetadata, ProgressAction, ProgressCallback, ProgressEvent, ProgressType, ResolvedPaths,
-    ResolvedResource, ResourceType, SettingsManagerStore, SkillDiscoveryMode, SourceScope,
+    ResolvedResource, ResourceType, SettingsManagerStore, SkillDiscoveryMode, SourceScope, UnreadablePath,
 };
 
 #[cfg(test)]
@@ -87,6 +87,7 @@ struct ResourceAccumulator {
     skills: ResourceMap,
     prompts: ResourceMap,
     themes: ResourceMap,
+    unreadable: Vec<UnreadablePath>,
     no_themes: bool,
 }
 
@@ -109,12 +110,22 @@ impl ResourceAccumulator {
         }
     }
 
+    fn record_unreadable(&mut self, resource_type: ResourceType, paths: Vec<JsString>) {
+        for path in paths {
+            let entry = UnreadablePath { resource_type, path };
+            if !self.unreadable.contains(&entry) {
+                self.unreadable.push(entry);
+            }
+        }
+    }
+
     fn into_paths(self) -> ResolvedPaths {
         ResolvedPaths {
             extensions: to_resolved(self.extensions),
             skills: to_resolved(self.skills),
             prompts: to_resolved(self.prompts),
             themes: to_resolved(self.themes),
+            unreadable: self.unreadable,
         }
     }
 }
