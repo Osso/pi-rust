@@ -402,6 +402,11 @@ fn archive_transcript(
         return Ok(false);
     }
     let archive = path.clone() + ".zst";
+    let recovers_publication = exists_sync(&archive);
+    // Most transcripts are young; skip them before the metadata reads, which cost a control DB open each.
+    if !recovers_publication && mtime_ms(&before) >= cutoff {
+        return Ok(false);
+    }
     let metadata = match read_session_metadata(db, path).map_err(CallbackError::from)? {
         Some(metadata) => Some(metadata),
         None => read_session_metadata(db, &archive).map_err(CallbackError::from)?,
@@ -412,11 +417,8 @@ fn archive_transcript(
     {
         return Ok(false);
     }
-    if exists_sync(&archive) {
+    if recovers_publication {
         return recover_published_archive(db, path, &before, assert_claim);
-    }
-    if mtime_ms(&before) >= cutoff {
-        return Ok(false);
     }
     let temp = path.clone() + ".archive-temp-" + &pi_ai::utils::random_uuid::random_uuid()?;
     let outcome = compress_and_publish_archive(db, path, &temp, &before, metadata.is_none(), assert_claim);

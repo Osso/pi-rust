@@ -282,3 +282,37 @@ fn archive_pass_removes_temp_files_abandoned_by_a_killed_archive_or_restore() {
     assert!(unrelated.exists(), "only transcript temp files are removed");
     drop(holder);
 }
+
+#[test]
+fn archive_pass_skips_young_transcripts_without_reading_their_metadata() {
+    let root = tempfile::tempdir().unwrap();
+    let agent = root.path().join("agent");
+    let directory = agent.join("sessions/project");
+    fs::create_dir_all(&directory).unwrap();
+    let young = directory.join("young.jsonl");
+    fs::write(&young, SESSION).unwrap();
+    let db = JsString::from(root.path().join("control.db").to_str().unwrap());
+    let young_path = JsString::from(young.to_str().unwrap());
+    assert!(index_transcript(&db, &young_path, &|| Ok(())).unwrap());
+    // An unreadable metadata row makes any read of this transcript's metadata fail.
+    rusqlite::Connection::open(encode_node_utf8(&db))
+        .unwrap()
+        .execute(
+            "UPDATE session_metadata SET message_count = 'unreadable' WHERE session_path = ?",
+            [young.to_str().unwrap()],
+        )
+        .unwrap();
+    assert!(read_session_metadata(&db, &young_path).is_err());
+    let sessions = JsString::from(agent.join("sessions").to_str().unwrap());
+    let options = IdleSessionArchiveOptions {
+        agent_dir: Some(JsString::from(agent.to_str().unwrap())),
+        now: None,
+        current_session_path: None,
+    };
+
+    let result = archive_pass(&db, &sessions, &options, &|| Ok(())).unwrap();
+
+    assert_eq!(result.errors, Vec::<JsString>::new());
+    assert_eq!(result.archived_paths, Vec::<JsString>::new());
+    assert_eq!(fs::read_to_string(&young).unwrap(), SESSION);
+}
