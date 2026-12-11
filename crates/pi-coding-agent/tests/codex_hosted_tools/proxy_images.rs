@@ -1,0 +1,120 @@
+use super::*;
+use http_body_util::{BodyExt, Full};
+use hyper::body::{Bytes, Incoming};
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Request, Response};
+use hyper_util::rt::TokioIo;
+use std::convert::Infallible;
+use std::time::Duration;
+use tokio::net::TcpListener;
+
+const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+
+async fn serve_image_request(listener: TcpListener, status: u16, body: String) {
+    let (socket, _) = listener.accept().await.unwrap();
+    let service = service_fn(|request: Request<Incoming>| async {
+        assert_eq!(request.method(), "POST");
+        assert_eq!(request.uri(), "/custom/v1/images/generations");
+        assert_eq!(request.headers()["authorization"], "Bearer proxy-key");
+        assert_eq!(request.headers().get_all("authorization").iter().count(), 1);
+        assert_eq!(request.headers()["x-route"], "pool");
+        assert_eq!(request.headers()["content-type"], "application/json");
+        let bytes = request.into_body().collect().await.unwrap().to_bytes();
+        let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            payload,
+            serde_json::json!({
+                "model": "gpt-image-2", "prompt": "Blue sail", "output_format": "png", "response_format": "b64_json"
+            })
+        );
+        Ok::<_, Infallible>(
+            Response::builder()
+                .status(status)
+                .header("content-type", "application/json")
+                .body(Full::new(Bytes::from(body.clone())))
+                .unwrap(),
+        )
+    });
+    http1::Builder::new()
+        .keep_alive(false)
+        .serve_connection(TokioIo::new(socket), service)
+        .await
+        .unwrap();
+}
+
+async fn generate(
+    output: &std::path::Path,
+    status: u16,
+    body: serde_json::Value,
+) -> Result<pi_agent_core::AgentToolResult, JsString> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut model = model_with("openai-completions", "proxy");
+    model.base_url = format!("http://{}/custom/v1/", listener.local_addr().unwrap()).into();
+    let server = tokio::spawn(serve_image_request(listener, status, body.to_string()));
+    let runtime = create_extension_runtime();
+    let extension = load_image_gen(&runtime, ImageGenerationToolOptions::default()).await;
+    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
+    registry
+        .register_provider(
+            "proxy",
+            ProviderConfigInput {
+                api_key: Some("proxy-key".into()),
+                auth_header: Some(true),
+                headers: Some([("X-Route".to_owned(), "pool".into())].into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut options = HarnessOptions::new(output.to_str().unwrap());
+    options.model_registry = Some(Arc::new(registry));
+    options.model = Some(model);
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let tool = extension.read().tools.get("image_gen").unwrap().definition.clone();
+    let call = (tool.execute)(
+        "proxy".to_owned(),
+        json!({"prompt":"  Blue sail  "}),
+        None,
+        None,
+        Some(harness.context()),
+    );
+    let (result, served) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(call, server) })
+        .await
+        .unwrap();
+    served.unwrap();
+    result.map_err(|error| error.message)
+}
+
+#[tokio::test]
+async fn image_generation_posts_to_proxy_and_saves_png() {
+    let output = tempfile::tempdir().unwrap();
+    let body = serde_json::json!({"data":[{"b64_json":PNG}]});
+    let result = generate(output.path(), 200, body).await.unwrap();
+    let path = text_of(&result).to_utf8().unwrap();
+    let path = std::path::Path::new(path.strip_prefix("Generated image: ").unwrap());
+    assert_eq!(path.parent(), Some(output.path()));
+    assert_eq!(
+        std::fs::read(path).unwrap(),
+        pi_js_compat::base64::buffer_from_base64(PNG)
+    );
+    assert_eq!(
+        result.content[1],
+        TextOrImageContent::Image(ImageContent::new(PNG, "image/png"))
+    );
+}
+
+#[tokio::test]
+async fn image_generation_reports_proxy_quota_and_missing_image_without_saving() {
+    let output = tempfile::tempdir().unwrap();
+    let body = serde_json::json!({"error":{"message":"Image pool exhausted"}});
+    let error = generate(output.path(), 429, body).await.unwrap_err().to_utf8().unwrap();
+    assert!(
+        error.contains("429") && error.contains("Image pool exhausted"),
+        "{error}"
+    );
+    let missing = generate(output.path(), 200, serde_json::json!({"data":[]}))
+        .await
+        .unwrap_err();
+    assert_eq!(missing, "OpenAI hosted image generation returned no image");
+    assert_eq!(std::fs::read_dir(output.path()).unwrap().count(), 0);
+}

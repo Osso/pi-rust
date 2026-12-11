@@ -130,6 +130,15 @@ impl SdkClient {
         Box::pin(async move { self.send_json("/chat/completions", params, signal).await })
     }
 
+    /// Non-streaming Images API generation.
+    pub async fn generate_image(
+        &self,
+        params: JsValue,
+        signal: Option<AbortSignal>,
+    ) -> Result<SdkJsonResponse, ProviderRequestError<CallbackError>> {
+        self.send_json("/images/generations", params, signal).await
+    }
+
     /// `client.responses.create(params, { stream: true }).withResponse()`.
     pub fn create_response_stream(
         &self,

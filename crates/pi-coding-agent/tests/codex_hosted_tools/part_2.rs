@@ -372,6 +372,56 @@ async fn image_generation_validates_prompt_and_model() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn image_generation_missing_proxy_auth_does_not_use_configured_codex() {
+    let run_generation: RunImageGeneration = Arc::new(|_, _| panic!("missing proxy auth must stop generation"));
+    let runtime = create_extension_runtime();
+    let extension = load_image_gen(
+        &runtime,
+        ImageGenerationToolOptions {
+            run_generation: Some(run_generation),
+            timeout_ms: None,
+        },
+    )
+    .await;
+    let auth = AuthStorage::in_memory(oauth_auth("openai-codex", "test-key").unwrap());
+    let registry = ModelRegistry::in_memory(auth).unwrap();
+    registry
+        .register_provider(
+            "proxy",
+            ProviderConfigInput {
+                auth_header: Some(true),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(model_with("openai-responses", "proxy"));
+    options.model_registry = Some(Arc::new(registry));
+    options.settings = json!({"enabledModels": ["openai-codex/gpt-6.1-terra"]})
+        .as_object()
+        .cloned();
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let tool = extension
+        .read()
+        .tools
+        .get("image_gen")
+        .expect("tool")
+        .definition
+        .clone();
+
+    let error = (tool.execute)(
+        "call-1".to_owned(),
+        json!({"prompt": "circle"}),
+        None,
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.message, "No API key found for \"proxy\"");
+}
+
+#[tokio::test(start_paused = true)]
 async fn image_generation_reports_timeout_after_provider_generic_abort() {
     let run_generation: RunImageGeneration = Arc::new(|request, _ctx| {
         Box::pin(async move {

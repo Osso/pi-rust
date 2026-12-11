@@ -9,8 +9,11 @@ use super::hosted_request::{
 use std::sync::Arc;
 
 use pi_agent_core::AgentToolResult;
+use pi_ai::api::missing_api_key::missing_api_key_message;
+use pi_ai::api::openai_sdk::{SdkClient, SdkClientConfig, format_request_error};
 use pi_ai::request::{BoxFuture, ProviderRequestOptions};
 use pi_ai::types::{ImageContent, Model, ProviderEnv, ProviderHeaders, TextContent, TextOrImageContent};
+use pi_ai::utils::node_http_proxy::proxy_fetch;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::node_fs::node_file_write_error_record;
@@ -95,6 +98,11 @@ fn is_function_image_generation_tool(value: &Value) -> bool {
 }
 
 fn resolve_image_generation_model(ctx: &ExtensionContext) -> Result<Model, HandlerError> {
+    if let Some(model) = ctx.model()?
+        && model.provider == "proxy"
+    {
+        return Ok(model);
+    }
     resolve_hosted_model(
         ctx,
         is_openai_hosted_image_generation_model,
@@ -174,7 +182,48 @@ fn hosted_image_generation_provider_options(request: &ImageGenerationRequest) ->
     }
 }
 
-async fn run_hosted_image_generation(request: ImageGenerationRequest) -> Result<ImageContent, JsString> {
+async fn generate_proxy_image(request: ImageGenerationRequest) -> Result<ImageContent, JsString> {
+    let api_key = request
+        .api_key
+        .filter(|key| !key.is_empty())
+        .ok_or_else(|| missing_api_key_message(&request.model.provider))?;
+    let client = SdkClient::new(SdkClientConfig {
+        api_key,
+        base_url: request.model.base_url,
+        default_headers: request.headers.unwrap_or_default(),
+        timeout_ms: None,
+        fetch: Some(proxy_fetch(request.env)),
+    });
+    let params = js_json!({
+        "model": "gpt-image-2",
+        "prompt": request.prompt,
+        "output_format": "png",
+        "response_format": "b64_json"
+    });
+    let response = client
+        .generate_image(params, request.signal)
+        .await
+        .map_err(|error| format_request_error(&error, Some("Proxy image generation failed")))?;
+    let image = response
+        .data
+        .get("data")
+        .and_then(Value::as_array)
+        .and_then(|items| items.first())
+        .ok_or(NO_IMAGE_MESSAGE)?;
+    let encoded = image
+        .get("b64_json")
+        .and_then(Value::as_string)
+        .ok_or(NO_IMAGE_MESSAGE)?;
+    Ok(ImageContent::new(
+        encoded.to_utf8().map_err(|_| NO_IMAGE_MESSAGE)?,
+        "image/png",
+    ))
+}
+
+async fn run_image_generation(request: ImageGenerationRequest) -> Result<ImageContent, JsString> {
+    if request.model.provider == "proxy" {
+        return generate_proxy_image(request).await;
+    }
     let context = single_prompt_context(
         "Generate the requested image. Use the hosted image generation tool and return the generated image.",
         request.prompt.clone(),
@@ -207,12 +256,12 @@ pub fn create_image_generation_tool_definition(options: &ImageGenerationToolOpti
     let run_generation = options
         .run_generation
         .clone()
-        .unwrap_or_else(|| Arc::new(|request, _ctx| Box::pin(run_hosted_image_generation(request))));
+        .unwrap_or_else(|| Arc::new(|request, _ctx| Box::pin(run_image_generation(request))));
     let timeout_ms = options.timeout_ms.unwrap_or(DEFAULT_IMAGE_GENERATION_TIMEOUT_MS);
     ToolDefinition {
         name: "image_gen".to_owned(),
         label: "Image Generation".into(),
-        description: "Generate an image using the OpenAI Responses hosted image generation tool.".into(),
+        description: "Generate a PNG through the active proxy or a logged-in Codex model.".into(),
         prompt_snippet: Some("Generate an image from a detailed prompt.".into()),
         prompt_guidelines: Some(vec![
             "Use image_gen when the user asks to create a new image.".into(),

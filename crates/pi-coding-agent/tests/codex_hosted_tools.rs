@@ -184,3 +184,6 @@ mod part_1;
 
 #[path = "codex_hosted_tools/part_2.rs"]
 mod part_2;
+
+#[path = "codex_hosted_tools/proxy_images.rs"]
+mod proxy_images;
