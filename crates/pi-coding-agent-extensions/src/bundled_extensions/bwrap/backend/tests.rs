@@ -99,7 +99,10 @@ fn invocation_keeps_raw_cwd_command_and_environment_until_spawn() {
         env: Some(env),
         extra_read_only_paths: None,
         home_dir: None,
-        profile: BwrapSandboxProfile(SandboxProfileName::WorkspaceWrite),
+        profile: BwrapSandboxProfile {
+            filesystem: SandboxProfileName::WorkspaceWrite,
+            network_disabled: false,
+        },
     })
     .unwrap();
     assert_eq!(invocation.command, command);
@@ -110,11 +113,109 @@ fn invocation_keeps_raw_cwd_command_and_environment_until_spawn() {
 
 #[test]
 fn resolves_profiles() {
-    assert!(resolve_bwrap_sandbox_profile(SandboxProfileName::FullAccess).is_none());
+    assert!(resolve_bwrap_sandbox_profile(SandboxProfileName::FullAccess, false).is_none());
     assert_eq!(
-        resolve_bwrap_sandbox_profile(SandboxProfileName::ReadOnly),
-        Some(BwrapSandboxProfile(SandboxProfileName::ReadOnly))
+        resolve_bwrap_sandbox_profile(SandboxProfileName::ReadOnly, false),
+        Some(BwrapSandboxProfile {
+            filesystem: SandboxProfileName::ReadOnly,
+            network_disabled: false,
+        })
     );
+    // Full access without network still hides the host filesystem: its sockets and control DB
+    // would let a tool start networked work outside the sandbox.
+    assert_eq!(
+        resolve_bwrap_sandbox_profile(SandboxProfileName::FullAccess, true),
+        Some(BwrapSandboxProfile {
+            filesystem: SandboxProfileName::WorkspaceWrite,
+            network_disabled: true,
+        })
+    );
+    assert_eq!(
+        resolve_bwrap_sandbox_profile(SandboxProfileName::ReadOnly, true).map(BwrapSandboxProfile::label),
+        Some("read-only, network off".into())
+    );
+}
+
+fn invocation_for(profile: BwrapSandboxProfile, cwd: &JsString) -> BwrapInvocation {
+    build_bwrap_invocation(&BwrapInvocationOptions {
+        bwrap_command: "bwrap".into(),
+        command: vec!["/bin/true".into()],
+        cwd: cwd.clone(),
+        env: Some(IndexMap::from([
+            ("PATH".into(), "/custom/bin".into()),
+            ("SECRET_TOKEN".into(), "kept".into()),
+        ])),
+        extra_read_only_paths: None,
+        home_dir: Some(cwd.clone()),
+        profile,
+    })
+    .unwrap()
+}
+
+/// `--unshare-all` gives the sandbox a private network namespace unless `--share-net` re-joins the
+/// host network: a network-disabled sandbox omits it, an enabled one keeps it in the same place.
+#[test]
+fn network_disabled_sandbox_omits_share_net_and_resolver_mount() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = JsString::from(root.path().to_str().unwrap());
+    let profile = |network_disabled| BwrapSandboxProfile {
+        filesystem: SandboxProfileName::WorkspaceWrite,
+        network_disabled,
+    };
+    let enabled = invocation_for(profile(false), &cwd).argv;
+    assert_eq!(
+        enabled[..4],
+        ["--die-with-parent", "--unshare-all", "--share-net", "--clearenv"].map(JsString::from)
+    );
+    let disabled = invocation_for(profile(true), &cwd).argv;
+    assert_eq!(
+        disabled[..3],
+        ["--die-with-parent", "--unshare-all", "--clearenv"].map(JsString::from)
+    );
+    assert!(!disabled.contains(&"--share-net".into()));
+    // Apart from `--share-net` and the resolver mount the filesystem sandbox is unchanged.
+    let resolver_free: Vec<JsString> = enabled
+        .iter()
+        .filter(|argument| **argument != "--share-net")
+        .cloned()
+        .collect();
+    let resolver = std::fs::canonicalize("/etc/resolv.conf")
+        .ok()
+        .map(|path| JsString::from(path.to_str().unwrap()));
+    let without_resolver: Vec<JsString> = match resolver.filter(|path| !path.starts_with("/etc/")) {
+        Some(path) => strip_ro_bind(&resolver_free, &path),
+        None => resolver_free,
+    };
+    assert_eq!(strip_parent_dirs(&disabled), strip_parent_dirs(&without_resolver));
+    assert_eq!(invocation_for(profile(true), &cwd).env.get("SECRET_TOKEN"), None);
+}
+
+fn strip_ro_bind(argv: &[JsString], path: &JsString) -> Vec<JsString> {
+    let mut stripped = Vec::new();
+    let mut index = 0;
+    while index < argv.len() {
+        if argv[index] == "--ro-bind" && argv.get(index + 1) == Some(path) {
+            index += 3;
+        } else {
+            stripped.push(argv[index].clone());
+            index += 1;
+        }
+    }
+    stripped
+}
+
+fn strip_parent_dirs(argv: &[JsString]) -> Vec<JsString> {
+    let mut stripped = Vec::new();
+    let mut index = 0;
+    while index < argv.len() {
+        if argv[index] == "--dir" && argv.get(index + 1).is_some_and(|dir| *dir != SANDBOX_HOME) {
+            index += 2;
+        } else {
+            stripped.push(argv[index].clone());
+            index += 1;
+        }
+    }
+    stripped
 }
 
 #[test]
@@ -190,7 +291,10 @@ fn runner_starts_when_pyvenv_home_is_a_symlinked_runtime_alias() {
         bwrap_command: "bwrap".into(),
         cwd: text(&path("work")).into(),
         extra_read_only_paths: None,
-        profile: BwrapSandboxProfile(SandboxProfileName::WorkspaceWrite),
+        profile: BwrapSandboxProfile {
+            filesystem: SandboxProfileName::WorkspaceWrite,
+            network_disabled: false,
+        },
         runner_args: Vec::new(),
         runner_command: text(&path("venv/bin/runner")).into(),
         runner_env: Some(IndexMap::from([("PATH".into(), "/usr/bin:/bin".into())])),

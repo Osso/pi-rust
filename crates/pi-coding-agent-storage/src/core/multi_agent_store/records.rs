@@ -321,6 +321,8 @@ pub struct AgentNode {
     pub model: Option<AgentModel>,
     pub account: Option<AgentAccount>,
     pub permission: AgentPermission,
+    /// Set when the agent was spawned with `networkAccess: "disabled"`; absent means enabled.
+    pub network_access: Option<NetworkAccess>,
     pub slot: Option<AgentSlot>,
     pub transcript: Option<AgentTranscriptMetadata>,
     pub event_stream: Option<AgentEventStreamMetadata>,
@@ -366,6 +368,7 @@ pub(super) fn agent_node_json(agent: &AgentNode) -> JsValue {
         "model": agent.model,
         "account": agent.account,
         "permission": agent.permission,
+        "networkAccess": agent.network_access,
         "slot": agent.slot,
         "transcript": agent.transcript,
         "eventStream": agent.event_stream,
@@ -385,6 +388,7 @@ pub(super) fn agent_node_json(agent: &AgentNode) -> JsValue {
         ("worktree", agent.worktree.is_some()),
         ("model", agent.model.is_some()),
         ("account", agent.account.is_some()),
+        ("networkAccess", agent.network_access.is_some()),
         ("slot", agent.slot.is_some()),
         ("transcript", agent.transcript.is_some()),
         ("eventStream", agent.event_stream.is_some()),
@@ -445,6 +449,7 @@ fn take_agent_definition_fields<E: serde::de::Error>(object: &mut JsObject) -> R
         model: take_native_field(object, "model")?,
         account: take_native_field(object, "account")?,
         permission: take_native_field(object, "permission")?,
+        network_access: take_native_field(object, "networkAccess")?,
         slot: None,
         transcript: None,
         event_stream: None,
@@ -472,6 +477,13 @@ fn take_agent_runtime_fields<E: serde::de::Error>(node: &mut AgentNode, object: 
     Ok(())
 }
 
+/// Network access requested for a spawned agent's tools; only the restriction is representable.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkAccess {
+    Disabled,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentOrigin {
@@ -490,6 +502,8 @@ pub struct SpawnAgent {
     pub origin: Option<AgentOrigin>,
     pub cwd: JsString,
     pub permission: AgentPermission,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub network_access: Option<NetworkAccess>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub worktree: Option<AgentWorktree>,
     #[serde(skip_serializing_if = "Option::is_none")]

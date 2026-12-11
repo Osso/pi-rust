@@ -26,9 +26,9 @@ pub use metadata_reads::{
     mark_session_root_indexed, read_session_metadata,
 };
 pub use metadata_writes::{
-    clear_session_sandbox_profile, read_session_goal, read_session_sandbox_profile, write_session_goal,
-    write_session_metadata, write_session_metadata_batch, write_session_model, write_session_sandbox_profile,
-    write_session_thinking_level,
+    clear_session_sandbox_profile, read_session_goal, read_session_network_disabled, read_session_sandbox_profile,
+    write_session_goal, write_session_metadata, write_session_metadata_batch, write_session_model,
+    write_session_network_disabled, write_session_sandbox_profile, write_session_thinking_level,
 };
 pub use names::{read_session_name_state, write_session_name};
 pub use session_paths::{

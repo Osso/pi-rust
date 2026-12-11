@@ -113,6 +113,7 @@ fn agent_node(id: &str, parent: Option<&str>, lifecycle: AgentLifecycle) -> Agen
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: None,
         transcript: None,
         event_stream: None,

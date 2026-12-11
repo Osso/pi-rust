@@ -432,6 +432,13 @@ fn resolve_session_model(
             .as_ref()
             .and_then(|settings| settings.sandbox_profile),
     );
+    // Monotonic: a persisted restriction is applied, a live one is never cleared.
+    if persisted_settings
+        .as_ref()
+        .is_some_and(|settings| settings.network_disabled)
+    {
+        lock(settings_manager).disable_session_network();
+    }
 
     let saved_model = persisted_session_model(persisted_settings.as_ref()).or_else(|| existing_session_model.cloned());
     let (model, model_fallback_message) = select_session_model(

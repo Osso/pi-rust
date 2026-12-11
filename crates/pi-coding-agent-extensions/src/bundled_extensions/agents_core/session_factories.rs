@@ -106,6 +106,7 @@ pub fn validate_goal_objective(prompt: impl Into<JsString>) -> GoalObjectiveVali
 }
 
 const GOAL_EXTENSION_PATH: &str = "<first-party:goal>";
+const BWRAP_EXTENSION_PATH: &str = "<first-party:bwrap>";
 const CHILD_AGENT_CONTROL_TOOL_NAMES: [&str; 5] = [
     "ask_questions",
     "contact_parent",
@@ -258,11 +259,19 @@ fn create_child_agent_session_options(
     let parent_session_id = session_manager.get_session_id();
     let settings_manager =
         create_child_settings_manager(&input.agent.cwd, &input.ctx, input.options.agent_dir.as_ref())?;
+    let extension_factories = resolve_child_extension_factories(input.options.extension_factories.as_ref());
+    if input.agent.network_access.is_some() {
+        require_bwrap_extension(&extension_factories)?;
+        settings_manager
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .disable_session_network();
+    }
     Ok(CreateAgentSessionOptions {
         agent_dir: input.options.agent_dir.clone(),
         cwd: Some(input.agent.cwd.clone()),
         exclude_tools: Some(child_excluded_tool_names()),
-        extension_factories: resolve_child_extension_factories(input.options.extension_factories.as_ref()),
+        extension_factories,
         model: resolve_child_model(profile.model, &input.ctx)?,
         model_registry: Some((*input.ctx.model_registry().map_err(|error| error.message)?).clone()),
         custom_tool_definitions: create_child_tool_definitions(
@@ -304,9 +313,48 @@ fn child_excluded_tool_names() -> Vec<String> {
         .collect()
 }
 
+/// Without the bwrap extension the child's bash and Pyrun would run on the host network.
+fn require_bwrap_extension(extension_factories: &[InlineExtension]) -> Result<(), JsString> {
+    let has_bwrap = extension_factories.iter().any(|factory| {
+        factory
+            .explicit_extension_path()
+            .is_some_and(|path| *path == *BWRAP_EXTENSION_PATH)
+    });
+    if has_bwrap {
+        Ok(())
+    } else {
+        Err("spawn_agent networkAccess \"disabled\" requires the bwrap extension".into())
+    }
+}
+
+/// Persists `networkAccess: "disabled"` in the parent's control database before the child session
+/// exists, so the session restore and every later reopen or attach keep it.
+fn persist_child_network_restriction(input: &mut CreateBoundChildSessionInput) -> Result<(), JsString> {
+    if input.agent.network_access.is_none() {
+        return Ok(());
+    }
+    // A reopened session already names its database; a new child uses its parent's.
+    if input.session_manager.get_metadata_control_db_path().is_none() {
+        let control_db_path = input.ctx.control_db_path().map_err(|error| error.message)?;
+        input
+            .session_manager
+            .set_metadata_control_db_path(control_db_path.as_ref(), Default::default())
+            .map_err(|error| error.message().clone())?;
+    }
+    let persisted = input
+        .session_manager
+        .persist_session_network_disabled()
+        .map_err(|error| error.message().clone())?;
+    if !persisted {
+        return Err("spawn_agent networkAccess \"disabled\" requires a persisted child session".into());
+    }
+    Ok(())
+}
+
 async fn create_bound_child_session(
-    input: CreateBoundChildSessionInput,
+    mut input: CreateBoundChildSessionInput,
 ) -> Result<Arc<dyn ChildAgentSession>, pi_js_compat::js_json::JsString> {
+    persist_child_network_restriction(&mut input)?;
     let session_options = create_child_agent_session_options(&input)?;
     let session = (input.options.create_session)(session_options).await?;
     session.bind_extensions().await?;

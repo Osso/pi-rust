@@ -32,12 +32,29 @@ const PYTHON_LIBRARY_DIRECTORIES: [&str; 2] = ["lib", "lib64"];
 const READ_ONLY_SYSTEM_PATHS: [&str; 7] = ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/etc", "/nix"];
 const REQUIRED_SYSTEM_SYMLINKS: [&str; 1] = ["/etc/resolv.conf"];
 
+/// The sandbox one tool call runs in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BwrapSandboxProfile(pub SandboxProfileName);
+pub struct BwrapSandboxProfile {
+    /// Filesystem view. A network-disabled full-access session gets `WorkspaceWrite`: the whole
+    /// host filesystem exposes host sockets (D-Bus `systemd-run --user`, the pi server socket) and
+    /// the control DB, through which a tool could start networked work outside the sandbox.
+    pub filesystem: SandboxProfileName,
+    /// Set for a `networkAccess: "disabled"` session: the sandbox gets a private network namespace.
+    pub network_disabled: bool,
+}
 
 impl BwrapSandboxProfile {
     pub fn as_str(self) -> &'static str {
-        self.0.as_str()
+        self.filesystem.as_str()
+    }
+
+    /// Status text: the filesystem profile, plus `network off` when disabled.
+    pub fn label(self) -> JsString {
+        if self.network_disabled {
+            js_format!("{}, network off", self.as_str())
+        } else {
+            self.as_str().into()
+        }
     }
 }
 
@@ -59,12 +76,23 @@ pub struct BwrapInvocation {
     pub env: IndexMap<JsString, JsString>,
 }
 
-/// `resolveBwrapSandboxProfile`.
-pub fn resolve_bwrap_sandbox_profile(profile: SandboxProfileName) -> Option<BwrapSandboxProfile> {
-    if profile == SandboxProfileName::FullAccess {
+/// `resolveBwrapSandboxProfile`: no sandbox only for full access with network.
+pub fn resolve_bwrap_sandbox_profile(
+    profile: SandboxProfileName,
+    network_disabled: bool,
+) -> Option<BwrapSandboxProfile> {
+    if profile == SandboxProfileName::FullAccess && !network_disabled {
         None
     } else {
-        Some(BwrapSandboxProfile(profile))
+        let filesystem = if profile == SandboxProfileName::FullAccess {
+            SandboxProfileName::WorkspaceWrite
+        } else {
+            profile
+        };
+        Some(BwrapSandboxProfile {
+            filesystem,
+            network_disabled,
+        })
     }
 }
 
@@ -112,7 +140,8 @@ fn build_bwrap_arguments(
     cwd: &JsString,
     sandbox_env: &IndexMap<JsString, JsString>,
 ) -> Result<Vec<JsString>, JsString> {
-    let mut arguments = build_bwrap_base_arguments();
+    let network_disabled = options.profile.network_disabled;
+    let mut arguments = build_bwrap_base_arguments(network_disabled);
     for (key, value) in sandbox_env {
         arguments.push("--setenv".into());
         arguments.push(key.into());
@@ -123,8 +152,9 @@ fn build_bwrap_arguments(
             arguments.extend(["--ro-bind", system_path, system_path].into_iter().map(JsString::from));
         }
     }
-    for path in REQUIRED_SYSTEM_SYMLINKS {
-        arguments.extend(build_resolved_read_only_mount_arguments(&path.into(), cwd)?);
+    // DNS configuration is useless without a network.
+    for path in REQUIRED_SYSTEM_SYMLINKS.iter().filter(|_| !network_disabled) {
+        arguments.extend(build_resolved_read_only_mount_arguments(&(*path).into(), cwd)?);
     }
     for path in options.extra_read_only_paths.as_deref().unwrap_or_default() {
         arguments.extend(build_read_only_mount_arguments(path, cwd)?);
@@ -144,24 +174,25 @@ fn build_bwrap_arguments(
     Ok(arguments)
 }
 
-fn build_bwrap_base_arguments() -> Vec<JsString> {
-    [
-        "--die-with-parent",
-        "--unshare-all",
-        "--share-net",
-        "--clearenv",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--tmpfs",
-        "/tmp",
-        "--dir",
-        SANDBOX_HOME,
-    ]
-    .into_iter()
-    .map(JsString::from)
-    .collect()
+fn build_bwrap_base_arguments(network_disabled: bool) -> Vec<JsString> {
+    // `--unshare-all` includes the network namespace; `--share-net` re-joins the host network.
+    let share_net: &[&str] = if network_disabled { &[] } else { &["--share-net"] };
+    ["--die-with-parent", "--unshare-all"]
+        .iter()
+        .chain(share_net)
+        .chain(&[
+            "--clearenv",
+            "--dev",
+            "/dev",
+            "--proc",
+            "/proc",
+            "--tmpfs",
+            "/tmp",
+            "--dir",
+            SANDBOX_HOME,
+        ])
+        .map(|argument| JsString::from(*argument))
+        .collect()
 }
 
 pub struct SandboxedBashOperations {
@@ -608,7 +639,7 @@ fn build_workspace_mount_arguments(workspace: &JsString, profile: BwrapSandboxPr
     if !exists_sync(workspace) {
         return Vec::new();
     }
-    let bind_mode = if profile.0 == SandboxProfileName::WorkspaceWrite {
+    let bind_mode = if profile.filesystem == SandboxProfileName::WorkspaceWrite {
         "--bind"
     } else {
         "--ro-bind"
@@ -625,7 +656,7 @@ fn build_git_mount_arguments(
     profile: BwrapSandboxProfile,
     home_dir: Option<&JsString>,
 ) -> Result<Vec<JsString>, JsString> {
-    let writable = profile.0 == SandboxProfileName::WorkspaceWrite;
+    let writable = profile.filesystem == SandboxProfileName::WorkspaceWrite;
     let mut mounts = find_git_mounts(Path::new(&encode_node_utf8(cwd)));
     if writable {
         let home = match home_dir {

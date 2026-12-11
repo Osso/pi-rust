@@ -63,6 +63,7 @@ pub(super) fn running_agent(id: &str) -> pi_coding_agent::core::multi_agent_stor
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: None,
         transcript: None,
         event_stream: None,

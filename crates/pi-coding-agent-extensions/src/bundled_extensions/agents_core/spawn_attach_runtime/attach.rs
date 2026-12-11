@@ -184,6 +184,7 @@ fn build_attachment_spawn(
         model,
         parent_id: params.parent_id.clone(),
         permission: build_attached_session_permission(store, params.parent_id.as_ref()),
+        network_access: None,
         transcript: Some(crate::core::multi_agent_store::AgentTranscriptMetadata {
             session_id: target.session_id.clone(),
             path: Some(target.path.clone()),

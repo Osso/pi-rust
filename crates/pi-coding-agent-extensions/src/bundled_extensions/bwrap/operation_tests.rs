@@ -17,7 +17,10 @@ fn worker_invocation_keeps_raw_workspace_and_payload_units_until_argv() {
     let params = SandboxParams {
         bwrap_command: "bwrap".into(),
         cwd: cwd.clone(),
-        profile: BwrapSandboxProfile(SandboxProfileName::ReadOnly),
+        profile: BwrapSandboxProfile {
+            filesystem: SandboxProfileName::ReadOnly,
+            network_disabled: false,
+        },
     };
     let invocation = build_sandbox_worker_invocation(&params, "readFile", &path_payload(&path)).unwrap();
     let wire = invocation.argv.last().unwrap();
@@ -144,7 +147,10 @@ fn unavailable_sandbox(directory: &Path) -> (SandboxParams, String) {
         SandboxParams {
             bwrap_command: command.into(),
             cwd: JsString::from(directory.to_str().expect("utf-8 test path")),
-            profile: BwrapSandboxProfile(SandboxProfileName::ReadOnly),
+            profile: BwrapSandboxProfile {
+                filesystem: SandboxProfileName::ReadOnly,
+                network_disabled: false,
+            },
         },
         expected,
     )
@@ -225,7 +231,10 @@ fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     let params = SandboxParams {
         bwrap_command: "bwrap".into(),
         cwd: workspace.clone(),
-        profile: BwrapSandboxProfile(SandboxProfileName::ReadOnly),
+        profile: BwrapSandboxProfile {
+            filesystem: SandboxProfileName::ReadOnly,
+            network_disabled: false,
+        },
     };
     let invocation = build_sandbox_worker_invocation(&params, "readText", &worker_payload).unwrap();
     let wire = invocation.argv.last().unwrap();
@@ -406,7 +415,10 @@ async fn signalled_worker_reports_null_exit_code() {
     let params = SandboxParams {
         bwrap_command: fake.to_str().unwrap().into(),
         cwd: directory.path().to_str().unwrap().into(),
-        profile: BwrapSandboxProfile(SandboxProfileName::ReadOnly),
+        profile: BwrapSandboxProfile {
+            filesystem: SandboxProfileName::ReadOnly,
+            network_disabled: false,
+        },
     };
     let error = run_json_in_sandbox(&params, "stat", path_payload(&"/fixture".into()), None)
         .await

@@ -8,7 +8,14 @@ pub(super) enum SpawnValidation {
 }
 
 pub(super) fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<SpawnValidation, HandlerError> {
-    let params = require_spawn_agent_params(&input.params)?;
+    let mut params = require_spawn_agent_params(&input.params)?;
+    // Descendants never regain network access: a disabled requester disables every child it spawns.
+    if input.ctx.is_network_disabled()? {
+        params.network_access = Some(NetworkAccess::Disabled);
+    }
+    if params.network_access.is_some() && params.host.is_some() {
+        return Err(HandlerError::new(NETWORK_DISABLED_HOST_ERROR));
+    }
     let ConsultationAdmission {
         parent_id: consultation_parent,
         reservation: consultation_reservation,
@@ -64,6 +71,7 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
     }
     let host = remote_host_target(object.get("host"), "spawn_agent").map_err(HandlerError::new)?;
     validate_grant_host_access(object.get("grantHostAccess"), host.is_some())?;
+    validate_network_access(object.get("networkAccess"))?;
     if host.is_some()
         && object
             .get("context")
@@ -78,6 +86,18 @@ fn require_spawn_agent_params(params: &Value) -> Result<SpawnAgentParams, Handle
         pi_js_compat::js_json::from_value(params).map_err(|error| HandlerError::new(error.to_string()))?;
     validated.host = host;
     Ok(validated)
+}
+
+const NETWORK_ACCESS_ERROR: &str = "spawn_agent networkAccess must be \"disabled\"";
+const NETWORK_DISABLED_HOST_ERROR: &str = "spawn_agent networkAccess \"disabled\" is not supported with host=";
+
+/// Absent or null keeps network access; `"disabled"` is the only other accepted value.
+fn validate_network_access(value: Option<&Value>) -> Result<(), HandlerError> {
+    match value {
+        None => Ok(()),
+        Some(value) if value.is_null() || value.as_string().is_some_and(|value| value == "disabled") => Ok(()),
+        Some(_) => Err(HandlerError::new(NETWORK_ACCESS_ERROR)),
+    }
 }
 
 fn validate_grant_host_access(grant: Option<&Value>, remote: bool) -> Result<(), HandlerError> {

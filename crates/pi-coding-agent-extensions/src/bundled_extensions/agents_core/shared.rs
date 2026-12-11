@@ -174,6 +174,7 @@ pub fn empty_agent(agent_id: impl Into<JsString>) -> AgentSnapshot {
         model: None,
         account: None,
         permission: narrowed_on_request_permission(),
+        network_access: None,
         slot: None,
         transcript: None,
         event_stream: None,

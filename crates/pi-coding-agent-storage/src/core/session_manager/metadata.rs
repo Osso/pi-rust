@@ -61,6 +61,8 @@ impl SessionManager {
         };
         let sandbox_profile =
             read_session_sandbox_profile(control_db_path, session_file, &self.session_id).map_err(control_db_error)?;
+        let network_disabled =
+            read_session_network_disabled(control_db_path, session_file, &self.session_id).map_err(control_db_error)?;
         let Some(metadata) = read_session_metadata(control_db_path, session_file).map_err(control_db_error)? else {
             return Ok(None);
         };
@@ -76,6 +78,7 @@ impl SessionManager {
         Ok(Some(PersistedSessionSettings {
             model,
             sandbox_profile,
+            network_disabled,
             thinking_level: metadata.thinking_level.map(Into::into),
         }))
     }
@@ -145,6 +148,19 @@ impl SessionManager {
             None => clear_session_sandbox_profile(&control_db_path, &session_file, &self.session_id)
                 .map_err(control_db_error)?,
         }
+        Ok(true)
+    }
+
+    /// Persists that this session's tools run without network access. Returns `false` for an
+    /// unpersisted session.
+    pub fn persist_session_network_disabled(&mut self) -> Result<bool, SessionManagerError> {
+        let Some((control_db_path, session_file)) = self.metadata_target() else {
+            return Ok(false);
+        };
+        let (control_db_path, session_file) = (control_db_path.clone(), session_file.clone());
+        self.persist_for_recovery()?;
+        self.write_metadata_snapshot()?;
+        write_session_network_disabled(&control_db_path, &session_file, &self.session_id).map_err(control_db_error)?;
         Ok(true)
     }
 

@@ -379,6 +379,16 @@ impl ExtensionContext {
         self.read(|state| state.settings_manager.clone())
     }
 
+    /// Whether this session's tools must run without network access (`networkAccess: "disabled"`).
+    pub fn is_network_disabled(&self) -> Result<bool, HandlerError> {
+        Ok(self.settings_manager()?.is_some_and(|settings| {
+            settings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_session_network_disabled()
+        }))
+    }
+
     pub fn control_db_path(&self) -> Result<Option<JsString>, HandlerError> {
         self.callback(|state| Arc::clone(&state.get_control_db_path_fn))
     }

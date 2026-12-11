@@ -54,6 +54,22 @@ impl AgentSession {
         Ok(())
     }
 
+    /// Configured exclusions plus, for a `networkAccess: "disabled"` session, the tools bwrap
+    /// cannot contain.
+    fn excluded_tool_names(&self) -> Option<HashSet<String>> {
+        let network_disabled = lock(&self.inner.settings_manager).is_session_network_disabled();
+        if !network_disabled {
+            return self.inner.excluded_tool_names.clone();
+        }
+        let mut excluded = self.inner.excluded_tool_names.clone().unwrap_or_default();
+        excluded.extend(
+            crate::core::tool_capabilities::NETWORK_DISABLED_TOOL_NAMES
+                .iter()
+                .map(|name| (*name).to_owned()),
+        );
+        Some(excluded)
+    }
+
     pub(super) fn refresh_tool_registry(
         &self,
         active_tool_names: Option<&[String]>,
@@ -62,7 +78,7 @@ impl AgentSession {
         let previous_registry_names: HashSet<String> = lock(&self.inner.tool_registry).keys().cloned().collect();
         let previous_active_tool_names = self.get_active_tool_names();
         let allowed = self.inner.allowed_tool_names.clone();
-        let excluded = self.inner.excluded_tool_names.clone();
+        let excluded = self.excluded_tool_names();
         let is_allowed =
             |name: &str| is_allowed_session_tool(name, allowed.as_ref(), excluded.as_ref(), self.inner.no_supervisor);
 

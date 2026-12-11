@@ -59,6 +59,7 @@ fn rpc_agent_store_updates_emit_the_current_snapshot() {
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: None,
         transcript: None,
         event_stream: None,

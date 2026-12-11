@@ -303,6 +303,27 @@ async fn detached_pyrun_bridge_consumes_own_request_aborted_before_delivery() {
     assert_eq!(fixture.dispatched.lock().unwrap().len(), 1);
 }
 
+/// A runner started before the session lost network access cannot use the Pi bridge afterwards:
+/// its request is answered with an error and never dispatched.
+#[tokio::test(start_paused = true)]
+async fn detached_pyrun_bridge_refuses_requests_once_network_is_disabled() {
+    let fixture = PyrunMailboxFixture::new().await;
+    let job = fixture.register_job("pyrun_1");
+    let request = fixture.enqueue_request(&job.identity);
+    fixture.env.session.settings_manager().disable_session_network();
+
+    fixture.env.session.drain_runtime_coordination().await.unwrap();
+
+    assert!(fixture.dispatched.lock().unwrap().is_empty());
+    let responses = fixture.responses_to(&request);
+    assert_eq!(responses.len(), 1);
+    let response = serde_json::to_string(&responses[0].body).unwrap();
+    assert!(
+        response.contains("Pi bridge requests are unavailable: network access is disabled for this session"),
+        "{response}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn detached_pyrun_bridge_rejects_mismatched_ownership_even_after_abort() {
     let fixture = PyrunMailboxFixture::new().await;

@@ -54,13 +54,16 @@ pub(super) fn runner_config(ctx: &ExtensionContext, bwrap_command: &JsString) ->
     let cwd = ctx.cwd()?;
     let session_id = ctx.session_manager()?.get_session_id();
     let tool_env = crate::utils::shell::tool_context_env(session_id, "pyrun");
-    let profile = resolve_bwrap_sandbox_profile(settings_profile(ctx)?);
+    let network_disabled = ctx.is_network_disabled()?;
+    let profile = resolve_bwrap_sandbox_profile(settings_profile(ctx)?, network_disabled);
+    // A networked runner must never be reused for a network-disabled session, or the reverse.
     let key = js_format!(
-        "{}\0{}",
+        "{}\0{}\0{}",
         profile.map_or(
             "full-access",
             super::super::super::bwrap::backend::BwrapSandboxProfile::as_str
         ),
+        if network_disabled { "network-off" } else { "network-on" },
         cwd
     );
     let resolved = resolve_pyrun_runner_options(None).map_err(|error| HandlerError::new(error.message()))?;

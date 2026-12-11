@@ -192,6 +192,7 @@ fn seed_active_child(
                     inherited_from: None,
                     narrowed: true,
                 },
+                network_access: None,
                 worktree: None,
                 model: None,
                 account: None,

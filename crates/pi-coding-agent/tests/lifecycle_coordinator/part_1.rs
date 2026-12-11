@@ -51,6 +51,7 @@ fn acquires_attached_runtime_ownership_and_advances_revision() {
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: None,
         transcript: None,
         event_stream: None,

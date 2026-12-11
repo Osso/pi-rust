@@ -194,6 +194,7 @@ impl MultiAgentStore {
                 policy: "on-request".into(),
                 inherited_from: None,
             },
+            network_access: None,
             revision: 0,
             updated_at: timestamp,
             origin: None,

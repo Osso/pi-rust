@@ -18,7 +18,7 @@ use crate::core::lifecycle_coordinator::{OwnedLifecycleCommandInput, PrepareChil
 use crate::core::model_resolver::find_exact_model_reference_match;
 use crate::core::multi_agent_store::{
     AgentError, AgentLifecycle, AgentModel, AgentPermission, AgentSnapshot, ExploreConsultationReservation,
-    MultiAgentStore, SpawnAgent, is_active_lifecycle,
+    MultiAgentStore, NetworkAccess, SpawnAgent, is_active_lifecycle,
 };
 use crate::core::remote_host::remote_host_target;
 use crate::core::runtime_process::is_process_identity_alive;
@@ -52,6 +52,9 @@ const CRASH_RECOVERY_PROMPT: &str = "Continue the conversation from where it lef
 const ACTIVE_EXPLORE_CONSULTATION_ERROR: &str = "This child already has an active explore consultation.";
 const EXPLORE_CONSULTATION_TYPE_ERROR: &str = "Child agents can only spawn explore consultations.";
 const EXPLORE_CONSULTATION_PARENT_ERROR: &str = "Explore consultations must belong to the requesting child.";
+const CLAUDE_BRIDGE_API: &str = "claude-bridge";
+const CLAUDE_BRIDGE_NETWORK_DISABLED_ERROR: &str =
+    "spawn_agent networkAccess \"disabled\" is not supported with the claude-bridge model provider";
 const SPAWN_ABORTED_DURING_CHILD_CONSTRUCTION: &str =
     "spawn_agent was interrupted while the child session was being built";
 
@@ -67,6 +70,8 @@ pub struct SpawnAgentParams {
     pub cwd: Option<JsString>,
     #[serde(default)]
     pub grant_host_access: bool,
+    /// Requested or inherited from the requesting session; see `spawn_validation`.
+    pub network_access: Option<NetworkAccess>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -98,7 +103,8 @@ pub fn spawn_agent_schema() -> serde_json::Value {
             "prompt": {"type": "string"},
             "host": {"type": "string", "description": "pi server host ID of another machine (e.g. aso); the child runs there as a fresh session, started through the server.hub. This machine's host ID runs the child locally."},
             "cwd": {"type": "string", "description": "Working directory for the child, on host when set. Defaults to the current cwd."},
-            "grantHostAccess": {"type": "boolean", "description": "Requires host. Lets the child run tools and sub-agents on this machine even when this machine refuses remote execution; revoked when the child finishes."}
+            "grantHostAccess": {"type": "boolean", "description": "Requires host. Lets the child run tools and sub-agents on this machine even when this machine refuses remote execution; revoked when the child finishes."},
+            "networkAccess": {"type": "string", "const": "disabled", "description": "Runs the child's tools, Pyrun and their descendants without network access; the child's own sub-agents inherit it. Omit for normal network access."}
         }
     })
 }
@@ -232,6 +238,9 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
     let agent_type = trimmed_nonblank(input.params.agent_type.as_ref()).unwrap_or_else(|| "default".into());
     let requested = trimmed_nonblank(input.params.agent_type.as_ref()).is_some();
     let profile = require_configured_agent_profile(&agent_type, requested, &input.ctx)?.unwrap_or_default();
+    if input.params.network_access.is_some() && uses_claude_bridge_model(&profile, &input.ctx)? {
+        return Err(HandlerError::new(CLAUDE_BRIDGE_NETWORK_DISABLED_ERROR));
+    }
     if let Some(invalid_name) = invalid_display_name_error(input) {
         return Ok(PrepareResult::Error(Box::new(invalid_name)));
     }
@@ -258,6 +267,16 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
         coordinator,
         prepared,
     })))
+}
+
+/// The claude-bridge provider runs a networked Claude Code process with its own tools per request,
+/// which a network-disabled child cannot contain.
+fn uses_claude_bridge_model(profile: &ResolvedAgentProfile, ctx: &ExtensionContext) -> Result<bool, HandlerError> {
+    let model = match profile.model.as_ref() {
+        Some(model) => Some(model.clone()),
+        None => ctx.model()?,
+    };
+    Ok(model.is_some_and(|model| model.api == CLAUDE_BRIDGE_API))
 }
 
 fn invalid_display_name_error(input: &ValidSpawnInput) -> Option<AgentToolResult> {
@@ -296,6 +315,7 @@ fn build_prepare_spawn_command(
             origin: None,
             cwd,
             permission: super::shared::narrowed_on_request_permission(),
+            network_access: input.params.network_access,
             worktree: None,
             model,
             account: None,

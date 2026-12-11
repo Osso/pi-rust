@@ -72,21 +72,21 @@ fn default_bwrap_command() -> JsString {
     pi_js_compat::process_env::get("PI_BWRAP_COMMAND").map_or_else(|| DEFAULT_BWRAP_COMMAND.into(), JsString::from)
 }
 
-fn read_sandbox_profile_name(ctx: &ExtensionContext) -> SandboxProfileName {
-    ctx.settings_manager()
+/// The session's sandbox: its explicit profile (default full access) and network restriction.
+fn read_sandbox_profile(ctx: &ExtensionContext) -> Option<BwrapSandboxProfile> {
+    let (profile, network_disabled) = ctx
+        .settings_manager()
         .ok()
         .flatten()
-        .and_then(|settings| {
-            settings
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get_explicit_sandbox_profile()
+        .map(|settings| {
+            let settings = settings.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            (
+                settings.get_explicit_sandbox_profile(),
+                settings.is_session_network_disabled(),
+            )
         })
-        .unwrap_or(SandboxProfileName::FullAccess)
-}
-
-fn read_sandbox_profile(ctx: &ExtensionContext) -> Option<BwrapSandboxProfile> {
-    resolve_bwrap_sandbox_profile(read_sandbox_profile_name(ctx))
+        .unwrap_or((None, false));
+    resolve_bwrap_sandbox_profile(profile.unwrap_or(SandboxProfileName::FullAccess), network_disabled)
 }
 
 /// The effective `shellCommandPrefix` and `shellPath` settings, which unsandboxed (full-access)
@@ -235,7 +235,7 @@ async fn publish_bwrap_session_status(
             Ok(()) => ui.set_status(
                 &"bwrap".into(),
                 Some(crate::core::footer_data_provider::ExtensionStatus::Text(
-                    theme.fg(ThemeColor::Accent, &js_format!("bwrap: {}", profile.as_str())),
+                    theme.fg(ThemeColor::Accent, &js_format!("bwrap: {}", profile.label())),
                 )),
             )?,
             Err(message) => {
@@ -294,31 +294,44 @@ fn register_user_bash_handler(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Resu
 }
 
 fn register_before_agent_start_handler(pi: &ExtensionApi) -> Result<(), String> {
-    pi.on_before_agent_start(move |event: crate::core::extensions::types::BeforeAgentStartEvent, ctx: ExtensionContext| {
-        Box::pin(async move {
-            let Some(profile) = read_sandbox_profile(&ctx) else {
-                return Ok(None);
-            };
-            let cwd = ctx.cwd()?;
-            let local_line = js_format!("Current working directory: {}", cwd);
-            let sandbox_line = js_format!(
-                "Current working directory: {} (Linux bubblewrap sandbox, profile {}; HOME is fake, only runtime paths plus workspace are mounted by default; read can open registered user skill files read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)",
-                cwd, profile.as_str()
-            );
-            let system_prompt = if event.system_prompt.contains(&local_line) {
-                { let mut prompt = event.system_prompt.clone(); let start = prompt.find(&local_line).expect("line found"); prompt.replace_range(start..start + local_line.len(), &sandbox_line); prompt }
-            } else {
-                event.system_prompt.clone() + js_format!("\n\n{}", sandbox_line)
-            };
-            Ok(Some(crate::core::extensions::types::BeforeAgentStartEventResult {
-                message: None,
-                system_prompt: Some(system_prompt),
-            }))
-        }) as BoxFuture<
-            'static,
-            Result<Option<crate::core::extensions::types::BeforeAgentStartEventResult>, HandlerError>,
-        >
-    })
+    pi.on_before_agent_start(
+        move |event: crate::core::extensions::types::BeforeAgentStartEvent, ctx: ExtensionContext| {
+            Box::pin(async move {
+                let Some(profile) = read_sandbox_profile(&ctx) else {
+                    return Ok(None);
+                };
+                let cwd = ctx.cwd()?;
+                let local_line = js_format!("Current working directory: {}", cwd);
+                let sandbox_line = sandbox_prompt_line(&cwd, profile);
+                let system_prompt = if event.system_prompt.contains(&local_line) {
+                    {
+                        let mut prompt = event.system_prompt.clone();
+                        let start = prompt.find(&local_line).expect("line found");
+                        prompt.replace_range(start..start + local_line.len(), &sandbox_line);
+                        prompt
+                    }
+                } else {
+                    event.system_prompt.clone() + js_format!("\n\n{}", sandbox_line)
+                };
+                Ok(Some(crate::core::extensions::types::BeforeAgentStartEventResult {
+                    message: None,
+                    system_prompt: Some(system_prompt),
+                }))
+            })
+                as BoxFuture<
+                    'static,
+                    Result<Option<crate::core::extensions::types::BeforeAgentStartEventResult>, HandlerError>,
+                >
+        },
+    )
+}
+
+fn sandbox_prompt_line(cwd: &JsString, profile: BwrapSandboxProfile) -> JsString {
+    js_format!(
+        "Current working directory: {} (Linux bubblewrap sandbox, profile {}; HOME is fake, only runtime paths plus workspace are mounted by default; read can open registered user skill files read-only; Pyrun executes inside the sandbox without Pi bridge capabilities)",
+        cwd,
+        profile.label()
+    )
 }
 
 fn register_bwrap_status_command(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), JsString> {
@@ -341,9 +354,9 @@ async fn show_bwrap_status(
     let profile = read_sandbox_profile(&ctx);
     let (mode, notify_type) = match profile {
         Some(profile) => match run_bwrap_availability_check(&bwrap_command) {
-            Ok(()) => (js_format!("sandboxed ({})", profile.as_str()), NotifyType::Info),
+            Ok(()) => (js_format!("sandboxed ({})", profile.label()), NotifyType::Info),
             Err(reason) => (
-                js_format!("{}: {}; tools blocked", profile.as_str(), reason),
+                js_format!("{}: {}; tools blocked", profile.label(), reason),
                 NotifyType::Error,
             ),
         },

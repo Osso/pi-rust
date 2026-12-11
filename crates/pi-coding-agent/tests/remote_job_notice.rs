@@ -60,6 +60,7 @@ fn detached_bash_job() -> AgentNode {
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: None,
         transcript: None,
         event_stream: None,

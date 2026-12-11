@@ -14,6 +14,18 @@ pub const CHILD_DISABLED_AGENT_TOOL_NAMES: [&str; 9] = [
 
 pub const SUPERVISOR_ONLY_TOOL_NAMES: [&str; 2] = ["ask_supervisor", "manage_goal"];
 
+/// Tools a `networkAccess: "disabled"` session cannot have: they reach the network or run
+/// processes from the Pi host process, where bwrap cannot contain them.
+pub const NETWORK_DISABLED_TOOL_NAMES: [&str; 7] = [
+    "web_search",
+    "image_gen",
+    "browser-cli",
+    "ask_secret",
+    "outline",
+    "symbol",
+    "references",
+];
+
 pub static STANDALONE_DISABLED_TOOL_NAMES: std::sync::LazyLock<indexmap::IndexSet<&'static str>> =
     std::sync::LazyLock::new(|| {
         CHILD_DISABLED_AGENT_TOOL_NAMES

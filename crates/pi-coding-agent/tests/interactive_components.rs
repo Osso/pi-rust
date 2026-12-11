@@ -122,6 +122,7 @@ fn agent(id: &str, display_name: &str, lifecycle: AgentLifecycle) -> AgentSnapsh
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: None,
         transcript: None,
         event_stream: None,

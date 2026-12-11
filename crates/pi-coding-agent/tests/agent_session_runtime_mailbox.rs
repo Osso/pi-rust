@@ -312,6 +312,7 @@ fn reserve_agent(store: &Arc<MultiAgentStore>, env: &TestEnv, id: &str, parent_i
                     inherited_from: None,
                     narrowed: true,
                 },
+                network_access: None,
                 worktree: None,
                 model: None,
                 account: None,

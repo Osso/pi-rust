@@ -358,6 +358,74 @@ pub fn read_session_sandbox_profile(
     })
 }
 
+const NETWORK_ACCESS_DISABLED: &str = "disabled";
+
+/// Records that a session's tools run without network access. There is no inverse.
+pub fn write_session_network_disabled(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    session_id: impl Into<JsString>,
+) -> Result<(), ControlDbError> {
+    let session_path = session_path.into();
+    let session_id = session_id.into();
+    with_control_db(&control_db_path.into(), |db| {
+        assert_session_metadata_identity(db, &session_path, &session_id)?;
+        db.execute(
+            "INSERT INTO session_network_access (session_path, session_id, network_access, updated_at)
+			 VALUES (?, ?, ?, ?)
+			 ON CONFLICT(session_path) DO UPDATE SET
+				session_id = excluded.session_id,
+				network_access = excluded.network_access,
+				updated_at = excluded.updated_at",
+            params![
+                encode_node_utf8(&session_path),
+                encode_node_utf8(&session_id),
+                NETWORK_ACCESS_DISABLED,
+                crate::utils::iso_time::now_iso_string()
+            ],
+        )?;
+        Ok(())
+    })
+}
+
+/// Whether the session's tools must run without network access.
+pub fn read_session_network_disabled(
+    control_db_path: impl Into<JsString>,
+    session_path: impl Into<JsString>,
+    session_id: impl Into<JsString>,
+) -> Result<bool, ControlDbError> {
+    let session_path = session_path.into();
+    let session_id = session_id.into();
+    with_control_db(&control_db_path.into(), |db| {
+        let row: Option<(String, String)> = db
+            .query_row(
+                "SELECT session_id, network_access FROM session_network_access WHERE session_path = ?",
+                params![encode_node_utf8(&session_path)],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((stored_session_id, network_access)) = row else {
+            return Ok(false);
+        };
+        if session_id != stored_session_id {
+            return Err(ControlDbError::new(js_format!(
+                "Session identity mismatch for {}: stored {}, received {}",
+                &session_path,
+                stored_session_id,
+                &session_id
+            )));
+        }
+        if network_access != NETWORK_ACCESS_DISABLED {
+            return Err(ControlDbError::new(js_format!(
+                "Invalid network access '{}' for session {}",
+                network_access,
+                &session_id
+            )));
+        }
+        Ok(true)
+    })
+}
+
 /// `writeSessionGoal`.
 pub fn write_session_goal(
     control_db_path: impl Into<JsString>,

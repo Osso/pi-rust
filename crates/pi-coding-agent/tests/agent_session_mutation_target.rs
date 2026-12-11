@@ -182,6 +182,7 @@ fn agent(id: &str, agent_type: &str, lifecycle: AgentLifecycle) -> AgentSnapshot
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: None,
         transcript: None,
         event_stream: None,

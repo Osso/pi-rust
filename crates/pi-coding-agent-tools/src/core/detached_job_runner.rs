@@ -673,6 +673,7 @@ fn detached_child_request(
                 inherited_from: None,
                 narrowed: true,
             },
+            network_access: None,
             worktree: None,
             model: None,
             account: None,

@@ -212,6 +212,8 @@ pub struct SettingsManager {
     global_settings: Settings,
     project_settings: Settings,
     session_sandbox_profile: Option<SandboxProfileName>,
+    /// Set for a session spawned with `networkAccess: "disabled"`; never cleared once set.
+    session_network_disabled: bool,
     settings: Settings,
     overrides: Settings,
     project_trusted: bool,
@@ -266,6 +268,7 @@ impl SettingsManager {
             global_settings: Settings::new(),
             project_settings: Settings::new(),
             session_sandbox_profile: None,
+            session_network_disabled: false,
             settings: Settings::new(),
             overrides: Settings::new(),
             project_trusted,
@@ -509,6 +512,17 @@ impl SettingsManager {
     /// `setSessionSandboxProfile` on the live settings snapshot.
     pub fn set_session_sandbox_profile(&mut self, profile: Option<SandboxProfileName>) {
         self.session_sandbox_profile = profile;
+    }
+
+    /// Whether this session's tools must run without network access.
+    pub fn is_session_network_disabled(&self) -> bool {
+        self.session_network_disabled
+    }
+
+    /// Turns network access off for this session's tools. There is no way back: descendants and
+    /// restores may only keep or tighten the restriction.
+    pub fn disable_session_network(&mut self) {
+        self.session_network_disabled = true;
     }
 
     pub fn set_sandbox_profile(

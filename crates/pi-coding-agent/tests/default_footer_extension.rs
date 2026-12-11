@@ -213,6 +213,7 @@ fn spawn_agent(store: &MultiAgentStore, name: &str, slot: Option<i64>) -> JsStri
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: slot.map(|index| AgentSlot { index, pinned: true }),
         transcript: None,
         event_stream: None,

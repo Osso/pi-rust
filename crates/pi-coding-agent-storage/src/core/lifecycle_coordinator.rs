@@ -578,6 +578,7 @@ fn snapshot_from_spawn(input: &SpawnAgent, now_iso: String, agent_id: JsString) 
         origin: input.origin,
         parent_id: input.parent_id.clone().or_else(|| Some(MAIN_THREAD_AGENT_ID.into())),
         permission: input.permission.clone(),
+        network_access: input.network_access,
         result: None,
         revision: 1,
         slot: input.slot.clone(),

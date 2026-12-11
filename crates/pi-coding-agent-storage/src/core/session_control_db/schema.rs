@@ -136,6 +136,13 @@ const CREATE_SCHEMA_SQL: &str = "
 			updated_at TEXT NOT NULL
 		);
 
+		CREATE TABLE IF NOT EXISTS session_network_access (
+			session_path TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL,
+			network_access TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		);
+
 		CREATE TABLE IF NOT EXISTS multi_agent_agents (
 			session_path TEXT NOT NULL,
 			agent_id TEXT NOT NULL,

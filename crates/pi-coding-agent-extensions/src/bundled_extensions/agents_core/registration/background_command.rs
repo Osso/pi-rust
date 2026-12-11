@@ -125,6 +125,7 @@ fn background_job_command(
             origin: None,
             cwd: ctx.cwd()?,
             permission: shared::narrowed_on_request_permission(),
+            network_access: None,
             worktree: None,
             model: None,
             account: None,

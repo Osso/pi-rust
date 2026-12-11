@@ -203,5 +203,8 @@ mod part_5;
 #[path = "agents_core_runtime/part_6.rs"]
 mod part_6;
 
+#[path = "agents_core_runtime/network_access.rs"]
+mod network_access;
+
 use support_1::*;
 use support_2::*;

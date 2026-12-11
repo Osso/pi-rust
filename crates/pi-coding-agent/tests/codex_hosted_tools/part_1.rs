@@ -142,6 +142,27 @@ async fn web_search_registers_tool_and_payload_handler() {
     );
 }
 
+/// A network-disabled session gets no hosted search in its provider payload.
+#[tokio::test(start_paused = true)]
+async fn web_search_is_not_injected_for_a_network_disabled_session() {
+    let runtime = create_extension_runtime();
+    let extension = load_web_search(&runtime, WebSearchToolOptions::default()).await;
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(model_with("openai-responses", "openai"));
+    options.settings = Some(Default::default());
+    let harness = Harness::new(vec![extension], runtime, options).await;
+    let settings = harness.context().settings_manager().unwrap().expect("settings manager");
+    settings.lock().unwrap().disable_session_network();
+    let payload = json!({"tools": [{"type": "function", "name": "web_search"}]});
+    assert_eq!(
+        harness
+            .runner
+            .emit_before_provider_request(payload.clone(), model_with("openai-responses", "openai"))
+            .await,
+        payload
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn web_search_uses_the_serving_pool_member_for_openai_and_anthropic() {
     let runtime = create_extension_runtime();

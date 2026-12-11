@@ -2,6 +2,9 @@
 
 use super::*;
 
+const DETACHED_BRIDGE_NETWORK_DISABLED_ERROR: &str =
+    "Pi bridge requests are unavailable: network access is disabled for this session";
+
 pub(super) fn register_detached_pyrun_bridge(
     pi: &ExtensionApi,
     dispatch: PyrunPiRequestDispatcher,
@@ -102,6 +105,10 @@ async fn respond_to_detached_pyrun_bridge_request(
         .map_err(HandlerError::new)
     };
     let response = async {
+        // A runner started before the restriction must not regain host capabilities through the bridge.
+        if ctx.is_network_disabled()? {
+            return Err(HandlerError::new(DETACHED_BRIDGE_NETWORK_DISABLED_ERROR));
+        }
         let result = dispatch(
             PiRequest {
                 method: request.method.clone(),

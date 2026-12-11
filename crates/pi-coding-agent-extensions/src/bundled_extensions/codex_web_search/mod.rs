@@ -297,9 +297,13 @@ pub fn codex_web_search_extension(pi: &ExtensionApi, options: &WebSearchToolOpti
     pi.register_tool(create_web_search_tool_definition(options))?;
     pi.on_before_provider_request(
         move |event: BeforeProviderRequestEvent,
-              _ctx: ExtensionContext|
+              ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<Value>, HandlerError>> {
             Box::pin(async move {
+                // Hosted search is the web_search tool's capability; a network-disabled session has neither.
+                if ctx.is_network_disabled()? {
+                    return Ok(None);
+                }
                 if is_openai_hosted_web_search_model(Some(&event.model)) {
                     return Ok(add_web_search_tool_to_payload(&event.payload));
                 }

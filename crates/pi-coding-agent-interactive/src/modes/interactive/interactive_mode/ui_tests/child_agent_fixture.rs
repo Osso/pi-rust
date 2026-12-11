@@ -180,6 +180,7 @@ pub(super) fn spawn_agent(
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: slot.map(|index| crate::core::multi_agent_store::AgentSlot { index, pinned: true }),
         transcript: transcript_path.map(|path| crate::core::multi_agent_store::AgentTranscriptMetadata {
             session_id: JsString::from("child-session"),

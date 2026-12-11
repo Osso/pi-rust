@@ -279,6 +279,7 @@ fn child_agent(env: &TestEnv, id: &str, display_name: &str) -> AgentSnapshot {
             inherited_from: None,
             narrowed: true,
         },
+        network_access: None,
         slot: None,
         transcript: None,
         event_stream: None,
@@ -604,3 +605,6 @@ mod part_2;
 
 #[path = "agents_core_session_factories/part_3.rs"]
 mod part_3;
+
+#[path = "agents_core_session_factories/network_access.rs"]
+mod network_access;

@@ -184,6 +184,7 @@ mod tests {
                 inherited_from: None,
                 narrowed: true,
             },
+            network_access: None,
             slot: None,
             transcript: None,
             event_stream: None,

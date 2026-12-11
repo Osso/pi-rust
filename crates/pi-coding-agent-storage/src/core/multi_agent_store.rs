@@ -687,9 +687,9 @@ pub use records::{
     AgentFileReference, AgentLifecycle, AgentLifecycleState, AgentMailboxMessage, AgentModel, AgentNode, AgentOrigin,
     AgentPermission, AgentRateLimit, AgentResult, AgentSlot, AgentSnapshot, AgentTokenBudget, AgentTranscriptMetadata,
     AgentWorkerAdapter, AgentWorkerAdapterKind, AgentWorktree, ContactParentInput, MailboxMessageKind,
-    MailboxMessageKindValue, MailboxMessageStatus, MailboxMessageStatusValue, RecordOutboundSessionMessageInput,
-    SendMailboxMessageInput, SendSteeringInput, SpawnAgent, SpawnAgentInput, SteeringCheckpoint,
-    TerminalAgentLifecycle, TerminalAgentLifecycleState,
+    MailboxMessageKindValue, MailboxMessageStatus, MailboxMessageStatusValue, NetworkAccess,
+    RecordOutboundSessionMessageInput, SendMailboxMessageInput, SendSteeringInput, SpawnAgent, SpawnAgentInput,
+    SteeringCheckpoint, TerminalAgentLifecycle, TerminalAgentLifecycleState,
 };
 
 mod snapshot;

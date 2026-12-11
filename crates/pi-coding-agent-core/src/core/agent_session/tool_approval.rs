@@ -1,6 +1,25 @@
 use super::*;
 
+/// Tool-call rejection for a `host=` call from a `networkAccess: "disabled"` session.
+pub const NETWORK_DISABLED_HOST_CALL_REASON: &str =
+    "Network access is disabled for this session; host= calls are not allowed";
+
 impl AgentSession {
+    /// A network-disabled session cannot forward tool calls to another host. `spawn_agent` is
+    /// exempt here because its own validation rejects `host=` with a specific message.
+    fn block_remote_call_without_network(&self, context: &BeforeToolCallContext) -> Option<BeforeToolCallResult> {
+        if context.tool_call.name == "spawn_agent" || !lock(&self.inner.settings_manager).is_session_network_disabled()
+        {
+            return None;
+        }
+        let args = context.args_snapshot();
+        args.get("host").filter(|host| !host.is_null())?;
+        Some(BeforeToolCallResult {
+            block: Some(true),
+            reason: Some(NETWORK_DISABLED_HOST_CALL_REASON.into()),
+        })
+    }
+
     pub(super) async fn before_tool_call(
         &self,
         context: BeforeToolCallContext,
@@ -18,6 +37,9 @@ impl AgentSession {
                     context.tool_call.name
                 )),
             }));
+        }
+        if let Some(blocked) = self.block_remote_call_without_network(&context) {
+            return Ok(Some(blocked));
         }
         let runner = self.extension_runner();
         let mut event = ToolCallEvent {
