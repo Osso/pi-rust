@@ -12,6 +12,7 @@ This feature parses command arguments, substitutes them into prompt templates, a
 - [x] For directory and explicit-file discovery, skip a `.md` file whose basename contains ASCII space (U+0020). Before reading the file, emit one `warning` with its resolved path and the message `Prompt template filenames must not contain spaces.` Keep warnings in discovery order.
 - [x] Accept spaces in parent directories, tabs and nonbreaking spaces in filenames, and the filename `.md` (template name `.md`) in `--prompt-template` files and directories. Automatic discovery of the global and project `prompts/` directories skips dotfiles like every resource scan, so a file named `.md` there is not loaded (QA r111). Do not apply the filename check to programmatic templates.
 - [x] In resource-loader output, prompt-load warnings precede name-collision diagnostics.
+- [x] (user decision 2026-12-11, QA r142 F2/F3) A template whose name equals a built-in slash command name or a loaded skill command name (`skill:<name>`) is not loaded in any mode: it is absent from `get_commands`, the TUI prompt list and print/RPC expansion, and the built-in or skill runs. Each skipped template gives one `collision` diagnostic with the template path, message `name "/<name>" collision with built-in command` (winner path `<builtin>`) or `name "/skill:<name>" collision with skill <SKILL.md path>` (winner path the skill file). Skills added later by extensions recheck loaded templates. Tests: `main_process::template_collisions::print_skips_template_named_like_builtin_and_warns`, `main_process::template_collisions::rpc_get_commands_lists_skill_once_when_template_has_its_name`, `resource_loader::command_name_collisions::templates_named_like_builtin_or_skill_commands_are_skipped_with_collisions`, `resource_loader::command_name_collisions::extension_skill_removes_loaded_template_with_its_command_name`.
 - [x] (user decision 2026-12-11, QA r142 F4) Directory discovery skips an entry whose name is not valid UTF-8 and emits one `warning` `name is not valid UTF-8; skipped` with its path, invalid bytes shown as U+FFFD (`print_mode_wire::resource_paths::print_warns_for_non_utf8_names_in_cli_prompt_and_skill_dirs`).
 - [x] Use string-valued `description` and `argument-hint` frontmatter fields; use the first non-empty body line when `description` is not a string, and omit a non-string hint.
 
@@ -26,6 +27,7 @@ This feature parses command arguments, substitutes them into prompt templates, a
 - `crates/pi-coding-agent-tools/src/core/resource_loader/resource_updates.rs` and `resource_loader/collisions.rs` — prompt diagnostic merge.
 - `crates/pi-coding-agent/tests/prompt_templates.rs` — native parser and substitution tests.
 - `crates/pi-coding-agent/tests/resource_loader.rs` — invalid-frontmatter diagnostic, sibling-loading, and warning-before-collision tests.
+- `crates/pi-coding-agent/tests/resource_loader/command_name_collisions.rs` and `tests/main_process/template_collisions.rs` — built-in and skill command names win over templates.
 
 ## Tests asserting this spec
 

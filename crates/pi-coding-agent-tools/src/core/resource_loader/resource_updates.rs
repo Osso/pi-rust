@@ -56,7 +56,7 @@ impl DefaultResourceLoader {
                 prompt_paths: prompt_paths.to_vec(),
                 include_defaults: false,
             })?;
-            let deduped = dedupe_prompts(loaded.templates);
+            let deduped = dedupe_prompts(loaded.templates, &state.skills);
             LoadedPrompts {
                 prompts: deduped.prompts,
                 diagnostics: loaded.diagnostics.into_iter().chain(deduped.diagnostics).collect(),

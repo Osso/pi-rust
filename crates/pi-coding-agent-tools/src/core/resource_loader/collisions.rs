@@ -1,25 +1,21 @@
 //! Duplicate prompt, theme and extension detection for `DefaultResourceLoader`.
 
 use super::*;
+use crate::core::slash_commands::builtin_slash_commands;
 
-pub(super) fn dedupe_prompts(prompts: Vec<PromptTemplate>) -> LoadedPrompts {
+/// Keeps the first template of each name. A template named like a built-in command or a loaded
+/// `skill:<name>` command is skipped in every mode (user decision 2026-12-11, QA r142 F2/F3).
+pub(super) fn dedupe_prompts(prompts: Vec<PromptTemplate>, skills: &[Skill]) -> LoadedPrompts {
+    let reserved = reserved_command_winners(skills);
     let mut seen: IndexMap<JsString, PromptTemplate> = IndexMap::new();
     let mut diagnostics = Vec::new();
     for prompt in prompts {
-        if let Some(existing) = seen.get(&prompt.name) {
-            diagnostics.push(ResourceDiagnostic {
-                diagnostic_type: ResourceDiagnosticType::Collision,
-                message: js_format!("name \"/{}\" collision", prompt.name),
-                path: Some(prompt.file_path.clone()),
-                collision: Some(ResourceCollision {
-                    resource_type: ResourceType::Prompt,
-                    name: prompt.name.clone(),
-                    winner_path: existing.file_path.clone(),
-                    loser_path: prompt.file_path.clone(),
-                    winner_source: None,
-                    loser_source: None,
-                }),
-            });
+        if let Some((winner_path, winner)) = reserved.get(&prompt.name) {
+            let message = js_format!("name \"/{}\" collision with {}", prompt.name, winner);
+            diagnostics.push(prompt_collision(&prompt, winner_path, message));
+        } else if let Some(existing) = seen.get(&prompt.name) {
+            let message = js_format!("name \"/{}\" collision", prompt.name);
+            diagnostics.push(prompt_collision(&prompt, &existing.file_path, message));
         } else {
             seen.insert(prompt.name.clone(), prompt);
         }
@@ -27,6 +23,37 @@ pub(super) fn dedupe_prompts(prompts: Vec<PromptTemplate>) -> LoadedPrompts {
     LoadedPrompts {
         prompts: seen.into_values().collect(),
         diagnostics,
+    }
+}
+
+/// Command name -> (winner path, winner label) for built-in and skill commands.
+fn reserved_command_winners(skills: &[Skill]) -> IndexMap<JsString, (JsString, JsString)> {
+    let builtins = builtin_slash_commands()
+        .into_iter()
+        .map(|command| (command.name.into(), ("<builtin>".into(), "built-in command".into())));
+    let skill_commands = skills.iter().map(|skill| {
+        let winner = js_format!("skill {}", skill.file_path);
+        (
+            JsString::from("skill:") + &skill.name,
+            (skill.file_path.clone(), winner),
+        )
+    });
+    builtins.chain(skill_commands).collect()
+}
+
+fn prompt_collision(prompt: &PromptTemplate, winner_path: &JsString, message: JsString) -> ResourceDiagnostic {
+    ResourceDiagnostic {
+        diagnostic_type: ResourceDiagnosticType::Collision,
+        message,
+        path: Some(prompt.file_path.clone()),
+        collision: Some(ResourceCollision {
+            resource_type: ResourceType::Prompt,
+            name: prompt.name.clone(),
+            winner_path: winner_path.clone(),
+            loser_path: prompt.file_path.clone(),
+            winner_source: None,
+            loser_source: None,
+        }),
     }
 }
 

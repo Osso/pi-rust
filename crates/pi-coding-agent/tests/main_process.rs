@@ -32,5 +32,8 @@ mod part_3;
 #[path = "main_process/part_4.rs"]
 mod part_4;
 
+#[path = "main_process/template_collisions.rs"]
+mod template_collisions;
+
 use support_1::*;
 use support_2::*;

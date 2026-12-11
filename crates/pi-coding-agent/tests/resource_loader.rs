@@ -126,3 +126,6 @@ mod part_2;
 
 #[path = "resource_loader/part_3.rs"]
 mod part_3;
+
+#[path = "resource_loader/command_name_collisions.rs"]
+mod command_name_collisions;

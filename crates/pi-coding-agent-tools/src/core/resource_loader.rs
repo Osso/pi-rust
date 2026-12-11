@@ -665,7 +665,8 @@ impl ResourceLoader for DefaultResourceLoader {
             self.publish_reload_step(self.update_skills_from_paths(&mut state, &last_skill_paths), &state)?;
         }
 
-        if !prompt_paths.is_empty() {
+        // New skills can claim a loaded template's `skill:<name>` command, so templates are rechecked.
+        if !prompt_paths.is_empty() || !skill_paths.is_empty() {
             state.last_prompt_paths = self.merge_paths(&state.last_prompt_paths, &entry_paths(&prompt_paths))?;
             let last_prompt_paths = state.last_prompt_paths.clone();
             self.publish_reload_step(self.update_prompts_from_paths(&mut state, &last_prompt_paths), &state)?;
