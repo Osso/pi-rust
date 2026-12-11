@@ -451,6 +451,7 @@ impl MultiAgentCounterName {
 mod agent_metadata;
 mod child_creation;
 mod dead_runtime_recovery;
+mod detached_terminal_transport;
 mod lifecycle;
 mod mailbox;
 mod remote_job_notice;
@@ -463,6 +464,7 @@ mod terminal_outbox;
 pub use agent_metadata::*;
 pub use child_creation::*;
 pub use dead_runtime_recovery::*;
+pub(crate) use detached_terminal_transport::*;
 pub use lifecycle::*;
 pub use mailbox::*;
 pub use runtime_ownership::*;

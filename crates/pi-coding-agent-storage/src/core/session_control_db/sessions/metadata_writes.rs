@@ -279,21 +279,37 @@ pub fn write_session_sandbox_profile(
     session_id: impl Into<JsString>,
     profile: SandboxProfileName,
 ) -> Result<(), ControlDbError> {
-    let session_path = session_path.into();
-    let session_id = session_id.into();
-    with_control_db(&control_db_path.into(), |db| {
-        assert_session_metadata_identity(db, &session_path, &session_id)?;
-        db.execute(
-            "INSERT INTO session_sandbox_profiles (session_path, session_id, profile, updated_at)
+    upsert_identified_session_row(
+        &control_db_path.into(),
+        &session_path.into(),
+        &session_id.into(),
+        "INSERT INTO session_sandbox_profiles (session_path, session_id, profile, updated_at)
 			 VALUES (?, ?, ?, ?)
 			 ON CONFLICT(session_path) DO UPDATE SET
 				session_id = excluded.session_id,
 				profile = excluded.profile,
 				updated_at = excluded.updated_at",
+        profile.as_str(),
+    )
+}
+
+/// Checks the session identity, then runs `upsert_sql` with
+/// `(session_path, session_id, value, updated_at)`.
+fn upsert_identified_session_row(
+    control_db_path: &JsString,
+    session_path: &JsString,
+    session_id: &JsString,
+    upsert_sql: &str,
+    value: &str,
+) -> Result<(), ControlDbError> {
+    with_control_db(control_db_path, |db| {
+        assert_session_metadata_identity(db, session_path, session_id)?;
+        db.execute(
+            upsert_sql,
             params![
-                encode_node_utf8(&session_path),
-                encode_node_utf8(&session_id),
-                profile.as_str(),
+                encode_node_utf8(session_path),
+                encode_node_utf8(session_id),
+                value,
                 crate::utils::iso_time::now_iso_string()
             ],
         )?;
@@ -366,26 +382,18 @@ pub fn write_session_network_disabled(
     session_path: impl Into<JsString>,
     session_id: impl Into<JsString>,
 ) -> Result<(), ControlDbError> {
-    let session_path = session_path.into();
-    let session_id = session_id.into();
-    with_control_db(&control_db_path.into(), |db| {
-        assert_session_metadata_identity(db, &session_path, &session_id)?;
-        db.execute(
-            "INSERT INTO session_network_access (session_path, session_id, network_access, updated_at)
+    upsert_identified_session_row(
+        &control_db_path.into(),
+        &session_path.into(),
+        &session_id.into(),
+        "INSERT INTO session_network_access (session_path, session_id, network_access, updated_at)
 			 VALUES (?, ?, ?, ?)
 			 ON CONFLICT(session_path) DO UPDATE SET
 				session_id = excluded.session_id,
 				network_access = excluded.network_access,
 				updated_at = excluded.updated_at",
-            params![
-                encode_node_utf8(&session_path),
-                encode_node_utf8(&session_id),
-                NETWORK_ACCESS_DISABLED,
-                crate::utils::iso_time::now_iso_string()
-            ],
-        )?;
-        Ok(())
-    })
+        NETWORK_ACCESS_DISABLED,
+    )
 }
 
 /// Whether the session's tools must run without network access.

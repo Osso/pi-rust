@@ -257,16 +257,7 @@ fn create_child_agent_session_options(
     let profile = resolve_child_agent_profile(&input.agent, &input.ctx)?;
     let session_manager = input.ctx.session_manager().map_err(|error| error.message)?;
     let parent_session_id = session_manager.get_session_id();
-    let settings_manager =
-        create_child_settings_manager(&input.agent.cwd, &input.ctx, input.options.agent_dir.as_ref())?;
-    let extension_factories = resolve_child_extension_factories(input.options.extension_factories.as_ref());
-    if input.agent.network_access.is_some() {
-        require_bwrap_extension(&extension_factories)?;
-        settings_manager
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .disable_session_network();
-    }
+    let (settings_manager, extension_factories) = resolve_child_settings_and_extensions(input)?;
     Ok(CreateAgentSessionOptions {
         agent_dir: input.options.agent_dir.clone(),
         cwd: Some(input.agent.cwd.clone()),
@@ -311,6 +302,23 @@ fn child_excluded_tool_names() -> Vec<String> {
         .chain([&"change_working_directory", &"set_session_name"])
         .map(|name| (*name).to_owned())
         .collect()
+}
+
+/// The child's settings and extensions, with session networking disabled when the agent requests it.
+fn resolve_child_settings_and_extensions(
+    input: &CreateBoundChildSessionInput,
+) -> Result<(Arc<Mutex<SettingsManager>>, Vec<InlineExtension>), JsString> {
+    let settings_manager =
+        create_child_settings_manager(&input.agent.cwd, &input.ctx, input.options.agent_dir.as_ref())?;
+    let extension_factories = resolve_child_extension_factories(input.options.extension_factories.as_ref());
+    if input.agent.network_access.is_some() {
+        require_bwrap_extension(&extension_factories)?;
+        settings_manager
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .disable_session_network();
+    }
+    Ok((settings_manager, extension_factories))
 }
 
 /// Without the bwrap extension the child's bash and Pyrun would run on the host network.

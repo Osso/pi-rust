@@ -86,14 +86,7 @@ fn activate_with_paths(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) =
         Some(startup_notice::StartupNotice::from_config(&config, agent_dir));
-    bridge
-        .logs
-        .as_ref()
-        .map_err(|e| HandlerError::new(e.message.clone()))?
-        .debug(pi_js_compat::js_format!(
-            "loadConfig: {}",
-            pi_js_compat::js_json::stringify_lossless(&config)
-        ))?;
+    log_loaded_config(&bridge, &config)?;
     let models = models::project_models(
         pi_ai::providers::models_data::provider_models("anthropic").unwrap_or_default(),
         &settings,
@@ -127,6 +120,18 @@ fn register_login_providers(pi: &ExtensionApi, settings: &JsValue) -> Result<(),
         },
     )
     .map_err(HandlerError::new)
+}
+
+fn log_loaded_config(bridge: &provider::BridgeProvider, config: &JsValue) -> Result<(), HandlerError> {
+    bridge
+        .logs
+        .as_ref()
+        .map_err(|e| HandlerError::new(e.message.clone()))?
+        .debug(pi_js_compat::js_format!(
+            "loadConfig: {}",
+            pi_js_compat::js_json::stringify_lossless(config)
+        ))?;
+    Ok(())
 }
 
 fn load_bridge_config(pi: &ExtensionApi, agent_dir: &std::path::Path) -> Result<JsValue, HandlerError> {

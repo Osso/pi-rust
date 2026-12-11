@@ -171,11 +171,7 @@ fn build_attachment_spawn(
     let model = stored_model
         .or(profile_model)
         .or_else(|| parent.and_then(|parent| parent.model.clone()));
-    let cwd = if target.cwd.is_empty() {
-        ctx.cwd()?
-    } else {
-        target.cwd.clone()
-    };
+    let cwd = attached_agent_cwd(target, ctx)?;
     Ok(SpawnAgent {
         account: parent.and_then(|parent| parent.account.clone()),
         agent_type,
@@ -196,6 +192,15 @@ fn build_attachment_spawn(
         event_stream: None,
         worker: None,
     })
+}
+
+/// The target session's cwd, else the caller's.
+fn attached_agent_cwd(target: &AttachSessionTarget, ctx: &ExtensionContext) -> Result<JsString, HandlerError> {
+    if target.cwd.is_empty() {
+        Ok(ctx.cwd()?)
+    } else {
+        Ok(target.cwd.clone())
+    }
 }
 
 fn attached_agent_display_name(params: &AttachSessionAgentParams, target: &AttachSessionTarget) -> JsString {

@@ -134,15 +134,7 @@ impl BridgeProvider {
         use super::super::account_state::{ACCOUNTS_EXHAUSTED, now_seconds};
         use super::super::credentials::{AccessToken, DEFAULT_ACCOUNT};
         let credentials = self.credentials.as_ref().map_err(Clone::clone)?;
-        let selected = {
-            let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            accounts
-                .as_mut()
-                .map_err(|e| e.clone())?
-                .as_mut()
-                .map(|manager| manager.select(now_seconds()?))
-                .transpose()?
-        };
+        let selected = self.with_account_manager(|manager| manager.select(now_seconds()?))?;
         let Some(mut selected) = selected else {
             return match credentials.access_token(DEFAULT_ACCOUNT).await? {
                 AccessToken::Ready(token) => Ok((None, token)),
@@ -159,16 +151,26 @@ impl BridgeProvider {
                             + message
                             + "); using the next account",
                     )?;
-                    let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    selected = accounts
-                        .as_mut()
-                        .map_err(|e| e.clone())?
-                        .as_mut()
-                        .ok_or_else(|| CallbackError::new(ACCOUNTS_EXHAUSTED))?
-                        .reject(&name, None, now_seconds()?)?;
+                    selected = self
+                        .with_account_manager(|manager| manager.reject(&name, None, now_seconds()?))?
+                        .ok_or_else(|| CallbackError::new(ACCOUNTS_EXHAUSTED))?;
                 }
             }
         }
+    }
+
+    /// Runs `action` on the account manager under its mutex; `None` without configured accounts.
+    fn with_account_manager<T>(
+        &self,
+        action: impl FnOnce(&mut super::super::account_state::AccountManager) -> Result<T, CallbackError>,
+    ) -> Result<Option<T>, CallbackError> {
+        let mut accounts = self.accounts.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        accounts
+            .as_mut()
+            .map_err(|e| e.clone())?
+            .as_mut()
+            .map(action)
+            .transpose()
     }
 
     fn project_prompt_append(&self, context: &Context) -> Result<Option<JsString>, CallbackError> {

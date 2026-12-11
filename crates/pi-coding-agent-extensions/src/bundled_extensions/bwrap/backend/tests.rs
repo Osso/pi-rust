@@ -1,3 +1,4 @@
+use super::runner_command::parse_shebang_interpreter;
 use super::*;
 
 #[cfg(unix)]
