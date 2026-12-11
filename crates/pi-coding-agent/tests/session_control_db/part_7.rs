@@ -485,6 +485,58 @@ fn empty_cleanup_sweep_keeps_non_candidates_and_live_sessions() {
     );
 }
 
+/// QA r136 F4: another process's startup sweep ran between this session's metadata write and its
+/// listener registration, and removed the live session's row.
+#[test]
+fn empty_cleanup_sweep_keeps_a_new_session_before_its_runtime_registers() {
+    use pi_coding_agent::core::empty_session_cleanup::{
+        remove_abandoned_empty_session, sweep_abandoned_empty_sessions,
+    };
+    use pi_coding_agent::core::session_directory::{SessionDirectoryOptions, list_sessions};
+    use pi_coding_agent::core::session_manager::SessionManager;
+    let (root, db) = temp_db();
+    let db = JsString::from(db);
+    let cwd = JsString::from(root.path().to_str().unwrap());
+    let session_dir = JsString::from(root.path().join("sessions").to_str().unwrap());
+    let mut manager = SessionManager::create(&cwd, Some(&session_dir), None).unwrap();
+    manager
+        .set_metadata_control_db_path(Some(&db), Default::default())
+        .unwrap();
+    let file = manager.get_session_file().unwrap().clone();
+    let session_id = manager.get_session_id().clone();
+
+    // Other processes list sessions and sweep before this runtime registers.
+    list_sessions(&db, &SessionDirectoryOptions::default()).unwrap();
+    assert_eq!(sweep_abandoned_empty_sessions(&db).unwrap(), 0);
+    assert!(read_session_metadata(&db, &file).unwrap().is_some());
+
+    let recipient = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: session_id.clone(),
+    };
+    register_runtime_mailbox_listener(&db, &recipient, std::process::id(), Some(&file), Default::default()).unwrap();
+    initialize_shared_channel_cursor_at_tail(&db, &recipient).unwrap();
+    let health = read_session_health(&db, &session_id).unwrap().unwrap();
+    assert_eq!(
+        (health.pid, health.agent_generation, health.check_status),
+        (Some(std::process::id()), 1, SessionCheckStatus::Ok)
+    );
+
+    // Teardown removes the session's id-keyed rows with its metadata.
+    remove_abandoned_empty_session(&manager, None).unwrap();
+    assert!(read_session_metadata(&db, &file).unwrap().is_none());
+    assert!(read_session_health(&db, &session_id).unwrap().is_none());
+    let conn = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&db)).unwrap();
+    let cursors: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM shared_channel_cursors WHERE session_id = ?1",
+            [session_id.to_utf8_lossy()],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(cursors, 0);
+}
+
 #[test]
 fn empty_cleanup_sweep_selects_all_before_deleting_any() {
     use pi_coding_agent::core::empty_session_cleanup::sweep_abandoned_empty_sessions;
@@ -532,7 +584,29 @@ fn empty_cleanup_sweep_removes_a_finished_jobs_rows_with_the_session() {
         rusqlite::params![path, r#"{"id":"message_1","status":"pending"}"#, at],
     )
     .unwrap();
+    for session_id in ["jobowner", "other"] {
+        conn.execute(
+            "INSERT INTO session_health (session_id, agent_generation, pid, check_status, updated_at) VALUES (?1, 1, ?2, 'dead', ?3)",
+            rusqlite::params![session_id, i32::MAX, at],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO shared_channel_cursors (session_id, agent_id_key, last_seen_id, updated_at) VALUES (?1, '', 7, ?2)",
+            rusqlite::params![session_id, at],
+        )
+        .unwrap();
+    }
     assert_eq!(sweep_abandoned_empty_sessions(&db).unwrap(), 1);
+    for table in ["session_health", "shared_channel_cursors"] {
+        let ids: Vec<String> = conn
+            .prepare(&format!("SELECT session_id FROM {table}"))
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(ids, ["other"], "{table} keeps only the rows of sessions that stay");
+    }
     for table in [
         "session_metadata",
         "multi_agent_agents",

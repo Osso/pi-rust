@@ -27,14 +27,14 @@ pub use metadata_reads::{
 };
 pub use metadata_writes::{
     clear_session_sandbox_profile, read_session_goal, read_session_network_disabled, read_session_sandbox_profile,
-    write_session_goal, write_session_metadata, write_session_metadata_batch, write_session_model,
-    write_session_network_disabled, write_session_sandbox_profile, write_session_thinking_level,
+    write_claimed_session_metadata, write_session_goal, write_session_metadata, write_session_metadata_batch,
+    write_session_model, write_session_network_disabled, write_session_sandbox_profile, write_session_thinking_level,
 };
 pub use names::{read_session_name_state, write_session_name};
 pub use session_paths::{
     list_descendant_session_paths, list_subagent_session_paths, relocate_and_archive_session,
     relocate_and_unarchive_session, relocate_session_control_data, remove_deleted_sessions_control_data,
-    remove_session_metadata, remove_sessions_metadata,
+    remove_empty_sessions_control_data, remove_session_metadata, remove_sessions_metadata,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

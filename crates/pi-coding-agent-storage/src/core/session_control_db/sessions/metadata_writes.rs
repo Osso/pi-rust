@@ -67,6 +67,39 @@ pub fn write_session_metadata(
     })
 }
 
+/// A creation claim: the owner PID at generation 0, before the runtime registers a listener.
+const CLAIM_SESSION_HEALTH_SQL: &str = "
+	INSERT INTO session_health (session_id, agent_generation, pid, check_status, updated_at)
+	VALUES (?, 0, ?, 'never', ?)
+	ON CONFLICT(session_id) DO NOTHING
+";
+
+/// [`write_session_metadata`] for a session `owner_pid` creates, plus a health claim naming
+/// `owner_pid` in the same transaction unless the session already has a health row. The
+/// empty-session sweep of another process reads the claim, so it cannot see the new row without
+/// a live owner before the runtime registers its listener (QA r136 F4).
+pub fn write_claimed_session_metadata(
+    control_db_path: impl Into<JsString>,
+    metadata: &WritableSessionMetadata,
+    owner_pid: u32,
+) -> Result<(), ControlDbError> {
+    with_control_db(&control_db_path.into(), |db| {
+        with_immediate_transaction(db, |db| {
+            let values = read_session_metadata_write_values(db, metadata)?;
+            write_session_metadata_row(db, metadata, &values)?;
+            db.execute(
+                CLAIM_SESSION_HEALTH_SQL,
+                params![
+                    encode_node_utf8(&metadata.id),
+                    owner_pid,
+                    crate::utils::iso_time::now_iso_string()
+                ],
+            )?;
+            Ok(())
+        })
+    })
+}
+
 /// Write many metadata rows through one connection and one transaction. Opening the control DB
 /// for each row made indexing thousands of sessions take tens of seconds.
 pub fn write_session_metadata_batch(

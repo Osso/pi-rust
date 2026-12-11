@@ -232,9 +232,15 @@ fn assert_runtime_replacement_allowed(
     snapshot: &RuntimeMailboxRegistrationSnapshot,
 ) -> Result<(), ControlDbError> {
     let existing_listener = snapshot.listener.as_ref();
-    let existing_owner_pid = existing_listener
-        .map(|listener| listener.pid)
-        .or_else(|| snapshot.health.as_ref().and_then(|health| health.pid));
+    // Without a listener, the health PID is the owner; when it is this PID, it is this process's
+    // own creation claim (`write_claimed_session_metadata`).
+    let existing_owner_pid = existing_listener.map(|listener| listener.pid).or_else(|| {
+        snapshot
+            .health
+            .as_ref()
+            .and_then(|health| health.pid)
+            .filter(|pid| *pid != registration.pid)
+    });
     let Some(existing_owner_pid) = existing_owner_pid else {
         return Ok(());
     };

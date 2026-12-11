@@ -156,9 +156,10 @@ pub use sessions::{
     read_prompt_history, read_session_goal, read_session_metadata, read_session_name_state,
     read_session_network_disabled, read_session_sandbox_profile, record_prompt_history_entry,
     relocate_and_archive_session, relocate_and_unarchive_session, relocate_session_control_data,
-    remove_deleted_sessions_control_data, remove_session_metadata, remove_sessions_metadata, unarchive_session,
-    write_last_message, write_session_goal, write_session_metadata, write_session_metadata_batch, write_session_model,
-    write_session_name, write_session_network_disabled, write_session_sandbox_profile, write_session_thinking_level,
+    remove_deleted_sessions_control_data, remove_empty_sessions_control_data, remove_session_metadata,
+    remove_sessions_metadata, unarchive_session, write_claimed_session_metadata, write_last_message,
+    write_session_goal, write_session_metadata, write_session_metadata_batch, write_session_model, write_session_name,
+    write_session_network_disabled, write_session_sandbox_profile, write_session_thinking_level,
 };
 
 pub use crate::core::sqlite::{ControlDbError, ControlDbErrorKind};

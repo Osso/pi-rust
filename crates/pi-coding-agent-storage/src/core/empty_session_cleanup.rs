@@ -8,7 +8,7 @@ use pi_js_compat::node_fs::exists_sync;
 use super::runtime_process::is_pi_runtime_process_alive;
 use super::session_control_db::{
     EmptyMainSessionCandidate, list_empty_main_session_candidates, read_session_health,
-    remove_deleted_sessions_control_data, session_owns_running_detached_job,
+    remove_empty_sessions_control_data, session_owns_running_detached_job,
 };
 use super::session_manager::{KnownSessionEntry, SessionEntry, SessionManager};
 use crate::utils::paths::node_resolve;
@@ -64,7 +64,11 @@ pub fn remove_abandoned_empty_session(
     {
         return Ok(());
     }
-    remove_deleted_sessions_control_data(db, std::slice::from_ref(file)).map_err(CallbackError::from)?;
+    let session = EmptyMainSessionCandidate {
+        id: manager.get_session_id().clone(),
+        session_path: file.clone(),
+    };
+    remove_empty_sessions_control_data(db, &[session]).map_err(CallbackError::from)?;
     if exists_sync(file) {
         std::fs::remove_file(encode_node_utf8(file)).map_err(|error| {
             CallbackError::from(NativeNodeError::from(pi_js_compat::node_fs::node_fs_error_record(
@@ -93,10 +97,10 @@ pub fn sweep_abandoned_empty_sessions(db: &JsString) -> Result<usize, CallbackEr
         .into_iter()
         .filter_map(|session| {
             read_candidate_is_abandoned(db, &session)
-                .map(|abandoned| abandoned.then_some(session.session_path))
+                .map(|abandoned| abandoned.then_some(session))
                 .transpose()
         })
         .collect::<Result<Vec<_>, _>>()?;
-    remove_deleted_sessions_control_data(db, &abandoned).map_err(CallbackError::from)?;
+    remove_empty_sessions_control_data(db, &abandoned).map_err(CallbackError::from)?;
     Ok(abandoned.len())
 }

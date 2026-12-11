@@ -77,25 +77,48 @@ pub fn remove_sessions_metadata(
     )
 }
 
+const DELETED_SESSION_PATH_ROWS: &[&str] = &[
+    "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
+    "DELETE FROM session_network_access WHERE session_path = ?",
+    "DELETE FROM session_metadata WHERE session_path = ?",
+    "DELETE FROM multi_agent_agents WHERE session_path = ?",
+    "DELETE FROM multi_agent_runtime_owners WHERE session_path = ?",
+    "DELETE FROM multi_agent_terminal_outbox WHERE session_path = ?",
+    "DELETE FROM multi_agent_mailbox_messages WHERE session_path = ?",
+    "DELETE FROM multi_agent_counters_v2 WHERE session_path = ?",
+];
+
 /// `removeDeletedSessionsControlData`.
 pub fn remove_deleted_sessions_control_data(
     control_db_path: impl Into<JsString>,
     paths: &[JsString],
 ) -> Result<(), ControlDbError> {
-    remove_session_path_rows(
-        control_db_path,
-        paths,
-        &[
-            "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
-            "DELETE FROM session_network_access WHERE session_path = ?",
-            "DELETE FROM session_metadata WHERE session_path = ?",
-            "DELETE FROM multi_agent_agents WHERE session_path = ?",
-            "DELETE FROM multi_agent_runtime_owners WHERE session_path = ?",
-            "DELETE FROM multi_agent_terminal_outbox WHERE session_path = ?",
-            "DELETE FROM multi_agent_mailbox_messages WHERE session_path = ?",
-            "DELETE FROM multi_agent_counters_v2 WHERE session_path = ?",
-        ],
-    )
+    remove_session_path_rows(control_db_path, paths, DELETED_SESSION_PATH_ROWS)
+}
+
+/// The rows [`remove_deleted_sessions_control_data`] removes, plus the session-ID keyed health and
+/// channel cursor rows. Only for sessions that end here: a moved session keeps its ID.
+pub fn remove_empty_sessions_control_data(
+    control_db_path: impl Into<JsString>,
+    sessions: &[EmptyMainSessionCandidate],
+) -> Result<(), ControlDbError> {
+    if sessions.is_empty() {
+        return Ok(());
+    }
+    with_control_db(&control_db_path.into(), |db| {
+        with_immediate_transaction(db, |db| {
+            for session in sessions {
+                let path = encode_node_utf8(&session.session_path);
+                for statement in DELETED_SESSION_PATH_ROWS {
+                    db.execute(statement, params![&path])?;
+                }
+                let id = encode_node_utf8(&session.id);
+                db.execute("DELETE FROM session_health WHERE session_id = ?", params![&id])?;
+                db.execute("DELETE FROM shared_channel_cursors WHERE session_id = ?", params![&id])?;
+            }
+            Ok(())
+        })
+    })
 }
 
 fn remove_session_path_rows(

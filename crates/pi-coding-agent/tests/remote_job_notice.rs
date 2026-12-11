@@ -215,6 +215,9 @@ fn a_job_that_outlives_its_tool_worker_still_mails_the_remote_caller() {
     use pi_coding_agent::core::empty_session_cleanup::{
         remove_abandoned_empty_session, sweep_abandoned_empty_sessions,
     };
+    use pi_coding_agent::core::session_control_db::{
+        RuntimeMailboxAddress, register_runtime_mailbox_listener, retire_runtime_mailbox_listener,
+    };
     use pi_coding_agent::core::session_manager::SessionManager;
     let directory = tempfile::tempdir().unwrap();
     let db = JsString::from(directory.path().join("control.sqlite").to_str().unwrap());
@@ -224,9 +227,23 @@ fn a_job_that_outlives_its_tool_worker_still_mails_the_remote_caller() {
         .set_metadata_control_db_path(Some(&db), Default::default())
         .unwrap();
     let session_path = worker.get_session_file().unwrap().clone();
+    let worker_runtime = RuntimeMailboxAddress {
+        agent_id: None,
+        session_id: worker.get_session_id().clone(),
+    };
+    register_runtime_mailbox_listener(
+        &db,
+        &worker_runtime,
+        std::process::id(),
+        Some(&session_path),
+        Default::default(),
+    )
+    .unwrap();
     let process_identity = register_running_job(&db, &session_path, Some("pi-host://laptop/caller/main"));
 
+    // Worker teardown: empty-session removal, then disposal retires the runtime's listener.
     remove_abandoned_empty_session(&worker, None).unwrap();
+    retire_runtime_mailbox_listener(&db, &worker_runtime, std::process::id()).unwrap();
     sweep_abandoned_empty_sessions(&db).unwrap();
     finish_job_in(&db, &session_path, process_identity);
 

@@ -238,7 +238,8 @@ fn retire_unbound_session_health_if_needed(
         .get(&metadata.id)
         .cloned()
         .unwrap_or_else(|| empty_session_health(&metadata.id, now_iso));
-    if bindings.contains_key(&metadata.id) || existing.pid.is_none() {
+    // Generation 0 is a creation claim whose runtime has not registered yet; it is not ended.
+    if bindings.contains_key(&metadata.id) || existing.pid.is_none() || existing.agent_generation == 0 {
         health_map.insert(metadata.id.clone(), existing);
         return Ok(());
     }

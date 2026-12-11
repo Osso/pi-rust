@@ -330,6 +330,13 @@ impl SessionManager {
             message_count: i64::try_from(info.message_count).unwrap_or(i64::MAX),
             first_message: info.first_message.clone(),
         };
-        write_session_metadata(&control_db_path, &metadata).map_err(control_db_error)
+        // A main session without a transcript is one this process is creating; the empty-session
+        // sweep needs its owner recorded with the row.
+        if self.is_subagent || exists_sync(&session_file) {
+            write_session_metadata(&control_db_path, &metadata)
+        } else {
+            write_claimed_session_metadata(&control_db_path, &metadata, std::process::id())
+        }
+        .map_err(control_db_error)
     }
 }

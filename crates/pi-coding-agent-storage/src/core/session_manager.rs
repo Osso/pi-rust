@@ -30,8 +30,8 @@ use crate::core::session_control_db::{
     clear_session_sandbox_profile, get_control_db_path, is_session_root_indexed, list_resume_session_metadata,
     list_session_metadata_paths, mark_session_root_indexed, normalize_session_name, read_session_goal,
     read_session_metadata, read_session_name_state, read_session_network_disabled, read_session_sandbox_profile,
-    write_session_goal, write_session_metadata, write_session_model, write_session_name,
-    write_session_network_disabled, write_session_sandbox_profile, write_session_thinking_level,
+    write_claimed_session_metadata, write_session_goal, write_session_metadata, write_session_model,
+    write_session_name, write_session_network_disabled, write_session_sandbox_profile, write_session_thinking_level,
 };
 use crate::core::session_tool_output::serialize_session_entry_for_persistence;
 use crate::core::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
