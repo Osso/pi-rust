@@ -311,11 +311,7 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     super::session_roots::migrate_session_roots(db)?;
     db.execute_batch(SESSION_METADATA_INDEXES_SQL)?;
     migrate_legacy_session_names(db, self_restart_process_id)?;
-    add_missing_runtime_mailbox_listener_columns(db)?;
-    add_missing_architect_request_columns(db)?;
-    add_missing_supervisor_request_columns(db)?;
-    add_missing_shared_channel_origin_columns(db)?;
-    add_missing_incoming_message_columns(db)?;
+    add_missing_coordination_columns(db)?;
     db.execute_batch(MESSAGE_CREATED_AT_SCHEMA_SQL)?;
     db.execute_batch(super::question_changes::QUESTION_CHANGES_SCHEMA_SQL)?;
     db.execute_batch(&format!(
@@ -326,6 +322,14 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     super::agents::migrate_structured_terminal_notices(db)?;
     super::retention::cleanup_expired_messages(db)?;
     Ok(())
+}
+
+fn add_missing_coordination_columns(db: &Connection) -> Result<(), ControlDbError> {
+    add_missing_runtime_mailbox_listener_columns(db)?;
+    add_missing_architect_request_columns(db)?;
+    add_missing_supervisor_request_columns(db)?;
+    add_missing_shared_channel_origin_columns(db)?;
+    add_missing_incoming_message_columns(db)
 }
 
 pub(crate) fn read_user_version(db: &Connection) -> Result<i64, ControlDbError> {

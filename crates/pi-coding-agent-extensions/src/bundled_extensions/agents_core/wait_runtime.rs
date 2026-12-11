@@ -1,6 +1,6 @@
 //! Wait tool runtime (`extensions/agents-core/src/wait-runtime.ts`).
 
-use indexmap::{IndexMap, IndexSet};
+use indexmap::IndexSet;
 use pi_js_compat::js_format;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -10,20 +10,16 @@ use pi_js_compat::{js_json as json, js_json::JsString, js_json::encode_node_utf8
 
 use crate::core::extensions::types::{ExtensionContext, HandlerError};
 use crate::core::lifecycle_coordinator::LifecycleCoordinator;
-use crate::core::multi_agent_store::{
-    AgentMailboxMessage, AgentSnapshot, LifecycleNotificationLifecycle, MultiAgentStore, PendingLifecycleNotification,
-    is_active_lifecycle,
-};
+use crate::core::multi_agent_store::{AgentSnapshot, MultiAgentStore, is_active_lifecycle};
 use crate::core::runtime_coordination_format::{
     format_runtime_mailbox_prompt, format_shared_channel_message, format_shared_channel_prompt,
 };
 use crate::core::session_control_db::{
     RuntimeMailboxAddress, RuntimeMailboxMessage, SharedChannelMessage, advance_shared_channel_cursor,
-    consume_detached_job_terminal_notice, has_pending_runtime_coordination_message,
-    is_runtime_coordination_mailbox_message, list_shared_channel_messages_after, read_active_multi_agent_agents,
-    read_multi_agent_agents, read_shared_channel_cursor, read_shared_channel_tail,
-    release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
-    take_runtime_mailbox_messages_for_delivery,
+    has_pending_runtime_coordination_message, is_runtime_coordination_mailbox_message,
+    list_shared_channel_messages_after, read_active_multi_agent_agents, read_multi_agent_agents,
+    read_shared_channel_cursor, read_shared_channel_tail, release_runtime_mailbox_message_claim,
+    resolve_own_main_runtime_coordination_recipient, take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::terminal_outbox_delivery::{DeliverTerminalOutboxOptions, deliver_terminal_outbox_projections};
 use crate::core::tools::truncate::{DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES};
@@ -33,6 +29,12 @@ use super::shared::{
     CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, WaitAgentsWakeUp, WaitWakeListeners, is_explore_consultation,
 };
 use super::tool_results::{empty_tool_result, tool_result};
+
+mod terminal_notifications;
+
+use terminal_notifications::{
+    consume_pending_terminal_notifications, list_pending_terminal_notifications, settle_reported_job_notices,
+};
 
 const RUNTIME_COORDINATION_POLL_INTERVAL_MS: u64 = 3_000;
 const SHARED_CHANNEL_PAGE_LIMIT: i64 = 20;
@@ -427,21 +429,6 @@ fn consume_agent_wake(
     Ok(tool_result(format_agent_status(agent), json!({"agent": agent})))
 }
 
-/// A wait that reports how a detached job ended settles the job's pending owner notice, so the
-/// owner does not get the same outcome again as a notice turn (QA r137 F1). The reverse order is
-/// settled when the owner accepts the notice.
-fn settle_reported_job_notices<'a>(
-    control_db_path: &JsString,
-    session_path: &JsString,
-    agents: impl IntoIterator<Item = &'a AgentSnapshot>,
-) -> Result<(), HandlerError> {
-    for agent in agents.into_iter().filter(|agent| agent.detached == Some(true)) {
-        consume_detached_job_terminal_notice(control_db_path, session_path, &agent.id)
-            .map_err(|error| HandlerError::new(error.message()))?;
-    }
-    Ok(())
-}
-
 fn runtime_coordination_recipient(
     ctx: Option<&ExtensionContext>,
 ) -> Result<Option<RuntimeCoordinationRecipient>, HandlerError> {
@@ -669,90 +656,6 @@ fn read_shared_channel_messages_through(
         messages.extend(page);
     }
     Ok(messages)
-}
-
-fn terminal_notification_lifecycle(
-    agent: &AgentSnapshot,
-) -> Option<crate::core::multi_agent_store::LifecycleNotificationLifecycle> {
-    match agent.lifecycle {
-        crate::core::multi_agent_store::AgentLifecycle::Completed => {
-            Some(crate::core::multi_agent_store::LifecycleNotificationLifecycle::Completed)
-        }
-        crate::core::multi_agent_store::AgentLifecycle::Failed
-        | crate::core::multi_agent_store::AgentLifecycle::Aborted => {
-            Some(crate::core::multi_agent_store::LifecycleNotificationLifecycle::Failed)
-        }
-        _ => None,
-    }
-}
-
-fn list_pending_terminal_notifications(
-    store: &MultiAgentStore,
-    control_db_path: &JsString,
-    session_path: &JsString,
-) -> Result<Vec<(AgentSnapshot, AgentMailboxMessage)>, HandlerError> {
-    let mut first_notification_by_agent: IndexMap<JsString, PendingLifecycleNotification> = IndexMap::new();
-    for notification in store
-        .list_pending_lifecycle_notifications()
-        .map_err(|error| HandlerError::new(error.message))?
-    {
-        if notification.lifecycle != LifecycleNotificationLifecycle::WaitingForInput {
-            first_notification_by_agent
-                .entry(notification.agent_id.clone())
-                .or_insert(notification);
-        }
-    }
-    if first_notification_by_agent.is_empty() {
-        return Ok(Vec::new());
-    }
-    let agent_ids = first_notification_by_agent.keys().cloned().collect::<Vec<_>>();
-    let persisted_agents = read_multi_agent_agents(control_db_path, session_path, &agent_ids)
-        .map_err(|error| HandlerError::new(error.message()))?;
-    let pending = persisted_agents
-        .into_iter()
-        .filter(|agent| !is_explore_consultation(agent))
-        .filter_map(|agent| {
-            let notification = first_notification_by_agent.get(&agent.id)?;
-            (terminal_notification_lifecycle(&agent) == Some(notification.lifecycle))
-                .then(|| (agent, notification.message.clone()))
-        })
-        .collect();
-    Ok(pending)
-}
-
-fn consume_pending_terminal_notifications(
-    store: &MultiAgentStore,
-    control_db_path: &JsString,
-    session_path: &JsString,
-    format_agent_status: &dyn Fn(&AgentSnapshot) -> pi_js_compat::js_json::JsString,
-) -> Result<Option<AgentToolResult>, HandlerError> {
-    let pending = list_pending_terminal_notifications(store, control_db_path, session_path)?;
-    if pending.is_empty() {
-        return Ok(None);
-    }
-    for (_, message) in &pending {
-        store
-            .mark_mailbox_message_delivered(&message.id)
-            .map_err(|error| HandlerError::new(error.message))?;
-    }
-    settle_reported_job_notices(control_db_path, session_path, pending.iter().map(|(agent, _)| agent))?;
-    let text = pi_js_compat::js_json::JsString::join(
-        pending
-            .iter()
-            .map(|(agent, message)| message.body.clone().unwrap_or_else(|| format_agent_status(agent)))
-            .collect::<Vec<_>>(),
-        "\n",
-    );
-    let (agents, messages): (Vec<_>, Vec<_>) = pending.into_iter().unzip();
-    Ok(Some(tool_result(
-        text,
-        json!({
-            "agent": agents.first(),
-            "agents": agents,
-            "message": messages.first(),
-            "messages": messages,
-        }),
-    )))
 }
 
 #[cfg(test)]

@@ -261,7 +261,20 @@ fn assert_runtime_replacement_allowed(
     if !owner_alive {
         return Ok(());
     }
-    let session_id = &registration.recipient.session_id;
+    Err(session_open_elsewhere_error(
+        db,
+        &registration.recipient.session_id,
+        existing_listener,
+        existing_owner_pid,
+    )?)
+}
+
+fn session_open_elsewhere_error(
+    db: &Connection,
+    session_id: &JsString,
+    existing_listener: Option<&RuntimeMailboxListenerRow>,
+    existing_owner_pid: u32,
+) -> Result<ControlDbError, ControlDbError> {
     let cwd = match existing_listener {
         Some(listener) => read_verified_session_cwd(db, session_id, listener)?,
         None => None,
@@ -270,7 +283,7 @@ fn assert_runtime_replacement_allowed(
         Some(cwd) => format!("PID {existing_owner_pid}, cwd {cwd}"),
         None => format!("PID {existing_owner_pid}"),
     };
-    Err(ControlDbError::session_open_elsewhere(js_format!(
+    Ok(ControlDbError::session_open_elsewhere(js_format!(
         "Cannot continue session {} because it is open in another Pi process ({}). Close that Pi session, run pi to start a new session, or use pi -r to choose another.",
         session_id,
         process_context
