@@ -36,6 +36,22 @@ fn serialize_error<S: Serializer>(error: &JsString, serializer: S) -> Result<S::
     raw.serialize(serializer)
 }
 
+/// IDs of the running background jobs that deleting the session tree at `path` stops, read from
+/// the same control rows as the deletion, root session first (QA r137 F3).
+pub fn list_running_background_job_ids(db: &JsString, path: &JsString) -> Result<Vec<JsString>, JsString> {
+    let descendants = list_descendant_session_paths(db, path)
+        .map_err(|error| js_format!("Cannot read background jobs of {}: {}", path, error.message()))?;
+    let mut ids = Vec::new();
+    for session in std::iter::once(path).chain(&descendants) {
+        ids.extend(
+            background_jobs::read_running_background_jobs(db, session)?
+                .into_iter()
+                .map(|job| job.id),
+        );
+    }
+    Ok(ids)
+}
+
 pub async fn delete_session_tree(path: &JsString, db: Option<&JsString>) -> SessionDeleteResult {
     let db = db.filter(|db| !db.is_empty());
     let mut deleted = Vec::new();

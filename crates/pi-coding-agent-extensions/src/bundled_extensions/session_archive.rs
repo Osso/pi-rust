@@ -10,13 +10,13 @@ use crate::core::extensions::types::{
     CloseTranscriptHandler, ExtensionApi, ExtensionCommandContext, HandlerError, NotifyType, SessionShutdownEvent,
     SessionShutdownReason,
 };
-use crate::core::multi_agent_store::{AgentSnapshot, is_detached_runtime_agent};
+use crate::core::multi_agent_store::AgentSnapshot;
 use pi_js_compat::js_json::JsValue;
 
 use super::agents_core::control_runtime::{CLOSE_ALL_AGENTS_EVENT, running_child_agents};
 use crate::core::session_archive_storage::archive_persisted_session;
 use crate::core::session_control_db::{read_session_metadata, unarchive_session};
-use crate::core::session_delete::delete_session_tree;
+use crate::core::session_delete::{delete_session_tree, list_running_background_job_ids};
 
 struct CurrentSession {
     db: JsString,
@@ -86,15 +86,9 @@ fn read_running_child_agents(ctx: &ExtensionCommandContext) -> Result<Vec<AgentS
         .map_or_else(Vec::new, |store| running_child_agents(&store)))
 }
 
-fn read_running_background_job_ids(ctx: &ExtensionCommandContext) -> Result<Vec<JsString>, HandlerError> {
-    Ok(ctx.multi_agent_store()?.map_or_else(Vec::new, |store| {
-        store
-            .list_active_agents()
-            .into_iter()
-            .filter(is_detached_runtime_agent)
-            .map(|agent| agent.id)
-            .collect()
-    }))
+/// The jobs of the whole session tree, from the control rows the deletion stops them by.
+fn read_running_background_job_ids(session: &CurrentSession) -> Result<Vec<JsString>, HandlerError> {
+    list_running_background_job_ids(&session.db, &session.path).map_err(HandlerError::new)
 }
 
 fn plural(count: usize, noun: &str) -> String {
@@ -225,7 +219,7 @@ async fn execute_session_command(
     }
     if command == "delete" {
         let running = read_running_child_agents(&ctx)?.len();
-        let message = delete_confirmation_message(running, &read_running_background_job_ids(&ctx)?);
+        let message = delete_confirmation_message(running, &read_running_background_job_ids(&session)?);
         if !confirm_delete(&ctx, &message).await? {
             return Ok(());
         }

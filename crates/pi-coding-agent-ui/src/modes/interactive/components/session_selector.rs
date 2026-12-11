@@ -23,7 +23,7 @@ use super::session_selector_search::{
     NameFilter, SortMode, filter_and_sort_sessions, has_session_messages, has_session_name, parse_search_query,
 };
 use crate::core::keybindings::KeybindingsManager;
-use crate::core::session_archive_storage::read_live_session_paths;
+use crate::core::session_archive_storage::{read_live_session_owner_paths, read_live_session_paths};
 use crate::core::session_delete::SessionDeleteResult;
 use crate::core::session_manager::SessionInfo;
 use crate::modes::interactive::theme::{ThemeBg, ThemeColor, with_theme};
@@ -33,15 +33,25 @@ use crate::utils::uncaught::{ERROR, throw_uncaught};
 /// Refusal text when another live Pi process (or an unfinished agent) owns `path`; deleting or
 /// archiving it would pull the transcript out from under its writer (QA r71, Supervisor-approved
 /// 2026-12-08). A failed liveness read also refuses.
-fn live_session_error(db: Option<&JsString>, path: &JsString) -> Option<JsString> {
+fn live_session_error(db: Option<&JsString>, path: &JsString, operation: LiveSessionCheck) -> Option<JsString> {
     let db = db.filter(|db| !db.is_empty() && pi_js_compat::node_fs::exists_sync(db))?;
-    match read_live_session_paths(db) {
+    let live = match operation {
+        LiveSessionCheck::Archive => read_live_session_paths(db),
+        LiveSessionCheck::Delete => read_live_session_owner_paths(db),
+    };
+    match live {
         Ok(live) => node_resolve("", path)
             .ok()
             .filter(|resolved| live.contains(resolved))
             .map(|_| JsString::from("Session is open in another pi process; close it first")),
         Err(error) => Some(error.message),
     }
+}
+
+/// Archive skips a session whose background jobs still run; delete stops them (QA r137 F4).
+enum LiveSessionCheck {
+    Archive,
+    Delete,
 }
 
 mod actions;

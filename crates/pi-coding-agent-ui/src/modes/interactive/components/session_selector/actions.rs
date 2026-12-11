@@ -30,7 +30,7 @@ impl SessionSelectorComponent {
     }
 
     pub(super) fn begin_delete(&mut self, path: JsString) {
-        if let Some(error) = live_session_error(self.control_db_path.as_ref(), &path) {
+        if let Some(error) = live_session_error(self.control_db_path.as_ref(), &path, LiveSessionCheck::Delete) {
             let result = SessionDeleteResult::Failure { ok: false, error };
             self.queue_task(Box::pin(std::future::ready(SelectorCompletion::Delete(path, result))));
             return;
@@ -100,7 +100,7 @@ impl SessionSelectorComponent {
             self.show_status(StatusKind::Info, "Session is already archived.".into(), 2000);
             return;
         }
-        let result = match live_session_error(Some(&db), path) {
+        let result = match live_session_error(Some(&db), path, LiveSessionCheck::Archive) {
             Some(error) => Err(error),
             None => archive_persisted_session(&db, path)
                 .map(|_| ())

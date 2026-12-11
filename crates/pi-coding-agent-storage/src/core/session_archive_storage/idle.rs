@@ -43,6 +43,24 @@ const ACTIVE_AGENT_TRANSCRIPTS_SQL: &str = "
  UNION SELECT json_extract(data, '$.transcript.path') AS path FROM multi_agent_agents
  WHERE json_valid(data) AND COALESCE(json_extract(data, '$.lifecycle'), '') NOT IN ('completed', 'failed', 'aborted')
 ";
+/// `ACTIVE_AGENT_TRANSCRIPTS_SQL` without detached Bash/Pyrun job rows, which carry no transcript.
+const ACTIVE_OWNER_AGENT_TRANSCRIPTS_SQL: &str = "
+ SELECT session_path AS path FROM multi_agent_agents
+ WHERE NOT json_valid(data) OR COALESCE(json_extract(data, '$.lifecycle'), '') NOT IN ('completed', 'failed', 'aborted')
+   AND NOT (json_extract(data, '$.detached') IS 1 AND json_extract(data, '$.worker.adapter') IS 'runtime')
+ UNION SELECT json_extract(data, '$.transcript.path') AS path FROM multi_agent_agents
+ WHERE json_valid(data) AND COALESCE(json_extract(data, '$.lifecycle'), '') NOT IN ('completed', 'failed', 'aborted')
+";
+const RUNTIME_OWNERS_SQL: &str =
+    "SELECT session_path, process_identity FROM multi_agent_runtime_owners WHERE process_identity IS NOT NULL";
+/// `RUNTIME_OWNERS_SQL` without the runners of detached Bash/Pyrun jobs.
+const SESSION_RUNTIME_OWNERS_SQL: &str = "
+ SELECT owner.session_path, owner.process_identity FROM multi_agent_runtime_owners AS owner
+ WHERE owner.process_identity IS NOT NULL AND NOT EXISTS (
+   SELECT 1 FROM multi_agent_agents AS agent
+   WHERE agent.session_path = owner.session_path AND agent.agent_id = owner.agent_id AND json_valid(agent.data)
+     AND json_extract(agent.data, '$.detached') IS 1 AND json_extract(agent.data, '$.worker.adapter') IS 'runtime')
+";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IdleSessionArchiveResult {
@@ -318,8 +336,18 @@ fn is_process_present(pid: u32) -> bool {
 }
 
 /// Resolved transcript paths that a live Pi process or an unfinished agent still owns; archiving
-/// them would pull the file out from under its writer.
+/// them would pull the file out from under its writer. Running background jobs count.
 pub fn read_live_session_paths(db: &JsString) -> Result<HashSet<JsString>, CallbackError> {
+    read_live_paths(db, ACTIVE_AGENT_TRANSCRIPTS_SQL, RUNTIME_OWNERS_SQL)
+}
+
+/// `read_live_session_paths` without detached Bash/Pyrun jobs and their runners: a job runner
+/// does not have the session open, and deletion stops its jobs (QA r137 F4).
+pub fn read_live_session_owner_paths(db: &JsString) -> Result<HashSet<JsString>, CallbackError> {
+    read_live_paths(db, ACTIVE_OWNER_AGENT_TRANSCRIPTS_SQL, SESSION_RUNTIME_OWNERS_SQL)
+}
+
+fn read_live_paths(db: &JsString, agents_sql: &str, owners_sql: &str) -> Result<HashSet<JsString>, CallbackError> {
     let mut paths = HashSet::new();
     for listener in list_runtime_mailbox_listeners(db).map_err(CallbackError::from)? {
         if let Some(path) = listener.session_path.filter(|path| !path.is_empty())
@@ -331,10 +359,10 @@ pub fn read_live_session_paths(db: &JsString) -> Result<HashSet<JsString>, Callb
     let connection = create_read_only_sqlite_database(&encode_node_utf8(db)).map_err(CallbackError::from)?;
     configure_read_only_sqlite_database(&connection, DEFAULT_SHARED_SQLITE_BUSY_TIMEOUT_MS)
         .map_err(CallbackError::from)?;
-    for path in read_path_rows(&connection, ACTIVE_AGENT_TRANSCRIPTS_SQL)? {
+    for path in read_path_rows(&connection, agents_sql)? {
         paths.insert(node_resolve("", path).map_err(CallbackError::from)?);
     }
-    paths.extend(read_live_runtime_owner_paths(&connection)?);
+    paths.extend(read_live_runtime_owner_paths(&connection, owners_sql)?);
     extend_live_health_paths(&connection, &mut paths)?;
     Ok(paths)
 }
@@ -354,12 +382,8 @@ fn extend_live_health_paths(connection: &Connection, paths: &mut HashSet<JsStrin
     Ok(())
 }
 
-fn read_live_runtime_owner_paths(connection: &Connection) -> Result<Vec<JsString>, CallbackError> {
-    let mut statement = connection
-        .prepare(
-            "SELECT session_path, process_identity FROM multi_agent_runtime_owners WHERE process_identity IS NOT NULL",
-        )
-        .map_err(ControlDbError::from)?;
+fn read_live_runtime_owner_paths(connection: &Connection, sql: &str) -> Result<Vec<JsString>, CallbackError> {
+    let mut statement = connection.prepare(sql).map_err(ControlDbError::from)?;
     let rows = statement
         .query_map([], |row| Ok((row.get::<_, JsString>(0)?, row.get::<_, JsString>(1)?)))
         .map_err(ControlDbError::from)?;

@@ -48,7 +48,7 @@ pub(super) async fn stop_background_jobs(db: &JsString, paths: &[JsString]) -> R
 }
 
 /// Active detached Bash/Pyrun jobs recorded for one session.
-fn read_running_background_jobs(db: &JsString, path: &JsString) -> Result<Vec<AgentSnapshot>, JsString> {
+pub(super) fn read_running_background_jobs(db: &JsString, path: &JsString) -> Result<Vec<AgentSnapshot>, JsString> {
     let state = read_multi_agent_state(db, path)
         .map_err(|error| js_format!("Cannot read background jobs of {}: {}", path, error.message()))?;
     let mut jobs = Vec::new();
