@@ -6,20 +6,19 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use crate::cli::server_command::{AnsweredDirectQuestion, CommandContext, DirectQuestion, SharedWorker};
 use crate::cli::server_question_utils::{
     WorkerQuestionView, control_center, direct_question_summary, is_live_question, live_question_keys,
-    load_server_question_settings, make_question_summary, question_store_host, same_answers,
+    make_question_summary, open_local_question_center, question_store_host, same_answers, supervisor_settings,
 };
 use crate::cli::server_worker::write_worker_line;
 use crate::questions::question_center::{
     AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, SessionAddress, answer_agent_question,
-    ask_agent, list_question_entries, open_question_center,
+    ask_agent, list_question_entries,
 };
 
 use pi_coding_agent_base::server_wire::frame_object;
 
 fn open_local_ask_store() -> Result<QuestionCenter, JsString> {
-    let settings = load_server_question_settings().map_err(|error| error.message().clone())?;
-    let db_path = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-    open_question_center(&settings, db_path).map_err(|error| error.message().clone())
+    let supervisor = supervisor_settings().map_err(|error| error.message().clone())?;
+    open_local_question_center(supervisor.as_ref()).map_err(|error| error.message().clone())
 }
 
 pub(super) fn handle_ask_question(context: &CommandContext<'_>) -> Result<(), JsString> {

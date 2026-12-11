@@ -94,7 +94,14 @@ pub fn open_question_center(
     control_db_path: impl Into<JsString>,
 ) -> Result<QuestionCenter, ControlDbError> {
     let settings = settings_manager.get_merged_settings();
-    let supervisor = settings.get("supervisor").and_then(JsValue::as_object);
+    question_center_for(settings.get("supervisor").and_then(JsValue::as_object), control_db_path)
+}
+
+/// Opens the question store on this host for the `supervisor` settings object.
+pub fn question_center_for(
+    supervisor: Option<&JsObject>,
+    control_db_path: impl Into<JsString>,
+) -> Result<QuestionCenter, ControlDbError> {
     let host = supervisor
         .and_then(|settings| settings.get("host"))
         .and_then(JsValue::as_string)

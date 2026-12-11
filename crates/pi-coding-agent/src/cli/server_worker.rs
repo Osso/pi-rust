@@ -217,13 +217,8 @@ fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap
 }
 
 fn supervisor_session_id() -> Result<Option<JsString>, ControlDbError> {
-    let settings = super::server_question_utils::load_server_question_settings()?;
-    Ok(settings
-        .get_merged_settings()
-        .get("supervisor")
-        .and_then(|value| value.get("sessionId"))
-        .and_then(JsValue::as_string)
-        .cloned())
+    Ok(super::server_question_utils::supervisor_settings()?
+        .and_then(|supervisor| supervisor.get("sessionId").and_then(JsValue::as_string).cloned()))
 }
 
 fn should_summarize(

@@ -36,6 +36,34 @@ async fn next_state(
     .unwrap_or_else(|_| panic!("{question_id} is published as {state}"))
 }
 
+/// The update poll keeps the Supervisor settings between polls. An edit of settings.json that
+/// moves the question store to this host must still show its questions on the next update.
+#[tokio::test]
+async fn a_settings_change_reaches_the_next_update() {
+    let fixture = RealDaemonFixture::new();
+    let settings_path = fixture.path("agent/settings.json");
+    let mut settings: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&settings_path).unwrap()).unwrap();
+    settings["supervisor"] = json!({"host":"elsewhere.invalid"});
+    std::fs::write(&settings_path, settings.to_string()).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    daemon_data(daemon_request(&mut client, json!({"id":"subscribe","type":"list_questions"})).await);
+    let question_id = format!("a{}", insert_escalated_question(&fixture, "tool-moved", "Ship it?"));
+    let hidden = tokio::time::timeout(
+        Duration::from_secs(2),
+        daemon_event(&mut client, |event| {
+            event["question"]["questionId"] == question_id.as_str()
+        }),
+    )
+    .await;
+    assert!(hidden.is_err(), "another host owns the question store");
+
+    settings.as_object_mut().unwrap().remove("supervisor");
+    std::fs::write(&settings_path, settings.to_string()).unwrap();
+    next_state(&mut client, &question_id, "pending").await;
+    fixture.stop(&mut server).await;
+}
+
 /// The update poll keeps unchanged stored questions between polls. A new question, an answer,
 /// a cancellation and a later revision of an answer, each written by another process, must
 /// still reach subscribed clients.

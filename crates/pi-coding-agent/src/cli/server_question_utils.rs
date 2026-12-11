@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use indexmap::IndexMap;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 
 use crate::config::{get_agent_dir, get_user_state_root};
 use crate::core::session_control_db::{
@@ -13,7 +13,7 @@ use crate::core::session_control_db::{
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use crate::questions::question_center::{
     AgentQuestionEntry, AgentQuestionState, QuestionCenter, QuestionEntry, list_question_entries_with_users,
-    open_question_center,
+    question_center_for,
 };
 
 use crate::cli::server_command::{AnsweredDirectQuestion, DirectQuestion, Worker};
@@ -37,21 +37,25 @@ impl<'a> From<&'a Worker> for WorkerQuestionView<'a> {
 
 /// Returns the configured Supervisor host or the local hostname.
 pub fn question_store_host() -> Result<JsString, ControlDbError> {
-    let settings = load_server_question_settings()?;
-    Ok(supervisor_host(&settings).unwrap_or_else(pi_coding_agent_base::server_wire::local_hostname))
+    let supervisor = supervisor_settings()?;
+    Ok(supervisor_host(supervisor.as_ref()).unwrap_or_else(pi_coding_agent_base::server_wire::local_hostname))
 }
 
 /// Opens the local question store only when this host owns the configured Supervisor session.
 pub fn control_center() -> Result<Option<QuestionCenter>, ControlDbError> {
-    let settings = load_server_question_settings()?;
+    let supervisor = supervisor_settings()?;
     let hostname = pi_coding_agent_base::server_wire::local_hostname();
-    let host = supervisor_host(&settings).unwrap_or_else(|| hostname.clone());
+    let host = supervisor_host(supervisor.as_ref()).unwrap_or_else(|| hostname.clone());
     if host != hostname {
         return Ok(None);
     }
+    Ok(Some(open_local_question_center(supervisor.as_ref())?))
+}
+
+/// Opens this host's question store, whichever host the settings name.
+pub(crate) fn open_local_question_center(supervisor: Option<&JsObject>) -> Result<QuestionCenter, ControlDbError> {
     let state_root = get_user_state_root().map_err(|error| ControlDbError::new(error.message().clone()))?;
-    let center = open_question_center(&settings, get_control_db_path(state_root))?;
-    Ok(Some(center))
+    question_center_for(supervisor, get_control_db_path(state_root))
 }
 
 /// Converts a stored agent question to the server's wire summary.
@@ -341,24 +345,57 @@ pub fn same_answers(left: Option<&JsObject>, right: &JsObject) -> bool {
             .all(|(question, answer)| left.get(question) == Some(answer))
 }
 
-pub(crate) fn load_server_question_settings() -> Result<SettingsManager, ControlDbError> {
-    let cwd = crate::utils::paths::process_cwd().map_err(|error| ControlDbError::new(error.to_string()))?;
+/// The `supervisor` object of the global settings. The update poll asks for it every 500 ms,
+/// so it is parsed again only when settings.json is replaced or written.
+pub(crate) fn supervisor_settings() -> Result<Option<JsObject>, ControlDbError> {
     let agent_dir = get_agent_dir().map_err(|error| ControlDbError::new(error.message().clone()))?;
-    SettingsManager::create(
+    let path = std::path::Path::new(&*encode_node_utf8(&agent_dir)).join("settings.json");
+    let stamp = settings_file_stamp(&path);
+    let mut cache = SUPERVISOR_SETTINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((cached_path, cached_stamp, supervisor)) = cache.as_ref()
+        && *cached_path == path
+        && stamp.is_some()
+        && *cached_stamp == stamp
+    {
+        return Ok(supervisor.clone());
+    }
+    let supervisor = read_supervisor_settings(&agent_dir)?;
+    *cache = Some((path, stamp, supervisor.clone()));
+    Ok(supervisor)
+}
+
+type SettingsStamp = Option<(u64, std::time::SystemTime)>;
+
+static SUPERVISOR_SETTINGS: std::sync::Mutex<Option<(std::path::PathBuf, SettingsStamp, Option<JsObject>)>> =
+    std::sync::Mutex::new(None);
+
+/// Size and modification time (nanoseconds on Linux and macOS); a write or replacement changes them.
+fn settings_file_stamp(path: &std::path::Path) -> SettingsStamp {
+    let metadata = std::fs::metadata(path).ok()?;
+    Some((metadata.len(), metadata.modified().ok()?))
+}
+
+fn read_supervisor_settings(agent_dir: &JsString) -> Result<Option<JsObject>, ControlDbError> {
+    let cwd = crate::utils::paths::process_cwd().map_err(|error| ControlDbError::new(error.to_string()))?;
+    let settings = SettingsManager::create(
         &cwd,
-        Some(&agent_dir),
+        Some(agent_dir),
         SettingsManagerCreateOptions {
             project_trusted: Some(false),
         },
     )
-    .map_err(|error| ControlDbError::new(error.message().clone()))
-}
-
-fn supervisor_host(settings: &SettingsManager) -> Option<JsString> {
-    settings
+    .map_err(|error| ControlDbError::new(error.message().clone()))?;
+    Ok(settings
         .get_merged_settings()
         .get("supervisor")
         .and_then(JsValue::as_object)
+        .cloned())
+}
+
+fn supervisor_host(supervisor: Option<&JsObject>) -> Option<JsString> {
+    supervisor
         .and_then(|supervisor| supervisor.get("host"))
         .and_then(JsValue::as_string)
         .cloned()
