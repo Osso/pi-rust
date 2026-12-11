@@ -105,6 +105,107 @@ async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session(
     assert_eq!(loading["runtimeInstanceId"], restored["runtimeInstanceId"]);
 }
 
+/// QA 2026-12-11: a finished parallel call ran again after restart while a sibling was still running.
+#[tokio::test]
+async fn daemon_restart_does_not_rerun_a_finished_call_from_an_unfinished_parallel_batch() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let counter = fixture.path("work/counter.txt");
+    let release = fixture.path("work/release");
+    let fast = format!("echo run >> '{}'", counter.display());
+    let slow = format!("while [ ! -e '{}' ]; do sleep 0.1; done", release.display());
+    let calls = [
+        ("fast-call", json!({"command":fast})),
+        ("slow-call", json!({"command":slow})),
+    ];
+    let session = stop_daemon_after_first_parallel_result(&fixture, &provider, &calls).await;
+
+    // The restored session runs again each call of the batch without a saved result; the slow call
+    // reattaches to its detached job. Release that job only once the restored worker answers:
+    // a job that finishes earlier wakes the session with its report instead of resuming the batch.
+    let (mut server, mut client) = fixture.start().await;
+    wait_for_restored_worker(&mut client, &session).await;
+    std::fs::write(&release, "").unwrap();
+    let (request, context) = provider.request().await;
+    assert!(context.to_string().contains("slow-call"), "{context}");
+    assert_eq!(std::fs::read_to_string(&counter).unwrap(), "run\n");
+    reply_with_tool(request, "done", "end_turn", json!({"reason":"done"}), Some("Deployed.")).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+/// Prompts a new session, answers with the parallel `bash` `calls`, and stops the daemon once the
+/// first call has finished and (with a bounded wait) its result is saved. Returns the session.
+async fn stop_daemon_after_first_parallel_result(
+    fixture: &RealDaemonFixture,
+    provider: &MockProvider,
+    calls: &[(&str, serde_json::Value)],
+) -> serde_json::Value {
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(fixture, &mut client).await;
+    daemon_rpc(
+        &mut client,
+        &session,
+        serde_json::json!({"type":"prompt","message":"Deploy."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    reply_with_bash_calls(request, calls).await;
+    let first = calls[0].0;
+    daemon_event(&mut client, |event| {
+        event["event"]["type"] == "tool_execution_end" && event["event"]["toolCallId"] == first
+    })
+    .await;
+    wait_for_saved_tool_result(Path::new(session["sessionPath"].as_str().unwrap()), first).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    session
+}
+
+/// Attaches to the restored `session` and waits until its new worker answers `get_state`.
+async fn wait_for_restored_worker(client: &mut tokio::io::BufReader<UnixStream>, session: &serde_json::Value) {
+    let session_id = session["sessionId"].as_str().unwrap();
+    let attach = serde_json::json!({"id":"attach","type":"attach_session","sessionId":session_id,"mode":"control"});
+    daemon_data(daemon_request(client, attach).await);
+    let restored = wait_for_session_status(client, session_id, "running").await;
+    worker_rpc(client, &restored, serde_json::json!({"type":"get_state"})).await;
+}
+
+/// Streams one assistant response that calls `bash` once for each `(id, arguments)` pair.
+async fn reply_with_bash_calls(mut stream: tokio::net::TcpStream, calls: &[(&str, serde_json::Value)]) {
+    use serde_json::json;
+    let chunk = |delta, finish| json!({"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":0,"model":"demo-model","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
+    let mut body = format!("data: {}\n\n", chunk(json!({"role":"assistant"}), json!(null)));
+    for (index, (id, arguments)) in calls.iter().enumerate() {
+        let call = json!({"index":index,"id":id,"type":"function","function":{"name":"bash","arguments":arguments.to_string()}});
+        body.push_str(&format!(
+            "data: {}\n\n",
+            chunk(json!({"tool_calls":[call]}), json!(null))
+        ));
+    }
+    body.push_str(&format!(
+        "data: {}\n\ndata: [DONE]\n\n",
+        chunk(json!({}), json!("tool_calls"))
+    ));
+    let response = format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(response.as_bytes()).await.unwrap();
+}
+
+/// Waits a bounded time for the session file to hold the tool result of `tool_call_id`.
+/// It does not assert: a result that is never saved shows as a repeated call after restart.
+async fn wait_for_saved_tool_result(session_path: &Path, tool_call_id: &str) {
+    let needle = format!("\"toolCallId\":\"{tool_call_id}\"");
+    let saved = || std::fs::read_to_string(session_path).is_ok_and(|text| text.contains(&needle));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline && !saved() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 pub(super) fn worker_child_pid(server: &tokio::process::Child) -> i32 {
     let pid = server.id().expect("server process ID");
     let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap();

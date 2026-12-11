@@ -153,7 +153,7 @@ async fn persists_prepared_agent_id_and_passes_it_to_execution() {
 }
 
 #[tokio::test]
-async fn emits_tool_execution_end_in_completion_order_and_results_in_source_order() {
+async fn emits_tool_execution_end_and_results_in_completion_order() {
     let first_resolved = Arc::new(AtomicBool::new(false));
     let parallel_observed = Arc::new(AtomicBool::new(false));
     let release_first = Arc::new(tokio::sync::Notify::new());
@@ -220,17 +220,13 @@ async fn emits_tool_execution_end_in_completion_order_and_results_in_source_orde
         Some(stream_fn),
     );
     let (events, _) = collect_events(stream).await;
-    let execution_end_ids: Vec<&str> = events
+    let tool_events: Vec<String> = events
         .iter()
         .filter_map(|event| match event {
-            AgentEvent::ToolExecutionEnd { tool_call_id, .. } => Some(tool_call_id.as_str()),
-            _ => None,
-        })
-        .collect();
-    let result_ids: Vec<&str> = events
-        .iter()
-        .filter_map(|event| match event {
-            AgentEvent::MessageEnd { message } => message.as_tool_result().map(|result| result.tool_call_id.as_str()),
+            AgentEvent::ToolExecutionEnd { tool_call_id, .. } => Some(format!("end:{}", tool_call_id.as_str())),
+            AgentEvent::MessageEnd { message } => message
+                .as_tool_result()
+                .map(|result| format!("result:{}", result.tool_call_id.as_str())),
             _ => None,
         })
         .collect();
@@ -244,9 +240,12 @@ async fn emits_tool_execution_end_in_completion_order_and_results_in_source_orde
         .map(|result| result.tool_call_id.as_str())
         .collect();
     assert!(parallel_observed.load(Ordering::SeqCst));
-    assert_eq!(execution_end_ids, vec!["tool-2", "tool-1"]);
-    assert_eq!(result_ids, vec!["tool-1", "tool-2"]);
-    assert_eq!(turn_ids, vec!["tool-1", "tool-2"]);
+    // tool-2's result is emitted (and persisted) before tool-1 finishes.
+    assert_eq!(
+        tool_events,
+        vec!["end:tool-2", "result:tool-2", "end:tool-1", "result:tool-1"]
+    );
+    assert_eq!(turn_ids, vec!["tool-2", "tool-1"]);
 }
 
 fn recording_echo_tool(executed: &Arc<Mutex<Vec<String>>>) -> TestTool {

@@ -517,12 +517,14 @@ async fn aborted_tool_batches_emit_results_for_every_call() {
     assert_eq!(parallel_failure, Some(JsString::from("Agent run aborted")));
     assert!(parallel_executed.lock().unwrap().is_empty());
     assert_eq!(*hook_calls.lock().unwrap(), vec!["tool-1", "tool-2"]);
+    // Parallel results follow completion order: the immediate tool-2/tool-3 results precede
+    // the started tool-1, which finishes when its execution observes the abort.
     assert_eq!(
         aborted_batch_result_texts(&parallel_events),
         vec![
-            ("tool-1".to_owned(), "Operation aborted".to_owned()),
             ("tool-2".to_owned(), "Operation aborted".to_owned()),
             ("tool-3".to_owned(), "Operation aborted".to_owned()),
+            ("tool-1".to_owned(), "Operation aborted".to_owned()),
         ]
     );
     assert_eq!(

@@ -61,6 +61,33 @@ pub(super) struct ExecutedToolCallBatch {
     pub(super) terminate: bool,
 }
 
+impl ExecutedToolCallBatch {
+    fn empty() -> Self {
+        Self {
+            messages: Vec::new(),
+            terminate: true,
+        }
+    }
+
+    /// Emits (and so persists) one tool result message and adds it to the batch.
+    async fn record(
+        &mut self,
+        finalized: &FinalizedToolCallOutcome,
+        emit: &FinalizingEventSink,
+    ) -> Result<(), AgentError> {
+        self.terminate &= finalized.result.terminate == Some(true);
+        let message = emit_tool_result_message(create_tool_result_message(finalized), emit).await?;
+        self.messages.push(message);
+        Ok(())
+    }
+
+    /// A batch terminates only when it has results and every result requests termination.
+    fn finish(mut self) -> Self {
+        self.terminate &= !self.messages.is_empty();
+        self
+    }
+}
+
 struct PreparedToolCall {
     tool_call: ToolCall,
     tool: Arc<dyn AgentTool>,
@@ -139,9 +166,7 @@ async fn execute_tool_calls_sequential(
     signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
-    let mut finalized_calls: Vec<FinalizedToolCallOutcome> = Vec::new();
-    let mut messages: Vec<ToolResultMessage> = Vec::new();
-
+    let mut batch = ExecutedToolCallBatch::empty();
     for tool_call in tool_calls {
         let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
         let started_at = now_ms_f64();
@@ -167,15 +192,9 @@ async fn execute_tool_calls_sequential(
         };
         let finalized = cap_finalized_tool_call_outcome(finalized);
         emit_tool_execution_end(&finalized, started_at, emit).await?;
-        let tool_result_message = create_tool_result_message(&finalized);
-        messages.push(emit_tool_result_message(tool_result_message, emit).await?);
-        finalized_calls.push(finalized);
+        batch.record(&finalized, emit).await?;
     }
-
-    Ok(ExecutedToolCallBatch {
-        messages,
-        terminate: should_terminate_tool_batch(&finalized_calls),
-    })
+    Ok(batch.finish())
 }
 
 async fn execute_tool_calls_parallel(
@@ -192,17 +211,41 @@ async fn execute_tool_calls_parallel(
         entries.push(build_parallel_entry(current_context, assistant_message, tool_call, config, signal, emit).await?);
     }
 
-    let ordered_finalized_calls = join_finalized_entries(entries).await?;
-    let mut messages: Vec<ToolResultMessage> = Vec::new();
-    for finalized in &ordered_finalized_calls {
-        let tool_result_message = create_tool_result_message(finalized);
-        messages.push(emit_tool_result_message(tool_result_message, emit).await?);
+    let mut pending = JoinSet::new();
+    let batch = emit_results_as_completed(entries, &mut pending, emit).await;
+    if batch.is_err() {
+        // Promise.all rejects without cancelling sibling tool promises.
+        pending.detach_all();
     }
+    batch
+}
 
-    Ok(ExecutedToolCallBatch {
-        messages,
-        terminate: should_terminate_tool_batch(&ordered_finalized_calls),
-    })
+/// Emits (and so persists) each tool result as soon as its call finishes, so a
+/// restored session never runs a finished call again. Results follow completion
+/// order; immediate results come first.
+async fn emit_results_as_completed(
+    entries: Vec<FinalizedEntry>,
+    pending: &mut JoinSet<Result<FinalizedToolCallOutcome, AgentError>>,
+    emit: &FinalizingEventSink,
+) -> Result<ExecutedToolCallBatch, AgentError> {
+    let mut finished = Vec::new();
+    for entry in entries {
+        match entry {
+            FinalizedEntry::Done(finalized) => finished.push(*finalized),
+            FinalizedEntry::Pending(future) => {
+                pending.spawn(future);
+            }
+        }
+    }
+    let mut batch = ExecutedToolCallBatch::empty();
+    for finalized in &finished {
+        batch.record(finalized, emit).await?;
+    }
+    while let Some(joined) = pending.join_next().await {
+        let finalized = joined.map_err(|error| AgentError::new(error.to_string()))??;
+        batch.record(&finalized, emit).await?;
+    }
+    Ok(batch.finish())
 }
 
 async fn build_parallel_entry(
@@ -278,43 +321,6 @@ async fn execute_and_finalize_prepared(
     }
     let executed = execute_prepared_tool_call(prepared.clone(), signal, emit, started_at).await?;
     Ok(finalize_executed_tool_call(current_context, assistant_message, prepared, executed, config, signal).await)
-}
-
-async fn join_finalized_entries(entries: Vec<FinalizedEntry>) -> Result<Vec<FinalizedToolCallOutcome>, AgentError> {
-    let mut slots: Vec<Option<FinalizedToolCallOutcome>> = entries.iter().map(|_| None).collect();
-    let mut pending = JoinSet::new();
-    for (index, entry) in entries.into_iter().enumerate() {
-        match entry {
-            FinalizedEntry::Done(finalized) => slots[index] = Some(*finalized),
-            FinalizedEntry::Pending(future) => {
-                pending.spawn(async move { (index, future.await) });
-            }
-        }
-    }
-    while let Some(joined) = pending.join_next().await {
-        let outcome = joined
-            .map_err(|error| AgentError::new(error.to_string()))
-            .and_then(|(index, result)| result.map(|finalized| (index, finalized)));
-        match outcome {
-            Ok((index, finalized)) => slots[index] = Some(finalized),
-            Err(error) => {
-                // Promise.all rejects without cancelling sibling tool promises.
-                pending.detach_all();
-                return Err(error);
-            }
-        }
-    }
-    slots
-        .into_iter()
-        .map(|slot| slot.ok_or_else(|| AgentError::new("Missing finalized tool call")))
-        .collect()
-}
-
-fn should_terminate_tool_batch(finalized_calls: &[FinalizedToolCallOutcome]) -> bool {
-    !finalized_calls.is_empty()
-        && finalized_calls
-            .iter()
-            .all(|finalized| finalized.result.terminate == Some(true))
 }
 
 fn prepare_tool_call_arguments(tool: &Arc<dyn AgentTool>, tool_call: &ToolCall) -> Result<ToolCall, AgentError> {
