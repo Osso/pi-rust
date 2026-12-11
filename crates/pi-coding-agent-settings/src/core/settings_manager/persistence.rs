@@ -107,6 +107,7 @@ impl SettingsManager {
     pub(super) fn save(&mut self) {
         self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
         if self.global_settings_load_error.is_some() {
+            self.record_skipped_save(SettingsScope::Global);
             return;
         }
 
@@ -123,6 +124,7 @@ impl SettingsManager {
         self.project_settings = settings;
         self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
         if self.project_settings_load_error.is_some() {
+            self.record_skipped_save(SettingsScope::Project);
             return Ok(());
         }
 
@@ -133,6 +135,16 @@ impl SettingsManager {
             modified_nested_fields: self.modified_project_nested_fields.clone(),
         });
         Ok(())
+    }
+
+    /// A scope whose file failed to load is never written, so the invalid file stays as it is and
+    /// the change applies only in memory. The skip is reported like a failed save, once until drained.
+    fn record_skipped_save(&mut self, scope: SettingsScope) {
+        let message = pi_js_compat::js_format!(
+            "Settings not saved: {} is invalid; the change applies only to this run",
+            self.storage.document_name(scope)
+        );
+        self.record_unreported_errors(vec![SettingsError { scope, message }]);
     }
 
     pub(super) fn update_project_settings(

@@ -464,6 +464,44 @@ fn rpc_reload_reports_settings_file_errors_on_stderr() {
     );
 }
 
+/// A change while the global settings.json is invalid applies for this run, leaves the file as it
+/// is and is reported once where a failed save is reported (QA r144 EEB-3, decided 2026-12-11).
+#[test]
+fn rpc_change_while_settings_are_invalid_applies_and_warns_once_without_saving() {
+    let config = tempfile::tempdir().unwrap();
+    let models_json = config.path().join("models.json");
+    std::fs::write(
+        &models_json,
+        r#"{"providers":{"local":{"api":"openai-completions","baseUrl":"https://fixture.invalid","apiKey":"fixture-key","models":[{"id":"thinker","reasoning":true}]}}}"#,
+    )
+    .unwrap();
+    let broken = r#"{"defaultProvider": "mock", BROKEN"#;
+    let env = [("PI_HARNESS_MODELS_JSON", models_json.to_str().unwrap())];
+    let mut s = Session::start_with_settings(&env, RESPONSES, Some(broken));
+    for command in [
+        json!({"id":"model","type":"set_model","provider":"local","modelId":"thinker"}),
+        json!({"id":"thinking","type":"set_thinking_level","level":"minimal"}),
+        json!({"id":"compaction","type":"set_auto_compaction","enabled":false}),
+    ] {
+        let response = s.command(command);
+        assert_eq!(response["success"], true, "{response}");
+    }
+    let state = s.command(json!({"id":"state","type":"get_state"}));
+    assert_eq!(state["data"]["model"]["id"], "thinker", "{state}");
+    assert_eq!(state["data"]["thinkingLevel"], "minimal", "{state}");
+    assert_eq!(state["data"]["autoCompactionEnabled"], false, "{state}");
+    assert_eq!(s.command(json!({"id":"reload","type":"reload"}))["success"], true);
+    let settings_path = s.root.path().join("agent/settings.json");
+    let (_lines, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    let warning = format!(
+        "Warning: (reload, global settings) Settings not saved: {} is invalid; the change applies only to this run",
+        settings_path.display()
+    );
+    assert_eq!(error.matches(&warning).count(), 1, "{error}");
+    assert_eq!(std::fs::read_to_string(&settings_path).unwrap(), broken);
+}
+
 #[test]
 fn rpc_compaction_summary_edit_persists_and_rebuilds_context() {
     let mut s = Session::start();

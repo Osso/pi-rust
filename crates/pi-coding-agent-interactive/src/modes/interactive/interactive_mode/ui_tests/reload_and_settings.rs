@@ -446,6 +446,52 @@ async fn settings_row_change_warns_when_the_save_fails() {
         .await;
 }
 
+/// A /settings row change while settings.json is invalid applies for this run, leaves the file
+/// as it is and warns at once that it was not saved (QA r144 EEB-3, decided 2026-12-11).
+#[tokio::test]
+async fn settings_row_change_warns_when_the_settings_file_is_invalid() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let agent_dir = tempfile::tempdir().expect("agent dir");
+            let cwd = tempfile::tempdir().expect("cwd");
+            let broken = r#"{"quietStartup":false, BROKEN"#;
+            let settings_path = agent_dir.path().join("settings.json");
+            std::fs::write(&settings_path, broken).unwrap();
+            let settings = SettingsManager::create(
+                &js_path(cwd.path()),
+                Some(&js_path(agent_dir.path())),
+                SettingsManagerCreateOptions::default(),
+            )
+            .expect("settings manager");
+            let (mode, _terminal, _faux, _temp) = build_mode_with_settings(
+                StaticResourceLoader::new() as Arc<dyn crate::core::resource_loader::ResourceLoader>,
+                None,
+                settings,
+            )
+            .await;
+
+            mode.show_settings_selector();
+            let selector = mode.editor_container.borrow().children()[0].clone();
+            selector.borrow_mut().handle_input(&JsString::from("Quiet startup"));
+            selector.borrow_mut().handle_input(&JsString::from("\r"));
+
+            assert!(mode.settings(SettingsManager::get_quiet_startup));
+            assert_eq!(std::fs::read_to_string(&settings_path).unwrap(), broken);
+            let warning = JsString::from(format!(
+                "Warning: (save, global settings) Settings not saved: {} is invalid; the change applies only to this run",
+                settings_path.display()
+            ));
+            let lines = mode.chat_container.borrow_mut().render(512);
+            let visible: Vec<_> = lines
+                .iter()
+                .map(|line| pi_tui::utils::strip_terminal_sequences(line).trim())
+                .collect();
+            assert_eq!(visible.iter().filter(|line| **line == warning).count(), 1, "{visible:?}");
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 /// Hide thinking follows the same rule: a project `hideThinkingBlock` keeps applying after a
 /// /settings change, which is still saved globally (verifier follow-up to QA round 100).
 #[tokio::test]

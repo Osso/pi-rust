@@ -10,6 +10,11 @@ pub trait SettingsStorage: Send {
         scope: SettingsScope,
         apply: &mut dyn FnMut(Option<&str>) -> Option<String>,
     ) -> Result<(), SettingsFailure>;
+
+    /// Names the scope's settings document in messages.
+    fn document_name(&self, scope: SettingsScope) -> pi_js_compat::js_json::JsString {
+        pi_js_compat::js_format!("the {} settings document", scope.as_str())
+    }
 }
 
 /// Global `<agentDir>/settings.json` and project `<cwd>/.pi/settings.json`.
@@ -135,6 +140,13 @@ impl SettingsStorage for FileSettingsStorage {
         Self::persist_settings_update(path, source_path, &mut release, next, apply)?;
         drop(release);
         Ok(())
+    }
+
+    fn document_name(&self, scope: SettingsScope) -> pi_js_compat::js_json::JsString {
+        match scope {
+            SettingsScope::Global => self.global_settings_path.clone(),
+            SettingsScope::Project => self.project_settings_path.clone(),
+        }
     }
 }
 

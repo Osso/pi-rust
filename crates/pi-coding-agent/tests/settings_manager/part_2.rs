@@ -481,3 +481,50 @@ fn save_replaces_the_settings_file_whole_so_an_open_reader_keeps_the_old_content
     assert_eq!(workspace.global()["defaultThinkingLevel"], "high");
     assert_eq!(workspace.global()["theme"], "dark");
 }
+
+/// A change while a settings file is invalid applies for this run, leaves the file as it is and
+/// is reported once per scope as a failed save (QA r144 EEB-3, decided 2026-12-11).
+#[test]
+fn change_while_a_settings_file_is_invalid_applies_in_memory_and_is_reported_once() {
+    let workspace = Workspace::new();
+    let broken = r#"{"defaultProvider": "mock", BROKEN"#;
+    workspace.write_global(broken);
+    workspace.write_project(broken);
+    let mut manager = workspace.manager();
+    manager.drain_errors();
+
+    manager.set_default_thinking_level(pi_agent_core::harness::ThinkingLevel::Minimal);
+    manager.set_theme(&JsString::from("dark"));
+    manager
+        .set_approval_preset(ApprovalPresetName::NeverAskDeny, SettingsScope::Project)
+        .unwrap();
+    manager.flush();
+
+    assert_eq!(
+        manager.get_default_thinking_level(),
+        Some(pi_agent_core::harness::ThinkingLevel::Minimal)
+    );
+    assert_eq!(manager.get_approval_preset(), ApprovalPresetName::NeverAskDeny);
+    let global_path = workspace.agent_dir.join("settings.json");
+    let project_path = workspace.project_dir.join(".pi/settings.json");
+    let not_saved = |path: &Path| {
+        format!(
+            "Settings not saved: {} is invalid; the change applies only to this run",
+            path.display()
+        )
+    };
+    let errors: Vec<_> = manager
+        .drain_errors()
+        .into_iter()
+        .map(|error| (error.scope, error.message.to_utf8_lossy()))
+        .collect();
+    assert_eq!(
+        errors,
+        [
+            (SettingsScope::Global, not_saved(&global_path)),
+            (SettingsScope::Project, not_saved(&project_path)),
+        ]
+    );
+    assert_eq!(fs::read_to_string(global_path).unwrap(), broken);
+    assert_eq!(fs::read_to_string(project_path).unwrap(), broken);
+}
