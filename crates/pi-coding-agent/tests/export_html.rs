@@ -408,6 +408,82 @@ fn rejected_edit_preview_export_probe() {
     std::thread::sleep(std::time::Duration::from_secs(10));
 }
 
+/// QA r143 F1: a reopened compacted session loads only the slice after the first kept entry, but
+/// its HTML export (live and from file) must still embed every persisted entry.
+#[test]
+fn reopened_compacted_session_exports_all_persisted_entries() {
+    let package = export_fixture::fixture_package_dir();
+    export_fixture::run_export_probe("reopened_compacted_export_probe", package.path());
+}
+
+fn compacted_transcript(directory: &std::path::Path) -> (PathBuf, Vec<serde_json::Value>) {
+    use serde_json::json;
+    let message = |id: &str, parent: Option<&str>, role: &str, text: &str| {
+        let content = if role == "user" {
+            json!(text)
+        } else {
+            json!([{"type":"text","text":text}])
+        };
+        json!({"type":"message","id":id,"parentId":parent,"timestamp":"2025-01-01T00:00:00Z",
+               "message":{"role":role,"content":content,"timestamp":1}})
+    };
+    let entries = vec![
+        message("u1", None, "user", "first user prompt"),
+        message("a1", Some("u1"), "assistant", "first reply"),
+        message("u2", Some("a1"), "user", "second user prompt"),
+        message("a2", Some("u2"), "assistant", "second reply"),
+        json!({"type":"compaction","id":"c1","parentId":"a2","timestamp":"2025-01-01T00:00:01Z",
+               "summary":"summary","firstKeptEntryId":"a2","tokensBefore":1000}),
+        message("u3", Some("c1"), "user", "third user prompt"),
+    ];
+    let header =
+        json!({"type":"session","version":3,"id":"compacted","timestamp":"2025-01-01T00:00:00Z","cwd":directory});
+    let lines: Vec<String> = std::iter::once(&header)
+        .chain(&entries)
+        .map(|entry| entry.to_string())
+        .collect();
+    let path = directory.join("compacted.jsonl");
+    std::fs::write(&path, lines.join("\n") + "\n").expect("write transcript");
+    (path, entries)
+}
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn reopened_compacted_export_probe() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    use pi_coding_agent::core::export_html::{ExportOptions, export_from_file, export_session_to_html};
+    use pi_coding_agent::core::session_manager::SessionManager;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let (transcript, entries) = compacted_transcript(dir.path());
+    let transcript = JsString::from(transcript.display().to_string());
+    let reopened = SessionManager::open(&transcript, None, None).expect("reopen session");
+    assert!(
+        reopened.get_entries().len() < entries.len(),
+        "fixture must load a compacted slice"
+    );
+    let options = |name: &str| {
+        Some(ExportOptions::from_output_path(
+            dir.path().join(name).display().to_string(),
+        ))
+    };
+    let live = export_session_to_html(&reopened, None, options("live.html"))
+        .await
+        .expect("live export");
+    let from_file = export_from_file(&transcript, options("file.html"))
+        .await
+        .expect("file export");
+
+    for written in [live, from_file] {
+        let session = decode_session_data(&std::fs::read_to_string(encode_node_utf8(&written)).expect("read html"));
+        assert_eq!(session["entries"], serde_json::Value::Array(entries.clone()));
+        assert_eq!(session["leafId"], "u3");
+        assert_eq!(session["header"]["id"], "compacted");
+    }
+}
+
 fn decode_session_data(html: &str) -> serde_json::Value {
     let marker = "<script id=\"session-data\" type=\"application/json\">";
     let start = html.find(marker).expect("session data script") + marker.len();

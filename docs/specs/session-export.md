@@ -10,6 +10,7 @@ Frozen `packages/coding-agent/src/core/session-export.ts` at `258073c32` exports
 - [x] Build the leaf ancestry from persisted entries plus in-memory entries not present on disk. Persisted duplicates win, inactive branches are omitted, and a parent cycle fails explicitly before output is written.
 - [x] Re-chain exported entries to `parentId: null` followed by each preceding entry ID, preserve entry JSON values/order, and terminate the JSONL with one LF.
 - [x] Leave the source transcript, archive state and runtime messages unchanged.
+- [x] HTML export (live, reopened, `--export` from file) embeds every persisted entry plus unsaved in-memory entries through the same loader, including history omitted from a reopened compacted session's loaded slice (QA r143 F1, `export_html::reopened_compacted_session_exports_all_persisted_entries`).
 - [x] Refuse an output that is the session file itself (same path, hard link or symlink) with `Cannot export to the session file itself: <path>`, before writing anything (`session_export::export_refuses_to_overwrite_the_session_file`).
 
 ## How it works
@@ -34,4 +35,4 @@ No open realistic-input export item. Exceptional OS write faults follow the repo
 
 ## Out of scope
 
-HTML export, archive publication and mutable session-manager acceptance are separate contracts.
+HTML rendering (other than the persisted-entries rule above), archive publication and mutable session-manager acceptance are separate contracts.

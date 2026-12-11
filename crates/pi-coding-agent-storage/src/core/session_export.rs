@@ -42,7 +42,10 @@ fn invalid_path(path: &JsString) -> Option<SessionManagerError> {
     })
 }
 
-fn read_full_branch(session: &SessionManager) -> Result<Vec<SessionEntry>, SessionManagerError> {
+/// Every persisted entry in file order, then in-memory entries not on disk yet (persisted
+/// duplicates win). Unlike `get_entries`, this includes ancestors omitted from a reopened
+/// compacted session's loaded slice.
+pub fn read_session_entries(session: &SessionManager) -> Result<IndexMap<JsString, SessionEntry>, SessionManagerError> {
     let mut by_id = IndexMap::<JsString, SessionEntry>::new();
     if let Some(path) = session.get_session_file().filter(|path| !path.is_empty())
         && exists_sync(path)
@@ -62,7 +65,11 @@ fn read_full_branch(session: &SessionManager) -> Result<Vec<SessionEntry>, Sessi
             slot.insert(entry);
         }
     }
+    Ok(by_id)
+}
 
+fn read_full_branch(session: &SessionManager) -> Result<Vec<SessionEntry>, SessionManagerError> {
+    let by_id = read_session_entries(session)?;
     let mut branch = Vec::new();
     let mut seen = HashSet::new();
     let mut next_id = session.get_leaf_id().cloned().unwrap_or_default();

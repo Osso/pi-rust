@@ -12,6 +12,7 @@ use pi_js_compat::number::{js_number_to_string, parse_int};
 use serde::Serialize;
 
 use crate::config::package_config;
+use crate::core::session_export::read_session_entries;
 use crate::core::session_manager::{SessionEntry, SessionHeader, SessionManager, SessionManagerError};
 use crate::modes::interactive::theme::{ThemeError, get_resolved_theme_colors, get_theme_export_colors};
 use crate::utils::paths::{PathError, PathInputOptions, node_basename, normalize_path, process_cwd, resolve_path};
@@ -528,6 +529,11 @@ fn summarize_tools(state: &AgentState) -> Vec<ToolSummary> {
         .collect()
 }
 
+/// All persisted entries, so the viewer's tree keeps history a reopened compacted session did not load.
+fn read_export_entries(sm: &SessionManager) -> Result<Vec<SessionEntry>, ExportError> {
+    Ok(read_session_entries(sm)?.into_values().collect())
+}
+
 fn write_session_html(
     sm: &SessionManager,
     state: Option<&AgentState>,
@@ -543,7 +549,7 @@ fn write_session_html(
         ));
     }
 
-    let entries = sm.get_entries();
+    let entries = read_export_entries(sm)?;
     let rendered_tools = options
         .tool_renderer
         .as_ref()
@@ -586,7 +592,7 @@ pub async fn export_from_file(input_path: &JsString, options: Option<ExportOptio
 
     let session_data = SessionData {
         header: sm.get_header().cloned(),
-        entries: sm.get_entries(),
+        entries: read_export_entries(&sm)?,
         leaf_id: sm.get_leaf_id().cloned(),
         system_prompt: None,
         tools: None,
