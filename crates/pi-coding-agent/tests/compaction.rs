@@ -2,8 +2,8 @@
 
 use pi_agent_core::agent::AgentMessage;
 use pi_ai::types::{
-    AssistantContent, AssistantMessage, AssistantRole, InputSource, StopReason, TextContent, Usage, UsageCost,
-    UserContent, UserMessage, UserRole,
+    AssistantContent, AssistantMessage, AssistantRole, InputSource, StopReason, TextContent, Usage, UserContent,
+    UserMessage, UserRole,
 };
 use pi_coding_agent::core::compaction::{
     CompactionSettings, DEFAULT_COMPACTION_SETTINGS, calculate_context_tokens, compute_file_lists,
@@ -19,18 +19,9 @@ use serde_json::{Value, json};
 
 const TIMESTAMP: &str = "2026-01-01T00:00:00.000Z";
 
-fn usage(input: f64, output: f64, cache_read: f64, cache_write: f64) -> Usage {
-    Usage {
-        input,
-        output,
-        cache_read,
-        cache_write,
-        cache_write_1h: None,
-        reasoning: None,
-        total_tokens: input + output + cache_read + cache_write,
-        cost: UsageCost::default(),
-    }
-}
+#[path = "../../pi-agent-core/tests/support/usage.rs"]
+mod usage_fixture;
+use usage_fixture::usage;
 
 fn user(text: &str) -> AgentMessage {
     AgentMessage::User(UserMessage {

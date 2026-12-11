@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use pi_agent_core::agent::{AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolError};
 use pi_ai::request::BoxFuture;
-use pi_ai::types::{ImageContent, TextContent, TextOrImageContent};
+use pi_ai::types::{ImageContent, TextOrImageContent};
 use pi_coding_agent::core::extensions::types::ToolDefinition;
 use pi_coding_agent::core::tools::tool_definition_wrapper::{
     ToolOutputSpill, cap_tool_result_output, create_tool_definition_from_agent_tool, wrap_agent_tool, wrap_definition,
@@ -94,15 +94,6 @@ impl AgentTool for RetainedUpdateTool {
     }
 }
 
-fn text_result(text: String) -> AgentToolResult {
-    AgentToolResult {
-        content: vec![TextOrImageContent::Text(TextContent::new(text))],
-        details: None,
-        is_error: None,
-        terminate: None,
-    }
-}
-
 fn result_text(result: &AgentToolResult) -> JsString {
     JsString::join(
         result.content.iter().filter_map(|entry| match entry {
@@ -146,7 +137,7 @@ impl AgentTool for PrepareTool {
         _on_update: AgentToolUpdateCallback,
         _execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
-        Box::pin(async { Ok(text_result("done".to_owned())) })
+        Box::pin(async { Ok(AgentToolResult::text_without_details("done")) })
     }
 }
 
@@ -167,7 +158,7 @@ fn definitions_from_agent_tools_forward_prepare_arguments() {
 #[test]
 fn small_results_pass_through_unchanged() {
     let mut spill = ToolOutputSpill::default();
-    let result = text_result("hello".to_owned());
+    let result = AgentToolResult::text_without_details("hello");
     let capped = cap_tool_result_output(result.clone(), &mut spill).expect("cap result");
     assert_eq!(capped.content, result.content);
     assert_eq!(capped.details, None);
@@ -184,7 +175,7 @@ fn already_capped_text_with_continuation_notice_is_not_recapped() {
     assert!(!pi_agent_core::is_tool_result_text_too_large(&text));
     assert!(truncate_tail(&text, TruncationOptions::default()).truncated);
 
-    let mut result = text_result(text.to_utf8().unwrap());
+    let mut result = AgentToolResult::text_without_details(text.to_utf8().unwrap());
     result.details = Some(json!({}));
     let expected = result.clone();
     let mut spill = ToolOutputSpill::default();
@@ -204,7 +195,8 @@ fn oversized_results_spill_the_full_text_and_keep_the_tail() {
     let lines = (0..2500).map(|index| format!("line {index}")).collect::<Vec<_>>();
     let full_text = lines.join("\n");
     let mut spill = ToolOutputSpill::default();
-    let capped = cap_tool_result_output(text_result(full_text.clone()), &mut spill).expect("cap result");
+    let capped = cap_tool_result_output(AgentToolResult::text_without_details(full_text.clone()), &mut spill)
+        .expect("cap result");
 
     let path = spill.full_output_path.clone().expect("spill path");
     assert_eq!(
@@ -224,7 +216,7 @@ fn oversized_results_spill_the_full_text_and_keep_the_tail() {
 #[test]
 fn capped_results_preserve_non_text_content_and_non_object_details() {
     let image = TextOrImageContent::Image(ImageContent::new("AQID", "image/png"));
-    let mut result = text_result("x".repeat(12_000));
+    let mut result = AgentToolResult::text_without_details("x".repeat(12_000));
     result.content.push(image.clone());
     let mut spill = ToolOutputSpill::default();
     let capped = cap_tool_result_output(result, &mut spill).expect("cap mixed result");
@@ -238,7 +230,7 @@ fn capped_results_preserve_non_text_content_and_non_object_details() {
         JsValue::Number(42.0),
         JsValue::Bool(true),
     ] {
-        let mut result = text_result("y".repeat(12_000));
+        let mut result = AgentToolResult::text_without_details("y".repeat(12_000));
         result.details = Some(details.clone());
         let mut spill = ToolOutputSpill::default();
         let capped = cap_tool_result_output(result, &mut spill).expect("cap non-object details");
@@ -253,7 +245,7 @@ async fn ignores_progress_updates_after_the_tool_returns() {
     let callback = Arc::new(Mutex::new(None));
     let inner = Arc::new(RetainedUpdateTool {
         parameters: serde_json::json!({"type": "object"}),
-        result: text_result(format!("{}final", "x".repeat(12_000))),
+        result: AgentToolResult::text_without_details(format!("{}final", "x".repeat(12_000))),
         callback: Arc::clone(&callback),
     });
     let tool = wrap_agent_tool(inner);
@@ -281,7 +273,10 @@ async fn ignores_progress_updates_after_the_tool_returns() {
         .lock()
         .expect("callback lock")
         .as_ref()
-        .expect("saved callback")(text_result(format!("{}late", "y".repeat(12_000))))
+        .expect("saved callback")(AgentToolResult::text_without_details(format!(
+        "{}late",
+        "y".repeat(12_000)
+    )))
     .expect("ignored callback succeeds");
 
     assert!(forwarded.lock().expect("forwarded updates").is_empty());
@@ -296,7 +291,7 @@ async fn ignores_progress_updates_after_the_tool_returns() {
 async fn definition_wrapper_ignores_updates_after_the_tool_returns() {
     let retained = Arc::new(Mutex::new(None));
     let retained_for_definition = Arc::clone(&retained);
-    let result = text_result(format!("{}final", "x".repeat(12_000)));
+    let result = AgentToolResult::text_without_details(format!("{}final", "x".repeat(12_000)));
     let definition = ToolDefinition {
         name: "late_definition".to_owned(),
         label: "late definition".into(),
@@ -345,7 +340,10 @@ async fn definition_wrapper_ignores_updates_after_the_tool_returns() {
         .lock()
         .expect("retained callback")
         .as_ref()
-        .expect("saved update callback")(text_result(format!("{}late", "y".repeat(12_000))))
+        .expect("saved update callback")(AgentToolResult::text_without_details(format!(
+        "{}late",
+        "y".repeat(12_000)
+    )))
     .expect("ignored callback succeeds");
 
     assert!(forwarded.lock().expect("forwarded updates").is_empty());
@@ -359,7 +357,7 @@ async fn definition_wrapper_ignores_updates_after_the_tool_returns() {
 #[test]
 fn existing_output_details_are_never_recapped() {
     let lines = (0..2500).map(|index| format!("line {index}")).collect::<Vec<_>>();
-    let mut result = text_result(lines.join("\n"));
+    let mut result = AgentToolResult::text_without_details(lines.join("\n"));
     result.details = Some(json!(json!({"fullOutputPath": "/tmp/existing.log"})));
     let mut spill = ToolOutputSpill::default();
     let capped = cap_tool_result_output(result.clone(), &mut spill).expect("cap result");
@@ -373,7 +371,7 @@ fn wrapped_tools_cap_partial_updates_and_reuse_one_spill_file() {
     let lines = (0..2500).map(|index| format!("line {index}")).collect::<Vec<_>>();
     let inner: Arc<dyn AgentTool> = Arc::new(StubTool {
         parameters: serde_json::json!({"type": "object"}),
-        result: text_result(lines.join("\n")),
+        result: AgentToolResult::text_without_details(lines.join("\n")),
     });
     let tool = wrap_agent_tool(inner);
     assert_eq!(tool.name(), "stub");
@@ -410,8 +408,8 @@ fn spill_write_failure_returns_the_node_error() {
         full_output_path: Some(path.to_str().expect("utf-8 test path").to_owned().into()),
         ..Default::default()
     };
-    let error =
-        cap_tool_result_output(text_result(lines.join("\n")), &mut spill).expect_err("unwritable spill path must fail");
+    let error = cap_tool_result_output(AgentToolResult::text_without_details(lines.join("\n")), &mut spill)
+        .expect_err("unwritable spill path must fail");
     assert_eq!(
         error.message,
         format!("ENOENT: no such file or directory, open '{}'", path.display())
@@ -422,7 +420,7 @@ fn spill_write_failure_returns_the_node_error() {
 async fn wrapped_agent_tools_keep_spills_local_to_each_execution() {
     let tool = wrap_agent_tool(Arc::new(StubTool {
         parameters: serde_json::json!({}),
-        result: text_result("line\n".repeat(2500)),
+        result: AgentToolResult::text_without_details("line\n".repeat(2500)),
     }));
     let mut paths = Vec::new();
     for _ in 0..2 {
@@ -442,7 +440,7 @@ async fn wrapped_agent_tools_keep_spills_local_to_each_execution() {
 async fn wrapped_agent_tools_forward_prepare_execution_failure() {
     let tool = wrap_agent_tool(Arc::new(StubTool {
         parameters: serde_json::json!({}),
-        result: text_result("done".into()),
+        result: AgentToolResult::text_without_details("done"),
     }));
     let error = tool.prepare_execution().expect("prepare hook")("call".into(), None)
         .await
@@ -455,7 +453,7 @@ fn spill_names_use_random_bytes_without_a_uuid_version_nibble() {
     let mut observed = std::collections::BTreeSet::new();
     for _ in 0..32 {
         let mut spill = ToolOutputSpill::default();
-        cap_tool_result_output(text_result("line\n".repeat(2500)), &mut spill).unwrap();
+        cap_tool_result_output(AgentToolResult::text_without_details("line\n".repeat(2500)), &mut spill).unwrap();
         let path = encode_node_utf8(&spill.full_output_path.unwrap());
         let name = std::path::Path::new(&path).file_name().unwrap().to_str().unwrap();
         let id = name.strip_prefix("pi-tool-").unwrap().strip_suffix(".log").unwrap();

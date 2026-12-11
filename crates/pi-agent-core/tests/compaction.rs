@@ -25,8 +25,8 @@ use pi_ai::providers::faux::{
 use pi_ai::request::{BoxFuture, SimpleStreamOptions, StreamOptions};
 use pi_ai::types::{
     AssistantContent, AssistantMessage, CacheRetention, Context, Message, Model, StopReason, TextContent,
-    TextOrImageContent, ThinkingContent, ToolCall, ToolResultMessage, ToolResultRole, Usage, UsageCost, UserContent,
-    UserMessage, UserRole,
+    TextOrImageContent, ThinkingContent, ToolCall, ToolResultMessage, ToolResultRole, Usage, UserContent, UserMessage,
+    UserRole,
 };
 use pi_ai::utils::event_stream::{AssistantMessageEventStream, StreamFailure};
 use serde_json::{Map, Value, json};
@@ -35,18 +35,9 @@ use serde_json::{Map, Value, json};
 // Fixtures
 // ---------------------------------------------------------------------------
 
-fn usage(input: f64, output: f64, cache_read: f64, cache_write: f64) -> Usage {
-    Usage {
-        input,
-        output,
-        cache_read,
-        cache_write,
-        cache_write_1h: None,
-        reasoning: None,
-        total_tokens: input + output + cache_read + cache_write,
-        cost: UsageCost::default(),
-    }
-}
+#[path = "support/usage.rs"]
+mod usage_fixture;
+use usage_fixture::usage;
 
 fn user_message(text: &str) -> AgentMessage {
     AgentMessage::User(UserMessage {

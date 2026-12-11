@@ -305,6 +305,14 @@ impl AgentToolResult {
             terminate: None,
         }
     }
+
+    /// Text-only result whose details are absent (`undefined`).
+    pub fn text_without_details(text: impl Into<JsString>) -> Self {
+        Self {
+            details: None,
+            ..Self::text(text)
+        }
+    }
 }
 
 /// Callback used by tools to stream partial execution updates.

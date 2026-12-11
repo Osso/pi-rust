@@ -6,6 +6,6 @@ pub mod native_user_extensions;
 pub mod tps;
 
 #[cfg(test)]
-#[path = "test_support/executable_script.rs"]
+#[path = "../../pi-coding-agent/tests/support/executable_script.rs"]
 pub(crate) mod executable_script;
 pub use pi_coding_agent_core::{config, core, internal_runner, modes, supervisor, utils};

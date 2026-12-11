@@ -6,12 +6,9 @@ use pi_agent_core::slice_head;
 
 const TRUNCATION_MARKER: &str = "... [truncated]";
 
-fn options(max_lines: usize, max_bytes: usize) -> TruncationOptions {
-    TruncationOptions {
-        max_lines: max_lines as f64,
-        max_bytes: max_bytes as f64,
-    }
-}
+#[path = "support/truncation_options.rs"]
+mod truncation_options;
+use truncation_options::options;
 
 #[derive(Clone, Copy)]
 struct Counts {

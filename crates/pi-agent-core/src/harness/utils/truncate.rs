@@ -84,11 +84,11 @@ pub fn truncate_head(content: impl Into<JsString>, options: TruncationOptions) -
     let content = content.into();
     let totals = Totals::new(&content);
     if totals.fits_limits(&content, options) {
-        return untruncated_result(content, totals, options);
+        return TruncationResult::untruncated(content, totals.lines, totals.bytes, options);
     }
     let mut lines = counted_lines(&content).peekable();
     if lines.peek().map_or(0, |line| node_utf8_len(line)) as f64 > options.max_bytes {
-        return empty_head_byte_result(totals, options);
+        return TruncationResult::first_line_exceeds_bytes(totals.lines, totals.bytes, options);
     }
     let selected = select_lines(lines, options);
     let prefix = content.slice(0, selected.units);
@@ -100,7 +100,7 @@ pub fn truncate_tail(content: impl Into<JsString>, options: TruncationOptions) -
     let content = content.into();
     let totals = Totals::new(&content);
     if totals.fits_limits(&content, options) {
-        return untruncated_result(content, totals, options);
+        return TruncationResult::untruncated(content, totals.lines, totals.bytes, options);
     }
     let mut lines = counted_lines(&content).rev().peekable();
     let last_line = lines.peek().copied();
@@ -185,7 +185,8 @@ impl Totals {
 
 const LF: u16 = b'\n' as u16;
 
-fn counted_lines(content: &JsString) -> impl DoubleEndedIterator<Item = &[u16]> {
+/// Splits content into lines without their LF terminators; a final LF does not start another line.
+pub fn counted_lines(content: &JsString) -> impl DoubleEndedIterator<Item = &[u16]> {
     content
         .units()
         .split_inclusive(|unit| *unit == LF)
@@ -248,35 +249,39 @@ impl LineSelection {
     }
 }
 
-fn untruncated_result(content: JsString, totals: Totals, options: TruncationOptions) -> TruncationResult {
-    TruncationResult {
-        content,
-        truncated: false,
-        truncated_by: None,
-        total_lines: totals.lines,
-        total_bytes: totals.bytes,
-        output_lines: totals.lines,
-        output_bytes: totals.bytes,
-        last_line_partial: false,
-        first_line_exceeds_limit: false,
-        max_lines: options.max_lines,
-        max_bytes: options.max_bytes,
+impl TruncationResult {
+    /// Result for content that fits both limits.
+    pub fn untruncated(content: JsString, total_lines: usize, total_bytes: usize, options: TruncationOptions) -> Self {
+        Self {
+            content,
+            truncated: false,
+            truncated_by: None,
+            total_lines,
+            total_bytes,
+            output_lines: total_lines,
+            output_bytes: total_bytes,
+            last_line_partial: false,
+            first_line_exceeds_limit: false,
+            max_lines: options.max_lines,
+            max_bytes: options.max_bytes,
+        }
     }
-}
 
-fn empty_head_byte_result(totals: Totals, options: TruncationOptions) -> TruncationResult {
-    TruncationResult {
-        content: JsString::default(),
-        truncated: true,
-        truncated_by: Some(TruncatedBy::Bytes),
-        total_lines: totals.lines,
-        total_bytes: totals.bytes,
-        output_lines: 0,
-        output_bytes: 0,
-        last_line_partial: false,
-        first_line_exceeds_limit: true,
-        max_lines: options.max_lines,
-        max_bytes: options.max_bytes,
+    /// Empty head result when the first line alone exceeds the byte limit.
+    pub fn first_line_exceeds_bytes(total_lines: usize, total_bytes: usize, options: TruncationOptions) -> Self {
+        Self {
+            content: JsString::default(),
+            truncated: true,
+            truncated_by: Some(TruncatedBy::Bytes),
+            total_lines,
+            total_bytes,
+            output_lines: 0,
+            output_bytes: 0,
+            last_line_partial: false,
+            first_line_exceeds_limit: true,
+            max_lines: options.max_lines,
+            max_bytes: options.max_bytes,
+        }
     }
 }
 

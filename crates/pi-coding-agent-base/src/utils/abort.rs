@@ -56,6 +56,16 @@ where
     }
 }
 
+/// Resolve when the signal aborts; never resolve without a signal.
+pub async fn wait_for_abort(signal: Option<&AbortSignal>) {
+    match signal {
+        Some(signal) => {
+            signal.wait().await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
 fn abort_error() -> AbortError {
     AbortError::new("The operation was aborted")
 }

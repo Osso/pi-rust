@@ -3,7 +3,7 @@ use pi_js_compat::{
     js_json::{JsString, JsValue as Value},
 };
 use pi_orchestrator::rpc_process::RpcProcessInstance;
-#[path = "support/executable_script.rs"]
+#[path = "../../pi-coding-agent/tests/support/executable_script.rs"]
 mod executable_script;
 #[tokio::test]
 async fn child_response_correlation_events_exit_and_disposal() {

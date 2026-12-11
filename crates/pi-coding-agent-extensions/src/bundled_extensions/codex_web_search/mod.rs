@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use pi_agent_core::AgentToolResult;
 use pi_ai::request::{BoxFuture, ProviderRequestOptions};
-use pi_ai::types::{AssistantContent, Model, ProviderEnv, ProviderHeaders, TextContent, TextOrImageContent};
+use pi_ai::types::{AssistantContent, Model, ProviderEnv, ProviderHeaders};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::{
     js_json,
@@ -116,15 +116,6 @@ fn is_hosted_web_search_tool(value: &Value) -> bool {
 fn is_function_web_search_tool(value: &Value) -> bool {
     value.get("type").and_then(Value::as_string) == Some(&JsString::from("function"))
         && value.get("name").and_then(Value::as_string) == Some(&JsString::from("web_search"))
-}
-
-fn text_result(text: JsString) -> AgentToolResult {
-    AgentToolResult {
-        content: vec![TextOrImageContent::Text(TextContent::new(text))],
-        details: None,
-        is_error: None,
-        terminate: None,
-    }
 }
 
 async fn execute_web_search(
@@ -287,7 +278,7 @@ fn web_search_execute(run_search: RunWebSearch, timeout_ms: u64) -> crate::core:
         Box::pin(async move {
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
             let text = execute_web_search(&params, &ctx, signal, &run_search, timeout_ms).await?;
-            Ok(text_result(text))
+            Ok(AgentToolResult::text_without_details(text))
         })
     })
 }

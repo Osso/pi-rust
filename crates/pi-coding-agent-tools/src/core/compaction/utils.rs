@@ -8,14 +8,14 @@ use crate::core::assistant_narration::get_assistant_content_text;
 use indexmap::IndexSet;
 use pi_agent_core::agent::AgentMessage;
 use pi_agent_core::harness::compaction::utils::truncate_summary_head;
-use pi_ai::types::{AssistantContent, AssistantMessage, Message, StopReason};
+use pi_ai::types::{AssistantContent, Message};
 use pi_js_compat::js_json::{JsString, JsValue as Value, to_js_string};
 use serde::{Deserialize, Serialize};
 
 use super::CompactionError;
 
 pub use pi_agent_core::harness::compaction::SUMMARIZATION_SYSTEM_PROMPT;
-pub use pi_agent_core::harness::compaction::utils::format_file_operations;
+pub use pi_agent_core::harness::compaction::utils::{format_file_operations, summarization_failure_reason};
 
 /// Maximum characters for a tool call argument value in serialized summaries.
 pub const TOOL_CALL_ARGUMENT_MAX_CHARS: usize = 1000;
@@ -30,18 +30,6 @@ const READ_FILES_OPEN: &str = "\n\n<read-files>\n";
 const READ_FILES_CLOSE: &str = "\n</read-files>";
 const MODIFIED_FILES_OPEN: &str = "\n\n<modified-files>\n";
 const MODIFIED_FILES_CLOSE: &str = "\n</modified-files>";
-
-/// Explain why a summary response cannot be persisted.
-pub fn summarization_failure_reason(response: &AssistantMessage) -> JsString {
-    if response.stop_reason == StopReason::Length {
-        return "generation hit the token cap and the summary is incomplete".into();
-    }
-    response
-        .error_message
-        .clone()
-        .filter(|message| !message.is_empty())
-        .unwrap_or_else(|| "Unknown error".into())
-}
 
 /// File paths touched by a session branch or compaction range.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

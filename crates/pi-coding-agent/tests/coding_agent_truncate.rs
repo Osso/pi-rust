@@ -4,12 +4,9 @@ use pi_coding_agent::core::tools::truncate::{
 };
 use pi_js_compat::js_json::JsString;
 
-fn options(max_lines: usize, max_bytes: usize) -> TruncationOptions {
-    TruncationOptions {
-        max_lines: max_lines as f64,
-        max_bytes: max_bytes as f64,
-    }
-}
+#[path = "../../pi-agent-core/tests/support/truncation_options.rs"]
+mod truncation_options;
+use truncation_options::options;
 
 #[test]
 fn head_keeps_complete_leading_lines_within_the_byte_limit() {

@@ -8,6 +8,8 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 use tokio::sync::mpsc;
 
+use super::abort::wait_for_abort;
+
 pub use pi_js_compat::node_fs::{node_errno_name, node_error_code};
 mod sync;
 pub use sync::{SpawnSyncOptions, SpawnSyncResult, spawn_sync};
@@ -368,15 +370,6 @@ async fn stop_child_process(
     };
     state.record_exit(status);
     Ok(())
-}
-
-async fn wait_for_abort(signal: Option<&pi_js_compat::abort::AbortSignal>) {
-    match signal {
-        Some(signal) => {
-            signal.wait().await;
-        }
-        None => std::future::pending().await,
-    }
 }
 
 fn start_output_readers(

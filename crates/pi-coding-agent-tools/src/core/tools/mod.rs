@@ -1,3 +1,4 @@
+use pi_coding_agent_base::utils::abort::wait_for_abort;
 use pi_coding_agent_tool_support::core::tools::abortable;
 pub mod answer_user_question;
 pub mod ask_architect;
@@ -378,15 +379,6 @@ pub(crate) fn check_aborted(
         return Err(pi_agent_core::agent::ToolError::new("Operation aborted"));
     }
     Ok(())
-}
-
-async fn wait_for_abort(signal: Option<&pi_js_compat::abort::AbortSignal>) {
-    match signal {
-        Some(signal) => {
-            signal.wait().await;
-        }
-        None => std::future::pending().await,
-    }
 }
 
 /// A tool result with one text block.
