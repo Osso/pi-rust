@@ -1,6 +1,7 @@
 //! `response.create` frames and cached-input delta request bodies.
 
 use super::*;
+use pi_js_compat::unicode::{is_high_surrogate, is_low_surrogate};
 
 pub(super) fn response_create_frame(body: &JsValue) -> JsValue {
     let mut frame = JsObject::new();
@@ -110,11 +111,8 @@ fn spread_cached_input(value: JsValue) -> Result<Vec<JsValue>, CallbackError> {
             let mut index = 0;
             let mut values = Vec::new();
             while index < text.units().len() {
-                let paired = (0xd800..=0xdbff).contains(&text.units()[index])
-                    && text
-                        .units()
-                        .get(index + 1)
-                        .is_some_and(|unit| (0xdc00..=0xdfff).contains(unit));
+                let paired = is_high_surrogate(text.units()[index])
+                    && text.units().get(index + 1).is_some_and(|unit| is_low_surrogate(*unit));
                 let end = index + if paired { 2 } else { 1 };
                 values.push(JsValue::String(text.slice(index, end)));
                 index = end;

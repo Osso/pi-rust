@@ -586,8 +586,11 @@ fn random_id(prefix: &str) -> String {
     format!("{prefix}:{}:{counter}", now_millis())
 }
 
+/// Xorshift seed: the 64-bit golden-ratio constant (non-zero, well-mixed bits).
+const XORSHIFT_SEED: u64 = 0x9e37_79b9_7f4a_7c15;
+
 fn next_random() -> u64 {
-    static STATE: AtomicU64 = AtomicU64::new(0x9e37_79b9_7f4a_7c15);
+    static STATE: AtomicU64 = AtomicU64::new(XORSHIFT_SEED);
     let mut current = STATE.load(Ordering::Relaxed);
     current ^= current << 13;
     current ^= current >> 7;

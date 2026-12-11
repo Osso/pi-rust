@@ -7,6 +7,7 @@ use crate::text_units::scalar_values;
 use icu_segmenter::WordSegmenter;
 use icu_segmenter::options::{WordBreakInvariantOptions, WordType};
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::unicode::is_js_line_terminator_unit;
 
 use crate::unicode_tables::is_mark;
 use crate::utils::{is_punctuation_char_value, is_whitespace_char};
@@ -162,7 +163,7 @@ fn icu_segments(text: &JsString) -> Vec<WordSegment> {
                     .segment
                     .units()
                     .last()
-                    .is_some_and(|unit| matches!(unit, 13 | 10 | 0x2028 | 0x2029))
+                    .is_some_and(|unit| is_js_line_terminator_unit(*unit))
             {
                 previous.segment.push_str(&segment);
             } else {

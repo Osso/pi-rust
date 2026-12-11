@@ -1,6 +1,7 @@
 //! Materialize generated literals without evaluating injected expressions.
 use super::*;
 use pi_js_compat::js_json::{encode_node_utf8, stringify_lossless, to_js_string};
+use pi_js_compat::unicode::{CARRIAGE_RETURN, LINE_FEED, LINE_SEPARATOR, PARAGRAPH_SEPARATOR};
 
 fn emission_error(model: &JsValue, field: &str, reason: &str) -> GeneratorError {
     class_error(
@@ -127,15 +128,16 @@ fn unicode_escape(units: &[u16], position: &mut usize, output: &mut Vec<u16>) ->
             return None;
         }
         let scalar = hex_units(&units[start..*position])?;
-        if scalar > 0x10ffff {
+        if scalar > u32::from(char::MAX) {
             return None;
         }
         *position += 1;
-        if scalar <= 0xffff {
-            output.push(scalar as u16);
-        } else {
-            let scalar = scalar - 0x10000;
-            output.extend([0xd800 + (scalar >> 10) as u16, 0xdc00 + (scalar & 0x3ff) as u16]);
+        match u16::try_from(scalar) {
+            Ok(unit) => output.push(unit),
+            Err(_) => {
+                let character = char::from_u32(scalar).expect("supplementary-plane scalar is a char");
+                output.extend_from_slice(character.encode_utf16(&mut [0; 2]));
+            }
         }
     } else {
         let end = position.checked_add(4)?;
@@ -161,9 +163,9 @@ fn append_escape(units: &[u16], position: &mut usize, output: &mut Vec<u16>) -> 
             *position = end;
         }
         0x75 => unicode_escape(units, position, output)?,
-        0x0a | 0x2028 | 0x2029 => {}
-        0x0d => {
-            if units.get(*position) == Some(&0x0a) {
+        LINE_FEED | LINE_SEPARATOR | PARAGRAPH_SEPARATOR => {}
+        CARRIAGE_RETURN => {
+            if units.get(*position) == Some(&LINE_FEED) {
                 *position += 1;
             }
         }

@@ -1,6 +1,18 @@
 //! TypeBox IDNA guards, not a general-purpose IDNA implementation.
 use super::validation_regex::JsRegex;
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::unicode::ZERO_WIDTH_JOINER;
+use std::ops::RangeInclusive;
+
+// Code points with IDNA2008 contextual rules (RFC 5892 appendix A).
+const MIDDLE_DOT: u32 = 0x00B7;
+const LATIN_SMALL_LETTER_L: u32 = 0x006C;
+const GREEK_LOWER_NUMERAL_SIGN: u32 = 0x0375;
+const HEBREW_GERESH: u32 = 0x05F3;
+const HEBREW_GERSHAYIM: u32 = 0x05F4;
+const KATAKANA_MIDDLE_DOT: u32 = 0x30FB;
+const ARABIC_INDIC_DIGITS: RangeInclusive<u32> = 0x0660..=0x0669;
+const EXTENDED_ARABIC_INDIC_DIGITS: RangeInclusive<u32> = 0x06F0..=0x06F9;
 
 pub(super) fn hostname(text: &JsString, international: bool) -> bool {
     if text.is_empty() || (international && text.contains(" ")) {
@@ -95,24 +107,24 @@ fn unicode_label(label: &JsString) -> bool {
             return false;
         }
         japanese |= property(point, r"[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]");
-        arabic |= (0x0660..=0x0669).contains(&point);
-        extended_arabic |= (0x06f0..=0x06f9).contains(&point);
+        arabic |= ARABIC_INDIC_DIGITS.contains(&point);
+        extended_arabic |= EXTENDED_ARABIC_INDIC_DIGITS.contains(&point);
         let valid_context = valid_label_context(&points, index, point);
         if !valid_context {
             return false;
         }
     }
-    (!points.contains(&0x30fb) || japanese) && !(arabic && extended_arabic)
+    (!points.contains(&KATAKANA_MIDDLE_DOT) || japanese) && !(arabic && extended_arabic)
 }
 
 fn valid_label_context(points: &[u32], index: usize, point: u32) -> bool {
     let previous = index.checked_sub(1).and_then(|previous| points.get(previous)).copied();
     let next = points.get(index + 1).copied();
     match point {
-        0x00b7 => previous == Some(0x006c) && next == Some(0x006c),
-        0x0375 => next.is_some_and(|point| property(point, r"\p{Script=Greek}")),
-        0x05f3 | 0x05f4 => previous.is_some_and(|point| property(point, r"\p{Script=Hebrew}")),
-        0x200d => previous.is_some_and(is_virama),
+        MIDDLE_DOT => previous == Some(LATIN_SMALL_LETTER_L) && next == Some(LATIN_SMALL_LETTER_L),
+        GREEK_LOWER_NUMERAL_SIGN => next.is_some_and(|point| property(point, r"\p{Script=Greek}")),
+        HEBREW_GERESH | HEBREW_GERSHAYIM => previous.is_some_and(|point| property(point, r"\p{Script=Hebrew}")),
+        ZERO_WIDTH_JOINER => previous.is_some_and(is_virama),
         _ => true,
     }
 }
@@ -165,7 +177,7 @@ fn decode_punycode(units: &[u16]) -> Option<JsString> {
         let count = output.len() as u64 + 1;
         bias = adapt_bias(index - old, count, old == 0);
         n = n.checked_add(index / count)?;
-        if n > 0x10ffff {
+        if n > u64::from(char::MAX) {
             return None;
         }
         index %= count;

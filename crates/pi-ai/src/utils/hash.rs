@@ -31,9 +31,13 @@ pub(crate) fn sanitize_and_truncate_tool_call_id(id: &str, max_length: usize) ->
     truncate_with_hash(&sanitized, max_length)
 }
 
+/// Initial states of the two cyrb53 hash lanes (seed 0).
+const CYRB53_H1_INITIAL: u32 = 0xdeadbeef;
+const CYRB53_H2_INITIAL: u32 = 0x41c6ce57;
+
 pub fn short_hash(text: &str) -> String {
-    let mut h1: i32 = 0xdeadbeefu32 as i32;
-    let mut h2: i32 = 0x41c6ce57u32 as i32;
+    let mut h1: i32 = CYRB53_H1_INITIAL as i32;
+    let mut h2: i32 = CYRB53_H2_INITIAL as i32;
 
     for unit in text.encode_utf16() {
         h1 = (h1 ^ i32::from(unit)).wrapping_mul(2_654_435_761u32 as i32);

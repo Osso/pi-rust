@@ -165,7 +165,7 @@ impl<'a> Scanner<'a> {
 }
 
 fn white_space(c: u16) -> bool {
-    crate::string::is_js_whitespace_unit(c) && !matches!(c, 10 | 13 | 0x2028 | 0x2029)
+    crate::string::is_js_whitespace_unit(c) && !crate::unicode::is_js_line_terminator_unit(c)
 }
 const KEYWORDS: &[(&[u8], Kind, i64)] = &[
     (b"jan", Kind::Month, 1),

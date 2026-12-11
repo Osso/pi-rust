@@ -302,10 +302,13 @@ pub fn to_fixed(value: f64, fraction_digits: u32) -> String {
     format!("{sign}{whole}.{fraction:0width$}", width = fraction_digits as usize)
 }
 
+/// Mask for the 11 biased-exponent bits of an `f64` after shifting out the fraction.
+const F64_EXPONENT_MASK: u64 = 0x7ff;
+
 /// `floor(x * scale + 1/2)` on the exact value of `x`.
 fn round_scaled(magnitude: f64, scale: u128) -> u128 {
     let bits = magnitude.to_bits();
-    let exponent_bits = ((bits >> 52) & 0x7ff) as i32;
+    let exponent_bits = ((bits >> 52) & F64_EXPONENT_MASK) as i32;
     let fraction_bits = bits & ((1_u64 << 52) - 1);
     let (mantissa, exponent) = if exponent_bits == 0 {
         (u128::from(fraction_bits), -1074)

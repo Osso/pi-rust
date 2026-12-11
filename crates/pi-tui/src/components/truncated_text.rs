@@ -1,6 +1,7 @@
 //! Ported from `packages/tui/src/components/truncated-text.ts`.
 
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::unicode::{CARRIAGE_RETURN, LINE_FEED};
 
 use crate::tui::Component;
 use crate::utils::truncate_to_width_with;
@@ -38,7 +39,7 @@ impl Component for TruncatedText {
             .text
             .units()
             .iter()
-            .position(|unit| matches!(unit, 0x000a | 0x000d))
+            .position(|unit| matches!(*unit, LINE_FEED | CARRIAGE_RETURN))
             .unwrap_or(self.text.units().len());
         let single_line_text = self.text.slice(0, line_end);
         let display_text = truncate_to_width_with(single_line_text, available_width, "...", false);

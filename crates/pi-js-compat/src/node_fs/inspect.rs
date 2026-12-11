@@ -2,6 +2,7 @@
 
 use crate::js_format;
 use crate::js_json::{JsObject, JsString, JsValue};
+use crate::unicode::{is_high_surrogate, is_low_surrogate, is_surrogate};
 
 // Node util.inspect escapes unpaired units, but keeps valid surrogate pairs.
 pub(super) fn inspect_string(value: &JsString) -> JsString {
@@ -17,10 +18,10 @@ pub(super) fn inspect_string(value: &JsString) -> JsString {
     let mut output = vec![u16::from(quote)];
     let mut units = value.units().iter().copied().peekable();
     while let Some(unit) = units.next() {
-        if (0xd800..=0xdbff).contains(&unit) && units.peek().is_some_and(|next| (0xdc00..=0xdfff).contains(next)) {
+        if is_high_surrogate(unit) && units.peek().is_some_and(|next| is_low_surrogate(*next)) {
             output.push(unit);
             output.push(units.next().expect("peeked low surrogate"));
-        } else if (0xd800..=0xdfff).contains(&unit) {
+        } else if is_surrogate(unit) {
             output.extend(format!("\\u{unit:04x}").encode_utf16());
         } else if let Some(escape) = inspect_unit_escape(unit, quote) {
             output.extend(escape.encode_utf16());

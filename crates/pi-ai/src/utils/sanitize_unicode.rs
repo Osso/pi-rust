@@ -1,3 +1,5 @@
+use pi_js_compat::unicode::{is_high_surrogate, is_low_surrogate};
+
 /// Removes unpaired UTF-16 surrogates at the provider boundary. Shared text
 /// remains lossless before this call. Valid surrogate pairs survive.
 pub fn sanitize_surrogates(text: impl Into<pi_js_compat::js_json::JsString>) -> String {
@@ -10,28 +12,17 @@ pub fn sanitize_surrogate_units(units: &[u16]) -> Vec<u16> {
     let mut sanitized = Vec::with_capacity(units.len());
 
     for (index, unit) in units.iter().copied().enumerate() {
-        match unit {
-            0xd800..=0xdbff => {
-                if units.get(index + 1).is_some_and(|next| is_low_surrogate(*next)) {
-                    sanitized.push(unit);
-                }
-            }
-            0xdc00..=0xdfff => {
-                if index > 0 && is_high_surrogate(units[index - 1]) {
-                    sanitized.push(unit);
-                }
-            }
-            _ => sanitized.push(unit),
+        let keep = if is_high_surrogate(unit) {
+            units.get(index + 1).is_some_and(|next| is_low_surrogate(*next))
+        } else if is_low_surrogate(unit) {
+            index > 0 && is_high_surrogate(units[index - 1])
+        } else {
+            true
+        };
+        if keep {
+            sanitized.push(unit);
         }
     }
 
     sanitized
-}
-
-fn is_high_surrogate(unit: u16) -> bool {
-    (0xd800..=0xdbff).contains(&unit)
-}
-
-fn is_low_surrogate(unit: u16) -> bool {
-    (0xdc00..=0xdfff).contains(&unit)
 }

@@ -1,6 +1,7 @@
 //! ANSI-aware word wrapping: tokenizing, line splitting and breaking words longer than the width.
 
 use super::*;
+use pi_js_compat::unicode::{CARRIAGE_RETURN, LINE_FEED};
 
 fn is_whitespace_token(token: &JsString) -> bool {
     let mut index = 0;
@@ -118,9 +119,9 @@ fn split_lines(text: &JsString) -> Vec<JsString> {
     let mut start = 0;
     let mut index = 0;
     while index < text.len() {
-        if matches!(text.units()[index], 0x000a | 0x000d) {
+        if matches!(text.units()[index], LINE_FEED | CARRIAGE_RETURN) {
             lines.push(text.slice(start, index));
-            index += if text.units()[index] == 0x000d && text.units().get(index + 1) == Some(&0x000a) {
+            index += if text.units()[index] == CARRIAGE_RETURN && text.units().get(index + 1) == Some(&LINE_FEED) {
                 2
             } else {
                 1

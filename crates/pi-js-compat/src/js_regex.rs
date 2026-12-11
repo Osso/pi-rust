@@ -3,6 +3,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::js_json::JsString;
+use crate::unicode::{is_high_surrogate, is_low_surrogate};
 
 mod error;
 pub use error::JsRegexError;
@@ -198,8 +199,8 @@ impl JsRegex {
     fn normalize_start(&self, text: &JsString, start: usize) -> usize {
         let inside_pair = start > 0
             && start < text.len()
-            && (0xdc00..=0xdfff).contains(&text.units()[start])
-            && (0xd800..=0xdbff).contains(&text.units()[start - 1]);
+            && is_low_surrogate(text.units()[start])
+            && is_high_surrogate(text.units()[start - 1]);
         if self.unicode && inside_pair { start - 1 } else { start }
     }
 }

@@ -10,6 +10,27 @@ use pi_js_compat::js_json::JsString;
 
 use crate::unicode_tables::{east_asian_width, is_cjk_break, is_leading_non_printing, is_rgi_emoji, is_zero_width};
 use pi_js_compat::string::is_js_whitespace_char;
+use pi_js_compat::unicode::{
+    LINE_FEED, LINE_SEPARATOR, PARAGRAPH_SEPARATOR, REGIONAL_INDICATORS, SPACE, TAB, is_high_surrogate,
+    is_low_surrogate,
+};
+use std::ops::RangeInclusive;
+
+// Blocks whose code points may start an emoji presentation sequence.
+const SUPPLEMENTARY_SYMBOL_BLOCKS: RangeInclusive<u32> = 0x1F000..=0x1FBFF;
+const MISCELLANEOUS_TECHNICAL: RangeInclusive<u32> = 0x2300..=0x23FF;
+const MISCELLANEOUS_SYMBOLS_AND_DINGBATS: RangeInclusive<u32> = 0x2600..=0x27BF;
+const STARS_AND_LARGE_CIRCLES: RangeInclusive<u32> = 0x2B50..=0x2B55;
+const EMOJI_PRESENTATION_SELECTOR: u16 = 0xFE0F;
+const HALFWIDTH_AND_FULLWIDTH_FORMS: RangeInclusive<u32> = 0xFF00..=0xFFEF;
+
+// Thai and Lao SARA AM and the two-unit sequences terminals render them as.
+const THAI_SARA_AM: u16 = 0x0E33;
+const THAI_NIKHAHIT: u16 = 0x0E4D;
+const THAI_SARA_AA: u16 = 0x0E32;
+const LAO_VOWEL_SIGN_AM: u16 = 0x0EB3;
+const LAO_NIGGAHITA: u16 = 0x0ECD;
+const LAO_VOWEL_SIGN_AA: u16 = 0x0EB2;
 
 mod ansi_tracker;
 mod slice;
@@ -127,10 +148,8 @@ fn text_run_end(units: &[u16], start: usize) -> usize {
 
 fn next_char_len(value: &JsString, index: usize) -> usize {
     let units = value.units();
-    let high = (0xd800..=0xdbff).contains(&units[index]);
-    let low = units
-        .get(index + 1)
-        .is_some_and(|unit| (0xdc00..=0xdfff).contains(unit));
+    let high = is_high_surrogate(units[index]);
+    let low = units.get(index + 1).is_some_and(|unit| is_low_surrogate(*unit));
     if high && low { 2 } else { 1 }
 }
 
@@ -147,12 +166,12 @@ fn could_be_emoji(segment: &[u16]) -> bool {
         return false;
     };
     let code_point = first as u32;
-    (0x1f000..=0x1fbff).contains(&code_point)
-        || (0x2300..=0x23ff).contains(&code_point)
-        || (0x2600..=0x27bf).contains(&code_point)
-        || (0x2b50..=0x2b55).contains(&code_point)
+    SUPPLEMENTARY_SYMBOL_BLOCKS.contains(&code_point)
+        || MISCELLANEOUS_TECHNICAL.contains(&code_point)
+        || MISCELLANEOUS_SYMBOLS_AND_DINGBATS.contains(&code_point)
+        || STARS_AND_LARGE_CIRCLES.contains(&code_point)
         || segment.len() > 2
-        || segment.contains(&0xfe0f)
+        || segment.contains(&EMOJI_PRESENTATION_SELECTOR)
 }
 
 /// Terminal width of one grapheme cluster.
@@ -178,7 +197,7 @@ fn grapheme_width(segment: &[u16]) -> usize {
     };
 
     let code_point = first as u32;
-    if (0x1f1e6..=0x1f1ff).contains(&code_point) {
+    if REGIONAL_INDICATORS.contains(&code_point) {
         return 2;
     }
 
@@ -186,9 +205,9 @@ fn grapheme_width(segment: &[u16]) -> usize {
     // Slice one UTF-16 unit from the original segment, not its stripped base.
     for value in char::decode_utf16(segment[1..].iter().copied()).filter_map(Result::ok) {
         let next = value as u32;
-        if (0xff00..=0xffef).contains(&next) {
+        if HALFWIDTH_AND_FULLWIDTH_FORMS.contains(&next) {
             width += east_asian_width(value);
-        } else if next == 0x0e33 || next == 0x0eb3 {
+        } else if next == u32::from(THAI_SARA_AM) || next == u32::from(LAO_VOWEL_SIGN_AM) {
             width += 1;
         }
     }
@@ -255,9 +274,9 @@ fn blank_controls(value: &JsString, mode: ControlBlanking) -> JsString {
             .units()
             .iter()
             .map(|&unit| match unit {
-                0x0a if matches!(mode, ControlBlanking::KeepLineFeeds) => unit,
-                0x2028 | 0x2029 if matches!(mode, ControlBlanking::IncludeLineSeparators) => 0x20,
-                _ if is_terminal_control_unit(unit) => 0x20,
+                LINE_FEED if matches!(mode, ControlBlanking::KeepLineFeeds) => unit,
+                LINE_SEPARATOR | PARAGRAPH_SEPARATOR if matches!(mode, ControlBlanking::IncludeLineSeparators) => SPACE,
+                _ if is_terminal_control_unit(unit) => SPACE,
                 _ => unit,
             })
             .collect(),
@@ -356,7 +375,10 @@ pub fn normalize_terminal_output(value: impl Into<JsString>) -> JsString {
 /// [`normalize_terminal_output`] for UTF-16 units, appending to `out` without allocating per escape code.
 pub(crate) fn normalize_terminal_units_into(units: &[u16], out: &mut Vec<u16>) {
     // Only tabs and Thai/Lao SARA AM change; most lines contain none and copy as is.
-    if !units.iter().any(|unit| matches!(unit, 0x0009 | 0x0e33 | 0x0eb3)) {
+    if !units
+        .iter()
+        .any(|unit| matches!(*unit, TAB | THAI_SARA_AM | LAO_VOWEL_SIGN_AM))
+    {
         out.extend_from_slice(units);
         return;
     }
@@ -368,9 +390,9 @@ pub(crate) fn normalize_terminal_units_into(units: &[u16], out: &mut Vec<u16>) {
             continue;
         }
         match units[index] {
-            0x0009 => out.extend([0x0020, 0x0020, 0x0020]),
-            0x0e33 => out.extend([0x0e4d, 0x0e32]),
-            0x0eb3 => out.extend([0x0ecd, 0x0eb2]),
+            TAB => out.extend([SPACE, SPACE, SPACE]),
+            THAI_SARA_AM => out.extend([THAI_NIKHAHIT, THAI_SARA_AA]),
+            LAO_VOWEL_SIGN_AM => out.extend([LAO_NIGGAHITA, LAO_VOWEL_SIGN_AA]),
             unit => out.push(unit),
         }
         index += 1;

@@ -10,6 +10,7 @@ use crate::grapheme_boundary::grapheme_start_at;
 use crate::paste_control_keys::{decode_pasted_control_keys, is_terminal_control_unit};
 use crate::text_units::{clear, grapheme_ranges, graphemes, insert, remove_first, truncate};
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::unicode::{LINE_SEPARATOR, PARAGRAPH_SEPARATOR};
 
 use crate::keybindings::get_keybindings;
 use crate::kill_ring::KillRing;
@@ -393,7 +394,7 @@ fn clean_pasted_text(pasted_text: &JsString) -> JsString {
             .units()
             .iter()
             .copied()
-            .filter(|unit| !is_terminal_control_unit(*unit) && !matches!(unit, 0x2028 | 0x2029))
+            .filter(|unit| !is_terminal_control_unit(*unit) && !matches!(*unit, LINE_SEPARATOR | PARAGRAPH_SEPARATOR))
             .collect(),
     )
 }

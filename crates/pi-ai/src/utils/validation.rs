@@ -8,6 +8,9 @@
 //! represent distinct nested node kinds.
 
 use std::fmt;
+use std::ops::RangeInclusive;
+
+use pi_js_compat::unicode::{REGIONAL_INDICATORS, ZERO_WIDTH_JOINER, is_high_surrogate};
 
 use super::validation_regex::JsRegex as Regex;
 use pi_js_compat::js_json as json;
@@ -263,46 +266,42 @@ fn percent_decode(text: &str) -> String {
 // Grapheme counting (TypeBox `guard/string`)
 // ---------------------------------------------------------------------------
 
-fn is_between(value: u32, minimum: u32, maximum: u32) -> bool {
-    value >= minimum && value <= maximum
-}
+const VARIATION_SELECTORS: RangeInclusive<u32> = 0xFE00..=0xFE0F;
+const COMBINING_DIACRITICAL_MARKS: RangeInclusive<u32> = 0x0300..=0x036F;
+const COMBINING_DIACRITICAL_MARKS_EXTENDED: RangeInclusive<u32> = 0x1AB0..=0x1AFF;
+const COMBINING_DIACRITICAL_MARKS_SUPPLEMENT: RangeInclusive<u32> = 0x1DC0..=0x1DFF;
+const COMBINING_HALF_MARKS: RangeInclusive<u32> = 0xFE20..=0xFE2F;
 
 fn is_zero_width_joiner(value: u32) -> bool {
-    value == 0x200D
-}
-
-fn is_high_surrogate(value: u32) -> bool {
-    is_between(value, 0xD800, 0xDBFF)
+    value == ZERO_WIDTH_JOINER
 }
 
 fn is_regional_indicator(value: u32) -> bool {
-    is_between(value, 0x1F1E6, 0x1F1FF)
+    REGIONAL_INDICATORS.contains(&value)
 }
 
 fn is_variation_selector(value: u32) -> bool {
-    is_between(value, 0xFE00, 0xFE0F)
+    VARIATION_SELECTORS.contains(&value)
 }
 
 fn is_combining_mark(value: u32) -> bool {
-    is_between(value, 0x0300, 0x036F)
-        || is_between(value, 0x1AB0, 0x1AFF)
-        || is_between(value, 0x1DC0, 0x1DFF)
-        || is_between(value, 0xFE20, 0xFE2F)
+    COMBINING_DIACRITICAL_MARKS.contains(&value)
+        || COMBINING_DIACRITICAL_MARKS_EXTENDED.contains(&value)
+        || COMBINING_DIACRITICAL_MARKS_SUPPLEMENT.contains(&value)
+        || COMBINING_HALF_MARKS.contains(&value)
 }
 
+/// Number of UTF-16 units that encode `value`.
 fn code_point_length(value: u32) -> usize {
-    if value > 0xFFFF { 2 } else { 1 }
+    if value > u32::from(u16::MAX) { 2 } else { 1 }
 }
 
+/// Code point starting at `index`; an unpaired surrogate yields its own unit value.
 fn code_point_at(units: &[u16], index: usize) -> u32 {
-    let first = u32::from(units[index]);
-    if is_high_surrogate(first)
-        && let Some(second) = units.get(index + 1).map(|unit| u32::from(*unit))
-        && is_between(second, 0xDC00, 0xDFFF)
-    {
-        return 0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00);
-    }
-    first
+    char::decode_utf16(units[index..].iter().copied())
+        .next()
+        .expect("index is within units")
+        .map_or_else(|error| u32::from(error.unpaired_surrogate()), u32::from)
 }
 
 fn consume_modifiers(units: &[u16], mut index: usize) -> usize {
@@ -321,7 +320,7 @@ fn next_grapheme_cluster_index(units: &[u16], cluster_start: usize) -> usize {
     let start_point = code_point_at(units, cluster_start);
     let mut cluster_end = cluster_start + code_point_length(start_point);
     cluster_end = consume_modifiers(units, cluster_end);
-    while cluster_end + 1 < units.len() && units[cluster_end] == 0x200D {
+    while cluster_end + 1 < units.len() && is_zero_width_joiner(u32::from(units[cluster_end])) {
         let next_point = code_point_at(units, cluster_end + 1);
         cluster_end += 1 + code_point_length(next_point);
         cluster_end = consume_modifiers(units, cluster_end);
@@ -336,8 +335,8 @@ fn next_grapheme_cluster_index(units: &[u16], cluster_start: usize) -> usize {
 }
 
 fn is_grapheme_code_point(unit: u16) -> bool {
-    let unit = u32::from(unit);
-    is_high_surrogate(unit) || is_combining_mark(unit) || is_variation_selector(unit) || is_zero_width_joiner(unit)
+    let value = u32::from(unit);
+    is_high_surrogate(unit) || is_combining_mark(value) || is_variation_selector(value) || is_zero_width_joiner(value)
 }
 
 fn is_min_length(units: &[u16], minimum: f64) -> bool {

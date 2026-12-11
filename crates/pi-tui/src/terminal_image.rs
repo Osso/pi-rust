@@ -324,7 +324,10 @@ pub(crate) fn units_contain_escape_sequence(units: &[u16], sequence: &str) -> bo
         })
 }
 
-/// Generate a Kitty image ID in the signed 32-bit range `[1, 0x7fffffff]`.
+/// Largest Kitty image ID: image IDs are positive signed 32-bit integers.
+const MAX_KITTY_IMAGE_ID: u64 = 0x7fff_ffff;
+
+/// Generate a Kitty image ID in the signed 32-bit range `[1, MAX_KITTY_IMAGE_ID]`.
 pub fn allocate_image_id() -> u32 {
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     let timestamp = SystemTime::now()
@@ -332,7 +335,7 @@ pub fn allocate_image_id() -> u32 {
         .map_or(0, |duration| duration.as_nanos() as u64);
     hasher.write_u64(timestamp);
     hasher.write_u32(std::process::id());
-    ((hasher.finish() % 0x7fff_ffff) + 1) as u32
+    ((hasher.finish() % MAX_KITTY_IMAGE_ID) + 1) as u32
 }
 
 pub fn encode_kitty(base64_data: impl Into<JsString>, options: &KittyEncodeOptions) -> JsString {
@@ -570,6 +573,9 @@ pub fn get_gif_dimensions(base64_data: impl Into<JsString>) -> Option<ImageDimen
     })
 }
 
+/// WebP VP8 and VP8L headers store each dimension in 14 bits.
+const WEBP_DIMENSION_MASK: u16 = 0x3fff;
+
 pub fn get_webp_dimensions(base64_data: impl Into<JsString>) -> Option<ImageDimensions> {
     let base64_data = &base64_data.into();
     let bytes = pi_js_compat::base64::buffer_from_base64(base64_data);
@@ -583,8 +589,8 @@ pub fn get_webp_dimensions(base64_data: impl Into<JsString>) -> Option<ImageDime
 
     match &ascii_header[12..16] {
         b"VP8 " => Some(ImageDimensions {
-            width_px: u32::from(read_u16_le(&bytes, 26)? & 0x3fff),
-            height_px: u32::from(read_u16_le(&bytes, 28)? & 0x3fff),
+            width_px: u32::from(read_u16_le(&bytes, 26)? & WEBP_DIMENSION_MASK),
+            height_px: u32::from(read_u16_le(&bytes, 28)? & WEBP_DIMENSION_MASK),
         }),
         b"VP8L" => {
             if bytes.len() < 25 {
@@ -592,8 +598,8 @@ pub fn get_webp_dimensions(base64_data: impl Into<JsString>) -> Option<ImageDime
             }
             let bits = read_u32_le(&bytes, 21)?;
             Some(ImageDimensions {
-                width_px: (bits & 0x3fff) + 1,
-                height_px: ((bits >> 14) & 0x3fff) + 1,
+                width_px: (bits & u32::from(WEBP_DIMENSION_MASK)) + 1,
+                height_px: ((bits >> 14) & u32::from(WEBP_DIMENSION_MASK)) + 1,
             })
         }
         b"VP8X" => {

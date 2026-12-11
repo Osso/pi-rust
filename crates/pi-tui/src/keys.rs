@@ -340,7 +340,7 @@ fn parse_modify_other_keys_sequence(data: &str) -> Option<ParsedModifyOtherKeysS
 }
 
 fn char_from_utf16_code(code: i64) -> Option<char> {
-    char::from_u32(u32::try_from(code & 0xffff).ok()?)
+    char::from_u32(u32::try_from(code & i64::from(u16::MAX)).ok()?)
 }
 
 fn is_symbol_codepoint(codepoint: i64) -> bool {

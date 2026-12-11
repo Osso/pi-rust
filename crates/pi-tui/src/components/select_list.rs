@@ -4,6 +4,7 @@
 //! and configurable primary-column truncation.
 
 use pi_js_compat::js_json::JsString;
+use pi_js_compat::unicode::{CARRIAGE_RETURN, LINE_FEED, SPACE};
 use std::rc::Rc;
 
 use super::text::StyleFn;
@@ -377,9 +378,9 @@ fn normalize_to_single_line(text: &JsString) -> JsString {
     let mut normalized = Vec::with_capacity(text.units().len());
     let mut in_line_break = false;
     for unit in text.units() {
-        if matches!(unit, 0x000a | 0x000d) {
+        if matches!(*unit, LINE_FEED | CARRIAGE_RETURN) {
             if !in_line_break {
-                normalized.push(0x0020);
+                normalized.push(SPACE);
             }
             in_line_break = true;
         } else {

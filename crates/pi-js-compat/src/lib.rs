@@ -29,6 +29,7 @@ pub mod process_cwd;
 pub mod process_env;
 pub mod string;
 pub mod text_decoder;
+pub mod unicode;
 
 pub use collator::{compare_in_locale, host_locale, locale_compare};
 
