@@ -136,6 +136,52 @@ fn rpc_call_tool_returns_success_and_inactive_responses() {
     s.finish("rpc_call_tool_returns_success_and_inactive_responses");
 }
 
+/// QA r144 EEA F3: the error names the value the client sent, not a `{"value": ...}` wrapper.
+#[test]
+fn rpc_call_tool_rejects_non_object_and_missing_params() {
+    let mut s = Session::start();
+    let number = s.command(json!({"id":"number","type":"call_tool","toolName":"end_turn","params":5}));
+    assert_eq!(number["success"], false);
+    assert_eq!(number["error"], "Tool \"end_turn\" arguments must be an object, got: 5");
+    let missing = s.command(json!({"id":"missing","type":"call_tool","toolName":"end_turn"}));
+    assert_eq!(missing["success"], false);
+    assert_eq!(
+        missing["error"],
+        "RPC field call_tool.params requires an object at the typed core boundary"
+    );
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+/// QA r144 EEA F2: `/model` runs through `prompt`, so queueing it is rejected like other commands.
+#[test]
+fn rpc_steer_and_follow_up_reject_a_queued_model_command() {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+    assert_eq!(s.prompt("prompt", "start working")["success"], true);
+    s.event("model_request_start");
+    for (id, kind, message) in [
+        ("steer", "steer", "/model faux/faux-text"),
+        ("follow", "follow_up", "/model"),
+    ] {
+        let response = s.command(json!({"id":id,"type":kind,"message":message}));
+        assert_eq!(response["success"], false, "{response}");
+        assert_eq!(
+            response["error"],
+            "Extension command \"/model\" cannot be queued. Use prompt() or execute the command when not streaming."
+        );
+    }
+    let state = s.command(json!({"id":"state","type":"get_state"}));
+    assert_eq!(state["data"]["pendingMessageCount"], 0);
+    s.send(r#"{"id":"abort","type":"abort"}"#);
+    s.settled();
+    let messages = s.command(json!({"id":"messages","type":"get_messages"}));
+    assert!(!messages.to_string().contains(r#""text":"/model"#), "{messages}");
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    let contexts = std::fs::read_to_string(s.root.path().join("context.jsonl")).unwrap();
+    assert!(!contexts.contains(r#""text":"/model"#), "{contexts}");
+}
+
 /// A remote tool session stops its worker by closing stdin; the running tool's child must not outlive the worker.
 #[test]
 fn rpc_stdin_eof_stops_the_child_of_a_running_call_tool() {

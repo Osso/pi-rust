@@ -171,7 +171,7 @@ fn create_synthetic_tool_call(
         r#type: pi_ai::types::ToolCallTag::Tag,
         id: tool_call_id.to_owned(),
         name: tool_name.to_owned(),
-        arguments: synthetic_tool_call_arguments(params),
+        arguments: synthetic_tool_call_arguments(tool_name, params)?,
         index: None,
         partial_json: None,
         partial_args: None,
@@ -184,15 +184,19 @@ fn create_synthetic_tool_call(
     let prepared_arguments = tool
         .prepare_arguments(JsValue::Object(tool_call.arguments.clone()))
         .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message))?;
-    tool_call.arguments = synthetic_tool_call_arguments(prepared_arguments);
+    tool_call.arguments = synthetic_tool_call_arguments(tool_name, prepared_arguments)?;
     Ok(tool_call)
 }
 
-fn synthetic_tool_call_arguments(params: JsValue) -> JsObject {
-    params.as_object().cloned().unwrap_or_else(|| {
-        let mut object = JsObject::new();
-        object.insert("value".into(), params);
-        object
+fn synthetic_tool_call_arguments(
+    tool_name: &str,
+    params: JsValue,
+) -> Result<JsObject, crate::core::extensions::types::HandlerError> {
+    params.as_object().cloned().ok_or_else(|| {
+        crate::core::extensions::types::HandlerError::new(format!(
+            "Tool \"{tool_name}\" arguments must be an object, got: {}",
+            pi_js_compat::js_json::stringify_lossless(&params)
+        ))
     })
 }
 

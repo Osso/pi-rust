@@ -74,7 +74,7 @@ async fn call_tool_response(
     signal: AbortSignal,
 ) -> Result<JsValue, CallbackError> {
     let tool_name: String = input::core_field(command, "toolName", "call_tool.toolName", "a string")?;
-    let params = command.get("params").cloned().unwrap_or(JsValue::Null);
+    let params: JsValue = input::core_field(command, "params", "call_tool.params", "an object")?;
     let id = command
         .get("id")
         .and_then(JsValue::as_string)

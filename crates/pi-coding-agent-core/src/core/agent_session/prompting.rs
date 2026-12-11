@@ -441,7 +441,7 @@ impl AgentSession {
     pub(super) fn throw_if_unqueueable_slash_command(&self, text: &JsString) -> Result<(), AgentSessionError> {
         let name_with_slash = slash_command_name(text);
         let command_name = name_with_slash.slice(1, name_with_slash.len());
-        if self.extension_runner().get_command(&command_name).is_some() {
+        if self.extension_runner().get_prompt_command(&command_name).is_some() {
             return Err(AgentSessionError::new(
                 JsString::from("Extension command \"/")
                     + &command_name
