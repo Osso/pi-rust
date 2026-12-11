@@ -9,6 +9,8 @@ pub(super) struct RunnerOwnedOptions {
     pub(super) lifecycle: Arc<DetachedJobLifecycleController>,
     pub(super) on_activated: Arc<dyn Fn() + Send + Sync>,
     pub(super) on_data: BashDataCallback,
+    /// Custom payload; `None` runs the command in the local shell.
+    pub(super) payload: Option<BashRunnerPayload>,
     pub(super) shell_path: Option<JsString>,
     pub(super) signal: Option<AbortSignal>,
     pub(super) timeout: Option<f64>,
@@ -28,6 +30,29 @@ pub(super) async fn execute_runner_owned_bash(
 ) -> Result<BashRunnerResult, ToolError> {
     // Validate timeout before calling the runner.
     let timeout_ms = resolve_timeout_ms(options.timeout)?;
+    let payload = match &options.payload {
+        Some(payload) => payload.clone(),
+        None => local_shell_payload(command, &options)?,
+    };
+    if let Some(restored) = wait_for_restored_bash_job(&options).await? {
+        return Ok(restored);
+    }
+    let runner = options
+        .lifecycle
+        .launch_bash(&LaunchDetachedBashInput {
+            args: payload.args,
+            command: payload.command,
+            cwd: cwd.to_owned(),
+            env: payload.env,
+            timeout_ms,
+            tool_call_id: Some(options.tool_call_id.clone().into()),
+        })
+        .map_err(|error| ToolError::new(error.to_string()))?;
+    observe_foreground_bash_runner(runner, cwd, &options).await
+}
+
+/// The local shell running `command` with the call's environment.
+fn local_shell_payload(command: &JsString, options: &RunnerOwnedOptions) -> Result<BashRunnerPayload, ToolError> {
     let shell =
         get_shell_config(options.shell_path.as_ref()).map_err(|error| ToolError::new(error.message().clone()))?;
     if shell.command_transport == CommandTransport::Stdin {
@@ -35,26 +60,16 @@ pub(super) async fn execute_runner_owned_bash(
             "Detached Bash runner does not support stdin shell transport",
         ));
     }
-    if let Some(restored) = wait_for_restored_bash_job(&options).await? {
-        return Ok(restored);
-    }
-    let mut args = shell.args.clone();
+    let mut args = shell.args;
     args.push(command.clone());
-    let runner = options
-        .lifecycle
-        .launch_bash(&LaunchDetachedBashInput {
-            args,
-            command: shell.shell,
-            cwd: cwd.to_owned(),
-            env: ordered_bash_environment(&options.env)
-                .into_iter()
-                .filter_map(|(name, value)| value.as_ref().map(|value| (name.clone(), value.clone())))
-                .collect(),
-            timeout_ms,
-            tool_call_id: Some(options.tool_call_id.clone().into()),
-        })
-        .map_err(|error| ToolError::new(error.to_string()))?;
-    observe_foreground_bash_runner(runner, cwd, &options).await
+    Ok(BashRunnerPayload {
+        command: shell.shell,
+        args,
+        env: ordered_bash_environment(&options.env)
+            .into_iter()
+            .filter_map(|(name, value)| value.as_ref().map(|value| (name.clone(), value.clone())))
+            .collect(),
+    })
 }
 
 async fn wait_for_restored_bash_job(options: &RunnerOwnedOptions) -> Result<Option<BashRunnerResult>, ToolError> {

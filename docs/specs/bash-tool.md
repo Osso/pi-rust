@@ -46,6 +46,7 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 - [x] Reuse call/result components across frames; incompatible prior components preserve native TypeError identity, including recovery on subsequent valid frames.
 - [x] Partial result rendering starts one per-state one-second invalidation interval on the existing owner executor; final/error results cancel it. Restarted intervals have distinct cancellation lifetimes, so queued stale ticks cannot invalidate. Generic UI elapsed text remains unchanged.
 - [x] Preserve finite fractional launch/manifest timeout milliseconds and existing manifest bytes/checksums.
+- [x] (QA r138 F1) Under read-only and workspace-write a bash call can move to the background; its detached runner runs the payload inside bwrap with the call's profile.
 
 ## How it works
 
@@ -78,6 +79,7 @@ The Bash tool executes shell commands and can detach running jobs. [Module map](
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs::waits_for_surviving_child_after_payload_leader_exits_on_sigterm`: a same-group child survives the shell leader's SIGTERM; the runner waits through grace escalation.
 - `crates/pi-coding-agent/tests/detached_bash_runner.rs::negative_manifest_timeout_expires_before_the_payload_can_complete`: native signed-deadline expiry.
 - `crates/pi-coding-agent/tests/bash_adopt.rs::adoption_started_before_exit_keeps_running_after_the_foreground_exit_wins`: native exit/adoption race.
+- `crates/pi-coding-agent/tests/bin/bwrap_detached_lifecycle.rs::sandboxed_bash_detaches_and_keeps_its_profile` — (QA r138 F1) read-only and workspace-write calls auto-detach under real bwrap; the background payload cannot write outside the workspace, and only workspace-write writes inside it.
 - `crates/pi-coding-agent/tests/lossless_bash.rs::bash_gap_undefined_environment_is_distinct_from_missing_and_empty` — hooks/custom operations keep undefined and UTF-16 string values as distinct entries.
 - `crates/pi-coding-agent/tests/bash_tool.rs::bash_gap_local_spawn_omits_undefined_environment_properties` — absent, empty, undefined and empty-string environments produce different child outputs.
 - `crates/pi-coding-agent/tests/bin/bash_runner_lifecycle.rs::bash_gap_tool_launch_preserves_fractional_milliseconds_and_omits_undefined_env` — a real runner payload copies its launch manifest; the checksum-validated artifact contains 5000.25 ms and omits the undefined environment entry.

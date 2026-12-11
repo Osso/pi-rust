@@ -18,7 +18,8 @@ use tokio::process::Command;
 
 use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::tools::bash::{
-    BashDataCallback, BashExecOptions, BashExecResult, BashOperationError, BashOperations, LocalBashOperations,
+    BashDataCallback, BashExecOptions, BashExecResult, BashOperationError, BashOperations, BashRunnerPayload,
+    LocalBashOperations,
 };
 use crate::utils::child_process::node_spawn_error_message;
 use pi_js_compat::node_fs::exists_sync;
@@ -218,12 +219,59 @@ pub fn create_sandboxed_bash_operations(
     })
 }
 
+impl SandboxedBashOperations {
+    /// The bwrap invocation running `command` in the shell under `profile`.
+    fn build_shell_invocation(
+        &self,
+        profile: BwrapSandboxProfile,
+        command: &JsString,
+        cwd: &JsString,
+        env: Option<&IndexMap<JsString, Option<JsString>>>,
+    ) -> Result<BwrapInvocation, ToolError> {
+        run_bwrap_availability_check(&self.bwrap_command).map_err(ToolError::new)?;
+        let shell_path = self.shell_path.clone().unwrap_or_else(|| "/bin/sh".into());
+        build_bwrap_invocation(&BwrapInvocationOptions {
+            bwrap_command: self.bwrap_command.clone(),
+            command: vec![shell_path, "-lc".into(), command.clone()],
+            cwd: cwd.to_owned(),
+            env: env.map(|env| {
+                env.iter()
+                    .filter_map(|(key, value)| value.as_ref().map(|value| (key.clone(), value.clone())))
+                    .collect()
+            }),
+            extra_read_only_paths: None,
+            home_dir: None,
+            profile,
+        })
+        .map_err(ToolError::new)
+    }
+}
+
 impl BashOperations for SandboxedBashOperations {
     fn load_user_environment(&self) -> Result<IndexMap<JsString, Option<JsString>>, ToolError> {
         if self.profile.is_some() {
             return Ok(IndexMap::new());
         }
         self.local.load_user_environment()
+    }
+
+    /// A detached runner launches the same bwrap invocation `exec` runs, so a background job keeps
+    /// the call's profile.
+    fn runner_payload(
+        &self,
+        command: &JsString,
+        cwd: &JsString,
+        env: &IndexMap<JsString, Option<JsString>>,
+    ) -> Result<Option<BashRunnerPayload>, ToolError> {
+        let Some(profile) = self.profile else {
+            return self.local.runner_payload(command, cwd, env);
+        };
+        let invocation = self.build_shell_invocation(profile, command, cwd, Some(env))?;
+        Ok(Some(BashRunnerPayload {
+            command: invocation.command,
+            args: invocation.argv,
+            env: invocation.env.into_iter().collect(),
+        }))
     }
 
     fn exec<'a>(
@@ -235,27 +283,11 @@ impl BashOperations for SandboxedBashOperations {
         let Some(profile) = self.profile else {
             return self.local.exec(command, cwd, options);
         };
-        let bwrap_command = self.bwrap_command.clone();
-        let shell_path = self.shell_path.clone().unwrap_or_else(|| "/bin/sh".into());
         Box::pin(async move {
             if options.signal.as_ref().is_some_and(AbortSignal::aborted) {
                 return Err(ToolError::new("aborted").into());
             }
-            run_bwrap_availability_check(&bwrap_command).map_err(ToolError::new)?;
-            let invocation = build_bwrap_invocation(&BwrapInvocationOptions {
-                bwrap_command,
-                command: vec![shell_path, "-lc".into(), command.clone()],
-                cwd: cwd.to_owned(),
-                env: options.env.as_ref().map(|env| {
-                    env.iter()
-                        .filter_map(|(key, value)| value.as_ref().map(|value| (key.clone(), value.clone())))
-                        .collect()
-                }),
-                extra_read_only_paths: None,
-                home_dir: None,
-                profile,
-            })
-            .map_err(ToolError::new)?;
+            let invocation = self.build_shell_invocation(profile, command, cwd, options.env.as_ref())?;
             execute_bwrap_command(invocation, options).await
         })
     }

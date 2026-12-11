@@ -58,6 +58,7 @@ fn main() {
     }
     runtime.block_on(full_access_bash_forwards_detached_lifecycle_and_registry());
     runtime.block_on(runner_owned_bash_gets_computer_use_only_while_the_session_flag_is_on());
+    runtime.block_on(sandboxed_bash_detaches_and_keeps_its_profile());
 }
 
 fn create_controller(root: &Path, store: Arc<MultiAgentStore>) -> Arc<DetachedJobLifecycleController> {
@@ -142,6 +143,13 @@ async fn full_access_bash_forwards_detached_lifecycle_and_registry() {
     let job = details["backgroundJobId"]
         .as_string()
         .expect("full-access override must retain background detachment");
+    assert_eq!(read_settled_job_output(root.path(), &lifecycle, job).await, "readydone");
+    assert!(!registry.has_running());
+    println!("PASS: bwrap full-access detaches, completes, and preserves output without invoking bwrap");
+}
+
+/// Waits for detached job `job` to complete and returns its output.
+async fn read_settled_job_output(root: &Path, lifecycle: &DetachedJobLifecycleController, job: &JsString) -> String {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         if let Some(agent) = lifecycle.observe(job).unwrap()
@@ -154,13 +162,82 @@ async fn full_access_bash_forwards_detached_lifecycle_and_registry() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     let output_path = root
-        .path()
         .join("detached-jobs/session")
         .join(job.to_utf8().unwrap())
         .join("output.log");
-    assert_eq!(std::fs::read_to_string(output_path).unwrap(), "readydone");
-    assert!(!registry.has_running());
-    println!("PASS: bwrap full-access detaches, completes, and preserves output without invoking bwrap");
+    std::fs::read_to_string(output_path).unwrap()
+}
+
+/// QA r138 F1: under `read-only` and `workspace-write` a bash call auto-detaches, and its detached
+/// runner runs the payload inside real bwrap with the call's profile: the write outside the
+/// workspace fails under both, the workspace write succeeds only under `workspace-write`.
+async fn sandboxed_bash_detaches_and_keeps_its_profile() {
+    use pi_coding_agent::core::settings_manager::Settings;
+    for (profile, expected) in [
+        ("read-only", "readyblocked-outsidedone"),
+        ("workspace-write", "readyblocked-outsidewrote-insidedone"),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir(&workspace).unwrap();
+        let outside = root.path().join("outside.txt");
+        let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+        let lifecycle = create_controller(root.path(), store.clone());
+        let registry = Arc::new(ToolDetachRegistry::with_auto_detach_after_ms(30.0));
+        let runtime = create_extension_runtime();
+        let cwd = workspace.to_str().unwrap();
+        let extension = support::extension(&runtime, cwd, "<bwrap>", |api| {
+            install_bwrap_extension(api, BwrapExtensionOptions::default()).unwrap();
+        })
+        .await;
+        let tool = extension.read().tools["bash"].definition.clone();
+        let mut options = bundled::HarnessOptions::new(cwd);
+        options.settings =
+            Some(serde_json::from_value::<Settings>(serde_json::json!({"sandboxProfile": profile})).unwrap());
+        let mut harness = bundled::Harness::new(vec![extension], runtime, options).await;
+        let detached_registry = registry.clone();
+        harness
+            .runner
+            .bind_core(
+                support::actions(),
+                ExtensionContextActions {
+                    get_multi_agent_store: Some(Arc::new(move || Some(store.clone()))),
+                    get_tool_detach_registry: Some(Arc::new(move || Some(detached_registry.clone()))),
+                    ..support::context_actions()
+                },
+                None,
+            )
+            .unwrap();
+        let detached_lifecycle = lifecycle.clone();
+        harness
+            .runner
+            .bind_detached_job_lifecycle(Arc::new(move || Some(detached_lifecycle.clone())));
+        let command = format!(
+            "printf ready; sleep .3; touch '{}' 2>/dev/null || printf blocked-outside; touch inside.txt 2>/dev/null && printf wrote-inside; printf done",
+            outside.display()
+        );
+        let result = (tool.execute)(
+            "bwrap-sandboxed-call".into(),
+            js_json!({"command": command}),
+            None,
+            None,
+            Some(harness.context()),
+        )
+        .await
+        .unwrap();
+        let details = result.details.as_ref().expect("detached details");
+        let job = details["backgroundJobId"]
+            .as_string()
+            .unwrap_or_else(|| panic!("{profile} bash must move to the background: {details:?}"));
+        assert_eq!(
+            read_settled_job_output(root.path(), &lifecycle, job).await,
+            expected,
+            "{profile}"
+        );
+        assert!(!outside.exists(), "{profile} payload wrote outside the workspace");
+        assert!(!registry.has_running());
+    }
+    println!("PASS: read-only and workspace-write bash detach and run the background payload under their profile");
 }
 
 /// A runner-owned bash command (the path detachable jobs take) reports `PI_COMPUTER_USE` of its

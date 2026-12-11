@@ -2,17 +2,33 @@
 
 use super::*;
 
-/// Custom operations run in-process even when detachment is configured.
+/// The detached runner owns the command when detachment is configured, unless custom operations
+/// supply no runner payload; those run in-process.
 pub(super) fn select_runner_target(
+    spawn: &BashSpawnContext,
     options: &BashExecutionOptions,
     detach: Option<BashDetachOptions>,
     lifecycle: Option<Arc<DetachedJobLifecycleController>>,
-) -> Option<BashRunnerTarget> {
-    if options.custom_operations {
-        None
+) -> Result<Option<BashRunnerTarget>, ToolError> {
+    let Some((detach, lifecycle)) = detach.zip(lifecycle) else {
+        return Ok(None);
+    };
+    let payload = if options.custom_operations {
+        let payload = options
+            .operations
+            .runner_payload(&spawn.command, &spawn.cwd, &spawn.env)?;
+        if payload.is_none() {
+            return Ok(None);
+        }
+        payload
     } else {
-        detach.zip(lifecycle)
-    }
+        None
+    };
+    Ok(Some(BashRunnerTarget {
+        detach,
+        lifecycle,
+        payload,
+    }))
 }
 
 pub(super) struct BashCommandOptions<'a> {
@@ -22,7 +38,13 @@ pub(super) struct BashCommandOptions<'a> {
     pub(super) timeout: Option<f64>,
 }
 
-pub(super) type BashRunnerTarget = (BashDetachOptions, Arc<DetachedJobLifecycleController>);
+/// Runner-owned execution: the detach signal, the lifecycle that launches the runner, and the
+/// custom payload, or `None` for the local shell.
+pub(super) struct BashRunnerTarget {
+    detach: BashDetachOptions,
+    lifecycle: Arc<DetachedJobLifecycleController>,
+    payload: Option<BashRunnerPayload>,
+}
 
 pub(super) async fn run_bash_command(
     spawn: &BashSpawnContext,
@@ -42,16 +64,17 @@ async fn run_runner_owned_bash(
     spawn: &BashSpawnContext,
     options: &BashExecutionOptions,
     command: BashCommandOptions<'_>,
-    (detach, lifecycle): BashRunnerTarget,
+    target: BashRunnerTarget,
     runner_activated: Arc<AtomicBool>,
 ) -> Result<BashRunnerResult, BashOperationError> {
     execute_runner_owned_bash(
         &spawn.command,
         &spawn.cwd,
         RunnerOwnedOptions {
-            detach,
+            detach: target.detach,
             env: spawn.env.clone(),
-            lifecycle,
+            lifecycle: target.lifecycle,
+            payload: target.payload,
             on_activated: Arc::new(move || runner_activated.store(true, Ordering::SeqCst)),
             on_data: Arc::clone(command.on_data),
             shell_path: options.shell_path.clone(),

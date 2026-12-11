@@ -244,11 +244,30 @@ pub struct BashExecOptions {
     pub detach: Option<BashDetachOptions>,
 }
 
+/// Program, arguments and environment a detached Bash runner launches for one command.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BashRunnerPayload {
+    pub command: JsString,
+    pub args: Vec<JsString>,
+    pub env: Vec<(JsString, JsString)>,
+}
+
 /// Pluggable shell execution. Override to delegate commands to a remote system.
 pub trait BashOperations: Send + Sync {
     /// Base environment for a session's user shell command, before applying its display labels.
     fn load_user_environment(&self) -> Result<IndexMap<JsString, Option<JsString>>, ToolError> {
         load_bash_environment()
+    }
+
+    /// The payload a detached runner launches for `command`, so the call can move to the
+    /// background. `None` keeps custom operations in-process.
+    fn runner_payload(
+        &self,
+        _command: &JsString,
+        _cwd: &JsString,
+        _env: &IndexMap<JsString, Option<JsString>>,
+    ) -> Result<Option<BashRunnerPayload>, ToolError> {
+        Ok(None)
     }
 
     fn exec<'a>(
@@ -487,7 +506,7 @@ async fn execute_bash(
     let (output, throttle) = start_bash_output(on_update)?;
     let (accepting_output, on_data) = accept_bash_output(&output, &throttle);
 
-    let runner_target = select_runner_target(&options, detach.clone(), lifecycle);
+    let runner_target = select_runner_target(&spawn_context, &options, detach.clone(), lifecycle)?;
     let runner_activated = Arc::new(AtomicBool::new(false));
     let detach_subscription = register_bash_detach(
         options.detach_registry.as_ref(),

@@ -1,6 +1,7 @@
 //! Registers the sandboxed read, write, edit, ls, find, grep and bash tools in place of the local tools.
 
 use super::*;
+use crate::core::tools::bash::BashToolOptions;
 
 /// Builds the tool one call runs: sandboxed when the session has a sandbox profile, local otherwise.
 type SelectTool = Arc<
@@ -116,7 +117,8 @@ pub(super) fn register_standard_sandboxed_tools(pi: &ExtensionApi, runtime: &Bwr
     register_operation_tool(pi, runtime, create_find_tool)
 }
 
-fn create_local_bash_tool(ctx: &ExtensionContext, cwd: &JsString) -> Result<ToolDefinition, HandlerError> {
+/// Bash options that let a call move to a background job when the session has a multi-agent store.
+fn background_bash_options(ctx: &ExtensionContext) -> Result<BashToolOptions, HandlerError> {
     let background_jobs = if ctx.multi_agent_store()?.is_some() {
         Some(Arc::new(crate::core::tools::bash::BashBackgroundJobs {
             get_lifecycle: None,
@@ -125,15 +127,21 @@ fn create_local_bash_tool(ctx: &ExtensionContext, cwd: &JsString) -> Result<Tool
     } else {
         None
     };
+    Ok(BashToolOptions {
+        background_jobs,
+        detach_registry: ctx.tool_detach_registry()?,
+        ..Default::default()
+    })
+}
+
+fn create_local_bash_tool(ctx: &ExtensionContext, cwd: &JsString) -> Result<ToolDefinition, HandlerError> {
     let shell = read_shell_settings(ctx);
     Ok(create_bash_tool_definition(
         cwd,
-        crate::core::tools::bash::BashToolOptions {
+        BashToolOptions {
             command_prefix: shell.command_prefix,
             shell_path: shell.shell_path,
-            background_jobs,
-            detach_registry: ctx.tool_detach_registry()?,
-            ..Default::default()
+            ..background_bash_options(ctx)?
         },
     ))
 }
@@ -146,13 +154,13 @@ pub(super) fn register_sandboxed_bash_tool(pi: &ExtensionApi, runtime: &BwrapRun
         Arc::new(|ctx, cwd, sandbox, _params| match sandbox {
             Some(sandbox) => Ok(create_bash_tool_definition(
                 cwd,
-                crate::core::tools::bash::BashToolOptions {
+                BashToolOptions {
                     operations: Some(create_sandboxed_bash_operations(
                         sandbox.bwrap_command,
                         Some(sandbox.profile),
                         None,
                     )),
-                    ..Default::default()
+                    ..background_bash_options(ctx)?
                 },
             )),
             None => create_local_bash_tool(ctx, cwd),
