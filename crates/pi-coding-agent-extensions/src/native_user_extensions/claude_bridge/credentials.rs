@@ -100,7 +100,7 @@ impl Credentials {
     }
 }
 
-fn login_required_message(account: &str, cause: Option<&JsString>) -> JsString {
+pub fn login_required_message(account: &str, cause: Option<&JsString>) -> JsString {
     let mut message = format!(
         "Claude subscription login required for claude-bridge account {account}: log in from the Logins page in pi-desktop or with /login in pi"
     );
@@ -108,6 +108,18 @@ fn login_required_message(account: &str, cause: Option<&JsString>) -> JsString {
         message.push_str(&format!(" ({})", cause.to_utf8_lossy()));
     }
     message.into()
+}
+
+/// Login provider (`claude-bridge:<account>`) for a message built by
+/// [`login_required_message`], if any. Kept beside the builder so the
+/// extraction cannot drift from the emitted text.
+pub fn login_required_provider(message: &JsString) -> Option<String> {
+    let text = message.to_utf8().ok()?;
+    let rest = text.strip_prefix("Claude subscription login required for claude-bridge account ")?;
+    let account = rest
+        .split_once(": log in from the Logins page in pi-desktop or with /login in pi")?
+        .0;
+    (!account.is_empty()).then(|| auth_key(account))
 }
 
 /// Registers the OAuth flow AuthStorage uses to log in and renew `account`.

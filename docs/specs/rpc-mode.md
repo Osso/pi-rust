@@ -12,6 +12,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Forward newly published agent snapshots and wake active `wait_agent` after main-session steering is queued.
 - [x] Route RPC `bash` through `user_bash`. Record a handler-supplied result, pass handler-supplied operations to local execution, and do not fall back when a handler throws or returns an invalid result.
 - [x] Echo an unknown string command and its error text without losing raw UTF-16 units.
+- [x] A login-required failure carries a top-level `loginRequired: {"provider": "<provider id>"}` field (user-approved 2026-12-10): on the failed `prompt` response (and `steer`/`follow_up` when they validate auth the same way) when the missing-auth check fails before the turn starts, and on `message_end` (and `agent_end` when it carries the failed message) when an assistant `stopReason: "error"` message carries a runtime-owned login-required error. For a pool, the provider is the first pool member named by the error. Provider HTTP 401/rejected-token errors and other failures carry no field. Nothing is persisted for this field.
 - [x] Dispatch external JSON using literal frozen JsValue semantics; preserve raw ids/types and RPC-local strict equality, truthiness and ToString throws. Retain typed native client APIs.
 - [x] Interrupt resubmits queued RPC text and images, including image-only follow-ups, through the session interrupt path.
 - [x] `clear_session_name` clears the display name, and a later `get_state` omits `sessionName`.

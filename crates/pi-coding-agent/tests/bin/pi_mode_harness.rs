@@ -264,8 +264,9 @@ fn done_error_fixture(model: pi_ai::types::Model) -> pi_ai::utils::event_stream:
 }
 
 fn model_registry(handle: &FauxProviderHandle) -> ModelRegistry {
+    let no_auth = std::env::var("PI_HARNESS_NO_AUTH").as_deref() == Ok("1");
     let mut data = Vec::new();
-    if std::env::var("PI_HARNESS_NO_AUTH").as_deref() != Ok("1") {
+    if !no_auth {
         data.push(("faux", js_json!({"type": "api_key", "key": "faux-key"})));
     }
     // PI_HARNESS_MODELS_JSON opts into a real models.json next to the faux provider.
@@ -282,7 +283,15 @@ fn model_registry(handle: &FauxProviderHandle) -> ModelRegistry {
             ProviderConfigInput {
                 api: Some(model.api),
                 base_url: Some(model.base_url),
-                api_key: Some("faux-key".into()),
+                api_key: (!no_auth).then_some("faux-key".into()),
+                oauth: no_auth.then(|| pi_coding_agent::core::model_registry::ExtensionOAuthConfig {
+                    name: "faux-noauth".to_owned(),
+                    uses_callback_server: None,
+                    login: Arc::new(|_| Box::pin(async { Err(pi_ai::auth::AuthError::failed("unused")) })),
+                    refresh_token: Arc::new(|_, _| Box::pin(async { Err(pi_ai::auth::AuthError::failed("unused")) })),
+                    get_api_key: Arc::new(|credentials| Ok(credentials.access.clone())),
+                    modify_models: None,
+                }),
                 models: Some(provider.get_models().unwrap().into_iter().map(Into::into).collect()),
                 stream_simple: Some(Arc::new(move |model, context, options| {
                     capture_context(&context);
