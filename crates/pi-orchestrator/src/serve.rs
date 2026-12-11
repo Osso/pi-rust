@@ -132,7 +132,7 @@ async fn initialize_presence(
             ));
         }
     } else {
-        logs.push("radius integration disabled: login radius in ~/.pi/agent/auth.json or set PI_RADIUS_API_KEY".into());
+        logs.push("radius integration disabled: login radius in ~/.config/pi/agent/auth.json or set PI_RADIUS_API_KEY".into());
     }
     logs.push(js_format!("orchestrator listening on {}", config.socket_path()));
     Ok(logs)

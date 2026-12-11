@@ -45,7 +45,7 @@ pub fn radius_access_token(credential: Option<&Value>, env: &BTreeMap<String, Js
     }
     nonempty(env, "PI_RADIUS_API_KEY")
         .map(JsString::from)
-        .ok_or_else(|| "Radius credentials are required in ~/.pi/agent/auth.json or PI_RADIUS_API_KEY".into())
+        .ok_or_else(|| "Radius credentials are required in ~/.config/pi/agent/auth.json or PI_RADIUS_API_KEY".into())
 }
 pub fn radius_enabled(credential: Option<&Value>, env: &BTreeMap<String, JsString>) -> bool {
     let access = oauth(credential).map(|v| pi_js_compat::js_json::JsValue::from(&v["access"]));

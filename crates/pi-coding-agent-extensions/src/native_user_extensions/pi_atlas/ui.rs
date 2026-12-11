@@ -59,7 +59,7 @@ impl View<'_> {
 
     fn render_empty(&self, inner: usize) -> Vec<JsString> {
         let message = if self.all_empty {
-            "No sessions found in ~/.pi/agent/sessions"
+            "No sessions found in ~/.config/pi/agent/sessions"
         } else {
             "No data for this time range"
         };

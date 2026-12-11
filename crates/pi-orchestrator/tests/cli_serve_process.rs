@@ -193,7 +193,7 @@ async fn cli_serve_startup_error_exits_one() {
 
 async fn assert_serve_ready(stdout: &mut BufReader<ChildStdout>, socket: &Path) {
     let expected_logs = format!(
-        "{HARNESS_HEADER}radius integration disabled: login radius in ~/.pi/agent/auth.json or set PI_RADIUS_API_KEY\norchestrator listening on {}\n",
+        "{HARNESS_HEADER}radius integration disabled: login radius in ~/.config/pi/agent/auth.json or set PI_RADIUS_API_KEY\norchestrator listening on {}\n",
         socket.display(),
     );
     let mut startup = vec![0; expected_logs.len()];

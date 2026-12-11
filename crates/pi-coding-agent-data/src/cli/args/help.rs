@@ -227,7 +227,7 @@ Extensions can register additional flags (e.g., --plan from plan-mode extension)
   {app} --exclude-tools ask_questions
 
   # Export a session file to HTML
-  {app} --export ~/{config_dir_name}/agent/sessions/--path--/session.jsonl
+  {app} --export ~/.config/{app}/agent/sessions/--path--/session.jsonl
   {app} --export session.jsonl output.html
 
 {environment}
@@ -258,7 +258,7 @@ Extensions can register additional flags (e.g., --plan from plan-mode extension)
   XIAOMI_TOKEN_PLAN_CN_API_KEY     - Xiaomi MiMo Token Plan API key (China region)
   XIAOMI_TOKEN_PLAN_AMS_API_KEY    - Xiaomi MiMo Token Plan API key (Amsterdam region)
   XIAOMI_TOKEN_PLAN_SGP_API_KEY    - Xiaomi MiMo Token Plan API key (Singapore region)
-  {env_agent_dir} - Config directory (default: ~/{config_dir_name}/agent)
+  {env_agent_dir} - Config directory (default: $XDG_CONFIG_HOME/{app}/agent, else ~/.config/{app}/agent)
   {env_session_dir} - Session storage directory (overridden by --session-dir)
   PI_PACKAGE_DIR                   - Override package directory (for Nix/Guix store paths)
   PI_OFFLINE                       - Disable startup network operations when set to 1/true/yes

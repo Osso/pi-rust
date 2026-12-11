@@ -274,6 +274,12 @@ fn prints_help_with_and_without_extension_flags() {
     assert!(!help.contains("Extension CLI Flags:"));
     assert!(help.contains("  --no-approve, -na              Skip project .pi resources and skills (not AGENTS.md)\n"));
     assert!(help.contains("\n  pi --exclude-tools ask_questions\n"));
+    // QA r143 EDY-2: the default agent directory is the XDG one, not the legacy `~/.pi/agent`.
+    assert!(help.contains("\n  pi --export ~/.config/pi/agent/sessions/--path--/session.jsonl\n"));
+    assert!(help.contains(
+        "  PI_CODING_AGENT_DIR              - Config directory (default: $XDG_CONFIG_HOME/pi/agent, else ~/.config/pi/agent)\n"
+    ));
+    assert!(!help.contains("~/.pi/agent"), "{help}");
     assert!(help.ends_with(concat!(
         "  grep   - Search file contents (read-only, on by default)\n",
         "  find   - Find files by glob pattern (read-only, on by default)\n",
