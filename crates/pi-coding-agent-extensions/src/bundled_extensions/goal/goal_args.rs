@@ -17,17 +17,6 @@ pub enum ParseGoalArgsResult {
     Error(String),
 }
 
-fn unsupported_goal_flag(parts: &[JsString]) -> Option<String> {
-    let flag = parts.iter().find(|part| part.starts_with("--"))?;
-    if flag == "--token-budget" || flag.starts_with("--token-budget=") {
-        return Some("/goal --token-budget is no longer supported".to_owned());
-    }
-    if flag == "--wall-clock-minutes" || flag.starts_with("--wall-clock-minutes=") {
-        return Some("/goal --wall-clock-minutes is no longer supported".to_owned());
-    }
-    Some("Goal flags are no longer supported".to_owned())
-}
-
 fn is_standalone_control_action(action: &JsString, objective_parts: &[JsString]) -> bool {
     let is_control_action = action == "pause" || action == "resume" || action == "clear";
     is_control_action && objective_parts.is_empty()
@@ -36,9 +25,6 @@ fn is_standalone_control_action(action: &JsString, objective_parts: &[JsString])
 /// `parseGoalArgs`.
 pub fn parse_goal_args(args: impl Into<JsString>) -> ParseGoalArgsResult {
     let parts = pi_js_compat::string::split_js_whitespace(&args.into().trim());
-    if let Some(flag_error) = unsupported_goal_flag(&parts) {
-        return ParseGoalArgsResult::Error(flag_error);
-    }
     let Some((action, objective_parts)) = parts.split_first() else {
         return ParseGoalArgsResult::Parsed(ParsedGoalArgs::View);
     };

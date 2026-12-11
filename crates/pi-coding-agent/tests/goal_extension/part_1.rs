@@ -29,17 +29,17 @@ fn parses_goal_args_like_the_command_parser() {
         parse_goal_args("ship it"),
         ParseGoalArgsResult::Error("Use /goal set <objective> to set a goal".to_owned())
     );
+    // Objectives are plain text: words that start with "--" are part of the objective
+    // (user decision 2026-12-11).
     assert_eq!(
-        parse_goal_args("--token-budget 10"),
-        ParseGoalArgsResult::Error("/goal --token-budget is no longer supported".to_owned())
-    );
-    assert_eq!(
-        parse_goal_args("--wall-clock-minutes=5"),
-        ParseGoalArgsResult::Error("/goal --wall-clock-minutes is no longer supported".to_owned())
+        parse_goal_args("set fix the --verbose flag --token-budget=5"),
+        ParseGoalArgsResult::Parsed(ParsedGoalArgs::Set {
+            objective: "fix the --verbose flag --token-budget=5".to_owned().into()
+        })
     );
     assert_eq!(
         parse_goal_args("--replace"),
-        ParseGoalArgsResult::Error("Goal flags are no longer supported".to_owned())
+        ParseGoalArgsResult::Error("Use /goal set <objective> to set a goal".to_owned())
     );
 }
 
