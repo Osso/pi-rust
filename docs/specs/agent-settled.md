@@ -8,6 +8,7 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 - [x] Emit one extension `agent_settled` event after retries, compaction retries, and queued continuations finish. Its payload has no `aborted` field. Start dispatch before the public session event and do not wait for extension handlers to finish.
 - [x] Emit one public session event with the exact shape `{"type":"agent_settled","aborted":boolean}` after dispatch cleanup. Set `aborted` when the dispatch was cancelled, or when there is no final error and the last assistant message has stop reason `aborted`.
 - [x] Emit no settled event when a prompt is rejected before model dispatch. Do not emit one event for each retry or queued continuation.
+- [x] When manual compaction interrupts a running dispatch, the interrupted turn emits no event of its own. Emit one event after the resumed turn, or with `aborted: true` after the replayed `agent_end` when the turn is not resumed (QA r144 EEA F1; `agent_session_manual_tool_compaction.rs::manual_compaction_during_a_running_tool_ends_the_tool_and_keeps_live_and_saved_history_equal` and `::failed_manual_compaction_ends_and_persists_the_aborted_turn`).
 
 ## How it works
 

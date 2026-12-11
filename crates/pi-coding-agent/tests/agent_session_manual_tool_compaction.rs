@@ -312,7 +312,7 @@ async fn hold_tool_fixture(factory: ExtensionFactory, seed_history: bool) -> Fix
     fixture
 }
 
-/// Records the names of the turn, tool and compaction-end events the session emits.
+/// Records the names of the turn, tool, compaction-end and settled events the session emits.
 fn record_lifecycle_events(fixture: &Fixture) -> Arc<Mutex<Vec<&'static str>>> {
     let events = Arc::new(Mutex::new(Vec::new()));
     let capture = Arc::clone(&events);
@@ -324,6 +324,8 @@ fn record_lifecycle_events(fixture: &Fixture) -> Arc<Mutex<Vec<&'static str>>> {
             AgentSessionEvent::Agent(AgentEvent::ToolExecutionEnd { .. }) => "tool_execution_end",
             AgentSessionEvent::CompactionEnd(_) => "compaction_end",
             AgentSessionEvent::AgentEnd(_) => "agent_end",
+            AgentSessionEvent::AgentSettled(settled) if settled.aborted => "agent_settled_aborted",
+            AgentSessionEvent::AgentSettled(_) => "agent_settled",
             _ => return,
         };
         capture.lock().unwrap().push(name);
@@ -411,7 +413,10 @@ async fn manual_compaction_with_nothing_to_compact_leaves_the_running_turn_alone
     );
     probe.release.notify_one();
     settle_turn(prompt).await;
-    assert_eq!(*events.lock().unwrap(), INTERRUPTED_TOOL_TURN);
+    assert_eq!(
+        *events.lock().unwrap(),
+        [&INTERRUPTED_TOOL_TURN[..], &["agent_settled"]].concat()
+    );
     assert_eq!(fixture.faux.state().lock().unwrap().call_count, 2);
     assert_eq!(
         persisted_roles(&fixture),
@@ -434,7 +439,9 @@ async fn failed_manual_compaction_ends_and_persists_the_aborted_turn() {
     settle_turn(prompt).await;
     let signal = probe.signal.lock().unwrap().clone().expect("tool signal");
     assert!(signal.aborted());
-    assert_eq!(*events.lock().unwrap(), INTERRUPTED_TOOL_TURN);
+    // The interrupted dispatch settles once, after its replayed `agent_end` (QA r144 EEA F1).
+    let expected_events = [&INTERRUPTED_TOOL_TURN[..], &["agent_settled_aborted"]].concat();
+    assert_eq!(*events.lock().unwrap(), expected_events);
     assert_eq!(fixture.faux.state().lock().unwrap().call_count, 1);
     let roles = persisted_roles(&fixture);
     assert_eq!(
@@ -461,7 +468,8 @@ async fn manual_compaction_during_a_running_tool_ends_the_tool_and_keeps_live_an
     settle_turn(prompt).await;
     assert!(probe.signal.lock().unwrap().clone().expect("tool signal").aborted());
     let mut expected_events = INTERRUPTED_TOOL_TURN.to_vec();
-    expected_events.extend(["agent_start", "agent_end"]);
+    // One `agent_settled`, after the resumed turn; none for the interrupted turn (QA r144 EEA F1).
+    expected_events.extend(["agent_start", "agent_end", "agent_settled"]);
     assert_eq!(*events.lock().unwrap(), expected_events);
     let live_request = requests.lock().unwrap()[1].messages.clone();
     let live_tail = serde_json::to_value(live_request.last().unwrap()).unwrap();

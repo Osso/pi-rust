@@ -19,6 +19,8 @@ pub(super) enum ThinkingTimeoutRecovery {
 pub(super) struct ThinkingTimeoutDispatch {
     pub(super) recovery_used: ThinkingTimeoutRecovery,
     pub(super) cancelled: bool,
+    /// Manual compaction interrupted this dispatch and emits its one `agent_settled` event.
+    pub(super) settled_by_compaction: bool,
 }
 
 pub(super) struct IdleCompactionTarget {

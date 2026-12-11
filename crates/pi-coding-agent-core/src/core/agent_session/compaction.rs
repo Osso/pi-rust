@@ -39,6 +39,7 @@ impl AgentSession {
             None
         };
         let interrupts_turn = uncompactable.is_none();
+        let settles_dispatch = interrupts_turn && self.take_over_dispatch_settlement();
         if interrupts_turn {
             self.hold_agent_events();
             self.stop_agent_run().await;
@@ -46,14 +47,57 @@ impl AgentSession {
         let result = self
             .run_manual_compaction(custom_instructions, uncompactable, was_running_agent_turn)
             .await;
-        if interrupts_turn {
-            self.end_interrupted_turn(result.is_ok()).await?;
+        let (result, resumed) = self
+            .resume_after_manual_compaction(result, interrupts_turn, guard)
+            .await;
+        // A resumed run settles the dispatch itself; otherwise the interrupted, cancelled one settles here.
+        if settles_dispatch && !resumed {
+            self.emit_agent_settled(true).await;
         }
-        let (compaction_result, should_continue) = result?;
-        if should_continue {
-            self.continue_after_manual_compaction(guard).await?;
+        result
+    }
+
+    /// Makes the running dispatch leave its `agent_settled` event to this compaction, so the
+    /// interrupted turn does not settle before compaction and its resumed turn finish.
+    fn take_over_dispatch_settlement(&self) -> bool {
+        lock(&self.inner.thinking_timeout_dispatch)
+            .as_ref()
+            .is_some_and(|dispatch| {
+                lock(dispatch).settled_by_compaction = true;
+                true
+            })
+    }
+
+    /// Ends the interrupted turn and resumes it when compaction asks to retry. The flag tells
+    /// whether a resumed run started.
+    async fn resume_after_manual_compaction(
+        &self,
+        result: Result<(crate::core::compaction::CompactionResult, bool), AgentSessionError>,
+        interrupts_turn: bool,
+        guard: tokio::sync::MutexGuard<'_, ()>,
+    ) -> (
+        Result<crate::core::compaction::CompactionResult, AgentSessionError>,
+        bool,
+    ) {
+        let replayed = if interrupts_turn {
+            self.end_interrupted_turn(result.is_ok()).await
+        } else {
+            Ok(())
+        };
+        let (compaction_result, should_continue) = match replayed.and(result) {
+            Ok(outcome) => outcome,
+            Err(error) => return (Err(error), false),
+        };
+        if !should_continue {
+            return (Ok(compaction_result), false);
         }
-        Ok(compaction_result)
+        if self.is_streaming() {
+            self.flush_pending_run_messages();
+            let busy = error("Agent is already processing. Wait for completion before continuing.");
+            return (Err(busy), false);
+        }
+        let resumed = self.continue_after_manual_compaction(guard).await;
+        (resumed.map(|()| compaction_result), true)
     }
 
     /// Runs one manual compaction between its `compaction_start` and `compaction_end` events.
@@ -154,20 +198,14 @@ impl AgentSession {
         }
     }
 
-    pub(super) async fn continue_after_manual_compaction(
+    async fn continue_after_manual_compaction(
         &self,
         guard: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<(), AgentSessionError> {
-        let result = if self.is_streaming() {
-            Err(error(
-                "Agent is already processing. Wait for completion before continuing.",
-            ))
-        } else {
-            self.remove_trailing_interrupted_assistant();
-            let start_messages = self.apply_continuation_before_agent_start().await;
-            drop(guard);
-            self.run_agent_continuation(start_messages, false).await
-        };
+        self.remove_trailing_interrupted_assistant();
+        let start_messages = self.apply_continuation_before_agent_start().await;
+        drop(guard);
+        let result = self.run_agent_continuation(start_messages, false).await;
         self.flush_pending_run_messages();
         result
     }

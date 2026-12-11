@@ -156,25 +156,12 @@ impl AgentSession {
         dispatch: &Arc<Mutex<ThinkingTimeoutDispatch>>,
         final_error: Option<&AgentSessionError>,
     ) {
-        let (recovery_used, cancelled) = {
+        let (recovery_used, cancelled, settled_by_compaction) = {
             let state = lock(dispatch);
-            (state.recovery_used, state.cancelled)
+            (state.recovery_used, state.cancelled, state.settled_by_compaction)
         };
         if recovery_used == ThinkingTimeoutRecovery::Retry {
-            let reported_error = if cancelled {
-                Some(JsString::from("Retry cancelled"))
-            } else {
-                final_error.map(|error| error.message().clone()).or_else(|| {
-                    self.find_last_assistant_message()
-                        .and_then(|message| message.error_message)
-                })
-            };
-            self.emit(&AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
-                event_type: "auto_retry_end",
-                success: reported_error.is_none(),
-                attempt: 1,
-                final_error: reported_error,
-            }));
+            self.emit_thinking_timeout_retry_end(cancelled, final_error);
         }
         {
             let mut active = lock(&self.inner.thinking_timeout_dispatch);
@@ -183,6 +170,36 @@ impl AgentSession {
             }
             *active = None;
         }
+        self.clear_finished_dispatch_state();
+        if settled_by_compaction {
+            return;
+        }
+        let aborted = cancelled
+            || (final_error.is_none()
+                && self
+                    .find_last_assistant_message()
+                    .is_some_and(|message| message.stop_reason == StopReason::Aborted));
+        self.emit_agent_settled(aborted).await;
+    }
+
+    fn emit_thinking_timeout_retry_end(&self, cancelled: bool, final_error: Option<&AgentSessionError>) {
+        let reported_error = if cancelled {
+            Some(JsString::from("Retry cancelled"))
+        } else {
+            final_error.map(|error| error.message().clone()).or_else(|| {
+                self.find_last_assistant_message()
+                    .and_then(|message| message.error_message)
+            })
+        };
+        self.emit(&AgentSessionEvent::AutoRetryEnd(AutoRetryEndEvent {
+            event_type: "auto_retry_end",
+            success: reported_error.is_none(),
+            attempt: 1,
+            final_error: reported_error,
+        }));
+    }
+
+    fn clear_finished_dispatch_state(&self) {
         self.cancel_codex_restriction_validation();
         self.inner
             .codex_restriction
@@ -192,17 +209,15 @@ impl AgentSession {
         *lock(&self.inner.system_prompt_override) = None;
         self.flush_pending_run_messages();
         self.schedule_idle_compaction();
-        let aborted = cancelled
-            || (final_error.is_none()
-                && self
-                    .find_last_assistant_message()
-                    .is_some_and(|message| message.stop_reason == StopReason::Aborted));
-        let runner = self.extension_runner();
+    }
+
+    /// Emits the extension `agent_settled` event, then the public session event, for one dispatch.
+    pub(super) async fn emit_agent_settled(&self, aborted: bool) {
         let event = AgentSettledEvent {
             event_type: "agent_settled",
             aborted,
         };
-        runner
+        self.extension_runner()
             .emit_agent_settled_before(|| self.emit(&AgentSessionEvent::AgentSettled(event)))
             .await;
     }
