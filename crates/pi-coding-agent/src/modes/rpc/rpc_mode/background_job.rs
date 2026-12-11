@@ -62,7 +62,7 @@ fn bash_command(output_path: &JsString) -> Option<String> {
     let text = std::fs::read_to_string(launch_path).ok()?;
     let launch = parse_lossless(&*text).ok()?;
     let args = launch.get("args")?.as_array()?;
-    if args.len() != 2 || args[0].as_string().is_some_and(|value| value != "-c") {
+    if args.len() != 2 || args[0].as_string().is_none_or(|value| value != "-c") {
         return None;
     }
     Some(args[1].as_string()?.to_utf8_lossy())
@@ -86,12 +86,10 @@ fn append_pyrun_record(record: &JsValue, output: &mut String) {
     match record.get("kind").and_then(JsValue::as_string) {
         Some(kind) if kind == "progress" => {
             let update = record.get("update");
-            if update.and_then(|value| value.get("type")).and_then(JsValue::as_string)
-                == Some(&JsString::from("console"))
-            {
-                if let Some(text) = update.and_then(|value| value.get("text")).and_then(JsValue::as_string) {
-                    output.push_str(&text.to_utf8_lossy());
-                }
+            let is_console = update.and_then(|value| value.get("type")).and_then(JsValue::as_string)
+                == Some(&JsString::from("console"));
+            if is_console && let Some(text) = update.and_then(|value| value.get("text")).and_then(JsValue::as_string) {
+                output.push_str(&text.to_utf8_lossy());
             }
         }
         Some(kind) if kind == "truncation" => {
@@ -167,6 +165,7 @@ mod tests {
                 inherited_from: None,
                 narrowed: true,
             },
+            network_access: None,
             slot: None,
             transcript: None,
             event_stream: None,
