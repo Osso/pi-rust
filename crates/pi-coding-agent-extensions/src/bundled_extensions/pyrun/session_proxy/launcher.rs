@@ -109,19 +109,26 @@ fn start_pyrun_session_proxy(
 
 const PROXY_LAUNCH_SCRIPT: &str = r#"exec 4<&0; log=$1; shift; "$@" <&4 4<&- >>"$log" 2>&1 & echo $!"#;
 
+/// The tool identity and computer use variables the runner options carry for the proxy.
+fn proxy_tool_env(target: &PyrunSessionProxyTarget) -> Vec<(&'static str, String)> {
+    use crate::utils::shell::{COMPUTER_USE_ENV, TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
+    [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV, COMPUTER_USE_ENV]
+        .into_iter()
+        .filter_map(|key| {
+            let value = target.runner_options.env.as_ref()?.get(key)?;
+            Some((key, js_json::encode_node_utf8(value)))
+        })
+        .collect()
+}
+
 fn spawn_pyrun_session_proxy(
     executable: &Path,
     target: &PyrunSessionProxyTarget,
     log_path: &Path,
     log: std::fs::File,
 ) -> Result<Child, JsString> {
-    use crate::utils::shell::{COMPUTER_USE_ENV, TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
-    let tool_env = [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV, COMPUTER_USE_ENV]
-        .into_iter()
-        .filter_map(|key| {
-            let value = target.runner_options.env.as_ref()?.get(key)?;
-            Some((key, js_json::encode_node_utf8(value)))
-        });
+    use crate::utils::shell::COMPUTER_USE_ENV;
+    let tool_env = proxy_tool_env(target);
     let session_directory = node_dirname(&target.session_path);
     let invocation = proxy_runner_invocation(executable);
     pi_js_compat::node_child_process::set_node_detached(
