@@ -14,7 +14,7 @@ struct LinkedPair {
     model: Model,
     spoke_machine: Machine,
     hub: Daemon,
-    spoke: Daemon,
+    spoke: Option<Daemon>,
     /// Kept open so the spoke daemon serves the whole test.
     spoke_client: Client,
     watcher: Client,
@@ -43,7 +43,7 @@ impl LinkedPair {
             model,
             spoke_machine,
             hub,
-            spoke,
+            spoke: Some(spoke),
             spoke_client,
             watcher,
             prompt,
@@ -52,8 +52,16 @@ impl LinkedPair {
     }
 
     async fn drop_link(&mut self) {
-        self.spoke.kill_hub_connectors();
+        self.spoke.as_ref().expect("spoke daemon").kill_hub_connectors();
         self.watcher.wait_machine_status(SPOKE, "offline").await;
+    }
+
+    /// Stops the spoke daemon as a deploy does, then starts it again on the same state.
+    async fn restart_spoke(&mut self) {
+        self.spoke.take().expect("spoke daemon").stop().await;
+        self.watcher.wait_machine_status(SPOKE, "offline").await;
+        let (spoke, spoke_client) = self.spoke_machine.start_daemon().await;
+        (self.spoke, self.spoke_client) = (Some(spoke), spoke_client);
     }
 
     async fn wait_relinked(&mut self) {
@@ -64,7 +72,7 @@ impl LinkedPair {
         let reply = self.prompt.await.expect("prompt task");
         assert_eq!(reply["success"], true, "{reply}");
         drop((self.spoke_client, self.watcher));
-        self.spoke.stop().await;
+        self.spoke.expect("spoke daemon").stop().await;
         self.hub.stop().await;
         self.model.finish().await.unwrap();
     }
@@ -125,6 +133,43 @@ async fn a_remote_child_that_settles_while_its_spoke_is_unlinked_still_reports_i
     assert!(is_parent(&woken), "only the parent asks again: {}", woken.body);
     assert!(
         woken.body["messages"].to_string().contains("CHILD-REPLY-42"),
+        "the parent receives the child's reply: {}",
+        woken.body["messages"]
+    );
+    woken
+        .respond(Some("The child finished."), "end_turn", json!({"reason":"done"}))
+        .await;
+    pair.finish().await;
+}
+
+/// Incident 2026-12-09: a deploy restarted aso's daemon while two `host=aso` children ran; the
+/// parent failed them with "Connection to pi server hub closed" and their workers never returned.
+#[tokio::test]
+async fn a_remote_child_survives_a_restart_of_its_spoke_daemon() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let spawn = json!({"prompt":format!("{CHILD_MARK} work"), "host":SPOKE, "cwd":pair.spoke_machine.path("work")});
+    pair.model.next().await.respond(None, "spawn_agent", spawn).await;
+    let (after_spawn, interrupted) = parent_and_child(&mut pair.model).await;
+    after_spawn
+        .respond(Some("The child is working."), "end_turn", json!({"reason":"waiting"}))
+        .await;
+
+    pair.restart_spoke().await;
+    drop(interrupted);
+    pair.wait_relinked().await;
+    let resumed = pair.model.next().await;
+    assert!(
+        !is_parent(&resumed),
+        "the restored child resumes its turn: {}",
+        resumed.body
+    );
+    resumed
+        .respond(Some("CHILD-REPLY-77"), "end_turn", json!({"reason":"done"}))
+        .await;
+    let woken = pair.model.next().await;
+    assert!(is_parent(&woken), "only the parent asks again: {}", woken.body);
+    assert!(
+        woken.body["messages"].to_string().contains("CHILD-REPLY-77"),
         "the parent receives the child's reply: {}",
         woken.body["messages"]
     );

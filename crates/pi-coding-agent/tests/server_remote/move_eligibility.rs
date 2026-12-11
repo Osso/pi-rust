@@ -96,7 +96,7 @@ impl Machine {
         }
     }
 
-    fn command(&self) -> Command {
+    pub(super) fn command(&self) -> Command {
         self.command_with_prefix(&[])
     }
 

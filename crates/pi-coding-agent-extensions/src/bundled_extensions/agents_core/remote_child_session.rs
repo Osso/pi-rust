@@ -2,10 +2,12 @@
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use pi_agent_core::agent::types::AgentMessage;
 use pi_ai::request::BoxFuture;
-use pi_coding_agent_core::core::remote_host::{HubConnection, field_string, server_host_id};
+use pi_coding_agent_core::core::remote_host::{HubConnection, field_string, is_hub_unavailable, server_host_id};
+use pi_coding_agent_core::core::retry_delay::calculate_retry_delay_ms;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use tokio::sync::watch;
@@ -19,9 +21,15 @@ use super::shared::{
     ChildModelSelection,
 };
 
+/// How long a child waits for its hub and host to return after its hub connection closed.
+const HUB_RETURN_WINDOW: Duration = Duration::from_secs(300);
+const HUB_RETRY_BASE_MS: f64 = 250.0;
+const HUB_RETRY_MAX_MS: f64 = 5_000.0;
+
 #[derive(Clone)]
 struct RemoteChildSession {
-    hub: HubConnection,
+    /// The current connection; replaced when the hub daemon restarts.
+    hub: Arc<Mutex<HubConnection>>,
     store: Arc<MultiAgentStore>,
     agent_id: JsString,
     host: JsString,
@@ -29,8 +37,11 @@ struct RemoteChildSession {
     runtime_instance_id: Arc<Mutex<JsString>>,
     parent_address: Option<JsString>,
     events: watch::Receiver<ChildEvents>,
+    events_sender: Arc<watch::Sender<ChildEvents>>,
     /// The `relinks` count the current attachment was made after.
     attached_after: Arc<AtomicU64>,
+    /// Set when this parent closes the connection itself, which is not a hub restart.
+    disposed: Arc<AtomicBool>,
     messages: Arc<Mutex<Vec<Arc<AgentMessage>>>>,
 }
 
@@ -45,20 +56,10 @@ struct ChildEvents {
 impl RemoteChildSession {
     fn new(input: RemoteChildAttachment, runtime_instance_id: JsString) -> Self {
         let (events, received) = watch::channel(ChildEvents::default());
-        let (session_id, host) = (input.session_id.clone(), input.host.clone());
-        let offline = AtomicBool::new(false);
-        input.hub.on_frame(Arc::new(move |frame| {
-            if is_settled_event(frame, &session_id) {
-                events.send_modify(|events| events.settled += 1);
-            } else if let Some(online) = host_link_status(frame, &host) {
-                let was_offline = offline.swap(!online, Ordering::SeqCst);
-                if online && was_offline {
-                    events.send_modify(|events| events.relinks += 1);
-                }
-            }
-        }));
+        let events_sender = Arc::new(events);
+        listen_for_child_events(&input.hub, &events_sender, &input.host, &input.session_id);
         Self {
-            hub: input.hub,
+            hub: Arc::new(Mutex::new(input.hub)),
             store: input.store,
             agent_id: input.agent_id,
             host: input.host,
@@ -66,23 +67,80 @@ impl RemoteChildSession {
             runtime_instance_id: Arc::new(Mutex::new(runtime_instance_id)),
             parent_address: input.parent_address,
             events: received,
+            events_sender,
             attached_after: Arc::new(AtomicU64::new(0)),
+            disposed: Arc::new(AtomicBool::new(false)),
             messages: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
-    async fn reattach_after_relink(&self) -> Result<(), JsString> {
-        let relinks = self.events.borrow().relinks;
-        if self.attached_after.load(Ordering::SeqCst) >= relinks {
-            return Ok(());
-        }
-        let runtime_instance_id = attach_session(&self.hub, &self.host, &self.session_id).await?;
+    fn hub(&self) -> HubConnection {
+        self.hub
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn record_attachment(&self, runtime_instance_id: JsString, relinks: u64) {
         *self
             .runtime_instance_id
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = runtime_instance_id;
         self.attached_after.fetch_max(relinks, Ordering::SeqCst);
+    }
+
+    async fn reattach_after_relink(&self) -> Result<(), JsString> {
+        if self.hub().is_closed() {
+            return self.reconnect_hub().await;
+        }
+        let relinks = self.events.borrow().relinks;
+        if self.attached_after.load(Ordering::SeqCst) >= relinks {
+            return Ok(());
+        }
+        let runtime_instance_id = attach_session(&self.hub(), &self.host, &self.session_id).await?;
+        self.record_attachment(runtime_instance_id, relinks);
         Ok(())
+    }
+
+    /// A restarted hub daemon closed this connection and dropped its attachments. Open a new
+    /// connection and reattach to the same child, waiting out the hub and host restarts.
+    async fn reconnect_hub(&self) -> Result<(), JsString> {
+        if self.disposed.load(Ordering::SeqCst) {
+            return Err("Connection to pi server hub closed".into());
+        }
+        let deadline = Instant::now() + HUB_RETURN_WINDOW;
+        let mut attempt = 0.0;
+        loop {
+            match self.reconnect_hub_once().await {
+                Err(error) if is_hub_unavailable(&error) && Instant::now() < deadline => {
+                    attempt += 1.0;
+                    tokio::time::sleep(hub_retry_delay(attempt)?).await;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    async fn reconnect_hub_once(&self) -> Result<(), JsString> {
+        let hub = self.hub().reopen().await?;
+        listen_for_child_events(&hub, &self.events_sender, &self.host, &self.session_id);
+        let relinks = self.events.borrow().relinks;
+        let attached = async {
+            hub.request("list_machines", pi_js_compat::js_json!({})).await?;
+            attach_session(&hub, &self.host, &self.session_id).await
+        }
+        .await;
+        match attached {
+            Ok(runtime_instance_id) => {
+                self.record_attachment(runtime_instance_id, relinks);
+                *self.hub.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = hub;
+                Ok(())
+            }
+            Err(error) => {
+                hub.close();
+                Err(error)
+            }
+        }
     }
 
     fn current_runtime_instance_id(&self) -> JsString {
@@ -96,7 +154,7 @@ impl RemoteChildSession {
         self.reattach_after_relink().await?;
         let runtime_instance_id = self.current_runtime_instance_id();
         let data = self
-            .hub
+            .hub()
             .request(
                 "session_rpc",
                 pi_js_compat::js_json!({
@@ -127,16 +185,21 @@ impl RemoteChildSession {
             .ok_or_else(|| "Remote child RPC response is missing".into())
     }
 
-    /// Returns true for a settled run, false when the host relinked and the run may have
-    /// settled unseen.
+    /// Returns true for a settled run, false when the host relinked or the hub restarted and
+    /// the run may have settled unseen.
     async fn wait_for_settled_run(&self, seen: ChildEvents) -> Result<bool, JsString> {
         let mut events = self.events.clone();
-        tokio::select! {
+        let hub = self.hub();
+        let settled = tokio::select! {
             biased;
-            error = self.hub.wait_closed() => Err(error),
-            result = events.wait_for(|now| now.settled > seen.settled || now.relinks > seen.relinks) => result
+            _ = hub.wait_closed() => None,
+            result = events.wait_for(|now| now.settled > seen.settled || now.relinks > seen.relinks) => Some(result
                 .map(|now| now.settled > seen.settled)
-                .map_err(|_| "Connection to pi server hub closed".into()),
+                .map_err(|_| JsString::from("Connection to pi server hub closed"))),
+        };
+        match settled {
+            Some(settled) => settled,
+            None => self.reconnect_hub().await.map(|()| false),
         }
     }
 
@@ -208,21 +271,51 @@ impl RemoteChildSession {
                 encode_node_utf8(&error)
             );
         }
-        self.hub.close();
+        self.disposed.store(true, Ordering::SeqCst);
+        self.hub().close();
     }
 
     async fn revoke_grants_and_stop_worker(&self) -> Result<(), JsString> {
         revoke_child_grants(&self.host, &self.session_id)?;
-        self.hub
+        self.hub()
             .request(
                 "stop_session",
                 pi_js_compat::js_json!({
-                    "hostId": self.host, "sessionId": self.session_id, "runtimeInstanceId": self.runtime_instance_id,
+                    "hostId": self.host, "sessionId": self.session_id,
+                    "runtimeInstanceId": self.current_runtime_instance_id(),
                 }),
             )
             .await?;
         Ok(())
     }
+}
+
+/// Counts the child's settled runs and its host's returns from the frames of one hub connection.
+fn listen_for_child_events(
+    hub: &HubConnection,
+    events: &Arc<watch::Sender<ChildEvents>>,
+    host: &JsString,
+    session_id: &JsString,
+) {
+    let (events, host, session_id) = (Arc::clone(events), host.clone(), session_id.clone());
+    let offline = AtomicBool::new(false);
+    hub.on_frame(Arc::new(move |frame| {
+        if is_settled_event(frame, &session_id) {
+            events.send_modify(|events| events.settled += 1);
+        } else if let Some(online) = host_link_status(frame, &host) {
+            let was_offline = offline.swap(!online, Ordering::SeqCst);
+            if online && was_offline {
+                events.send_modify(|events| events.relinks += 1);
+            }
+        }
+    }));
+}
+
+/// Capped exponential backoff with jitter between hub reconnect attempts.
+fn hub_retry_delay(attempt: f64) -> Result<Duration, JsString> {
+    let random = f64::from(getrandom::u32().map_err(|error| JsString::from(error.to_string()))?) / f64::from(u32::MAX);
+    let delay_ms = calculate_retry_delay_ms(attempt, HUB_RETRY_BASE_MS, HUB_RETRY_MAX_MS, random);
+    Ok(Duration::from_secs_f64(delay_ms / 1_000.0))
 }
 
 fn read_model_selection(state: Option<&JsValue>) -> Result<ChildModelSelection, JsString> {
@@ -349,7 +442,7 @@ async fn attach_remote_child(input: RemoteChildAttachment) -> Result<Arc<dyn Chi
     let runtime_instance_id = attach_session(&input.hub, &input.host, &input.session_id).await?;
     let child = RemoteChildSession::new(input, runtime_instance_id);
     // Subscribes this connection to `machine_updated`, which reports the host's link drops.
-    child.hub.request("list_machines", pi_js_compat::js_json!({})).await?;
+    child.hub().request("list_machines", pi_js_compat::js_json!({})).await?;
     Ok(Arc::new(child))
 }
 

@@ -121,6 +121,7 @@ pub fn field_string(value: Option<&JsValue>) -> Result<JsString, JsString> {
 #[derive(Clone)]
 pub struct HubConnection {
     state: Arc<HubState>,
+    route: Arc<HubSettings>,
 }
 
 impl HubConnection {
@@ -131,12 +132,21 @@ impl HubConnection {
 
     /// Opens the ordinary hub control connection using the daemon's configured route.
     pub async fn open_configured(host: JsString, command: Option<Vec<JsString>>) -> Result<Self, JsString> {
-        let settings = HubSettings { host, command };
-        let connection = if settings.host == server_host_id() {
+        Self::open_route(Arc::new(HubSettings { host, command })).await
+    }
+
+    /// A new connection over this one's route, for use after it closed.
+    pub async fn reopen(&self) -> Result<Self, JsString> {
+        Self::open_route(Arc::clone(&self.route)).await
+    }
+
+    async fn open_route(route: Arc<HubSettings>) -> Result<Self, JsString> {
+        let state = if route.host == server_host_id() {
             Self::connect_local().await?
         } else {
-            Self::connect_command(settings)?
+            Self::connect_command(&route)?
         };
+        let connection = Self { state, route };
         if let Err(error) = connection.request("hello", pi_js_compat::js_json!({"version":1})).await {
             connection.close();
             return Err(error);
@@ -145,7 +155,7 @@ impl HubConnection {
     }
 
     #[cfg(unix)]
-    async fn connect_local() -> Result<Self, JsString> {
+    async fn connect_local() -> Result<Arc<HubState>, JsString> {
         let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
         let socket = tokio::net::UnixStream::connect(&path).await.map_err(|error| {
             let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
@@ -159,12 +169,15 @@ impl HubConnection {
     }
 
     #[cfg(not(unix))]
-    async fn connect_local() -> Result<Self, JsString> {
+    async fn connect_local() -> Result<Arc<HubState>, JsString> {
         Err("pi server requires Unix domain sockets".into())
     }
 
-    fn connect_command(settings: HubSettings) -> Result<Self, JsString> {
-        let arguments = settings.command.unwrap_or_else(|| default_hub_command(&settings.host));
+    fn connect_command(settings: &HubSettings) -> Result<Arc<HubState>, JsString> {
+        let arguments = settings
+            .command
+            .clone()
+            .unwrap_or_else(|| default_hub_command(&settings.host));
         let Some((program, args)) = arguments.split_first().filter(|(program, _)| !program.is_empty()) else {
             return Err("server.hubCommand is empty".into());
         };
@@ -186,12 +199,12 @@ impl HubConnection {
             .stdin
             .take()
             .ok_or_else(|| JsString::from("Pi server hub connector stdin is not piped"))?;
-        let connection = Self::from_streams(input, output);
-        tokio::spawn(reap_connector(child, connection.state.closed.subscribe()));
-        Ok(connection)
+        let state = Self::from_streams(input, output);
+        tokio::spawn(reap_connector(child, state.closed.subscribe()));
+        Ok(state)
     }
 
-    fn from_streams<R, W>(input: R, output: W) -> Self
+    fn from_streams<R, W>(input: R, output: W) -> Arc<HubState>
     where
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
@@ -206,7 +219,7 @@ impl HubConnection {
         });
         tokio::spawn(read_hub_frames(input, Arc::downgrade(&state), shutdown.clone()));
         tokio::spawn(watch_hub_writer(writer_task, Arc::downgrade(&state), shutdown));
-        Self { state }
+        state
     }
 
     pub async fn request(&self, kind: &str, fields: JsValue) -> RequestReply {
@@ -249,6 +262,15 @@ impl HubConnection {
     pub async fn wait_closed(&self) -> JsString {
         wait_for_close(&mut self.state.closed.subscribe()).await
     }
+}
+
+/// True when the hub connection closed or could not open, or the hub reports the target
+/// machine offline: a hub or spoke restart that a later attempt can outlast.
+pub fn is_hub_unavailable(error: &JsString) -> bool {
+    let error = encode_node_utf8(error);
+    error == HUB_CLOSED
+        || error.starts_with("Pi server hub connection failed:")
+        || error.contains(" failed: machine_offline: ")
 }
 
 struct HubSettings {

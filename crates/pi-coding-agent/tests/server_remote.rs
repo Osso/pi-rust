@@ -28,6 +28,9 @@ mod remote_set_model;
 #[path = "server_remote/spoke_relink.rs"]
 mod spoke_relink;
 
+#[path = "server_remote/hub_restart.rs"]
+mod hub_restart;
+
 struct ModelRequest {
     stream: TcpStream,
     body: Value,
