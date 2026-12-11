@@ -36,7 +36,7 @@ fn fixture(broker_uid: u32) -> Fixture {
     let start = identity.start_time_ticks;
     let worker = JsString::from(session.as_str());
     let approver = Approver {
-        broker_uid,
+        peer_uids: vec![broker_uid],
         db,
         workers: Arc::new(move || vec![(identity.clone(), worker.clone())]),
         publish: Arc::new(|| {}),
@@ -224,6 +224,12 @@ async fn approval_refuses_a_peer_that_is_not_the_broker_user() {
     let mut stranger = fixture.ask(std::process::id(), fixture.start, 60).await;
     assert_eq!(reply_line(&mut stranger).await, None);
     assert!(fixture.listed().await.is_empty());
+}
+
+#[test]
+fn approval_admits_authd_as_root_with_or_without_the_broker_user() {
+    assert_eq!(approval_peers(Some(977)), [0, 977]);
+    assert_eq!(approval_peers(None), [0]);
 }
 
 #[tokio::test]

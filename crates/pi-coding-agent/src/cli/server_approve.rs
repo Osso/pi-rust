@@ -1,4 +1,5 @@
-//! Secrets Broker approval prompts shown to pi server clients as a question of the attested session.
+//! Secrets Broker and authd approval prompts shown to pi server clients as a question of the attested
+//! session.
 //!
 //! Wire contract: `docs/specs/session-grants.md`, "Approval in Pi Desktop". A prompt is listed like a
 //! direct dialog of the attested session, so `list_questions`, `question_updated`, hub relay and
@@ -24,6 +25,8 @@ use super::server_question_handlers::direct_answered_summary;
 use super::server_question_utils::direct_question_summary;
 
 const BROKER_USER: &str = "secrets-broker";
+/// authd runs as root and asks for authsudo calls of attested sessions.
+const ROOT_UID: u32 = 0;
 const LIMIT: usize = 16 * 1024;
 const REQUEST_DEADLINE: Duration = Duration::from_secs(2);
 const MAX_TIMEOUT_SECS: u64 = 600;
@@ -63,7 +66,8 @@ enum Ended {
 }
 
 struct Approver {
-    broker_uid: u32,
+    /// Peer uids that may ask: root (authd) and the `secrets-broker` user when it exists.
+    peer_uids: Vec<u32>,
     db: JsString,
     workers: WorkerSnapshot,
     publish: PublishUpdates,
@@ -91,19 +95,24 @@ impl ApprovalRequest {
     }
 }
 
-/// Starts `@pi-approve-<uid>` for peers running as the `secrets-broker` user; without that user there is no listener.
-pub(super) fn launch(state: &Arc<ServerState>) {
-    let broker_uid = match nix::unistd::User::from_name(BROKER_USER) {
-        Ok(Some(user)) => user.uid.as_raw(),
-        Ok(None) => {
-            eprintln!("pi server: approval prompts unavailable: no user {BROKER_USER}");
-            return;
-        }
+/// Root and the `secrets-broker` user's uid, when that user exists.
+fn approval_peers(broker_uid: Option<u32>) -> Vec<u32> {
+    std::iter::once(ROOT_UID).chain(broker_uid).collect()
+}
+
+fn lookup_broker_uid() -> Option<u32> {
+    match nix::unistd::User::from_name(BROKER_USER) {
+        Ok(user) => user.map(|user| user.uid.as_raw()),
         Err(error) => {
-            eprintln!("pi server: approval prompts unavailable: looking up {BROKER_USER}: {error}");
-            return;
+            eprintln!("pi server: Secrets Broker approvals unavailable: looking up {BROKER_USER}: {error}");
+            None
         }
-    };
+    }
+}
+
+/// Starts `@pi-approve-<uid>` for peers running as root (authd) or the `secrets-broker` user.
+pub(super) fn launch(state: &Arc<ServerState>) {
+    let peer_uids = approval_peers(lookup_broker_uid());
     let name = format!("pi-approve-{}", rustix::process::getuid().as_raw());
     let listener = match bind_listener(&name) {
         Ok(listener) => listener,
@@ -123,7 +132,7 @@ pub(super) fn launch(state: &Arc<ServerState>) {
         }
     };
     let approver = Approver {
-        broker_uid,
+        peer_uids,
         db,
         workers: worker_snapshot(Arc::clone(state)),
         publish: Arc::clone(&state.publish_updates),
@@ -193,7 +202,7 @@ async fn serve(listener: UnixListener, approver: Arc<Approver>) {
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) if is_broker(&stream, approver.broker_uid) => {
+                Ok((stream, _)) if is_approval_peer(&stream, &approver.peer_uids) => {
                     clients.spawn(serve_client(stream, Arc::clone(&approver)));
                 }
                 Ok(_) => {}
@@ -207,9 +216,9 @@ async fn serve(listener: UnixListener, approver: Arc<Approver>) {
     }
 }
 
-fn is_broker(stream: &UnixStream, broker_uid: u32) -> bool {
+fn is_approval_peer(stream: &UnixStream, peer_uids: &[u32]) -> bool {
     match rustix::net::sockopt::socket_peercred(stream) {
-        Ok(peer) if peer.uid.as_raw() == broker_uid => true,
+        Ok(peer) if peer_uids.contains(&peer.uid.as_raw()) => true,
         Ok(peer) => {
             eprintln!("pi server: approval refused for uid {}", peer.uid.as_raw());
             false
