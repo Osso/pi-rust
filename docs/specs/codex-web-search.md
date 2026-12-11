@@ -23,3 +23,4 @@ The bundled `codex-web-search` extension registers the `web_search` tool. A sear
 ## Out of scope
 
 - Live provider requests. Tests use the `run_search` seam.
+- A separate search-API backend (Brave, Tavily, ...) for hosts with no Responses model. 2026-12-11 decision (Supervisor, applying the no-fallback rule): routing through a configured Responses model is enough. Service review: KB `research/llm-web-search-services.md`.
