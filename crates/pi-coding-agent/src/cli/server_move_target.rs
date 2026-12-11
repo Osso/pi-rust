@@ -442,32 +442,7 @@ fn commit(context: &CommandContext<'_>) -> ReceiveResult {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .remove(&transfer_id)
         .ok_or_else(|| protocol_error("not_found", "No transfer with this transferId is open here"))?;
-    let result = (|| {
-        if let Some(incomplete) = files.iter().find(|file| file.written != file.moved.size) {
-            return Err(protocol_error(
-                "incomplete",
-                format!(
-                    "Received {} of {} bytes of {}",
-                    incomplete.written,
-                    incomplete.moved.size,
-                    encode_node_utf8(&incomplete.moved.source_path)
-                ),
-            ));
-        }
-        for file in &files {
-            map_parent_header(file, &files)?;
-        }
-        for file in &files {
-            fs::rename(encode_node_utf8(&file.temp_path), encode_node_utf8(&file.target_path))
-                .map_err(|error| node_fs_dest_error(&error, "rename", &file.temp_path, &file.target_path))?;
-        }
-        remove_archived_copies(&files)?;
-        for file in &files {
-            register_file(file, &files)?;
-        }
-        Ok(files.first().map(|file| file.target_path.clone()))
-    })();
-    let session_path = match result {
+    let session_path = match persist_received_files(&files) {
         Ok(path) => path,
         Err(error) => {
             discard(&files);
@@ -480,6 +455,32 @@ fn commit(context: &CommandContext<'_>) -> ReceiveResult {
     }
     context.respond(JsValue::Object(response));
     Ok(())
+}
+
+fn persist_received_files(files: &[ReceivingFile]) -> Result<Option<JsString>, ReceiveError> {
+    if let Some(incomplete) = files.iter().find(|file| file.written != file.moved.size) {
+        return Err(protocol_error(
+            "incomplete",
+            format!(
+                "Received {} of {} bytes of {}",
+                incomplete.written,
+                incomplete.moved.size,
+                encode_node_utf8(&incomplete.moved.source_path)
+            ),
+        ));
+    }
+    for file in files {
+        map_parent_header(file, files)?;
+    }
+    for file in files {
+        fs::rename(encode_node_utf8(&file.temp_path), encode_node_utf8(&file.target_path))
+            .map_err(|error| node_fs_dest_error(&error, "rename", &file.temp_path, &file.target_path))?;
+    }
+    remove_archived_copies(files)?;
+    for file in files {
+        register_file(file, files)?;
+    }
+    Ok(files.first().map(|file| file.target_path.clone()))
 }
 
 fn abort(context: &CommandContext<'_>) {

@@ -144,6 +144,21 @@ fn agent_names(agents: &[JsValue]) -> Vec<JsString> {
 }
 
 async fn assert_idle(session: &MovingSession, worker: Option<&SharedWorker>) -> Result<(), MoveError> {
+    let mut reasons = session_idle_reasons(session, worker).await?;
+    reasons.extend(read_active_agent_reasons(session)?);
+    if !reasons.is_empty() {
+        return Err(error(
+            "not_idle",
+            pi_js_compat::js_format!("Only an idle session can move: {}.", JsString::join(&reasons, "; ")),
+        ));
+    }
+    Ok(())
+}
+
+async fn session_idle_reasons(
+    session: &MovingSession,
+    worker: Option<&SharedWorker>,
+) -> Result<Vec<JsString>, MoveError> {
     let mut reasons = Vec::new();
     if let Some(worker) = worker {
         let response = rpc_command(
@@ -175,6 +190,10 @@ async fn assert_idle(session: &MovingSession, worker: Option<&SharedWorker>) -> 
             "it is open in a pi process that this server does not own (a terminal); quit it there first",
         ));
     }
+    Ok(reasons)
+}
+
+fn read_active_agent_reasons(session: &MovingSession) -> Result<Vec<JsString>, MoveError> {
     let db = control_db_path().map_err(|cause| error("move_failed", cause.message().clone()))?;
     let agent_groups = read_active_session_agents(&db, std::slice::from_ref(&session.session_path))
         .map_err(|cause| error("move_failed", cause.message().clone()))?;
@@ -182,16 +201,11 @@ async fn assert_idle(session: &MovingSession, worker: Option<&SharedWorker>) -> 
         .get(&session.session_path)
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let background = agents
+    let (background, subagents): (Vec<_>, Vec<_>) = agents
         .iter()
-        .filter(|agent| agent.get("agentType").and_then(JsValue::as_string) == Some(&JsString::from("background")))
         .cloned()
-        .collect::<Vec<_>>();
-    let subagents = agents
-        .iter()
-        .filter(|agent| agent.get("agentType").and_then(JsValue::as_string) != Some(&JsString::from("background")))
-        .cloned()
-        .collect::<Vec<_>>();
+        .partition(|agent| agent.get("agentType").and_then(JsValue::as_string) == Some(&JsString::from("background")));
+    let mut reasons = Vec::new();
     if !subagents.is_empty() {
         reasons.push(pi_js_compat::js_format!(
             "sub-agents are running: {}",
@@ -214,13 +228,7 @@ async fn assert_idle(session: &MovingSession, worker: Option<&SharedWorker>) -> 
             JsString::join(&names, ", ")
         ));
     }
-    if !reasons.is_empty() {
-        return Err(error(
-            "not_idle",
-            pi_js_compat::js_format!("Only an idle session can move: {}.", JsString::join(&reasons, "; ")),
-        ));
-    }
-    Ok(())
+    Ok(reasons)
 }
 
 fn moved_file(control_db: &JsString, path: &JsString) -> Result<Option<MovedFile>, MoveError> {

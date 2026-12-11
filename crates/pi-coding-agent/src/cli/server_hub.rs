@@ -488,20 +488,24 @@ impl ServerHub {
                     link.sessions.shift_remove(&session_id);
                 }
             }
-            "question_updated" => {
-                if let Some(question) = frame.get("question")
-                    && let Some(question_id) = string_field(question, "questionId")
-                {
-                    if string_field(question, "state").as_deref() == Some("pending") {
-                        link.questions.insert(question_id, question.clone());
-                    } else {
-                        link.questions.shift_remove(&question_id);
-                    }
-                }
-            }
+            "question_updated" => Self::update_link_question(link, frame),
             _ => return None,
         }
         Some(link.host_id.clone())
+    }
+
+    fn update_link_question(link: &mut HubLink, frame: &JsValue) {
+        let Some(question) = frame.get("question") else {
+            return;
+        };
+        let Some(question_id) = string_field(question, "questionId") else {
+            return;
+        };
+        if string_field(question, "state").as_deref() == Some("pending") {
+            link.questions.insert(question_id, question.clone());
+        } else {
+            link.questions.shift_remove(&question_id);
+        }
     }
 
     fn machine(link: &HubLink) -> JsValue {
