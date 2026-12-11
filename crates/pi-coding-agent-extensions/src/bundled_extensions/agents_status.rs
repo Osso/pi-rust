@@ -91,6 +91,8 @@ fn describe_activity(agent: &AgentSnapshot) -> JsString {
             }
             Some(AgentCurrentActivity::Thinking { .. }) => "thinking".into(),
             None if agent.lifecycle == AgentLifecycle::SteeringPending => "steering pending".into(),
+            // A background job reports no activity while its command runs.
+            None if agent.detached == Some(true) => "running".into(),
             None => "starting".into(),
         },
         AgentLifecycle::WaitingForInput => "waiting for input".into(),

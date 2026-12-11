@@ -110,3 +110,25 @@ fn status_tree_orders_rows_and_renders_every_width_lifecycle_and_linger() {
     }
     assert_golden("agents_status/status_tree", &lines);
 }
+
+#[test]
+fn a_running_background_job_shows_running_not_starting() {
+    let theme = get_theme_by_name(&"dark".into()).unwrap();
+    let mut job = agent("bash_1", None, AgentLifecycle::Running, "2026-10-25T00:00:15.000Z");
+    job.detached = Some(true);
+    let child = agent("agent_1", None, AgentLifecycle::Running, "2026-10-25T00:00:15.000Z");
+    let now = pi_js_compat::date::date_parse("2026-10-25T00:00:20.000Z");
+    let rendered = |agent: &AgentSnapshot| {
+        render_agents_status(std::slice::from_ref(agent), 120, now, &theme)
+            .iter()
+            .map(|line| pi_coding_agent::utils::ansi::strip_ansi(line).to_utf8_lossy())
+            .collect::<String>()
+    };
+    let job_line = rendered(&job);
+    assert!(job_line.contains(" running "), "{job_line}");
+    assert!(!job_line.contains("starting"), "{job_line}");
+    assert!(
+        rendered(&child).contains(" starting "),
+        "a child agent before its first activity is starting"
+    );
+}
