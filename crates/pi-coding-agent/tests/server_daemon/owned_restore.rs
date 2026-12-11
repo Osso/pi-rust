@@ -328,3 +328,115 @@ async fn daemon_reopens_owned_sessions_and_does_not_restore_explicitly_stopped_s
         owned_path.display()
     )));
 }
+
+/// A daemon stopped while it restores a session keeps the session's record: systemd also signals the
+/// restoring worker, and that failure must not make the next start forget the session (server.md; QA 2026-12-11).
+#[tokio::test]
+async fn daemon_stopped_during_restore_keeps_the_session_for_the_next_start() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let id = "restore-stopped";
+    fixture.seed_ended_session(id);
+    let cwd = fixture.path("work");
+    let manifest = fixture.path("agent/server-sessions.json");
+    // Registration replaces this original record with the normal fields.
+    let original = json!([{"sessionId":id,"cwd":cwd,"pending":true}]);
+    std::fs::write(&manifest, original.to_string()).unwrap();
+    let worker = super::worker_executables::write_gated_restore_worker(&fixture);
+    let connector = write_stalling_hub_connector(&fixture);
+    let server = json!({"workerExecutables":{(id):worker},"hub":"stalling-hub","hubCommand":[connector,cwd]});
+    std::fs::write(
+        fixture.path("agent/settings.json"),
+        json!({"server":server}).to_string(),
+    )
+    .unwrap();
+
+    stop_daemon_during_restore(&fixture, id).await;
+    let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    assert_eq!(kept, original);
+    assert_next_start_restores(&fixture, id).await;
+}
+
+/// The next daemon reopens the kept session: its worker registers and rewrites the record.
+async fn assert_next_start_restores(fixture: &RealDaemonFixture, id: &str) {
+    let cwd = fixture.path("work");
+    std::fs::remove_file(cwd.join(format!("{id}.waiting"))).unwrap();
+    let (mut server, client) = fixture.start().await;
+    wait_for_file(&cwd.join(format!("{id}.waiting")), |pid| pid.parse::<i32>().ok()).await;
+    std::fs::write(cwd.join(format!("{id}.release")), "").unwrap();
+    let registered = serde_json::json!([{"sessionId":id,"cwd":cwd}]);
+    wait_for_file(&fixture.path("agent/server-sessions.json"), |text| {
+        (serde_json::from_str::<serde_json::Value>(text).ok()? == registered).then_some(())
+    })
+    .await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+/// Stops the daemon like systemd's control-group stop: SIGTERM to the daemon, then to its restoring
+/// worker, while the stalled hub connector holds the daemon between its shutdown signal and the restore abort.
+async fn stop_daemon_during_restore(fixture: &RealDaemonFixture, id: &str) {
+    use rustix::process::{Pid, Signal, kill_process};
+    let (mut server, client) = fixture.start().await;
+    let worker = wait_for_file(&fixture.path(&format!("work/{id}.waiting")), |pid| {
+        pid.parse::<i32>().ok()
+    })
+    .await;
+    wait_for_file(&fixture.path("work/connector.started"), |_| Some(())).await;
+    drop(client);
+    let daemon = Pid::from_raw(server.id().expect("daemon pid") as i32).unwrap();
+    kill_process(daemon, Signal::TERM).unwrap();
+    wait_for_file(&fixture.path("work/connector.stopping"), |_| Some(())).await;
+    kill_process(Pid::from_raw(worker).unwrap(), Signal::TERM).unwrap();
+    let prefix = format!("pi server: keeping session {id} for the next start: RPC worker startup failed");
+    let outcome = wait_for_file(&fixture.path("daemon.log"), |log| {
+        log.lines()
+            .find(|line| line.contains(&format!(" session {id}")))
+            .map(str::to_owned)
+    })
+    .await;
+    std::fs::write(fixture.path("work/connector.release"), "").unwrap();
+    let status = tokio::time::timeout(Duration::from_secs(30), server.wait())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(status.success(), "daemon exited with {status}");
+    assert!(outcome.starts_with(&prefix), "{outcome}");
+}
+
+/// A hub connector that, on SIGTERM, touches `connector.stopping` and stalls until `connector.release` exists.
+fn write_stalling_hub_connector(fixture: &RealDaemonFixture) -> std::path::PathBuf {
+    let connector = fixture.path("stalling-connector");
+    std::fs::write(
+        &connector,
+        r"#!/usr/bin/python3
+import pathlib, signal, sys, time
+work = pathlib.Path(sys.argv[1])
+def stall(*_):
+    (work / 'connector.stopping').touch()
+    while not (work / 'connector.release').exists():
+        time.sleep(0.02)
+    sys.exit(0)
+signal.signal(signal.SIGTERM, stall)
+(work / 'connector.started').touch()
+for _ in sys.stdin:
+    pass
+",
+    )
+    .unwrap();
+    std::fs::set_permissions(&connector, std::fs::Permissions::from_mode(0o700)).unwrap();
+    connector
+}
+
+async fn wait_for_file<T>(path: &Path, mut parse: impl FnMut(&str) -> Option<T>) -> T {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(value) = std::fs::read_to_string(path).ok().as_deref().and_then(&mut parse) {
+                return value;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("waiting for {}", path.display()))
+}

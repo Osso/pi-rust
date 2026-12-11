@@ -156,13 +156,13 @@ async fn daemon_regression_default_worker_uses_replaced_executable() {
     fixture.stop(&mut server).await;
 }
 
-// The mapped workers hold get_state open until the test releases each one.
+// The mapped workers hold get_state open until the test releases each one; `<id>.waiting` holds the worker's PID.
 pub(super) fn write_gated_restore_worker(fixture: &RealDaemonFixture) -> std::path::PathBuf {
     let worker = fixture.path("gated-worker");
     std::fs::write(
         &worker,
         r"#!/usr/bin/python3
-import json, pathlib, select, sys
+import json, os, pathlib, select, sys
 path = pathlib.Path(sys.argv[sys.argv.index('--session') + 1])
 session = path.stem
 stdin = select.poll()
@@ -170,7 +170,7 @@ stdin.register(sys.stdin, select.POLLHUP)
 for line in sys.stdin:
     request = json.loads(line)
     assert request['type'] == 'get_state'
-    pathlib.Path(session + '.waiting').touch()
+    pathlib.Path(session + '.waiting').write_text(str(os.getpid()))
     while not pathlib.Path(session + '.release').exists():
         if stdin.poll(20):
             sys.exit(0)

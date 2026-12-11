@@ -151,18 +151,25 @@ pub(super) fn remove_owned_worker(
 
 /// Reopen up to four recorded sessions at a time; each RPC worker resumes its interrupted turn.
 /// Every session marked as restoring is finished when this returns, whatever the outcome.
-pub async fn restore_owned_sessions(state: &ServerState) -> Result<(), JsString> {
-    let result = restore_recorded_sessions(state).await;
+/// A reopen that fails once `shutdown` is set keeps its record, so the next daemon restores it.
+pub async fn restore_owned_sessions(
+    state: &ServerState,
+    shutdown: &tokio::sync::watch::Receiver<bool>,
+) -> Result<(), JsString> {
+    let result = restore_recorded_sessions(state, shutdown).await;
     state.restoring.finish_all();
     result
 }
 
-pub(super) async fn restore_recorded_sessions(state: &ServerState) -> Result<(), JsString> {
+pub(super) async fn restore_recorded_sessions(
+    state: &ServerState,
+    shutdown: &tokio::sync::watch::Receiver<bool>,
+) -> Result<(), JsString> {
     let path = owned_sessions_path()?;
     let records = read_owned_sessions(&path)?;
     let path = &path;
     let restores = records.into_iter().map(|record| async move {
-        let result = restore_owned_record(state, path, &record).await;
+        let result = restore_owned_record(state, path, &record, shutdown).await;
         if let Some(session_id) = record.get("sessionId").and_then(JsValue::as_string) {
             state.restoring.finish(session_id);
         }
@@ -179,6 +186,7 @@ pub(super) async fn restore_owned_record(
     state: &ServerState,
     path: &JsString,
     record: &JsObject,
+    shutdown: &tokio::sync::watch::Receiver<bool>,
 ) -> Result<(), JsString> {
     let Some(session_id) = record.get("sessionId").and_then(JsValue::as_string) else {
         return Ok(());
@@ -189,14 +197,35 @@ pub(super) async fn restore_owned_record(
     if find_worker(state, session_id).is_some() {
         return Ok(());
     }
-    if let Err(error) = reopen_owned_session(state, session_id, cwd).await {
-        let workers = state.workers.lock().expect("server worker map lock");
-        if !workers.contains_key(session_id) {
-            forget_owned_session(path, session_id)?;
+    match reopen_owned_session(state, session_id, cwd).await {
+        Ok(()) => Ok(()),
+        // systemd's stop also signals the restoring worker; the next start must restore the session.
+        Err(error) if *shutdown.borrow() => {
+            let warning = js_format!(
+                "pi server: keeping session {} for the next start: {}",
+                session_id,
+                error
+            );
+            eprintln!("{}", encode_node_utf8(&warning));
+            Ok(())
         }
-        let warning = js_format!("pi server: not reopening session {}: {}", session_id, error);
-        eprintln!("{}", encode_node_utf8(&warning));
+        Err(error) => forget_failed_restore(state, path, session_id, &error),
     }
+}
+
+/// Forgets a session whose reopen failed, unless a worker for it was registered meanwhile.
+fn forget_failed_restore(
+    state: &ServerState,
+    path: &JsString,
+    session_id: &JsString,
+    error: &JsString,
+) -> Result<(), JsString> {
+    let workers = state.workers.lock().expect("server worker map lock");
+    if !workers.contains_key(session_id) {
+        forget_owned_session(path, session_id)?;
+    }
+    let warning = js_format!("pi server: not reopening session {}: {}", session_id, error);
+    eprintln!("{}", encode_node_utf8(&warning));
     Ok(())
 }
 

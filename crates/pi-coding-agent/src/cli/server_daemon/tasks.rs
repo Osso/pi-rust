@@ -155,12 +155,12 @@ impl SessionTasks {
             host_id.clone(),
             settings.hub.clone(),
             settings.hub_command.clone(),
-            shutdown,
+            shutdown.clone(),
         ));
         let load = tokio::spawn(load_timer(Arc::clone(state)));
         // Before any client is served: an attach to a session still waiting for its restore waits for it.
         state.restoring.mark_recorded();
-        let restore = tokio::spawn(reopen_server_sessions(Arc::clone(state)));
+        let restore = tokio::spawn(reopen_server_sessions(Arc::clone(state), shutdown));
         let crash_restart = tokio::spawn(restart_crashed_sessions(Arc::clone(state), crashed_receiver));
         Self {
             update,

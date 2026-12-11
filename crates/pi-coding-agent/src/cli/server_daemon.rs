@@ -146,8 +146,8 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
 }
 
 #[cfg(unix)]
-async fn reopen_server_sessions(state: Arc<ServerState>) {
-    if let Err(error) = restore_owned_sessions(&state).await {
+async fn reopen_server_sessions(state: Arc<ServerState>, shutdown: watch::Receiver<bool>) {
+    if let Err(error) = restore_owned_sessions(&state, &shutdown).await {
         eprintln!(
             "pi server: reopening owned sessions failed: {}",
             encode_node_utf8(&error)

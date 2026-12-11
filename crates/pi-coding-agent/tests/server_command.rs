@@ -74,7 +74,8 @@ async fn restore_keeps_a_session_already_reserved_by_a_client() {
         logins: Default::default(),
         devices: None,
     };
-    restore_owned_sessions(&state).await.unwrap();
+    let (_shutdown, running) = tokio::sync::watch::channel(false);
+    restore_owned_sessions(&state, &running).await.unwrap();
     assert!(Arc::ptr_eq(state.workers.lock().unwrap().get("s1").unwrap(), &worker));
     let saved = read_owned_sessions(&path).unwrap();
     assert_eq!(
