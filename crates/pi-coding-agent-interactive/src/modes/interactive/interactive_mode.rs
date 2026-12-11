@@ -348,6 +348,14 @@ struct ModeInteractionState {
 
 type PendingToolComponents = IndexMap<JsString, Rc<RefCell<ToolExecutionComponent>>>;
 
+#[derive(Default)]
+struct ExternalEditorState {
+    /// Held for one external editor round trip, so repeated requests run one after another.
+    turn: tokio::sync::Mutex<()>,
+    /// Draft file of the open external editor; signal exits remove it.
+    draft: RefCell<Option<JsString>>,
+}
+
 pub struct InteractiveMode {
     runtime: AgentSessionRuntime,
     auto_trust_on_reload_cwd: RefCell<Option<JsString>>,
@@ -430,8 +438,7 @@ pub struct InteractiveMode {
     pending_compaction_summary_edit_id: RefCell<Option<JsString>>,
     live_compaction_display: RefCell<Option<LiveCompactionDisplay>>,
     active_session_selector: RefCell<Option<Rc<tokio::sync::Mutex<SessionSelectorComponent>>>>,
-    /// Held for one external editor round trip, so repeated requests run one after another.
-    external_editor_turn: tokio::sync::Mutex<()>,
+    external_editor: ExternalEditorState,
     active_bash_components: RefCell<Vec<ComponentRef>>,
     pending_bash_components: RefCell<Vec<ComponentRef>>,
     active_daxnuts_animations: RefCell<Vec<Rc<RefCell<DaxnutsComponent>>>>,

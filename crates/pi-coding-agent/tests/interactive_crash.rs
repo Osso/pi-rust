@@ -715,3 +715,6 @@ fn uncaught_exception_restores_the_terminal_and_exits_one() {
 // Shared support is compiled once per integration target.
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
+
+#[path = "interactive_crash/external_editor_draft.rs"]
+mod external_editor_draft;

@@ -174,7 +174,7 @@ impl InteractiveMode {
             pending_compaction_summary_edit_id: RefCell::new(None),
             live_compaction_display: RefCell::new(None),
             active_session_selector: RefCell::new(None),
-            external_editor_turn: tokio::sync::Mutex::new(()),
+            external_editor: ExternalEditorState::default(),
             active_bash_components: RefCell::new(Vec::new()),
             pending_bash_components: RefCell::new(Vec::new()),
             active_daxnuts_animations: RefCell::new(Vec::new()),

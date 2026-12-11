@@ -20,7 +20,8 @@ Windows shell execution remains the project-wide recorded gap, not POSIX proof.
 uses a real fake-editor process and checks TUI restart after a read failure.
 `crates/pi-coding-agent/tests/interactive_crash.rs::external_editor_that_cannot_start_reports_an_error_and_keeps_the_draft`
 and `::external_editor_nonzero_exit_keeps_the_draft_without_a_diagnostic` check the failed-start
-error and the silent nonzero exit, both keeping the typed draft. The full editor
+error and the silent nonzero exit, both keeping the typed draft.
+`crates/pi-coding-agent/tests/interactive_crash/external_editor_draft.rs` checks that SIGTERM, a terminal hangup (exit 129) and a SIGHUP restart while the editor is open remove the draft file (QA r142 F1). The full editor
 lifecycle, exact temporary path and filename, and asynchronous process heartbeat have no native
 test yet.
 
