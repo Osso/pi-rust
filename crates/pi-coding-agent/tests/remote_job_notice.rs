@@ -86,14 +86,20 @@ fn tool_session_with_running_job(caller: Option<&str>) -> (tempfile::TempDir, Js
     let directory = tempfile::tempdir().unwrap();
     let db = JsString::from(directory.path().join("control.sqlite").to_str().unwrap());
     write_session_metadata(db.clone(), &tool_session_metadata()).unwrap();
-    register_server_session(&db, &SESSION_PATH.into(), None, true, caller).unwrap();
+    let process_identity = register_running_job(&db, &SESSION_PATH.into(), caller);
+    (directory, db, process_identity)
+}
+
+/// Registers `session_path` as a tool session for `caller` and starts detached job `bash_1` in it.
+fn register_running_job(db: &JsString, session_path: &JsString, caller: Option<&str>) -> ProcessIdentity {
+    register_server_session(db, session_path, None, true, caller).unwrap();
     let process_identity = ProcessIdentity {
         pid: std::process::id(),
         start_time_ticks: 1,
         incarnation: None,
     };
     let job = CreateMultiAgentChildWithRuntimeOwnershipInput {
-        session_path: SESSION_PATH.into(),
+        session_path: session_path.clone(),
         agent_id: "bash_1".into(),
         process_identity: process_identity.clone(),
         owner: owner(),
@@ -101,10 +107,14 @@ fn tool_session_with_running_job(caller: Option<&str>) -> (tempfile::TempDir, Js
         agent: detached_bash_job(),
     };
     create_multi_agent_child_with_runtime_ownership(db.clone(), &job).unwrap();
-    (directory, db, process_identity)
+    process_identity
 }
 
 fn finish_job(db: &JsString, process_identity: ProcessIdentity) {
+    finish_job_in(db, &SESSION_PATH.into(), process_identity);
+}
+
+fn finish_job_in(db: &JsString, session_path: &JsString, process_identity: ProcessIdentity) {
     let terminal = DetachedJobTerminalInput {
         job_id: "bash_1".into(),
         owner: owner(),
@@ -125,7 +135,7 @@ fn finish_job(db: &JsString, process_identity: ProcessIdentity) {
         },
     };
     let input = FinalizeDetachedJobInput {
-        session_path: SESSION_PATH.into(),
+        session_path: session_path.clone(),
         terminal,
     };
     let result = finalize_detached_job(db.clone(), &input).unwrap();
@@ -195,5 +205,42 @@ fn a_tool_session_without_a_caller_keeps_the_local_terminal_notice() {
     assert_eq!(
         stored_message_ids(&db),
         vec!["terminal:bash_1:2:detached_job_completed"]
+    );
+}
+
+/// The caller's session stops its tool worker while the job runs; the worker's teardown and a
+/// later startup sweep must keep the row that names the caller.
+#[test]
+fn a_job_that_outlives_its_tool_worker_still_mails_the_remote_caller() {
+    use pi_coding_agent::core::empty_session_cleanup::{
+        remove_abandoned_empty_session, sweep_abandoned_empty_sessions,
+    };
+    use pi_coding_agent::core::session_manager::SessionManager;
+    let directory = tempfile::tempdir().unwrap();
+    let db = JsString::from(directory.path().join("control.sqlite").to_str().unwrap());
+    let cwd = JsString::from(directory.path().to_str().unwrap());
+    let mut worker = SessionManager::create(&cwd, Some(&cwd), None).unwrap();
+    worker
+        .set_metadata_control_db_path(Some(&db), Default::default())
+        .unwrap();
+    let session_path = worker.get_session_file().unwrap().clone();
+    let process_identity = register_running_job(&db, &session_path, Some("pi-host://laptop/caller/main"));
+
+    remove_abandoned_empty_session(&worker, None).unwrap();
+    sweep_abandoned_empty_sessions(&db).unwrap();
+    finish_job_in(&db, &session_path, process_identity);
+
+    let relayed = next_relay_mailbox(&db, &"laptop".into(), None)
+        .unwrap()
+        .expect("the caller still gets the notice");
+    assert_eq!(
+        text_field(&relayed.data, "recipientSessionId").as_deref(),
+        Some("caller")
+    );
+    assert_eq!(stored_message_ids(&db), vec![relayed.message_id.to_utf8_lossy()]);
+    assert_eq!(
+        sweep_abandoned_empty_sessions(&db).unwrap(),
+        1,
+        "a finished job no longer keeps the row"
     );
 }

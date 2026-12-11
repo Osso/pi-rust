@@ -8,6 +8,7 @@ use pi_js_compat::node_fs::exists_sync;
 use super::runtime_process::is_pi_runtime_process_alive;
 use super::session_control_db::{
     EmptyMainSessionCandidate, list_empty_main_session_candidates, read_session_health, remove_session_metadata,
+    session_owns_running_detached_job,
 };
 use super::session_manager::{KnownSessionEntry, SessionEntry, SessionManager};
 use crate::utils::paths::node_resolve;
@@ -59,6 +60,7 @@ pub fn remove_abandoned_empty_session(
     }
     if crate::core::resident_session::is_resident_session_identity(manager.get_session_id(), file)
         || has_retained_session_state(manager)
+        || session_owns_running_detached_job(db, file).map_err(CallbackError::from)?
     {
         return Ok(());
     }
@@ -76,6 +78,7 @@ pub fn remove_abandoned_empty_session(
 fn read_candidate_is_abandoned(db: &JsString, session: &EmptyMainSessionCandidate) -> Result<bool, CallbackError> {
     if crate::core::resident_session::is_resident_session_identity(&session.id, &session.session_path)
         || exists_sync(&session.session_path)
+        || session_owns_running_detached_job(db, &session.session_path).map_err(CallbackError::from)?
     {
         return Ok(false);
     }

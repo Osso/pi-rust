@@ -97,7 +97,7 @@ pub use agents::{
     mark_multi_agent_mailbox_message_failed, read_active_multi_agent_agents, read_multi_agent_agent,
     read_multi_agent_agents, read_multi_agent_runtime_ownership, read_multi_agent_state,
     reconcile_dead_detached_agent_runtimes, recover_dead_multi_agent_runtime, release_terminal_runtime_owners,
-    update_multi_agent_agent_activity, update_multi_agent_agent_current_activity,
+    session_owns_running_detached_job, update_multi_agent_agent_activity, update_multi_agent_agent_current_activity,
     update_multi_agent_agent_display_name, update_multi_agent_agent_model, update_multi_agent_agent_slot,
     update_multi_agent_agent_transcript, upsert_multi_agent_mailbox_message, write_multi_agent_counters,
 };

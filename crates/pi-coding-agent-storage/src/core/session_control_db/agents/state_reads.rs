@@ -211,6 +211,27 @@ pub fn read_active_multi_agent_agents(
     })
 }
 
+/// Whether the session owns a detached job that has not finished. Its finish notice reads the
+/// session's metadata (a tool session's caller), so empty-session cleanup keeps that row.
+pub fn session_owns_running_detached_job(
+    control_db_path: &JsString,
+    session_path: &JsString,
+) -> Result<bool, ControlDbError> {
+    with_control_db(control_db_path, |db| {
+        Ok(db
+            .query_row(
+                "SELECT 1 FROM multi_agent_agents
+                 WHERE session_path = ? AND json_valid(data) AND json_extract(data, '$.detached') = 1
+                   AND json_extract(data, '$.lifecycle') NOT IN ('completed', 'failed', 'aborted')
+                 LIMIT 1",
+                params![session_path],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    })
+}
+
 pub(super) const ACTIVE_PARENT_KEYS_SQL: &str =
     "SELECT DISTINCT session_path || char(0) || json_extract(data, '$.parentId') AS key
     FROM multi_agent_agents
