@@ -29,5 +29,8 @@ mod part_2;
 #[path = "main_process/part_3.rs"]
 mod part_3;
 
+#[path = "main_process/part_4.rs"]
+mod part_4;
+
 use support_1::*;
 use support_2::*;

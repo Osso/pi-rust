@@ -199,6 +199,8 @@ impl InteractiveMode {
         self.update_available_provider_count()?;
         self.update_ui_shared();
         self.ui.request_render();
+        // A reopened session has no wake signal for mail queued while it was closed.
+        self.session().wake_runtime_mailbox();
         Ok(())
     }
 

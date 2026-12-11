@@ -488,6 +488,8 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
         })
         .await
         .map_err(CallbackError::from)?;
+    // A reopened or switched session has no wake signal for mail queued while it was closed.
+    session.wake_runtime_mailbox();
 
     Ok(())
 }

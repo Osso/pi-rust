@@ -33,24 +33,33 @@ impl AgentSession {
                     _ = token.wait() => break,
                     _ = interval.tick() => {
                         let Some(inner) = weak.upgrade() else { break };
-                        let session = AgentSession { inner };
-                        if let Err(error) = session
-                            .drain_runtime_coordination_messages(DrainCoordinationOptions {
-                                checkpoint: None,
-                                include_next_model_call: false,
-                                trigger_if_idle: true,
-                            })
-                            .await
-                        {
-                            crate::core::sqlite::report_background_sqlite_error(
-                                "Failed to drain runtime coordination messages:",
-                                &error,
-                            );
-                        }
+                        AgentSession { inner }.drain_runtime_mailbox_on_wake().await;
                     }
                 }
             }
         });
+    }
+
+    /// Wakes the session for mail queued while no listener could receive its wake signal, such as
+    /// a detached job that finished while this session was closed. Call it once the session is
+    /// bound and its mode observes events; delivery runs as an idle-triggered turn.
+    pub fn wake_runtime_mailbox(&self) {
+        let weak = Arc::downgrade(&self.inner);
+        tokio::spawn(async move {
+            if let Some(inner) = weak.upgrade() {
+                AgentSession { inner }.drain_runtime_mailbox_on_wake().await;
+            }
+        });
+    }
+
+    /// The drain a wake signal, a poll tick or [`Self::wake_runtime_mailbox`] runs.
+    async fn drain_runtime_mailbox_on_wake(&self) {
+        if let Err(error) = self.drain_runtime_coordination().await {
+            crate::core::sqlite::report_background_sqlite_error(
+                "Failed to drain runtime coordination messages:",
+                &error,
+            );
+        }
     }
 
     pub(super) fn stop_runtime_mailbox_polling(&self) {
@@ -201,20 +210,7 @@ impl AgentSession {
                                 break;
                             }
                             let Some(inner) = weak.upgrade() else { break };
-                            let session = AgentSession { inner };
-                            if let Err(error) = session
-                                .drain_runtime_coordination_messages(DrainCoordinationOptions {
-                                    checkpoint: None,
-                                    include_next_model_call: false,
-                                    trigger_if_idle: true,
-                                })
-                                .await
-                            {
-                                crate::core::sqlite::report_background_sqlite_error(
-                                    "Failed to drain runtime coordination messages:",
-                                    &error,
-                                );
-                            }
+                            AgentSession { inner }.drain_runtime_mailbox_on_wake().await;
                         }
                     }
                 }

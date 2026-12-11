@@ -311,6 +311,8 @@ impl InteractiveMode {
                     mode.finish_footer_rebind().await;
                     if result.is_ok() {
                         mode.report_rebind_diagnostics();
+                        // A resumed or switched session has no wake signal for mail queued while it was closed.
+                        mode.session().wake_runtime_mailbox();
                     }
                     let _ = respond.send(result);
                 });
