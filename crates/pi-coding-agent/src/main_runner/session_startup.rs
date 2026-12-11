@@ -16,6 +16,18 @@ fn assert_session_transcript_available(path: &JsString) -> Result<(), SessionMan
     Ok(())
 }
 
+/// `--session <directory>` names the resolved path instead of failing later with a bare EISDIR
+/// (user decision 2026-12-11).
+fn reject_session_directory(path: &JsString) -> Result<(), SessionManagerError> {
+    if std::path::Path::new(&encode_node_utf8(path)).is_dir() {
+        return Err(SessionManagerError::new(js_format!(
+            "--session {} is a directory, not a session file",
+            path
+        )));
+    }
+    Ok(())
+}
+
 fn open_session_or_exit(
     path: &JsString,
     cwd: &JsString,
@@ -23,6 +35,7 @@ fn open_session_or_exit(
     control_db_path: Option<&JsString>,
     require_transcript: bool,
 ) -> MainResult<SessionManager> {
+    reject_session_directory(path).map_err(|error| report_session_error(&error))?;
     if require_transcript {
         assert_session_transcript_available(path).map_err(|error| report_session_error(&error))?;
     }

@@ -41,6 +41,9 @@ fn plain_runtime_metadata_commands_skip_stdout_takeover() {
         vec!["--list-models", "sonnet"],
         vec!["tools"],
         vec!["extensions"],
+        vec!["--help", "--mode", "json"],
+        vec!["--print", "--help"],
+        vec!["--mode", "json", "--list-models"],
     ] {
         assert!(
             is_plain_runtime_metadata_command(&parse_args(&args(&values))),
@@ -48,10 +51,7 @@ fn plain_runtime_metadata_commands_skip_stdout_takeover() {
         );
     }
     assert!(!is_plain_runtime_metadata_command(&parse_args(&args(&[
-        "--help", "--mode", "json"
-    ]))));
-    assert!(!is_plain_runtime_metadata_command(&parse_args(&args(&[
-        "--print", "--help"
+        "--mode", "json", "tools"
     ]))));
     assert!(!is_plain_runtime_metadata_command(&parse_args(&args(&["hello"]))));
 }

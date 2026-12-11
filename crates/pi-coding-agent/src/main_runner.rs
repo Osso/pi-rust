@@ -232,15 +232,16 @@ pub const fn to_print_output_mode(app_mode: AppMode) -> Mode {
     }
 }
 
-/// `isPlainRuntimeMetadataCommand`.
+/// Metadata commands that keep stdout. `--help` and `--list-models` write to stdout whatever the
+/// mode flags (user decision 2026-12-11); the other listings keep stdout only without them.
 pub fn is_plain_runtime_metadata_command(parsed: &Args) -> bool {
-    !parsed.print.is_some_and(|print| print)
-        && parsed.mode.is_none()
-        && (parsed.help == Some(true)
-            || parsed.list_models.is_some()
-            || parsed.refresh_models == Some(true)
-            || parsed.list_tools == Some(true)
-            || parsed.list_extensions == Some(true))
+    let mode_owns_stdout = parsed.print.is_some_and(|print| print) || parsed.mode.is_some();
+    parsed.help == Some(true)
+        || parsed.list_models.is_some()
+        || (!mode_owns_stdout
+            && (parsed.refresh_models == Some(true)
+                || parsed.list_tools == Some(true)
+                || parsed.list_extensions == Some(true)))
 }
 
 struct OfflineCatalogFetch;

@@ -397,3 +397,56 @@ fn read_terminal_notice_statuses(control_db: &Path) -> Vec<String> {
         })
         .collect()
 }
+
+/// QA r143 EDY-1 (user decision 2026-12-11, "Always stdout"): `--help` and `--list-models` write
+/// to stdout whatever the mode flags, so `pi --mode json --list-models | jq` receives the output.
+#[test]
+fn help_and_list_models_write_to_stdout_in_print_and_json_modes() {
+    let fixture = fixture();
+    for (args, expected) in [
+        (&["--mode", "json", "--list-models"][..], "No models available."),
+        (&["-p", "--help"][..], "pi - AI coding assistant"),
+        (&["--mode", "json", "--help"][..], "pi - AI coding assistant"),
+    ] {
+        let output = run_rust(&fixture, args);
+        assert_eq!(output.code, 0, "{args:?}: {}", output.stderr);
+        assert!(output.stdout.starts_with(expected), "{args:?}: {}", output.stdout);
+        assert_eq!(output.stderr, "", "{args:?}");
+    }
+}
+
+/// QA r143 EDY-3 (user decision 2026-12-11, "Yes, name the path"): `--session <directory>` names
+/// the path and exits 1 instead of a bare EISDIR, before any session file is written.
+#[test]
+fn session_directory_is_rejected_with_its_path_before_creating_a_session() {
+    let fixture = fixture();
+    let target = fixture.work.join("not-a-session");
+    let session_dir = fixture.work.join("sessions");
+    for directory in [&target, &session_dir] {
+        std::fs::create_dir_all(directory).expect("fixture directory");
+    }
+    let target_arg = target.display().to_string();
+    let session_dir_arg = session_dir.display().to_string();
+
+    let output = run_rust(
+        &fixture,
+        &[
+            "--offline",
+            "--session-dir",
+            &session_dir_arg,
+            "--session",
+            &target_arg,
+            "-p",
+            "hi",
+        ],
+    );
+
+    assert_eq!(output.code, 1, "{}", output.stderr);
+    assert_eq!(
+        output.stderr,
+        format!("Error: --session {target_arg} is a directory, not a session file\n")
+    );
+    assert_eq!(output.stdout, "");
+    assert_eq!(std::fs::read_dir(&target).expect("target directory").count(), 0);
+    assert_eq!(std::fs::read_dir(&session_dir).expect("session directory").count(), 0);
+}
