@@ -72,7 +72,14 @@ fn reserve_attached_runtime(
                 },
             })))
         }
-        crate::core::session_control_db::AcquireAttachedRuntimeOwnershipResult::Err { .. } => Ok(None),
+        crate::core::session_control_db::AcquireAttachedRuntimeOwnershipResult::Err { error } => {
+            eprintln!(
+                "Agent {} was not dispatched: runtime ownership acquisition failed ({}).",
+                pi_js_compat::js_json::encode_node_utf8(&input.target.id),
+                error.as_str()
+            );
+            Ok(None)
+        }
     }
 }
 

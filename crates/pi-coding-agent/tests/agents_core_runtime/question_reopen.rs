@@ -95,7 +95,7 @@ struct Reopened {
 }
 
 /// The reopened parent's runtime mailbox, which owns the recovered child runtimes.
-fn register_parent_listener(test: &TestDir, ctx: &ExtensionContext) {
+pub(super) fn register_parent_listener(test: &TestDir, ctx: &ExtensionContext) {
     use pi_coding_agent::core::session_control_db as dbops;
     let identity = pi_coding_agent::bundled_extensions::agents_core::lifecycle_runtime::runtime_process_identity();
     dbops::register_runtime_mailbox_listener(

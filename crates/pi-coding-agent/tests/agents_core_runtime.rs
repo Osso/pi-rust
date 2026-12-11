@@ -215,5 +215,8 @@ mod profile_model;
 #[path = "agents_core_runtime/question_reopen.rs"]
 mod question_reopen;
 
+#[path = "agents_core_runtime/relocation_recovery.rs"]
+mod relocation_recovery;
+
 use support_1::*;
 use support_2::*;

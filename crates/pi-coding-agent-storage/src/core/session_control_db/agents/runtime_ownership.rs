@@ -15,8 +15,11 @@ pub fn read_multi_agent_runtime_ownership(
     })
 }
 
-/// Release terminal ownership for the closing runtime, not for active agents or other runtimes.
-pub fn release_terminal_runtime_owners(
+/// Release the closing runtime's ownership of its agents, whose runtimes the shutdown aborted,
+/// so recovery in this same process can acquire them again. Rows of other runtimes stay. So do
+/// rows of unfinished agents that recovery settles from the dead owner row instead of dispatching
+/// them again: cancelling agents and agents with neither a transcript path nor a remote host.
+pub fn release_closing_runtime_owners(
     control_db_path: &JsString,
     session_path: &JsString,
     process_identity: &crate::core::runtime_process::ProcessIdentity,
@@ -25,11 +28,15 @@ pub fn release_terminal_runtime_owners(
         Ok(db.execute(
             "DELETE FROM multi_agent_runtime_owners AS owner
              WHERE owner.session_path = ? AND owner.process_identity = ?
-             AND EXISTS (
+             AND NOT EXISTS (
                  SELECT 1 FROM multi_agent_agents AS agent
                  WHERE agent.session_path = owner.session_path AND agent.agent_id = owner.agent_id
-                 AND json_valid(agent.data)
-                 AND json_extract(agent.data, '$.lifecycle') IN ('completed', 'failed', 'aborted')
+                 AND (NOT json_valid(agent.data) OR (
+                     json_extract(agent.data, '$.lifecycle') NOT IN ('completed', 'failed', 'aborted')
+                     AND (json_extract(agent.data, '$.lifecycle') = 'cancelling'
+                         OR coalesce(json_extract(agent.data, '$.transcript.path'),
+                             nullif(json_extract(agent.data, '$.transcript.host'), '')) IS NULL)
+                 ))
              )",
             params![session_path, serialize_process_identity(process_identity)],
         )?)
@@ -39,26 +46,21 @@ pub fn release_terminal_runtime_owners(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::runtime_process::read_process_identity;
+    use crate::core::runtime_process::{ProcessIdentity, read_process_identity};
 
-    #[test]
-    fn shutdown_releases_only_terminal_owners_of_the_closing_runtime() {
-        let dir = tempfile::tempdir().unwrap();
-        let db = JsString::from(dir.path().join("control.db").to_str().unwrap());
-        let identity = read_process_identity(std::process::id()).unwrap();
-        let foreign = crate::core::runtime_process::ProcessIdentity {
-            incarnation: Some("another-runtime".into()),
-            ..identity.clone()
-        };
-        let cases = [
-            ("/root.jsonl", "completed", "completed", &identity),
-            ("/root.jsonl", "active", "running", &identity),
-            ("/root.jsonl", "foreign", "completed", &foreign),
-            ("/other.jsonl", "other-root", "completed", &identity),
-        ];
-        with_control_db(&db, |db| {
-            for (path, id, lifecycle, owner) in cases {
-                let data = serde_json::json!({"lifecycle": lifecycle}).to_string();
+    type OwnedAgentFixture<'a> = (
+        &'a str,
+        &'a str,
+        &'a str,
+        &'a serde_json::Value,
+        &'a ProcessIdentity,
+        bool,
+    );
+
+    fn insert_owned_agents(db: &JsString, cases: &[OwnedAgentFixture<'_>]) {
+        with_control_db(db, |db| {
+            for (path, id, lifecycle, transcript, owner, _) in cases {
+                let data = serde_json::json!({"lifecycle": lifecycle, "transcript": transcript}).to_string();
                 db.execute(
                     "INSERT INTO multi_agent_agents(session_path,agent_id,data,updated_at) VALUES(?,?,?,'fixture')",
                     params![path, id, data],
@@ -71,13 +73,38 @@ mod tests {
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn shutdown_releases_the_closing_runtime_owners_that_recovery_can_acquire_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = JsString::from(dir.path().join("control.db").to_str().unwrap());
+        let identity = read_process_identity(std::process::id()).unwrap();
+        let foreign = ProcessIdentity {
+            incarnation: Some("another-runtime".into()),
+            ..identity.clone()
+        };
+        let local = serde_json::json!({"path": "/child.jsonl", "sessionId": "child"});
+        let remote = serde_json::json!({"sessionId": "remote", "host": "agent-server"});
+        let none = serde_json::Value::Null;
+        // (session path, agent id, lifecycle, transcript, owner, released)
+        let cases: [OwnedAgentFixture<'_>; 7] = [
+            ("/root.jsonl", "completed", "completed", &none, &identity, true),
+            ("/root.jsonl", "running", "running", &local, &identity, true),
+            ("/root.jsonl", "remote", "waiting_for_input", &remote, &identity, true),
+            ("/root.jsonl", "cancelling", "cancelling", &local, &identity, false),
+            ("/root.jsonl", "no-transcript", "running", &none, &identity, false),
+            ("/root.jsonl", "foreign", "completed", &none, &foreign, false),
+            ("/other.jsonl", "other-root", "completed", &none, &identity, false),
+        ];
+        insert_owned_agents(&db, &cases);
         assert_eq!(
-            release_terminal_runtime_owners(&db, &"/root.jsonl".into(), &identity).unwrap(),
-            1
+            release_closing_runtime_owners(&db, &"/root.jsonl".into(), &identity).unwrap(),
+            3
         );
-        for (path, id, _, _) in cases {
+        for (path, id, _, _, _, released) in cases {
             let owner = read_multi_agent_runtime_ownership(&db, path, &id.into()).unwrap();
-            assert_eq!(owner.is_some(), id != "completed", "{id}");
+            assert_eq!(owner.is_none(), released, "{id}");
         }
     }
 }

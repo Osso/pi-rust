@@ -138,11 +138,12 @@ fn register_session_start_hook(
     Ok(())
 }
 
-fn release_terminal_owners_on_shutdown(store: &MultiAgentStore) -> Result<(), HandlerError> {
+/// Runs after the shutdown aborted this runtime's agents, so recovery can acquire them again.
+fn release_owners_on_shutdown(store: &MultiAgentStore) -> Result<(), HandlerError> {
     let Some(persistence) = store.get_persistence_target() else {
         return Ok(());
     };
-    crate::core::session_control_db::release_terminal_runtime_owners(
+    crate::core::session_control_db::release_closing_runtime_owners(
         &persistence.control_db_path,
         &persistence.session_path,
         super::lifecycle_runtime::runtime_process_identity(),
@@ -186,7 +187,7 @@ async fn shut_down_agents_runtime(
     close_all_waiting_desktop_notifications(registration);
     registration.background_sessions.lock().expect("sessions").clear();
     registration.active_dispatches.lock().expect("dispatches").clear();
-    release_terminal_owners_on_shutdown(&registration.store)?;
+    release_owners_on_shutdown(&registration.store)?;
     Ok(None)
 }
 
