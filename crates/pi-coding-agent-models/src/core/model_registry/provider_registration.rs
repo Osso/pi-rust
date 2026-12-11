@@ -239,7 +239,10 @@ fn validate_provider_config(provider: &str, config: &ProviderConfigInput) -> Res
             provider
         )));
     }
-    if config.api_key.as_ref().is_none_or(JsString::is_empty) && config.oauth.is_none() {
+    if config.api_key.as_ref().is_none_or(JsString::is_empty)
+        && config.oauth.is_none()
+        && config.login_providers.as_ref().is_none_or(Vec::is_empty)
+    {
         return Err(CallbackError::new(js_format!(
             "Provider {}: \"apiKey\" or \"oauth\" is required when defining models.",
             provider
@@ -284,6 +287,7 @@ pub(super) fn upsert_provider_config(existing: &mut ProviderConfigInput, incomin
         headers,
         auth_header,
         oauth,
+        login_providers,
         models
     );
 }

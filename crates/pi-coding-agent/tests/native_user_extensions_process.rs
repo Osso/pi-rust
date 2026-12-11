@@ -9,6 +9,78 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).expect("fixture file");
 }
 
+/// A fake (never sent) Claude subscription login for the default bridge account.
+const BRIDGE_LOGIN: &str = r#"{"claude-bridge:default":{"type":"oauth","refresh":"fixture-refresh","access":"fixture-access","expires":4000000000000}}"#;
+
+fn run_pi(agent: &Path, temp: &Path, args: &[&str]) -> (i32, String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_pi"))
+        .args(args)
+        .current_dir(temp)
+        // No ambient provider keys: availability comes only from the fixtures.
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", temp)
+        .env("PI_CODING_AGENT_DIR", agent)
+        .env("PI_CODING_AGENT_STATE_DIR", temp.join("state"))
+        .env("PI_OFFLINE", "1")
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("pi runs");
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8(output.stdout).expect("utf-8 stdout"),
+        String::from_utf8(output.stderr).expect("utf-8 stderr"),
+    )
+}
+
+/// QA r144 EEB-1: claude-bridge counts as configured only with a stored
+/// `claude-bridge:<account>` login, not through a placeholder provider key.
+#[test]
+fn claude_bridge_models_are_available_only_with_a_stored_login() {
+    let temp = tempfile::tempdir().unwrap();
+    let agent = temp.path().join("agent");
+    std::fs::create_dir_all(&agent).unwrap();
+    let (code, stdout, stderr) = run_pi(&agent, temp.path(), &["--list-models", "claude-bridge"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(!stdout.contains("claude-opus-5-5"), "{stdout}");
+
+    write(&agent.join("auth.json"), BRIDGE_LOGIN);
+    let (code, stdout, stderr) = run_pi(&agent, temp.path(), &["--list-models", "claude-bridge"]);
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("claude-opus-5-5"), "{stdout}");
+}
+
+/// QA r144 EEB-1: a new session whose default model has no usable key reports
+/// that, instead of silently selecting claude-bridge without a login.
+#[test]
+fn new_session_with_unusable_default_does_not_fall_back_to_claude_bridge() {
+    let temp = tempfile::tempdir().unwrap();
+    let agent = temp.path().join("agent");
+    write(
+        &agent.join("models.json"),
+        r#"{"providers":{"mock":{"baseUrl":"http://127.0.0.1:9","api":"openai-completions","apiKey":"$EEB_MISSING","models":[{"id":"mock-a"}]}}}"#,
+    );
+    write(
+        &agent.join("settings.json"),
+        r#"{"defaultProvider":"mock","defaultModel":"mock-a"}"#,
+    );
+    let (code, _, stderr) = run_pi(&agent, temp.path(), &["-p", "--no-session", "hi"]);
+    assert_eq!(code, 1, "{stderr}");
+    assert!(!stderr.contains("claude-bridge"), "{stderr}");
+    assert!(stderr.contains("No models available."), "{stderr}");
+
+    let (code, _, stderr) = run_pi(
+        &agent,
+        temp.path(),
+        &["-p", "--no-session", "--model", "claude-bridge/claude-opus-5-5", "hi"],
+    );
+    assert_eq!(code, 1, "{stderr}");
+    assert!(
+        stderr.contains("No API key found for claude-bridge:default."),
+        "an explicit bridge model names the login to create: {stderr}"
+    );
+}
+
 fn run_startup(agent: &Path, temp: &Path) -> (i32, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_pi"))
         .args([
@@ -46,6 +118,7 @@ fn bug_hunt_addons_load_together_with_the_normal_extension_set() {
         command.arg("-e").arg(path);
     }
     write(&agent.join("extensions/lt-watch.ts"), "export default function () {}\n");
+    write(&agent.join("auth.json"), BRIDGE_LOGIN);
     let output = command
         .args(["--list-models", "claude-bridge"])
         .current_dir(root)
@@ -125,10 +198,7 @@ fn startup_claude_bridge_discovers_sdk_executable_from_installed_package() {
         include_str!("../../pi-coding-agent-extensions/src/native_user_extensions/claude_bridge/fixtures/claude.py"),
     );
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-    write(
-        &agent.join("auth.json"),
-        r#"{"claude-bridge:default":{"type":"oauth","refresh":"fixture-refresh","access":"fixture-access","expires":4000000000000}}"#,
-    );
+    write(&agent.join("auth.json"), BRIDGE_LOGIN);
     write(&temp.path().join(".fixture-record-launch"), "");
     let install = temp.path().join("install");
     write(&install.join("package.json"), include_str!("../package.json"));
@@ -199,6 +269,7 @@ fn startup_resolves_native_ports_from_user_package_and_extension_paths() {
     let (_, stderr) = run_startup(&agent, temp.path());
     assert!(!stderr.contains("Failed to load extension"), "{stderr}");
 
+    write(&agent.join("auth.json"), BRIDGE_LOGIN);
     let models = Command::new(env!("CARGO_BIN_EXE_pi"))
         .args(["--list-models", "claude-bridge"])
         .current_dir(temp.path())

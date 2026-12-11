@@ -123,7 +123,7 @@ async fn claude_bridge_later_instances_defer_provider_registration_without_repla
 }
 
 #[tokio::test]
-async fn claude_bridge_available_models_use_bridge_url_without_upstream_compat() {
+async fn claude_bridge_models_need_a_login_and_use_bridge_url_without_upstream_compat() {
     let dir = tempfile::tempdir().unwrap();
     let cwd = JsString::from(dir.path().to_str().unwrap());
     let mut registry = ExtensionRegistry::new();
@@ -135,6 +135,18 @@ async fn claude_bridge_available_models_use_bridge_url_without_upstream_compat()
     assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
     let runner = lifecycle_tests::runner(dir.path(), loaded, None);
     let registry = runner.create_context().model_registry().unwrap();
+    let bridge_models = |registry: &crate::core::model_registry::ModelRegistry| {
+        let available = registry.get_available().unwrap();
+        available
+            .into_iter()
+            .filter(|model| model.provider == "claude-bridge")
+            .count()
+    };
+    assert_eq!(bridge_models(&registry), 0, "no login: no bridge model is available");
+    registry
+        .auth_storage()
+        .set("claude-bridge:default", credentials::test_login("fixture", 4e12))
+        .unwrap();
     let available = registry.get_available().unwrap();
 
     let actual = ["claude-fable-5-2", "claude-sonnet-4-6"].map(|id| {

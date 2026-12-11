@@ -262,8 +262,8 @@ impl AgentSession {
                 model.provider, model.provider
             ));
         }
-        crate::core::auth_guidance::format_no_api_key_found_message(&model.provider)
-            .map_or_else(AgentSessionError::from, error)
+        let login = self.inner.model_registry.login_provider_id(&model.provider);
+        crate::core::auth_guidance::format_no_api_key_found_message(&login).map_or_else(AgentSessionError::from, error)
     }
 
     pub(super) fn finish_exhausted_retry(&self, message: &AssistantMessage) {

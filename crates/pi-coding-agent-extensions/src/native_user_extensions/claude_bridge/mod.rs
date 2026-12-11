@@ -92,21 +92,27 @@ fn activate_with_paths(
         &settings,
     );
     register_prompt_captures(pi, bridge.captures.clone())?;
-    let provider_config = bridge_provider_config(&bridge, models);
+    let accounts = configured_accounts(&settings)?;
+    let provider_config = bridge_provider_config(&bridge, models, &accounts);
     register_owned_bridge_provider(pi, &ownership, &bridge, provider_config)?;
     lifecycle::register(pi, bridge.clone())?;
     usage::register(pi, bridge.clone())?;
-    register_login_providers(pi, &settings)?;
+    register_login_providers(pi, accounts)?;
     register_end_turn(pi, bridge)
+}
+
+fn configured_accounts(settings: &JsValue) -> Result<Vec<String>, HandlerError> {
+    Ok(
+        match account_profiles::configured_names(settings).map_err(HandlerError::from)? {
+            Some(names) => names.iter().map(JsString::to_utf8_lossy).collect(),
+            None => vec![credentials::DEFAULT_ACCOUNT.to_owned()],
+        },
+    )
 }
 
 /// Lists every account's login in `/login`. Model-registry refreshes reset OAuth
 /// registrations, so they are repeated at each session start.
-fn register_login_providers(pi: &ExtensionApi, settings: &JsValue) -> Result<(), HandlerError> {
-    let accounts = match account_profiles::configured_names(settings).map_err(HandlerError::from)? {
-        Some(names) => names.iter().map(JsString::to_utf8_lossy).collect(),
-        None => vec![credentials::DEFAULT_ACCOUNT.to_owned()],
-    };
+fn register_login_providers(pi: &ExtensionApi, accounts: Vec<String>) -> Result<(), HandlerError> {
     let register = move || {
         accounts
             .iter()
@@ -142,11 +148,16 @@ fn load_bridge_config(pi: &ExtensionApi, agent_dir: &std::path::Path) -> Result<
     Ok(config::load_config(agent_dir, &cwd, &config_dir))
 }
 
-fn bridge_provider_config(bridge: &provider::BridgeProvider, models: Vec<pi_ai::types::Model>) -> ProviderConfig {
+/// The models authenticate only through the accounts' Claude subscription logins.
+fn bridge_provider_config(
+    bridge: &provider::BridgeProvider,
+    models: Vec<pi_ai::types::Model>,
+    accounts: &[String],
+) -> ProviderConfig {
     let stream_bridge = bridge.clone();
     ProviderConfig {
         base_url: Some("claude-bridge".into()),
-        api_key: Some("not-used".into()),
+        login_providers: Some(accounts.iter().map(|account| credentials::auth_key(account)).collect()),
         api: Some("claude-bridge".into()),
         models: Some(
             models

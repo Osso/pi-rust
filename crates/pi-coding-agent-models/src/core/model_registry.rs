@@ -137,6 +137,9 @@ pub struct ProviderConfigInput {
     pub headers: Option<IndexMap<String, JsString>>,
     pub auth_header: Option<bool>,
     pub oauth: Option<ExtensionOAuthConfig>,
+    /// auth.json entries whose stored login authenticates this provider, for a
+    /// provider that keeps its logins under other IDs (`claude-bridge:<account>`).
+    pub login_providers: Option<Vec<String>>,
     pub models: Option<Vec<ProviderModelInput>>,
 }
 
@@ -314,11 +317,20 @@ impl ModelRegistry {
             return Ok(false);
         }
         Ok(auth_storage.has_auth(&model.provider)?
+            || has_stored_login(auth_storage, &state, &model.provider)?
             || state
                 .provider_requests
                 .get(&model.provider)
                 .and_then(|config| config.api_key.as_ref())
                 .is_some_and(|key| is_config_value_configured(key, None)))
+    }
+    /// The ID to log in for `provider`: its first declared login provider, else itself.
+    pub fn login_provider_id(&self, provider: &str) -> String {
+        lock(&self.state)
+            .registered
+            .get(provider)
+            .and_then(|config| config.login_providers.as_ref()?.first().cloned())
+            .unwrap_or_else(|| provider.to_owned())
     }
     pub fn stream_pool(
         &self,
@@ -418,6 +430,24 @@ impl ModelRegistry {
             .unwrap_or(provider)
             .into()
     }
+}
+
+fn has_stored_login(
+    auth_storage: &AuthStorage,
+    state: &RegistryState,
+    provider: &str,
+) -> Result<bool, pi_js_compat::node_error::NativeNodeError> {
+    let logins = state
+        .registered
+        .get(provider)
+        .and_then(|config| config.login_providers.as_deref())
+        .unwrap_or_default();
+    for login in logins {
+        if auth_storage.has_auth(login)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn oauth_credential(storage: &AuthStorage, provider: &str) -> Option<OAuthCredentials> {
