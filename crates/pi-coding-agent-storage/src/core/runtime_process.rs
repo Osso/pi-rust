@@ -143,30 +143,29 @@ pub fn kill_payload_process_group(identity: &PayloadProcessIdentity) -> Result<(
 }
 
 /// Process groups, other than `pgid`, of processes descended from members of `pgid`.
-fn descendant_process_groups(pgid: u64) -> Vec<u64> {
-    let stats: Vec<(u32, ProcessStat)> = std::fs::read_dir("/proc")
+fn descendant_process_groups(pgid: u64) -> std::collections::BTreeSet<u64> {
+    let mut children: std::collections::HashMap<u32, Vec<(u32, u64)>> = std::collections::HashMap::new();
+    let mut pending = Vec::new();
+    let pids = std::fs::read_dir("/proc")
         .into_iter()
         .flatten()
-        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
-        .filter_map(|pid| Some((pid, read_process_stat(pid).ok()?)))
-        .collect();
-    let mut reached: Vec<u32> = stats
-        .iter()
-        .filter(|(_, stat)| stat.process_group_id == pgid)
-        .map(|(pid, _)| *pid)
-        .collect();
-    let mut groups = Vec::new();
-    let mut index = 0;
-    while let Some(&parent) = reached.get(index) {
-        index += 1;
-        let children: Vec<&(u32, ProcessStat)> = stats
-            .iter()
-            .filter(|(pid, stat)| stat.parent_pid == parent && !reached.contains(pid))
-            .collect();
-        for (pid, stat) in children {
-            reached.push(*pid);
-            if stat.process_group_id != pgid && !groups.contains(&stat.process_group_id) {
-                groups.push(stat.process_group_id);
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok());
+    for (pid, stat) in pids.filter_map(|pid| Some((pid, read_process_stat(pid).ok()?))) {
+        children
+            .entry(stat.parent_pid)
+            .or_default()
+            .push((pid, stat.process_group_id));
+        if stat.process_group_id == pgid {
+            pending.push(pid);
+        }
+    }
+    // Each process has one parent, so the walk visits every descendant once.
+    let mut groups = std::collections::BTreeSet::new();
+    while let Some(parent) = pending.pop() {
+        for &(pid, group) in children.get(&parent).into_iter().flatten() {
+            if group != pgid {
+                groups.insert(group);
+                pending.push(pid);
             }
         }
     }

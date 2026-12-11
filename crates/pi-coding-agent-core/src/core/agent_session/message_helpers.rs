@@ -160,17 +160,17 @@ pub(super) fn is_completed_end_turn_batch(messages: &[AgentMessage], tool_calls:
     })
 }
 
-/// `shouldContinueInterruptedSession`.
-pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
+/// Messages before the trailing hidden context and self-restart markers, or `Break(true)` when a
+/// self-restart marker records an interrupted run.
+fn strip_trailing_turn_markers(messages: &[AgentMessage]) -> std::ops::ControlFlow<bool, &[AgentMessage]> {
     let mut relevant = messages;
     while let Some((AgentMessage::Custom(object), preceding)) = relevant.split_last() {
         // A hidden context message (for example the session-name reminder) is added after the
         // prompt it belongs to; the turn is judged by what precedes it.
-        if object.get("display").and_then(JsValue::as_bool) == Some(false) {
-            relevant = preceding;
-            continue;
-        }
-        if object.get("customType").and_then(JsValue::as_string) != Some(&JsString::from("self_restart")) {
+        let hidden = object.get("display").and_then(JsValue::as_bool) == Some(false);
+        let self_restart =
+            object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from("self_restart"));
+        if !hidden && !self_restart {
             break;
         }
         let interrupted_run = object
@@ -178,11 +178,20 @@ pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
             .and_then(JsValue::as_object)
             .and_then(|details| details.get("interruptedRun"))
             .and_then(JsValue::as_bool);
-        if interrupted_run == Some(true) {
-            return true;
+        if self_restart && interrupted_run == Some(true) {
+            return std::ops::ControlFlow::Break(true);
         }
         relevant = preceding;
     }
+    std::ops::ControlFlow::Continue(relevant)
+}
+
+/// `shouldContinueInterruptedSession`.
+pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
+    let relevant = match strip_trailing_turn_markers(messages) {
+        std::ops::ControlFlow::Break(continue_run) => return continue_run,
+        std::ops::ControlFlow::Continue(relevant) => relevant,
+    };
     let Some(last) = relevant.last() else {
         return false;
     };
