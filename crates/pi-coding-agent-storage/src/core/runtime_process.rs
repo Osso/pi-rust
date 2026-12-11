@@ -124,7 +124,8 @@ pub fn read_payload_process_identity(pid: u32) -> Result<PayloadProcessIdentity,
     })
 }
 
-/// SIGKILLs the payload's process group while the recorded payload process still lives in it.
+/// SIGKILLs the payload's process group while the recorded payload process still lives in it,
+/// plus the groups of its descendants that left it (Pyrun starts commands in new sessions).
 /// A reused pid, or a payload that left its group, never matches and is never signalled.
 pub fn kill_payload_process_group(identity: &PayloadProcessIdentity) -> Result<(), ProcessIdentityError> {
     let live = read_process_stat(identity.pid).ok().filter(|stat| {
@@ -132,18 +133,53 @@ pub fn kill_payload_process_group(identity: &PayloadProcessIdentity) -> Result<(
             && stat.identity.start_time_ticks == identity.start_time_ticks
             && stat.process_group_id == identity.pgid
     });
-    let Some(group) = live
-        .and_then(|_| i32::try_from(identity.pgid).ok())
-        .and_then(Pid::from_raw)
-    else {
+    if live.is_none() {
+        return Ok(());
+    }
+    for group in descendant_process_groups(identity.pgid) {
+        kill_group(group)?;
+    }
+    kill_group(identity.pgid)
+}
+
+/// Process groups, other than `pgid`, of processes descended from members of `pgid`.
+fn descendant_process_groups(pgid: u64) -> Vec<u64> {
+    let stats: Vec<(u32, ProcessStat)> = std::fs::read_dir("/proc")
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
+        .filter_map(|pid| Some((pid, read_process_stat(pid).ok()?)))
+        .collect();
+    let mut reached: Vec<u32> = stats
+        .iter()
+        .filter(|(_, stat)| stat.process_group_id == pgid)
+        .map(|(pid, _)| *pid)
+        .collect();
+    let mut groups = Vec::new();
+    let mut index = 0;
+    while let Some(&parent) = reached.get(index) {
+        index += 1;
+        let children: Vec<&(u32, ProcessStat)> = stats
+            .iter()
+            .filter(|(pid, stat)| stat.parent_pid == parent && !reached.contains(pid))
+            .collect();
+        for (pid, stat) in children {
+            reached.push(*pid);
+            if stat.process_group_id != pgid && !groups.contains(&stat.process_group_id) {
+                groups.push(stat.process_group_id);
+            }
+        }
+    }
+    groups
+}
+
+fn kill_group(pgid: u64) -> Result<(), ProcessIdentityError> {
+    let Some(group) = i32::try_from(pgid).ok().and_then(Pid::from_raw) else {
         return Ok(());
     };
     match rustix::process::kill_process_group(group, rustix::process::Signal::KILL) {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
-        Err(source) => Err(error(format!(
-            "Could not stop payload process group {}: {source}",
-            identity.pgid
-        ))),
+        Err(source) => Err(error(format!("Could not stop payload process group {pgid}: {source}"))),
     }
 }
 

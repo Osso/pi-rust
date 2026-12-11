@@ -217,3 +217,45 @@ fn identifies_pi_runtime_processes_by_command_line() {
     foreign.wait().unwrap();
     assert!(!is_pi_runtime_process_alive(foreign.id()));
 }
+
+#[test]
+fn stopping_a_payload_group_also_stops_descendants_in_their_own_session() {
+    use pi_coding_agent::core::runtime_process::{kill_payload_process_group, read_payload_process_identity};
+    use std::os::unix::process::CommandExt;
+    let mut payload = Command::new("sh")
+        .args(["-c", "setsid sleep 30 & wait"])
+        .process_group(0)
+        .spawn()
+        .expect("payload");
+    let parent_of = |pid: u32| -> Option<u32> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok()
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let detached = loop {
+        let child = std::fs::read_dir("/proc")
+            .unwrap()
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse::<u32>().ok())
+            .find(|pid| parent_of(*pid) == Some(payload.id()));
+        if let Some(child) = child
+            && std::fs::read_to_string(format!("/proc/{child}/cmdline")).is_ok_and(|cmd| cmd.starts_with("sleep"))
+        {
+            break child;
+        }
+        assert!(std::time::Instant::now() < deadline, "setsid child did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let identity = read_payload_process_identity(payload.id()).expect("payload identity");
+    kill_payload_process_group(&identity).expect("kill");
+    payload.wait().unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while std::path::Path::new(&format!("/proc/{detached}")).exists()
+        && !std::fs::read_to_string(format!("/proc/{detached}/stat")).is_ok_and(|stat| stat.contains(") Z "))
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the payload's setsid descendant {detached} survived"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
