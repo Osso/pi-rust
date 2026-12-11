@@ -163,3 +163,23 @@ fn non_interrupted_restart_notice_does_not_continue_after_custom_input() {
     ];
     assert!(!should_continue_interrupted_session(&messages));
 }
+
+#[test]
+fn a_prompt_followed_by_a_hidden_context_message_still_continues() {
+    let mut reminder = custom_message("session-name-reminder", "name this session", None);
+    if let AgentMessage::Custom(object) = &mut reminder {
+        object.insert("display".into(), JsValue::from(json!(false)));
+    }
+    assert!(should_continue_interrupted_session(&[
+        user_message("hi"),
+        assistant_message(vec![end_turn_call()], StopReason::ToolUse),
+        end_turn_result(false),
+        user_message("interrupted prompt"),
+        reminder.clone(),
+    ]));
+    let shown = custom_message("note", "visible note", None);
+    assert!(
+        !should_continue_interrupted_session(&[user_message("interrupted prompt"), shown]),
+        "a displayed custom message still ends the check"
+    );
+}

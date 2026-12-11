@@ -164,6 +164,12 @@ pub(super) fn is_completed_end_turn_batch(messages: &[AgentMessage], tool_calls:
 pub fn should_continue_interrupted_session(messages: &[AgentMessage]) -> bool {
     let mut relevant = messages;
     while let Some((AgentMessage::Custom(object), preceding)) = relevant.split_last() {
+        // A hidden context message (for example the session-name reminder) is added after the
+        // prompt it belongs to; the turn is judged by what precedes it.
+        if object.get("display").and_then(JsValue::as_bool) == Some(false) {
+            relevant = preceding;
+            continue;
+        }
         if object.get("customType").and_then(JsValue::as_string) != Some(&JsString::from("self_restart")) {
             break;
         }
