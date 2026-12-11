@@ -125,7 +125,8 @@ while True:
     let (ownership, runner) = launch_registered_runner(&fixture, &job_id, &mut data);
     wait_for(
         || {
-            child_pid_path.exists()
+            // The pid file exists before the pid is written, so wait for its content.
+            fs::read_to_string(&child_pid_path).is_ok_and(|pid| !pid.trim().is_empty())
                 && fs::read_to_string(encode_node_utf8(&data.artifacts.output_path))
                     .is_ok_and(|output| output.contains("working"))
         },

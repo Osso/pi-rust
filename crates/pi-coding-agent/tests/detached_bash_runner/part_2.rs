@@ -255,7 +255,12 @@ async fn waits_for_surviving_child_after_payload_leader_exits_on_sigterm() {
     });
     let payload_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("payload.json");
     wait_for(
-        || ready_path.exists() && child_pid_path.exists() && payload_path.exists(),
+        // The shell creates child.pid before it writes the pid, so wait for its content.
+        || {
+            ready_path.exists()
+                && fs::read_to_string(&child_pid_path).is_ok_and(|pid| !pid.is_empty())
+                && payload_path.exists()
+        },
         "SIGTERM-resistant child ready",
     )
     .await;
