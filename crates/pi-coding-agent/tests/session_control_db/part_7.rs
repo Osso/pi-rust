@@ -501,3 +501,52 @@ fn empty_cleanup_sweep_selects_all_before_deleting_any() {
     assert_eq!(sweep_abandoned_empty_sessions(&db).unwrap(), 2);
     assert!(list_session_metadata(&db).unwrap().is_empty());
 }
+
+#[test]
+fn empty_cleanup_sweep_removes_a_finished_jobs_rows_with_the_session() {
+    use pi_coding_agent::core::empty_session_cleanup::sweep_abandoned_empty_sessions;
+    let (root, db) = temp_db();
+    let db = JsString::from(db);
+    let row = empty_cleanup_metadata(root.path(), "jobowner", "jobowner.jsonl");
+    let path = row.session_path.to_utf8_lossy();
+    write_session_metadata(&db, &row).unwrap();
+    let conn = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&db)).unwrap();
+    let at = "2026-12-10T00:00:00.000Z";
+    conn.execute(
+        "INSERT INTO multi_agent_agents (session_path, agent_id, data, updated_at) VALUES (?1, 'bash_1', ?2, ?3)",
+        rusqlite::params![path, r#"{"id":"bash_1","detached":true,"lifecycle":"completed"}"#, at],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO multi_agent_runtime_owners (session_path, agent_id) VALUES (?1, 'bash_1')",
+        rusqlite::params![path],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO multi_agent_terminal_outbox (session_path, agent_id, terminal_revision, event_kind, status, updated_at) VALUES (?1, 'bash_1', 2, 'detached_job_completed', 'pending', ?2)",
+        rusqlite::params![path, at],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO multi_agent_mailbox_messages (session_path, message_id, data, updated_at) VALUES (?1, 'message_1', ?2, ?3)",
+        rusqlite::params![path, r#"{"id":"message_1","status":"pending"}"#, at],
+    )
+    .unwrap();
+    assert_eq!(sweep_abandoned_empty_sessions(&db).unwrap(), 1);
+    for table in [
+        "session_metadata",
+        "multi_agent_agents",
+        "multi_agent_runtime_owners",
+        "multi_agent_terminal_outbox",
+        "multi_agent_mailbox_messages",
+    ] {
+        let left: i64 = conn
+            .query_row(
+                &format!("SELECT count(*) FROM {table} WHERE session_path = ?1"),
+                [&path],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "{table} keeps rows of the removed empty session");
+    }
+}

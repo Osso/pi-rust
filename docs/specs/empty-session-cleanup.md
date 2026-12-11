@@ -11,6 +11,8 @@ Port frozen `core/empty-session-cleanup.ts`. [Traceability](../porting/traceabil
   Test: `runtime_loop_restart::active_loop_keeps_empty_session_available_for_resume`.
 - [x] A session that owns an unfinished detached job keeps its metadata in removal and in the sweep: the job's finish notice reads the row (a tool session's remote caller). The row becomes removable once the job finishes (QA r134, 2026-12-10).
   Test: `remote_job_notice::a_job_that_outlives_its_tool_worker_still_mails_the_remote_caller`.
+- [x] Removal and the sweep delete every session-keyed control row (metadata, sandbox and network rows, multi-agent agents, runtime owners, terminal outbox, mailbox, counters), as session deletion does; a finished job's pending notice has no reader once its session is gone (QA r135 F2, 2026-12-10).
+  Test: `session_control_db::part_7::empty_cleanup_sweep_removes_a_finished_jobs_rows_with_the_session`.
 - [x] Otherwise remove control metadata first; unlink a still-existing transcript second. Preserve
   native failure records and prior side effects.
   Test: `session_control_db::empty_cleanup_removes_metadata_before_unlink_and_handles_missing_file`.
