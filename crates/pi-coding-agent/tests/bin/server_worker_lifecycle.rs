@@ -200,7 +200,9 @@ async fn stop_daemon(server: &mut Child) {
     let pid = rustix::process::Pid::from_raw(server.id().expect("daemon process ID") as i32)
         .expect("daemon process ID fits a native PID");
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("SIGTERM stops daemon");
-    let status = tokio::time::timeout(Duration::from_secs(5), server.wait())
+    // The daemon may wait up to its 30 s worker timeout for each worker to stop; a busy host
+    // (the full test gate) pushed shutdown past the earlier 5 s budget.
+    let status = tokio::time::timeout(Duration::from_secs(30), server.wait())
         .await
         .expect("daemon exits after SIGTERM")
         .expect("daemon exit status is available");
