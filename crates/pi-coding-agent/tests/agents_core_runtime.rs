@@ -209,5 +209,8 @@ mod network_access;
 #[path = "agents_core_runtime/tool_errors.rs"]
 mod tool_errors;
 
+#[path = "agents_core_runtime/profile_model.rs"]
+mod profile_model;
+
 use support_1::*;
 use support_2::*;

@@ -183,10 +183,14 @@ impl AgentSwitcherList {
         let agent = &row.agent;
         let is_selected = index == self.selected_index;
         let is_current = Some(&agent.id) == self.selected_agent_id.as_ref() && is_active_lifecycle(agent.lifecycle);
-        let left_text = js_format!("{}{}", selection_cursor(is_selected), agent_row_label(row, index));
+        let label = js_format!("{}{}", selection_cursor(is_selected), agent_row_label(row, index));
         let id_text = with_theme(|theme| theme.fg(ThemeColor::Dim, &js_format!(" {}", format_agent_id(&agent.id))));
         let right_text = agent_status_text(agent, is_current);
-        compose_row_line(&[left_text, id_text], &right_text, width, is_selected)
+        // A long name is cut with `…` so the ID and lifecycle stay visible (user decision 2026-12-11).
+        let fixed_width = visible_width(&label) + visible_width(&id_text) + visible_width(&right_text) + 1;
+        let name = truncate_to_width_with(&agent.display_name, width.saturating_sub(fixed_width), "…", false);
+        let name = with_theme(|theme| theme.bold(&name));
+        compose_row_line(&[label, name, id_text], &right_text, width, is_selected)
     }
 
     fn toggle_closed_agents(&mut self) {
@@ -377,22 +381,20 @@ fn switcher_key_hints() -> JsString {
         + &key_hint("tui.select.cancel", "cancel")
 }
 
-/// Tree prefix, slot, row number and bold display name of an agent row.
+/// Tree prefix, slot and row number of an agent row, before its display name.
 fn agent_row_label(row: &AgentSwitcherRow, index: usize) -> JsString {
-    let agent = &row.agent;
-    let slot_label = agent
+    let slot_label = row
+        .agent
         .slot
         .as_ref()
         .map_or_else(|| JsString::from("--"), |slot| js_format!("#{}", slot.index));
     let row_label = js_format!("{}.", index + 1);
-    js_format!(
-        "{}{}",
-        with_theme(|theme| theme.fg(
+    with_theme(|theme| {
+        theme.fg(
             ThemeColor::Muted,
-            &js_format!("{}{} {} ", &row.tree_prefix, slot_label, row_label)
-        )),
-        with_theme(|theme| theme.bold(&agent.display_name))
-    )
+            &js_format!("{}{} {} ", &row.tree_prefix, slot_label, row_label),
+        )
+    })
 }
 
 /// Lifecycle, agent type and selection markers shown at the right edge of an agent row.

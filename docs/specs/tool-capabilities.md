@@ -4,7 +4,7 @@
 
 - [x] Export child-disabled names in source order: `agent_viewer`, `answer_question`, `answer_user_question`, `attach_session_agent`, `close_agent`, `set_agent_model`, `rename_agent`, `steer_agent`, `wait_agent`.
 - [x] Export supervisor-only names in order: `ask_supervisor`, `manage_goal`.
-- Child sessions allow `list_agents` and `spawn_agent`; they remain unavailable to standalone workers. Child factory exclusions also include `change_working_directory` and `set_session_name`.
+- Child sessions allow `list_agents` and `spawn_agent`; they remain unavailable to standalone workers. Child factory exclusions also include `change_working_directory`, `set_session_name`, `restart_self` and `resume_session`; the last two always fail in a child, so child sessions do not get them, while standalone workers keep `restart_self` (QA r145 EEC O2, user decision 2026-12-11; `agents_core_session_factories::child_session_active_tools_exclude_resume_session_and_restart_self`).
 
 The standalone-disabled set excludes `broadcast`.
 - [x] Build the standalone-disabled set in insertion order: child-disabled names, supervisor-only names, then `spawn_agent`, `list_agents`, `send_agent_message`, `contact_parent`, `list_sessions`, `channel_post`, `resume_session`.

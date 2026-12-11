@@ -293,3 +293,47 @@ fn agent_switcher_rows_keep_the_status_column_when_a_name_ends_in_a_prepended_ma
     let expected = format!("  -- 2. A\u{0D4E} id{}running explore", " ".repeat(52));
     assert_eq!(row, JsString::from(expected));
 }
+
+/// QA r145 EEC O4 (user decision 2026-12-11): a long name is cut with `…` so the agent ID and the
+/// lifecycle stay on the row, and no line is wider than the pane.
+#[test]
+fn agent_switcher_truncates_a_long_name_and_keeps_the_id_and_lifecycle() {
+    use pi_coding_agent::modes::interactive::components::agent_switcher::AgentSwitcherComponent;
+    use pi_tui::utils::visible_width;
+    theme();
+    let long_names = ["x".repeat(120), "😀".repeat(30), "長い名前".repeat(10)];
+    let agents: Vec<AgentSnapshot> = long_names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let mut running = agent(&format!("agent_{index}"), name, AgentLifecycle::Running);
+            running.agent_type = JsString::from("explore");
+            running
+        })
+        .collect();
+    let mut switcher = AgentSwitcherComponent::new(
+        Rc::new(move || agents.clone()),
+        None,
+        Rc::new(|_| {}),
+        Rc::new(|| {}),
+        Rc::new(|_| {}),
+    );
+    let width = 60;
+    let lines = switcher.render(width);
+    for line in &lines {
+        assert!(visible_width(line) <= width, "{line:?} is wider than {width}");
+    }
+    let rows: Vec<String> = lines
+        .iter()
+        .map(|line| strip_terminal_sequences(line).to_utf8_lossy())
+        .collect();
+    for index in 0..long_names.len() {
+        let id = format!(" agent_{index} ");
+        let row = rows
+            .iter()
+            .find(|row| row.contains(&id))
+            .unwrap_or_else(|| panic!("no row shows {id:?}: {rows:?}"));
+        assert!(row.contains('…'), "{row:?}");
+        assert!(row.trim_end().ends_with("running explore"), "{row:?}");
+    }
+}

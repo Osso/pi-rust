@@ -305,13 +305,70 @@ async fn child_agent_tools_append_control_tools_in_order() {
             .expect("excluded tools")
             .contains(&"rename_agent".to_owned())
     );
-    assert!(
-        options
-            .exclude_tools
-            .as_ref()
-            .expect("excluded tools")
-            .contains(&"answer_user_question".to_owned())
+    let excluded = options.exclude_tools.as_ref().expect("excluded tools");
+    for name in ["answer_user_question", "resume_session", "restart_self"] {
+        assert!(
+            excluded.contains(&name.to_owned()),
+            "{name} is not excluded: {excluded:?}"
+        );
+    }
+}
+
+/// QA r145 EEC O2 (user decision 2026-12-11): `resume_session` and `restart_self` always fail in
+/// a child, so a real child session does not activate them.
+#[tokio::test]
+async fn child_session_active_tools_exclude_resume_session_and_restart_self() {
+    let env = test_env().await;
+    let self_restart = InlineExtension::Factory {
+        extension_path: Some("<first-party:self-restart>".into()),
+        factory: Arc::new(|pi| {
+            let result = pi_coding_agent::bundled_extensions::self_restart::self_restart_extension(pi);
+            Box::pin(async move { result })
+        }),
+    };
+    let child_session = Arc::new(Mutex::new(None));
+    let recorded = Arc::clone(&child_session);
+    let mut options = child_options(
+        &env,
+        Arc::new(Captured::default()),
+        Some(ChildExtensionFactories::Static(vec![self_restart])),
+        None,
     );
+    options.create_session = Arc::new(move |options| {
+        let recorded = Arc::clone(&recorded);
+        Box::pin(async move {
+            let session = create_agent_session(options)
+                .await
+                .map_err(|error| error.message)?
+                .session;
+            *recorded.lock().unwrap() = Some(session.clone());
+            Ok(Arc::new(AgentSessionChildSession::new(session)) as Arc<dyn UnboundChildAgentSession>)
+        })
+    });
+    let factory = create_production_child_agent_session_factory(options);
+    let mut agent = child_agent(&env, "agent_child", "Worker");
+    agent.agent_type = "worker".into();
+    factory
+        .call(child_input(&env, agent, SpawnContext::Fresh, "Run"))
+        .await
+        .expect("child session");
+
+    let session = child_session.lock().unwrap().clone().expect("real child session");
+    let extension_tool = session.extension_runner().get_tool_definition("restart_self");
+    assert!(extension_tool.is_some(), "the self-restart extension did not load");
+    let all_tools: Vec<String> = session.get_all_tools().into_iter().map(|tool| tool.name).collect();
+    let active = session.get_active_tool_names();
+    assert!(active.contains(&"read".to_owned()), "{active:?}");
+    for name in ["resume_session", "restart_self"] {
+        assert!(
+            !all_tools.contains(&name.to_owned()),
+            "{name} is registered in a child: {all_tools:?}"
+        );
+        assert!(
+            !active.contains(&name.to_owned()),
+            "{name} is active in a child: {active:?}"
+        );
+    }
 }
 
 #[tokio::test]

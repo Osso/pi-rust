@@ -300,7 +300,12 @@ fn child_excluded_tool_names() -> Vec<String> {
     CHILD_DISABLED_AGENT_TOOL_NAMES
         .iter()
         .chain(SUPERVISOR_ONLY_TOOL_NAMES.iter())
-        .chain([&"change_working_directory", &"set_session_name"])
+        .chain([
+            &"change_working_directory",
+            &"set_session_name",
+            &"restart_self",
+            &"resume_session",
+        ])
         .map(|name| (*name).to_owned())
         .collect()
 }

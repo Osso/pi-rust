@@ -185,6 +185,8 @@ pub struct ResolvedAgentProfile {
     pub model: Option<pi_ai::types::Model>,
     pub model_metadata: Option<AgentModel>,
     pub thinking_level: Option<pi_ai::types::ModelThinkingLevel>,
+    /// Set when the profile names a model the registry does not have.
+    pub missing_model_error: Option<JsString>,
 }
 
 pub async fn spawn_agent(input: SpawnAgentRuntimeInput<'_>) -> Result<AgentToolResult, HandlerError> {
@@ -272,11 +274,23 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
 /// The claude-bridge provider runs a networked Claude Code process with its own tools per request,
 /// which a network-disabled child cannot contain.
 fn uses_claude_bridge_model(profile: &ResolvedAgentProfile, ctx: &ExtensionContext) -> Result<bool, HandlerError> {
-    let model = match profile.model.as_ref() {
-        Some(model) => Some(model.clone()),
-        None => ctx.model()?,
-    };
+    let model = spawn_model(profile, ctx)?;
     Ok(model.is_some_and(|model| model.api == CLAUDE_BRIDGE_API))
+}
+
+/// The profile model, else the parent model when the profile names none. A profile model that the
+/// registry does not have fails the spawn (user decision 2026-12-11).
+fn spawn_model(
+    profile: &ResolvedAgentProfile,
+    ctx: &ExtensionContext,
+) -> Result<Option<pi_ai::types::Model>, HandlerError> {
+    if let Some(error) = &profile.missing_model_error {
+        return Err(HandlerError::new(error.clone()));
+    }
+    match profile.model.as_ref() {
+        Some(model) => Ok(Some(model.clone())),
+        None => Ok(ctx.model()?),
+    }
 }
 
 fn invalid_display_name_error(input: &ValidSpawnInput) -> Option<AgentToolResult> {
@@ -594,6 +608,7 @@ fn resolve_configured_agent_profile(
         return Ok(None);
     };
     let model = read_configured_profile_model(&profile, ctx)?;
+    let missing_model_error = missing_profile_model_error(&profile, model.as_ref(), agent_type);
     let thinking_level = profile
         .get("thinkingLevel")
         .filter(|value| !value.is_null())
@@ -610,7 +625,24 @@ fn resolve_configured_agent_profile(
         model,
         model_metadata,
         thinking_level,
+        missing_model_error,
     }))
+}
+
+fn missing_profile_model_error(
+    profile: &Value,
+    model: Option<&pi_ai::types::Model>,
+    agent_type: &JsString,
+) -> Option<JsString> {
+    let reference = profile
+        .get("model")
+        .filter(|value| model.is_none() && pi_js_compat::js_json::is_truthy(value))?
+        .as_string()?;
+    Some(js_format!(
+        "spawn_agent: model {} from agent profile {} was not found",
+        reference,
+        agent_type
+    ))
 }
 
 fn profile_model_metadata(
@@ -678,11 +710,7 @@ fn spawn_model_metadata(
     profile: &ResolvedAgentProfile,
     ctx: &ExtensionContext,
 ) -> Result<Option<AgentModel>, HandlerError> {
-    let model = match profile.model.as_ref() {
-        Some(model) => Some(model.clone()),
-        None => ctx.model()?,
-    };
-    let Some(model) = model else {
+    let Some(model) = spawn_model(profile, ctx)? else {
         return Ok(None);
     };
     let level = pi_ai::models::clamp_thinking_level(
