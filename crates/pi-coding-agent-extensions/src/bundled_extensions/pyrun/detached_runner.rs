@@ -371,7 +371,9 @@ fn apply_detached_pyrun_runtime_commands(
             DetachedJobRuntimeCommand::Status(status) => {
                 reply_detached_pyrun_status(manifest, pending, identity, status)?;
             }
-            DetachedJobRuntimeCommand::Cancel(cancel) => record_detached_pyrun_cancel(control, abort, cancel),
+            DetachedJobRuntimeCommand::Cancel(cancel) => {
+                record_detached_pyrun_cancel(control, abort, cancel, &manifest.data.artifacts.directory)
+            }
         }
     }
     Ok(())
@@ -406,12 +408,37 @@ fn record_detached_pyrun_cancel(
     control: &Mutex<ControlState>,
     abort: &pi_js_compat::abort::AbortController,
     cancel: DetachedJobCancelCommand,
+    artifacts_directory: &JsString,
 ) {
     let mut control = control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if control.cancel.is_none() {
         control.cancel = Some(cancel.clone());
         control.identity = Some(cancel.identity);
+        stop_evaluation_commands(artifacts_directory);
         abort.abort(None);
+    }
+}
+
+/// Pyrun starts commands in their own sessions, so stopping the evaluation does not reach them.
+/// They descend from the recorded Pyrun process; once it exits they are orphaned and cannot be
+/// found, so they are stopped first. A named Pyrun session records no payload and is shared,
+/// so nothing is stopped for it.
+fn stop_evaluation_commands(artifacts_directory: &JsString) {
+    use crate::core::runtime_process::{
+        PAYLOAD_IDENTITY_FILE, PayloadProcessIdentity, stop_payload_detached_descendants,
+    };
+    let path = std::path::Path::new(&encode_node_utf8(artifacts_directory)).join(PAYLOAD_IDENTITY_FILE);
+    let Ok(data) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let stopped = serde_json::from_str::<PayloadProcessIdentity>(&data)
+        .map_err(|error| error.to_string())
+        .and_then(|identity| {
+            stop_payload_detached_descendants(&identity, rustix::process::Signal::KILL)
+                .map_err(|error| error.to_string())
+        });
+    if let Err(error) = stopped {
+        eprintln!("Could not stop the commands of the cancelled Pyrun evaluation: {error}");
     }
 }
 

@@ -136,16 +136,48 @@ pub fn kill_payload_process_group(identity: &PayloadProcessIdentity) -> Result<(
     if live.is_none() {
         return Ok(());
     }
-    for group in descendant_process_groups(identity.pgid) {
-        kill_group(group)?;
-    }
-    kill_group(identity.pgid)
+    signal_process_group_tree(identity.pgid, rustix::process::Signal::KILL)
 }
 
-/// Process groups, other than `pgid`, of processes descended from members of `pgid`.
-fn descendant_process_groups(pgid: u64) -> std::collections::BTreeSet<u64> {
+/// Signals the process groups that descendants of `pgid` moved to (Pyrun starts commands with
+/// setsid), then `pgid` itself. Descendants are found through their parents, so the groups are
+/// signalled while those parents still live.
+fn signal_process_group_tree(pgid: u64, signal: rustix::process::Signal) -> Result<(), ProcessIdentityError> {
+    let processes = read_process_tree();
+    let members = processes
+        .values()
+        .flatten()
+        .filter(|(_, group)| *group == pgid)
+        .map(|(pid, _)| *pid);
+    for group in groups_left_by_descendants(&processes, members.collect(), pgid) {
+        signal_group(group, signal)?;
+    }
+    signal_group(pgid, signal)
+}
+
+/// Signals the groups that descendants of the recorded payload process moved to, not the
+/// payload's own group; a runner uses it when it cancels the evaluation, before the payload
+/// exits and its descendants are orphaned beyond reach. A payload whose identity no longer
+/// matches is never walked.
+pub fn stop_payload_detached_descendants(
+    identity: &PayloadProcessIdentity,
+    signal: rustix::process::Signal,
+) -> Result<(), ProcessIdentityError> {
+    let matches = read_process_stat(identity.pid).is_ok_and(|stat| {
+        !matches!(stat.state.as_str(), "Z" | "X") && stat.identity.start_time_ticks == identity.start_time_ticks
+    });
+    if !matches {
+        return Ok(());
+    }
+    for group in groups_left_by_descendants(&read_process_tree(), vec![identity.pid], identity.pgid) {
+        signal_group(group, signal)?;
+    }
+    Ok(())
+}
+
+/// Children `(pid, process group)` of each parent pid, from one `/proc` scan.
+fn read_process_tree() -> std::collections::HashMap<u32, Vec<(u32, u64)>> {
     let mut children: std::collections::HashMap<u32, Vec<(u32, u64)>> = std::collections::HashMap::new();
-    let mut pending = Vec::new();
     let pids = std::fs::read_dir("/proc")
         .into_iter()
         .flatten()
@@ -155,28 +187,36 @@ fn descendant_process_groups(pgid: u64) -> std::collections::BTreeSet<u64> {
             .entry(stat.parent_pid)
             .or_default()
             .push((pid, stat.process_group_id));
-        if stat.process_group_id == pgid {
-            pending.push(pid);
-        }
     }
-    // Each process has one parent, so the walk visits every descendant once.
+    children
+}
+
+/// Process groups other than `own_group` reached by walking down from the `pending` roots.
+fn groups_left_by_descendants(
+    children: &std::collections::HashMap<u32, Vec<(u32, u64)>>,
+    mut pending: Vec<u32>,
+    own_group: u64,
+) -> std::collections::BTreeSet<u64> {
     let mut groups = std::collections::BTreeSet::new();
+    let mut visited: std::collections::HashSet<u32> = pending.iter().copied().collect();
     while let Some(parent) = pending.pop() {
         for &(pid, group) in children.get(&parent).into_iter().flatten() {
-            if group != pgid {
-                groups.insert(group);
+            if visited.insert(pid) {
                 pending.push(pid);
+            }
+            if group != own_group {
+                groups.insert(group);
             }
         }
     }
     groups
 }
 
-fn kill_group(pgid: u64) -> Result<(), ProcessIdentityError> {
+fn signal_group(pgid: u64, signal: rustix::process::Signal) -> Result<(), ProcessIdentityError> {
     let Some(group) = i32::try_from(pgid).ok().and_then(Pid::from_raw) else {
         return Ok(());
     };
-    match rustix::process::kill_process_group(group, rustix::process::Signal::KILL) {
+    match rustix::process::kill_process_group(group, signal) {
         Ok(()) | Err(Errno::SRCH) => Ok(()),
         Err(source) => Err(error(format!("Could not stop payload process group {pgid}: {source}"))),
     }
