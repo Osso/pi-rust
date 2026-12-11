@@ -571,3 +571,77 @@ fn rpc_session_transitions_end_the_running_turn_first() {
         assert_eq!(count("agent_end"), 1, "{transition}: the running turn must end");
     }
 }
+
+/// QA r144 EEA F4 (user decision 2026-12-11): an empty or whitespace-only `prompt` is rejected
+/// and makes no model call.
+#[test]
+fn rpc_prompt_rejects_empty_and_whitespace_messages_without_a_model_call() {
+    let mut s = Session::start();
+    for (id, message) in [("empty", ""), ("blank", " \n\t\u{3000} ")] {
+        let response = s.prompt(id, message);
+        assert_eq!(response["success"], false, "{response}");
+        assert_eq!(response["error"], "Cannot prompt: the message is empty");
+    }
+    let messages = s.command(json!({"id":"messages","type":"get_messages"}));
+    assert_eq!(messages["data"]["messages"], json!([]), "{messages}");
+    let (lines, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    assert!(!lines.iter().any(|line| line.contains("\"type\":\"agent_start\"")));
+    assert!(
+        !s.root.path().join("context.jsonl").exists(),
+        "the provider got a request"
+    );
+}
+
+/// QA r144 EEA F4 (user decision 2026-12-11): a whitespace-only `steer` is rejected and does not
+/// interrupt the streaming reply.
+#[test]
+fn rpc_whitespace_steer_is_rejected_and_the_streaming_reply_finishes() {
+    let reply = "This reply streams slowly enough for a steer to arrive before it ends.";
+    let responses = json!([{"text":reply,"endTurn":"done","toolId":"finish-steer"}]).to_string();
+    let mut s = Session::start_with_responses(&[("PI_HARNESS_TOKENS_PER_SECOND", "20")], &responses);
+    assert_eq!(s.prompt("prompt", "Write a reply")["success"], true);
+    s.event("message_update");
+    let steer = s.command(json!({"id":"steer","type":"steer","message":" \n\t "}));
+    assert_eq!(steer["success"], false, "{steer}");
+    assert_eq!(steer["error"], "Cannot steer: the message is empty");
+    let ended = |lines: &[String]| lines.iter().any(|line| line.contains("\"type\":\"agent_end\""));
+    assert!(
+        !ended(&s.rpc.collected),
+        "the steer must arrive while the reply streams"
+    );
+    s.settled();
+    let text = s.command(json!({"id":"text","type":"get_last_assistant_text"}));
+    assert_eq!(text["data"]["text"], reply, "{text}");
+    let messages = s.command(json!({"id":"messages","type":"get_messages"}));
+    let messages = messages["data"]["messages"].as_array().unwrap().clone();
+    assert_eq!(messages.iter().filter(|message| message["role"] == "user").count(), 1);
+    assert!(messages.iter().all(|message| message["stopReason"] != "aborted"));
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    let contexts = std::fs::read_to_string(s.root.path().join("context.jsonl")).unwrap();
+    assert_eq!(contexts.lines().count(), 1, "one provider request: {contexts}");
+}
+
+/// QA r144 EEA F4 (user decision 2026-12-11): an empty `follow_up` is rejected and queues nothing;
+/// a follow-up with only images is still accepted.
+#[test]
+fn rpc_empty_follow_up_is_rejected_but_an_image_only_follow_up_queues() {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true}]"#);
+    assert_eq!(s.prompt("prompt", "start working")["success"], true);
+    s.event("model_request_start");
+    let empty = s.command(json!({"id":"empty","type":"follow_up","message":""}));
+    assert_eq!(empty["success"], false, "{empty}");
+    assert_eq!(empty["error"], "Cannot follow_up: the message is empty");
+    let state = s.command(json!({"id":"state","type":"get_state"}));
+    assert_eq!(state["data"]["pendingMessageCount"], 0);
+    let image = json!({"type":"image","data":"YQ==","mimeType":"image/png"});
+    let with_image = s.command(json!({"id":"image","type":"follow_up","message":"","images":[image]}));
+    assert_eq!(with_image["success"], true, "{with_image}");
+    let state = s.command(json!({"id":"state-image","type":"get_state"}));
+    assert_eq!(state["data"]["pendingMessageCount"], 1);
+    s.send(r#"{"id":"abort","type":"abort"}"#);
+    s.settled();
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}

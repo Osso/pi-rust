@@ -111,6 +111,8 @@ fn parse_json_array(text: &str) -> Vec<JsValue> {
 fn faux_handle(responses: &[JsValue]) -> FauxProviderHandle {
     let handle = faux_provider(RegisterFauxProviderOptions {
         api: Some("faux".to_owned()),
+        tokens_per_second: optional_env("PI_HARNESS_TOKENS_PER_SECOND")
+            .map(|rate| rate.parse().expect("PI_HARNESS_TOKENS_PER_SECOND must be a number")),
         token_size: Some(FauxTokenSize {
             min: Some(1.0),
             max: Some(1.0),

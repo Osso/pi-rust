@@ -290,9 +290,27 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
     }
 }
 
+type UserMessage = (JsString, Option<Vec<pi_ai::types::ImageContent>>);
+
+/// Reads the `message` and `images` of `prompt`, `steer` or `follow_up`. A message with no
+/// images and only whitespace text is rejected, so it costs no model call and interrupts nothing
+/// (QA r144 EEA F4, user decision 2026-12-11).
+fn core_user_message(
+    command: &JsValue,
+    tag: &str,
+    falsey_images_are_empty: bool,
+) -> Result<UserMessage, CallbackError> {
+    let message: JsString = core_field(command, "message", &format!("{tag}.message"), "a string")?;
+    let images = core_images(command, &format!("{tag}.images"), falsey_images_are_empty)?;
+    let has_images = images.as_ref().is_some_and(|images| !images.is_empty());
+    if !has_images && message.trim().is_empty() {
+        return Err(CallbackError::new(format!("Cannot {tag}: the message is empty")));
+    }
+    Ok((message, images))
+}
+
 fn dispatch_start_prompt(state: &Arc<RpcState>, command: &JsValue) -> Result<(), CallbackError> {
-    let message = core_field(command, "message", "prompt.message", "a string")?;
-    let images = core_images(command, "prompt.images", false)?;
+    let (message, images) = core_user_message(command, "prompt", false)?;
     let streaming = command
         .get("streamingBehavior")
         .map(|_| {
@@ -406,9 +424,7 @@ async fn dispatch_prompting(
 ) -> Result<Option<JsValue>, CallbackError> {
     match tag {
         "steer" | "follow_up" => {
-            let field = format!("{tag}.message");
-            let message: JsString = core_field(command, "message", &field, "a string")?;
-            let images = core_images(command, &format!("{tag}.images"), true)?;
+            let (message, images) = core_user_message(command, tag, true)?;
             let images = images.as_deref();
             if tag == "steer" {
                 session
