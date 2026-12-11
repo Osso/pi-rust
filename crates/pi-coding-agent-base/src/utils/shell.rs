@@ -164,12 +164,17 @@ fn unix_shell_config() -> ShellConfig {
 
 pub const TOOL_SESSION_ID_ENV: &str = "PI_SESSION_ID";
 pub const TOOL_NAME_ENV: &str = "PI_TOOL";
+/// Set to `1` only for the tools of a session with computer use on; niri refuses input and
+/// focus actions from Pi tool processes without it.
+pub const COMPUTER_USE_ENV: &str = "PI_COMPUTER_USE";
 
-/// Display labels for a tool's child process, not trusted session identity.
-pub fn tool_context_env(session_id: JsString, tool: &str) -> [(JsString, JsString); 2] {
+/// Environment of a tool's child process: display labels (not trusted session identity) and
+/// the computer use permission. `None` means the variable must be absent, not inherited.
+pub fn tool_context_env(session_id: JsString, tool: &str, computer_use: bool) -> [(JsString, Option<JsString>); 3] {
     [
-        (TOOL_SESSION_ID_ENV.into(), session_id),
-        (TOOL_NAME_ENV.into(), tool.into()),
+        (TOOL_SESSION_ID_ENV.into(), Some(session_id)),
+        (TOOL_NAME_ENV.into(), Some(tool.into())),
+        (COMPUTER_USE_ENV.into(), computer_use.then(|| "1".into())),
     ]
 }
 

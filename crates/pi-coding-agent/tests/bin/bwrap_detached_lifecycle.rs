@@ -57,11 +57,21 @@ fn main() {
         std::process::exit(outcome.exit_code.unwrap_or(0));
     }
     runtime.block_on(full_access_bash_forwards_detached_lifecycle_and_registry());
+    runtime.block_on(runner_owned_bash_gets_computer_use_only_while_the_session_flag_is_on());
 }
 
 fn create_controller(root: &Path, store: Arc<MultiAgentStore>) -> Arc<DetachedJobLifecycleController> {
     let control_db_path: JsString = root.join("control.sqlite").to_str().unwrap().into();
     let session_path: JsString = root.join("session.jsonl").to_str().unwrap().into();
+    create_session_controller(root, store, control_db_path, session_path)
+}
+
+fn create_session_controller(
+    root: &Path,
+    store: Arc<MultiAgentStore>,
+    control_db_path: JsString,
+    session_path: JsString,
+) -> Arc<DetachedJobLifecycleController> {
     let coordinator = Arc::new(LifecycleCoordinator::new(LifecycleCoordinatorOptions {
         control_db_path: control_db_path.clone(),
         session_path: session_path.clone(),
@@ -151,6 +161,82 @@ async fn full_access_bash_forwards_detached_lifecycle_and_registry() {
     assert_eq!(std::fs::read_to_string(output_path).unwrap(), "readydone");
     assert!(!registry.has_running());
     println!("PASS: bwrap full-access detaches, completes, and preserves output without invoking bwrap");
+}
+
+/// A runner-owned bash command (the path detachable jobs take) reports `PI_COMPUTER_USE` of its
+/// payload, then of its runner (the payload's parent): `1` in both while the session flag is on,
+/// absent in both otherwise, even though this process has the variable.
+async fn runner_owned_bash_gets_computer_use_only_while_the_session_flag_is_on() {
+    use pi_coding_agent::core::session_control_db::write_session_computer_use;
+    use pi_coding_agent::core::session_manager::SessionManager;
+    pi_js_compat::process_env::set("PI_COMPUTER_USE", "1");
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().to_str().unwrap();
+    let control_db_path: JsString = root.path().join("control.sqlite").to_str().unwrap().into();
+    let mut manager = SessionManager::create(&cwd.into(), Some(&cwd.into()), None).unwrap();
+    manager
+        .set_metadata_control_db_path(Some(&control_db_path), Default::default())
+        .unwrap();
+    let session_path = manager.get_session_file().unwrap().clone();
+    let session_id = manager.get_session_id().clone();
+    let store = Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default()));
+    let lifecycle = create_session_controller(
+        root.path(),
+        store.clone(),
+        control_db_path.clone(),
+        session_path.clone(),
+    );
+    let runtime = create_extension_runtime();
+    let extension = support::extension(&runtime, cwd, "<bwrap>", |api| {
+        install_bwrap_extension(
+            api,
+            BwrapExtensionOptions {
+                bwrap_command: Some("must-not-run-bwrap".into()),
+            },
+        )
+        .unwrap();
+    })
+    .await;
+    let tool = extension.read().tools["bash"].definition.clone();
+    let mut options = bundled::HarnessOptions::new(cwd);
+    options.session_manager = Arc::new(std::sync::Mutex::new(manager));
+    let mut harness = bundled::Harness::new(vec![extension], runtime, options).await;
+    // A registry makes the call runner-owned; it never auto-detaches within this test.
+    let registry = Arc::new(ToolDetachRegistry::with_auto_detach_after_ms(600_000.0));
+    harness
+        .runner
+        .bind_core(
+            support::actions(),
+            ExtensionContextActions {
+                get_multi_agent_store: Some(Arc::new(move || Some(store.clone()))),
+                get_tool_detach_registry: Some(Arc::new(move || Some(registry.clone()))),
+                ..support::context_actions()
+            },
+            None,
+        )
+        .unwrap();
+    harness
+        .runner
+        .bind_detached_job_lifecycle(Arc::new(move || Some(lifecycle.clone())));
+    let command = r#"printf '%s:' "${PI_COMPUTER_USE-absent}"; tr '\0' '\n' < /proc/$PPID/environ | grep -c '^PI_COMPUTER_USE=1$'; grep -c internal-detached-bash-runner /proc/$PPID/cmdline"#;
+    let mut outputs = Vec::new();
+    for enabled in [false, true, false] {
+        write_session_computer_use(&control_db_path, session_path.clone(), session_id.clone(), enabled).unwrap();
+        let result = (tool.execute)(
+            "computer-use-call".into(),
+            js_json!({"command": command}),
+            None,
+            None,
+            Some(harness.context()),
+        )
+        .await
+        .unwrap();
+        let content = serde_json::to_value(&result.content).unwrap();
+        outputs.push(content[0]["text"].as_str().unwrap().trim_end().to_owned());
+    }
+    // The last line proves the payload's parent is the detached bash runner.
+    assert_eq!(outputs, ["absent:0\n1", "1:1\n1", "absent:0\n1"]);
+    println!("PASS: runner-owned bash payload and runner get PI_COMPUTER_USE only while the session flag is on");
 }
 
 // Shared support is compiled once per integration target.

@@ -8,11 +8,15 @@ use crate::core::permissions::presets::SandboxProfileName;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
 
+mod computer_use;
 mod messages;
 mod metadata_reads;
 mod metadata_writes;
 mod names;
 mod session_paths;
+pub use computer_use::{
+    SessionComputerUse, list_session_computer_use, read_session_computer_use, write_session_computer_use,
+};
 pub use messages::{
     read_last_message, read_or_migrate_prompt_history, read_prompt_history, record_prompt_history_entry,
     write_last_message,

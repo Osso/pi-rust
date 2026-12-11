@@ -53,17 +53,28 @@ fn process_env() -> indexmap::IndexMap<JsString, JsString> {
 pub(super) fn runner_config(ctx: &ExtensionContext, bwrap_command: &JsString) -> Result<RunnerConfig, HandlerError> {
     let cwd = ctx.cwd()?;
     let session_id = ctx.session_manager()?.get_session_id();
-    let tool_env = crate::utils::shell::tool_context_env(session_id, "pyrun");
+    let computer_use = ctx.is_computer_use_enabled()?;
+    // `None` entries need no removal: the runner never inherits `PI_COMPUTER_USE`.
+    let tool_env: Vec<(JsString, JsString)> = crate::utils::shell::tool_context_env(session_id, "pyrun", computer_use)
+        .into_iter()
+        .filter_map(|(name, value)| value.map(|value| (name, value)))
+        .collect();
     let network_disabled = ctx.is_network_disabled()?;
     let profile = resolve_bwrap_sandbox_profile(settings_profile(ctx)?, network_disabled);
-    // A networked runner must never be reused for a network-disabled session, or the reverse.
+    // A networked runner must never be reused for a network-disabled session, or the reverse;
+    // likewise a runner started before a computer use toggle.
     let key = js_format!(
-        "{}\0{}\0{}",
+        "{}\0{}\0{}\0{}",
         profile.map_or(
             "full-access",
             super::super::super::bwrap::backend::BwrapSandboxProfile::as_str
         ),
         if network_disabled { "network-off" } else { "network-on" },
+        if computer_use {
+            "computer-use-on"
+        } else {
+            "computer-use-off"
+        },
         cwd
     );
     let resolved = resolve_pyrun_runner_options(None).map_err(|error| HandlerError::new(error.message()))?;
@@ -93,7 +104,7 @@ fn bwrap_runner_options(
     cwd: JsString,
     profile: super::super::super::bwrap::backend::BwrapSandboxProfile,
     bwrap_command: &JsString,
-    tool_env: [(JsString, JsString); 2],
+    tool_env: Vec<(JsString, JsString)>,
 ) -> Result<PyrunRunnerOptions, HandlerError> {
     let host_env = process_env();
     let mut runner_env = create_bwrap_runner_environment(

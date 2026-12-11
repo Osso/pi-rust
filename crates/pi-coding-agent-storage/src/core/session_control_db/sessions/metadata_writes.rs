@@ -276,7 +276,7 @@ pub fn write_session_thinking_level(
     })
 }
 
-fn assert_session_metadata_identity(
+pub(super) fn assert_session_metadata_identity(
     db: &Connection,
     session_path: &JsString,
     session_id: &JsString,

@@ -53,6 +53,8 @@ pub async fn run_cli_entry<'a>(
 /// The non-internal-runner half of `cli.ts`: configure the dispatcher, then run
 /// `main`.
 pub async fn run_cli_main<'a>(args: &'a [String], main: CliMain<'a>) -> Result<i32, String> {
+    // Only a session's own computer use flag grants it; never pass on an inherited value.
+    pi_js_compat::process_env::remove(crate::utils::shell::COMPUTER_USE_ENV);
     apply_process_env(&CLI_PROCESS_ENV);
     configure_http_dispatcher(DEFAULT_HTTP_IDLE_TIMEOUT_MS as f64)?;
     // Startup selectors can resolve themes before the resource loader exists.

@@ -115,11 +115,13 @@ fn spawn_pyrun_session_proxy(
     log_path: &Path,
     log: std::fs::File,
 ) -> Result<Child, JsString> {
-    use crate::utils::shell::{TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
-    let tool_env = [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV].into_iter().filter_map(|key| {
-        let value = target.runner_options.env.as_ref()?.get(key)?;
-        Some((key, js_json::encode_node_utf8(value)))
-    });
+    use crate::utils::shell::{COMPUTER_USE_ENV, TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
+    let tool_env = [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV, COMPUTER_USE_ENV]
+        .into_iter()
+        .filter_map(|key| {
+            let value = target.runner_options.env.as_ref()?.get(key)?;
+            Some((key, js_json::encode_node_utf8(value)))
+        });
     let session_directory = node_dirname(&target.session_path);
     let invocation = proxy_runner_invocation(executable);
     pi_js_compat::node_child_process::set_node_detached(
@@ -137,6 +139,7 @@ fn spawn_pyrun_session_proxy(
             .current_dir(js_json::encode_node_utf8(&session_directory))
             .env_clear()
             .envs(pi_js_compat::process_env::vars())
+            .env_remove(COMPUTER_USE_ENV)
             .envs(tool_env)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

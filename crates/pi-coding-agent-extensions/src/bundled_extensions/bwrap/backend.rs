@@ -547,10 +547,10 @@ fn build_sandbox_env(env: Option<&IndexMap<JsString, JsString>>) -> IndexMap<JsS
     sandbox_env
 }
 
-/// Keeps the tool session and name markers inside the sandbox.
+/// Keeps the tool session and name markers and the computer use permission inside the sandbox.
 fn copy_tool_identity_env(env: &IndexMap<JsString, JsString>, sandbox_env: &mut IndexMap<JsString, JsString>) {
-    use crate::utils::shell::{TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
-    for name in [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV] {
+    use crate::utils::shell::{COMPUTER_USE_ENV, TOOL_NAME_ENV, TOOL_SESSION_ID_ENV};
+    for name in [TOOL_SESSION_ID_ENV, TOOL_NAME_ENV, COMPUTER_USE_ENV] {
         if let Some(value) = env.get(name) {
             sandbox_env.insert(name.into(), value.clone());
         }

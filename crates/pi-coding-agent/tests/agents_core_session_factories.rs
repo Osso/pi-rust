@@ -608,3 +608,6 @@ mod part_3;
 
 #[path = "agents_core_session_factories/network_access.rs"]
 mod network_access;
+
+#[path = "agents_core_session_factories/computer_use.rs"]
+mod computer_use;

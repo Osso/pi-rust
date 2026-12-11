@@ -46,6 +46,9 @@ impl ReadonlySessionManager {
     pub fn get_session_file(&self) -> Option<JsString> {
         self.lock_session().get_session_file().cloned()
     }
+    pub fn is_computer_use_enabled(&self) -> Result<bool, SessionManagerError> {
+        self.lock_session().is_computer_use_enabled()
+    }
     pub fn get_leaf_id(&self) -> Option<JsString> {
         self.lock_session().get_leaf_id().cloned()
     }

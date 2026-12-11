@@ -98,18 +98,22 @@ fn detached_runner_command(
     invocation: &DetachedPyrunRunnerInvocation,
     manifest_path: &JsString,
     session_id: &JsString,
+    computer_use: bool,
 ) -> Command {
-    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "pyrun");
+    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "pyrun", computer_use);
     let mut command = Command::new(encode_node_utf8(&invocation.executable));
     command
         .args(invocation.args.iter().map(encode_node_utf8))
         .current_dir(encode_node_utf8(&node_dirname(manifest_path)))
         .env_clear()
-        .envs(pi_js_compat::process_env::vars())
-        .envs(tool_env.map(|(key, value)| (encode_node_utf8(&key), encode_node_utf8(&value))))
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .envs(pi_js_compat::process_env::vars());
+    for (key, value) in tool_env {
+        match value {
+            Some(value) => command.env(encode_node_utf8(&key), encode_node_utf8(&value)),
+            None => command.env_remove(encode_node_utf8(&key)),
+        };
+    }
+    command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if !cfg!(windows) {
         pi_js_compat::node_child_process::set_node_detached(command.as_std_mut());
     }
@@ -119,6 +123,7 @@ fn detached_runner_command(
 pub fn launch_detached_pyrun_runner(
     manifest_path: &JsString,
     session_id: &JsString,
+    computer_use: bool,
     cgroup: Option<&str>,
 ) -> Result<crate::core::runtime_process::ProcessIdentity, JsString> {
     use crate::core::detached_runner_scope::{read_own_cgroup, runner_invocation_outside_service};
@@ -131,7 +136,7 @@ pub fn launch_detached_pyrun_runner(
         },
     )?;
     let invocation = runner_invocation_outside_service(invocation, &cgroup);
-    let mut command = detached_runner_command(&invocation, manifest_path, session_id);
+    let mut command = detached_runner_command(&invocation, manifest_path, session_id, computer_use);
     let mut child = command
         .spawn()
         .map_err(|_| JsString::from("Could not launch detached Pyrun runner"))?;

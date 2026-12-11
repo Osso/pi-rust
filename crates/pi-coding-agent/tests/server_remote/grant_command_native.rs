@@ -8,18 +8,18 @@ fn success(command: &str, data: Value) -> Value {
     json!({"type":"response","id":"test","command":command,"success":true,"data":data})
 }
 
-fn failure(command: &str, code: &str, message: &str) -> Value {
+pub(super) fn failure(command: &str, code: &str, message: &str) -> Value {
     json!({"type":"response","id":"test","command":command,"success":false,"error":{"code":code,"message":message}})
 }
 
-struct Fixture {
+pub(super) struct Fixture {
     state: Arc<ServerState>,
     client: Arc<Mutex<Client>>,
     responses: Arc<Mutex<Vec<JsValue>>>,
 }
 
 impl Fixture {
-    fn new(via_hub_link: bool, hub_request: Option<HubRequest>) -> Self {
+    pub(super) fn new(via_hub_link: bool, hub_request: Option<HubRequest>) -> Self {
         let responses = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&responses);
         let client = Arc::new(Mutex::new(Client {
@@ -51,7 +51,7 @@ impl Fixture {
         }
     }
 
-    async fn request(&self, mut frame: Value) -> Value {
+    pub(super) async fn request(&self, mut frame: Value) -> Value {
         frame["id"] = json!("test");
         handle_command(parse_frame(frame), self.client.clone(), &self.state).await;
         let mut responses = self.responses.lock().unwrap();

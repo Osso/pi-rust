@@ -235,20 +235,24 @@ fn cli_process_env_matches_the_typescript_entry_point() {
 async fn run_cli_main_exports_the_typescript_process_environment_to_children() {
     pi_js_compat::process_env::clear();
     pi_js_compat::process_env::set("AI_AGENT", "inherited-agent");
+    pi_js_compat::process_env::set("PI_COMPUTER_USE", "1");
     let argv = args(&[]);
     let main: CliMain<'_> = Box::new(|_args: &[String]| Box::pin(async { Ok(0) }));
     assert_eq!(run_cli_main(&argv, main).await.expect("cli main"), 0);
 
     let output = pi_coding_agent::utils::child_process::spawn_sync(
         &"sh".into(),
-        &["-c".into(), "printf '%s|%s' \"$PI_CODING_AGENT\" \"$AI_AGENT\"".into()],
+        &[
+            "-c".into(),
+            "printf '%s|%s|%s' \"$PI_CODING_AGENT\" \"$AI_AGENT\" \"${PI_COMPUTER_USE-absent}\"".into(),
+        ],
         Default::default(),
     )
     .expect("child process");
     assert!(output.error.is_none());
     assert_eq!(
         String::from_utf8(output.stdout.unwrap()).unwrap(),
-        "true|inherited-agent"
+        "true|inherited-agent|absent"
     );
     assert_eq!(
         pi_js_compat::process_env::get("PI_CODING_AGENT").as_deref(),

@@ -21,6 +21,7 @@ mod server_approve;
 mod server_attest;
 pub mod server_command;
 pub mod server_command_handlers;
+mod server_computer_use_commands;
 pub mod server_control_requests;
 pub mod server_daemon;
 mod server_device_frames;

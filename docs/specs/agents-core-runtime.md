@@ -7,6 +7,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 ### Session construction
 
 - [x] Child and attached factories forward the parent model registry and configured model, effort, context and extension factories. Goal extensions are excluded.
+- [x] Local sub-agent tools follow their main session's computer use flag. See [Computer use](computer-use.md).
 - [x] Restricted child profiles retain `ask_questions`, `contact_parent`, `send_agent_message`, and `end_turn`. Child sessions exclude `rename_agent`, `set_session_name`, `change_working_directory`, and supervisor-only tools.
 - [x] Spawned and attached child sessions register `search_parent_session_history` for direct-parent history. It follows `end_turn`, precedes optional browser `read`, and precedes conditional `end_design`.
 - [x] A child profile with nonempty `implementAs` receives `end_design` after the other child tools. Its closed handoff schema and metadata match the source; success switches to the exact implementation model and configured effort from the next request, while a repeat call fails with the pinned message.

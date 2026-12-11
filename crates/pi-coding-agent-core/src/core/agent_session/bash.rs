@@ -25,7 +25,7 @@ impl AgentSession {
                 shell_path.as_ref(),
             ))
         });
-        let (cwd, session_id) = self.read_session_cwd_and_id();
+        let (cwd, session_id, computer_use) = self.read_session_tool_context()?;
         let result = execute_user_bash_with_operations(
             &resolved_command,
             &cwd,
@@ -35,6 +35,7 @@ impl AgentSession {
                 signal: Some(abort.clone()),
             },
             session_id,
+            computer_use,
         )
         .await;
         match result {
@@ -59,9 +60,14 @@ impl AgentSession {
         (resolved_command, shell_path)
     }
 
-    fn read_session_cwd_and_id(&self) -> (JsString, JsString) {
+    /// The session's cwd, ID and computer use flag for a user shell command.
+    fn read_session_tool_context(&self) -> Result<(JsString, JsString, bool), AgentSessionError> {
         let manager = lock(&self.inner.session_manager);
-        (manager.get_cwd().to_owned(), manager.get_session_id().to_owned())
+        Ok((
+            manager.get_cwd().to_owned(),
+            manager.get_session_id().to_owned(),
+            manager.is_computer_use_enabled()?,
+        ))
     }
 
     /// Records a bash execution result in session history.

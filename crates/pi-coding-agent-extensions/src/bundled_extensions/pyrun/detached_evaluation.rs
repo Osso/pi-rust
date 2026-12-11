@@ -195,7 +195,8 @@ fn launch_foreground_pyrun_runner(
     let manifest_path = node_join(&directory, "launch.json");
     let script_path = node_join(&directory, "script.py");
     write_durable_pyrun_script(&script_path, &input.params.code)?;
-    let process_identity = launch_detached_pyrun_runner(&manifest_path, &session_id, None)?;
+    let computer_use = input.ctx.is_computer_use_enabled()?;
+    let process_identity = launch_detached_pyrun_runner(&manifest_path, &session_id, computer_use, None)?;
     let launched = LaunchedRunner {
         manifest_path,
         activation_path: node_join(&directory, "activation.json"),

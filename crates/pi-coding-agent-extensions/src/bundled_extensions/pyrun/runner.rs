@@ -503,6 +503,8 @@ impl PyrunRunnerClient {
         process_command.env_clear();
         if self.options.inherit_env != Some(false) {
             process_command.envs(pi_js_compat::process_env::vars());
+            // Computer use comes only from the session's explicit tool environment.
+            process_command.env_remove(crate::utils::shell::COMPUTER_USE_ENV);
         }
         if let Some(env) = &self.options.env {
             for (name, value) in env {

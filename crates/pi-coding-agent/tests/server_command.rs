@@ -31,6 +31,9 @@ static SERVER_ENVIRONMENT_LOCK: AsyncMutex<()> = AsyncMutex::const_new(());
 #[path = "server_remote/grant_command_native.rs"]
 mod grant_command_native;
 
+#[path = "server_remote/computer_use_command_native.rs"]
+mod computer_use_command_native;
+
 #[tokio::test]
 async fn restore_keeps_a_session_already_reserved_by_a_client() {
     use pi_coding_agent::cli::server_command_handlers::restore_owned_sessions;

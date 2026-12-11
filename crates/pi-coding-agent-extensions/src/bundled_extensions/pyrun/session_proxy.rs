@@ -110,12 +110,22 @@ fn session_socket_path(target: &PyrunSessionProxyTarget) -> Result<PathBuf, JsSt
     let runtime_directory = runtime_directory(pi_js_compat::process_env::get("XDG_RUNTIME_DIR"));
     let directory = runtime_directory.join(format!("pi-pyrun-{}", rustix::process::getuid()));
     ensure_private_socket_directory(&directory)?;
-    let key = js_json::to_value(&json!([
-        target.session_path,
-        target.runner_options.command,
-        target.runner_options.args
-    ]))
-    .map_err(|error| JsString::from(error.to_string()))?;
+    let mut key = vec![
+        json!(target.session_path),
+        json!(target.runner_options.command),
+        json!(target.runner_options.args),
+    ];
+    // A computer use toggle starts a new proxy, whose Pythons get the new environment; sessions
+    // without computer use keep their existing socket.
+    let computer_use = target
+        .runner_options
+        .env
+        .as_ref()
+        .is_some_and(|env| env.contains_key(crate::utils::shell::COMPUTER_USE_ENV));
+    if computer_use {
+        key.push(json!("computer-use"));
+    }
+    let key = js_json::to_value(&key).map_err(|error| JsString::from(error.to_string()))?;
     let digest = crate::core::detached_bash_runner::hash_json(&key);
     Ok(directory.join(format!("{}.sock", &digest[..SOCKET_KEY_LENGTH])))
 }

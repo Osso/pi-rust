@@ -60,17 +60,21 @@ pub async fn execute_bash_with_operations(
     execute_bash_with_environment(command, cwd, operations, options, None).await
 }
 
-/// Execute a user shell command with the current Pi session's display labels.
+/// Execute a user shell command with the current Pi session's display labels and computer use flag.
 pub async fn execute_user_bash_with_operations(
     command: &JsString,
     cwd: &JsString,
     operations: Arc<dyn BashOperations>,
     options: &BashExecutorOptions,
     session_id: JsString,
+    computer_use: bool,
 ) -> Result<BashResult, BashOperationError> {
     let mut env = operations.load_user_environment()?;
-    let context_env = crate::utils::shell::tool_context_env(session_id, "user_bash");
-    env.extend(context_env.map(|(name, value)| (name, Some(value))));
+    env.extend(crate::utils::shell::tool_context_env(
+        session_id,
+        "user_bash",
+        computer_use,
+    ));
     execute_bash_with_environment(command, cwd, operations, options, Some(env)).await
 }
 

@@ -389,6 +389,15 @@ impl ExtensionContext {
         }))
     }
 
+    /// Whether this session's tool processes get `PI_COMPUTER_USE=1`, read now from the control DB.
+    pub fn is_computer_use_enabled(&self) -> Result<bool, HandlerError> {
+        let enabled = self
+            .session_manager()?
+            .is_computer_use_enabled()
+            .map_err(pi_ai::request::CallbackError::from)?;
+        Ok(enabled)
+    }
+
     pub fn control_db_path(&self) -> Result<Option<JsString>, HandlerError> {
         self.callback(|state| Arc::clone(&state.get_control_db_path_fn))
     }

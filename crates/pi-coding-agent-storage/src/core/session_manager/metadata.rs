@@ -83,6 +83,16 @@ impl SessionManager {
         }))
     }
 
+    /// Whether this session's tools run with `PI_COMPUTER_USE=1`: its own flag or the flag of a
+    /// session it is a sub-agent of. Read from the control DB on every call, so toggles apply to
+    /// the next tool process. An unpersisted session has no flag.
+    pub fn is_computer_use_enabled(&self) -> Result<bool, SessionManagerError> {
+        let Some((control_db_path, session_file)) = self.metadata_target() else {
+            return Ok(false);
+        };
+        read_session_computer_use(control_db_path, session_file).map_err(control_db_error)
+    }
+
     /// `setSessionModel`.
     pub fn set_session_model(&mut self, provider: &JsString, model_id: &JsString) -> Result<(), SessionManagerError> {
         let Some((control_db_path, session_file)) = self.metadata_target() else {

@@ -11,6 +11,7 @@ use crate::cli::server_command::{
     Attachment, AttachmentMode, Client, CommandContext, CrashedSession, PROTOCOL_VERSION, ServerSessionSummary,
     ServerState, SharedClient, SharedWorker, Subscription, Worker,
 };
+use crate::cli::server_computer_use_commands::dispatch_local_computer_use_admin;
 use crate::cli::server_devices::dispatch_device_admin;
 use crate::cli::server_move_folder::is_directory;
 use crate::cli::server_move_source::handle_move_session;
@@ -61,6 +62,9 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
         state,
     };
     if dispatch_local_grant_admin(&context).await {
+        return;
+    }
+    if dispatch_local_computer_use_admin(&context) {
         return;
     }
     if targets_spoke(&context) {
@@ -536,6 +540,10 @@ async fn handle_start_session(context: &CommandContext<'_>) -> Result<(), JsStri
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remote_tool_grant_hash = grant_hash;
     }
+    // Computer use does not cross hosts yet (pending owner decision): a remote caller's tool or
+    // sub-agent session started here has no `session_computer_use` row and its parent is on
+    // another host, so its tools run without `PI_COMPUTER_USE`. Propagation would write that
+    // row here, from a flag in the start frame, for the session this call registers.
     let identity = ServerSessionIdentity {
         root_ref: request.root_ref.as_deref(),
         tool_caller: request.tool_caller.as_deref(),

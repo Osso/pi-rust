@@ -202,8 +202,9 @@ fn detached_runner_command(
     directory: &JsString,
     env: std::collections::BTreeMap<String, String>,
     session_id: &JsString,
+    computer_use: bool,
 ) -> Command {
-    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "bash");
+    let tool_env = crate::utils::shell::tool_context_env(session_id.clone(), "bash", computer_use);
     let mut command = Command::new(encode_node_utf8(&invocation.executable));
     pi_js_compat::node_child_process::set_node_detached(&mut command);
     command
@@ -211,7 +212,11 @@ fn detached_runner_command(
         .current_dir(encode_node_utf8(directory))
         .env_clear()
         .envs(env)
-        .envs(tool_env.map(|(key, value)| (encode_node_utf8(&key), encode_node_utf8(&value))))
+        .envs(
+            tool_env
+                .into_iter()
+                .filter_map(|(key, value)| value.map(|value| (encode_node_utf8(&key), encode_node_utf8(&value)))),
+        )
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -222,6 +227,7 @@ fn detached_runner_command(
 pub fn launch_detached_bash_runner(
     manifest_path: &JsString,
     session_id: &JsString,
+    computer_use: bool,
     cgroup: Option<&str>,
 ) -> Result<ProcessIdentity, DetachedBashRunnerError> {
     use crate::core::detached_runner_scope::{
@@ -244,7 +250,7 @@ pub fn launch_detached_bash_runner(
         .filter_map(|key| source_env.get(key).map(|value| (key.to_owned(), value.clone())))
         .collect();
     let env = runner_env_outside_service(minimal_env, &cgroup, &source_env);
-    let mut command = detached_runner_command(&invocation, &node_dirname(manifest_path), env, session_id);
+    let mut command = detached_runner_command(&invocation, &node_dirname(manifest_path), env, session_id, computer_use);
     let mut child = command.spawn()?;
     // Read the identity before the reaper starts: a runner that exits at once stays a zombie,
     // and its `/proc` entry stays readable, until it is reaped.

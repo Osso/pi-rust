@@ -358,3 +358,6 @@ mod part_6;
 
 #[path = "session_control_db/part_7.rs"]
 mod part_7;
+
+#[path = "session_control_db/computer_use.rs"]
+mod computer_use;

@@ -67,7 +67,8 @@ fn requested_session_name(context: &CommandContext<'_>) -> Result<Option<JsStrin
     }
 }
 
-fn find_admin_session(context: &CommandContext<'_>) -> Result<Option<JsObject>, JsString> {
+/// The listed session the frame's `sessionId` names; answers `not_found` and returns `None` otherwise.
+pub(super) fn find_admin_session(context: &CommandContext<'_>) -> Result<Option<JsObject>, JsString> {
     let sessions = visible_sessions(context)?;
     let Some(session) = session_for_frame(context.frame, &sessions) else {
         context.fail("not_found", "Session is not in the session directory");

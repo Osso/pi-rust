@@ -23,7 +23,7 @@ use crate::core::multi_agent_store::{
 use crate::core::runtime_process::{ProcessIdentity, is_process_identity_alive};
 use crate::core::session_control_db::{
     CreateMultiAgentChildWithRuntimeOwnershipResult, MultiAgentRuntimeOwnerIdentity, MultiAgentRuntimeOwnership,
-    read_multi_agent_agent, read_multi_agent_runtime_ownership, read_multi_agent_state,
+    read_multi_agent_agent, read_multi_agent_runtime_ownership, read_multi_agent_state, read_session_computer_use,
 };
 pub use crate::core::session_control_db::{
     DetachedJobOutcome, DetachedJobOwnershipIdentity, DetachedJobTerminalInput, DetachedJobTerminalOutput,
@@ -443,9 +443,14 @@ fn launch_detached_bash_job(
     let reserved = reserve_detached_job(options, DetachedJobAgentType::Bash)?;
     let artifacts = reserved.artifacts;
     let manifest_path = node_join(&artifacts.directory, "launch.json");
-    let process_identity =
-        crate::core::detached_bash_runner::launch_detached_bash_runner(&manifest_path, &options.owner_session_id, None)
-            .map_err(|error| DetachedJobError::Launch(error.message().clone()))?;
+    let computer_use = read_session_computer_use(&options.control_db_path, &options.session_path)?;
+    let process_identity = crate::core::detached_bash_runner::launch_detached_bash_runner(
+        &manifest_path,
+        &options.owner_session_id,
+        computer_use,
+        None,
+    )
+    .map_err(|error| DetachedJobError::Launch(error.message().clone()))?;
     let runner_pid = process_identity.pid;
     let manifest = bash_launch_manifest(options, input, &reserved.job_id, &artifacts);
     write_launch_manifest_or_kill_runner(options, &manifest_path, &manifest, runner_pid)?;

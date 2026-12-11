@@ -72,6 +72,7 @@ pub fn remove_sessions_metadata(
         &[
             "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
             "DELETE FROM session_network_access WHERE session_path = ?",
+            "DELETE FROM session_computer_use WHERE session_path = ?",
             "DELETE FROM session_metadata WHERE session_path = ?",
         ],
     )
@@ -80,6 +81,7 @@ pub fn remove_sessions_metadata(
 const DELETED_SESSION_PATH_ROWS: &[&str] = &[
     "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
     "DELETE FROM session_network_access WHERE session_path = ?",
+    "DELETE FROM session_computer_use WHERE session_path = ?",
     "DELETE FROM session_metadata WHERE session_path = ?",
     "DELETE FROM multi_agent_agents WHERE session_path = ?",
     "DELETE FROM multi_agent_runtime_owners WHERE session_path = ?",
@@ -175,6 +177,7 @@ fn relocate_session_control_data_in_transaction(
     relocate_rows_by_session_path(db, "session_metadata", old_session_path, new_session_path, now)?;
     relocate_rows_by_session_path(db, "session_sandbox_profiles", old_session_path, new_session_path, now)?;
     relocate_rows_by_session_path(db, "session_network_access", old_session_path, new_session_path, now)?;
+    relocate_rows_by_session_path(db, "session_computer_use", old_session_path, new_session_path, now)?;
     relocate_rows_by_session_path(db, "multi_agent_agents", old_session_path, new_session_path, now)?;
     relocate_multi_agent_runtime_owners(db, old_session_path, new_session_path)?;
     relocate_rows_by_session_path(

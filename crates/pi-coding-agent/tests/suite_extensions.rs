@@ -14,6 +14,8 @@ pub mod extension_session_read_view;
 pub mod bwrap_profiles;
 #[path = "bwrap_repin.rs"]
 pub mod bwrap_repin;
+#[path = "computer_use_tools.rs"]
+pub mod computer_use_tools;
 
 #[path = "bundled_commands.rs"]
 pub mod bundled_commands;

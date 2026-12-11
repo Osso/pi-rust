@@ -363,7 +363,7 @@ impl AgentTool for BashTool {
         on_update: AgentToolUpdateCallback,
         _execution: Option<pi_agent_core::harness::types::AgentToolExecutionContext>,
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
-        self.execute_with_session(tool_call_id, params, signal, on_update, JsString::default())
+        self.execute_with_session(tool_call_id, params, signal, on_update, ToolSession::default())
     }
 }
 
@@ -374,7 +374,7 @@ impl BashTool {
         params: JsValue,
         signal: Option<AbortSignal>,
         on_update: AgentToolUpdateCallback,
-        session_id: JsString,
+        session: ToolSession,
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         let cwd = self.cwd.clone();
         let operations = Arc::clone(&self.operations);
@@ -397,7 +397,7 @@ impl BashTool {
                     configured_detach,
                     detach_registry,
                     background_jobs,
-                    session_id,
+                    session,
                 },
                 tool_call_id,
                 params,
@@ -418,7 +418,14 @@ struct BashExecutionOptions {
     configured_detach: Option<BashDetachOptions>,
     detach_registry: Option<Arc<ToolDetachRegistry>>,
     background_jobs: Option<Arc<BashBackgroundJobs>>,
-    session_id: JsString,
+    session: ToolSession,
+}
+
+/// The calling session's ID and computer use flag; empty and off without an extension context.
+#[derive(Default)]
+struct ToolSession {
+    id: JsString,
+    computer_use: bool,
 }
 
 fn resolve_spawn_context(
@@ -437,10 +444,11 @@ fn resolve_spawn_context(
         Some(spawn_hook) => spawn_hook(base).map_err(|error| ToolError::new(error.message))?,
         None => base,
     };
-    spawn_context.env.extend(
-        crate::utils::shell::tool_context_env(options.session_id.clone(), "bash")
-            .map(|(name, value)| (name, Some(value))),
-    );
+    spawn_context.env.extend(crate::utils::shell::tool_context_env(
+        options.session.id.clone(),
+        "bash",
+        options.session.computer_use,
+    ));
     Ok((spawn_context, timeout))
 }
 
@@ -621,10 +629,7 @@ pub fn create_bash_tool_definition(cwd: impl Into<JsString>, options: BashToolOp
         let cwd = cwd.clone();
         Box::pin(async move {
             if params.get("host").is_some() {
-                let detach = tool.detach_registry.clone().map(|registry| RemoteToolDetach {
-                    registry,
-                    tool_call_id: JsString::from(tool_call_id.as_str()),
-                });
+                let detach = remote_bash_detach(&tool, &tool_call_id);
                 if let Some(result) = execute_remote_bash(ctx.as_ref(), &params, cwd, signal.as_ref(), detach).await? {
                     return Ok(result);
                 }
@@ -633,12 +638,9 @@ pub fn create_bash_tool_definition(cwd: impl Into<JsString>, options: BashToolOp
                     arguments.shift_remove("host");
                 }
             }
-            let session_id = match ctx {
-                Some(ctx) => ctx.session_manager()?.get_session_id(),
-                None => JsString::default(),
-            };
+            let session = read_tool_session(ctx.as_ref())?;
             let on_update = on_update.unwrap_or_else(|| Arc::new(|_| Ok(())));
-            tool.execute_with_session(tool_call_id, params, signal, on_update, session_id)
+            tool.execute_with_session(tool_call_id, params, signal, on_update, session)
                 .await
                 .map_err(HandlerError::from)
         })
@@ -648,6 +650,25 @@ pub fn create_bash_tool_definition(cwd: impl Into<JsString>, options: BashToolOp
     definition.render_call = Some(Arc::new(render_call));
     definition.render_result = Some(Arc::new(render_result));
     definition
+}
+
+/// Lets the detach registry move a remote bash call to the background, when a registry exists.
+fn remote_bash_detach(tool: &BashTool, tool_call_id: &str) -> Option<RemoteToolDetach> {
+    tool.detach_registry.clone().map(|registry| RemoteToolDetach {
+        registry,
+        tool_call_id: JsString::from(tool_call_id),
+    })
+}
+
+/// The calling session's ID and computer use flag, read now so a toggle applies to this call.
+fn read_tool_session(ctx: Option<&ExtensionContext>) -> Result<ToolSession, HandlerError> {
+    let Some(ctx) = ctx else {
+        return Ok(ToolSession::default());
+    };
+    Ok(ToolSession {
+        id: ctx.session_manager()?.get_session_id(),
+        computer_use: ctx.is_computer_use_enabled()?,
+    })
 }
 
 fn bash_prompt_guidelines() -> Vec<JsString> {
