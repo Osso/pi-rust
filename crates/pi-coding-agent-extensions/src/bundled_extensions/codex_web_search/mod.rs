@@ -3,7 +3,8 @@
 
 use super::hosted_deadline::{format_timeout, spawn_deadline};
 use super::hosted_request::{
-    complete_hosted_request, required_trimmed_param, resolve_hosted_request_auth, single_prompt_context,
+    complete_hosted_request, required_trimmed_param, resolve_hosted_model, resolve_hosted_request_auth,
+    single_prompt_context,
 };
 use std::sync::Arc;
 
@@ -126,12 +127,11 @@ async fn execute_web_search(
     timeout_ms: u64,
 ) -> Result<JsString, HandlerError> {
     let query = required_trimmed_param(params, "query", "web_search query is required")?;
-    let Some(model) = ctx.model()? else {
-        return Err(HandlerError::new("web_search requires an OpenAI Responses model"));
-    };
-    if !is_openai_hosted_web_search_model(Some(&model)) {
-        return Err(HandlerError::new("web_search requires an OpenAI Responses model"));
-    }
+    let model = resolve_hosted_model(
+        ctx,
+        is_openai_hosted_web_search_model,
+        "web_search needs an OpenAI Responses model as defaultModel or in enabledModels",
+    )?;
     let auth = resolve_hosted_request_auth(ctx, &model).await?;
     run_search_with_timeout(
         WebSearchRequest {

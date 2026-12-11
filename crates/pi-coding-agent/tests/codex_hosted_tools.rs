@@ -113,6 +113,46 @@ async fn selected_image_model(settings: json::JsValue) -> (String, String, Optio
     selected.lock().unwrap().clone().expect("selected request model")
 }
 
+/// The provider and model id that `web_search` sends its search to when the session runs a
+/// Chat Completions model, given `settings` and a logged-in `openai-codex` account.
+async fn selected_web_search_model(settings: json::JsValue) -> (String, String) {
+    let selected = Arc::new(Mutex::new(None));
+    let capture = Arc::clone(&selected);
+    let run_search: RunWebSearch = Arc::new(move |request: WebSearchRequest, _ctx| {
+        *capture.lock().unwrap() = Some((request.model.provider, request.model.id));
+        Box::pin(async { Ok(JsString::from("results")) })
+    });
+    let runtime = create_extension_runtime();
+    let options = WebSearchToolOptions {
+        run_search: Some(run_search),
+        timeout_ms: None,
+    };
+    let extension = load_web_search(&runtime, options).await;
+    let mut options = HarnessOptions::new("/repo");
+    options.model = Some(model_with("openai-completions", "proxy"));
+    options.settings = Some(settings.as_object().expect("settings object").clone());
+    options.auth = oauth_auth("openai-codex", "test-key");
+    let harness = Harness::new(vec![extension.clone()], runtime, options).await;
+    let tool = extension
+        .read()
+        .tools
+        .get("web_search")
+        .expect("web_search tool")
+        .definition
+        .clone();
+    let result = (tool.execute)(
+        "call-1".to_owned(),
+        json!({"query": "pi"}),
+        None,
+        None,
+        Some(harness.context()),
+    )
+    .await
+    .expect("execute web search");
+    assert_eq!(text_of(&result), "results");
+    selected.lock().unwrap().clone().expect("selected search model")
+}
+
 fn gated_web_search_refresh(
     refresh_started: Arc<Mutex<Option<tokio::sync::oneshot::Sender<()>>>>,
     refresh_release: Arc<Mutex<Option<tokio::sync::oneshot::Receiver<()>>>>,

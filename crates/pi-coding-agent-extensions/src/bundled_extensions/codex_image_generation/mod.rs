@@ -3,7 +3,8 @@
 
 use super::hosted_deadline::{format_timeout, spawn_deadline};
 use super::hosted_request::{
-    complete_hosted_request, required_trimmed_param, resolve_hosted_request_auth, single_prompt_context,
+    complete_hosted_request, required_trimmed_param, resolve_hosted_model, resolve_hosted_request_auth,
+    single_prompt_context,
 };
 use std::sync::Arc;
 
@@ -94,60 +95,11 @@ fn is_function_image_generation_tool(value: &Value) -> bool {
 }
 
 fn resolve_image_generation_model(ctx: &ExtensionContext) -> Result<Model, HandlerError> {
-    if let Some(model) = ctx.model()?
-        && is_openai_hosted_image_generation_model(Some(&model))
-    {
-        return Ok(model);
-    }
-
-    let configured = configured_image_model_references(ctx)?;
-    let available = ctx.model_registry()?.get_available().map_err(HandlerError::from)?;
-    find_configured_image_model(&configured, &available).ok_or_else(|| {
-        HandlerError::new(
-            "image_gen needs a logged-in Codex model as defaultModel or in enabledModels (pi login openai-codex)",
-        )
-    })
-}
-
-fn find_configured_image_model(configured: &[JsString], available: &[Model]) -> Option<Model> {
-    for reference in configured {
-        let Some(model) = available.iter().find(|model| {
-            is_openai_hosted_image_generation_model(Some(model))
-                && format_available_model_reference(model) == *reference
-        }) else {
-            continue;
-        };
-        return Some(model.clone());
-    }
-    None
-}
-
-fn configured_image_model_references(ctx: &ExtensionContext) -> Result<Vec<JsString>, HandlerError> {
-    let Some(settings) = ctx.settings_manager()? else {
-        return Ok(vec![JsString::from("undefined/undefined")]);
-    };
-    let settings = settings.lock().expect("settings manager lock poisoned");
-    let provider = settings
-        .get_default_provider()
-        .cloned()
-        .unwrap_or_else(|| JsString::from("undefined"));
-    let model = settings
-        .get_default_model()
-        .cloned()
-        .unwrap_or_else(|| JsString::from("undefined"));
-    let mut references = vec![format_model_reference(&provider, &model)];
-    references.extend(settings.get_enabled_models().unwrap_or_default());
-    Ok(references)
-}
-
-fn format_model_reference(provider: &JsString, model: &JsString) -> JsString {
-    JsString::join([provider, model], "/")
-}
-
-fn format_available_model_reference(model: &Model) -> JsString {
-    let provider = JsString::from(model.provider.clone());
-    let id = JsString::from(model.id.clone());
-    format_model_reference(&provider, &id)
+    resolve_hosted_model(
+        ctx,
+        is_openai_hosted_image_generation_model,
+        "image_gen needs a logged-in Codex model as defaultModel or in enabledModels (pi login openai-codex)",
+    )
 }
 
 async fn execute_image_generation(

@@ -134,7 +134,10 @@ async fn web_search_validates_query_and_model() {
     )
     .await
     .unwrap_err();
-    assert_eq!(error.message, "web_search requires an OpenAI Responses model");
+    assert_eq!(
+        error.message,
+        "web_search needs an OpenAI Responses model as defaultModel or in enabledModels"
+    );
     assert!(!*called.lock().unwrap());
 
     let error = (tool.execute)(
@@ -147,6 +150,32 @@ async fn web_search_validates_query_and_model() {
     .await
     .unwrap_err();
     assert_eq!(error.message, "web_search query is required");
+}
+
+#[tokio::test(start_paused = true)]
+async fn web_search_from_a_chat_completions_model_uses_the_configured_default_responses_model() {
+    assert_eq!(
+        selected_web_search_model(json!({
+            "defaultProvider": "openai-codex",
+            "defaultModel": "gpt-6-astra",
+            "enabledModels": ["openai-codex/gpt-6.1-terra"]
+        }))
+        .await,
+        ("openai-codex".to_owned(), "gpt-6-astra".to_owned())
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn web_search_from_a_chat_completions_model_uses_the_first_enabled_responses_model() {
+    assert_eq!(
+        selected_web_search_model(json!({
+            "defaultProvider": "proxy",
+            "defaultModel": "muse-ember-1.1",
+            "enabledModels": ["proxy/muse-ember-1.1", "openai-codex/gpt-6.1-terra"]
+        }))
+        .await,
+        ("openai-codex".to_owned(), "gpt-6.1-terra".to_owned())
+    );
 }
 
 #[tokio::test(start_paused = true)]

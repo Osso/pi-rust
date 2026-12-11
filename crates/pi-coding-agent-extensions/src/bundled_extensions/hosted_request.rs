@@ -46,6 +46,49 @@ pub(super) async fn resolve_hosted_request_auth(
     }
 }
 
+/// The current model when `is_hosted` accepts it; else the first configured model that `is_hosted`
+/// accepts and that has credentials: `defaultProvider/defaultModel`, then `enabledModels` in order.
+/// Without one, fail with `missing`.
+pub(super) fn resolve_hosted_model(
+    ctx: &ExtensionContext,
+    is_hosted: fn(Option<&Model>) -> bool,
+    missing: &str,
+) -> Result<Model, HandlerError> {
+    if let Some(model) = ctx.model()?
+        && is_hosted(Some(&model))
+    {
+        return Ok(model);
+    }
+    let configured = configured_model_references(ctx)?;
+    let available = ctx.model_registry()?.get_available().map_err(HandlerError::from)?;
+    configured
+        .iter()
+        .find_map(|reference| {
+            available
+                .iter()
+                .find(|model| is_hosted(Some(model)) && available_model_reference(model) == *reference)
+        })
+        .cloned()
+        .ok_or_else(|| HandlerError::new(missing))
+}
+
+fn configured_model_references(ctx: &ExtensionContext) -> Result<Vec<JsString>, HandlerError> {
+    let Some(settings) = ctx.settings_manager()? else {
+        return Ok(Vec::new());
+    };
+    let settings = settings.lock().expect("settings manager lock poisoned");
+    let mut references = Vec::new();
+    if let (Some(provider), Some(model)) = (settings.get_default_provider(), settings.get_default_model()) {
+        references.push(JsString::join([provider, model], "/"));
+    }
+    references.extend(settings.get_enabled_models().unwrap_or_default());
+    Ok(references)
+}
+
+fn available_model_reference(model: &Model) -> JsString {
+    JsString::from(format!("{}/{}", model.provider, model.id))
+}
+
 /// A context holding one user `prompt` under `system_prompt`.
 pub(super) fn single_prompt_context(system_prompt: &str, prompt: JsString) -> Context {
     Context {
