@@ -4,7 +4,7 @@ Match the inline frozen `interactive-mode.ts:5447–5507` at the [common pin](..
 
 ## Contract
 
-- Read the editor command; an empty command warns and returns. Read expanded editor text when available, otherwise ordinary text.
+- Read the editor command: the `externalEditor` setting, else `$VISUAL`, else `$EDITOR`; there is no built-in default editor. An empty command warns `No editor configured. Set externalEditor in settings.json or $VISUAL/$EDITOR.` and returns without starting anything (QA r142 F2; `interactive_crash::no_external_editor::external_editor_without_any_configured_editor_warns_and_keeps_the_draft`). The extension editor keeps its own platform default ([extension-editor.md](extension-editor.md)). Read expanded editor text when available, otherwise ordinary text.
 - Join `os.tmpdir()` with exactly `pi-editor-${Date.now()}.pi.md`; no private directory or `prompt.md` lifecycle.
 - Inside the protected flow, write UTF-8 content before stopping the TUI. Emit the literal launch/resume banner, split the command on spaces preserving empty arguments, and asynchronously spawn with inherited stdio.
 - An editor that cannot start (for example not found or not executable) leaves editor content unchanged and reports one error, `External editor failed: could not start <command>: <reason>` (Supervisor answer to an ask_questions request, 2026-12-07). An editor that starts and then exits nonzero or by signal leaves editor content unchanged and adds no failure diagnostic. On status0, read UTF-8 and remove exactly one trailing newline before replacing content.

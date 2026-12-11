@@ -313,16 +313,17 @@ impl SettingsManager {
         self.save();
     }
 
+    /// The `externalEditor` setting, else `$VISUAL`, else `$EDITOR`; empty when none is set, so
+    /// the caller can tell the user how to configure one.
     pub fn get_external_editor_command(&self) -> JsString {
         let configured = self.settings.get("externalEditor").and_then(Value::as_string);
         if let Some(configured) = configured.filter(|value| !value.trim().is_empty()) {
             return configured.clone();
         }
-        let environment_editor = ["VISUAL", "EDITOR"]
+        ["VISUAL", "EDITOR"]
             .into_iter()
-            .find_map(|name| pi_js_compat::process_env::get(name).filter(|value| !value.is_empty()));
-        let default = if cfg!(target_os = "windows") { "notepad" } else { "nano" };
-        environment_editor.map_or_else(|| default.into(), Into::into)
+            .find_map(|name| pi_js_compat::process_env::get(name).filter(|value| !value.is_empty()))
+            .map_or_else(JsString::default, Into::into)
     }
 
     pub fn set_hide_thinking_block(&mut self, hide: bool) {

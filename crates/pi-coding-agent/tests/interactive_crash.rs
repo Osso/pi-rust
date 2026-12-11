@@ -718,3 +718,5 @@ pub mod shared_executable_script;
 
 #[path = "interactive_crash/external_editor_draft.rs"]
 mod external_editor_draft;
+#[path = "interactive_crash/no_external_editor.rs"]
+mod no_external_editor;
