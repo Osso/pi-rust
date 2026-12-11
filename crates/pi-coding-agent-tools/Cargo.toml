@@ -16,11 +16,11 @@ pi-js-compat = { version = "=0.0.0", path = "../pi-js-compat", features = ["rusq
 indexmap = { version = "=2.14.2", features = ["serde"] }
 pi-tui = { version = "=0.0.0", path = "../pi-tui" }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = { version = "=1.0.151", features = ["preserve_order", "float_roundtrip", "raw_value"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 regex = "=1.13.1"
 gethostname = "=1.1.0"
 getrandom = "=0.4.3"
-url = "=2.5.8"
+url = "=2.5.9"
 tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "process", "io-util", "io-std", "fs", "signal", "net"] }
 notify = "=8.2.0"
 rustix = { version = "=1.1.5", features = ["fs", "process"] }

@@ -29,7 +29,7 @@ indexmap = { version = "=2.14.2", features = ["serde"] }
 pi-tui = { version = "=0.0.0", path = "../pi-tui" }
 serde = { version = "=1.0.229", features = ["derive"] }
 secrets-broker-client = { git = "https://github.com/Osso/secrets-broker-client.git", rev = "5e94c2c731ee2bf19a5e6c54f217a514d380b5e8" }
-serde_json = { version = "=1.0.151", features = ["preserve_order", "float_roundtrip", "raw_value"] }
+serde_json = { version = "=1.0.157", features = ["preserve_order", "float_roundtrip", "raw_value"] }
 regex = "=1.13.1"
 gethostname = "=1.1.0"
 # Frozen codex-usage all-account reset labels use America/Chicago, independent of host TZ.
@@ -37,7 +37,7 @@ jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-s
 # Local-time label timestamps in the session tree selector.
 # `Math.random()` jitter between Supervisor request attempts.
 getrandom = "=0.4.3"
-url = "=2.5.8"
+url = "=2.5.9"
 tokio = { version = "=1.53.3", features = ["rt", "macros", "time", "sync", "process", "io-util", "io-std", "fs", "net", "signal"] }
 notify = "=8.2.0"
 # Same photon-rs release and transitive `image` stack as the WASM build behind @silvia-odwyer/photon-node 0.3.4.

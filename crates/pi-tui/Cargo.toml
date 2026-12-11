@@ -19,7 +19,7 @@ unicode-segmentation = "=1.13.3"
 regex = "=1.13.1"
 # Serializes marked tokens and exact TUI debug-dump JSON payloads.
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.151"
+serde_json = "=1.0.157"
 # ICU4X word segmentation: dictionary/LSTM behavior matching Intl.Segmenter.
 icu_segmenter = "=2.3.0"
 # Async file suggestions, cancellation, and Unix terminal resize signal delivery.

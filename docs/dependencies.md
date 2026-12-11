@@ -35,7 +35,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `indexmap = 2.14.2` — lossless JSON objects retain UTF-16 key identity, first insertion slots, and last-value-wins duplicate replacement; reuses the already-locked ordered map rather than custom bookkeeping.
 - `ryu-js = 1.0.3` (exact `=1.0.3`; Apache-2.0 OR BSL-1.0; MSRV 1.71) — boa-dev ECMAScript shortest binary64 decimal formatter. `Buffer::format` replaces Rust Display plus custom decimal thresholds after same-bit Node RED on the halfway tie `2.9802322387695312e-8`; shared JSON/coercion use that formatter. Published source/API inspected locally; no global serde feature changes.
 - `serde = 1.0.229` — `serialize`/`serialize_option` preserve binary64 numeric meaning using representable integer storage or f64, not byte-exact JavaScript decimal text. Development-only `derive` exercises actual `serialize_with` field attributes.
-- `serde_json = 1.0.151` (`preserve_order`, `raw_value`) — raw fragments implement lossless UTF-16 serde for shared `JsString`/`JsValue`; `js_number_value` builds numeric-semantic `Value`s (exact i64/u64 integers where representable, f64 otherwise, `null` for non-finite) for extension tool details; `js_json` reproduces V8 `JSON.parse` messages/`JSON.stringify` key order and needs `preserve_order` so object key order survives parsing in a standalone build.
+- `serde_json = 1.0.157` (`preserve_order`, `raw_value`) — raw fragments implement lossless UTF-16 serde for shared `JsString`/`JsValue`; `js_number_value` builds numeric-semantic `Value`s (exact i64/u64 integers where representable, f64 otherwise, `null` for non-finite) for extension tool details; `js_json` reproduces V8 `JSON.parse` messages/`JSON.stringify` key order and needs `preserve_order` so object key order survives parsing in a standalone build.
 - `jiff = 0.2.38` (`std`, `tz-system`, `tzdb-zoneinfo`) — resolves local offsets and IANA `TZ` names for zone-less `Date.parse` and approved en-US local-date formatting, including DST gaps/folds. Zoneinfo lookup is required in production; without it a named `TZ` may resolve to UTC.
 - `icu_collator = 2.3.1` (`compiled_data`) and `icu_locale_core = 2.3.0` — existing UTF-8 `String.prototype.localeCompare` / `Intl.Collator` ordering with the host locale, shared by `pi-coding-agent`, `pi-agent-core`, and `pi-tui`.
 - `rust_icu_ucol = 5.8.0` and `rust_icu_ustring = 5.8.0` (exact) — safe ICU4C UTF-16 collation for raw catalog IDs, retaining unpaired surrogate code units. ICU4X's UTF-16 API replaces these units and does not preserve raw UTF-16 ordering. The existing UTF-8 backend is unchanged; there is no backend fallback. Build prerequisites: system ICU4C development headers/libraries, pkg-config, Clang/libclang for bindgen; runtime requires matching ICU4C shared libraries. Development host: ICU4C 78.3. No host package/service changes accompany this slice.
@@ -68,7 +68,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `pi-agent-core = { version = "=0.0.0", path = "../pi-agent-core" }` — supplies the typed `ThinkingLevel` used by the direct-module default constant and the shared `format_size` implementation used by coding-agent's package-visible wrapper. Request `13185` changes no dependency version or lock entry.
 - `serde = 1.0.229` — exposes the typed serialization contract used by RPC JSONL records and `GitSource` wire values (`derive` feature).
 - `tempfile = 3.27.0` (exact `=3.27.0`) — runtime use is in `pi-coding-agent-storage` (private session-history spool directories and atomic remote-grant writes) and `pi-coding-agent-extensions` (Claude bridge account-profile writes); every other crate uses it only in tests.
-- `serde_json = 1.0.151` (exact `=1.0.151`; `preserve_order`, `float_roundtrip`, `raw_value`) — `raw_value` emits lossless receipt/unknown-summary JSON tokens without projecting escaped UTF-16 through `Value`; generic serde wrappers remain checked, not lossless. Also produces compact semantic JSON before the LF record delimiter, represents parsed frontmatter values, preserves insertion order for byte-identical `settings.json` output (`js_json::stringify_pretty`), and keeps session-entry key order and decimal floats byte-compatible with TypeScript `JSON.stringify`/`JSON.parse`.
+- `serde_json = 1.0.157` (exact `=1.0.157`; `preserve_order`, `float_roundtrip`, `raw_value`) — `raw_value` emits lossless receipt/unknown-summary JSON tokens without projecting escaped UTF-16 through `Value`; generic serde wrappers remain checked, not lossless. Also produces compact semantic JSON before the LF record delimiter, represents parsed frontmatter values, preserves insertion order for byte-identical `settings.json` output (`js_json::stringify_pretty`), and keeps session-entry key order and decimal floats byte-compatible with TypeScript `JSON.stringify`/`JSON.parse`.
 - `indexmap = 2.14.2` — insertion-ordered `IndexMap` for unknown CLI flags, Bash environment properties, and the `pi-coding-agent-core` tool registry. Bash environment properties retain explicit undefined values and use the existing JS own-key authority for validation order. The registry preserves JavaScript `Map` order when refreshing active tools. No version, feature, or lock change.
 - `regex = 1.13.1` (exact) — editor paste-marker and autocomplete trigger/debounce patterns. The later-only LaTeX renderer is removed in Q2.
 - `utils::chalk` needs no dependency: `std::io::IsTerminal` supplies TTY detection, replacing `node:tty`.
@@ -76,7 +76,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `getrandom = 0.4.3` — fills the `Math.random()` jitter between Supervisor request attempts in `supervisor::client` and the `randomBytes(8)` suffix of `pi-bash-*.log` full-output files in `core::bash_executor`.
 - `sha2 = 0.10.9` — computes the detached-job output SHA-256 (`createHash("sha256")`) in `core::detached_job_runner` and the launch-manifest checksum in `core::detached_bash_runner`.
 - `serde_yaml_ng = 0.10.0` — parses YAML frontmatter in `utils::frontmatter`.
-- `url = 2.5.8` — parses WHATWG URLs in `utils::git` and `file://` paths in `utils::paths`.
+- `url = 2.5.9` — parses WHATWG URLs in `utils::git` and `file://` paths in `utils::paths`.
 - `percent-encoding = 2.3.2` — decodes percent-encoded URL components in `utils::git` and `utils::paths`.
 - `tokio = 1.53.3` (`rt`, `macros`, `time`, `sync`, `process`, `io-util`, `io-std`, `fs`) — provides async sleep, cancellation, process I/O for `utils::{sleep, abort, child_process}`, and the stdin/stdout line read behind `main::prompt_confirm`.
 - `notify = 8.2.0` — provides the platform file watcher behind `utils::fs_watch`.
@@ -105,9 +105,9 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `regress = 0.12.0` (exact; `utf16`) — ECMAScript validation patterns compiled from raw UTF-16 units and matched with Unicode UTF-16 or non-Unicode UCS-2 backends according to frozen flags, including lone surrogates, backreferences and lookbehind.
 - `regex = 1.13.1` — case-insensitive (`(?i)`) provider error classification for `utils/overflow.ts` and `utils/retry.ts`, replacing JavaScript `RegExp(..., "i")`.
 - `serde = 1.0.229` — derives the diagnostics wire records and diagnostic-code enum.
-- `serde_json = 1.0.151` — carries JSON-shaped thrown values, optional diagnostic details, and streaming-parse results; the `preserve_order` feature keeps TypeScript object insertion order (`indexmap` is its transitive implementation) and `float_roundtrip` parses decimal JSON floats with the same correctly-rounded result as JavaScript `JSON.parse`.
+- `serde_json = 1.0.157` — carries JSON-shaped thrown values, optional diagnostic details, and streaming-parse results; the `preserve_order` feature keeps TypeScript object insertion order (`indexmap` is its transitive implementation) and `float_roundtrip` parses decimal JSON floats with the same correctly-rounded result as JavaScript `JSON.parse`.
 - `indexmap = 2.14.2` — direct use for `AiGatewayUniversalRequest.headers`, whose insertion order is observable in the `binding.run()` argument (TypeScript builds it as a plain object).
-- `url = 2.5.8` — parses manual OAuth redirect input, validates/normalizes verification URIs, and builds authorize/token query strings with `URLSearchParams`-compatible encoding.
+- `url = 2.5.9` — parses manual OAuth redirect input, validates/normalizes verification URIs, and builds authorize/token query strings with `URLSearchParams`-compatible encoding.
 - `tokio = 1.53.3` (`io-util`, `macros`, `net`, `rt`, `sync`, `time`; dev adds `rt-multi-thread`, `test-util`) — `Notify` for `EventStream`, timers/cancellation for abort, retry, and OAuth polling, the loopback TCP listener behind the OAuth callback servers, and TCP/WebSocket transport for Codex.
 - `reqwest = 0.13.5` (default features: rustls/aws-lc TLS, HTTP/2) — default `Fetch` implementation replacing `globalThis.fetch`.
 - `tokio-tungstenite = 0.30.0` (`rustls-tls-webpki-roots`) — Codex WebSocket transport, including header-carrying handshakes and ping/close control frames.
@@ -115,7 +115,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `zstd = 0.14.3` — compresses Codex SSE request bodies at the source's level 3.
 - `getrandom = 0.4.3` — fills native `crypto.randomUUID()` v4 and retry-jitter bytes from the OS. UUIDv7 belongs to agent-core, not AI.
 - `httpdate = 1.0.3` (pi-ai dev-dependency) — formats HTTP-date `Retry-After` headers in retry tests.
-- `url = 2.5.8` — parses target and proxy URLs for `utils::node_http_proxy` with WHATWG-compatible host/port/protocol semantics; also normalizes AI Gateway request paths (`cloudflare-gateway-binding`).
+- `url = 2.5.9` — parses target and proxy URLs for `utils::node_http_proxy` with WHATWG-compatible host/port/protocol semantics; also normalizes AI Gateway request paths (`cloudflare-gateway-binding`).
 - `sha2 = 0.10.9` — computes the PKCE S256 code challenge.
 - The Anthropic Messages adapter adds no dependency: its private `@anthropic-ai/sdk` 0.91.1 request path (URL, headers, JSON body, status errors) is built with the existing `serde_json`, `tokio`, and `tokio-util` contracts.
 - `rsa = 0.9.10` (`pem`, `sha2`) — RS256-signs the Google service-account JWT assertion for the Vertex ADC token exchange.
@@ -126,7 +126,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `pi-ai` (path, `=0.0.0`) — supplies the message/model/context/event-stream contracts, JSON streaming parser, and (for the agent loop) tool-argument validation shared with the provider layer.
 - `getrandom = 0.4.3` (exact) — OS entropy for frozen `agent-core/harness/session/uuid.ts`; UUIDv7 implementation and tests live in agent-core. [Boundary/gap](porting/traceability/uuid.md).
 - `serde = 1.0.229` — derives the agent event, message, and tool-result wire records.
-- `serde_json = 1.0.151` (`preserve_order`) — carries JSON-shaped tool arguments/details and preserves TypeScript object insertion order in proxy request bodies.
+- `serde_json = 1.0.157` (`preserve_order`) — carries JSON-shaped tool arguments/details and preserves TypeScript object insertion order in proxy request bodies.
 - `tokio = 1.53.3` (`macros`, `rt`, `sync`, `time`, `fs`, `process`, `io-util`) — runs the agent loop, event stream notifications, scripted-stream tests, and the node execution environment's async filesystem/process I/O.
 - `rustix = 1.1.5` (`process`, exact) — kills shell process groups with SIGKILL for timeout, abort, and cleanup without `unsafe` or libc.
 - Q9 moves `icu_normalizer = 2.3.0` (exact, `compiled_data`, no default features) from `pi-agent-core` to `pi-coding-agent`: NFC/NFD/NFKC/NFKD normalization belongs to the rehomed fuzzy-edit and read-path primitives. ICU4X scalar runs preserve lone-surrogate boundaries.
@@ -144,7 +144,7 @@ The harness events, messages, reducer, and orchestration-type slices add no runt
 - `regex = 1.13.1` (exact) — compiles the Unicode-property and whitespace patterns ported verbatim from `latex` (`\p{L}`, `\p{N}`, script spacing, environment row splitting), plus the editor paste-marker and autocomplete trigger/debounce patterns.
 - `fancy-regex = 0.16.2` (exact) — executes the marked 18.0.5 grammar ported into `components::markdown::lexer`, which needs lookaround and backreferences that `regex` rejects.
 - `serde = 1.0.229` (exact, `derive`) — serializes marked tokens and cursor positions.
-- `serde_json = 1.0.151` (exact) — emits the frozen TUI debug-dump JSON fields and terminal output.
+- `serde_json = 1.0.157` (exact) — emits the frozen TUI debug-dump JSON fields and terminal output.
 - `icu_segmenter = 2.3.0` (exact, default `compiled_data`/`auto`) — dictionary/LSTM word segmentation behind `word_navigation`, chosen as the pure-Rust mapping of `Intl.Segmenter` (decision 2026-10-18; dictionary-word deviations documented in the traceability doc).
 - `tokio = 1.53.3` (`process`, `rt`, `sync`, `io-util`, `macros`, `signal`; dev adds `rt-multi-thread`, `time`) — spawns `fd` asynchronously, drives autocomplete cancellation/select branches and editor futures/timers, and delivers Unix SIGWINCH events so unchanged terminal dimensions can still request a redraw.
 - `tempfile = 3.27.0` (development) — creates isolated directory trees and symlinks for autocomplete tests.
@@ -163,7 +163,7 @@ The harness events, messages, reducer, and orchestration-type slices add no runt
 
 ## Development
 
-- `serde_json = 1.0.151` — typed protocol/RPC/truncation/harness-error/metadata/resource/auth/config-value messages.
+- `serde_json = 1.0.157` — typed protocol/RPC/truncation/harness-error/metadata/resource/auth/config-value messages.
 
 
 Session-name v15 slice adds no dependencies. `pi-js-compat` supplies JS whitespace/trim and UTF-16 slicing with Node SQLite UTF-8 replacement semantics for generated session titles.
