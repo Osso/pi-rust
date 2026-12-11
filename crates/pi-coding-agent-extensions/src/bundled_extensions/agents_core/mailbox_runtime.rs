@@ -10,7 +10,6 @@ use pi_js_compat::{
     js_json::{self, JsString, JsValue as Value},
 };
 use serde::Deserialize;
-use serde_json::json as schema_json;
 
 use crate::core::extensions::types::{ExtensionApi, ExtensionContext, HandlerError};
 use crate::core::multi_agent_store::{
@@ -30,10 +29,12 @@ use super::tool_results::{error_tool_result, tool_result};
 
 mod lifecycle_mirror;
 mod runtime_enqueue;
+mod schemas;
 use runtime_enqueue::{
     enqueue_lifecycle_runtime_mailbox_message, enqueue_runtime_mailbox_store_message, enqueue_runtime_session_message,
     mark_failed_mailbox_transport_message,
 };
+pub use schemas::{contact_parent_schema, send_agent_message_schema};
 
 pub use lifecycle_mirror::{RuntimeLifecycleMirror, mirror_pending_lifecycle_runtime_mailbox_messages};
 
@@ -59,82 +60,6 @@ pub struct ContactParentParams {
     pub file_refs: Option<Value>,
     pub message: JsString,
     pub thread_id: Option<JsString>,
-}
-
-pub fn contact_parent_schema() -> serde_json::Value {
-    schema_json!({
-        "type": "object",
-        "required": [
-            "body"
-        ],
-        "properties": {
-            "body": {
-                "type": "string",
-                "minLength": 1,
-                "pattern": "\\S",
-                "description": "Required nonblank message body, sent verbatim. Independent of assistant text or reasoning."
-            },
-            "fileRefs": {
-                "type": "array",
-                "items": file_reference_schema(),
-                "description": "Optional file references to attach."
-            },
-            "threadId": {
-                "type": "string",
-                "description": "Optional thread identifier for conversation correlation."
-            }
-        },
-        "additionalProperties": false
-    })
-}
-
-fn file_reference_schema() -> serde_json::Value {
-    schema_json!({
-        "type": "object",
-        "required": [
-            "path"
-        ],
-        "properties": {
-            "path": {
-                "type": "string"
-            },
-            "label": {
-                "type": "string"
-            }
-        }
-    })
-}
-
-/// `contact_parent` fields followed by the target fields in schema order.
-pub fn send_agent_message_schema() -> serde_json::Value {
-    let mut schema = contact_parent_schema();
-    schema["required"]
-        .as_array_mut()
-        .expect("contact_parent schema has a required array")
-        .push("toAgentId".into());
-    let properties = schema["properties"]
-        .as_object_mut()
-        .expect("contact_parent schema has properties");
-    for (name, description) in [
-        (
-            "toAgentId",
-            "Target agent ID, or 'main' when sending to another session's main thread.",
-        ),
-        (
-            "toHost",
-            "Target hostname or user@host federated address for a session on another host or user; requires toSessionId. Omit for local delivery.",
-        ),
-        (
-            "toSessionId",
-            "Optional target session ID for direct cross-session mailbox delivery.",
-        ),
-    ] {
-        properties.insert(
-            name.to_owned(),
-            serde_json::json!({ "type": "string", "description": description }),
-        );
-    }
-    schema
 }
 
 fn mailbox_kind(kind: MailboxMessageKindValue) -> RuntimeMailboxMessageKind {
@@ -385,19 +310,7 @@ fn deliver_sent_agent_message(
         None => enqueue_runtime_mailbox_store_message(store, message, ctx)?,
     };
     if !delivered {
-        let failed_message = mark_failed_mailbox_transport_message(store, message)?;
-        let prefix = if params.to_session_id.is_some() {
-            "Could not send runtime session message to "
-        } else {
-            "Could not send agent message to "
-        };
-        let error = JsString::from(prefix)
-            + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
-            + ": runtime mailbox transport is unavailable.";
-        return Ok(error_tool_result(
-            error,
-            json!({"agent": agent, "message": failed_message}),
-        ));
+        return undelivered_message_result(store, agent, message, params);
     }
     if let (Some(to_session_id), Some(callback)) = (params.to_session_id.as_ref(), on_session_message_sent) {
         callback(message, to_session_id)?;
@@ -407,6 +320,28 @@ fn deliver_sent_agent_message(
             + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
             + ".",
         json!({"agent": agent, "message": message}),
+    ))
+}
+
+/// The error result of a sent message that no runtime mailbox transport accepted.
+fn undelivered_message_result(
+    store: &Arc<MultiAgentStore>,
+    agent: &AgentSnapshot,
+    message: &AgentMailboxMessage,
+    params: &SendAgentMessageParams,
+) -> Result<AgentToolResult, HandlerError> {
+    let failed_message = mark_failed_mailbox_transport_message(store, message)?;
+    let prefix = if params.to_session_id.is_some() {
+        "Could not send runtime session message to "
+    } else {
+        "Could not send agent message to "
+    };
+    let error = JsString::from(prefix)
+        + format_sent_message_target(&message.to_agent_id, params.to_session_id.as_ref())
+        + ": runtime mailbox transport is unavailable.";
+    Ok(error_tool_result(
+        error,
+        json!({"agent": agent, "message": failed_message}),
     ))
 }
 
