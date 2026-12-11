@@ -252,6 +252,23 @@ impl SessionManager {
         Ok(result)
     }
 
+    /// Caches the name stored in the control DB, the source of truth, so a rename by another
+    /// process shows here. Returns whether the cached name changed. A stored name is never reset
+    /// to "never named", so a missing row or NULL name leaves the cache alone.
+    pub fn adopt_stored_session_name(&mut self) -> Result<bool, SessionManagerError> {
+        let target = if self.persist { self.metadata_target() } else { None };
+        let Some((control_db_path, session_file)) = target else {
+            return Ok(false);
+        };
+        let stored = read_session_name_state(control_db_path, session_file).map_err(control_db_error)?;
+        if !stored.has_stored_value || (self.has_stored_session_name && stored.name == self.session_name) {
+            return Ok(false);
+        }
+        self.session_name = stored.name;
+        self.has_stored_session_name = true;
+        Ok(true)
+    }
+
     /// `getSessionName`.
     pub fn get_session_name(&self) -> Option<JsString> {
         self.session_name.clone()

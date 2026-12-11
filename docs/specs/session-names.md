@@ -13,6 +13,7 @@ Session display names follow the authorized [common source pin](../porting/sourc
 - [x] Let persisted name writes take an optional expected revision. An omitted revision writes unconditionally; `null` writes only when no name is stored; a number writes only when it matches the current revision. Return `{name, hasStoredValue, written, revision}`. Metadata snapshots with no name preserve the stored name and revision.
 - [x] Emit `session_info_changed` only after a write succeeds. A stale write adopts the current stored name and emits no event.
 - [x] Track the autoname tool's last successful revision per session. Refuse stale writes after an external rename, clear, or same-title write.
+- [x] An open session shows a name that another process stored in the control DB (for example a rename from the session picker) at its next runtime mailbox poll, and emits `session_info_changed` once. The control DB is the source of truth; the transcript gets no entry. A rename by the session itself is not announced again (user decision 2026-12-11, QA r145 EED F2; `main_process::part_4::an_open_session_adopts_a_rename_from_another_process_on_its_mailbox_poll`).
 - [x] Store names as given, but show each C0, DEL and C1 control character as a space wherever the TUI displays a name (terminal title, both footers, `/name`, `/session`, the session selector), so a name cannot emit a terminal control sequence (`ui_tests::terminal_text::session_name_control_characters_are_blanked_on_screen`, `default_footer_extension::footer_blanks_control_characters_in_the_session_name`).
 
 ## How it works
@@ -31,7 +32,7 @@ Session display names follow the authorized [common source pin](../porting/sourc
 
 ## Tests asserting this spec
 
-`crates/pi-coding-agent/tests/{session_control_db,repin_control_schema,repin_control_sessions,session_manager,agent_session,agent_session_runtime,session_autoname,startup_session_name}.rs`; `crates/pi-js-compat/tests/string_utf16.rs`.
+`crates/pi-coding-agent/tests/{session_control_db,repin_control_schema,repin_control_sessions,session_manager,agent_session,agent_session_runtime,session_autoname,startup_session_name,main_process}.rs`; `crates/pi-js-compat/tests/string_utf16.rs`.
 
 ## Known gaps (current cycle)
 

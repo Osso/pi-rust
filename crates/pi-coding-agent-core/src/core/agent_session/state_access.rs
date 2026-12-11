@@ -281,16 +281,19 @@ impl AgentSession {
             .set_session_name(name, expected_revision)
             .map_err(|failure| error(failure.message().clone()))?;
         if result.written {
-            let event = AgentSessionEvent::SessionInfoChanged(SessionInfoChangedEvent {
-                event_type: "session_info_changed",
-                name: result.name.clone(),
-            });
-            self.emit(&event);
-            let session = self.clone();
-            let name = result.name.clone();
-            Self::start_extension_event(async move { session.emit_session_info_changed(name).await })?;
+            self.announce_session_name(result.name.clone())?;
         }
         Ok(result)
+    }
+
+    /// Tells session listeners and extensions that the display name changed.
+    pub(super) fn announce_session_name(&self, name: Option<JsString>) -> Result<(), AgentSessionError> {
+        self.emit(&AgentSessionEvent::SessionInfoChanged(SessionInfoChangedEvent {
+            event_type: "session_info_changed",
+            name: name.clone(),
+        }));
+        let session = self.clone();
+        Self::start_extension_event(async move { session.emit_session_info_changed(name).await })
     }
 
     pub fn clear_session_name(&self) -> Result<(), AgentSessionError> {

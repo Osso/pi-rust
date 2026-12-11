@@ -233,6 +233,73 @@ fn kill_job_runner(fixture: &Fixture, control_db: &Path, job_id: &str) {
     .expect("SIGKILL the runner");
 }
 
+/// QA r145 EED F2 (user decision 2026-12-11, "Yes, pick it up on the next poll/turn"): an open
+/// session shows a name that another process stored with the session picker's control DB write,
+/// at its next runtime mailbox poll. A later rename by the session itself is not announced again.
+#[test]
+fn an_open_session_adopts_a_rename_from_another_process_on_its_mailbox_poll() {
+    // The poll interval is 30 seconds; the first tick runs one interval after the session starts.
+    const POLL_TICK_TIMEOUT: Duration = Duration::from_secs(40);
+    let fixture = fixture();
+    let (port, _requests) = spawn_reply_by_prompt_server();
+    write_models_with_api_key(&fixture, port);
+    let mut owner = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
+    start_persisted_session(&mut owner);
+    rename_over_rpc(&mut owner, "alpha");
+    let session_file = read_rpc_state(&mut owner)["sessionFile"]
+        .as_str()
+        .expect("session file")
+        .to_owned();
+
+    let control_db = fixture.state_dir.join("control.sqlite").display().to_string();
+    let renamed = pi_coding_agent::core::session_control_db::write_session_name(
+        control_db,
+        session_file,
+        Some(&"beta".into()),
+        None,
+    )
+    .expect("rename from another process");
+    assert!(renamed.written);
+
+    let adopted = next_session_info_changed(&owner, POLL_TICK_TIMEOUT).expect("the poll adopts the stored name");
+    assert_eq!(adopted["name"], "beta");
+    assert_eq!(read_rpc_state(&mut owner)["sessionName"], "beta");
+
+    rename_over_rpc(&mut owner, "gamma");
+    let repeated = next_session_info_changed(&owner, POLL_TICK_TIMEOUT);
+    assert_eq!(repeated, None, "the next poll announced the name again");
+    assert_eq!(read_rpc_state(&mut owner)["sessionName"], "gamma");
+}
+
+fn rename_over_rpc(rpc: &mut RpcProcess, name: &str) {
+    rpc.send(json!({"id": "rename", "type": "set_session_name", "name": name}));
+    rpc.wait_for_frame("rename event", |frame| {
+        frame["type"] == "session_info_changed" && frame["name"] == name
+    });
+}
+
+fn read_rpc_state(rpc: &mut RpcProcess) -> Value {
+    rpc.send(json!({"id": "state", "type": "get_state"}));
+    rpc.response("state")["data"].clone()
+}
+
+/// The next `session_info_changed` frame within `timeout`, or `None` when none arrives.
+fn next_session_info_changed(rpc: &RpcProcess, timeout: Duration) -> Option<Value> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let line = match rpc.responses.recv_timeout(remaining) {
+            Ok(line) => line,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => return None,
+            Err(error) => panic!("RPC frames: {error}"),
+        };
+        let frame: Value = serde_json::from_str(&line).expect("RPC frame JSON");
+        if frame["type"] == "session_info_changed" {
+            return Some(frame);
+        }
+    }
+}
+
 /// Starts an owner session, moves a bash call to the background, leaves the session and finishes
 /// the job, so its notice stays pending in the control DB. Returns the owner's session ID.
 fn leave_a_pending_job_notice(fixture: &Fixture, port: u16, requests: &Receiver<Vec<u8>>) -> String {

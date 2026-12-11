@@ -34,12 +34,31 @@ impl AgentSession {
                     _ = interval.tick() => {
                         let Some(inner) = weak.upgrade() else { break };
                         let session = AgentSession { inner };
+                        session.adopt_stored_session_name();
                         session.recover_dead_job_runners();
                         session.drain_runtime_mailbox_on_wake().await;
                     }
                 }
             }
         });
+    }
+
+    /// Shows a name that another process stored for this session, such as a rename from its
+    /// session picker (QA r145 EED F2). The control DB is the source of truth for names; a
+    /// rename by this session already wrote it there, so it is not announced again.
+    fn adopt_stored_session_name(&self) {
+        let adopted = lock(&self.inner.session_manager).adopt_stored_session_name();
+        match adopted {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Err(error) = self.announce_session_name(self.session_name()) {
+                    eprintln!("Failed to announce the stored session name: {error}");
+                }
+            }
+            Err(error) => {
+                crate::core::sqlite::report_background_sqlite_error("Failed to read the stored session name:", &error)
+            }
+        }
     }
 
     /// Finds this session's background jobs whose runner process died while the session is open
