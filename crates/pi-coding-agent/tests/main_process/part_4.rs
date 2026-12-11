@@ -139,6 +139,66 @@ fn wait_agent_reporting_a_lost_job_settles_its_owner_notice() {
     assert_eq!(prompts.len(), 1, "the lost job is reported a second time: {prompts:?}");
 }
 
+/// QA r137 F1: an open, idle owner session finds a job whose runner died on its runtime mailbox
+/// poll, without a reopen or `wait_agent`. Recovery stops the job's payload, and the owner gets
+/// one `lost_runtime` notice turn, which a later reopen does not deliver again.
+#[test]
+fn an_open_owner_reports_a_job_whose_runner_died_on_its_mailbox_poll() {
+    // The poll interval is 30 seconds; the first tick runs one interval after the session starts.
+    const POLL_TICK_TIMEOUT: Duration = Duration::from_secs(45);
+    let fixture = fixture();
+    let (port, requests) = spawn_reply_by_prompt_server();
+    write_models_with_api_key(&fixture, port);
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
+    )
+    .expect("settings.json");
+    let control_db = fixture.state_dir.join("control.sqlite");
+    let beat = fixture.work.join("beat");
+    let mut owner = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
+    let session_id = start_persisted_session(&mut owner);
+    detach_bash(
+        &mut owner,
+        &format!("while :; do echo x >> '{}'; sleep 0.05; done", beat.display()),
+    );
+    kill_job_runner(&fixture, &control_db, "bash_1");
+    while requests.try_recv().is_ok() {}
+
+    let request = requests
+        .recv_timeout(POLL_TICK_TIMEOUT)
+        .expect("the open owner reports the lost job without a reopen or wait_agent");
+    let notice = last_user_message(&request);
+    assert!(
+        notice.contains("Background job bash_1 finished (lost_runtime)."),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("Error: Job runner process exited before terminal confirmation."),
+        "{notice}"
+    );
+    owner.wait_for_frame("lost-job notice turn", |frame| frame["type"] == "agent_end");
+    let stopped_len = std::fs::metadata(&beat).expect("payload beat").len();
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        std::fs::metadata(&beat).expect("payload beat").len(),
+        stopped_len,
+        "recovery must stop the lost job's payload"
+    );
+    drop(owner);
+    while requests.try_recv().is_ok() {}
+
+    let output = run_rust(
+        &fixture,
+        &["-p", "--offline", "--session", &session_id, "user question"],
+    );
+    assert_eq!(output.stdout, "user-ack\n", "{}", output.stderr);
+    let prompts = std::iter::from_fn(|| requests.try_recv().ok())
+        .map(|request| last_user_message(&request))
+        .collect::<Vec<_>>();
+    assert_eq!(prompts.len(), 1, "the lost job is reported a second time: {prompts:?}");
+}
+
 /// SIGKILLs the detached runner of `job_id`, read from the job's runtime ownership. The pid must
 /// belong to this test's runner: its command line names the fixture's job artifacts.
 fn kill_job_runner(fixture: &Fixture, control_db: &Path, job_id: &str) {
@@ -284,6 +344,10 @@ fn detach_bash_waiting_for(rpc: &mut RpcProcess, release: &Path) {
         "while [ ! -e '{}' ]; do sleep 0.05; done; echo finished",
         release.display()
     );
+    detach_bash(rpc, &command);
+}
+
+fn detach_bash(rpc: &mut RpcProcess, command: &str) {
     rpc.send(json!({"id": "bash", "type": "call_tool", "toolName": "bash", "params": {"command": command}}));
     let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
     loop {

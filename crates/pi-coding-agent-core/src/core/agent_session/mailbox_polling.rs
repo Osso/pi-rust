@@ -33,11 +33,51 @@ impl AgentSession {
                     _ = token.wait() => break,
                     _ = interval.tick() => {
                         let Some(inner) = weak.upgrade() else { break };
-                        AgentSession { inner }.drain_runtime_mailbox_on_wake().await;
+                        let session = AgentSession { inner };
+                        session.recover_dead_job_runners();
+                        session.drain_runtime_mailbox_on_wake().await;
                     }
                 }
             }
         });
+    }
+
+    /// Finds this session's background jobs whose runner process died while the session is open
+    /// (QA r137 F1). Recovery stops the job's payload and queues its `lost_runtime` notice, which
+    /// the drain that follows delivers. The recovery API scans every session's jobs, as at startup;
+    /// it runs only while this session owns a running job, so an idle session pays one query.
+    fn recover_dead_job_runners(&self) {
+        let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
+            return;
+        };
+        let Some(persistence) = self
+            .inner
+            .multi_agent_store
+            .as_ref()
+            .and_then(|store| store.get_persistence_target())
+        else {
+            return;
+        };
+        let recovered = crate::core::session_control_db::session_owns_running_detached_job(
+            &control_db_path,
+            &persistence.session_path,
+        )
+        .and_then(|owns_running_job| {
+            if !owns_running_job {
+                return Ok(0);
+            }
+            crate::core::lifecycle_coordinator::LifecycleCoordinator::reconcile_dead_detached_runtimes(
+                &control_db_path,
+                &crate::utils::iso_time::now_iso_string(),
+                Some(&self.inner.agent_dir),
+            )
+        });
+        if let Err(error) = recovered {
+            crate::core::sqlite::report_background_sqlite_error(
+                "Failed to recover dead background job runners:",
+                &error,
+            );
+        }
     }
 
     /// Wakes the session for mail queued while no listener could receive its wake signal, such as
