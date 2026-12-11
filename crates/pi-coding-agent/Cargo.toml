@@ -747,6 +747,11 @@ path = "tests/bin/bash_runner_lifecycle.rs"
 harness = false
 
 [[test]]
+name = "bash-runner-output-burst"
+path = "tests/bin/bash_runner_output_burst.rs"
+harness = false
+
+[[test]]
 name = "bwrap-detached-lifecycle"
 path = "tests/bin/bwrap_detached_lifecycle.rs"
 harness = false

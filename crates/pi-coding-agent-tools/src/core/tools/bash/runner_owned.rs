@@ -213,12 +213,28 @@ impl ForegroundBashObservation {
         }
     }
 
+    /// Forwards the next chunk; true when it was full, so more output may be waiting.
     fn forward_output(
         &self,
         runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
         on_data: &BashDataCallback,
-    ) -> Result<(), CallbackError> {
+    ) -> Result<bool, CallbackError> {
         forward_bash_runner_output(runner, &self.output_offset, on_data)
+    }
+
+    /// Forwards, one chunk at a time, the output written before this call. A faster producer
+    /// cannot keep the loop running.
+    fn forward_output_backlog(
+        &self,
+        runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
+        on_data: &BashDataCallback,
+    ) -> Result<(), CallbackError> {
+        let end = bash_runner_output_len(&runner.artifacts.output_path)?;
+        let mut more = true;
+        while more && self.output_offset.load(Ordering::SeqCst) < end {
+            more = self.forward_output(runner, on_data)?;
+        }
+        Ok(())
     }
 
     pub(super) fn activate_on_detach(
@@ -283,25 +299,39 @@ pub(super) async fn observe_foreground_bash_runner(
     let _exit_cancellation = ForegroundExitCancellation::track(&runner);
     let _abort_subscription = observation.subscribe_cancellation(options.signal.as_ref(), &runner);
     let _detach_subscription = observation.subscribe_detach(&runner, cwd, options);
+    let mut receipt = None;
     loop {
-        if let Some(activation) = observation.activation_result() {
+        // A receipt read before activation settled wins; its remaining output is still drained.
+        if receipt.is_none()
+            && let Some(activation) = observation.activation_result()
+        {
             return activation;
         }
-        observation
-            .forward_output(&runner, &options.on_data)
-            .map_err(|error| ToolError::new(error.message))?;
-        if let Some(completion) = drain_and_settle_foreground_bash_runner(
-            &observation,
-            &runner,
-            &options.on_data,
-            observation.aborted.load(Ordering::SeqCst),
-            options.timeout,
-        )? {
-            return Ok(completion);
+        // After an abort the unread backlog is skipped: the payload group is being killed.
+        let aborted = observation.aborted.load(Ordering::SeqCst);
+        let backlog = !aborted
+            && observation
+                .forward_output(&runner, &options.on_data)
+                .map_err(|error| ToolError::new(error.message))?;
+        if !backlog {
+            if let Some(receipt) = &receipt {
+                return result_from_foreground_bash_completion(receipt, aborted, options.timeout);
+            }
+            receipt = read_settled_foreground_bash_receipt(&runner, aborted)?;
         }
-        if options.detach.signal.aborted() {
+        if receipt.is_none() && options.detach.signal.aborted() {
             observation.activate_on_detach(&runner, cwd, options);
         }
+        pause_foreground_bash_observation(backlog, receipt.is_some()).await;
+    }
+}
+
+/// Between chunks, yield so an abort or detach is serviced; drain a settled runner at once;
+/// otherwise wait for the next poll.
+async fn pause_foreground_bash_observation(backlog: bool, settled: bool) {
+    if backlog {
+        tokio::task::yield_now().await;
+    } else if !settled {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
 }
@@ -318,15 +348,26 @@ fn read_bash_runner_file(path: &JsString) -> Result<Vec<u8>, Box<NativeNodeError
     std::fs::read(encode_node_utf8(path)).map_err(|error| bash_runner_read_error(&error, path))
 }
 
-/// Bytes after `offset`; the forwarded prefix is not read again, so polling a growing output file
-/// costs only its new bytes.
+/// Largest output read and forwarded at once, so memory does not follow a fast producer's backlog.
+const BASH_RUNNER_OUTPUT_CHUNK_BYTES: u64 = 1 << 20;
+
+fn bash_runner_output_len(path: &JsString) -> Result<u64, CallbackError> {
+    match std::fs::metadata(encode_node_utf8(path)) {
+        Ok(metadata) => Ok(metadata.len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(CallbackError::from(*bash_runner_read_error(&error, path))),
+    }
+}
+
+/// At most one chunk after `offset`; the forwarded prefix is not read again, so polling a growing
+/// output file costs only its new bytes, in bounded pieces.
 fn read_bash_runner_output_after(path: &JsString, offset: u64) -> Result<Vec<u8>, Box<NativeNodeError>> {
     use std::io::{Read, Seek, SeekFrom};
     let read = || {
         let mut file = std::fs::File::open(encode_node_utf8(path))?;
         file.seek(SeekFrom::Start(offset))?;
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
+        file.take(BASH_RUNNER_OUTPUT_CHUNK_BYTES).read_to_end(&mut bytes)?;
         Ok(bytes)
     };
     read().map_err(|error: std::io::Error| bash_runner_read_error(&error, path))
@@ -342,18 +383,19 @@ fn forward_bash_runner_output(
     runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
     output_offset: &AtomicU64,
     on_data: &BashDataCallback,
-) -> Result<(), CallbackError> {
+) -> Result<bool, CallbackError> {
     let path = &runner.artifacts.output_path;
     if !exists_sync(path) {
-        return Ok(());
+        return Ok(false);
     }
     let offset = output_offset.load(Ordering::SeqCst);
     let output = read_bash_runner_output_after(path, offset).map_err(|error| CallbackError::from(*error))?;
     if output.is_empty() {
-        return Ok(());
+        return Ok(false);
     }
     output_offset.store(offset + output.len() as u64, Ordering::SeqCst);
-    on_data(&output)
+    on_data(&output)?;
+    Ok(output.len() as u64 == BASH_RUNNER_OUTPUT_CHUNK_BYTES)
 }
 
 fn result_from_foreground_bash_completion(
@@ -391,13 +433,12 @@ fn result_from_foreground_bash_completion(
     })
 }
 
-fn drain_and_settle_foreground_bash_runner(
-    observation: &ForegroundBashObservation,
+/// The runner's valid completion receipt, `None` while the runner runs without one, or the error
+/// for a runner that exited without a receipt.
+fn read_settled_foreground_bash_receipt(
     runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
-    on_data: &BashDataCallback,
     aborted: bool,
-    timeout: Option<f64>,
-) -> Result<Option<BashRunnerResult>, ToolError> {
+) -> Result<Option<JsValue>, ToolError> {
     let path = &runner.foreground_completion_path;
     let mut completion = read_foreground_bash_completion(path);
     if completion.is_none() {
@@ -407,11 +448,8 @@ fn drain_and_settle_foreground_bash_runner(
         // The runner can publish its receipt between the first read and the exit check.
         completion = read_foreground_bash_completion(path);
     }
-    if let Some(completion) = completion {
-        observation
-            .forward_output(runner, on_data)
-            .map_err(|error| ToolError::new(error.message))?;
-        return result_from_foreground_bash_completion(&completion, aborted, timeout).map(Some);
+    if completion.is_some() {
+        return Ok(completion);
     }
     let runner_error_path = js_format!("{}.runner-error", runner.manifest_path);
     if exists_sync(&runner_error_path) {
@@ -475,7 +513,7 @@ fn activate_detached_bash_runner_with_intent(
         return Ok(None);
     }
     observation
-        .forward_output(runner, &options.on_data)
+        .forward_output_backlog(runner, &options.on_data)
         .map_err(|error| DetachedBashRunnerError::new(error.message))?;
     if observation.aborted.load(Ordering::SeqCst) || !is_process_identity_alive(&runner.process_identity) {
         return Ok(None);
