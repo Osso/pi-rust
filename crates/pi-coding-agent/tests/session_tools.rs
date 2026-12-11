@@ -14,5 +14,7 @@ fn broadcast_tool_unavailable_channel_post_available() {
 // Shared support is compiled once per integration target.
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;
 #[path = "support/tool_context.rs"]
 pub mod shared_tool_context;

@@ -11,8 +11,8 @@ use std::sync::{Arc, Mutex};
 
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::providers::faux::{
-    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
-    faux_assistant_message, faux_provider, faux_text, faux_tool_call,
+    FauxAssistantMessageOptions, FauxProviderHandle, RegisterFauxProviderOptions, faux_assistant_message,
+    faux_provider, faux_text, faux_tool_call,
 };
 use pi_coding_agent::core::agent_session::{AgentSession, AgentSessionEvent};
 use pi_coding_agent::core::auth_storage::AuthStorage;
@@ -33,17 +33,9 @@ const BACKGROUND_END_POLL_ATTEMPTS: usize = 100;
 const BACKGROUND_END_POLL_INTERVAL_MS: u64 = 10;
 const HIGH_CONTEXT_USAGE_TOKENS: f64 = 80_000.0;
 
-fn faux_model() -> FauxModelDefinition {
-    FauxModelDefinition {
-        id: "faux-1".to_owned(),
-        name: Some("Faux Model".into()),
-        reasoning: Some(true),
-        input: None,
-        cost: None,
-        context_window: Some(100_000.0),
-        max_tokens: Some(4096.0),
-    }
-}
+#[path = "support/faux_model.rs"]
+mod faux_model_fixture;
+use faux_model_fixture::faux_model;
 
 async fn model_registry(faux: &FauxProviderHandle) -> ModelRegistry {
     let mut data = serde_json::Map::new();

@@ -132,6 +132,8 @@ fn persist_mailbox_session(dir: &TempDir, db: &JsString, id: &str) -> SharedSess
     session
 }
 
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;
 #[path = "support/tool_context.rs"]
 pub mod shared_tool_context;
 

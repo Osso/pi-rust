@@ -23,6 +23,22 @@ pub fn encode(bytes: &[u8]) -> String {
     pi_js_compat::base64::buffer_to_base64(bytes)
 }
 
+/// Minimal 1x1 24bpp red BMP, matching the clipboard test fixture.
+pub fn bmp_1x1_red_24bpp() -> Vec<u8> {
+    let mut buffer = vec![0u8; 58];
+    buffer[0..2].copy_from_slice(b"BM");
+    buffer[2..6].copy_from_slice(&(58u32).to_le_bytes());
+    buffer[10..14].copy_from_slice(&54u32.to_le_bytes());
+    buffer[14..18].copy_from_slice(&40u32.to_le_bytes());
+    buffer[18..22].copy_from_slice(&1i32.to_le_bytes());
+    buffer[22..26].copy_from_slice(&1i32.to_le_bytes());
+    buffer[26..28].copy_from_slice(&1u16.to_le_bytes());
+    buffer[28..30].copy_from_slice(&24u16.to_le_bytes());
+    buffer[34..38].copy_from_slice(&4u32.to_le_bytes());
+    buffer[56] = 0xff;
+    buffer
+}
+
 /// Encodes an RGBA checkerboard PNG whose pixels are all distinct.
 pub fn checker_png(width: u32, height: u32) -> Vec<u8> {
     let mut buffer = Vec::new();

@@ -8,6 +8,7 @@ use pi_js_compat::js_json::JsString;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use crate::shared_extensions::{context_actions, model_registry};
 use pi_agent_core::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::bundled_extensions::goal::goal_args::{ParseGoalArgsResult, ParsedGoalArgs, parse_goal_args};
@@ -94,15 +95,6 @@ fn event_bus() -> Arc<dyn EventBus> {
     Arc::new(EventBusController::new())
 }
 
-async fn model_registry() -> Arc<ModelRegistry> {
-    Arc::new(
-        ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
-            serde_json::Map::new(),
-        ))
-        .unwrap(),
-    )
-}
-
 fn actions() -> ExtensionActions {
     ExtensionActions {
         send_message: Arc::new(|_, _| Ok(())),
@@ -138,36 +130,6 @@ fn actions() -> ExtensionActions {
         set_model: Arc::new(|_| Box::pin(async { Ok(false) })),
         get_thinking_level: Arc::new(|| Ok(pi_agent_core::harness::types::ThinkingLevel::Off)),
         set_thinking_level: Arc::new(|_| Ok(())),
-    }
-}
-
-fn context_actions() -> ExtensionContextActions {
-    ExtensionContextActions {
-        get_model: Arc::new(|| None),
-        get_thinking_level: None,
-        set_thinking_level: None,
-        get_scoped_models: None,
-        get_footer_data: None,
-        is_idle: Arc::new(|| true),
-        has_active_retry: Arc::new(|| false),
-        is_project_trusted: Arc::new(|| true),
-        get_signal: Arc::new(|| None),
-        abort: Arc::new(|| {}),
-        has_pending_messages: Arc::new(|| false),
-        shutdown: Arc::new(|| {}),
-        restart: Arc::new(|_| Box::pin(async { Ok(()) })),
-        get_control_db_path: None,
-        get_context_usage: Arc::new(|| None),
-        get_multi_agent_agent_id: None,
-        get_multi_agent_parent_session_id: None,
-        register_supervisor_review_cancellation: None,
-        get_no_supervisor: None,
-        get_multi_agent_requires_agent_id: None,
-        get_multi_agent_store: None,
-        get_tool_detach_registry: None,
-        compact: Arc::new(|_| {}),
-        get_system_prompt: Arc::new(JsString::default),
-        get_system_prompt_options: None,
     }
 }
 

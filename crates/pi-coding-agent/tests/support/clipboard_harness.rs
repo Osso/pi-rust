@@ -37,21 +37,8 @@ pub fn platform_environment(platform: &str, variables: &[(&str, &str)]) -> Clipb
     )
 }
 
-/// Minimal 1x1 24bpp red BMP, matching the clipboard test fixture.
-pub fn bmp_1x1_red_24bpp() -> Vec<u8> {
-    let mut buffer = vec![0u8; 58];
-    buffer[0..2].copy_from_slice(b"BM");
-    buffer[2..6].copy_from_slice(&(58u32).to_le_bytes());
-    buffer[10..14].copy_from_slice(&54u32.to_le_bytes());
-    buffer[14..18].copy_from_slice(&40u32.to_le_bytes());
-    buffer[18..22].copy_from_slice(&1i32.to_le_bytes());
-    buffer[22..26].copy_from_slice(&1i32.to_le_bytes());
-    buffer[26..28].copy_from_slice(&1u16.to_le_bytes());
-    buffer[28..30].copy_from_slice(&24u16.to_le_bytes());
-    buffer[34..38].copy_from_slice(&4u32.to_le_bytes());
-    buffer[56] = 0xff;
-    buffer
-}
+#[path = "image_fixtures.rs"]
+pub mod image_fixtures;
 
 /// Returns the fake environment when this process is the re-executed child.
 pub fn child_environment(scenario: &str) -> Option<ChildEnvironment> {

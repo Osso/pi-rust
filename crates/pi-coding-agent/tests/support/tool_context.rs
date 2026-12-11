@@ -207,7 +207,7 @@ impl TestContextBuilder {
         let runtime = create_extension_runtime();
         let registry = match self.model_registry {
             Some(registry) => registry,
-            None => model_registry().await,
+            None => crate::shared_extensions::model_registry().await,
         };
         let mut runner = ExtensionRunner::new(
             Vec::new(),
@@ -236,15 +236,6 @@ impl TestContextBuilder {
         let context = runner.create_context();
         (runner, context, runtime)
     }
-}
-
-async fn model_registry() -> Arc<ModelRegistry> {
-    Arc::new(
-        ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
-            serde_json::Map::new(),
-        ))
-        .unwrap(),
-    )
 }
 
 fn actions() -> ExtensionActions {

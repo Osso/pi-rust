@@ -316,7 +316,11 @@ struct ImportCallbackCounts {
 
 fn import_loader_running(loader: &ComponentRef) -> bool {
     let mut component = loader.borrow_mut();
-    let loader = component.as_any_mut().unwrap().downcast_mut::<pi_tui::components::loader::Loader>().unwrap();
+    let loader = component
+        .as_any_mut()
+        .unwrap()
+        .downcast_mut::<pi_tui::components::loader::Loader>()
+        .unwrap();
     loader.is_running()
 }
 
@@ -324,52 +328,40 @@ fn import_session_identity(mode: &InteractiveMode) -> serde_json::Value {
     serde_json::json!({"id":mode.session().session_id(),"file":mode.session().session_file()})
 }
 
-async fn drive_fixture_import(
-    mode: &Rc<InteractiveMode>,
-    terminal: &Rc<RefCell<CaptureTerminal>>,
-    request: &serde_json::Value,
-    factory_failure: &Arc<Mutex<Option<CallbackError>>>,
+/// Serializes the import outcome when the mode's terminal stops.
+struct ImportResultCapture {
+    dialogs: Rc<RefCell<Vec<Vec<Vec<u16>>>>>,
+    rejected: Rc<RefCell<Option<JsValue>>>,
+    session_before: serde_json::Value,
+    initially_running: bool,
+    after_command: Rc<Cell<Option<bool>>>,
     callbacks: Arc<ImportCallbackCounts>,
-) {
-    println!("IMPORT_REQUEST {request}");
-    let case = request["importFailure"].as_str().unwrap().to_owned();
-    let dialogs = Rc::new(RefCell::new(Vec::<Vec<Vec<u16>>>::new()));
-    let rejected = Rc::new(RefCell::new(None::<JsValue>));
-    let capture_dialogs = dialogs.clone();
-    let capture_rejection = rejected.clone();
-    let observer = Rc::downgrade(mode);
-    let success = case == "success" || case == "cwd-success";
-    let session_before = import_session_identity(mode);
-    mode.status_container.borrow_mut().add_child(component(Text::new("pre-import status", 0, 0)));
-    let loader = mode.create_working_loader(None);
-    *mode.loading_animation.borrow_mut() = Some(loader.clone());
-    mode.status_container.borrow_mut().add_child(loader.clone());
-    let initially_running = import_loader_running(&loader);
-    let after_command = Rc::new(Cell::new(None));
-    let capture_after_command = after_command.clone();
-    terminal.borrow_mut().lifecycle_observer = Some(Rc::new(move |event| {
-        if event == "stop" {
-            let mode = observer.upgrade().unwrap();
-            let render = |view: &mut dyn Component| {
-                view.render(120)
-                    .into_iter()
-                    .map(|line| line.units().to_vec())
-                    .collect::<Vec<_>>()
-            };
-            let mut output = serde_json::json!({"chat":render(&mut *mode.chat_container.borrow_mut()),"status":render(&mut *mode.status_container.borrow_mut()),"dialogs":*capture_dialogs.borrow(),"rejected":*capture_rejection.borrow(),
-                "sessionBefore":session_before,"sessionAfter":import_session_identity(&mode),
-                "loaderInitiallyRunning":initially_running,"loaderAfterCommand":capture_after_command.get(),
-                "beforeSwitchCalls":callbacks.before_switch.load(Ordering::SeqCst),"runtimeFactoryCalls":callbacks.factory.load(Ordering::SeqCst)});
-            if success {
-                output["messages"] = serde_json::to_value(mode.session().messages()).unwrap();
-                output["copiedFile"] = serde_json::json!(
-                    std::fs::read_to_string(encode_node_utf8(&mode.session().session_file().unwrap())).unwrap()
-                );
-            }
-            println!("IMPORT_RESULT {output}");
+    success: bool,
+}
+
+impl ImportResultCapture {
+    fn print(&self, mode: &InteractiveMode) {
+        let render = |view: &mut dyn Component| {
+            view.render(120)
+                .into_iter()
+                .map(|line| line.units().to_vec())
+                .collect::<Vec<_>>()
+        };
+        let mut output = serde_json::json!({"chat":render(&mut *mode.chat_container.borrow_mut()),"status":render(&mut *mode.status_container.borrow_mut()),"dialogs":*self.dialogs.borrow(),"rejected":*self.rejected.borrow(),
+            "sessionBefore":self.session_before,"sessionAfter":import_session_identity(mode),
+            "loaderInitiallyRunning":self.initially_running,"loaderAfterCommand":self.after_command.get(),
+            "beforeSwitchCalls":self.callbacks.before_switch.load(Ordering::SeqCst),"runtimeFactoryCalls":self.callbacks.factory.load(Ordering::SeqCst)});
+        if self.success {
+            output["messages"] = serde_json::to_value(mode.session().messages()).unwrap();
+            output["copiedFile"] = serde_json::json!(
+                std::fs::read_to_string(encode_node_utf8(&mode.session().session_file().unwrap())).unwrap()
+            );
         }
-        Ok(())
-    }));
+        println!("IMPORT_RESULT {output}");
+    }
+}
+
+fn arm_import_factory_failure(case: &str, factory_failure: &Mutex<Option<CallbackError>>) {
     if case == "factory" || case == "cwd-retry-error" {
         *factory_failure.lock().unwrap() = Some(CallbackError::new("File not found: imported dependency"));
     }
@@ -383,13 +375,16 @@ async fn drive_fixture_import(
             pi_js_compat::abort::AbortReason::Value(value),
         ));
     }
-    let command = if case == "usage" {
-        JsString::from("/import \"\"")
-    } else {
-        js_format!("/import '{}' ignored", request["importPath"].as_str().unwrap())
-    };
-    let actor = mode.clone();
-    let operation = tokio::task::spawn_local(async move { actor.handle_import_command(command).await });
+}
+
+/// Records each new import dialog frame and answers it until the import command settles.
+async fn answer_import_dialogs<T>(
+    mode: &InteractiveMode,
+    terminal: &Rc<RefCell<CaptureTerminal>>,
+    operation: &tokio::task::JoinHandle<T>,
+    dialogs: &RefCell<Vec<Vec<Vec<u16>>>>,
+    case: &str,
+) {
     tokio::time::timeout(Duration::from_secs(5), async {
         let mut last_dialog = Vec::<JsString>::new();
         while !operation.is_finished() {
@@ -411,6 +406,52 @@ async fn drive_fixture_import(
     })
     .await
     .expect("import UI operation settles");
+}
+
+async fn drive_fixture_import(
+    mode: &Rc<InteractiveMode>,
+    terminal: &Rc<RefCell<CaptureTerminal>>,
+    request: &serde_json::Value,
+    factory_failure: &Arc<Mutex<Option<CallbackError>>>,
+    callbacks: Arc<ImportCallbackCounts>,
+) {
+    println!("IMPORT_REQUEST {request}");
+    let case = request["importFailure"].as_str().unwrap().to_owned();
+    let dialogs = Rc::new(RefCell::new(Vec::<Vec<Vec<u16>>>::new()));
+    let rejected = Rc::new(RefCell::new(None::<JsValue>));
+    let observer = Rc::downgrade(mode);
+    let session_before = import_session_identity(mode);
+    mode.status_container
+        .borrow_mut()
+        .add_child(component(Text::new("pre-import status", 0, 0)));
+    let loader = mode.create_working_loader(None);
+    *mode.loading_animation.borrow_mut() = Some(loader.clone());
+    mode.status_container.borrow_mut().add_child(loader.clone());
+    let after_command = Rc::new(Cell::new(None));
+    let capture = ImportResultCapture {
+        dialogs: dialogs.clone(),
+        rejected: rejected.clone(),
+        session_before,
+        initially_running: import_loader_running(&loader),
+        after_command: after_command.clone(),
+        callbacks,
+        success: case == "success" || case == "cwd-success",
+    };
+    terminal.borrow_mut().lifecycle_observer = Some(Rc::new(move |event| {
+        if event == "stop" {
+            capture.print(&observer.upgrade().unwrap());
+        }
+        Ok(())
+    }));
+    arm_import_factory_failure(&case, factory_failure);
+    let command = if case == "usage" {
+        JsString::from("/import \"\"")
+    } else {
+        js_format!("/import '{}' ignored", request["importPath"].as_str().unwrap())
+    };
+    let actor = mode.clone();
+    let operation = tokio::task::spawn_local(async move { actor.handle_import_command(command).await });
+    answer_import_dialogs(mode, terminal, &operation, &dialogs, &case).await;
     if let Err(error) = operation.await.unwrap() {
         *rejected.borrow_mut() = Some(error.thrown_value().as_error().unwrap().value());
     }
@@ -421,37 +462,19 @@ async fn drive_fixture_import(
 #[tokio::test(flavor = "current_thread")]
 #[ignore = "invoked by startup/import process-boundary parents"]
 async fn startup_capture_child() {
-    use crate::core::resource_loader::{
-        DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader,
-    };
+    use crate::core::resource_loader::ResourceLoader;
     tokio::task::LocalSet::new().run_until(async {
         let mut request: serde_json::Value = serde_json::from_str(&std::env::var("PI_INTERACTIVE_STARTUP_CASE").unwrap()).unwrap();
         let cwd = request["cwd"].as_str().unwrap();
         let callbacks = Arc::new(ImportCallbackCounts::default());
         let factory = startup_fixture_factory(&request, callbacks.clone());
         let settings = SettingsManager::in_memory(pi_js_compat::js_json!({"quietStartup":request["quiet"].as_bool().unwrap()}).as_object().unwrap().clone(), SettingsManagerCreateOptions::default());
-        let loader = Arc::new(DefaultResourceLoader::new(DefaultResourceLoaderOptions {
-            cwd: cwd.into(), agent_dir: cwd.into(), settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(settings.get_global_settings(), SettingsManagerCreateOptions::default())))),
-            extension_factories: vec![InlineExtension::Factory { extension_path: None, factory }],
-            no_extensions: true, no_skills: true, no_prompt_templates: true, no_themes: true, no_context_files: true,
-            ..Default::default()
-        }).unwrap());
-        loader.reload().await.unwrap();
+        let loader = startup_resource_loader(cwd, &settings, factory).await;
         let factory_failure = Arc::new(Mutex::new(None));
         let factory_counts = callbacks.clone();
         let runtime_request_observer: RuntimeRequestObserver = Arc::new(move |_| { factory_counts.factory.fetch_add(1, Ordering::SeqCst); });
         let (initial, terminal, _faux, _temp) = build_mode_with_extra_providers(loader.clone(), None, settings, Vec::new(), serde_json::Map::new(), request["importFailure"].is_string() && request["importFailure"].as_str() != Some("memory"), TestModeSetup { cwd: Some(cwd.into()), runtime_factory_failure: Some(factory_failure.clone()), runtime_request_observer: Some(runtime_request_observer), ..Default::default() }).await;
-        let models: Vec<_> = initial.session().model_registry().get_all().into_iter().filter(|model| model.provider == "faux").collect();
-        request["models"] = serde_json::to_value(&models).unwrap();
-        request["colors"] = serde_json::json!(crate::modes::interactive::theme::REQUIRED_COLORS);
-        if request["scoped"].as_bool().unwrap() {
-            initial.session().set_scoped_models(models.into_iter().enumerate().map(|(index, model)| crate::core::model_resolver::ScopedModel { model, thinking_level: Some(if index == 0 { ThinkingLevel::Off } else { ThinkingLevel::Medium }) }).collect());
-        }
-        if request["restored"].as_bool().unwrap() {
-            let message: AgentMessage = js_json::from_value(&pi_js_compat::js_json!({"role":"user","content":"Restored startup message","timestamp":0})).unwrap();
-            initial.session().session_manager().append_message(message.clone()).unwrap();
-            initial.session().agent().set_messages(vec![message]);
-        }
+        seed_startup_session(&initial, &mut request);
         terminal.borrow_mut().columns = 120;
         terminal.borrow_mut().rows = 40;
         let terminal_trait: Rc<RefCell<dyn Terminal>> = terminal.clone();
@@ -466,24 +489,10 @@ async fn startup_capture_child() {
             return;
         }
         let render = |container: &mut dyn Component| container.render(120).into_iter().map(|line| line.units().to_vec()).collect::<Vec<_>>();
-        let mut event_frames = Vec::new();
-        if let Some(case) = request["eventCase"].as_str().map(str::to_owned) {
-            let replay = case.starts_with("replay-");
-            let messages = if replay { build_display_replay_messages(&case) } else { Vec::new() };
-            let events = if replay || case.starts_with("editor-") { Vec::new() } else { build_display_fixture_events(&case) };
-            if replay {
-                request["replayMessages"] = serde_json::to_value(&messages).unwrap();
-                for message in messages { mode.session().session_manager().append_message(message).unwrap(); }
-                mode.rebuild_chat_from_messages();
-                event_frames.push(capture_event_display_frame(&mode, &terminal));
-            }
-            request["events"] = serde_json::to_value(&events).unwrap();
-            for event in events {
-                mode.handle_event(event);
-                event_frames.push(capture_event_display_frame(&mode, &terminal));
-            }
-            event_frames.extend(drive_editor_display_fixture(&mode,&terminal,&case,&mut request).await);
-        }
+        let event_frames = match request["eventCase"].as_str().map(str::to_owned) {
+            Some(case) => capture_startup_event_frames(&mode, &terminal, &case, &mut request).await,
+            None => Vec::new(),
+        };
         let mut output = serde_json::json!({
             "header":render(&mut *mode.header_container.borrow_mut()),"resources":render(&mut *mode.loaded_resources_container.borrow_mut()),"chat":render(&mut *mode.chat_container.borrow_mut()),
             "count":mode.footer_data_provider.get_available_provider_count(),"titles":terminal.borrow().titles.iter().map(|title|title.units().to_vec()).collect::<Vec<_>>(),"console":[],
@@ -491,30 +500,160 @@ async fn startup_capture_child() {
         });
         if request["eventCase"].is_string() { output["eventFrames"] = serde_json::json!(event_frames); }
         if request["watchChanges"].as_bool().unwrap() {
-            mode.ui.flush_pending().unwrap();
-            terminal.borrow_mut().writes.clear();
-            let colors: Vec<_> = crate::modes::interactive::theme::REQUIRED_COLORS.iter().map(|name|((*name).into(),crate::modes::interactive::theme::ColorValue::Index(0.0))).collect();
-            crate::modes::interactive::theme::set_theme_instance(Arc::new(Theme::new(&colors,&colors,crate::modes::interactive::theme::ColorMode::Color256,None,None).unwrap()));
-            mode.handle_ui_requests().await;
-            mode.ui.flush_pending().unwrap();
-            let theme_repaint = !terminal.borrow().writes.is_empty();
-            let editor = mode.editor().borrow_mut().render(120).into_iter().map(|line|line.units().to_vec()).collect::<Vec<_>>();
-            terminal.borrow_mut().writes.clear();
-            std::fs::write(Path::new(request["cwd"].as_str().unwrap()).join(".git/HEAD"), "ref: refs/heads/after-startup\n").unwrap();
-            let deadline = Instant::now() + Duration::from_secs(2);
-            while !terminal.borrow().output().contains("after-startup") && Instant::now() < deadline {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                mode.handle_ui_requests().await;
-                mode.ui.flush_pending().unwrap();
-            }
-            output["changes"] = serde_json::json!({"themeRepaint":theme_repaint,"editor":editor,"branchRepaint":terminal.borrow().output().contains("after-startup")});
+            output["changes"] = capture_startup_changes(&mode, &terminal, &request).await;
         }
         println!("STARTUP_RESULT {}", serde_json::json!({"request":request,"output":output}));
         mode.stop().unwrap();
     }).await;
 }
 
-fn startup_fixture_factory(request: &serde_json::Value, callbacks: Arc<ImportCallbackCounts>) -> crate::core::extensions::ExtensionFactory {
+async fn startup_resource_loader(
+    cwd: &str,
+    settings: &SettingsManager,
+    factory: crate::core::extensions::ExtensionFactory,
+) -> Arc<crate::core::resource_loader::DefaultResourceLoader> {
+    use crate::core::resource_loader::{
+        DefaultResourceLoader, DefaultResourceLoaderOptions, InlineExtension, ResourceLoader,
+    };
+    let loader = Arc::new(
+        DefaultResourceLoader::new(DefaultResourceLoaderOptions {
+            cwd: cwd.into(),
+            agent_dir: cwd.into(),
+            settings_manager: Some(Arc::new(Mutex::new(SettingsManager::in_memory(
+                settings.get_global_settings(),
+                SettingsManagerCreateOptions::default(),
+            )))),
+            extension_factories: vec![InlineExtension::Factory {
+                extension_path: None,
+                factory,
+            }],
+            no_extensions: true,
+            no_skills: true,
+            no_prompt_templates: true,
+            no_themes: true,
+            no_context_files: true,
+            ..Default::default()
+        })
+        .unwrap(),
+    );
+    loader.reload().await.unwrap();
+    loader
+}
+
+/// Applies the request's scoped-model and restored-message setup and records the faux models it used.
+fn seed_startup_session(initial: &InteractiveMode, request: &mut serde_json::Value) {
+    let models: Vec<_> = initial
+        .session()
+        .model_registry()
+        .get_all()
+        .into_iter()
+        .filter(|model| model.provider == "faux")
+        .collect();
+    request["models"] = serde_json::to_value(&models).unwrap();
+    request["colors"] = serde_json::json!(crate::modes::interactive::theme::REQUIRED_COLORS);
+    if request["scoped"].as_bool().unwrap() {
+        initial.session().set_scoped_models(
+            models
+                .into_iter()
+                .enumerate()
+                .map(|(index, model)| crate::core::model_resolver::ScopedModel {
+                    model,
+                    thinking_level: Some(if index == 0 {
+                        ThinkingLevel::Off
+                    } else {
+                        ThinkingLevel::Medium
+                    }),
+                })
+                .collect(),
+        );
+    }
+    if request["restored"].as_bool().unwrap() {
+        let message: AgentMessage = js_json::from_value(
+            &pi_js_compat::js_json!({"role":"user","content":"Restored startup message","timestamp":0}),
+        )
+        .unwrap();
+        initial
+            .session()
+            .session_manager()
+            .append_message(message.clone())
+            .unwrap();
+        initial.session().agent().set_messages(vec![message]);
+    }
+}
+
+async fn capture_startup_event_frames(
+    mode: &Rc<InteractiveMode>,
+    terminal: &Rc<RefCell<CaptureTerminal>>,
+    case: &str,
+    request: &mut serde_json::Value,
+) -> Vec<serde_json::Value> {
+    let mut event_frames = Vec::new();
+    let replay = case.starts_with("replay-");
+    let messages = if replay {
+        build_display_replay_messages(case)
+    } else {
+        Vec::new()
+    };
+    let events = if replay || case.starts_with("editor-") {
+        Vec::new()
+    } else {
+        build_display_fixture_events(case)
+    };
+    if replay {
+        request["replayMessages"] = serde_json::to_value(&messages).unwrap();
+        for message in messages {
+            mode.session().session_manager().append_message(message).unwrap();
+        }
+        mode.rebuild_chat_from_messages();
+        event_frames.push(capture_event_display_frame(mode, terminal));
+    }
+    request["events"] = serde_json::to_value(&events).unwrap();
+    for event in events {
+        mode.handle_event(event);
+        event_frames.push(capture_event_display_frame(mode, terminal));
+    }
+    event_frames.extend(drive_editor_display_fixture(mode, terminal, case, request).await);
+    event_frames
+}
+
+/// Reports whether a theme change and a git branch change repaint the running UI.
+async fn capture_startup_changes(
+    mode: &InteractiveMode,
+    terminal: &Rc<RefCell<CaptureTerminal>>,
+    request: &serde_json::Value,
+) -> serde_json::Value {
+    mode.ui.flush_pending().unwrap();
+    terminal.borrow_mut().writes.clear();
+    install_color256_index_theme();
+    mode.handle_ui_requests().await;
+    mode.ui.flush_pending().unwrap();
+    let theme_repaint = !terminal.borrow().writes.is_empty();
+    let editor = mode
+        .editor()
+        .borrow_mut()
+        .render(120)
+        .into_iter()
+        .map(|line| line.units().to_vec())
+        .collect::<Vec<_>>();
+    terminal.borrow_mut().writes.clear();
+    std::fs::write(
+        Path::new(request["cwd"].as_str().unwrap()).join(".git/HEAD"),
+        "ref: refs/heads/after-startup\n",
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !terminal.borrow().output().contains("after-startup") && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        mode.handle_ui_requests().await;
+        mode.ui.flush_pending().unwrap();
+    }
+    serde_json::json!({"themeRepaint":theme_repaint,"editor":editor,"branchRepaint":terminal.borrow().output().contains("after-startup")})
+}
+
+fn startup_fixture_factory(
+    request: &serde_json::Value,
+    callbacks: Arc<ImportCallbackCounts>,
+) -> crate::core::extensions::ExtensionFactory {
     use crate::core::extensions::types::{
         HandlerHandle, ResourcesDiscoverEvent, ResourcesDiscoverResult, SessionBeforeSwitchEvent,
         SessionBeforeSwitchResult,

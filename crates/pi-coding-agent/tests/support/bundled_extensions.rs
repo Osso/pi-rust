@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use crate::shared_extensions::model_registry;
 use pi_coding_agent::core::event_bus::{EventBus, EventBusController};
 use pi_coding_agent::core::extensions::loader::{ExtensionFactory, load_extension_from_factory};
 use pi_coding_agent::core::extensions::types::{
@@ -10,18 +11,8 @@ use pi_coding_agent::core::extensions::types::{
     ExtensionUiContext, ExtensionUiDialogOptions, NotifyType, SessionTransitionResult, UserMessageContent,
 };
 use pi_coding_agent::core::extensions::{ExtensionRunner, ExtensionRuntime, create_extension_runtime};
-use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value};
-
-async fn model_registry() -> Arc<ModelRegistry> {
-    Arc::new(
-        ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
-            serde_json::Map::new(),
-        ))
-        .unwrap(),
-    )
-}
 
 #[derive(Default)]
 pub struct Calls {
@@ -322,60 +313,62 @@ pub fn empty_tool_result() -> pi_agent_core::agent::types::AgentToolResult {
     }
 }
 
+fn send_user_message_json(
+    content: &UserMessageContent,
+    options: &Option<pi_coding_agent::core::extensions::types::SendUserMessageOptions>,
+) -> Value {
+    let content = match content {
+        UserMessageContent::Text(text) => Value::String(text.clone()),
+        UserMessageContent::Blocks(blocks) => pi_js_compat::js_json::to_value(blocks).expect("blocks serialize"),
+    };
+    let options = options
+        .as_ref()
+        .map(|options| pi_js_compat::js_json::to_value(options).expect("options serialize"))
+        .filter(|value| value != &Value::Null);
+    json!([content, options])
+}
+
+fn restart_json(options: &Option<pi_coding_agent::core::extensions::types::RestartOptions>) -> Value {
+    let Some(options) = options else {
+        return Value::Null;
+    };
+    let mut object = JsObject::new();
+    if let Some(notice) = &options.notice {
+        object.insert("notice".into(), Value::String(notice.clone()));
+    }
+    if let Some(process) = options.process {
+        object.insert("process".into(), Value::Bool(process));
+    }
+    Value::Object(object)
+}
+
+fn input_options_json(options: &Option<ExtensionUiDialogOptions>) -> Value {
+    let mut fields = pi_js_compat::js_json::JsObject::new();
+    if let Some(options) = options {
+        if options.signal.is_some() {
+            fields.insert("signal".into(), json!({}));
+        }
+        if let Some(timeout) = options.timeout {
+            fields.insert("timeout".into(), json!(timeout));
+        }
+        if let Some(secret) = options.secret {
+            fields.insert("secret".into(), json!(secret));
+        }
+    }
+    Value::Object(fields)
+}
+
 pub fn calls_json(calls: &Calls) -> Value {
     let send_user_message: Vec<Value> = calls
         .send_user_message
         .iter()
-        .map(|(content, options)| {
-            let content = match content {
-                UserMessageContent::Text(text) => Value::String(text.clone()),
-                UserMessageContent::Blocks(blocks) => {
-                    pi_js_compat::js_json::to_value(blocks).expect("blocks serialize")
-                }
-            };
-            let options = options
-                .as_ref()
-                .map(|options| pi_js_compat::js_json::to_value(options).expect("options serialize"))
-                .filter(|value| value != &Value::Null);
-            json!([content, options])
-        })
+        .map(|(content, options)| send_user_message_json(content, options))
         .collect();
-    let restart: Vec<Value> = calls
-        .restart
-        .iter()
-        .map(|options| match options {
-            Some(options) => {
-                let mut object = JsObject::new();
-                if let Some(notice) = &options.notice {
-                    object.insert("notice".into(), Value::String(notice.clone()));
-                }
-                if let Some(process) = options.process {
-                    object.insert("process".into(), Value::Bool(process));
-                }
-                Value::Object(object)
-            }
-            None => Value::Null,
-        })
-        .collect();
+    let restart: Vec<Value> = calls.restart.iter().map(restart_json).collect();
     let inputs: Vec<Value> = calls
         .inputs
         .iter()
-        .map(|(title, placeholder, options)| {
-            let mut fields = pi_js_compat::js_json::JsObject::new();
-            if let Some(options) = options {
-                if options.signal.is_some() {
-                    fields.insert("signal".into(), json!({}));
-                }
-                if let Some(timeout) = options.timeout {
-                    fields.insert("timeout".into(), json!(timeout));
-                }
-                if let Some(secret) = options.secret {
-                    fields.insert("secret".into(), json!(secret));
-                }
-            }
-            let options = Value::Object(fields);
-            json!([title, placeholder, options])
-        })
+        .map(|(title, placeholder, options)| json!([title, placeholder, input_options_json(options)]))
         .collect();
     let provision: Vec<Value> = calls
         .provision

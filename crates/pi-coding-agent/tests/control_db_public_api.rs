@@ -15,6 +15,12 @@ use pi_js_compat::js_json::{JsString, JsValue as Value};
 
 #[test]
 fn session_manager_contract_is_public() {
+    session_metadata_contract();
+    session_settings_contract();
+    relocation_health_and_mailbox_contract();
+}
+
+fn session_metadata_contract() {
     let _: fn(&JsString) -> JsString = |directory| get_control_db_path(directory);
     let _: fn(&JsString, &JsString) -> Result<Option<SessionMetadata>, ControlDbError> =
         |db, path| read_session_metadata(db, path);
@@ -23,6 +29,9 @@ fn session_manager_contract_is_public() {
     let _: fn(&JsString) -> Result<Vec<SessionMetadata>, ControlDbError> = |db| list_session_metadata(db);
     let _: fn(&JsString) -> Result<Vec<SessionMetadata>, ControlDbError> = |db| list_active_session_metadata(db);
     let _: fn(&JsString) -> Result<Vec<SessionMetadata>, ControlDbError> = |db| list_archived_session_metadata(db);
+}
+
+fn session_settings_contract() {
     let _: fn(&JsString, &JsString) -> Result<Option<JsString>, ControlDbError> =
         |db, path| read_session_goal(db, path);
     let _: fn(&JsString, &JsString, Option<&JsString>) -> Result<(), ControlDbError> =
@@ -37,6 +46,9 @@ fn session_manager_contract_is_public() {
         |db, path, cwd, profile| write_session_sandbox_profile(db, path, cwd, profile);
     let _: fn(&JsString, &JsString, &JsString) -> Result<(), ControlDbError> =
         |db, path, cwd| clear_session_sandbox_profile(db, path, cwd);
+}
+
+fn relocation_health_and_mailbox_contract() {
     let _: fn(&JsString, &JsString, &JsString) -> Result<(), ControlDbError> =
         |db, source, target| relocate_session_control_data(db, source, target);
     let _: fn(&JsString) -> Result<Vec<SessionHealthRecord>, ControlDbError> = |db| list_session_health(db);

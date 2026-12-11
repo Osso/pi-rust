@@ -328,3 +328,5 @@ fn archive_command_rejects_missing_control_db() {
 pub mod shared_bundled_extension_load;
 #[path = "support/bundled_extensions.rs"]
 pub mod shared_bundled_extensions;
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;

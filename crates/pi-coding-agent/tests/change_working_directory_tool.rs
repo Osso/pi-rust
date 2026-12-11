@@ -448,5 +448,7 @@ async fn requires_exactly_one_of_path_or_id() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;
 #[path = "support/tool_context.rs"]
 pub mod shared_tool_context;

@@ -3,21 +3,6 @@ use pi_coding_agent::utils::image_resize_core::ImageResizeOptions;
 
 use crate::shared_image_fixtures as image_fixtures;
 
-fn bmp_1x1_red_24bpp() -> Vec<u8> {
-    let mut buffer = vec![0u8; 58];
-    buffer[0..2].copy_from_slice(b"BM");
-    buffer[2..6].copy_from_slice(&(58u32).to_le_bytes());
-    buffer[10..14].copy_from_slice(&54u32.to_le_bytes());
-    buffer[14..18].copy_from_slice(&40u32.to_le_bytes());
-    buffer[18..22].copy_from_slice(&1i32.to_le_bytes());
-    buffer[22..26].copy_from_slice(&1i32.to_le_bytes());
-    buffer[26..28].copy_from_slice(&1u16.to_le_bytes());
-    buffer[28..30].copy_from_slice(&24u16.to_le_bytes());
-    buffer[34..38].copy_from_slice(&4u32.to_le_bytes());
-    buffer[56] = 0xff;
-    buffer
-}
-
 fn expect_png_magic(data: &str) {
     let bytes = image_fixtures::decode(data);
     assert_eq!(&bytes[..4], &[0x89, 0x50, 0x4e, 0x47]);
@@ -26,7 +11,7 @@ fn expect_png_magic(data: &str) {
 #[tokio::test]
 async fn converts_bmp_to_png_when_auto_resize_is_disabled() {
     let result = process_image(
-        &bmp_1x1_red_24bpp(),
+        &image_fixtures::bmp_1x1_red_24bpp(),
         "image/bmp",
         Some(ProcessImageOptions {
             auto_resize_images: Some(false),
@@ -46,7 +31,7 @@ async fn converts_bmp_to_png_when_auto_resize_is_disabled() {
 #[tokio::test]
 async fn converts_without_a_hint_when_the_source_mime_type_is_empty() {
     let result = process_image(
-        &bmp_1x1_red_24bpp(),
+        &image_fixtures::bmp_1x1_red_24bpp(),
         "",
         Some(ProcessImageOptions {
             auto_resize_images: Some(false),
@@ -65,7 +50,7 @@ async fn converts_without_a_hint_when_the_source_mime_type_is_empty() {
 
 #[tokio::test]
 async fn converts_bmp_before_auto_resizing() {
-    let result = process_image(&bmp_1x1_red_24bpp(), "image/bmp", None).await;
+    let result = process_image(&image_fixtures::bmp_1x1_red_24bpp(), "image/bmp", None).await;
 
     let ProcessImageResult::Processed { data, mime_type, hints } = result else {
         panic!("expected a processed image");

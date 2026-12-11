@@ -529,25 +529,37 @@ fn write_extension_error_listener(state: &Arc<RpcState>) -> crate::core::extensi
 fn subscribe_session_events(state: &Arc<RpcState>, session: &AgentSession) {
     let listener_state = Arc::downgrade(state);
     let session_id = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
-        let Some(state) = listener_state.upgrade() else {
-            return;
-        };
-        let mut frame = js_json::to_value(event).expect("session event must serialize");
-        enrich_login_required_event(event, &mut frame);
-        write_json_line(&frame);
-        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
-            state.shutdown_wake.notify_one();
-        } else if matches!(event, AgentSessionEvent::SteeringMessageQueued(_))
-            && let Some(wake) = state
-                .agents
-                .as_ref()
-                .and_then(|agents| agents.wake_wait_agents_after_steering.as_ref())
-        {
-            wake();
+        if let Some(state) = listener_state.upgrade() {
+            forward_session_event(&state, event);
         }
     }));
+    let agent_id = subscribe_stdout_backpressure(state, session);
+    *lock(&state.subscriptions) = Some(Subscriptions {
+        owner: session.clone(),
+        session_id,
+        agent_id,
+    });
+}
+
+fn forward_session_event(state: &RpcState, event: &AgentSessionEvent) {
+    let mut frame = js_json::to_value(event).expect("session event must serialize");
+    enrich_login_required_event(event, &mut frame);
+    write_json_line(&frame);
+    if matches!(event, AgentSessionEvent::AgentSettled(_)) {
+        state.shutdown_wake.notify_one();
+    } else if matches!(event, AgentSessionEvent::SteeringMessageQueued(_))
+        && let Some(wake) = state
+            .agents
+            .as_ref()
+            .and_then(|agents| agents.wake_wait_agents_after_steering.as_ref())
+    {
+        wake();
+    }
+}
+
+fn subscribe_stdout_backpressure(state: &Arc<RpcState>, session: &AgentSession) -> u64 {
     let backpressure_state = Arc::downgrade(state);
-    let agent_id = session
+    session
         .agent()
         .subscribe(Arc::new(move |_event: AgentEvent, _signal: AbortSignal| {
             let backpressure_state = backpressure_state.clone();
@@ -556,12 +568,7 @@ fn subscribe_session_events(state: &Arc<RpcState>, session: &AgentSession) {
                 wait_for_raw_stdout_backpressure().await;
                 Ok(())
             })
-        }));
-    *lock(&state.subscriptions) = Some(Subscriptions {
-        owner: session.clone(),
-        session_id,
-        agent_id,
-    });
+        }))
 }
 
 fn rpc_command_context_actions(

@@ -24,50 +24,65 @@ pub fn arm_reload(runtime: &AgentSessionRuntime) {
     }
 }
 
+/// Probe switches read from the `PI_HARNESS_PRINT_FIXTURE` configuration.
+struct PrintFixtureFlags {
+    rebind: bool,
+    early_signal: Option<rustix::process::Signal>,
+    pending_shutdown: bool,
+    session_start_entries: bool,
+    shutdown_entry: bool,
+    local_command: bool,
+    local_input: bool,
+    trace_agent_starts: bool,
+}
+
+impl PrintFixtureFlags {
+    fn parse(config: &JsValue) -> Self {
+        let flag = |name: &str| config.get(name).and_then(JsValue::as_bool) == Some(true);
+        Self {
+            rebind: flag("rebindProbe"),
+            early_signal: config
+                .get("earlySignal")
+                .and_then(JsValue::as_string)
+                .map(parse_fixture_signal),
+            pending_shutdown: flag("pendingShutdown"),
+            session_start_entries: flag("sessionStartEntries"),
+            shutdown_entry: flag("shutdownEntry"),
+            local_command: flag("localCommand"),
+            local_input: flag("localInput"),
+            trace_agent_starts: flag("traceAgentStarts"),
+        }
+    }
+
+    fn any_enabled(&self) -> bool {
+        self.rebind
+            || self.early_signal.is_some()
+            || self.pending_shutdown
+            || self.session_start_entries
+            || self.shutdown_entry
+            || self.local_command
+            || self.local_input
+            || self.trace_agent_starts
+    }
+}
+
+fn parse_fixture_signal(signal: &JsString) -> rustix::process::Signal {
+    match signal {
+        signal if signal == "SIGINT" => rustix::process::Signal::INT,
+        signal if signal == "SIGTERM" => rustix::process::Signal::TERM,
+        signal if signal == "SIGHUP" => rustix::process::Signal::HUP,
+        _ => panic!("unsupported fixture signal"),
+    }
+}
+
 pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoader> {
     let Some(encoded) = std::env::var("PI_HARNESS_PRINT_FIXTURE").ok() else {
         return resources::StaticResourceLoader::new();
     };
     let config = parse_lossless(&encoded).unwrap();
     let probe = config.get("reloadProbe");
-    let rebind = config
-        .get("rebindProbe")
-        .and_then(pi_js_compat::js_json::JsValue::as_bool)
-        == Some(true);
-    let early_signal = config
-        .get("earlySignal")
-        .and_then(pi_js_compat::js_json::JsValue::as_string)
-        .map(|signal| match signal {
-            signal if signal == "SIGINT" => rustix::process::Signal::INT,
-            signal if signal == "SIGTERM" => rustix::process::Signal::TERM,
-            signal if signal == "SIGHUP" => rustix::process::Signal::HUP,
-            _ => panic!("unsupported fixture signal"),
-        });
-    let pending_shutdown = config
-        .get("pendingShutdown")
-        .and_then(pi_js_compat::js_json::JsValue::as_bool)
-        == Some(true);
-    let session_start_entries = config
-        .get("sessionStartEntries")
-        .and_then(pi_js_compat::js_json::JsValue::as_bool)
-        == Some(true);
-    let shutdown_entry = config
-        .get("shutdownEntry")
-        .and_then(pi_js_compat::js_json::JsValue::as_bool)
-        == Some(true);
-    let local_command = config.get("localCommand").and_then(JsValue::as_bool) == Some(true);
-    let local_input = config.get("localInput").and_then(JsValue::as_bool) == Some(true);
-    let trace_agent_starts = config.get("traceAgentStarts").and_then(JsValue::as_bool) == Some(true);
-    if probe.is_none()
-        && !rebind
-        && early_signal.is_none()
-        && !pending_shutdown
-        && !session_start_entries
-        && !shutdown_entry
-        && !local_command
-        && !local_input
-        && !trace_agent_starts
-    {
+    let flags = PrintFixtureFlags::parse(&config);
+    if probe.is_none() && !flags.any_enabled() {
         return resources::StaticResourceLoader::new();
     }
     let reload_enabled = probe.is_some();
@@ -86,10 +101,10 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn resources::ResourceLoade
         .and_then(pi_js_compat::js_json::JsValue::as_bool)
         .unwrap_or(false);
     let factory: ExtensionFactory = Arc::new(move |api| {
-        register_print_session_entries(api, &lifecycle_root, session_start_entries, shutdown_entry);
-        register_print_local_probes(api, local_command, local_input);
-        register_print_agent_and_shutdown_traces(api, &command_root, trace_agent_starts, pending_shutdown);
-        register_print_rebind_and_signal_probe(api, early_signal);
+        register_print_session_entries(api, &lifecycle_root, flags.session_start_entries, flags.shutdown_entry);
+        register_print_local_probes(api, flags.local_command, flags.local_input);
+        register_print_agent_and_shutdown_traces(api, &command_root, flags.trace_agent_starts, flags.pending_shutdown);
+        register_print_rebind_and_signal_probe(api, flags.early_signal);
         register_print_reload_probe(api, &command_root, fifo, success);
         Box::pin(async { Ok(()) })
     });

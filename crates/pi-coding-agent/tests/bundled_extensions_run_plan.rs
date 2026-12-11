@@ -301,3 +301,5 @@ fn find_next_plan_item_skips_checked_items() {
 // Shared support is compiled once per integration target.
 #[path = "support/bundled_extensions.rs"]
 pub mod shared_bundled_extensions;
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;

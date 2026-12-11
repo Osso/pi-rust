@@ -191,16 +191,14 @@ fn entry_id(entry: &SessionEntry) -> &JsString {
 }
 
 fn message_text(messages: &[AgentMessage]) -> JsString {
-    let texts = messages.iter().map(|message| match message {
+    JsString::join(messages.iter().map(single_message_text), "\n")
+}
+
+fn single_message_text(message: &AgentMessage) -> JsString {
+    match message {
         AgentMessage::User(user) => match &user.content {
             UserContent::Text(text) => text.clone(),
-            UserContent::Blocks(blocks) => JsString::join(
-                blocks.iter().filter_map(|block| match block {
-                    pi_ai::types::TextOrImageContent::Text(text) => Some(&text.text),
-                    pi_ai::types::TextOrImageContent::Image(_) => None,
-                }),
-                " ",
-            ),
+            UserContent::Blocks(blocks) => text_blocks_text(blocks),
         },
         AgentMessage::Assistant(assistant) => JsString::join(
             assistant.content.iter().filter_map(|block| match block {
@@ -209,21 +207,24 @@ fn message_text(messages: &[AgentMessage]) -> JsString {
             }),
             " ",
         ),
-        AgentMessage::ToolResult(result) => JsString::join(
-            result.content.iter().filter_map(|block| match block {
-                pi_ai::types::TextOrImageContent::Text(text) => Some(&text.text),
-                pi_ai::types::TextOrImageContent::Image(_) => None,
-            }),
-            " ",
-        ),
+        AgentMessage::ToolResult(result) => text_blocks_text(&result.content),
         AgentMessage::Custom(object) => object
             .get("summary")
             .or_else(|| object.get("content"))
             .and_then(JsValue::as_string)
             .cloned()
             .unwrap_or_default(),
-    });
-    JsString::join(texts, "\n")
+    }
+}
+
+fn text_blocks_text(blocks: &[pi_ai::types::TextOrImageContent]) -> JsString {
+    JsString::join(
+        blocks.iter().filter_map(|block| match block {
+            pi_ai::types::TextOrImageContent::Text(text) => Some(&text.text),
+            pi_ai::types::TextOrImageContent::Image(_) => None,
+        }),
+        " ",
+    )
 }
 
 #[path = "compaction/part_1.rs"]

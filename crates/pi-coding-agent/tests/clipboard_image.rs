@@ -304,7 +304,7 @@ exit 1
 #[tokio::test]
 async fn converts_unsupported_clipboard_formats_to_png() {
     let scenario_name = "converts_unsupported_clipboard_formats_to_png";
-    let bmp = harness::bmp_1x1_red_24bpp();
+    let bmp = harness::image_fixtures::bmp_1x1_red_24bpp();
     let Some(child) = child_environment(scenario_name) else {
         let payload = octal_printf(&bmp);
         let script = format!(

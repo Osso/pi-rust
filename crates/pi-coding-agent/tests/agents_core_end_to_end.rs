@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use pi_agent_core::harness::types::ThinkingLevel;
 use pi_ai::providers::faux::{
-    FauxAssistantMessageOptions, FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions,
-    faux_assistant_message, faux_provider, faux_tool_call,
+    FauxAssistantMessageOptions, FauxProviderHandle, RegisterFauxProviderOptions, faux_assistant_message,
+    faux_provider, faux_tool_call,
 };
 use pi_ai::types::{StopReason, TextContent, TextOrImageContent};
 use pi_coding_agent::bundled_extensions::agents_core::runtime::create_multi_agent_runtime_handles;
@@ -45,17 +45,9 @@ impl SessionPersistence for TestPersistence {
     }
 }
 
-fn faux_model() -> FauxModelDefinition {
-    FauxModelDefinition {
-        id: "faux-1".to_owned(),
-        name: Some("Faux Model".into()),
-        reasoning: Some(true),
-        input: None,
-        cost: None,
-        context_window: Some(100_000.0),
-        max_tokens: Some(4096.0),
-    }
-}
+#[path = "support/faux_model.rs"]
+mod faux_model_fixture;
+use faux_model_fixture::faux_model;
 
 async fn model_registry(faux: &FauxProviderHandle) -> ModelRegistry {
     let mut data = pi_js_compat::js_json::JsObject::new();
@@ -283,29 +275,7 @@ fn assert_production_child_persistence(
         std::path::Path::new(&child_session_file.to_utf8().expect("utf-8 test path")).exists(),
         "{child_session_file:?}"
     );
-    let child_manager = SessionManager::open(&child_session_file, None, None).expect("child session");
-    let user_texts: Vec<JsString> = child_manager
-        .get_entries()
-        .into_iter()
-        .filter_map(
-            |entry| match entry.known().expect("fixture entry projection").into_owned() {
-                pi_coding_agent::core::session_manager::KnownSessionEntry::Message(message) => match *message.message {
-                    pi_agent_core::agent::types::AgentMessage::User(user) => match user.content {
-                        pi_ai::types::UserContent::Text(text) => Some(text),
-                        pi_ai::types::UserContent::Blocks(blocks) => Some(JsString::join(
-                            blocks.iter().filter_map(|block| match block {
-                                pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
-                                pi_ai::types::TextOrImageContent::Image(_) => None,
-                            }),
-                            "",
-                        )),
-                    },
-                    _ => None,
-                },
-                _ => None,
-            },
-        )
-        .collect();
+    let user_texts = session_user_texts(&child_session_file);
     assert!(
         user_texts
             .iter()
@@ -327,6 +297,38 @@ fn assert_production_child_persistence(
         journal_types.is_empty(),
         "frozen runtime writes no parent agent journal: {journal_types:?}"
     );
+}
+
+fn session_user_texts(session_file: &JsString) -> Vec<JsString> {
+    let manager = SessionManager::open(session_file, None, None).expect("child session");
+    manager
+        .get_entries()
+        .into_iter()
+        .filter_map(
+            |entry| match entry.known().expect("fixture entry projection").into_owned() {
+                pi_coding_agent::core::session_manager::KnownSessionEntry::Message(message) => {
+                    user_message_text(*message.message)
+                }
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+fn user_message_text(message: pi_agent_core::agent::types::AgentMessage) -> Option<JsString> {
+    let pi_agent_core::agent::types::AgentMessage::User(user) = message else {
+        return None;
+    };
+    match user.content {
+        pi_ai::types::UserContent::Text(text) => Some(text),
+        pi_ai::types::UserContent::Blocks(blocks) => Some(JsString::join(
+            blocks.iter().filter_map(|block| match block {
+                pi_ai::types::TextOrImageContent::Text(text) => Some(text.text.clone()),
+                pi_ai::types::TextOrImageContent::Image(_) => None,
+            }),
+            "",
+        )),
+    }
 }
 
 use crate::shared_scripted_registry as scripted_registry;

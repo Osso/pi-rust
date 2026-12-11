@@ -81,40 +81,27 @@ impl BashOperations for Operations {
         })
     }
 }
-async fn execute_case(case: &JsValue) -> JsValue {
-    let operations = Arc::new(Operations {
-        case: case.clone(),
-        calls: Mutex::new(Vec::new()),
-    });
-    let updates = Arc::new(Mutex::new(Vec::new()));
-    let captured = updates.clone();
-    let hook = case.get("hook").cloned().map(|hook| {
-        Arc::new(move |mut context: BashSpawnContext| {
-            if let Some(command) = hook.get("command").and_then(JsValue::as_string) {
-                context.command = command.clone();
+/// Rewrites the spawn context with the case's `hook` command, cwd, and env overrides.
+fn spawn_hook_from_case(hook: JsValue) -> pi_coding_agent::core::tools::bash::BashSpawnHook {
+    Arc::new(move |mut context: BashSpawnContext| {
+        if let Some(command) = hook.get("command").and_then(JsValue::as_string) {
+            context.command = command.clone();
+        }
+        if let Some(cwd) = hook.get("cwd").and_then(JsValue::as_string) {
+            context.cwd = cwd.clone();
+        }
+        if let Some(env) = hook.get("env").and_then(JsValue::as_object) {
+            for (name, value) in env {
+                context
+                    .env
+                    .insert(name.clone(), Some(value.as_string().unwrap().clone()));
             }
-            if let Some(cwd) = hook.get("cwd").and_then(JsValue::as_string) {
-                context.cwd = cwd.clone();
-            }
-            if let Some(env) = hook.get("env").and_then(JsValue::as_object) {
-                for (name, value) in env {
-                    context
-                        .env
-                        .insert(name.clone(), Some(value.as_string().unwrap().clone()));
-                }
-            }
-            Ok(context)
-        }) as pi_coding_agent::core::tools::bash::BashSpawnHook
-    });
-    let tool = BashTool::with_options(
-        "/repo",
-        BashToolOptions {
-            operations: Some(operations.clone()),
-            command_prefix: case.get("prefix").and_then(JsValue::as_string).cloned(),
-            spawn_hook: hook,
-            ..Default::default()
-        },
-    );
+        }
+        Ok(context)
+    })
+}
+
+fn tool_params(case: &JsValue) -> JsValue {
     let mut params = json!({"command":case["command"]});
     if let Some(number) = case.get("number").and_then(JsValue::as_string) {
         params["timeout"] = JsValue::Number(match number.to_utf8().unwrap().as_str() {
@@ -125,6 +112,27 @@ async fn execute_case(case: &JsValue) -> JsValue {
     } else if let Some(timeout) = case.get("timeout") {
         params["timeout"] = timeout.clone();
     }
+    params
+}
+
+async fn execute_case(case: &JsValue) -> JsValue {
+    let operations = Arc::new(Operations {
+        case: case.clone(),
+        calls: Mutex::new(Vec::new()),
+    });
+    let updates = Arc::new(Mutex::new(Vec::new()));
+    let captured = updates.clone();
+    let hook = case.get("hook").cloned().map(spawn_hook_from_case);
+    let tool = BashTool::with_options(
+        "/repo",
+        BashToolOptions {
+            operations: Some(operations.clone()),
+            command_prefix: case.get("prefix").and_then(JsValue::as_string).cloned(),
+            spawn_hook: hook,
+            ..Default::default()
+        },
+    );
+    let params = tool_params(case);
     let result = match tool
         .execute(
             "bash-core".into(),

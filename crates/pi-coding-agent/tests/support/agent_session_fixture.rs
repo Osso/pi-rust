@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pi_agent_core::agent::{Agent, AgentInitialState, AgentOptions};
 use pi_agent_core::harness::types::ThinkingLevel;
-use pi_ai::providers::faux::{FauxModelDefinition, FauxProviderHandle, RegisterFauxProviderOptions, faux_provider};
+use pi_ai::providers::faux::{FauxProviderHandle, RegisterFauxProviderOptions, faux_provider};
 use pi_ai::request::SimpleStreamOptions;
 use pi_ai::types::{Context, Model};
 use pi_coding_agent::core::agent_session::{AgentSession, AgentSessionConfig};
@@ -20,17 +20,9 @@ pub struct SessionFixture {
     pub _faux: FauxProviderHandle,
 }
 
-fn faux_model() -> FauxModelDefinition {
-    FauxModelDefinition {
-        id: "faux-1".to_owned(),
-        name: Some("Faux Model".into()),
-        reasoning: Some(true),
-        input: None,
-        cost: None,
-        context_window: Some(100_000.0),
-        max_tokens: Some(4096.0),
-    }
-}
+#[path = "faux_model.rs"]
+mod faux_model_fixture;
+use faux_model_fixture::faux_model;
 
 pub async fn fixture(cwd: &std::path::Path, thinking_level: ThinkingLevel) -> SessionFixture {
     let mut auth_data = serde_json::Map::new();

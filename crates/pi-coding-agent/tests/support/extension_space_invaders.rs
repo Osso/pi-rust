@@ -103,18 +103,7 @@ struct Ui {
 }
 impl ExtensionUiContext for Ui {
     fn theme(&self) -> Result<Arc<pi_coding_agent::modes::interactive::theme::Theme>, pi_ai::request::CallbackError> {
-        Ok(Arc::new(
-            pi_coding_agent::modes::interactive::theme::load_theme_from_path(
-                &JsString::from(
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("theme/dark.json")
-                        .to_str()
-                        .expect("fixture path must be UTF-8"),
-                ),
-                Some(pi_coding_agent::modes::interactive::theme::ColorMode::Truecolor),
-            )
-            .unwrap(),
-        ))
+        Ok(Arc::new(dark_truecolor_theme()))
     }
 
     fn notify(
@@ -154,66 +143,15 @@ impl ExtensionUiContext for Ui {
                 .expect("fixture factory must resolve immediately")
                 .expect("custom component fixture factory");
                 let component: std::rc::Rc<dyn ExtensionUiComponent> = component.into();
-                use pi_tui::tui::TuiExt;
-                let terminal = std::rc::Rc::new(std::cell::RefCell::new(GameTerminal::default()));
-                let host = pi_tui::tui::TuiRenderer::new(terminal.clone());
-                let input = pi_tui::tui::component(GameInput(component.clone()));
-                host.add_child(input.clone());
-                host.set_focus(Some(input));
-                let game = GameHost { terminal, host };
+                let game = mount_game(&component);
                 tokio::task::yield_now().await;
-                let render = |width| {
-                    let frame = component.render(width);
-                    trace.lock().unwrap().push(json!(["render", width, frame]));
-                };
-                for width in item["widths"].as_array().unwrap() {
-                    render(width.as_u64().unwrap() as usize);
-                }
+                render_widths(component.as_ref(), &trace, &item);
                 for step in item["steps"].as_array().unwrap() {
-                    match step["op"].as_str().unwrap() {
-                        "key" => {
-                            game.terminal
-                                .borrow_mut()
-                                .events
-                                .push(pi_tui::terminal::TerminalEvent::Input(
-                                    step["key"].as_str().unwrap().into(),
-                                ));
-                            game.host.process_events();
-                        }
-                        "ticks" => {
-                            for _ in 0..step["count"].as_u64().unwrap() {
-                                tokio::time::advance(Duration::from_millis(step["ms"].as_u64().unwrap_or(100))).await;
-                                tokio::task::yield_now().await;
-                            }
-                        }
-                        "invalidate" => component.invalidate(),
-                        other => panic!("unknown game fixture op {other}"),
-                    }
-                    for width in item["widths"].as_array().unwrap() {
-                        render(width.as_u64().unwrap() as usize);
-                    }
+                    apply_game_step(&game, component.as_ref(), step).await;
+                    render_widths(component.as_ref(), &trace, &item);
                 }
                 if item["disposeRunning"] == true {
-                    assert!(!*completed.lock().unwrap(), "dispose must be tested before any Done");
-                    let width = item["widths"][0].as_u64().unwrap() as usize;
-                    let frame = component.render(width);
-                    let requests = trace.lock().unwrap().len();
-                    assert!(
-                        trace.lock().unwrap().iter().any(|call| call[0] == "requestRender"),
-                        "game must tick before disposal"
-                    );
-                    component.dispose();
-                    for _ in 0..40 {
-                        tokio::time::advance(Duration::from_millis(50)).await;
-                        tokio::task::yield_now().await;
-                    }
-                    assert_eq!(
-                        trace.lock().unwrap().len(),
-                        requests,
-                        "dispose must stop render requests on the game runtime"
-                    );
-                    assert_eq!(component.render(width), frame, "dispose must stop game ticks");
-                    assert!(!*completed.lock().unwrap(), "dispose must not call Done");
+                    assert_dispose_stops_game(component.as_ref(), &trace, &completed, &item).await;
                 } else {
                     assert!(*completed.lock().unwrap(), "script must close custom component");
                     component.dispose();
@@ -223,6 +161,88 @@ impl ExtensionUiContext for Ui {
         })
     }
 }
+fn dark_truecolor_theme() -> pi_coding_agent::modes::interactive::theme::Theme {
+    pi_coding_agent::modes::interactive::theme::load_theme_from_path(
+        &JsString::from(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("theme/dark.json")
+                .to_str()
+                .expect("fixture path must be UTF-8"),
+        ),
+        Some(pi_coding_agent::modes::interactive::theme::ColorMode::Truecolor),
+    )
+    .unwrap()
+}
+
+fn mount_game(component: &std::rc::Rc<dyn ExtensionUiComponent>) -> GameHost {
+    use pi_tui::tui::TuiExt;
+    let terminal = std::rc::Rc::new(std::cell::RefCell::new(GameTerminal::default()));
+    let host = pi_tui::tui::TuiRenderer::new(terminal.clone());
+    let input = pi_tui::tui::component(GameInput(component.clone()));
+    host.add_child(input.clone());
+    host.set_focus(Some(input));
+    GameHost { terminal, host }
+}
+
+fn render_widths(component: &dyn ExtensionUiComponent, trace: &Trace, item: &Value) {
+    for width in item["widths"].as_array().unwrap() {
+        let width = width.as_u64().unwrap() as usize;
+        let frame = component.render(width);
+        trace.lock().unwrap().push(json!(["render", width, frame]));
+    }
+}
+
+async fn apply_game_step(game: &GameHost, component: &dyn ExtensionUiComponent, step: &Value) {
+    use pi_tui::tui::TuiExt;
+    match step["op"].as_str().unwrap() {
+        "key" => {
+            game.terminal
+                .borrow_mut()
+                .events
+                .push(pi_tui::terminal::TerminalEvent::Input(
+                    step["key"].as_str().unwrap().into(),
+                ));
+            game.host.process_events();
+        }
+        "ticks" => {
+            for _ in 0..step["count"].as_u64().unwrap() {
+                tokio::time::advance(Duration::from_millis(step["ms"].as_u64().unwrap_or(100))).await;
+                tokio::task::yield_now().await;
+            }
+        }
+        "invalidate" => component.invalidate(),
+        other => panic!("unknown game fixture op {other}"),
+    }
+}
+
+async fn assert_dispose_stops_game(
+    component: &dyn ExtensionUiComponent,
+    trace: &Trace,
+    completed: &Mutex<bool>,
+    item: &Value,
+) {
+    assert!(!*completed.lock().unwrap(), "dispose must be tested before any Done");
+    let width = item["widths"][0].as_u64().unwrap() as usize;
+    let frame = component.render(width);
+    let requests = trace.lock().unwrap().len();
+    assert!(
+        trace.lock().unwrap().iter().any(|call| call[0] == "requestRender"),
+        "game must tick before disposal"
+    );
+    component.dispose();
+    for _ in 0..40 {
+        tokio::time::advance(Duration::from_millis(50)).await;
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        trace.lock().unwrap().len(),
+        requests,
+        "dispose must stop render requests on the game runtime"
+    );
+    assert_eq!(component.render(width), frame, "dispose must stop game ticks");
+    assert!(!*completed.lock().unwrap(), "dispose must not call Done");
+}
+
 pub async fn run_game(factory: ExtensionFactory, request: Value) -> Value {
     let runtime = create_extension_runtime();
     let extension = load_extension_from_factory(

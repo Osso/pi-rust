@@ -2,9 +2,6 @@ use pi_coding_agent::core::multi_agent_store::*;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
-#[path = "support/extensions.rs"]
-mod extension_support;
-
 fn input() -> RecordOutboundSessionMessageInput {
     serde_json::from_value(json!({"fromAgentId":"main","toAgentId":"main","body":"body"})).unwrap()
 }

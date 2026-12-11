@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::shared_extensions::model_registry;
 use pi_agent_core::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::bundled_extensions::pyrun::eval_tool::{
@@ -26,7 +27,6 @@ use pi_coding_agent::core::extensions::types::{
     UserMessageContent,
 };
 use pi_coding_agent::core::extensions::{ExtensionRunner, create_extension_runtime, load_extension_from_factory};
-use pi_coding_agent::core::model_registry::ModelRegistry;
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue as Value};
@@ -118,15 +118,6 @@ impl ExtensionUiContext for TestUi {
 
 fn event_bus() -> Arc<dyn EventBus> {
     Arc::new(EventBusController::new())
-}
-
-async fn model_registry() -> Arc<ModelRegistry> {
-    Arc::new(
-        ModelRegistry::in_memory(pi_coding_agent::core::auth_storage::AuthStorage::in_memory(
-            serde_json::Map::new(),
-        ))
-        .unwrap(),
-    )
 }
 
 fn actions() -> ExtensionActions {

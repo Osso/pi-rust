@@ -11,40 +11,8 @@ async fn transfer_command_child() {
             SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
             Vec::new(), serde_json::Map::new(), case != "export-memory", TestModeSetup { cwd: Some(cwd.clone()), ..Default::default() },
         ).await;
-        {
-            let session = mode.session();
-            let mut manager = session.session_manager();
-            if case == "export-jsonl" {
-                let source = root.join("source.jsonl");
-                let header = format!(r#"{{"type":"session","version":3,"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","timestamp":"2020-01-01T00:00:00.000Z","cwd":{}}}"#, serde_json::json!(cwd));
-                std::fs::write(&source, format!("{header}\n{}\n{}\n{}\n",
-                    r#"{"type":"message","id":"abcdef01","parentId":null,"timestamp":"2020-01-01T00:00:01.000Z","message":{"role":"user","content":"Transfer fixture 日本 \ud800","timestamp":0}}"#,
-                    r#"{"type":"message","id":"abcdef02","parentId":"abcdef01","timestamp":"2020-01-01T00:00:02.000Z","message":{"role":"user","content":"Inactive branch","timestamp":1}}"#,
-                    r#"{"type":"message","id":"abcdef03","parentId":"abcdef01","timestamp":"2020-01-01T00:00:03.000Z","message":{"role":"user","content":"Active branch","timestamp":2}}"#,
-                )).unwrap();
-                manager.set_session_file(&js_path(&source)).unwrap();
-            } else if case != "copy-none" {
-                manager.append_message(pi_agent_core::agent::types::AgentMessage::User(pi_ai::types::UserMessage {
-                    role: pi_ai::types::UserRole::default(), content: pi_ai::types::UserContent::Text(JsString::from("Transfer fixture 日本 ") + JsString::from_utf16(vec![0xd800])), timestamp: 0.0,
-                    input_source: None, provider_native: None,
-                })).unwrap();
-            }
-            if case == "copy-text" || case == "copy-error" {
-                let text = if case == "copy-error" { "x".repeat(80_000) } else { "  clipboard text  ".to_owned() };
-                manager.append_message(pi_agent_core::agent::types::AgentMessage::Assistant(Box::new(faux_assistant_message(
-                    faux_text(text), pi_ai::providers::faux::FauxAssistantMessageOptions::default(),
-                )))).unwrap();
-            }
-            manager.persist_for_recovery().unwrap();
-            let (context, identities) = manager.build_session_context_with_identities();
-            session.agent().set_messages_with_identities(context.messages, identities).unwrap();
-        }
-        let colors: serde_json::Map<_, _> = crate::modes::interactive::theme::REQUIRED_COLORS.iter().map(|name| ((*name).to_owned(), serde_json::json!(0))).collect();
-        let theme_path = root.join("transfer-theme.json");
-        std::fs::write(&theme_path, serde_json::json!({"name":"transfer-fixture","colors":colors}).to_string()).unwrap();
-        let theme = crate::modes::interactive::theme::load_theme_from_path(&js_path(&theme_path), Some(crate::modes::interactive::theme::ColorMode::Color256)).unwrap();
-        crate::modes::interactive::theme::set_registered_themes(vec![Arc::new(theme)]).unwrap();
-        crate::modes::interactive::theme::init_theme(Some(&"transfer-fixture".into()), false).unwrap();
+        seed_transfer_session(&mode, &case, root, &cwd);
+        install_transfer_theme(root);
         mode.chat_container.borrow_mut().clear();
         let focus_changes = Rc::new(RefCell::new(Vec::new()));
         if case.starts_with("share") {
@@ -93,6 +61,79 @@ async fn transfer_command_child() {
         println!("TRANSFER_RESULT {}", serde_json::json!({"request":request,"output":output}));
         mode.stop().unwrap();
     }).await;
+}
+
+fn seed_transfer_session(mode: &InteractiveMode, case: &str, root: &Path, cwd: &str) {
+    let session = mode.session();
+    let mut manager = session.session_manager();
+    if case == "export-jsonl" {
+        let source = root.join("source.jsonl");
+        let header = format!(
+            r#"{{"type":"session","version":3,"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","timestamp":"2020-01-01T00:00:00.000Z","cwd":{}}}"#,
+            serde_json::json!(cwd)
+        );
+        std::fs::write(&source, format!("{header}\n{}\n{}\n{}\n",
+            r#"{"type":"message","id":"abcdef01","parentId":null,"timestamp":"2020-01-01T00:00:01.000Z","message":{"role":"user","content":"Transfer fixture 日本 \ud800","timestamp":0}}"#,
+            r#"{"type":"message","id":"abcdef02","parentId":"abcdef01","timestamp":"2020-01-01T00:00:02.000Z","message":{"role":"user","content":"Inactive branch","timestamp":1}}"#,
+            r#"{"type":"message","id":"abcdef03","parentId":"abcdef01","timestamp":"2020-01-01T00:00:03.000Z","message":{"role":"user","content":"Active branch","timestamp":2}}"#,
+        )).unwrap();
+        manager.set_session_file(&js_path(&source)).unwrap();
+    } else if case != "copy-none" {
+        manager
+            .append_message(pi_agent_core::agent::types::AgentMessage::User(
+                pi_ai::types::UserMessage {
+                    role: pi_ai::types::UserRole::default(),
+                    content: pi_ai::types::UserContent::Text(
+                        JsString::from("Transfer fixture 日本 ") + JsString::from_utf16(vec![0xd800]),
+                    ),
+                    timestamp: 0.0,
+                    input_source: None,
+                    provider_native: None,
+                },
+            ))
+            .unwrap();
+    }
+    if case == "copy-text" || case == "copy-error" {
+        let text = if case == "copy-error" {
+            "x".repeat(80_000)
+        } else {
+            "  clipboard text  ".to_owned()
+        };
+        manager
+            .append_message(pi_agent_core::agent::types::AgentMessage::Assistant(Box::new(
+                faux_assistant_message(
+                    faux_text(text),
+                    pi_ai::providers::faux::FauxAssistantMessageOptions::default(),
+                ),
+            )))
+            .unwrap();
+    }
+    manager.persist_for_recovery().unwrap();
+    let (context, identities) = manager.build_session_context_with_identities();
+    session
+        .agent()
+        .set_messages_with_identities(context.messages, identities)
+        .unwrap();
+}
+
+fn install_transfer_theme(root: &Path) {
+    let colors: serde_json::Map<_, _> = crate::modes::interactive::theme::REQUIRED_COLORS
+        .iter()
+        .map(|name| ((*name).to_owned(), serde_json::json!(0)))
+        .collect();
+    let theme_path = root.join("transfer-theme.json");
+    std::fs::write(
+        &theme_path,
+        serde_json::json!({"name":"transfer-fixture","colors":colors}).to_string(),
+    )
+    .unwrap();
+    let theme = crate::modes::interactive::theme::load_theme_from_path(
+        &js_path(&theme_path),
+        Some(crate::modes::interactive::theme::ColorMode::Color256),
+    )
+    .unwrap();
+    crate::modes::interactive::theme::set_registered_themes(vec![Arc::new(theme)]).unwrap();
+    crate::modes::interactive::theme::init_theme(Some(&"transfer-fixture".into()), false).unwrap();
 }
 
 fn write_transfer_fixture_programs(root: &Path, case: &str) -> (PathBuf, PathBuf) {

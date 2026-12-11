@@ -13,7 +13,7 @@ use pi_coding_agent::internal_runner::{DetachedRunnerHost, run_internal_detached
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{self, JsString, JsValue};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -305,90 +305,136 @@ fn bash_lifecycle_update_callback(
     callback_registry: Arc<BashToolDetachRegistry>,
     callback_abort: AbortController,
 ) -> pi_agent_core::agent::types::AgentToolUpdateCallback {
-    let activation = root.join("detached-jobs/session/bash_1/activation.json");
-    let release_path = root.join("release");
-    let output_path = root.join("detached-jobs/session/bash_1/output.log");
-    let completion_path = root.join("detached-jobs/session/bash_1/foreground-completed");
+    let probe = LifecycleUpdateProbe {
+        mode,
+        activation: root.join("detached-jobs/session/bash_1/activation.json"),
+        release_path: root.join("release"),
+        output_path: root.join("detached-jobs/session/bash_1/output.log"),
+        completion_path: root.join("detached-jobs/session/bash_1/foreground-completed"),
+        captures,
+        registry: callback_registry,
+        abort: callback_abort,
+    };
     let fired = AtomicBool::new(false);
     Arc::new(move |update: pi_agent_core::agent::AgentToolResult| {
-        let text = JsString::join(
-            update.content.iter().filter_map(|entry| match entry {
-                pi_ai::types::TextOrImageContent::Text(text) => Some(&text.text),
-                _ => None,
-            }),
-            "",
-        );
         update_frames
             .lock()
             .unwrap()
-            .push(json!({"text":text,"activationExists":activation.exists()}));
-        let ready = update
-            .content
-            .iter()
-            .any(|entry| matches!(entry,pi_ai::types::TextOrImageContent::Text(text) if text.text.contains("ready")));
-        let trigger_update = if mode == "detach-from-update" {
-            update.content.iter().any(
-                |entry| matches!(entry,pi_ai::types::TextOrImageContent::Text(text) if text.text.contains("start-of-output")),
-            )
-        } else {
-            ready
-        };
-        if !trigger_update || fired.swap(true, Ordering::SeqCst) {
+            .push(json!({"text":update_text(&update),"activationExists":probe.activation.exists()}));
+        if !probe.triggers_on(&update) || fired.swap(true, Ordering::SeqCst) {
             return Ok(());
         }
-        if mode == "output-directory" {
-            // The observer has finished reading ready; no poll can see the removal gap.
-            std::fs::remove_file(&output_path).unwrap();
-            std::fs::create_dir(&output_path).unwrap();
-        }
-        if mode == "detach-completed" {
-            // Publish the synthetic receipt only after ready has been observed,
-            // but before attempting to detach the still-running payload.
-            std::fs::write(&completion_path, r#"{"exitCode":0,"timedOut":false,"signal":null}"#).unwrap();
-        }
-        if mode == "detach-from-update" {
-            std::fs::write(&release_path, "release").unwrap();
-            wait_for_bash_completion_marker(&completion_path);
-        }
-        if mode.starts_with("abort") {
-            callback_abort.abort(None);
-        }
-        if mode == "detach-activation-error" {
-            let registry = callback_registry.clone();
-            let capture = captures.clone();
-            let activation = activation.clone();
-            let release = release_path.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                let detached = registry.detach_running().expect("fixture detach callback");
-                capture
-                    .lock()
-                    .unwrap()
-                    .push(json!({"detached":detached,"activationExists":activation.exists()}));
-                std::fs::write(release, "release").unwrap();
-            });
-        }
-        if mode == "detach"
-            || mode == "detach-abort"
-            || mode == "detach-completed"
-            || mode == "detach-intent-observed"
-            || mode == "detach-from-update"
-        {
-            let detached = callback_registry.detach_running().expect("fixture detach callback");
-            captures
-                .lock()
-                .unwrap()
-                .push(json!({"detached":detached,"activationExists":activation.exists()}));
-            if mode == "detach-abort" {
-                callback_abort.abort(None);
-            }
-            if mode == "detach" || mode == "detach-completed" || mode == "detach-abort" {
-                std::fs::write(&release_path, "release").unwrap();
-            }
-        }
+        probe.react();
         Ok(())
     })
 }
+
+/// Performs the mode's one-shot reaction to the first triggering runner update.
+struct LifecycleUpdateProbe {
+    mode: String,
+    activation: PathBuf,
+    release_path: PathBuf,
+    output_path: PathBuf,
+    completion_path: PathBuf,
+    captures: Arc<Mutex<Vec<JsValue>>>,
+    registry: Arc<BashToolDetachRegistry>,
+    abort: AbortController,
+}
+
+impl LifecycleUpdateProbe {
+    fn triggers_on(&self, update: &pi_agent_core::agent::AgentToolResult) -> bool {
+        let marker = if self.mode == "detach-from-update" {
+            "start-of-output"
+        } else {
+            "ready"
+        };
+        update
+            .content
+            .iter()
+            .any(|entry| matches!(entry, pi_ai::types::TextOrImageContent::Text(text) if text.text.contains(marker)))
+    }
+
+    fn react(&self) {
+        self.prepare_mode_files();
+        if self.mode.starts_with("abort") {
+            self.abort.abort(None);
+        }
+        if self.mode == "detach-activation-error" {
+            self.spawn_delayed_detach();
+        }
+        if matches!(
+            self.mode.as_str(),
+            "detach" | "detach-abort" | "detach-completed" | "detach-intent-observed" | "detach-from-update"
+        ) {
+            self.detach_now();
+        }
+    }
+
+    fn prepare_mode_files(&self) {
+        match self.mode.as_str() {
+            "output-directory" => {
+                // The observer has finished reading ready; no poll can see the removal gap.
+                std::fs::remove_file(&self.output_path).unwrap();
+                std::fs::create_dir(&self.output_path).unwrap();
+            }
+            "detach-completed" => {
+                // Publish the synthetic receipt only after ready has been observed,
+                // but before attempting to detach the still-running payload.
+                std::fs::write(
+                    &self.completion_path,
+                    r#"{"exitCode":0,"timedOut":false,"signal":null}"#,
+                )
+                .unwrap();
+            }
+            "detach-from-update" => {
+                std::fs::write(&self.release_path, "release").unwrap();
+                wait_for_bash_completion_marker(&self.completion_path);
+            }
+            _ => {}
+        }
+    }
+
+    fn spawn_delayed_detach(&self) {
+        let registry = self.registry.clone();
+        let capture = self.captures.clone();
+        let activation = self.activation.clone();
+        let release = self.release_path.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let detached = registry.detach_running().expect("fixture detach callback");
+            capture
+                .lock()
+                .unwrap()
+                .push(json!({"detached":detached,"activationExists":activation.exists()}));
+            std::fs::write(release, "release").unwrap();
+        });
+    }
+
+    fn detach_now(&self) {
+        let detached = self.registry.detach_running().expect("fixture detach callback");
+        self.captures
+            .lock()
+            .unwrap()
+            .push(json!({"detached":detached,"activationExists":self.activation.exists()}));
+        if self.mode == "detach-abort" {
+            self.abort.abort(None);
+        }
+        if matches!(self.mode.as_str(), "detach" | "detach-completed" | "detach-abort") {
+            std::fs::write(&self.release_path, "release").unwrap();
+        }
+    }
+}
+
+fn update_text(update: &pi_agent_core::agent::AgentToolResult) -> JsString {
+    JsString::join(
+        update.content.iter().filter_map(|entry| match entry {
+            pi_ai::types::TextOrImageContent::Text(text) => Some(&text.text),
+            _ => None,
+        }),
+        "",
+    )
+}
+
 fn normalize(value: &JsValue, root: &JsString) -> JsValue {
     match value {
         JsValue::String(text) => {

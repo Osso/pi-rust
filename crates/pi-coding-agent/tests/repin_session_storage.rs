@@ -161,5 +161,7 @@ fn cold_root_backfill_skips_indexed_transcript_bodies() {
     assert_eq!(session_info_values(listed_again), session_info_values(listed));
 }
 
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;
 #[path = "support/tool_context.rs"]
 pub mod shared_tool_context;

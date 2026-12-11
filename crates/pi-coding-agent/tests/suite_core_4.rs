@@ -85,6 +85,8 @@ pub mod settings_manager;
 
 #[path = "support/executable_script.rs"]
 pub mod shared_executable_script;
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;
 #[path = "support/image_fixtures.rs"]
 pub mod shared_image_fixtures;
 #[path = "support/tool_context.rs"]

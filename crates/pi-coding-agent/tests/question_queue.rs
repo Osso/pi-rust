@@ -651,5 +651,7 @@ async fn wait_messages(db: &JsString, count: usize) -> Vec<RuntimeMailboxMessage
     .expect("durable question replies")
 }
 
+#[path = "support/extensions.rs"]
+pub mod shared_extensions;
 #[path = "support/tool_context.rs"]
 pub mod shared_tool_context;

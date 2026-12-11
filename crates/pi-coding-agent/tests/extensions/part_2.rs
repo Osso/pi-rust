@@ -401,52 +401,7 @@ async fn runtime_registration_from_command_is_visible_to_runner() {
             None,
             command_handler(move |_, _| {
                 let live = live.clone();
-                Box::pin(async move {
-                    live.register_tool(tool_definition("late", "registered after load"))?;
-                    live.register_command(
-                        "late-command",
-                        None,
-                        None,
-                        command_handler(|_, ctx| {
-                            Box::pin(async move {
-                                ctx.ui()?.notify(&JsString::from("late command ran"), None)?;
-                                Ok(())
-                            })
-                        }),
-                    )?;
-                    live.register_flag("late-flag", None, FlagType::Boolean, Some(FlagValue::Boolean(true)))?;
-                    live.register_shortcut("ctrl+9".into(), None, shortcut_handler(|_| Box::pin(async { Ok(()) })))?;
-                    live.register_message_renderer("late", Arc::new(|_, _, _| None))?;
-                    live.register_entry_renderer("late", Arc::new(|_, _, _| None))?;
-                    live.register_tool_gate(Arc::new(|mut event: ToolCallEvent, _: ExtensionContext| {
-                        event.input.insert("late_gate".into(), JsValue::from(json!(true)));
-                        Box::pin(async move {
-                            Ok(Some(ToolCallEventResult {
-                                input: Some(event.input),
-                                ..Default::default()
-                            }))
-                        })
-                            as BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>
-                    }))?;
-                    live.register_approval_reviewer(Arc::new(|_: ToolCallEvent, _: ExtensionContext| {
-                        Box::pin(async {
-                            Ok(Some(ApprovalReviewerResult::Allow {
-                                updated_input: Some(
-                                    Map::from_iter([("late_review".into(), json!(true))])
-                                        .into_iter()
-                                        .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
-                                        .collect::<pi_js_compat::js_json::JsObject>(),
-                                ),
-                            }))
-                        })
-                            as BoxFuture<'static, Result<Option<ApprovalReviewerResult>, HandlerError>>
-                    }))?;
-                    live.on_agent_start(h!(AgentStartEvent, |_event, ctx| {
-                        ctx.ui()?.notify(&JsString::from("late handler ran"), None)?;
-                        Ok(None)
-                    }))?;
-                    Ok(())
-                })
+                Box::pin(async move { register_late_extension_surface(&live) })
             }),
         )
         .unwrap();
@@ -473,6 +428,56 @@ async fn runtime_registration_from_command_is_visible_to_runner() {
     assert!(runner.get_entry_renderer("late").is_some());
     assert!(runner.has_handlers("agent_start"));
     runner.emit(&mut ExtensionEvent::AgentStart(AgentStartEvent {})).await;
+    assert_late_gate_and_reviewer_rewrite_input(&runner).await;
+}
+
+/// Registers every extension surface from inside a running command.
+fn register_late_extension_surface(live: &ExtensionApi) -> Result<(), HandlerError> {
+    live.register_tool(tool_definition("late", "registered after load"))?;
+    live.register_command(
+        "late-command",
+        None,
+        None,
+        command_handler(|_, ctx| {
+            Box::pin(async move {
+                ctx.ui()?.notify(&JsString::from("late command ran"), None)?;
+                Ok(())
+            })
+        }),
+    )?;
+    live.register_flag("late-flag", None, FlagType::Boolean, Some(FlagValue::Boolean(true)))?;
+    live.register_shortcut("ctrl+9".into(), None, shortcut_handler(|_| Box::pin(async { Ok(()) })))?;
+    live.register_message_renderer("late", Arc::new(|_, _, _| None))?;
+    live.register_entry_renderer("late", Arc::new(|_, _, _| None))?;
+    live.register_tool_gate(Arc::new(|mut event: ToolCallEvent, _: ExtensionContext| {
+        event.input.insert("late_gate".into(), JsValue::from(json!(true)));
+        Box::pin(async move {
+            Ok(Some(ToolCallEventResult {
+                input: Some(event.input),
+                ..Default::default()
+            }))
+        }) as BoxFuture<'static, Result<Option<ToolCallEventResult>, HandlerError>>
+    }))?;
+    live.register_approval_reviewer(Arc::new(|_: ToolCallEvent, _: ExtensionContext| {
+        Box::pin(async {
+            Ok(Some(ApprovalReviewerResult::Allow {
+                updated_input: Some(
+                    Map::from_iter([("late_review".into(), json!(true))])
+                        .into_iter()
+                        .map(|(key, value)| (JsString::from(key), JsValue::from(value)))
+                        .collect::<pi_js_compat::js_json::JsObject>(),
+                ),
+            }))
+        }) as BoxFuture<'static, Result<Option<ApprovalReviewerResult>, HandlerError>>
+    }))?;
+    live.on_agent_start(h!(AgentStartEvent, |_event, ctx| {
+        ctx.ui()?.notify(&JsString::from("late handler ran"), None)?;
+        Ok(None)
+    }))?;
+    Ok(())
+}
+
+async fn assert_late_gate_and_reviewer_rewrite_input(runner: &ExtensionRunner) {
     assert!(runner.has_tool_gates());
     assert!(runner.has_approval_reviewers());
     let mut event = ToolCallEvent {
