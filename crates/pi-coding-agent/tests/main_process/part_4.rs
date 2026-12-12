@@ -416,6 +416,55 @@ fn start_persisted_session(rpc: &mut RpcProcess) -> String {
     state["data"]["sessionId"].as_str().expect("session ID").to_owned()
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn restarted_rpc_reaps_a_runner_that_finishes_after_exec() {
+    let fixture = fixture();
+    let (port, _requests) = spawn_sse_capture_server();
+    write_models_with_api_key(&fixture, port);
+    std::fs::write(fixture.agent_dir.join("settings.json"), r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve","disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#).unwrap();
+    let mut rpc = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
+    start_persisted_session(&mut rpc);
+    let release = fixture.work.join("release");
+    let pid_file = fixture.work.join("runner-pid");
+    let command = "echo $PPID > runner-pid.tmp && mv runner-pid.tmp runner-pid; for n in {1..600}; do if [ -e release ]; then echo done > completed; exit 0; fi; sleep 0.05; done; exit 99";
+    detach_bash(&mut rpc, command);
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    while !pid_file.exists() {
+        assert!(Instant::now() < deadline, "payload did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let pid: u32 = std::fs::read_to_string(pid_file).unwrap().trim().parse().unwrap();
+    let child = PathBuf::from(format!("/proc/{pid}"));
+    let rpc_pid = rpc.child.id();
+    let parent = format!("PPid:\t{rpc_pid}");
+    let status = || std::fs::read_to_string(child.join("status")).unwrap();
+    assert!(status().lines().any(|line| line == parent), "runner not owned by RPC");
+    rpc.send(json!({"id":"restart","type":"call_tool","toolName":"restart_self","params":{}}));
+    wait_for_rpc_restart(&mut rpc);
+    assert!(status().lines().any(|line| line == parent));
+    std::fs::write(release, "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "unreaped runner {pid}: {}",
+            status().lines().take(7).collect::<Vec<_>>().join(" ")
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(
+        std::fs::read_to_string(fixture.work.join("completed")).unwrap(),
+        "done\n"
+    );
+    rpc.send(json!({"id":"new-child","type":"call_tool","toolName":"bash","params":{"command":"exit 7"}}));
+    let response = rpc.response("new-child");
+    assert!(
+        response.to_string().contains("Command exited with code 7"),
+        "{response}"
+    );
+}
+
 fn detach_bash_waiting_for(rpc: &mut RpcProcess, release: &Path) {
     let command = format!(
         "while [ ! -e '{}' ]; do sleep 0.05; done; echo finished",

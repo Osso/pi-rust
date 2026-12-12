@@ -305,11 +305,47 @@ async fn prepare_restart_handoff(args: &[String]) -> Result<(Args, Option<SelfRe
     apply_self_restart_request(&mut parsed, handoff.as_ref());
     wait_for_self_restart_parent_exit(handoff.as_ref(), &SelfRestartWaitDependencies::default()).await;
     if handoff.as_ref().and_then(|handoff| handoff.old_pid) == Some(std::process::id()) {
+        #[cfg(target_os = "linux")]
+        reap_inherited_children();
         prepare_control_db_for_self_restart(get_control_db_path(&get_user_state_root()?), std::process::id())
             .map_err(CallbackError::from)?;
     }
 
     Ok((parsed, handoff))
+}
+
+/// `execve` preserves children, but not the threads that waited for them. Take one
+/// snapshot before the new session starts and never wait for a later tool's child.
+#[cfg(target_os = "linux")]
+fn reap_inherited_children() {
+    use nix::sys::wait::waitpid;
+    use nix::unistd::Pid;
+
+    let children = match std::fs::read_to_string("/proc/thread-self/children") {
+        Ok(children) => children,
+        Err(error) => {
+            eprintln!("Pi restart: cannot list inherited children: {error}");
+            return;
+        }
+    };
+    for child in children.split_whitespace() {
+        let Ok(pid @ 1..) = child.parse::<i32>() else {
+            eprintln!("Pi restart: invalid child PID {child}");
+            continue;
+        };
+        std::thread::spawn(move || {
+            loop {
+                match waitpid(Pid::from_raw(pid), None) {
+                    Ok(_) => break,
+                    Err(nix::errno::Errno::EINTR) => continue,
+                    Err(error) => {
+                        eprintln!("Pi restart: cannot wait for inherited child {pid}: {error}");
+                        break;
+                    }
+                }
+            }
+        });
+    }
 }
 
 fn build_main_extensions(

@@ -20,6 +20,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] Start a consumed restart handoff with a `session_start` event whose reason is `restart` and whose `previous_session_file` is the handoff path; no handoff leaves the event unset.
 - [x] Spawn a replacement and support both waiting for its exit and immediate return.
 - [x] Built-in runtime restart defaults to actual exec-in-place, preserving kernel PID, without injected process hooks.
+- On Linux, reap children inherited across an in-place restart when they exit. Do not stop them, delay startup until they exit, or take the exit status of commands the new runtime starts (`main_process::part_4::restarted_rpc_reaps_a_runner_that_finishes_after_exec`).
 - [x] On Linux, SIGHUP during a held turn restarts with the notice `Pi restarted on SIGHUP. Continue the session.`, records `interruptedRun: true`, and continues the same prompt after startup.
 - [x] A SIGHUP that arrives because the controlling terminal closed (terminal ioctls on stdin fail with `EIO`) does not restart: interactive mode exits 129 like other dead-terminal errors. Restarting crashed on the dead terminal (QA r83: SIGABRT or exit 1 after tmux closed). Test: `interactive_crash::controlling_terminal_hangup_exits_129`.
 - [x] Interactive mode handles an external SIGINT (`kill -INT`) like SIGTERM: it stops foreground commands, shuts down and exits 0 (user-approved 2026-12-09, QA r84). Ctrl+C in raw mode stays a key. Test: `self_restart_sighup_process::sigint_shuts_down_like_sigterm`.
