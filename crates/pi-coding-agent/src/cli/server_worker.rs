@@ -431,7 +431,8 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
     let Some(frame_type) = frame.get("type").and_then(JsValue::as_string).cloned() else {
         return;
     };
-    if resolve_worker_response(worker, &frame, &frame_type) {
+    if frame_type == "response" {
+        resolve_worker_response(worker, frame);
         return;
     }
     update_worker_turn(worker, &frame_type);
@@ -449,16 +450,12 @@ fn parse_worker_frame(worker: &mut Worker, line: &str) -> Option<JsValue> {
     }
 }
 
-fn resolve_worker_response(worker: &mut Worker, frame: &JsValue, frame_type: &JsString) -> bool {
-    if frame_type != "response" {
-        return false;
-    }
+fn resolve_worker_response(worker: &mut Worker, frame: JsValue) {
     if let Some(id) = frame.get("id").and_then(JsValue::as_string)
         && let Some(sender) = worker.pending.shift_remove(id)
     {
-        let _ = sender.send(frame.clone());
+        let _ = sender.send(frame);
     }
-    true
 }
 
 fn update_worker_turn(worker: &mut Worker, frame_type: &JsString) {

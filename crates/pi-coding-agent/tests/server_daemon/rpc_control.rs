@@ -30,6 +30,10 @@ async fn native_gap_observer_rpc_policy() {
         let response = daemon_rpc(&mut client, &session, json!({"type":command})).await;
         assert_eq!(response["response"]["success"], true, "{command}: {response}");
         assert_eq!(response["response"]["command"], command);
+        assert!(
+            response["response"].get("id").is_none(),
+            "{command} leaked the worker request ID"
+        );
     }
     for (command, code, message) in [
         (
@@ -82,6 +86,61 @@ async fn native_gap_observer_rpc_policy() {
     let detached = daemon_data(daemon_request(&mut client,json!({"id":"detach","type":"detach_session","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"]})).await);
     assert_eq!(detached, json!({"detached":true}));
     fixture.stop(&mut server).await;
+}
+
+#[cfg(target_os = "linux")]
+fn daemon_peak_kib(server: &tokio::process::Child) -> u64 {
+    let status = std::fs::read_to_string(format!("/proc/{}/status", server.id().unwrap())).unwrap();
+    let peak = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
+    peak.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn large_message_replies_bound_daemon_peak_memory_on_attach_and_rpc() {
+    use serde_json::json;
+    const COUNT: usize = 262_144;
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("large-reply");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    let mut values = vec![0; COUNT];
+    values[COUNT - 1] = 7;
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let entry = json!({"type":"message","id":"third","parentId":"second","timestamp":now,
+        "message":{"role":"toolResult","toolCallId":"call","toolName":"plot","isError":false,
+            "timestamp":pi_js_compat::date::date_parse_millis(&now).unwrap(),
+            "content":[{"type":"text","text":"Done"}],"details":{"values":values}}});
+    text.push_str(&format!("{entry}\n"));
+    std::fs::write(path, text).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let start = daemon_request(
+        &mut client,
+        json!({"id":"start","type":"start_session",
+        "cwd":fixture.path("work"),"resumeSessionId":"large-reply"}),
+    )
+    .await;
+    let session = &daemon_data(start)["session"];
+    let before = daemon_peak_kib(&server);
+    let attach = daemon_request(
+        &mut client,
+        json!({"id":"attach","type":"attach_session",
+        "sessionId":session["sessionId"],"mode":"observe"}),
+    )
+    .await;
+    let attached = daemon_peak_kib(&server).saturating_sub(before);
+    let snapshot = &attach["data"]["snapshot"]["get_messages"]["messages"];
+    let numbers = snapshot[2]["details"]["values"].as_array().unwrap();
+    assert_eq!(numbers.len(), COUNT);
+    assert_eq!(numbers[COUNT - 1], 7);
+    let rpc = daemon_rpc(&mut client, session, json!({"type":"get_messages","id":"client-id"})).await;
+    let queried = daemon_peak_kib(&server).saturating_sub(before);
+    assert_eq!(rpc["response"]["id"], "client-id");
+    assert_eq!(&rpc["response"]["data"]["messages"], snapshot);
+    drop(client);
+    fixture.stop(&mut server).await;
+    eprintln!("daemon peak: attach +{attached} KiB, through RPC +{queried} KiB");
+    assert!(attached < 32 * 1024, "attach exceeded 32 MiB");
+    assert!(queried < 32 * 1024, "RPC exceeded 32 MiB");
 }
 
 #[tokio::test]
