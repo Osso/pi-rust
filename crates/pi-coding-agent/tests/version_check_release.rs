@@ -130,14 +130,55 @@ async fn run_case(case: Value) -> Value {
     output["requests"] = json!(fetch.requests.into_inner().unwrap());
     output
 }
-#[test]
-#[ignore = "invoked by release_api_matches_frozen_source"]
-fn version_release_child() {
-    let case: Value = serde_json::from_str(&std::env::var("PI_VERSION_RELEASE_CASE").unwrap()).unwrap();
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let output = runtime.block_on(run_case(case));
-    println!("RELEASE_RESULT:{output}");
+
+#[tokio::test]
+async fn release_requests_follow_cli_offline_values_and_automatic_skip() {
+    use pi_js_compat::process_env;
+
+    // This standalone test binary owns its environment overlay. No real fetch runs.
+    for (flag, offline) in [
+        (None, false),
+        (Some(""), false),
+        (Some("0"), false),
+        (Some("false"), false),
+        (Some("no"), false),
+        (Some(" true "), false),
+        (Some("1"), true),
+        (Some("TrUe"), true),
+        (Some("YES"), true),
+    ] {
+        match flag {
+            Some(value) => process_env::set("PI_OFFLINE", value),
+            None => process_env::remove("PI_OFFLINE"),
+        }
+        for skip in [false, true] {
+            if skip {
+                process_env::set("PI_SKIP_VERSION_CHECK", "0");
+            } else {
+                process_env::remove("PI_SKIP_VERSION_CHECK");
+            }
+            assert_release_requests(flag, offline, skip).await;
+        }
+    }
+    process_env::clear();
+}
+
+async fn assert_release_requests(flag: Option<&str>, offline: bool, skip: bool) {
+    for op in ["release", "version", "check"] {
+        let output = run_case(json!({"op":op})).await;
+        let skipped = offline || (skip && op == "check");
+        let expected = match (skipped, op) {
+            (true, _) => Value::Null,
+            (false, "version") => json!("1.2.4"),
+            _ => json!({"version":"1.2.4"}),
+        };
+        let context = format!("PI_OFFLINE={flag:?}, skip={skip}, op={op}: {output}");
+        assert_eq!(output["success"], true, "{context}");
+        assert_eq!(output["value"], expected, "{context}");
+        assert_eq!(
+            output["requests"].as_array().unwrap().len(),
+            usize::from(!skipped),
+            "{context}"
+        );
+    }
 }

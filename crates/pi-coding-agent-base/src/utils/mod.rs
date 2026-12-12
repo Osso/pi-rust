@@ -42,3 +42,8 @@ pub mod tools_manager;
 pub mod uncaught;
 pub mod version_check;
 pub mod windows_self_update;
+
+/// CLI flags accept only 1, true and yes, without trimming whitespace.
+pub fn is_truthy_env_flag(value: Option<&str>) -> bool {
+    value.is_some_and(|value| value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes"))
+}

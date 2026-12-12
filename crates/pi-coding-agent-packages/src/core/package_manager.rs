@@ -160,10 +160,7 @@ fn resource_precedence_rank(metadata: &PathMetadata) -> u8 {
 
 /// `PI_OFFLINE` is set: package installs and updates make no network requests and are skipped.
 pub fn is_offline_mode_enabled() -> bool {
-    let Some(value) = pi_js_compat::process_env::get("PI_OFFLINE").filter(|value| !value.is_empty()) else {
-        return false;
-    };
-    value == "1" || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes")
+    crate::utils::is_truthy_env_flag(pi_js_compat::process_env::get("PI_OFFLINE").as_deref())
 }
 
 fn to_posix_path(path: &JsString) -> JsString {

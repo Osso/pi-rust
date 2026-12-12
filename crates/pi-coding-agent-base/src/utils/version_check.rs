@@ -218,7 +218,7 @@ pub struct LatestPiReleaseOptions {
 }
 
 fn is_offline() -> bool {
-    pi_js_compat::process_env::get("PI_OFFLINE").is_some_and(|value| !value.is_empty())
+    crate::utils::is_truthy_env_flag(pi_js_compat::process_env::get("PI_OFFLINE").as_deref())
 }
 
 /// `getLatestPiRelease`: one request; failures propagate to the caller.

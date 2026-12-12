@@ -201,13 +201,7 @@ pub use pi_coding_agent_base::console::{console_error, console_log, write_stderr
 // Startup predicates
 // =============================================================================
 
-/// `isTruthyEnvFlag`.
-pub fn is_truthy_env_flag(value: Option<&str>) -> bool {
-    let Some(value) = value.filter(|value| !value.is_empty()) else {
-        return false;
-    };
-    value == "1" || value.to_lowercase() == "true" || value.to_lowercase() == "yes"
-}
+pub use crate::utils::is_truthy_env_flag;
 
 /// `resolveAppMode`.
 pub fn resolve_app_mode(parsed: &Args, stdin_is_tty: bool, stdout_is_tty: bool) -> AppMode {
