@@ -253,6 +253,17 @@ fn read_rss_kib(field: &str) -> u64 {
 }
 
 #[cfg(target_os = "linux")]
+fn read_rchar() -> u64 {
+    let io = std::fs::read_to_string("/proc/self/io").expect("process io");
+    let line = io.lines().find(|line| line.starts_with("rchar:")).expect("rchar field");
+    line.split_whitespace()
+        .nth(1)
+        .expect("rchar value")
+        .parse()
+        .expect("rchar bytes")
+}
+
+#[cfg(target_os = "linux")]
 fn write_compacted_history(path: &std::path::Path) {
     // Each block is small on disk but expensive to decode into a full JSON object.
     let blocks = r#"{"type":"text","text":"needle excluded"},"#.repeat(50_000);
@@ -287,19 +298,27 @@ async fn bounded_search_skips_large_excluded_ancestors() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history.jsonl");
     write_compacted_history(&path);
+    let history_size = std::fs::metadata(&path).unwrap().len();
     let manager = SessionManager::open(&path.to_str().unwrap().into(), None, None).unwrap();
     assert_eq!(manager.get_branch(None).len(), 2, "older ancestors must be file-backed");
     let manager = Arc::new(Mutex::new(manager));
     let params = json!({"query":"needle", "since":timestamp(1), "until":timestamp(2)});
     reset_peak_rss();
     let baseline = read_rss_kib("VmRSS:");
+    let rchar_before = read_rchar();
     let result = search(&manager, params).await;
     let growth = read_rss_kib("VmHWM:").saturating_sub(baseline);
-    eprintln!("bounded history peak: +{growth} KiB");
+    let rchar_growth = read_rchar().saturating_sub(rchar_before);
     assert_eq!(matched_contents(&result), ["needle kept", "needle hidden"]);
     assert_eq!(details(&result)["entries"][0]["compacted"], json!(false));
     assert_eq!(details(&result)["entries"][1]["compacted"], json!(true));
     assert!(growth < 32 * 1024, "excluded ancestor grew peak RSS by {growth} KiB");
+    let rchar_limit = history_size + 1024 * 1024;
+    assert!(
+        rchar_growth <= rchar_limit,
+        "search read {rchar_growth} bytes (limit {rchar_limit}: {history_size} byte history + 1 MiB)"
+    );
+    eprintln!("bounded history peak: +{growth} KiB, rchar +{rchar_growth} bytes");
 }
 
 #[path = "search_current_session_history_tool/part_1.rs"]

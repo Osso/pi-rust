@@ -649,3 +649,65 @@ async fn parent_file_history_bounds_follow_reverse_ancestry_not_timestamp_sort()
         json!("2026-01-01T01:05:00.000+01:00")
     );
 }
+
+#[tokio::test]
+async fn parent_search_paginates_oldest_archive_pages_and_skips_inactive_branch() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let archive_path = temp_dir.path().join("parent.jsonl.zst");
+    let entry = |id: &str, parent_id: Option<&str>, content: &str, minute: usize| {
+        serde_json::json!({"type":"message","id":id,"parentId":parent_id,"timestamp":timestamp(minute),"message":{"role":"user","content":content,"timestamp":minute}}).to_string()
+    };
+    let lines = [
+        serde_json::json!({"type":"session","version":3,"id":"parent-session","timestamp":timestamp(0),"cwd":"/repo"})
+            .to_string(),
+        entry("m-oldest", None, "needle oldest", 0),
+        entry("m-neighbor", Some("m-oldest"), "neighbor", 1),
+        entry("m-inactive", Some("m-neighbor"), "needle inactive", 2),
+        entry("m-next", Some("m-neighbor"), "needle second", 3),
+        entry("m-middle", Some("m-next"), "middle context", 4),
+        entry("m-latest", Some("m-middle"), "needle newest", 5),
+    ];
+    let compressed =
+        zstd::stream::encode_all((lines.join("\n") + "\n").as_bytes(), 0).expect("compress parent history");
+    std::fs::write(&archive_path, &compressed).expect("write archive");
+    let context = parent_context(
+        Some(JsString::from(archive_path.to_str().expect("utf-8 path"))),
+        Some("child"),
+    )
+    .await;
+
+    let first = search_parent(
+        json!({"query":"needle", "limit":1, "context_entries":1}),
+        context.clone(),
+    )
+    .await
+    .expect("oldest parent page");
+    assert_eq!(details(&first)["totalMatches"], json!(3));
+    assert_eq!(details(&first)["nextCursor"], json!("1"));
+    assert_eq!(matched_contents(&first), vec!["needle oldest"]);
+    assert_eq!(details(&first)["entries"][1]["content"], json!("neighbor"));
+    assert_eq!(details(&first)["entries"][1]["matched"], json!(false));
+
+    let second = search_parent(
+        json!({"query":"needle", "limit":1, "context_entries":1, "cursor":details(&first)["nextCursor"].clone()}),
+        context,
+    )
+    .await
+    .expect("second parent page");
+    assert_eq!(details(&second)["totalMatches"], json!(3));
+    assert_eq!(matched_contents(&second), vec!["needle second"]);
+    assert_eq!(
+        details(&second)["entries"]
+            .as_array()
+            .expect("entries")
+            .iter()
+            .map(|entry| entry["id"].as_string().expect("id").to_utf8().expect("id"))
+            .collect::<Vec<_>>(),
+        vec!["m-neighbor", "m-next", "m-middle"]
+    );
+    assert_eq!(details(&second)["entries"][1]["matched"], json!(true));
+    assert_eq!(details(&second)["entries"][2]["content"], json!("middle context"));
+
+    assert_eq!(std::fs::read(&archive_path).expect("reread archive"), compressed);
+    assert!(!temp_dir.path().join("parent.jsonl").exists());
+}

@@ -16,7 +16,8 @@
 - [x] Trim the literal query and search case-insensitively. Reject an empty query.
 - [x] Accept inclusive ISO timestamps with a timezone as `since` and/or `until`; reject invalid timestamps and reversed ranges.
 - [x] Keep unbounded results in active-branch order (oldest ancestor to leaf). Return time-bounded results in reverse active-branch order (leaf toward oldest ancestor), not in timestamp order. Skip entries with timestamps outside the inclusive bounds and continue along the branch; do not stop at the first out-of-range timestamp.
-- [x] For a time-bounded search, large ancestor payloads excluded by the time bounds need not be materialized in memory. This is a memory-use goal, not a disk I/O guarantee.
+- [x] For a time-bounded search, large ancestor payloads excluded by the time bounds need not be materialized in memory.
+- [x] (2026-12-12) Count all matches in one branch traversal per request. Retrieve the selected page and its neighbors without a second traversal or a second archive decompression. A small page near the root must not require holding intervening message bodies in memory.
 - [x] Default `limit` to 20 and cap direct execution at 50. Direct execution rejects non-positive, fractional, or unsafe integer limits. Model tool calls first pass shared argument validation, which truncates a fractional `integer` value (see [validation](validation.md)), so `1.5` arrives as `1`.
 - [x] Keep unbounded offset cursors. Scope bounded cursors to the normalized query and parsed time bounds; reject mismatched cursors and keep continuation stable when new matches are appended.
 

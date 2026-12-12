@@ -2,7 +2,7 @@
 
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValue;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use crate::core::extensions::types::ContextTool;
@@ -21,10 +21,9 @@ use crate::core::extensions::types::{
     ExtensionContext, ToolDefinition, ToolRenderContext, ToolRenderResultOptions, infallible_render_call,
     infallible_render_result,
 };
-use crate::core::session_history::HistorySession;
+use crate::core::session_history::{HistoryPageReader, HistoryPosition, HistorySession};
 use crate::core::session_manager::SessionEntry;
 use crate::modes::interactive::theme::{Theme, ThemeColor};
-use std::collections::{BTreeMap, HashMap};
 
 mod cursor;
 mod entry_text;
@@ -126,17 +125,10 @@ impl SearchSourceKind {
     }
 }
 
-/// One bounded searchable entry, remembered between the matching and page-reading passes.
 struct IndexedEntry {
     matched: bool,
-    location: EntryLocation,
-}
-
-enum EntryLocation {
-    /// Found again by ID in the page-reading pass.
-    Id(JsString),
-    /// Entries without an ID are kept whole; `None` once moved into the page.
-    Retained(Option<Box<SearchableSessionEntry>>),
+    id: Option<JsString>,
+    position: HistoryPosition,
 }
 
 struct HistorySearchSource {
@@ -265,8 +257,8 @@ fn parse_search_options(
     Ok(options)
 }
 
-fn selected_indexes(match_indexes: &[usize], context_entries: i64, entry_count: usize) -> HashSet<usize> {
-    let mut indexes = HashSet::new();
+fn selected_indexes(match_indexes: &[usize], context_entries: i64, entry_count: usize) -> BTreeSet<usize> {
+    let mut indexes = BTreeSet::new();
     let context_entries = usize::try_from(context_entries.max(0)).unwrap_or(usize::MAX);
     for &match_index in match_indexes {
         let first_index = match_index.saturating_sub(context_entries);

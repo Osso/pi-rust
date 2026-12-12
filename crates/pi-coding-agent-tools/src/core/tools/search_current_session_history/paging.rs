@@ -2,21 +2,12 @@
 
 use super::*;
 
-/// Streams in-bounds searchable entries newest first; `visit` returns false to stop.
-fn read_searchable_entries(
-    source: &HistorySearchSource,
-    options: &HistorySearchOptions,
-    mut visit: impl FnMut(SearchableSessionEntry) -> bool,
-) -> Result<(), ToolError> {
-    for entry in source.session.entries_reverse(options.since, options.until) {
-        let entry = entry.map_err(|cause| ToolError::new(cause.message()))?;
-        if let Some(searchable) = searchable_entry(&entry)
-            && !visit(searchable)
-        {
-            break;
-        }
-    }
-    Ok(())
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
+
+struct SearchIndex<'a> {
+    entries: Vec<IndexedEntry>,
+    reader: HistoryPageReader<'a>,
 }
 
 fn encode_bounded_cursor(options: &HistorySearchOptions, remaining_matches: usize) -> JsString {
@@ -29,28 +20,32 @@ fn encode_bounded_cursor(options: &HistorySearchOptions, remaining_matches: usiz
     base64.replace('+', "-").replace('/', "_").trim_end_matches('=').into()
 }
 
-/// First pass: remember only each entry's ID and match flag, in result order.
-fn index_searchable_entries(
-    source: &HistorySearchSource,
+fn index_searchable_entries<'a>(
+    source: &'a HistorySearchSource,
     options: &HistorySearchOptions,
-) -> Result<Vec<IndexedEntry>, ToolError> {
+) -> Result<SearchIndex<'a>, ToolError> {
     let mut entries = Vec::new();
-    read_searchable_entries(source, options, |searchable| {
-        let matched = searchable
-            .search_texts
-            .iter()
-            .any(|text| text.to_lowercase().contains(&options.normalized_query));
-        let location = match searchable.entry.id().cloned() {
-            Some(id) => EntryLocation::Id(id),
-            None => EntryLocation::Retained(Some(Box::new(searchable))),
-        };
-        entries.push(IndexedEntry { matched, location });
-        true
-    })?;
+    let reader = source
+        .session
+        .scan_reverse(options.since, options.until, |position, entry| {
+            let Some(searchable) = searchable_entry(entry) else {
+                return;
+            };
+            let matched = searchable
+                .search_texts
+                .iter()
+                .any(|text| text.to_lowercase().contains(&options.normalized_query));
+            entries.push(IndexedEntry {
+                matched,
+                id: entry.id().cloned(),
+                position,
+            });
+        })
+        .map_err(|cause| ToolError::new(cause.message()))?;
     if !options.newest_first {
         entries.reverse();
     }
-    Ok(entries)
+    Ok(SearchIndex { entries, reader })
 }
 
 fn find_match_indexes(entries: &[IndexedEntry]) -> Vec<usize> {
@@ -76,50 +71,34 @@ fn select_page(match_indexes: &[usize], options: &HistorySearchOptions, has_curs
     SearchPage { offset, match_indexes }
 }
 
-/// Second pass: re-read history and keep only the page's entries and their context.
 fn read_page_entries(
     source: &HistorySearchSource,
-    indexed: &mut [IndexedEntry],
+    mut indexed: SearchIndex<'_>,
     options: &HistorySearchOptions,
     page: &SearchPage,
 ) -> Result<Vec<SessionHistorySearchEntry>, ToolError> {
-    let included_indexes = selected_indexes(&page.match_indexes, options.context_entries, indexed.len());
-    let matched_indexes: HashSet<usize> = page.match_indexes.iter().copied().collect();
-    let mut selected = BTreeMap::new();
-    let mut wanted = HashMap::new();
-    for &index in &included_indexes {
-        match &mut indexed[index].location {
-            EntryLocation::Id(id) => {
-                wanted.insert(id.clone(), index);
-            }
-            EntryLocation::Retained(searchable) => {
-                let Some(searchable) = searchable.take() else {
-                    continue;
-                };
-                selected.insert(index, *searchable);
-            }
-        }
-    }
-    if !wanted.is_empty() {
-        read_searchable_entries(source, options, |searchable| {
-            let found = searchable.entry.id().and_then(|id| wanted.remove(id));
-            if let Some(index) = found {
-                selected.insert(index, searchable);
-            }
-            !wanted.is_empty()
-        })?;
-    }
-    if !wanted.is_empty() {
-        return Err(ToolError::new(format!(
-            "{} entries disappeared from history during the search",
-            source.kind.name()
-        )));
-    }
-    let entries = selected
+    let included = selected_indexes(&page.match_indexes, options.context_entries, indexed.entries.len());
+    included
         .into_iter()
-        .map(|(index, searchable)| build_search_entry(source, searchable, matched_indexes.contains(&index)))
-        .collect();
-    Ok(entries)
+        .map(|index| {
+            let expected = &indexed.entries[index];
+            let searchable = indexed
+                .reader
+                .read(expected.position)
+                .map_err(|cause| ToolError::new(cause.message()))?
+                .filter(|entry| entry.id() == expected.id.as_ref())
+                .as_ref()
+                .and_then(searchable_entry)
+                .ok_or_else(|| {
+                    ToolError::new(format!(
+                        "{} entries disappeared from history during the search",
+                        source.kind.name()
+                    ))
+                })?;
+            let matched = page.match_indexes.binary_search(&index).is_ok();
+            Ok(build_search_entry(source, searchable, matched))
+        })
+        .collect()
 }
 
 fn build_search_entry(
@@ -181,10 +160,10 @@ pub(super) fn execute_search(
         )));
     }
     let options = parse_search_options(source.kind.name(), params)?;
-    let mut indexed = index_searchable_entries(source, &options)?;
-    let match_indexes = find_match_indexes(&indexed);
+    let indexed = index_searchable_entries(source, &options)?;
+    let match_indexes = find_match_indexes(&indexed.entries);
     let page = select_page(&match_indexes, &options, params.cursor.is_some());
-    let entries = read_page_entries(source, &mut indexed, &options, &page)?;
+    let entries = read_page_entries(source, indexed, &options, &page)?;
     let cursor = next_cursor(&options, match_indexes.len(), &page);
     build_search_result(
         source,

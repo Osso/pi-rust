@@ -10,7 +10,7 @@ use std::sync::Mutex;
 pub struct RestoreHistory(Arc<Mutex<Option<RestoreScan>>>);
 
 /// Record byte ranges, not payloads. Each type's ranges are in newest-first order.
-pub(super) type CustomOffsets = HashMap<JsString, Vec<(u64, usize)>>;
+pub(super) type CustomOffsets = HashMap<JsString, Vec<FileRange>>;
 
 struct RestoreScan {
     path: JsString,
@@ -48,20 +48,16 @@ impl RestoreHistory {
 
 impl RestoreScan {
     fn entry(&mut self, kind: &JsString, index: usize) -> Result<Option<SessionEntry>, SessionManagerError> {
-        if let Some(&(start, len)) = self.offsets.get(kind).and_then(|entries| entries.get(index)) {
-            // The reverse reader seeks to its saved chunk position before every refill.
-            let mut line = vec![0; len];
-            self.transcript.file.seek(SeekFrom::Start(start)).map_err(error)?;
-            self.transcript.file.read_exact(&mut line).map_err(error)?;
-            return Ok(parse_entry(&line));
+        if let Some(&range) = self.offsets.get(kind).and_then(|entries| entries.get(index)) {
+            return self.transcript.read_range(range).map_err(error);
         }
         if self.next_id.is_none() {
             return Ok(None);
         }
-        self.transcript.next_ancestor(
-            &mut self.next_id,
-            &EntryFilter::CustomType(kind.clone()),
-            Some(&mut self.offsets),
-        )
+        let keep = EntryFilter::CustomType(kind.clone());
+        let next = self
+            .transcript
+            .next_ancestor(&mut self.next_id, &keep, Some(&mut self.offsets))?;
+        Ok(next.map(|(entry, _)| entry))
     }
 }

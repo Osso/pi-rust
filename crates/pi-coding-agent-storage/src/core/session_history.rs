@@ -5,14 +5,22 @@ use std::fs::{File, OpenOptions};
 use std::sync::Arc;
 
 mod restore;
+mod search;
 use restore::CustomOffsets;
 pub use restore::RestoreHistory;
+pub use search::{HistoryPageReader, HistoryPosition};
 use std::io::{Read, Seek, SeekFrom};
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 const READ_BUFFER_SIZE: usize = 64 * 1024;
 fn error(cause: impl std::fmt::Display) -> SessionManagerError {
     SessionManagerError::new(cause.to_string())
+}
+
+#[derive(Clone, Copy)]
+struct FileRange {
+    start: u64,
+    len: usize,
 }
 
 struct ReverseEntries {
@@ -94,6 +102,14 @@ impl ReverseEntries {
         }
     }
 
+    /// Refills seek independently, so page reads do not move the reverse scan's cursor.
+    fn read_range(&mut self, range: FileRange) -> std::io::Result<Option<SessionEntry>> {
+        let mut line = vec![0; range.len];
+        self.file.seek(SeekFrom::Start(range.start))?;
+        self.file.read_exact(&mut line)?;
+        Ok(parse_entry(&line))
+    }
+
     /// Next ancestor with id `expected` (any entry when `None`) that `keep` accepts, newest first.
     /// Follow the parent link even when a filter rejects this line. Timestamps can run backwards.
     fn next_ancestor(
@@ -101,7 +117,7 @@ impl ReverseEntries {
         expected: &mut Option<JsString>,
         keep: &EntryFilter,
         mut offsets: Option<&mut CustomOffsets>,
-    ) -> Result<Option<SessionEntry>, SessionManagerError> {
+    ) -> Result<Option<(SessionEntry, FileRange)>, SessionManagerError> {
         while let Some(line) = self.next_line()? {
             let Some(link) = chain_link(&line, keep) else {
                 continue;
@@ -113,15 +129,19 @@ impl ReverseEntries {
                 continue;
             }
             *expected = link.parent_id.filter(|id| !id.is_empty());
+            let range = FileRange {
+                start: self.line_start(),
+                len: line.len(),
+            };
             if let Some(index) = offsets.as_deref_mut()
                 && let Some(kind) = link.custom_type
             {
-                index.entry(kind).or_default().push((self.line_start(), line.len()));
+                index.entry(kind).or_default().push(range);
             }
             if link.accepted
                 && let Some(entry) = parse_entry(&line)
             {
-                return Ok(Some(entry));
+                return Ok(Some((entry, range)));
             }
             if expected.is_none() {
                 return Ok(None);
@@ -149,6 +169,14 @@ fn in_time_range(timestamp: Option<&JsString>, since: Option<f64>, until: Option
 }
 
 impl EntryFilter {
+    fn time_bounds(since: Option<f64>, until: Option<f64>) -> Self {
+        if since.is_none() && until.is_none() {
+            Self::All
+        } else {
+            Self::TimeRange { since, until }
+        }
+    }
+
     fn accepts_skeleton(&self, skeleton: &super::session_manager::EntrySkeleton<'_>) -> bool {
         match self {
             Self::All => true,
@@ -298,7 +326,9 @@ impl SessionHistoryReverse {
             self.transcript = Some(ReverseEntries::open(path)?);
         }
         let transcript = self.transcript.as_mut().expect("opened transcript");
-        transcript.next_ancestor(&mut self.parent, &self.keep, None)
+        Ok(transcript
+            .next_ancestor(&mut self.parent, &self.keep, None)?
+            .map(|(entry, _)| entry))
     }
 }
 pub struct SessionFileHistoryReverse {
@@ -331,7 +361,7 @@ impl Iterator for SessionFileHistoryReverse {
             self.done = true;
             self.transcript = None;
         }
-        result.transpose()
+        result.transpose().map(|item| item.map(|(entry, _)| entry))
     }
 }
 
@@ -359,11 +389,7 @@ impl HistorySession {
         since: Option<f64>,
         until: Option<f64>,
     ) -> Box<dyn Iterator<Item = Result<SessionEntry, SessionManagerError>>> {
-        let keep = if since.is_none() && until.is_none() {
-            EntryFilter::All
-        } else {
-            EntryFilter::TimeRange { since, until }
-        };
+        let keep = EntryFilter::time_bounds(since, until);
         match self {
             Self::Current { branch, path } => Box::new(history_reverse(branch.clone(), Some(path.clone()), keep)),
             Self::Parent { path } => Box::new(SessionFileHistoryReverse {
@@ -392,16 +418,20 @@ pub fn read_session_custom_history_reverse(
     history_reverse(branch, session_file, EntryFilter::CustomType(custom_type.into()))
 }
 
+fn preceding_parent(branch: &[SessionEntry]) -> Option<JsString> {
+    branch
+        .first()
+        .and_then(SessionEntry::parent_id)
+        .filter(|id| !id.is_empty())
+        .cloned()
+}
+
 fn history_reverse(
     branch: Vec<SessionEntry>,
     session_file: Option<JsString>,
     keep: EntryFilter,
 ) -> SessionHistoryReverse {
-    let parent = branch
-        .first()
-        .and_then(|e| e.parent_id())
-        .filter(|id| !id.is_empty())
-        .cloned();
+    let parent = preceding_parent(&branch);
     SessionHistoryReverse {
         restore: None,
         custom_index: 0,
