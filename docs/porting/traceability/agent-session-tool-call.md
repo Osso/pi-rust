@@ -12,6 +12,12 @@ Frozen: `258073c32`, `packages/coding-agent/src/core/agent-session-tool-call.ts`
 | Execute with validated arguments and signal; turn an execution failure into an error result | `execute_active_tool_call`; `create_tool_call_error_result` | `programmatic_call_converts_execution_errors_and_runs_after_hook` asserts the thrown `ToolError` becomes an error result and reaches the after hook. A tool result already marked as an error has no separate test. |
 | Run the after hook with the final arguments and error state; apply optional result fields | `apply_after_tool_call_result` | Success and failure tests assert final input, error state, content, and details. The termination override and omitted-field preservation have no dedicated tests. |
 
+## Current Rust behavior
+
+Before the approval gates run, the programmatic call context captures only the latest user message. It does not copy unrelated conversation history. Approval decisions, argument preparation, validation and rewrites, and result handling are unchanged.
+
+In the `agent_session` test target, `tool_call::programmatic_call_bounds_peak_memory_with_unrelated_history` measures peak RSS growth in an isolated process. It requires growth below 8 MiB with an existing assistant message containing 8 Mi UTF-16 code units.
+
 ## Audit result
 
 The whole-module common-pin audit found no remaining discrepancy. The fixes add the missing after-hook call and convert tool execution failures into error results before running that hook. The hook receives the final arguments after gate rewrites. Re-pin e731 adds a post-hook signal check so a tool_call handler that aborts the turn prevents nested tool execution.

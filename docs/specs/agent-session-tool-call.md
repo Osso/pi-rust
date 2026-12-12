@@ -6,6 +6,7 @@ The frozen `coding-agent/src/core/agent-session-tool-call.ts` implements the `pi
 
 - [x] Reject standalone-disabled tools, inactive tools, and recursive `pyrun_eval` calls before argument preparation. External RPC `call_tool` uses the `rpc-tool:` call ID prefix and may call an active Pyrun tool. Return the matching error for each rejection.
 - [x] Run tool argument preparation before schema validation. Pass before-hook input rewrites to execution.
+- [x] (2026-12-12) Capture the latest user request for approval before running gates, without copying the rest of the conversation. A later assistant reply must not replace that request.
 - [x] Return a tool error result when a before hook blocks execution. Do not execute the tool or run the after hook for a blocked call.
 - [x] If a before-tool-call hook aborts the request signal, return an `Operation aborted` error result without executing the tool or running its after hook.
 - [x] Convert tool execution failures into error results and still run the after hook with the error state.
@@ -24,6 +25,7 @@ The frozen `coding-agent/src/core/agent-session-tool-call.ts` implements the `pi
 
 ## Tests asserting this spec
 
+- `agent_session_tool_call.rs::programmatic_call_bounds_peak_memory_with_unrelated_history` — less than 8 MiB of Linux peak RSS growth for a call with an earlier 8 Mi UTF-16 unit assistant reply. The extension rewrites the input and result.
 - `agent_session_tool_call.rs::standalone_programmatic_call_rejects_disabled_tools_first`
 - `agent_session_tool_call.rs::programmatic_tool_call_checks_active_state_before_argument_validation`
 - `agent_session_tool_call.rs::programmatic_call_prepares_arguments_and_returns_block_error_results`

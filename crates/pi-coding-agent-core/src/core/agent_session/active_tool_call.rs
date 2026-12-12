@@ -57,9 +57,13 @@ impl AgentSession {
         let validated = pi_ai::utils::validation::validate_tool_arguments(&tool_spec, &tool_call)
             .map_err(|error| crate::core::extensions::types::HandlerError::new(error.message()))?;
         let assistant_message = synthetic_tool_call_assistant_message(&self.model(), &tool_call);
+        // Only approval reads these messages. Keep the last user request as it was before the gates run.
+        let request = self
+            .agent()
+            .find_last_message_with_identity(|message| message.as_user().is_some());
         let context = pi_agent_core::agent::types::AgentContext {
             system_prompt: self.system_prompt(),
-            messages: self.messages(),
+            messages: request.into_iter().map(|(message, _)| message).collect(),
             tools: Some(self.inner.agent.tools()),
         };
         Ok(BeforeToolCallContext {
