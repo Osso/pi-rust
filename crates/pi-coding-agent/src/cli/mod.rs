@@ -49,6 +49,7 @@ pub mod server_remote_grants;
 pub mod server_restore;
 pub mod server_session_admin;
 pub mod server_session_agents;
+#[cfg(target_os = "linux")]
 mod server_session_grants;
 #[cfg(unix)]
 pub mod server_spoke_link;

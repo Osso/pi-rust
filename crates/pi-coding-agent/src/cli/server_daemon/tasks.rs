@@ -49,6 +49,7 @@ impl PreparedDaemon {
         bind_worker: &Path,
         device_socket: Option<TcpListener>,
     ) -> Result<(watch::Sender<bool>, DaemonTasks), JsString> {
+        #[cfg(target_os = "linux")]
         crate::core::session_grants::install_server_grant_revoker(crate::cli::server_session_grants::revoke_root);
         #[cfg(target_os = "linux")]
         let attestation = crate::cli::server_attest::launch(Arc::clone(&self.state), &self.host_id);

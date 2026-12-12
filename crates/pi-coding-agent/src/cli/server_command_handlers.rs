@@ -175,7 +175,13 @@ async fn dispatch_session_admin_command(command: &str, context: &mut CommandCont
     match command {
         "rename_session" => handle_rename_session(context).await,
         "archive_session" => handle_archive_session(context).await,
+        #[cfg(target_os = "linux")]
         "session_grants" => super::server_session_grants::session_grants(context).await,
+        #[cfg(not(target_os = "linux"))]
+        "session_grants" => {
+            context.fail("not_allowed", "Session grants require a local Linux server");
+            Ok(())
+        }
         "list_archived_sessions" => handle_list_archived_sessions(context).await,
         "unarchive_session" => handle_unarchive_session(context).await,
         "move_session" => handle_move_session(context).await,

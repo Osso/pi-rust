@@ -267,10 +267,11 @@ pub fn node_unix_connect_error(error: &io::Error, path: &JsString) -> JsString {
     js_format!("connect {} {}", node_error_code(error), path)
 }
 
-#[cfg(unix)]
-/// libuv reports an absent Unix bind parent as EACCES, not the native ENOENT.
+/// TCP and Unix pipe listen failures. Only Unix maps an absent bind parent to EACCES.
 pub fn node_unix_listen_error(error: &io::Error, path: &JsString) -> JsString {
+    #[cfg(unix)]
     let missing_parent = io::Error::from_raw_os_error(Errno::ACCESS.raw_os_error());
+    #[cfg(unix)]
     let error = if error.kind() == io::ErrorKind::NotFound {
         &missing_parent
     } else {
@@ -389,6 +390,12 @@ fn unknown_system_error(code: i32) -> String {
 fn error_kind_code(kind: io::ErrorKind) -> &'static str {
     match kind {
         io::ErrorKind::NotFound => "ENOENT",
+        #[cfg(windows)]
+        io::ErrorKind::AddrInUse => "EADDRINUSE",
+        #[cfg(windows)]
+        io::ErrorKind::AddrNotAvailable => "EADDRNOTAVAIL",
+        #[cfg(windows)]
+        io::ErrorKind::BrokenPipe => "EPIPE",
         io::ErrorKind::PermissionDenied => "EACCES",
         io::ErrorKind::IsADirectory => "EISDIR",
         io::ErrorKind::NotADirectory => "ENOTDIR",

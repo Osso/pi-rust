@@ -20,6 +20,12 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Remove a stale socket on restart, refuse a live socket, and refuse to replace a regular file.
 - [x] Support the local socket daemon and the `--stdio` / `--link` stream connectors; close the connector when either the socket closes or the client closes stdin or stdout.
 
+### Native Windows spoke (2026-12-12)
+
+- [ ] Run the server and RPC workers natively without WSL. Connect to the hub through `server.hubCommand` using the same JSONL frames as Unix. Resolve Windows worker paths against the selected cwd.
+- [ ] Verify a routed tool worker and a remote subagent that returns a result to its parent. Use private test data and a separate hub, not the running user service.
+- [ ] Reject `session_grants` on a non-Linux server. The grant daemons and attestation service are Linux-only.
+
 ### Session attestation socket
 
 - [x] On Linux, bind the abstract Unix stream socket `@pi-attest-<uid>` independently of `server.sock`. If the name is unavailable, report the bind error and leave attestation unavailable. Serve one JSON line per connection, with a 4 KiB request limit and a two-second deadline. A slow or malformed client does not delay other clients.
