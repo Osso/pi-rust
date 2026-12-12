@@ -132,7 +132,7 @@ async fn cancelled_result_wait_restores_pacing_and_drop_releases_the_producer() 
     }
     let mut waiting = Box::pin(stream.result());
     assert!(futures_util::poll!(&mut waiting).is_pending());
-    assert!(futures_util::poll!(sender.wait_for_capacity()).is_ready());
+    assert!(futures_util::poll!(std::pin::pin!(sender.wait_for_capacity())).is_ready());
     drop(waiting);
     let mut space = Box::pin(sender.wait_for_capacity());
     assert!(futures_util::poll!(&mut space).is_pending());

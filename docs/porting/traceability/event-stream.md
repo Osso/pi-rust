@@ -1,12 +1,24 @@
 # EventStream traceability
 
-## Native streaming — 2026-12-12
+## Public Rust behavior — 2026-12-12
 
-Spawned built-in providers and lazy forwarders pause between chunks when 16 snapshots are pending. One input can emit several events. This bounds the backlog in chunks, not bytes. The producer resumes when the reader drains events, requests the result first, or drops the stream. Dropping the reader discards pending snapshots; it does not replace provider cancellation or iterator return.
+- Borrowed `EventStream::result()` does not consume events. If a caller awaits it before iteration, all events remain available in order. It does not restore events that the caller already read.
+- `complete` and `complete_simple` return the final result without exposing intermediate events. On the direct compat path, an explicit `end(Some(message))` can supply that result without any events, and a stream failure returns an error. Lazy forwarding still requires a forwarded terminal event to settle its result on normal completion; see [lazy stream semantics](api-lazy.md#semantics).
 
-`complete` and `complete_simple` consume the stream and release intermediate events. In contrast, a borrowed `result()` must allow later iteration, so it retains all events while waiting. Cancelling that wait restores pacing. Synchronous `push` and inline parser calls do not wait for a reader. No RPC event fields change.
+## Native implementation — `4a0009151`
 
-`openai_responses::backlog` checks immutable snapshots, replay after `result()`, and Linux peak RSS for delayed iteration and completion with 1,024 scripted SSE deltas.
+The spawned Anthropic Messages, Google client, OpenAI Completions, OpenAI Responses, OpenAI Codex Responses, and Faux paths opt into pacing, as does each lazy forwarder. Each paced queue pauses at a checkpoint when it has at least 16 pending events. This is a threshold per queue, not a hard event or byte limit: one input can emit multiple events, and some paths read the next input before the checkpoint. Synchronous `push` and parsers driven inline with an unpaced sender do not wait for a reader.
+
+The completion methods in `ModelsCollection` and compat drain their owned streams before reading the result. A pending borrowed `result()` wait bypasses pacing so the producer can finish without a concurrent reader. When the last such wait is cancelled, pacing applies again. Dropping a paced reader discards its queue and releases a producer waiting for capacity; it does not cancel the provider or return the underlying iterator. No RPC event fields change.
+
+Native test coverage added in this commit:
+
+| Case | Test source |
+|---|---|
+| Ordered replay of unchanged partial snapshots after `result()` (80 scripted SSE deltas) | `crates/pi-ai/tests/openai_responses/backlog.rs` |
+| Linux peak RSS for delayed iteration and compat `complete` (1,024 scripted SSE deltas per case) | `crates/pi-ai/tests/openai_responses/backlog.rs` |
+| Direct compat completion with an explicit result and no events, or with a stream failure (both completion methods) | `crates/pi-ai/tests/models/streaming_and_cost.rs` |
+| Cancelled result wait restores pacing; reader drop releases a capacity wait | `crates/pi-ai/tests/event_stream.rs` |
 
 Source: `packages/ai/src/utils/event-stream.ts` at the current source lock.
 Rust: `crates/pi-ai/src/utils/event_stream.rs`.

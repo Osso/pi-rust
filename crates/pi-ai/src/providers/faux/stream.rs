@@ -145,8 +145,7 @@ async fn stream_thinking_deltas(
         partial: partial.clone(),
     });
     for chunk in split_text_by_token_size(&block.thinking, min_token_size, max_token_size) {
-        sender.wait_for_capacity().await;
-        schedule_chunk(&chunk, tokens_per_second).await;
+        schedule_chunk(sender, &chunk, tokens_per_second).await;
         if signal.is_some_and(AbortSignal::aborted) {
             end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(partial));
             return false;
@@ -182,8 +181,7 @@ async fn stream_text_deltas(
         partial: partial.clone(),
     });
     for chunk in split_text_by_token_size(&block.text, min_token_size, max_token_size) {
-        sender.wait_for_capacity().await;
-        schedule_chunk(&chunk, tokens_per_second).await;
+        schedule_chunk(sender, &chunk, tokens_per_second).await;
         if signal.is_some_and(AbortSignal::aborted) {
             end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(partial));
             return false;
@@ -243,8 +241,7 @@ async fn stream_tool_call_deltas(
     let arguments = stringify_object_lossless(&block.arguments);
     let chunks = split_text_by_token_size(&JsString::from(arguments), min_token_size, max_token_size);
     for chunk in &chunks {
-        sender.wait_for_capacity().await;
-        schedule_chunk(chunk, tokens_per_second).await;
+        schedule_chunk(sender, chunk, tokens_per_second).await;
         if signal.is_some_and(AbortSignal::aborted) {
             end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(partial));
             return false;
@@ -285,7 +282,12 @@ fn append_thinking(partial: &mut AssistantMessage, index: usize, chunk: &JsStrin
     }
 }
 
-async fn schedule_chunk(chunk: impl Into<JsString>, tokens_per_second: Option<f64>) {
+async fn schedule_chunk(
+    sender: &AssistantMessageEventSender,
+    chunk: impl Into<JsString>,
+    tokens_per_second: Option<f64>,
+) {
+    sender.wait_for_capacity().await;
     match tokens_per_second {
         Some(tokens_per_second) if tokens_per_second > 0.0 => {
             let delay_ms = (estimate_tokens(chunk) / tokens_per_second) * 1000.0;
