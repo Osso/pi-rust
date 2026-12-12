@@ -258,7 +258,6 @@ for line in sys.stdin:
 
 #[tokio::test]
 async fn idle_named_session_exits_and_restarts_with_empty_context() {
-    pi_js_compat::process_env::set("PI_PYRUN_SESSION_IDLE_MS", "500");
     let directory = tempfile::tempdir().unwrap();
     let runner = write_runner(
         directory.path(),
