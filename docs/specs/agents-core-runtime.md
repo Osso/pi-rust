@@ -50,6 +50,8 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 ### Child explore consultations
 
+- [x] 2026-12-12 (user decision): Keep the read-only tool limit specific to child consultations. At spawn and reopen, a main session's `explore` child uses the configured profile. The built-in `explore` profile does not set a tool allowlist.
+
 - [x] Only an active, non-consultation child may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
 - [x] Each requester may have one starting or active consultation. Its `spawn_agent` call waits until the consultation dispatch settles; a later call is allowed after the consultation is terminal.
 - [x] A consultation defaults to fresh context, applies the pinned read-only tool allowlist, rejects forced write/process/delegation calls without side effects, and does not expand prompt templates.
