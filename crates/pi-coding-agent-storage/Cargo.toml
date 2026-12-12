@@ -42,4 +42,4 @@ workspace = true
 
 [[test]]
 name = "windows_process"
-path = "tests/windows_process.rs"
+path = "../pi-coding-agent/tests/windows_process.rs"

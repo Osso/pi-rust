@@ -4,6 +4,7 @@ pub mod config;
 pub mod console;
 pub mod internal_runner;
 pub mod jsonl;
+pub mod local_ipc;
 pub mod server_wire;
 pub mod utils;
 
