@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::permissions::presets::sandbox_profile_saved_message;
 
 impl InteractiveMode {
     pub(super) fn show_trust_selector(&self) {
@@ -129,11 +130,7 @@ impl InteractiveMode {
                         return;
                     }
                     mode.update_bwrap_status_for_sandbox_profile();
-                    mode.show_status(&js_format!(
-                        "Saved sandbox profile {} to {} scope.",
-                        profile.map_or("inherit", SandboxProfileName::as_str),
-                        scope.as_str()
-                    ));
+                    mode.show_status(sandbox_profile_saved_message(profile, scope));
                 });
             }),
             on_cancel: cancel_restores_editor(mode_id),

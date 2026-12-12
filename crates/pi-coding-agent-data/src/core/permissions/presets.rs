@@ -173,6 +173,19 @@ impl SandboxProfileScope {
     }
 }
 
+/// Notification after the sandbox selector saves `profile` to `scope`. `None` (only offered for the
+/// session scope) clears the session profile.
+pub fn sandbox_profile_saved_message(profile: Option<SandboxProfileName>, scope: SandboxProfileScope) -> String {
+    match profile {
+        Some(profile) => format!(
+            "Saved sandbox profile {} to {} scope.",
+            profile.as_str(),
+            scope.as_str()
+        ),
+        None => "Cleared the session sandbox profile; the global/project profile applies.".to_owned(),
+    }
+}
+
 /// Sandbox profiles are supported only on Linux.
 /// Callers supply the process.platform spelling; selector construction resolves the host default.
 pub fn is_sandbox_platform_supported(platform: &str) -> bool {

@@ -321,6 +321,27 @@ fn rpc_sandbox_selector_saves_session_profile_from_client_dialogs() {
     session.finish("rpc_sandbox_selector_saves_session_profile_from_client_dialogs");
 }
 
+/// QA r147 EEG F8: choosing Inherit in session scope clears the session profile; the notification
+/// says so instead of calling `inherit` a saved profile.
+#[test]
+fn rpc_sandbox_selector_inherit_reports_the_cleared_session_profile() {
+    let (mut session, _root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"selectorProbe":"sandbox"}"#)]);
+    session.send(r#"{"id":"seed","type":"prompt","message":"create a persisted session"}"#);
+    assert_success(&session.response("seed"));
+    session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_settled\""));
+    session.send(r#"{"id":"selectors","type":"prompt","message":"/rpc-selectors-fixture"}"#);
+    respond_to_rpc_select(&mut session, "Save sandbox profile to", "session");
+    respond_to_rpc_select(&mut session, "Sandbox profile", "Inherit global/project (current)");
+    respond_to_rpc_notification(
+        &mut session,
+        "Cleared the session sandbox profile; the global/project profile applies.",
+        "info",
+    );
+    session.finish("rpc_sandbox_selector_inherit_reports_the_cleared_session_profile");
+}
+
 #[test]
 fn rpc_questions_dialog_round_trips_answers_and_request_options() {
     let (mut session, root) = Session::start_with(&[("PI_HARNESS_RPC_FIXTURE", r#"{"questionsProbe":true}"#)]);

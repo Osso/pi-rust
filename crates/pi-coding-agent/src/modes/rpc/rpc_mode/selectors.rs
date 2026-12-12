@@ -5,6 +5,7 @@ use crate::core::agent_session::AgentSession;
 use crate::core::extensions::types::{ExtensionUiContext, NotifyType};
 use crate::core::permissions::presets::{
     APPROVAL_PRESETS, ApprovalPreset, ApprovalPresetName, SANDBOX_PROFILES, SandboxProfileName, SandboxProfileScope,
+    sandbox_profile_saved_message,
 };
 use crate::core::settings_manager::SettingsScope;
 
@@ -73,11 +74,7 @@ pub(super) async fn select_sandbox_profile(session: AgentSession) -> Result<(), 
         .extension_runner()
         .set_sandbox_profile(profile, scope)
         .map_err(|error| error.message);
-    let message = format!(
-        "Saved sandbox profile {} to {} scope.",
-        profile.map_or("inherit", SandboxProfileName::as_str),
-        scope.as_str()
-    );
+    let message = sandbox_profile_saved_message(profile, scope);
     save_and_report(ui.as_ref(), save, &message.into())
 }
 
