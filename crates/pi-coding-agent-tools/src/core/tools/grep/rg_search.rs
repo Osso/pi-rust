@@ -262,7 +262,7 @@ fn record_rg_chunk(matches: &mut MatchCollection, reader: &mut LineBuffer, bytes
     false
 }
 
-fn stop_rg_child(child: &tokio::process::Child, stop_requested: &mut bool) -> Result<(), ToolError> {
+fn stop_rg_child(child: &mut tokio::process::Child, stop_requested: &mut bool) -> Result<(), ToolError> {
     if *stop_requested {
         return Ok(());
     }

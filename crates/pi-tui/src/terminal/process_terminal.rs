@@ -158,6 +158,7 @@ impl ProcessTerminal {
         }
     }
 
+    #[cfg(unix)]
     fn start_stdin_reader(&mut self) {
         let (sender, receiver) = channel::<Vec<u8>>();
         let (error_sender, error_receiver) = channel::<std::io::Error>();
@@ -249,8 +250,8 @@ enum KeyboardProtocolRead {
 }
 
 impl Terminal for ProcessTerminal {
+    #[cfg(unix)]
     fn start(&mut self) -> Result<(), CallbackError> {
-        #[cfg(unix)]
         let resize_signal = Some(ResizeSignalListener::start().map_err(|error| {
             CallbackError::from_error("Failed to listen for terminal resize signals".into(), error)
         })?);
@@ -262,14 +263,18 @@ impl Terminal for ProcessTerminal {
         self.publish_terminal_restore();
         self.write(BRACKETED_PASTE_ENABLE);
         self.last_size = terminal_size();
-        #[cfg(unix)]
-        {
-            self.resize_signal = resize_signal;
-            self.pending_events.push(TerminalEvent::Resize);
-        }
+        self.resize_signal = resize_signal;
+        self.pending_events.push(TerminalEvent::Resize);
         self.start_stdin_reader();
         self.query_and_enable_kitty_protocol();
         Ok(())
+    }
+
+    /// Interactive terminal mode needs Unix termios; non-Unix builds serve headless workers only.
+    #[cfg(not(unix))]
+    fn start(&mut self) -> Result<(), CallbackError> {
+        let cause = format!("interactive terminal mode is not supported on {}", std::env::consts::OS);
+        Err(TerminalRawModeError::new(true, cause).into())
     }
 
     fn crash_restore(&self) -> Option<TerminalRestore> {

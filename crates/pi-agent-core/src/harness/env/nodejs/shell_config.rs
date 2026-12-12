@@ -90,6 +90,10 @@ async fn path_exists(path: &JsString) -> bool {
     tokio::fs::metadata(encode_node_utf8(path)).await.is_ok()
 }
 
+#[cfg(windows)]
+pub(super) use pi_js_compat::node_child_process::kill_process_tree;
+
+#[cfg(unix)]
 pub(super) fn kill_process_tree(pid: u32) {
     let Some(pid) = rustix::process::Pid::from_raw(pid as i32) else {
         return;

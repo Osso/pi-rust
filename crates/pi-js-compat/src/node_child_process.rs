@@ -71,6 +71,24 @@ pub fn node_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Comma
     command
 }
 
+/// Stop the command and its descendants, not just the shell process.
+#[cfg(windows)]
+pub fn kill_process_tree(pid: u32) {
+    let Some(root) = std::env::var_os("SystemRoot") else {
+        eprintln!("Cannot stop process tree {pid}: SystemRoot is not set");
+        return;
+    };
+    let tool = std::path::PathBuf::from(root).join(r"System32\taskkill.exe");
+    match std::process::Command::new(tool)
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .output()
+    {
+        Ok(output) if output.status.success() => {}
+        Ok(output) => eprintln!("taskkill {pid}: {}", String::from_utf8_lossy(&output.stderr)),
+        Err(error) => eprintln!("Cannot stop process tree {pid}: {error}"),
+    }
+}
+
 #[cfg(windows)]
 pub fn set_node_detached(command: &mut std::process::Command) -> &mut std::process::Command {
     use std::os::windows::process::CommandExt;

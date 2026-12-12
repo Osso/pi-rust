@@ -29,7 +29,7 @@ pub(super) async fn reap_connector(mut child: Child, mut closed: watch::Receiver
         _ = child.wait() => {},
         _ = wait_for_close(&mut closed) => {
             // A closed client no longer needs the connector. Reap it even if SIGTERM raced with its exit.
-            let _ = crate::utils::child_process::send_child_sigterm(&child);
+            let _ = crate::utils::child_process::send_child_sigterm(&mut child);
             let _ = child.wait().await;
         }
     }

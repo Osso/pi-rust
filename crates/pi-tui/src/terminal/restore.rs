@@ -38,8 +38,19 @@ fn restore_process_terminal(state: &TerminalRestoreState) -> std::io::Result<()>
     stdout.write_all(encode_node_utf8(&state.terminal_bytes).as_bytes())?;
     stdout.flush()?;
     if let Some(termios) = &state.termios {
-        tcsetattr(std::io::stdin(), OptionalActions::Now, termios)?;
+        restore_stdin_termios(termios)?;
     }
     stdout.write_all(encode_node_utf8(&state.after).as_bytes())?;
     stdout.flush()
+}
+
+#[cfg(unix)]
+fn restore_stdin_termios(termios: &Termios) -> std::io::Result<()> {
+    tcsetattr(std::io::stdin(), OptionalActions::Now, termios)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn restore_stdin_termios(termios: &Termios) -> std::io::Result<()> {
+    match *termios {}
 }

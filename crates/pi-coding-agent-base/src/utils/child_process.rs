@@ -46,12 +46,36 @@ pub async fn read_utf8_chunks(mut reader: impl AsyncRead + Unpin) -> io::Result<
     }
 }
 
-/// Send default SIGTERM using the live child handle, never a PID cached across reaping.
-pub fn send_child_sigterm(child: &tokio::process::Child) -> io::Result<()> {
+#[cfg(unix)]
+pub use rustix::process::Signal as ChildSignal;
+
+/// Windows terminates both kinds of cancellation through the live child handle.
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy)]
+pub struct ChildSignal;
+
+#[cfg(windows)]
+impl ChildSignal {
+    pub const TERM: Self = Self;
+    pub const KILL: Self = Self;
+}
+
+/// Use the live child handle, never a PID cached across reaping.
+pub fn send_child_sigterm(child: &mut Child) -> io::Result<()> {
+    signal_child(child, ChildSignal::TERM)
+}
+
+#[cfg(windows)]
+fn signal_child(child: &mut Child, _signal: ChildSignal) -> io::Result<()> {
+    child.start_kill()
+}
+
+#[cfg(unix)]
+fn signal_child(child: &mut Child, signal: ChildSignal) -> io::Result<()> {
     let Some(pid) = child.id().and_then(|pid| rustix::process::Pid::from_raw(pid as i32)) else {
         return Ok(());
     };
-    match rustix::process::kill_process(pid, rustix::process::Signal::TERM) {
+    match rustix::process::kill_process(pid, signal) {
         Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
         Err(error) => Err(error.into()),
     }
@@ -217,7 +241,7 @@ fn build_child_process_command(command: &str, args: &[&str], stdio: ChildStdioOp
 /// re-armed on every chunk, so an actively writing descendant keeps us reading
 /// while a quiet inherited handle releases us after the grace elapses.
 pub async fn wait_for_child_process(child: &mut Child) -> io::Result<ProcessOutput> {
-    capture_child_process(child, None, None, rustix::process::Signal::KILL)
+    capture_child_process(child, None, None, ChildSignal::KILL)
         .await
         .map(|capture| capture.output)
 }
@@ -231,7 +255,7 @@ pub async fn wait_for_child_process_with_exit_flag(
         child,
         None,
         None,
-        rustix::process::Signal::KILL,
+        ChildSignal::KILL,
         OutputSink::Capture,
         None,
         Some(process_exited),
@@ -259,7 +283,7 @@ pub async fn capture_child_process(
     child: &mut Child,
     max_bytes: Option<usize>,
     signal: Option<&pi_js_compat::abort::AbortSignal>,
-    kill_signal: rustix::process::Signal,
+    kill_signal: ChildSignal,
 ) -> io::Result<CapturedProcessOutput> {
     capture_with_sink(child, max_bytes, signal, kill_signal, OutputSink::Capture, None, None).await
 }
@@ -274,7 +298,7 @@ pub async fn wait_for_child_process_streaming_by_stream(
         child,
         None,
         None,
-        rustix::process::Signal::KILL,
+        ChildSignal::KILL,
         OutputSink::Stream(on_data),
         Some(process_started_at),
         None,
@@ -292,7 +316,7 @@ async fn capture_with_sink(
     child: &mut Child,
     max_bytes: Option<usize>,
     signal: Option<&pi_js_compat::abort::AbortSignal>,
-    kill_signal: rustix::process::Signal,
+    kill_signal: ChildSignal,
     sink: OutputSink,
     process_started_at: Option<Instant>,
     process_exited: Option<Arc<AtomicBool>>,
@@ -352,20 +376,11 @@ async fn collect_child_events(
     }
 }
 
-async fn stop_child_process(
-    child: &mut Child,
-    state: &mut WaitState,
-    kill_signal: rustix::process::Signal,
-) -> io::Result<()> {
+async fn stop_child_process(child: &mut Child, state: &mut WaitState, kill_signal: ChildSignal) -> io::Result<()> {
     let status = if let Some(status) = child.try_wait()? {
         status
     } else {
-        if let Some(pid) = child.id().and_then(|pid| rustix::process::Pid::from_raw(pid as i32)) {
-            match rustix::process::kill_process(pid, kill_signal) {
-                Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
+        signal_child(child, kill_signal)?;
         child.wait().await?
     };
     state.record_exit(status);

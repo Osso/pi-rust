@@ -5,14 +5,18 @@
 //! There is no fsync: saves stay as fast as the in-place writes they replace, so lock hold
 //! times do not grow; power-loss durability is out of scope.
 
+#[cfg(windows)]
+use std::fs::File;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Linux `MAXSYMLINKS`.
 const MAX_SYMLINK_HOPS: usize = 40;
+#[cfg(unix)]
 const DEFAULT_CREATE_MODE: u32 = 0o666;
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -24,11 +28,12 @@ static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// a new file). A file the caller may not write still fails with the `open` error it gave before.
 pub fn replace_file_atomically(path: &Path, content: &[u8], mode: Option<u32>) -> io::Result<()> {
     let target = resolve_symlink_target(path)?;
+    #[cfg(unix)]
     remove_abandoned_temps(&target)?;
     let existing_mode = match fs::metadata(&target) {
         Ok(metadata) => {
             OpenOptions::new().write(true).open(&target)?;
-            Some(metadata.permissions().mode() & 0o7777)
+            existing_mode(&metadata)
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
@@ -41,6 +46,25 @@ pub fn replace_file_atomically(path: &Path, content: &[u8], mode: Option<u32>) -
     result
 }
 
+#[cfg(unix)]
+fn existing_mode(metadata: &fs::Metadata) -> Option<u32> {
+    Some(metadata.permissions().mode() & 0o7777)
+}
+
+#[cfg(windows)]
+fn existing_mode(_: &fs::Metadata) -> Option<u32> {
+    None
+}
+
+#[cfg(windows)]
+fn write_and_rename(temp: &Path, target: &Path, content: &[u8], _mode: Option<u32>) -> io::Result<()> {
+    let mut file = File::create_new(temp)?;
+    file.write_all(content)?;
+    drop(file);
+    fs::rename(temp, target)
+}
+
+#[cfg(unix)]
 fn write_and_rename(temp: &Path, target: &Path, content: &[u8], mode: Option<u32>) -> io::Result<()> {
     let mut file = OpenOptions::new()
         .write(true)
@@ -68,6 +92,7 @@ fn temp_path_beside(target: &Path) -> PathBuf {
 }
 
 /// Removes sibling temp files whose writer process (the pid in the name) no longer exists.
+#[cfg(unix)]
 fn remove_abandoned_temps(target: &Path) -> io::Result<()> {
     let Some(parent) = target.parent().filter(|parent| !parent.as_os_str().is_empty()) else {
         return Ok(());
@@ -95,10 +120,12 @@ fn remove_abandoned_temps(target: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 fn temp_writer_pid(suffix: &str) -> Option<i32> {
     suffix.split_once('-')?.0.parse().ok()
 }
 
+#[cfg(unix)]
 fn is_process_present(pid: i32) -> bool {
     let Some(pid) = rustix::process::Pid::from_raw(pid) else {
         return false;
@@ -124,7 +151,10 @@ fn resolve_symlink_target(path: &Path) -> io::Result<PathBuf> {
             Err(error) => return Err(error),
         }
     }
-    Err(io::Error::from(rustix::io::Errno::LOOP))
+    #[cfg(unix)]
+    return Err(io::Error::from(rustix::io::Errno::LOOP));
+    #[cfg(windows)]
+    Err(io::Error::other("Too many symbolic links"))
 }
 
 #[cfg(test)]

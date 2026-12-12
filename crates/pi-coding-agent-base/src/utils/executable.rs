@@ -7,7 +7,10 @@ use serde::Deserialize;
 
 use super::paths::{node_join, node_resolve};
 
-const DEFAULT_UNIX_PATH: &str = "/usr/bin:/bin";
+#[cfg(unix)]
+const DEFAULT_PATH: &str = "/usr/bin:/bin";
+#[cfg(windows)]
+const DEFAULT_PATH: &str = "";
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ExecutableAvailabilityOptions {
@@ -27,13 +30,14 @@ pub fn is_executable_available(
         Some(cwd) => cwd.clone(),
         None => read_process_cwd()?,
     };
-    if command.contains('/') {
+    if command.contains('/') || cfg!(windows) && command.contains('\\') {
         let path = resolve_executable_path(&cwd, command)?;
         return Ok(is_executable_file(&path));
     }
     let environment = options.env.clone().unwrap_or_else(read_process_environment);
-    let search_path = read_environment_value(&environment, "PATH").unwrap_or_else(|| DEFAULT_UNIX_PATH.into());
-    Ok(search_path.split(':').any(|directory| {
+    let search_path = read_environment_value(&environment, "PATH").unwrap_or_else(|| DEFAULT_PATH.into());
+    let separator = if cfg!(windows) { ';' } else { ':' };
+    Ok(search_path.split(separator).any(|directory| {
         let directory = if directory.is_empty() { cwd.clone() } else { directory };
         is_executable_file(&node_join(directory, command))
     }))
@@ -59,7 +63,7 @@ fn read_process_cwd() -> Result<JsString, Box<NativeNodeError>> {
 }
 
 fn resolve_executable_path(cwd: &JsString, command: &JsString) -> Result<JsString, Box<NativeNodeError>> {
-    let base = if command.starts_with('/') || cwd.starts_with('/') {
+    let base = if super::paths::node_is_absolute(command) || super::paths::node_is_absolute(cwd) {
         cwd.clone()
     } else {
         node_join(read_process_cwd()?, cwd)
@@ -67,6 +71,16 @@ fn resolve_executable_path(cwd: &JsString, command: &JsString) -> Result<JsStrin
     node_resolve(base, command).map_err(|error| Box::new(NativeNodeError::new("Error", error.message().clone())))
 }
 
+#[cfg(windows)]
+fn is_executable_file(path: &JsString) -> bool {
+    let path = std::path::PathBuf::from(encode_node_utf8(path));
+    match path.extension() {
+        None => path.with_extension("exe").is_file(),
+        Some(extension) => extension.eq_ignore_ascii_case("exe") && path.is_file(),
+    }
+}
+
+#[cfg(unix)]
 fn is_executable_file(path: &JsString) -> bool {
     let path = encode_node_utf8(path);
     match std::fs::metadata(&path) {

@@ -109,6 +109,8 @@ pub(super) fn abort_result(abort: Option<&AbortSignal>, path: &JsString) -> Opti
 }
 
 fn file_basename(path: &JsString) -> JsString {
+    #[cfg(windows)]
+    let path = path.replace("\\", "/");
     let end = path
         .units()
         .iter()
@@ -138,10 +140,15 @@ pub(super) fn file_info_from_metadata(path: &JsString, metadata: &std::fs::Metad
         path: path.to_owned(),
         kind,
         size: metadata.len() as f64,
-        mtime_ms: {
-            use std::os::unix::fs::MetadataExt;
-            metadata.mtime() as f64 * 1000.0 + metadata.mtime_nsec() as f64 / 1_000_000.0
-        },
+        mtime_ms: modification_time_ms(metadata).map_err(|error| file_error(&error, "stat", path))?,
+    })
+}
+
+fn modification_time_ms(metadata: &std::fs::Metadata) -> io::Result<f64> {
+    let modified = metadata.modified()?;
+    Ok(match modified.duration_since(std::time::UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_secs_f64() * 1000.0,
+        Err(before_epoch) => -before_epoch.duration().as_secs_f64() * 1000.0,
     })
 }
 

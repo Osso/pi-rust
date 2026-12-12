@@ -364,13 +364,18 @@ fn format_rtk_ls_error(message: &JsString, stdout: &str, stderr: &str) -> JsStri
 
 async fn run_rtk_ls(cwd: &JsString, path: &JsString, signal: Option<&AbortSignal>) -> Result<String, RtkError> {
     let mut child = spawn_rtk_ls(cwd, path)?;
-    let capture = capture_child_process(&mut child, Some(RTK_MAX_BUFFER), signal, rustix::process::Signal::KILL)
-        .await
-        .map_err(|error| RtkError::Failed {
-            message: error.to_string().into(),
-            stdout: String::new(),
-            stderr: String::new(),
-        })?;
+    let capture = capture_child_process(
+        &mut child,
+        Some(RTK_MAX_BUFFER),
+        signal,
+        crate::utils::child_process::ChildSignal::KILL,
+    )
+    .await
+    .map_err(|error| RtkError::Failed {
+        message: error.to_string().into(),
+        stdout: String::new(),
+        stderr: String::new(),
+    })?;
     let stdout = decode_bounded_rtk_output(&capture.output.stdout);
     let stderr = decode_bounded_rtk_output(&capture.output.stderr);
     let message = match capture.stopped {

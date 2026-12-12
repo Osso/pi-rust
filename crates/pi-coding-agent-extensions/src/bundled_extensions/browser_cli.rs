@@ -283,7 +283,7 @@ async fn run_browser_cli_command(
         &mut child,
         None,
         signal.as_ref(),
-        rustix::process::Signal::TERM,
+        crate::utils::child_process::ChildSignal::TERM,
     )
     .await
     .map_err(|error| HandlerError::new(error.to_string()))?;

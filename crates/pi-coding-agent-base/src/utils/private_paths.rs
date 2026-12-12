@@ -3,6 +3,13 @@
 
 use std::path::Path;
 
+#[cfg(windows)]
+pub fn create_private_directory(path: &Path) -> Result<(), String> {
+    // State directories inherit the user's profile ACL on Windows.
+    std::fs::create_dir_all(path).map_err(|error| error.to_string())
+}
+
+#[cfg(unix)]
 pub fn create_private_directory(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
 
@@ -22,6 +29,7 @@ pub fn create_private_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(unix)]
 pub fn set_private_socket_mode(path: &Path) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
 

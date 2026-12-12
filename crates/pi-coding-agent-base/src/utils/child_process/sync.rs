@@ -7,6 +7,7 @@ use std::process::{Child, Command};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
+use super::ChildSignal;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
 
@@ -21,7 +22,7 @@ pub struct SpawnSyncOptions<'a> {
     pub env_overrides: Option<&'a HashMap<String, JsString>>,
     pub timeout: Option<Duration>,
     pub max_buffer: Option<usize>,
-    pub kill_signal: rustix::process::Signal,
+    pub kill_signal: ChildSignal,
     pub stdio: super::ChildStdioOptions,
     pub input: Option<&'a [u8]>,
 }
@@ -33,7 +34,7 @@ impl Default for SpawnSyncOptions<'_> {
             env_overrides: None,
             timeout: None,
             max_buffer: None,
-            kill_signal: rustix::process::Signal::TERM,
+            kill_signal: ChildSignal::TERM,
             stdio: super::ChildStdioOptions::CAPTURE,
             input: None,
         }
@@ -324,7 +325,7 @@ fn receive_sync_output(
 fn reap_sync_child_after_wait_error(
     child: &mut Child,
     capture: &mut SyncCapture,
-    signal: rustix::process::Signal,
+    signal: ChildSignal,
 ) -> Option<std::process::ExitStatus> {
     // A wait failure is explicit, but still reap the child if the OS permits it.
     if let Err(error) = signal_sync_child(child, signal) {
@@ -339,7 +340,13 @@ fn reap_sync_child_after_wait_error(
     }
 }
 
-fn signal_sync_child(child: &Child, signal: rustix::process::Signal) -> io::Result<()> {
+#[cfg(windows)]
+fn signal_sync_child(child: &mut Child, _signal: ChildSignal) -> io::Result<()> {
+    child.kill()
+}
+
+#[cfg(unix)]
+fn signal_sync_child(child: &Child, signal: ChildSignal) -> io::Result<()> {
     let pid = rustix::process::Pid::from_raw(child.id() as i32).expect("live child PID is positive");
     match rustix::process::kill_process(pid, signal) {
         Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),

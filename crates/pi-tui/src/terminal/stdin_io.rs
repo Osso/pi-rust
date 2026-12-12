@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// Non-Unix targets never enter raw mode, so no saved terminal mode can exist.
+#[cfg(not(unix))]
+#[derive(Clone)]
+pub(super) enum Termios {}
+
+#[cfg(unix)]
 fn wait_for_stdin(stdin: &std::io::Stdin) -> std::io::Result<bool> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
     let mut descriptors = [PollFd::new(stdin, PollFlags::IN)];
@@ -16,6 +22,7 @@ fn wait_for_stdin(stdin: &std::io::Stdin) -> std::io::Result<bool> {
     }
 }
 
+#[cfg(unix)]
 fn send_stdin_chunk(stdin: &std::io::Stdin, sender: &std::sync::mpsc::Sender<Vec<u8>>) -> std::io::Result<bool> {
     let mut buffer = [0_u8; 4096];
     match rustix::io::read(stdin, &mut buffer) {
@@ -26,6 +33,7 @@ fn send_stdin_chunk(stdin: &std::io::Stdin, sender: &std::sync::mpsc::Sender<Vec
     }
 }
 
+#[cfg(unix)]
 pub(super) fn read_stdin_chunks(
     sender: std::sync::mpsc::Sender<Vec<u8>>,
     errors: std::sync::mpsc::Sender<std::io::Error>,
@@ -79,6 +87,7 @@ pub(super) fn decode_stdin_chunk(pending: &mut Vec<u8>, chunk: &[u8]) -> String 
     decoded
 }
 
+#[cfg(unix)]
 pub(super) fn open_stdin_raw() -> Result<Termios, TerminalRawModeError> {
     let stdin = std::io::stdin();
     let original = tcgetattr(&stdin).map_err(|error| TerminalRawModeError::new(true, error.to_string()))?;
@@ -89,8 +98,14 @@ pub(super) fn open_stdin_raw() -> Result<Termios, TerminalRawModeError> {
     Ok(original)
 }
 
+#[cfg(unix)]
 pub(super) fn restore_stdin_mode(termios: &Termios) -> Result<(), TerminalRawModeError> {
     let stdin = std::io::stdin();
     tcsetattr(&stdin, OptionalActions::Now, termios)
         .map_err(|error| TerminalRawModeError::new(false, error.to_string()))
+}
+
+#[cfg(not(unix))]
+pub(super) fn restore_stdin_mode(termios: &Termios) -> Result<(), TerminalRawModeError> {
+    match *termios {}
 }

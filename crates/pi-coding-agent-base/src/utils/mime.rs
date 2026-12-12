@@ -1,5 +1,9 @@
+#[cfg(unix)]
 use std::os::fd::IntoRawFd;
+#[cfg(unix)]
 use std::os::unix::fs::FileExt;
+#[cfg(windows)]
+use std::os::windows::fs::FileExt;
 
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::node_error::NativeNodeError;
@@ -43,9 +47,12 @@ fn read_file_image_mime_type(file_path: &std::path::Path) -> Result<Option<Strin
     let file = std::fs::File::open(file_path)
         .map_err(|error| Box::new(NativeNodeError::from(node_fs_error_record(&error, "open", &path))))?;
     let mut buffer = vec![0u8; IMAGE_TYPE_SNIFF_BYTES];
-    let bytes_read = file
-        .read_at(&mut buffer, 0)
-        .map_err(|error| Box::new(NativeNodeError::from(node_file_read_error_record(&error))));
+    #[cfg(unix)]
+    let read = file.read_at(&mut buffer, 0);
+    #[cfg(windows)]
+    let read = file.seek_read(&mut buffer, 0);
+    let bytes_read = read.map_err(|error| Box::new(NativeNodeError::from(node_file_read_error_record(&error))));
+    #[cfg(unix)]
     nix::unistd::close(file.into_raw_fd())
         .map_err(std::io::Error::from)
         .map_err(|error| {

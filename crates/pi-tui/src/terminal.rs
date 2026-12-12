@@ -10,10 +10,13 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::Receiver;
+#[cfg(unix)]
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use rustix::termios::{OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
 #[cfg(unix)]
 use tokio::signal::unix::{SignalKind, signal};
@@ -28,7 +31,11 @@ mod restore;
 mod stdin_io;
 #[cfg(unix)]
 use resize_signal::ResizeSignalListener;
-use stdin_io::{decode_stdin_chunk, open_stdin_raw, read_stdin_chunks, restore_stdin_mode};
+#[cfg(not(unix))]
+use stdin_io::Termios;
+use stdin_io::{decode_stdin_chunk, restore_stdin_mode};
+#[cfg(unix)]
+use stdin_io::{open_stdin_raw, read_stdin_chunks};
 
 pub use process_terminal::ProcessTerminal;
 pub use restore::TerminalRestore;
@@ -39,6 +46,7 @@ const TERMINAL_PROGRESS_CLEAR_SEQUENCE: &str = "\x1b]9;4;0\x07";
 const APPLE_TERMINAL_SHIFT_ENTER_SEQUENCE: &str = "\x1b[13;2u";
 const DESIRED_KITTY_KEYBOARD_PROTOCOL_FLAGS: u32 = 7;
 const KEYBOARD_PROTOCOL_RESPONSE_FRAGMENT_TIMEOUT: Duration = Duration::from_millis(150);
+#[cfg(unix)]
 const BRACKETED_PASTE_ENABLE: &str = "\x1b[?2004h";
 const BRACKETED_PASTE_DISABLE: &str = "\x1b[?2004l";
 
@@ -195,8 +203,15 @@ impl From<TerminalRawModeError> for CallbackError {
 
 /// Whether stdin is a terminal that has hung up: the kernel fails terminal ioctls with `EIO`
 /// after the terminal closes, while a live terminal or a non-terminal stdin does not.
+#[cfg(unix)]
 pub fn is_stdin_terminal_hung_up() -> bool {
     matches!(tcgetattr(std::io::stdin()), Err(rustix::io::Errno::IO))
+}
+
+/// Non-Unix targets have no termios hang-up signal, so stdin never reports a hung-up terminal.
+#[cfg(not(unix))]
+pub fn is_stdin_terminal_hung_up() -> bool {
+    false
 }
 
 /// Detect raw-mode failures by type or by the Bun-style message prefix.
@@ -238,15 +253,24 @@ pub fn resolve_rows(winsize: Option<u16>, env_lines: Option<String>) -> usize {
 
 /// The live stdout terminal width, absent for redirected output.
 pub fn stdout_columns() -> Option<usize> {
-    let stdout = std::io::stdout();
-    let size = tcgetwinsize(&stdout).ok()?;
-    Some(usize::from(size.ws_col))
+    let (columns, _) = terminal_winsize(std::io::stdout())?;
+    Some(usize::from(columns))
 }
 
 fn terminal_size() -> Option<(u16, u16)> {
-    let stdin = std::io::stdin();
-    let size = tcgetwinsize(&stdin).ok()?;
+    terminal_winsize(std::io::stdin())
+}
+
+#[cfg(unix)]
+fn terminal_winsize(stream: impl std::os::fd::AsFd) -> Option<(u16, u16)> {
+    let size = tcgetwinsize(stream).ok()?;
     Some((size.ws_col, size.ws_row))
+}
+
+/// Non-Unix targets report no window size, so callers use `COLUMNS`/`LINES` or the defaults.
+#[cfg(not(unix))]
+fn terminal_winsize<T>(_stream: T) -> Option<(u16, u16)> {
+    None
 }
 
 fn environment(name: &str) -> Option<String> {

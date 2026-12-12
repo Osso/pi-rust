@@ -162,7 +162,7 @@ impl GitBranchRunner for SystemGitBranchRunner {
                 &mut child,
                 Some(GIT_MAX_BUFFER_BYTES),
                 None,
-                rustix::process::Signal::TERM,
+                crate::utils::child_process::ChildSignal::TERM,
             )
             .await
             .ok()?;

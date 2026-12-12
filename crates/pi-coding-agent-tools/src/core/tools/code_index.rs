@@ -145,7 +145,7 @@ async fn wait_with_cancellation(
     tokio::select! {
         status = child.wait() => status.map(Some),
         _ = signal.wait() => {
-            let _ = crate::utils::child_process::send_child_sigterm(&child);
+            let _ = crate::utils::child_process::send_child_sigterm(&mut child);
             tokio::spawn(async move {
                 let _ = child.wait().await;
             });

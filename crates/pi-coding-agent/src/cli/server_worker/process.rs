@@ -255,7 +255,7 @@ pub(super) async fn wait_for_worker_exit(
         status = child.wait() => status.ok(),
         request = terminate => {
             if let Ok(acknowledge) = request {
-                let signalled = crate::utils::child_process::send_child_sigterm(&child).is_ok();
+                let signalled = crate::utils::child_process::send_child_sigterm(&mut child).is_ok();
                 let _ = acknowledge.send(signalled);
             }
             child.wait().await.ok()

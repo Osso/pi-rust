@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 use indexmap::IndexSet;
+#[cfg(unix)]
 use rustix::process::{Pid, Signal, kill_process_group};
 
 use crate::config::get_bin_dir;
@@ -314,6 +315,10 @@ pub fn kill_tracked_detached_children() {
     }
 }
 
+#[cfg(windows)]
+pub use pi_js_compat::node_child_process::kill_process_tree;
+
+#[cfg(unix)]
 /// `killProcessTree`: SIGKILL the process group, falling back to the process itself.
 pub fn kill_process_tree(pid: u32) {
     let Some(raw_pid) = i32::try_from(pid).ok().filter(|raw| *raw > 0) else {
