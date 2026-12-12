@@ -58,8 +58,8 @@ async fn find_matching_retains_linux_backslash_filename() {
     let directory = std::env::temp_dir().join(format!("q18-backslash-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(directory.join("a\\b.x"), "a").unwrap();
-    let payload = json!({"workspace":directory.to_string_lossy().into_owned(),"cwd":".","pattern":"*.x"});
+    let payload = json!({"workspace":directory.to_string_lossy().into_owned(),"path":".","pattern":"*.x"});
     let result = run_operation_json("find", &payload).await.unwrap();
     std::fs::remove_dir_all(directory).unwrap();
-    assert_eq!(result, json!({"results":["a\\b.x"]}));
+    assert_eq!(result, json!({"text":"a\\b.x"}));
 }

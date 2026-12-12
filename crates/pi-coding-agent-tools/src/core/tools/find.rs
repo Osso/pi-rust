@@ -198,6 +198,12 @@ async fn execute_find(
     execute_fd_find(&search_path, &input.pattern, effective_limit, signal.as_ref()).await
 }
 
+/// Search the exact absolute path checked by the sandbox worker with the local fd search.
+pub async fn find_at_path(search_path: &JsString, params: &JsValue) -> Result<AgentToolResult, ToolError> {
+    let input = parse_find_input(params)?;
+    execute_fd_find(search_path, &input.pattern, normalize_find_limit(input.limit), None).await
+}
+
 async fn execute_custom_find(
     custom: &dyn FindOperations,
     pattern: &JsString,

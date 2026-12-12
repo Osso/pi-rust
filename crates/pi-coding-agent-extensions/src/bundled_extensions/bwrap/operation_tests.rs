@@ -159,40 +159,16 @@ fn unavailable_sandbox(directory: &Path) -> (SandboxParams, String) {
 }
 
 #[tokio::test]
-async fn core_ops_bwrap_ls_exists_preserves_runner_failure() {
+async fn core_ops_bwrap_ls_and_find_preserve_runner_failure() {
     let directory = tempfile::tempdir().unwrap();
     let (params, expected) = unavailable_sandbox(directory.path());
-    let operation = SandboxLsOperations { params };
-    assert_eq!(
-        operation.exists(&"/fixture".into()).await.unwrap_err().to_string(),
-        expected
-    );
-}
-
-#[tokio::test]
-async fn core_ops_bwrap_find_exists_preserves_runner_failure() {
-    let directory = tempfile::tempdir().unwrap();
-    let (params, expected) = unavailable_sandbox(directory.path());
-    let operation = SandboxFindOperations { params };
-    assert_eq!(
-        operation.exists(&"/fixture".into()).await.unwrap_err().to_string(),
-        expected
-    );
-}
-
-#[tokio::test]
-async fn core_ops_bwrap_find_glob_preserves_runner_failure() {
-    let directory = tempfile::tempdir().unwrap();
-    let (params, expected) = unavailable_sandbox(directory.path());
-    let operation = SandboxFindOperations { params };
-    assert_eq!(
-        operation
-            .glob(&"*.txt".into(), &"/fixture".into(), &[], 10.0)
+    for (operation, parameters) in [("ls", &["path"][..]), ("find", &["path", "pattern"][..])] {
+        let input = json!({"path": "/fixture", "pattern": "*.txt"});
+        let error = execute_sandboxed_tool(&params, operation, parameters, &input, None)
             .await
-            .unwrap_err()
-            .to_string(),
-        expected
-    );
+            .unwrap_err();
+        assert_eq!(error, expected, "{operation}");
+    }
 }
 
 #[tokio::test]

@@ -1,4 +1,4 @@
-//! Read, write, edit, ls, find and grep operations backed by the sandbox worker.
+//! Read, write and edit operations, and the ls, find and grep tools, backed by the sandbox worker.
 
 use super::*;
 
@@ -167,98 +167,27 @@ impl EditOperations for SandboxEditOperations {
     }
 }
 
-async fn sandbox_path_exists(params: &SandboxParams, absolute_path: &JsString) -> std::io::Result<bool> {
-    let value = run_sandbox_operation(params, "exists", path_payload(absolute_path), None)
-        .await
-        .map_err(crate::core::tools::node_fs::operation_error)?;
-    Ok(value.get("exists").and_then(Value::as_bool).unwrap_or(false))
-}
-
-pub(super) struct SandboxLsOperations {
-    pub(super) params: SandboxParams,
-}
-
-impl LsOperations for SandboxLsOperations {
-    fn exists<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
-        Box::pin(sandbox_path_exists(&self.params, absolute_path))
-    }
-
-    fn is_directory<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
-        Box::pin(async move {
-            let value = run_sandbox_operation(&self.params, "stat", path_payload(absolute_path), None)
-                .await
-                .map_err(crate::core::tools::node_fs::operation_error)?;
-            Ok(value.get("isDirectory").and_then(Value::as_bool).unwrap_or(false))
-        })
-    }
-
-    fn readdir<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<Vec<JsString>>> {
-        Box::pin(async move {
-            let value = run_sandbox_operation(&self.params, "readdir", path_payload(absolute_path), None)
-                .await
-                .map_err(crate::core::tools::node_fs::operation_error)?;
-            Ok(value
-                .get("entries")
-                .and_then(Value::as_array)
-                .map(|entries| entries.iter().filter_map(Value::as_string).cloned().collect())
-                .unwrap_or_default())
-        })
-    }
-}
-
-pub(super) struct SandboxFindOperations {
-    pub(super) params: SandboxParams,
-}
-
-impl FindOperations for SandboxFindOperations {
-    fn exists<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
-        Box::pin(sandbox_path_exists(&self.params, absolute_path))
-    }
-
-    fn supports_glob(&self) -> bool {
-        true
-    }
-
-    fn glob<'a>(
-        &'a self,
-        pattern: &'a JsString,
-        cwd: &'a JsString,
-        _ignore: &'a [JsString],
-        limit: f64,
-    ) -> BoxFuture<'a, std::io::Result<Vec<JsString>>> {
-        Box::pin(async move {
-            let mut payload = Map::new();
-            payload.insert("cwd".into(), Value::String(cwd.into()));
-            payload.insert("limit".into(), json!(limit));
-            payload.insert("pattern".into(), Value::String(pattern.into()));
-            let value = run_sandbox_operation(&self.params, "find", payload, None)
-                .await
-                .map_err(crate::core::tools::node_fs::operation_error)?;
-            Ok(value
-                .get("results")
-                .and_then(Value::as_array)
-                .map(|results| results.iter().filter_map(Value::as_string).cloned().collect())
-                .unwrap_or_default())
-        })
-    }
-}
-
-pub(super) async fn execute_sandboxed_grep(
+/// Runs `operation` (grep, ls or find) once in the sandbox worker, which applies the workspace
+/// checks and then the local tool, and returns the local tool's result. Only `parameters` are
+/// forwarded from the model's input.
+pub(super) async fn execute_sandboxed_tool(
     params: &SandboxParams,
+    operation: &str,
+    parameters: &[&str],
     input: &Value,
     signal: Option<AbortSignal>,
 ) -> Result<AgentToolResult, JsString> {
     let mut payload = Map::new();
-    for key in ["context", "glob", "ignoreCase", "limit", "literal", "path", "pattern"] {
+    for key in parameters {
         if let Some(value) = input.get(key) {
-            payload.insert(key.into(), value.clone());
+            payload.insert((*key).into(), value.clone());
         }
     }
-    let result = run_sandbox_operation(params, "grep", payload, signal).await?;
+    let result = run_sandbox_operation(params, operation, payload, signal).await?;
     let text = result
         .get("text")
         .and_then(Value::as_string)
-        .ok_or("missing grep worker text")?;
+        .ok_or_else(|| js_format!("missing {} worker text", operation))?;
     Ok(AgentToolResult {
         details: result.get("details").cloned(),
         ..AgentToolResult::text_without_details(text.clone())

@@ -10,6 +10,8 @@ pub mod extension_context_supervisor_cancellation;
 #[path = "extension_session_read_view.rs"]
 pub mod extension_session_read_view;
 
+#[path = "bwrap_file_tools.rs"]
+pub mod bwrap_file_tools;
 #[path = "bwrap_profiles.rs"]
 pub mod bwrap_profiles;
 #[path = "bwrap_repin.rs"]

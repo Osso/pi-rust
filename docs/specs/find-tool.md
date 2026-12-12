@@ -5,6 +5,7 @@ Match the 258073c32 re-pin of `coding-agent/src/core/tools/find.ts` from 4f9e6f8
 ## What it must do
 
 - [x] Skip tool approval like `read` and `grep` (user-approved 2026-12-09). `agent_session::never_ask_deny_runs_read_only_builtins_but_blocks_write`.
+- [x] 2026-12-11 (QA r147 EEG F2/F3/F5): sandboxed find (bwrap profiles) runs the local fd search once inside the sandbox worker, after the workspace check. It applies ignore files, lists dotfiles, directories and unignored `node_modules`, and skips an unreadable directory like local find. A root outside the workspace, directly or through a symlink, fails with `sandbox path escapes workspace: <path>` or `sandbox path symlink escapes workspace: <path>`, as read, write and grep do. `bwrap_file_tools::sandboxed_find_matches_local_find`, `bwrap_file_tools::sandboxed_ls_and_find_report_outside_paths_as_escapes`.
 
 ### Numeric custom operations
 
@@ -41,7 +42,7 @@ Match the 258073c32 re-pin of `coding-agent/src/core/tools/find.ts` from 4f9e6f8
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/tools/find.rs`: native find API, custom/fd execution and rendering.
-- `crates/pi-coding-agent-extensions/src/bundled_extensions/bwrap/index/sandbox_operations.rs`: direct custom-glob consumer forwards the same numeric value in its existing payload.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/bwrap/worker.rs`: workspace check of the search root and sandboxed find dispatch to `find_at_path`.
 
 ## Tests asserting this spec
 
@@ -62,7 +63,7 @@ Match the 258073c32 re-pin of `coding-agent/src/core/tools/find.ts` from 4f9e6f8
 - `crates/pi-coding-agent/tests/find_tool.rs::find_fd_reports_missing_command_and_exec_disappearance`: empty PATH directory and removal of a discovered executable.
 - `crates/pi-coding-agent/tests/find_tool.rs::find_rejects_deleted_ambient_cwd`: relative supplied cwd fails with the contextual native error.
 - `crates/pi-coding-agent/tests/find_tool.rs::find_custom_combined_caps_keep_warning_order_and_metadata`: both caps and exact truncation metadata.
-- `crates/pi-coding-agent/tests/find_tool.rs::find_custom_combined_caps_keep_warning_order_and_metadata`: custom glob operations (sandboxed find) emit the same refinement hint before the byte warning.
+- `crates/pi-coding-agent/tests/find_tool.rs::find_custom_combined_caps_keep_warning_order_and_metadata`: custom glob operations emit the same refinement hint before the byte warning.
 - `crates/pi-coding-agent/tests/find_tool.rs::find_fd_combined_caps_emit_refinement_then_byte_warning`: normalized limit, doubled refinement hint and byte warning order.
 - `crates/pi-coding-agent/tests/tool_renderers.rs::find_renderer_reuses_call_component_and_recovers_from_incompatible_prior`: call slot identity, displayed text, error source and recovery.
 - `crates/pi-coding-agent/tests/tool_renderers.rs::find_renderer_reuses_result_for_collapsed_and_expanded_output`: result slot identity, exact hint spacing, expanded lines, error source and recovery.

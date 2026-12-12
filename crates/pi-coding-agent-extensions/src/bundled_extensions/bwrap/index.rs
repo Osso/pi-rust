@@ -29,9 +29,9 @@ use crate::core::permissions::presets::SandboxProfileName;
 use crate::core::source_info::SourceScope;
 use crate::core::tools::bash::create_bash_tool_definition;
 use crate::core::tools::edit::{EditOperations, EditToolOptions, create_edit_tool_definition};
-use crate::core::tools::find::{FindOperations, FindToolOptions, create_find_tool_definition};
+use crate::core::tools::find::{FindToolOptions, create_find_tool_definition};
 use crate::core::tools::grep::{GrepToolOptions, create_grep_tool_definition};
-use crate::core::tools::ls::{LsOperations, LsToolOptions, create_ls_tool_definition};
+use crate::core::tools::ls::{LsToolOptions, create_ls_tool_definition};
 use crate::core::tools::path_utils::resolve_to_cwd;
 use crate::core::tools::read::{ReadOperations, ReadRange, ReadToolOptions, create_read_tool_definition};
 use crate::core::tools::write::{WriteOperations, WriteToolOptions, create_write_tool_definition};
@@ -48,10 +48,9 @@ mod sandbox_operations;
 mod sandboxed_tools;
 mod worker_invocation;
 use sandbox_operations::{
-    SandboxEditOperations, SandboxFindOperations, SandboxLsOperations, SandboxReadOperations, SandboxWriteOperations,
-    execute_sandboxed_grep, path_payload,
+    SandboxEditOperations, SandboxReadOperations, SandboxWriteOperations, execute_sandboxed_tool, path_payload,
 };
-use sandboxed_tools::{register_sandboxed_bash_tool, register_sandboxed_grep_tool, register_standard_sandboxed_tools};
+use sandboxed_tools::{register_sandboxed_bash_tool, register_standard_sandboxed_tools, register_worker_tools};
 use worker_invocation::run_sandbox_operation;
 
 #[cfg(test)]
@@ -382,8 +381,8 @@ pub fn install_bwrap_extension(pi: &ExtensionApi, options: BwrapExtensionOptions
     register_bwrap_session_start(pi, &runtime).map_err(HandlerError::from)?;
     register_bwrap_tool_gate(pi, &runtime).map_err(HandlerError::from)?;
     register_standard_sandboxed_tools(pi, &runtime)?;
+    register_worker_tools(pi, &runtime)?;
     register_sandboxed_bash_tool(pi, &runtime)?;
-    register_sandboxed_grep_tool(pi, &runtime)?;
     register_user_bash_handler(pi, &runtime).map_err(HandlerError::from)?;
     register_before_agent_start_handler(pi).map_err(HandlerError::from)?;
     register_bwrap_status_command(pi, &runtime).map_err(HandlerError::from)

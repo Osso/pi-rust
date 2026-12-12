@@ -8,6 +8,9 @@
 ## Path errors
 - [x] Only a missing path (or one through a regular file) is `Path not found: <path>`; other lookup failures (`ELOOP`, `EACCES`) report the Node `stat` error (QA round 97 follow-up, 2026-12-08). `ls_tool::reports_a_symlink_loop_with_its_cause_instead_of_path_not_found`.
 
+## Sandbox profiles
+- [x] 2026-12-11 (QA r147 EEG F1/F5): sandboxed ls (bwrap profiles) is one sandbox worker call that runs the local listing after the workspace check, not one bwrap process per entry. A root outside the workspace, directly or through a symlink, fails with `sandbox path escapes workspace: <path>` or `sandbox path symlink escapes workspace: <path>`; a missing root is still `Path not found: <path>`. The sandbox does not mount the targets of entries that link outside the workspace, so such entries are listed by name without a directory slash instead of being dropped. `bwrap_file_tools::sandboxed_ls_of_3000_entries_runs_in_one_worker_call`, `bwrap_file_tools::sandboxed_ls_and_find_report_outside_paths_as_escapes`.
+
 ## Numeric limits
 - [x] Declare `minimum: 1` in the limit schema. Floor a fractional filesystem limit.
 - [x] Apply `Math.max(1, Math.floor(limit ?? 500))` to both filesystem and RTK limits.

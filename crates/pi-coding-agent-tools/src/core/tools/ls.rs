@@ -187,10 +187,32 @@ async fn execute_ls(
     if let Some(operations) = operations {
         return list_with_operations(operations, cwd, path, effective_limit).await;
     }
-    if let Some(result) = execute_rtk_ls(cwd, path, effective_limit, signal.as_ref()).await? {
+    list_locally(cwd, path, effective_limit, signal.as_ref(), &LocalLsOperations).await
+}
+
+/// List the exact absolute directory checked by the sandbox worker with the local listing: the
+/// `rtk ls` fast path, then `fallback` (local directory access as seen inside the sandbox).
+pub async fn ls_at_path(
+    cwd: &JsString,
+    dir_path: &JsString,
+    params: &JsValue,
+    fallback: &dyn LsOperations,
+) -> Result<AgentToolResult, ToolError> {
+    let effective_limit = normalize_entry_limit(params.get("limit").and_then(Value::as_f64));
+    list_locally(cwd, Some(dir_path), effective_limit, None, fallback).await
+}
+
+async fn list_locally(
+    cwd: &JsString,
+    path: Option<&JsString>,
+    effective_limit: f64,
+    signal: Option<&AbortSignal>,
+    fallback: &dyn LsOperations,
+) -> Result<AgentToolResult, ToolError> {
+    if let Some(result) = execute_rtk_ls(cwd, path, effective_limit, signal).await? {
         return Ok(result);
     }
-    list_with_operations(&LocalLsOperations, cwd, path, effective_limit).await
+    list_with_operations(fallback, cwd, path, effective_limit).await
 }
 
 fn normalize_entry_limit(limit: Option<f64>) -> f64 {

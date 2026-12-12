@@ -6,16 +6,18 @@ use std::io::Write;
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
-use pi_ai::request::CallbackError;
+use pi_agent_core::agent::{AgentToolResult, ToolError};
+use pi_ai::request::{BoxFuture, CallbackError};
 use pi_ai::types::TextOrImageContent;
-use pi_js_compat::minimatch::{MinimatchOptions, minimatch};
 use pi_js_compat::node_fs::{decode_node_path, node_file_read_error_record};
 use pi_js_compat::{
     js_json as json,
     js_json::{self, JsString, JsValue as Value, encode_node_utf8},
 };
 
+use crate::core::tools::find::find_at_path;
 use crate::core::tools::grep::grep_at_path;
+use crate::core::tools::ls::{LocalLsOperations, LsOperations, ls_at_path};
 use crate::utils::paths::node_resolve;
 
 fn is_missing_path_error(error: &std::io::Error) -> bool {
@@ -112,20 +114,24 @@ fn read_nearest_existing_real_path(target: &Path) -> Result<PathBuf, String> {
     std::fs::canonicalize(&current).map_err(fs_error("realpath", &current))
 }
 
+fn resolve_node_path(value: Option<&JsString>, workspace: &Path) -> Result<PathBuf, String> {
+    match value.filter(|value| !value.is_empty()) {
+        Some(value) => {
+            let base = decode_node_path(workspace.as_os_str());
+            let path = node_resolve(base, value).map_err(|error| error.to_string())?;
+            Ok(PathBuf::from(encode_node_utf8(&path)))
+        }
+        None => Ok(workspace.to_path_buf()),
+    }
+}
+
 fn resolve_workspace_path(
     value: Option<&JsString>,
     workspace: &Path,
     allow_missing: bool,
     read_only_skill: Option<&JsString>,
 ) -> Result<PathBuf, String> {
-    let resolved = match value.filter(|value| !value.is_empty()) {
-        Some(value) => {
-            let base = decode_node_path(workspace.as_os_str());
-            let path = node_resolve(base, value).map_err(|error| error.to_string())?;
-            PathBuf::from(encode_node_utf8(&path))
-        }
-        None => workspace.to_path_buf(),
-    };
+    let resolved = resolve_node_path(value, workspace)?;
     let display = value.map(encode_node_utf8).unwrap_or_default();
     if is_designated_skill_file(&resolved, read_only_skill) {
         let metadata = std::fs::symlink_metadata(&resolved).map_err(fs_error("lstat", &resolved))?;
@@ -164,78 +170,49 @@ fn resolve_missing_workspace_path(resolved: PathBuf, real_workspace: &Path, disp
     Ok(resolved)
 }
 
-fn symlink_stays_in_workspace(link_path: &Path, workspace: &Path) -> bool {
-    let Ok(real_link_path) = std::fs::canonicalize(link_path) else {
-        return false;
-    };
-    let Ok(real_workspace) = std::fs::canonicalize(workspace) else {
-        return false;
-    };
-    is_inside_workspace(&real_link_path, &real_workspace)
-}
-
-fn read_visible_entries(root: &Path) -> Result<Vec<(PathBuf, std::fs::FileType)>, String> {
-    let entries = std::fs::read_dir(root).map_err(fs_error("scandir", root))?;
-    let mut visible = entries
-        .map(|entry| -> Result<Option<(PathBuf, std::fs::FileType)>, String> {
-            let entry = entry.map_err(fs_error("scandir", root))?;
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name == ".git" || name == "node_modules" {
-                return Ok(None);
-            }
-            let file_type = entry.file_type().map_err(fs_error("scandir", root))?;
-            Ok(Some((entry.path(), file_type)))
-        })
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    visible.sort_by(|(left, _), (right, _)| left.cmp(right));
-    Ok(visible)
-}
-
-fn read_files_recursively(root: &Path, workspace: &Path) -> Result<Vec<PathBuf>, String> {
-    let files = read_visible_entries(root)?
-        .into_iter()
-        .map(|(path, file_type)| {
-            if file_type.is_symlink() {
-                return Ok(if symlink_stays_in_workspace(&path, workspace) {
-                    vec![path]
-                } else {
-                    Vec::new()
-                });
-            }
-            if file_type.is_dir() {
-                return read_files_recursively(&path, workspace);
-            }
-            Ok(vec![path])
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok(files.into_iter().flatten().collect())
-}
-
-fn matches_glob(file_path: impl Into<JsString>, pattern: &JsString) -> Result<bool, JsString> {
-    if pattern.len() > 64 * 1024 {
-        return Err(JsString::from("TypeError: pattern is too long"));
+/// Resolves an ls/find root. A missing root (or one under a regular file) inside the workspace goes
+/// to the local tool, which reports `Path not found`. A root outside the workspace, directly or
+/// through a symlink, fails with the `sandbox path … escapes workspace` error.
+fn resolve_search_root(value: Option<&JsString>, workspace: &Path) -> Result<PathBuf, String> {
+    let resolved = resolve_node_path(value, workspace)?;
+    let under_file = std::fs::metadata(&resolved).is_err_and(|error| error.kind() == std::io::ErrorKind::NotADirectory);
+    if under_file && is_inside_workspace(&resolved, workspace) {
+        return Ok(resolved);
     }
-    // Node's POSIX glob matcher treats backslashes in the pattern as separators,
-    // not backslashes in the path.
-    let normalized = file_path.into();
-    let base = normalized
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .last()
-        .unwrap_or_default();
-    let pattern = pattern.replace("\\", "/");
-    let options = MinimatchOptions {
-        nonegate: true,
-        nocomment: true,
-        nocase_magic_only: true,
-        optimization_level: 2,
-        ..Default::default()
-    };
-    Ok(minimatch(&normalized, &pattern, &options) || minimatch(&base, &pattern, &options))
+    resolve_workspace_path(value, workspace, true, None)
+}
+
+/// Whether `path` is a symlink whose target lies outside the workspace. The sandbox does not mount
+/// such targets, so the link looks dangling there.
+fn symlink_leaves_workspace(path: &Path, workspace: &Path) -> bool {
+    follow_dangling_symlinks(path).is_ok_and(|target| target != path && !is_inside_workspace(&target, workspace))
+}
+
+/// Local directory access inside the sandbox. An entry that links outside the workspace is listed
+/// by name (as a non-directory, because its target is not visible) instead of being dropped.
+struct WorkerLsOperations<'a> {
+    workspace: &'a Path,
+}
+
+impl LsOperations for WorkerLsOperations<'_> {
+    fn exists<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
+        LocalLsOperations.exists(absolute_path)
+    }
+
+    fn is_directory<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<bool>> {
+        Box::pin(async move {
+            match LocalLsOperations.is_directory(absolute_path).await {
+                Err(_) if symlink_leaves_workspace(Path::new(&encode_node_utf8(absolute_path)), self.workspace) => {
+                    Ok(false)
+                }
+                result => result,
+            }
+        })
+    }
+
+    fn readdir<'a>(&'a self, absolute_path: &'a JsString) -> BoxFuture<'a, std::io::Result<Vec<JsString>>> {
+        LocalLsOperations.readdir(absolute_path)
+    }
 }
 
 fn payload_string(payload: &Value, key: &str) -> Option<JsString> {
@@ -281,7 +258,6 @@ async fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path
             resolve(false)?;
             Ok(json!({"ok": true}))
         }
-        "exists" => Ok(json!({"exists": resolve(false).is_ok_and(|path| path.exists())})),
         "readFile" => read_worker_file(path_value, workspace, read_only_skill),
         "readRange" => read_worker_range(path_value, workspace, read_only_skill, payload),
         "writeFile" => write_worker_file(path_value, workspace, read_only_skill, payload),
@@ -295,9 +271,7 @@ async fn run_worker_operation(operation: &str, payload: &Value, workspace: &Path
             let metadata = std::fs::metadata(&path).map_err(fs_error("stat", &path))?;
             Ok(json!({"isDirectory": metadata.is_dir(), "size": metadata.len()}))
         }
-        "readdir" => read_worker_directory(path_value, workspace, read_only_skill),
-        "find" => run_worker_find(payload, workspace, read_only_skill).map_err(CallbackError::from),
-        "grep" => run_worker_grep(payload, workspace, &resolve(false)?).await,
+        "grep" | "ls" | "find" => run_local_tool(operation, payload, workspace).await,
         "readText" => read_worker_text(path_value, workspace, read_only_skill),
         other => Err(format!("unknown op: {other}").into()),
     }
@@ -341,26 +315,6 @@ fn write_worker_file(
     Ok(json!({"ok": true}))
 }
 
-fn read_worker_directory(
-    path_value: Option<&JsString>,
-    workspace: &Path,
-    read_only_skill: Option<&JsString>,
-) -> Result<Value, CallbackError> {
-    let path = resolve_workspace_path(path_value, workspace, false, read_only_skill)?;
-    let mut entries = Vec::new();
-    for entry in std::fs::read_dir(&path).map_err(fs_error("scandir", &path))? {
-        entries.push(
-            entry
-                .map_err(fs_error("scandir", &path))?
-                .file_name()
-                .to_string_lossy()
-                .into_owned(),
-        );
-    }
-    entries.sort();
-    Ok(json!({"entries": entries}))
-}
-
 fn read_worker_text(
     path_value: Option<&JsString>,
     workspace: &Path,
@@ -374,38 +328,29 @@ fn read_worker_text(
     Ok(json!({"text": text.as_ref()}))
 }
 
-fn run_worker_find(payload: &Value, workspace: &Path, read_only_skill: Option<&JsString>) -> Result<Value, JsString> {
-    let cwd = resolve_workspace_path(
-        payload_string(payload, "cwd").as_ref(),
-        workspace,
-        false,
-        read_only_skill,
-    )?;
-    let pattern = payload_string(payload, "pattern").unwrap_or_default();
-    let limit = payload_usize(payload, "limit");
-    let mut results = Vec::new();
-    for file_path in read_files_recursively(&cwd, workspace)? {
-        let relative = file_path.strip_prefix(&cwd).map_or_else(
-            |_| file_path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"),
-            |path| path.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"),
-        );
-        if matches_glob(&relative, &pattern)? {
-            results.push(relative);
-        }
-    }
-    if let Some(limit) = limit {
-        results.truncate(limit);
-    }
-    Ok(json!({"results": results}))
+/// Runs the local grep, ls or find on its checked root inside the sandbox.
+async fn run_local_tool(operation: &str, payload: &Value, workspace: &Path) -> Result<Value, CallbackError> {
+    let path_value = payload.get("path").and_then(Value::as_string);
+    let root = match operation {
+        "grep" => resolve_workspace_path(path_value, workspace, false, None)?,
+        _ => resolve_search_root(path_value, workspace)?,
+    };
+    let root = decode_node_path(root.as_os_str());
+    let cwd = decode_node_path(workspace.as_os_str());
+    tool_result_json(match operation {
+        "grep" => grep_at_path(&cwd, root, payload).await,
+        "ls" => ls_at_path(&cwd, &root, payload, &WorkerLsOperations { workspace }).await,
+        _ => find_at_path(&root, payload).await,
+    })
 }
 
-async fn run_worker_grep(payload: &Value, workspace: &Path, root: &Path) -> Result<Value, CallbackError> {
-    let cwd = decode_node_path(workspace.as_os_str());
-    let result = grep_at_path(&cwd, decode_node_path(root.as_os_str()), payload)
-        .await
-        .map_err(|error| CallbackError::new(error.message))?;
+/// Worker operations that run a local tool and report its result and error text unchanged.
+const LOCAL_TOOL_OPERATIONS: [&str; 3] = ["grep", "ls", "find"];
+
+fn tool_result_json(result: Result<AgentToolResult, ToolError>) -> Result<Value, CallbackError> {
+    let result = result.map_err(|error| CallbackError::new(error.message))?;
     let [TextOrImageContent::Text(text)] = result.content.as_slice() else {
-        return Err("expected one grep text result".into());
+        return Err("expected one tool text result".into());
     };
     Ok(match result.details {
         Some(details) => json!({"text": text.text, "details": details}),
@@ -427,7 +372,7 @@ pub async fn run_bwrap_fs_worker(args: &[String]) -> i32 {
             0
         }
         Err(error) => {
-            let message = if operation == "grep" {
+            let message = if LOCAL_TOOL_OPERATIONS.contains(&operation) {
                 error.message
             } else {
                 crate::utils::uncaught::format_uncaught(&error)

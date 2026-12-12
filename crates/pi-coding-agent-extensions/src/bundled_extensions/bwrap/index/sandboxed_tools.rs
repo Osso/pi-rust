@@ -99,22 +99,10 @@ fn create_edit_tool(cwd: &JsString, sandbox: Option<&SandboxParams>) -> ToolDefi
     create_edit_tool_definition(cwd, EditToolOptions { operations })
 }
 
-fn create_ls_tool(cwd: &JsString, sandbox: Option<&SandboxParams>) -> ToolDefinition {
-    let operations = sandbox.map(|params| Arc::new(SandboxLsOperations { params: params.clone() }) as _);
-    create_ls_tool_definition(cwd, LsToolOptions { operations })
-}
-
-fn create_find_tool(cwd: &JsString, sandbox: Option<&SandboxParams>) -> ToolDefinition {
-    let operations = sandbox.map(|params| Arc::new(SandboxFindOperations { params: params.clone() }) as _);
-    create_find_tool_definition(cwd, FindToolOptions { operations })
-}
-
 pub(super) fn register_standard_sandboxed_tools(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), HandlerError> {
     register_sandboxed_read_tool(pi, runtime)?;
     register_operation_tool(pi, runtime, create_write_tool)?;
-    register_operation_tool(pi, runtime, create_edit_tool)?;
-    register_operation_tool(pi, runtime, create_ls_tool)?;
-    register_operation_tool(pi, runtime, create_find_tool)
+    register_operation_tool(pi, runtime, create_edit_tool)
 }
 
 /// Bash options that let a call move to a background job when the session has a multi-agent store.
@@ -168,24 +156,58 @@ pub(super) fn register_sandboxed_bash_tool(pi: &ExtensionApi, runtime: &BwrapRun
     )
 }
 
-pub(super) fn register_sandboxed_grep_tool(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), HandlerError> {
-    let mut local_grep = create_grep_tool_definition(&runtime.local_cwd, GrepToolOptions::default());
+/// A read-only tool whose sandboxed form runs the local tool once inside the sandbox worker.
+struct WorkerTool {
+    operation: &'static str,
+    /// Model parameters forwarded to the worker.
+    parameters: &'static [&'static str],
+    create_local: fn(&JsString) -> ToolDefinition,
+}
+
+const WORKER_TOOLS: [WorkerTool; 3] = [
+    WorkerTool {
+        operation: "grep",
+        parameters: &["context", "glob", "ignoreCase", "limit", "literal", "path", "pattern"],
+        create_local: |cwd| create_grep_tool_definition(cwd, GrepToolOptions::default()),
+    },
+    WorkerTool {
+        operation: "ls",
+        parameters: &["limit", "path"],
+        create_local: |cwd| create_ls_tool_definition(cwd, LsToolOptions::default()),
+    },
+    WorkerTool {
+        operation: "find",
+        parameters: &["limit", "path", "pattern"],
+        create_local: |cwd| create_find_tool_definition(cwd, FindToolOptions::default()),
+    },
+];
+
+fn register_worker_tool(
+    pi: &ExtensionApi,
+    runtime: &BwrapRuntime,
+    tool: &'static WorkerTool,
+) -> Result<(), HandlerError> {
+    let mut definition = (tool.create_local)(&runtime.local_cwd);
     let bwrap_command = runtime.bwrap_command.clone();
-    local_grep.execute = Arc::new(move |_id, params, signal, on_update, ctx| {
+    definition.execute = Arc::new(move |id, params, signal, on_update, ctx| {
         let bwrap_command = bwrap_command.clone();
         Box::pin(async move {
             let ctx = crate::core::extensions::types::require_extension_context(ctx)?;
             let cwd = ctx.cwd()?;
-            let sandbox = read_sandbox_params(&ctx, &bwrap_command)?;
-            if let Some(sandbox) = sandbox {
-                execute_sandboxed_grep(&sandbox, &params, signal)
+            match read_sandbox_params(&ctx, &bwrap_command)? {
+                Some(sandbox) => execute_sandboxed_tool(&sandbox, tool.operation, tool.parameters, &params, signal)
                     .await
-                    .map_err(HandlerError::from)
-            } else {
-                let tool = create_grep_tool_definition(&cwd, GrepToolOptions::default());
-                (tool.execute)("grep".into(), params, signal, on_update, Some(ctx)).await
+                    .map_err(HandlerError::from),
+                None => ((tool.create_local)(&cwd).execute)(id, params, signal, on_update, Some(ctx)).await,
             }
         })
     });
-    pi.register_tool(local_grep)
+    pi.register_tool(definition)
+}
+
+/// Registers grep, ls and find, which run inside the sandbox worker under a sandbox profile.
+pub(super) fn register_worker_tools(pi: &ExtensionApi, runtime: &BwrapRuntime) -> Result<(), HandlerError> {
+    WORKER_TOOLS
+        .iter()
+        .try_for_each(|tool| register_worker_tool(pi, runtime, tool))
 }
