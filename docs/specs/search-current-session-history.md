@@ -12,6 +12,7 @@
 - [x] (2026-12-12) Match each field separately. During indexing, borrow imported records and check argument keys and values without building a list of all search texts. Build output only for selected matches and neighbors.
 - [x] Match hosted search queries, result titles and URLs in persisted assistant content. Exclude opaque provider result tokens from indexing and from matched and neighboring result entries.
 - [x] Return full matched entries and optional neighboring searchable entries, replacing hosted tool blocks with their summaries. Apply time bounds before selecting neighbors.
+- [x] (2026-12-12) When searching a loaded imported record, do not copy opaque hosted result tokens to match or return the summary.
 - [x] Return current-session `compacted` flags. Omit `compacted` for parent entries because the child runtime does not know the parent's context set.
 - [x] (2026-12-12) Use one snapshot for the loaded branch and context IDs. Do not copy loaded `custom` payloads. Continue into file history from the parent of the oldest loaded record, even if that record is `custom`.
 
@@ -53,6 +54,7 @@
 - Linux native test `search_current_session_history_tool::bounded_search_skips_large_excluded_ancestors` checks peak memory, logical bytes read, and matches across retained and file-backed history.
 - `only_non_history_tools_match_nested_arguments_and_results` checks that a parent search matches a normal tool name, nested value and result but neither history tool's name, arguments or result.
 - `page_rejects_a_truncated_or_replaced_neighbor` checks that a missing neighbor or changed ID at a selected position fails the search instead of returning a partial page.
+- Linux unit test `selected_hosted_result_does_not_copy_opaque_tokens` checks exact summary output and less than 4 MiB of peak RSS growth for a prebuilt snapshot with a 7 MiB ASCII token. It excludes snapshot creation and file decoding.
 - Linux unit test `search_bounds_scratch_for_wide_arguments` checks a loaded snapshot with one hit and one nonmatching tool call containing 131,072 numbers. Peak RSS growth during search must stay below 4 MiB. This excludes creating the snapshot and returning the wide call.
 - Linux unit test `oldest_page_and_neighbors_do_not_rescan_parent_history` checks logical bytes read for the oldest page of a plain parent transcript and verifies cursor continuation.
 - `search_current_session_history_tool::part_1::parent_search_paginates_oldest_archive_pages_and_skips_inactive_branch` checks archived parent pages, neighbors, inactive-branch exclusion, and archive preservation. It does not count decompressions.

@@ -51,7 +51,7 @@ fn is_history_search_tool(name: Option<&JsString>) -> bool {
 
 fn hosted_tool_summary(block: &Value) -> Option<JsString> {
     (block["type"].as_string()? == "anthropicHostedTool")
-        .then(|| pi_ai::types::HostedToolContent::new(block["raw"].clone()).summary())
+        .then(|| pi_ai::types::HostedToolContent::summary_from_raw(&block["raw"]))
 }
 
 fn result_content(content: &Value) -> Value {

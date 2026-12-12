@@ -299,30 +299,34 @@ impl HostedToolContent {
 
     /// Human-readable projection; opaque provider tokens are not included.
     pub fn summary(&self) -> JsString {
-        let kind = self.raw["type"].as_string().cloned().unwrap_or_default();
-        if kind == "server_tool_use" {
-            return self.summarize_call();
+        Self::summary_from_raw(&self.raw)
+    }
+
+    /// Borrowed form of [`Self::summary`], for callers that hold the raw value
+    /// without owning a [`HostedToolContent`].
+    pub fn summary_from_raw(raw: &JsValue) -> JsString {
+        let kind = raw["type"].as_string();
+        if kind.is_some_and(|kind| *kind == "server_tool_use") {
+            return Self::summarize_call(raw);
         }
         let mut summary = JsString::from("[");
-        summary.push_str(if kind == "web_search_tool_result" {
-            "web_search".into()
-        } else {
-            kind
-        });
-        if let Some(results) = self.raw["content"].as_array() {
+        if kind.is_some_and(|kind| *kind == "web_search_tool_result") {
+            summary.push_str("web_search");
+        } else if let Some(kind) = kind {
+            summary.push_str(kind);
+        }
+        if let Some(results) = raw["content"].as_array() {
             let label = if results.len() == 1 { "result" } else { "results" };
             summary.push_str(format!(": {} {label}", results.len()));
             for result in results {
-                let fields = ["title", "url"]
-                    .into_iter()
-                    .filter_map(|key| result[key].as_string().cloned());
+                let fields = ["title", "url"].into_iter().filter_map(|key| result[key].as_string());
                 let entry = JsString::join(fields, " ");
                 if !entry.is_empty() {
                     summary.push_str("\n");
                     summary.push_str(entry);
                 }
             }
-        } else if let Some(error) = self.raw["content"]["error_code"].as_string() {
+        } else if let Some(error) = raw["content"]["error_code"].as_string() {
             summary.push_str(": ");
             summary.push_str(error);
         }
@@ -330,11 +334,12 @@ impl HostedToolContent {
         summary
     }
 
-    fn summarize_call(&self) -> JsString {
-        let name = self.raw["name"].as_string().cloned().unwrap_or_default();
+    fn summarize_call(raw: &JsValue) -> JsString {
         let mut summary = JsString::from("[");
-        summary.push_str(name);
-        if let Some(query) = self.raw["input"]["query"].as_string() {
+        if let Some(name) = raw["name"].as_string() {
+            summary.push_str(name);
+        }
+        if let Some(query) = raw["input"]["query"].as_string() {
             summary.push_str(" \"");
             summary.push_str(query);
             summary.push_str("\"");

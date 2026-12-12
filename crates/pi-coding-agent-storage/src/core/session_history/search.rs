@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::core::session_manager::context_entry_refs;
+use std::borrow::Cow;
 use std::collections::HashSet;
 
 /// A position returned by the scan, valid only for its page reader.
@@ -79,16 +80,17 @@ impl HistorySession {
     }
 }
 
-impl HistoryPageReader<'_> {
-    pub fn read(&mut self, position: HistoryPosition) -> Result<Option<SessionEntry>, SessionManagerError> {
+impl<'a> HistoryPageReader<'a> {
+    /// Borrow loaded entries from the snapshot. File entries own the decoded record.
+    pub fn read(&mut self, position: HistoryPosition) -> Result<Option<Cow<'a, SessionEntry>>, SessionManagerError> {
         match position.0 {
-            Location::Branch(index) => Ok(self.branch.get(index).cloned()),
+            Location::Branch(index) => Ok(self.branch.get(index).map(Cow::Borrowed)),
             Location::File(range) => {
                 let Some(reader) = self.transcript.as_mut() else {
                     return Ok(None);
                 };
                 match reader.read_range(range) {
-                    Ok(entry) => Ok(entry.filter(|entry| self.keep.accepts_entry(entry))),
+                    Ok(entry) => Ok(entry.filter(|entry| self.keep.accepts_entry(entry)).map(Cow::Owned)),
                     Err(cause) if cause.kind() == std::io::ErrorKind::UnexpectedEof => Ok(None),
                     Err(cause) => Err(error(cause)),
                 }

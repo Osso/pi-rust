@@ -63,7 +63,7 @@ A child's `search_parent_session_history` over a 434 MB parent transcript grew o
 
 ## Page reads (2026-12-12)
 
-Each request indexes the search order during a single reverse walk. The page reader clones selected entries from the retained branch and decodes selected file-backed entries again at their JSONL byte ranges. For an archive, the reverse walk and page reads use the same temporary plaintext file. A continuation request builds a new index and decompresses the archive again if it needs archived history.
+Each request indexes the search order during a single reverse walk. The page reader returns `Cow<SessionEntry>`: it borrows selected entries from the retained snapshot and owns selected file-backed entries decoded again at their JSONL byte ranges. For an archive, the reverse walk and page reads use the same temporary plaintext file. A continuation request builds a new index and decompresses the archive again if it needs archived history.
 
 - `oldest_page_and_neighbors_do_not_rescan_parent_history` measures first-page logical reads on a plain parent transcript and checks a continuation page.
 - `bounded_search_skips_large_excluded_ancestors` checks peak memory and logical reads for bounded search in a compacted current session.
@@ -81,6 +81,8 @@ Each request indexes the search order during a single reverse walk. The page rea
 
 ## Field matching (`dd84fac74`)
 
-`SessionEntry::object` borrows imported records and serializes typed entries. `SearchableEntry::matches` lowercases and checks fields separately, stops at the first hit, and does not collect all search texts. Argument arrays use slice cursors; objects still collect ordered key/value references. `SearchableEntry::result_fields` builds output only for selected matches and neighbors, replacing hosted tool blocks with summaries.
+`SessionEntry::object` borrows imported records and serializes typed entries. `SearchableEntry::matches` lowercases and checks fields separately, stops at the first hit, and does not collect all search texts. Argument arrays use slice cursors; objects still collect ordered key/value references. `SearchableEntry::result_fields` builds output only for selected matches and neighbors, replacing hosted tool blocks with summaries. `HostedToolContent::summary_from_raw` builds the summary directly from the borrowed raw block without copying opaque tokens.
+
+The Linux test `selected_hosted_result_does_not_copy_opaque_tokens` uses a prebuilt current-session snapshot with a selected hosted result that contains a 7 MiB ASCII token. It sets a peak RSS growth limit of less than 4 MiB for the search, excluding snapshot creation.
 
 The Linux test `search_bounds_scratch_for_wide_arguments` sets a peak RSS growth threshold of less than 4 MiB for a prebuilt current-session snapshot with one small hit and one nonmatching tool call with 131,072 numeric array items. This threshold does not cover snapshot creation, file-backed decoding, wide objects, or returning or rendering the wide call. It is not a general search memory limit.

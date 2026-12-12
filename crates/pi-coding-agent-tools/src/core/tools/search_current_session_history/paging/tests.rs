@@ -59,9 +59,8 @@ fn memory_kib(field: &str) -> u64 {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn search_bounds_scratch_for_wide_arguments() {
-    const CHILD: &str = "PI_HISTORY_WIDE_ARGUMENTS";
+fn isolated_search_probe() -> bool {
+    const CHILD: &str = "PI_HISTORY_SEARCH_PEAK";
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
@@ -69,17 +68,16 @@ fn search_bounds_scratch_for_wide_arguments() {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && stderr.contains("wide argument peak"),
-            "{stderr}"
-        );
+        assert!(output.status.success() && stderr.contains("peak +"), "{stderr}");
         eprint!("{stderr}");
-        return;
+        return false;
     }
-    let hit = r#"{"type":"message","id":"hit","parentId":null,"message":{"role":"user","content":"Needle"}}"#;
-    let wide = r#"{"type":"message","id":"wide","parentId":"hit","message":{"role":"assistant","content":[{"type":"toolCall","name":"inspect","arguments":{"items":[VALUES]}}]}}"#;
-    let wide = wide.replace("VALUES", &format!("{}8", "7,".repeat(131_071)));
-    let branch = vec![serde_json::from_str(hit).unwrap(), serde_json::from_str(&wide).unwrap()];
+    true
+}
+
+#[cfg(target_os = "linux")]
+fn measure_loaded_search(branch: Vec<SessionEntry>, query: &str) -> (Value, u64) {
+    let context_ids = branch.iter().filter_map(|entry| entry.id().cloned()).collect();
     let source = HistorySearchSource {
         kind: SearchSourceKind::CurrentSession,
         session: HistorySession::Current {
@@ -87,19 +85,52 @@ fn search_bounds_scratch_for_wide_arguments() {
             path: "private.jsonl".into(),
             parent: None,
         },
-        context_entry_ids: Some(HashSet::from([JsString::from("hit")])),
+        context_entry_ids: Some(context_ids),
     };
-    let params = serde_json::from_value(json!({"query":"needle"})).unwrap();
+    let params = serde_json::from_value(json!({"query":query})).unwrap();
     std::fs::write("/proc/self/clear_refs", "5").unwrap();
     let baseline = memory_kib("VmRSS:");
     let details = execute_search(&source, &params).unwrap().details.unwrap();
     let growth = memory_kib("VmHWM:").saturating_sub(baseline);
     assert_eq!(details["totalMatches"], Value::Number(1.0));
     assert_eq!(details["entries"].as_array().unwrap().len(), 1);
+    (details, growth)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn search_bounds_scratch_for_wide_arguments() {
+    if !isolated_search_probe() {
+        return;
+    }
+    let hit = r#"{"type":"message","id":"hit","parentId":null,"message":{"role":"user","content":"Needle"}}"#;
+    let wide = r#"{"type":"message","id":"wide","parentId":"hit","message":{"role":"assistant","content":[{"type":"toolCall","name":"inspect","arguments":{"items":[VALUES]}}]}}"#;
+    let wide = wide.replace("VALUES", &format!("{}8", "7,".repeat(131_071)));
+    let branch = vec![serde_json::from_str(hit).unwrap(), serde_json::from_str(&wide).unwrap()];
+    let (details, growth) = measure_loaded_search(branch, "needle");
     assert_eq!(details["entries"][0]["content"].as_string().unwrap(), "Needle");
     assert_eq!(details["entries"][0]["compacted"], Value::Bool(false));
     eprintln!("wide argument peak +{growth} KiB");
     assert!(growth < 4096, "indexing the wide call exceeded 4 MiB");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn selected_hosted_result_does_not_copy_opaque_tokens() {
+    if !isolated_search_probe() {
+        return;
+    }
+    let raw = r#"{"type":"message","id":"hosted","parentId":null,"message":{"role":"assistant","content":[{"type":"anthropicHostedTool","raw":{"type":"web_search_tool_result","content":[{"title":"City Garden","url":"https://example.org","encrypted_content":"OPAQUE"}]}}]}}"#;
+    let record = raw.replace("OPAQUE", &"opaque!".repeat(1024 * 1024));
+    let entry = serde_json::from_str(&record).unwrap();
+    let (details, growth) = measure_loaded_search(vec![entry], "garden");
+    let content = &details["entries"][0]["content"];
+    assert_eq!(
+        content,
+        &pi_js_compat::js_json!([{"type":"text", "text":"[web_search: 1 result\nCity Garden https://example.org]"}])
+    );
+    eprintln!("selected hosted peak +{growth} KiB");
+    assert!(growth < 4096, "selected hosted result exceeded 4 MiB");
 }
 
 #[test]
