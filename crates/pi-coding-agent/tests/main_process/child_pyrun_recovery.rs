@@ -14,6 +14,12 @@ fn has_user_text(messages: &Value, text: &str) -> bool {
         .any(|message| message["role"] == "user" && message["content"].to_string().contains(text))
 }
 
+fn read_model_request(mut stream: TcpStream) -> Option<(TcpStream, Value)> {
+    let body = read_provider_request(&mut stream)?;
+    let request = serde_json::from_slice(&body).expect("model request");
+    Some((stream, request))
+}
+
 /// Only the first child request starts an evaluation. The detach test holds the next reply
 /// until job completion because a child ending its turn cancels unfinished background work.
 fn child_provider(release: &Path, finish: Option<Receiver<()>>) -> (u16, Receiver<Value>) {
@@ -22,11 +28,7 @@ fn child_provider(release: &Path, finish: Option<Receiver<()>>) -> (u16, Receive
     let (sender, requests) = channel();
     let mut first = Some(pyrun_tool_call_sse("jobprobe", &format!("wait:{}", release.display())));
     std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let Some(body) = read_provider_request(&mut stream) else {
-                continue;
-            };
-            let request: Value = serde_json::from_slice(&body).unwrap();
+        for (mut stream, request) in listener.incoming().flatten().filter_map(read_model_request) {
             let messages = &request["messages"];
             if !has_user_text(messages, CHILD_PROMPT) {
                 write_sse(&mut stream, SSE_BODY);
