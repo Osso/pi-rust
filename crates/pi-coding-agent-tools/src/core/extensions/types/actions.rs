@@ -237,6 +237,14 @@ impl ExtensionApi {
     }
 
     pub fn register_tool(&self, tool: ToolDefinition) -> Result<(), HandlerError> {
+        self.register_tool_with_resume(tool, None)
+    }
+
+    pub fn register_tool_with_resume(
+        &self,
+        tool: ToolDefinition,
+        resume: Option<ResumeTool>,
+    ) -> Result<(), HandlerError> {
         self.runtime.assert_active()?;
         let mut extension = self.extension_lock();
         let source_info = extension.source_info.clone();
@@ -245,6 +253,7 @@ impl ExtensionApi {
             RegisteredTool {
                 definition: tool,
                 source_info,
+                resume,
             },
         );
         drop(extension);

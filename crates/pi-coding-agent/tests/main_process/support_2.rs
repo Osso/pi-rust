@@ -216,7 +216,8 @@ for line in sys.stdin:
         continue
     if code.startswith("wait:"):
         release = pathlib.Path(code[5:])
-        pathlib.Path(str(release) + ".started").touch()
+        with open(str(release) + ".started", "a") as started:
+            print(os.getpid(), file=started)
         print(json.dumps({"type": "status", "status": "waiting for release"}), flush=True)
         while not release.exists():
             if not release.parent.is_dir():

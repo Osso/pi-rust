@@ -18,7 +18,7 @@ pub use runtime::{
     PrepareNextTurnSignalHook, PromptInput,
 };
 pub use steering_interruption::STEERING_INTERRUPTION_NOTE;
-pub use tool_result_cap::is_tool_result_text_too_large;
+pub use tool_result_cap::{cap_tool_result, is_tool_result_text_too_large};
 pub use types::{
     AfterToolCallContext, AfterToolCallHook, AfterToolCallResult, AgentContext, AgentError, AgentEvent,
     AgentLoopConfig, AgentLoopTurnUpdate, AgentMessage, AgentState, AgentTool, AgentToolCall,

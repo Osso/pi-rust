@@ -84,6 +84,11 @@ impl ChildAgentSession for AgentSessionChildSession {
         self.session.messages().into_iter().map(Arc::new).collect()
     }
 
+    fn recover_foreground(&self, signal: pi_js_compat::abort::AbortSignal) -> BoxFuture<'static, Result<(), JsString>> {
+        let session = self.session.clone();
+        Box::pin(async move { super::foreground::recover(&session, signal).await })
+    }
+
     fn prompt(
         &self,
         text: pi_js_compat::js_json::JsString,

@@ -183,6 +183,15 @@ pub(super) fn restore_pyrun_candidate(
             tool_call_id
         )));
     }
+    restore_matching_runner(manifest, candidate.directory, candidate.manifest_path, job_id)
+}
+
+fn restore_matching_runner(
+    manifest: DetachedPyrunLaunchManifest,
+    directory: JsString,
+    manifest_path: JsString,
+    job_id: &JsString,
+) -> Result<RestoredRunner, HandlerError> {
     let records = read_complete_artifact_records(&manifest.data.artifacts.output_path).map_err(HandlerError::new)?;
     if let Some(terminal) = restore_terminal_pyrun_result(&records).map_err(HandlerError::new)? {
         return Ok(RestoredRunner::Terminal {
@@ -190,7 +199,7 @@ pub(super) fn restore_pyrun_candidate(
             result: Box::new(terminal),
         });
     }
-    if let Some(error) = read_foreground_pyrun_runner_error(&candidate.manifest_path, &manifest.data.activation_path)? {
+    if let Some(error) = read_foreground_pyrun_runner_error(&manifest_path, &manifest.data.activation_path)? {
         fail_foreground_pyrun_runner(
             error,
             &manifest.data.foreground_completion_path,
@@ -206,7 +215,7 @@ pub(super) fn restore_pyrun_candidate(
             output_path: manifest.data.artifacts.output_path,
         });
     }
-    let script_path = node_join(&candidate.directory, "script.py");
+    let script_path = node_join(&directory, "script.py");
     if !exists_sync(&script_path) {
         return Err(HandlerError::new(js_format!(
             "Pyrun script artifact is missing: {}",
@@ -214,7 +223,7 @@ pub(super) fn restore_pyrun_candidate(
         )));
     }
     Ok(RestoredRunner::Resume(Box::new(LaunchedRunner {
-        manifest_path: candidate.manifest_path,
+        manifest_path,
         activation_path: manifest.data.activation_path,
         artifacts: manifest.data.artifacts,
         bridge_request_path: manifest.data.bridge_request_path,
@@ -225,6 +234,48 @@ pub(super) fn restore_pyrun_candidate(
         runner_pid: manifest.data.runner_process_identity.pid,
         script_path,
     })))
+}
+
+pub(super) fn restore_child_pyrun_runner(
+    input: &DurablePyrunEvaluationInput,
+    persistence: &PersistenceTarget,
+) -> Result<Option<RestoredRunner>, HandlerError> {
+    let Some(agent_id) = input.agent_id.as_ref() else {
+        return Ok(None);
+    };
+    let root = pyrun_artifact_root(&persistence.session_path).map_err(HandlerError::new)?;
+    let directory = node_join(&root, agent_id);
+    let Some(candidate) = read_pyrun_manifest_candidate(&directory)? else {
+        return Ok(None);
+    };
+    let manifest = &candidate.manifest.data;
+    if !matches_child_call(input, persistence, manifest)? || exists_sync(&manifest.activation_path) {
+        return Ok(None);
+    }
+    // Registration precedes activation. Even in that window the background job owns settlement.
+    let registered = read_multi_agent_agent(&persistence.control_db_path, &persistence.session_path, agent_id)
+        .map_err(|error| HandlerError::new(error.message()))?;
+    if registered.is_some() {
+        return Ok(None);
+    }
+    restore_matching_runner(candidate.manifest, directory, candidate.manifest_path, agent_id).map(Some)
+}
+
+fn matches_child_call(
+    input: &DurablePyrunEvaluationInput,
+    persistence: &PersistenceTarget,
+    manifest: &DetachedPyrunLaunchManifestData,
+) -> Result<bool, HandlerError> {
+    if manifest.session_path != persistence.session_path
+        || manifest.runner_address.session_id != input.ctx.session_manager()?.get_session_id()
+        || manifest.runner_address.agent_id != input.agent_id
+        || manifest.tool_call_id != input.tool_call_id
+    {
+        return Ok(false);
+    }
+    let expected =
+        create_canonical_pyrun_eval_params(&input.params, &eval_context(&input.ctx)?, input.pi_bridge_enabled)?;
+    Ok(pyrun_call_identity(&manifest.params)? == pyrun_call_identity(&expected)?)
 }
 
 pub(super) async fn restore_foreground_pyrun_runner(

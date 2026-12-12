@@ -579,5 +579,6 @@ pub fn registered_tool(
     RegisteredTool {
         definition,
         source_info,
+        resume: None,
     }
 }

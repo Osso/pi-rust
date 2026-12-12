@@ -111,7 +111,7 @@ fn recovery_prompt(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Result<
         .list_open_questions(&agent.id)
         .map_err(|error| HandlerError::new(error.message))?;
     let Some(question) = questions.into_iter().rfind(|question| question.blocking) else {
-        return Ok(AttachedPrompt::Text(CRASH_RECOVERY_PROMPT.into()));
+        return Ok(AttachedPrompt::Recovery(CRASH_RECOVERY_PROMPT.into()));
     };
     super::super::question_relay_tools::redeliver_open_question(&input.store, &question, &input.ctx)?;
     Ok(AttachedPrompt::AnswerTo(question))

@@ -558,13 +558,14 @@ impl ExtensionRunner {
         tools_by_name.into_values().collect()
     }
 
+    pub fn get_registered_tool(&self, tool_name: &str) -> Option<RegisteredTool> {
+        self.extensions
+            .iter()
+            .find_map(|extension| extension.read().tools.get(tool_name).cloned())
+    }
+
     pub fn get_tool_definition(&self, tool_name: &str) -> Option<ToolDefinition> {
-        for extension in &self.extensions {
-            if let Some(tool) = extension.read().tools.get(tool_name) {
-                return Some(tool.definition.clone());
-            }
-        }
-        None
+        self.get_registered_tool(tool_name).map(|tool| tool.definition)
     }
 
     pub fn get_flags(&self) -> IndexMap<String, ExtensionFlag> {

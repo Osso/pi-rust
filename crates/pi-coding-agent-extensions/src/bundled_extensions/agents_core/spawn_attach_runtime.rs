@@ -552,6 +552,7 @@ fn spawned_agent_dispatch(input: &ValidSpawnInput, spawn: &CommittedSpawn) -> Sp
             created_session: Some(created_session.clone()),
             ctx: ctx.clone(),
             expected_restore_generation: Some(restore_generation),
+            recover_foreground: false,
             handles: handles.clone(),
             prompt: prompt.clone(),
             reserved_runtime: Arc::clone(&dispatch_runtime),

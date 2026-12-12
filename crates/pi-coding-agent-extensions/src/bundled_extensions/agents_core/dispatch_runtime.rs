@@ -43,6 +43,7 @@ pub type WaitingDesktopNotificationHandles =
 #[derive(Clone)]
 pub enum AttachedPrompt {
     Text(JsString),
+    Recovery(JsString),
     /// The parent's answer to this open blocking question, once the parent gives it; the child does
     /// not run before then (QA r145 EEC O3).
     AnswerTo(crate::core::session_control_db::OpenQuestion),
@@ -90,6 +91,7 @@ pub struct RunAgentSessionInput {
     pub created_session: Option<Arc<dyn ChildAgentSession>>,
     pub ctx: ExtensionContext,
     pub expected_restore_generation: Option<u64>,
+    pub recover_foreground: bool,
     pub handles: Option<BackgroundSessionHandles>,
     pub prompt: pi_js_compat::js_json::JsString,
     pub reserved_runtime: Arc<OwnedAgentRuntime>,
@@ -335,6 +337,7 @@ async fn run_confirmed_child_session(
         created_session: Some(child_session),
         ctx: input.ctx,
         expected_restore_generation: Some(restore_generation),
+        recover_foreground: false,
         handles: input.handles,
         prompt: input.prompt,
         reserved_runtime: Arc::new(OwnedAgentRuntime {
@@ -516,15 +519,17 @@ async fn prompt_child_and_wait_for_descendants(
     input: &RunAgentSessionInput,
     active_session: &Arc<dyn ChildAgentSession>,
 ) -> Result<(), pi_js_compat::js_json::JsString> {
+    let signal = input.reserved_runtime.abort_controller.signal();
+    if input.recover_foreground {
+        active_session.recover_foreground(signal.clone()).await?;
+        if signal.aborted() {
+            return Err("Child recovery aborted".into());
+        }
+    }
     active_session
         .prompt(input.prompt.clone(), !is_explore_consultation(&input.running_agent))
         .await?;
-    settle_descendants_before_terminalization(
-        &input.store,
-        &input.running_agent.id,
-        Some(&input.reserved_runtime.abort_controller.signal()),
-    )
-    .await?;
+    settle_descendants_before_terminalization(&input.store, &input.running_agent.id, Some(&signal)).await?;
     Ok(())
 }
 

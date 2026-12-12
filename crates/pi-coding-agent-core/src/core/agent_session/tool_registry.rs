@@ -168,10 +168,7 @@ impl AgentSession {
             .map(|(name, definition)| {
                 let source_info = builtin_source_info(name);
                 let wrapped = wrap_registered_tool(
-                    crate::core::extensions::types::RegisteredTool {
-                        definition: definition.clone(),
-                        source_info: source_info.clone(),
-                    },
+                    crate::core::extensions::loader::registered_tool(definition.clone(), source_info.clone()),
                     runner,
                 );
                 (

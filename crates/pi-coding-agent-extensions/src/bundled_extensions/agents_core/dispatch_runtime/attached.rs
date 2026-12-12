@@ -103,7 +103,7 @@ async fn resolve_attached_prompt(
     reserved_runtime: &OwnedAgentRuntime,
 ) -> Result<Option<JsString>, JsString> {
     match &input.prompt {
-        AttachedPrompt::Text(text) => Ok(Some(text.clone())),
+        AttachedPrompt::Text(text) | AttachedPrompt::Recovery(text) => Ok(Some(text.clone())),
         AttachedPrompt::AnswerTo(question) => super::super::question_relay_tools::wait_for_reopened_answer(
             &input.store,
             question,
@@ -138,6 +138,7 @@ async fn run_attached_child_session(
             created_session: None,
             ctx: input.ctx.clone(),
             expected_restore_generation: None,
+            recover_foreground: matches!(input.prompt, AttachedPrompt::Recovery(_) | AttachedPrompt::AnswerTo(_)),
             handles: input.handles.clone(),
             prompt,
             reserved_runtime: Arc::clone(&reserved_runtime),

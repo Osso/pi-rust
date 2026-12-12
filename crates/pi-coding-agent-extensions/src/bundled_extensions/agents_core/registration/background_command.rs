@@ -275,6 +275,7 @@ fn track_background_agent_dispatch(
             created_session,
             ctx: ctx.context.clone(),
             expected_restore_generation: None,
+            recover_foreground: false,
             handles: Some(Arc::clone(&background.handles)),
             prompt: prompt.to_owned(),
             reserved_runtime: Arc::clone(&runtime),

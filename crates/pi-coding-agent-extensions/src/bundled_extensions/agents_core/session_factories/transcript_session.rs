@@ -48,6 +48,10 @@ impl ChildAgentSession for TranscriptChildSession {
             .collect()
     }
 
+    fn recover_foreground(&self, signal: pi_js_compat::abort::AbortSignal) -> BoxFuture<'static, Result<(), JsString>> {
+        self.inner.recover_foreground(signal)
+    }
+
     fn prompt(
         &self,
         text: pi_js_compat::js_json::JsString,

@@ -254,6 +254,13 @@ pub trait ChildAgentSession: Send + Sync {
         None
     }
     fn messages(&self) -> Vec<Arc<AgentMessage>>;
+    /// Reconnect to outstanding local calls before sending the recovery prompt.
+    fn recover_foreground(
+        &self,
+        _signal: pi_js_compat::abort::AbortSignal,
+    ) -> BoxFuture<'static, Result<(), JsString>> {
+        Box::pin(async { Ok(()) })
+    }
     fn prompt(
         &self,
         text: pi_js_compat::js_json::JsString,

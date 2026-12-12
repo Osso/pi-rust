@@ -42,5 +42,9 @@ use release_gate::wait_for_release;
 #[path = "main_process/restart_batches.rs"]
 mod restart_batches;
 
+#[cfg(unix)]
+#[path = "main_process/child_pyrun_recovery.rs"]
+mod child_pyrun_recovery;
+
 use support_1::*;
 use support_2::*;

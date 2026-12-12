@@ -150,10 +150,14 @@ pub struct ExtensionShortcut {
     pub extension_path: JsString,
 }
 
+/// Reconnect to an existing foreground call. Never starts a new execution.
+pub type ResumeTool = HandlerHandle<(pi_ai::types::ToolCall, AbortSignal), AgentToolResult>;
+
 #[derive(Clone)]
 pub struct RegisteredTool {
     pub definition: ToolDefinition,
     pub source_info: SourceInfo,
+    pub resume: Option<ResumeTool>,
 }
 
 /// Declares `ExtensionHandlers` and its per-event emptiness table from one field list.

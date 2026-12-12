@@ -15,7 +15,8 @@ pub fn is_tool_result_text_too_large(text: &JsString) -> bool {
     exceeds_byte_cap(text.units()) || capped_line_start(text.units()) != 0
 }
 
-pub(crate) fn cap_tool_result(mut result: AgentToolResult) -> AgentToolResult {
+/// Apply the same storage limits to live and recovered tool results.
+pub fn cap_tool_result(mut result: AgentToolResult) -> AgentToolResult {
     for part in &mut result.content {
         if let TextOrImageContent::Text(text) = part {
             text.text = cap_tool_result_text(std::mem::take(&mut text.text));

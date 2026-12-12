@@ -39,6 +39,7 @@ use super::shared::{
 pub const MAX_GOAL_OBJECTIVE_UTF16_UNITS: usize = 10_000;
 
 mod child_session;
+mod foreground;
 mod inheritance;
 mod profile;
 mod transcript_session;

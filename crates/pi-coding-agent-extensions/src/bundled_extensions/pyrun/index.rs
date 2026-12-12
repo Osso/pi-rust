@@ -23,7 +23,7 @@ use crate::bundled_extensions::bwrap::backend::{
 use crate::core::extensions::loader::ExtensionFactory;
 use crate::core::extensions::types::{
     BoxFuture, CompactOptions, ExtensionApi, ExtensionContext, HandlerError, PrepareExecution, RestartOptions,
-    SendUserMessageOptions, ToolDefinition, ToolRenderContext, ToolRenderResultOptions, ToolRenderer,
+    ResumeTool, SendUserMessageOptions, ToolDefinition, ToolRenderContext, ToolRenderResultOptions, ToolRenderer,
     ToolResultRenderer, UserMessageContent, UserMessageDelivery, infallible_render_result,
 };
 use crate::core::permissions::presets::SandboxProfileName;
@@ -369,14 +369,14 @@ fn remote_pyrun_detach(
 /// Who owns an evaluation: a persisted tool call with an execution identity (a model tool call or
 /// an RPC `call_tool`) can detach to a durable background job; anything else runs in the foreground.
 enum EvaluationOwner {
-    Durable {
-        store: Arc<crate::core::multi_agent_store::MultiAgentStore>,
-        detach_registry: Arc<crate::core::tool_detach_registry::ToolDetachRegistry>,
-        agent_id: JsString,
-    },
-    Foreground {
-        session_path: Option<JsString>,
-    },
+    Durable(DurableOwner),
+    Foreground { session_path: Option<JsString> },
+}
+
+struct DurableOwner {
+    store: Arc<crate::core::multi_agent_store::MultiAgentStore>,
+    detach_registry: Arc<ToolDetachRegistry>,
+    agent_id: JsString,
 }
 
 fn evaluation_owner(options: &PyrunExtensionOptions, ctx: &ExtensionContext) -> Result<EvaluationOwner, HandlerError> {
@@ -388,11 +388,13 @@ fn evaluation_owner(options: &PyrunExtensionOptions, ctx: &ExtensionContext) -> 
     let persisted = store.and_then(|store| store.get_persistence_target().map(|target| (store, target)));
     let agent_id = ctx.tool_execution_agent_id.clone().map(JsString::from);
     Ok(match (persisted, detach_registry, agent_id) {
-        (Some((store, _)), Some(detach_registry), Some(agent_id)) if cfg!(unix) => EvaluationOwner::Durable {
-            store,
-            detach_registry,
-            agent_id,
-        },
+        (Some((store, _)), Some(detach_registry), Some(agent_id)) if cfg!(unix) => {
+            EvaluationOwner::Durable(DurableOwner {
+                store,
+                detach_registry,
+                agent_id,
+            })
+        }
         (persisted, _, _) => EvaluationOwner::Foreground {
             session_path: persisted.map(|(_, target)| target.session_path),
         },
@@ -409,7 +411,8 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
     let bwrap_command = resolve_bwrap_command(&options);
     let slot = Arc::new(ExecutorSlot::new());
     let slot_for_evaluate = Arc::clone(&slot);
-    let dispatch_for_evaluate = Arc::clone(&dispatch_pi_request);
+    let resume = child_observer(Arc::clone(&dispatch_pi_request), options.clone());
+    let dispatch_for_evaluate = dispatch_pi_request;
     let options_for_evaluate = options.clone();
     let evaluate: PyrunEvaluate = Arc::new(move |params, ctx, on_update, signal, tool_call_id| {
         let slot = Arc::clone(&slot_for_evaluate);
@@ -426,7 +429,7 @@ pub fn install_pyrun_extension(pi: &ExtensionApi, options: PyrunExtensionOptions
         Box::pin(async move { evaluate_pyrun(&slot, dispatch, &options, &bwrap_command, call).await })
             as BoxFuture<'static, Result<AgentToolResult, HandlerError>>
     });
-    pi.register_tool(create_pyrun_tool_definition(evaluate, Default::default()))?;
+    pi.register_tool_with_resume(create_pyrun_tool_definition(evaluate, Default::default()), Some(resume))?;
     register_pyrun_shutdown(pi, &slot, &options)?;
     Ok(())
 }
@@ -446,6 +449,37 @@ fn resolve_bwrap_command(options: &PyrunExtensionOptions) -> JsString {
         .unwrap_or_else(|| "bwrap".into())
 }
 
+fn child_observer(dispatch: PyrunPiRequestDispatcher, options: PyrunExtensionOptions) -> ResumeTool {
+    Arc::new(
+        move |(call, signal): (pi_ai::types::ToolCall, pi_js_compat::abort::AbortSignal), mut ctx: ExtensionContext| {
+            let dispatch = Arc::clone(&dispatch);
+            let options = options.clone();
+            Box::pin(async move {
+                let Some(execution) = call.execution else {
+                    return Ok(None);
+                };
+                let params = parse_pyrun_eval_params(&Value::Object(call.arguments));
+                if params.host.is_some() {
+                    return Ok(None);
+                }
+                ctx.tool_execution_agent_id = Some(execution.agent_id);
+                let call = ForegroundCall {
+                    params,
+                    ctx,
+                    signal: Some(signal),
+                    tool_call_id: Some(call.id),
+                    on_update: None,
+                };
+                let EvaluationOwner::Durable(owner) = evaluation_owner(&options, &call.ctx)? else {
+                    return Ok(None);
+                };
+                let config = runner_config(&call.ctx, &resolve_bwrap_command(&options))?;
+                super::detached_evaluation::resume_child_evaluation(durable_input(owner, dispatch, config, call)).await
+            }) as BoxFuture<'static, Result<Option<AgentToolResult>, HandlerError>>
+        },
+    )
+}
+
 /// Runs one evaluation on a remote host, in the foreground, or as a durable detachable job.
 async fn evaluate_pyrun(
     slot: &ExecutorSlot,
@@ -459,20 +493,27 @@ async fn evaluate_pyrun(
         return Ok(remote);
     }
     let config = runner_config(&call.ctx, bwrap_command)?;
-    let (store, detach_registry, agent_id) = match evaluation_owner(options, &call.ctx)? {
-        EvaluationOwner::Foreground { session_path } => {
-            return evaluate_in_foreground(slot, config, session_path, &dispatch, call).await;
+    match evaluation_owner(options, &call.ctx)? {
+        EvaluationOwner::Durable(owner) => {
+            let input = durable_input(owner, dispatch, config, call);
+            super::detached_evaluation::run_durable_detachable_pyrun_evaluation(input).await
         }
-        EvaluationOwner::Durable {
-            store,
-            detach_registry,
-            agent_id,
-        } => (store, detach_registry, agent_id),
-    };
-    let input = super::detached_evaluation::DurablePyrunEvaluationInput {
-        agent_id: Some(agent_id),
+        EvaluationOwner::Foreground { session_path } => {
+            evaluate_in_foreground(slot, config, session_path, &dispatch, call).await
+        }
+    }
+}
+
+fn durable_input(
+    owner: DurableOwner,
+    dispatch: PyrunPiRequestDispatcher,
+    config: executor::RunnerConfig,
+    call: ForegroundCall,
+) -> super::detached_evaluation::DurablePyrunEvaluationInput {
+    super::detached_evaluation::DurablePyrunEvaluationInput {
+        agent_id: Some(owner.agent_id),
         ctx: call.ctx,
-        detach_registry,
+        detach_registry: owner.detach_registry,
         dispatch_pi_request: dispatch,
         on_update: call.on_update,
         params: call.params,
@@ -480,9 +521,8 @@ async fn evaluate_pyrun(
         tool_call_id: call.tool_call_id.map(JsString::from),
         runner_options: config.runner_options,
         signal: call.signal,
-        store,
-    };
-    super::detached_evaluation::run_durable_detachable_pyrun_evaluation(input).await
+        store: owner.store,
+    }
 }
 
 fn register_pyrun_shutdown(

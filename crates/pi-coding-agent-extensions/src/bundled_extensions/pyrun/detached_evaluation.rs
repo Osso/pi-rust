@@ -57,7 +57,7 @@ use foreground_bridge::{ForegroundBridgeRequests, service_pyrun_foreground_bridg
 use foreground_observer::{ForegroundObserver, ForegroundStep, watch_pyrun_artifacts};
 pub(crate) use json_lines::{JsonLineCursor, read_new_json_lines};
 use json_lines::{JsonLineReadResult, read_json_line_chunk};
-use restore::{RestoredRunner, restore_foreground_pyrun_runner};
+use restore::{RestoredRunner, restore_child_pyrun_runner, restore_foreground_pyrun_runner};
 use results::{
     detached_result, format_durable_pyrun_result, format_lost_pyrun_runtime, format_pyrun_artifact_result,
     format_terminal_agent_error,
@@ -596,24 +596,55 @@ pub async fn run_durable_detachable_pyrun_evaluation(
         .ok_or_else(|| HandlerError::new("Detached Pyrun requires a persisted supervisor session"))?;
     let controller = create_lifecycle_controller(&input, &persistence).map_err(HandlerError::new)?;
     let restored = restore_foreground_pyrun_runner(&input, &persistence).await?;
+    match restored {
+        Some(restored) => finish_restored_evaluation(input, controller, restored).await,
+        None => {
+            let runner = launch_new_pyrun_runner(&input, &persistence, &controller, started_at).await?;
+            observe_detachable_pyrun_evaluation(input, controller, runner).await
+        }
+    }
+}
+
+async fn finish_restored_evaluation(
+    input: DurablePyrunEvaluationInput,
+    controller: DetachedJobLifecycleController,
+    restored: RestoredRunner,
+) -> Result<AgentToolResult, HandlerError> {
     let runner = match restored {
-        Some(RestoredRunner::Aborted(agent)) => {
+        RestoredRunner::Aborted(agent) => {
             return Ok(format_terminal_agent_error(&input.params, &agent));
         }
-        Some(RestoredRunner::Terminal { records, result }) => {
+        RestoredRunner::Terminal { records, result } => {
             return format_pyrun_artifact_result(&input.params, *result, &records);
         }
-        Some(RestoredRunner::Lost(records, output_path)) => {
+        RestoredRunner::Lost(records, output_path) => {
             return format_lost_pyrun_runtime(&input.params, &records, &output_path);
         }
-        Some(RestoredRunner::Detached { output_path }) => {
+        RestoredRunner::Detached { output_path } => {
             let job_id = input.agent_id.clone().unwrap_or_default();
             return Ok(detached_result(&input.params, &job_id, &output_path));
         }
-        Some(RestoredRunner::Resume(runner)) => *runner,
-        None => launch_new_pyrun_runner(&input, &persistence, &controller, started_at).await?,
+        RestoredRunner::Resume(runner) => *runner,
     };
     observe_detachable_pyrun_evaluation(input, controller, runner).await
+}
+
+/// Replays an existing foreground Pyrun launch for a restarted child without relaunching it.
+///
+/// Returns `Ok(None)` when there is no matching verified launch for this session, agent, and
+/// tool call, when the launch already detached to a background job, or when it is cancelling.
+/// Otherwise it waits for the original local runner and returns its real result.
+pub(crate) async fn resume_child_evaluation(
+    input: DurablePyrunEvaluationInput,
+) -> Result<Option<AgentToolResult>, HandlerError> {
+    let Some(persistence) = input.store.get_persistence_target() else {
+        return Ok(None);
+    };
+    let Some(restored) = restore_child_pyrun_runner(&input, &persistence)? else {
+        return Ok(None);
+    };
+    let controller = create_lifecycle_controller(&input, &persistence).map_err(HandlerError::new)?;
+    finish_restored_evaluation(input, controller, restored).await.map(Some)
 }
 
 /// Starts the session proxy, then launches a runner unless the call was aborted meanwhile.
