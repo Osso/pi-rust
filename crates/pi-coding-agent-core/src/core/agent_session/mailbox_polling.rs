@@ -1,6 +1,18 @@
 use super::*;
 
 impl AgentSession {
+    /// The resumed child's listener stayed live while its original tool calls settled.
+    /// The recovery prompt drains queued mail through its normal checkpoints.
+    pub fn resume_child_mailbox_after_recovery(&self) {
+        if self.inner.multi_agent_runtime_role != Some(MultiAgentRuntimeRole::Child) || self.inner.no_supervisor {
+            return;
+        }
+        self.inner
+            .disable_runtime_coordination_inbound
+            .store(false, Ordering::SeqCst);
+        self.start_runtime_mailbox_polling();
+    }
+
     pub(super) fn start_runtime_mailbox_polling(&self) {
         if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
             return;

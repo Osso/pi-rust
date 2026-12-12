@@ -131,14 +131,17 @@ async fn run_attached_child_session(
     reserved_runtime: Arc<OwnedAgentRuntime>,
     prompt: JsString,
 ) -> Result<AgentSnapshot, JsString> {
-    let factory = attached_child_session_factory(input, create_attached_session);
-    if reserved_runtime.lifecycle.agent.lifecycle != AgentLifecycle::WaitingForInput {
+    let waiting = reserved_runtime.lifecycle.agent.lifecycle == AgentLifecycle::WaitingForInput;
+    let recover_foreground =
+        !waiting && matches!(input.prompt, AttachedPrompt::Recovery(_) | AttachedPrompt::AnswerTo(_));
+    let factory = attached_child_session_factory(input, create_attached_session, recover_foreground);
+    if !waiting {
         return run_agent_session(RunAgentSessionInput {
             create_child_session: factory,
             created_session: None,
             ctx: input.ctx.clone(),
             expected_restore_generation: None,
-            recover_foreground: matches!(input.prompt, AttachedPrompt::Recovery(_) | AttachedPrompt::AnswerTo(_)),
+            recover_foreground,
             handles: input.handles.clone(),
             prompt,
             reserved_runtime: Arc::clone(&reserved_runtime),
@@ -161,6 +164,7 @@ async fn run_attached_child_session(
 fn attached_child_session_factory(
     input: &AttachSessionDispatchInput,
     create_attached_session: AttachedSessionFactory,
+    recover_foreground: bool,
 ) -> ChildAgentSessionFactory {
     let session_path = input
         .target
@@ -174,6 +178,7 @@ fn attached_child_session_factory(
             agent: dispatch_input.agent,
             ctx: dispatch_input.ctx,
             prompt: dispatch_input.prompt,
+            recover_foreground,
             signal: dispatch_input.signal,
             session_path: session_path.clone(),
         })

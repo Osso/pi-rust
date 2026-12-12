@@ -315,6 +315,7 @@ async fn spawned_and_attached_children_register_parent_history_search() {
                     session_dir: None,
                 })
                 .call(AttachedSessionDispatchInput {
+                    recover_foreground: false,
                     active_tool_call_id: None,
                     agent,
                     ctx: env.session.extension_runner().create_context(),

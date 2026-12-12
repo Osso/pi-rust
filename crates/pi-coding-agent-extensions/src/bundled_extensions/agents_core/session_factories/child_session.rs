@@ -86,7 +86,13 @@ impl ChildAgentSession for AgentSessionChildSession {
 
     fn recover_foreground(&self, signal: pi_js_compat::abort::AbortSignal) -> BoxFuture<'static, Result<(), JsString>> {
         let session = self.session.clone();
-        Box::pin(async move { super::foreground::recover(&session, signal).await })
+        Box::pin(async move {
+            super::foreground::recover(&session, signal.clone()).await?;
+            if !signal.aborted() {
+                session.resume_child_mailbox_after_recovery();
+            }
+            Ok(())
+        })
     }
 
     fn prompt(

@@ -4,8 +4,17 @@ use super::*;
 use serde_json::json;
 
 const CHILD_PROMPT: &str = "durable-child-alpha";
+const STEERING: &str = "check-alpha-result";
 
-/// Only the first child request starts an evaluation. Capture its next model request.
+fn has_user_text(messages: &Value, text: &str) -> bool {
+    messages
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|message| message["role"] == "user" && message["content"].to_string().contains(text))
+}
+
+/// Only the first child request starts an evaluation. Capture subsequent requests through steering.
 fn child_provider(release: &Path) -> (u16, Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -18,21 +27,19 @@ fn child_provider(release: &Path) -> (u16, Receiver<Value>) {
             };
             let request: Value = serde_json::from_slice(&body).unwrap();
             let messages = &request["messages"];
-            let child = messages
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|message| message["role"] == "user" && message["content"].to_string().contains(CHILD_PROMPT));
-            if child {
-                if let Some(call) = first.take() {
-                    write_sse(&mut stream, &call);
-                    continue;
-                }
+            if !has_user_text(messages, CHILD_PROMPT) {
                 write_sse(&mut stream, SSE_BODY);
-                sender.send(messages.clone()).unwrap();
-                break;
+                continue;
+            }
+            if let Some(call) = first.take() {
+                write_sse(&mut stream, &call);
+                continue;
             }
             write_sse(&mut stream, SSE_BODY);
+            sender.send(messages.clone()).unwrap();
+            if has_user_text(messages, STEERING) {
+                break;
+            }
         }
     });
     (port, requests)
@@ -100,9 +107,31 @@ fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
     reopened.send(json!({"id":"agents","type":"get_agents"}));
     let agents = reopened.response("agents");
     assert_eq!(agents["data"]["agents"][0]["agentType"], "probe", "{agents}");
-    wait_for_observer(&mut reopened, &agents["data"]["agents"][0]);
+    let child = &agents["data"]["agents"][0];
+    wait_for_observer(&mut reopened, child);
+    reopened.send(json!({"id":"steer","type":"steer_agent","agentId":child["id"],"message":STEERING}));
+    let steer = reopened.response("steer");
+    assert_eq!(steer["success"], true, "{steer}");
+    // Wake the child mailbox without waiting for its 30-second poll.
+    assert!(
+        Command::new("kill")
+            .arg("-USR2")
+            .arg(reopened.child.id().to_string())
+            .status()
+            .unwrap()
+            .success()
+    );
+    let premature = requests.recv_timeout(Duration::from_secs(1));
     std::fs::write(release, "").unwrap();
+    assert!(
+        matches!(premature, Err(std::sync::mpsc::RecvTimeoutError::Timeout)),
+        "steering started a model call before the foreground result"
+    );
     let messages = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("child continuation");
+    if !has_user_text(&messages, STEERING) {
+        let steered = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("steered child turn");
+        assert!(has_user_text(&steered, STEERING), "steering was lost");
+    }
     let output: Vec<_> = messages
         .as_array()
         .unwrap()

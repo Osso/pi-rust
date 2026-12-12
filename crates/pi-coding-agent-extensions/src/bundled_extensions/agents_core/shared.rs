@@ -224,6 +224,7 @@ pub struct ChildAgentDispatchInput {
 #[derive(Clone)]
 pub struct AttachedSessionDispatchInput {
     pub active_tool_call_id: Option<String>,
+    pub recover_foreground: bool,
     pub agent: AgentSnapshot,
     pub ctx: ExtensionContext,
     pub prompt: pi_js_compat::js_json::JsString,

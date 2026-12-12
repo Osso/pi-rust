@@ -249,6 +249,7 @@ struct CreateBoundChildSessionInput {
     ctx: ExtensionContext,
     options: SharedProductionSessionOptions,
     persist_for_recovery: bool,
+    recover_foreground: bool,
     session_manager: SessionManager,
     session_start_event: SessionStartEvent,
 }
@@ -276,6 +277,9 @@ fn create_child_agent_session_options(
         multi_agent_agent_id: Some(input.agent.id.clone()),
         multi_agent_parent_session_id: Some(parent_session_id),
         multi_agent_requires_agent_id: true,
+        // Register the listener immediately, but do not let a wake start a turn before recovery.
+        disable_runtime_coordination_inbound: input.recover_foreground,
+        keep_runtime_liveness: input.recover_foreground,
         multi_agent_runtime_role: Some(crate::core::agent_session::MultiAgentRuntimeRole::Child),
         multi_agent_store: input.options.multi_agent_store.clone(),
         session_manager: Some(input.session_manager.clone()),
@@ -416,6 +420,7 @@ async fn create_production_child_session(
             session_dir: options.session_dir.clone(),
         },
         persist_for_recovery: true,
+        recover_foreground: false,
         session_manager,
         session_start_event: create_session_start_event(SessionStartReason::Fork, parent_session_file),
     })
@@ -498,6 +503,7 @@ async fn create_production_attached_session(
         ctx: input.ctx,
         options: shared,
         persist_for_recovery: false,
+        recover_foreground: input.recover_foreground,
         session_manager,
         session_start_event: create_session_start_event(SessionStartReason::Resume, parent_session_file),
     })

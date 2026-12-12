@@ -496,6 +496,7 @@ async fn attached_session_opens_the_transcript_with_child_settings() {
 
     let child = factory
         .call(AttachedSessionDispatchInput {
+            recover_foreground: false,
             active_tool_call_id: None,
             agent,
             ctx: env.session.extension_runner().create_context(),
@@ -538,6 +539,7 @@ async fn attached_session_rejects_missing_paths_and_session_mismatches() {
         session_dir: None,
     });
     let input = |session_path: &str, agent: AgentSnapshot| AttachedSessionDispatchInput {
+        recover_foreground: false,
         active_tool_call_id: None,
         agent,
         ctx: env.session.extension_runner().create_context(),
@@ -623,6 +625,7 @@ async fn attached_factory_restores_archived_transcript_before_opening() {
     });
     let child = factory
         .call(AttachedSessionDispatchInput {
+            recover_foreground: false,
             active_tool_call_id: None,
             agent: child_agent(&env, "restored", "worker"),
             ctx: env.session.extension_runner().create_context(),

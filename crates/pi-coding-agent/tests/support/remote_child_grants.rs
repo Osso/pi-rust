@@ -228,6 +228,7 @@ async fn native_reattach(ctx: ExtensionContext, case: Scenario) -> Scalar {
     let factory = create_remote_attached_session_factory(store);
     let result = factory
         .call(AttachedSessionDispatchInput {
+            recover_foreground: false,
             agent,
             ctx,
             session_path: "".into(),
