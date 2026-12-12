@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashSet;
 
 /// Latest compaction entry in the list.
 pub fn get_latest_compaction_entry(entries: &[SessionEntry]) -> Option<&SessionEntry> {
@@ -18,24 +19,25 @@ pub(super) fn build_session_path_from_index<'a>(
     current: Option<&'a SessionEntry>,
     index: &HashMap<JsString, &'a SessionEntry>,
 ) -> Vec<&'a SessionEntry> {
-    let Some(mut current_entry) = current else {
-        return Vec::new();
-    };
-    let mut path = Vec::new();
-    let mut seen = HashMap::new();
-    loop {
-        path.push(current_entry);
-        let Some(parent_id) = current_entry.parent_id().filter(|id| !id.is_empty()) else {
-            break;
-        };
-        let Some(parent) = index.get(parent_id).copied() else {
-            break;
-        };
-        if seen.insert(parent_id.to_owned(), ()).is_some() {
-            break;
+    root_first_path(ancestors(current, |id| index.get(id).copied()))
+}
+
+pub(super) fn ancestors<'a>(
+    first: Option<&'a SessionEntry>,
+    lookup: impl Fn(&JsString) -> Option<&'a SessionEntry>,
+) -> impl Iterator<Item = &'a SessionEntry> {
+    let mut seen = HashSet::new();
+    std::iter::successors(first, move |&entry| {
+        let parent_id = entry.parent_id().filter(|id| !id.is_empty())?;
+        if !seen.insert(parent_id) {
+            return None;
         }
-        current_entry = parent;
-    }
+        lookup(parent_id)
+    })
+}
+
+pub(super) fn root_first_path<'a>(entries: impl Iterator<Item = &'a SessionEntry>) -> Vec<&'a SessionEntry> {
+    let mut path: Vec<_> = entries.collect();
     path.reverse();
     path
 }
@@ -57,15 +59,15 @@ pub(super) fn context_settings(path: &[&SessionEntry]) -> (JsString, Option<Sess
     let mut thinking_level = "off".into();
     let mut model = None;
     for entry in path {
-        let object = entry.object();
-        if entry.entry_type() == "thinking_level_change" {
-            if let Some(value) = object.get("thinkingLevel").and_then(JsValue::as_string) {
+        let kind = entry.entry_type();
+        if kind == "thinking_level_change" {
+            if let Some(value) = entry.object().get("thinkingLevel").and_then(JsValue::as_string) {
                 thinking_level = value.clone();
             }
-        } else if entry.entry_type() == "model_change" {
-            model = context_model(&object, "modelId");
-        } else if entry.entry_type() == "message"
-            && let Some(message) = object.get("message").and_then(JsValue::as_object)
+        } else if kind == "model_change" {
+            model = context_model(&entry.object(), "modelId");
+        } else if kind == "message"
+            && let Some(message) = entry.object().get("message").and_then(JsValue::as_object)
             && message.get("role").and_then(JsValue::as_string) == Some(&JsString::from("assistant"))
         {
             model = context_model(message, "model");
@@ -183,7 +185,10 @@ pub(super) fn build_compacted_context_messages(
 
 /// Build the active, compaction-aware session entry list.
 pub fn build_context_entries(entries: &[SessionEntry], leaf: LeafSelection<'_>) -> Vec<SessionEntry> {
-    let path = build_session_path(entries, leaf);
+    context_entries_from_path(build_session_path(entries, leaf))
+}
+
+pub(super) fn context_entries_from_path(path: Vec<&SessionEntry>) -> Vec<SessionEntry> {
     let compaction = path.iter().rev().find(|entry| entry.entry_type() == "compaction");
     let Some(compaction) = compaction else {
         return path.into_iter().cloned().collect();
@@ -213,22 +218,18 @@ pub fn build_context_entries(entries: &[SessionEntry], leaf: LeafSelection<'_>) 
 
 /// Build the resolved LLM context for a session.
 pub fn build_session_context(entries: &[SessionEntry], leaf: LeafSelection<'_>) -> SessionContext {
-    build_session_context_projection(entries, leaf).0
+    build_session_context_projection(&build_session_path(entries, leaf)).0
 }
 
-pub(super) fn build_session_context_projection(
-    entries: &[SessionEntry],
-    leaf: LeafSelection<'_>,
-) -> (SessionContext, Vec<Option<JsString>>) {
-    let path = build_session_path(entries, leaf);
-    let (thinking_level, model) = context_settings(&path);
+pub(super) fn build_session_context_projection(path: &[&SessionEntry]) -> (SessionContext, Vec<Option<JsString>>) {
+    let (thinking_level, model) = context_settings(path);
     let compaction = path
         .iter()
         .rev()
         .find(|entry| entry.entry_type() == "compaction")
         .copied();
     let projected: Vec<_> = match compaction {
-        Some(compaction) => build_compacted_context_messages(&path, compaction),
+        Some(compaction) => build_compacted_context_messages(path, compaction),
         None => path.iter().filter_map(|entry| project_context_message(entry)).collect(),
     };
     let (messages, origins) = projected

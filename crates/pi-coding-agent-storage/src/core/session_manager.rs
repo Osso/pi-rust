@@ -671,6 +671,8 @@ impl SessionManager {
 mod appending;
 mod branching;
 mod context;
+#[cfg(all(test, target_os = "linux"))]
+mod context_memory;
 mod fork_tree;
 mod loading;
 mod metadata;

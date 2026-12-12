@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::HashSet;
 
 impl SessionManager {
     /// Walk from an entry to the root, returning the path in root-first order.
@@ -13,32 +12,24 @@ impl SessionManager {
     pub fn branch_from_leaf(&self, from_id: Option<&JsString>) -> impl Iterator<Item = &SessionEntry> {
         let start_id = from_id.or(self.leaf_id.as_ref()).filter(|id| !id.is_empty());
         let first = start_id.and_then(|id| self.get_entry(id));
-        let mut seen = HashSet::new();
-        std::iter::successors(first, move |&entry| {
-            let parent_id = entry.parent_id().filter(|id| !id.is_empty())?;
-            if !seen.insert(parent_id) {
-                return None;
-            }
-            self.get_entry(parent_id)
-        })
+        ancestors(first, |id| self.get_entry(id))
+    }
+
+    fn context_path(&self) -> Vec<&SessionEntry> {
+        // Context uses the last record for an unresolved selection, but not for a reset leaf.
+        let first = self.leaf_id.as_ref().and_then(|_| {
+            self.get_leaf_entry()
+                .or_else(|| self.file_entries.iter().rev().find_map(FileEntry::entry))
+        });
+        root_first_path(ancestors(first, |id| self.get_entry(id)))
     }
 
     pub fn build_context_entries(&self) -> Vec<SessionEntry> {
-        let entries = self.get_entries();
-        let leaf = match self.leaf_id.as_ref() {
-            Some(id) => LeafSelection::Id(id),
-            None => LeafSelection::None,
-        };
-        build_context_entries(&entries, leaf)
+        context_entries_from_path(self.context_path())
     }
 
     pub fn build_session_context(&self) -> SessionContext {
-        let entries = self.get_entries();
-        let leaf = match self.leaf_id.as_ref() {
-            Some(id) => LeafSelection::Id(id),
-            None => LeafSelection::None,
-        };
-        build_session_context(&entries, leaf)
+        build_session_context_projection(&self.context_path()).0
     }
 
     /// Associates the entry with the exact message object persisted by an Agent listener.
@@ -65,9 +56,7 @@ impl SessionManager {
 
     /// Stored messages retain their reference; generated context objects get fresh identities.
     pub fn build_session_context_with_identities(&self) -> (SessionContext, Vec<AgentMessageIdentity>) {
-        let entries = self.get_entries();
-        let leaf = self.leaf_id.as_ref().map_or(LeafSelection::None, LeafSelection::Id);
-        let (context, origins) = build_session_context_projection(&entries, leaf);
+        let (context, origins) = build_session_context_projection(&self.context_path());
         let identities = origins
             .into_iter()
             .map(|origin| match origin {

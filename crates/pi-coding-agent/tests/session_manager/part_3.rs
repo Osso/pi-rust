@@ -252,6 +252,38 @@ fn update_compaction_summary_restores_when_persistence_fails() {
 }
 
 #[test]
+fn empty_string_leaf_from_jsonl_uses_last_entry_until_leaf_is_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("empty-leaf.jsonl");
+    let parent_id = "parent";
+    let leaf_id = "";
+    let seed = concat!(
+        r#"{"type":"session","version":3,"id":"empty-leaf-session","timestamp":"2025-01-01T00:00:00.000Z","cwd":"/tmp/project"}"#,
+        "\n",
+        r#"{"type":"message","id":"parent","parentId":null,"timestamp":"2025-01-01T00:00:01.000Z","message":{"role":"user","content":"parent text","timestamp":1}}"#,
+        "\n",
+        r#"{"type":"message","id":"","parentId":"parent","timestamp":"2025-01-01T00:00:02.000Z","message":{"role":"user","content":"leaf text","timestamp":2}}"#,
+        "\n",
+    );
+    fs::write(&path, seed).unwrap();
+    let path = JsString::from(path.to_str().unwrap());
+    let directory = JsString::from(dir.path().to_str().unwrap());
+    let mut manager = SessionManager::open(&path, Some(&directory), None).unwrap();
+
+    assert_eq!(manager.get_leaf_id(), Some(&JsString::from(leaf_id)));
+    assert_eq!(ids(&manager.build_context_entries()), [parent_id, leaf_id]);
+    assert_eq!(
+        manager.build_session_context().messages,
+        [user_message("parent text", 1), user_message("leaf text", 2)]
+    );
+
+    manager.reset_leaf();
+    assert_eq!(manager.get_leaf_id(), None);
+    assert!(manager.build_context_entries().is_empty());
+    assert!(manager.build_session_context().messages.is_empty());
+}
+
+#[test]
 fn custom_entries_participate_in_the_tree_but_not_context() {
     let mut session = SessionManager::in_memory(None, None).unwrap();
     let msg1 = session.append_message(user_message("hello", 1)).unwrap();
