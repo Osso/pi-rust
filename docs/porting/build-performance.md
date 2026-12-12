@@ -12,7 +12,9 @@ Use the targeted check for repeated type-only feedback. When a behavior test is 
 
 `scripts/prune-stale-build-dirs.py` keeps all builds tied for the newest modification time for each variant. The variant is defined by fingerprint name, source path, target, profile, feature set, compilation kind and Rust flags. An older build with the same variant is eligible for removal after 60 idle minutes. The script keeps unidentified builds, including build-script outputs with a zero target.
 
-It reports the apparent size of removed files separately from the free space on `/`. On a traversal or removal error, it reports the affected path and exits with a nonzero status. To test without pruning a live cache, run `python3 -B -m unittest discover -s scripts -p 'test_prune*.py'`.
+After selecting a stale hash directory, the pruner renames it within its crate before deleting it recursively. If the rename fails, the pruner does not delete the directory. Later runs never use a partially deleted directory as a newer replacement and do not attempt automatic recovery.
+
+On a traversal or removal error, the pruner reports the affected path and exits with a nonzero status. Only on success does it print the normal summary, with the apparent size of removed files separate from the actual free space on `/`. To test without pruning a live cache, run `python3 -B -m unittest discover -s scripts -p 'test_prune*.py'`.
 
 ## Incremental compilation
 

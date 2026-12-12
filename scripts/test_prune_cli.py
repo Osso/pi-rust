@@ -17,7 +17,7 @@ class PruneCli(unittest.TestCase):
         self.target = Path(self.enterContext(tempfile.TemporaryDirectory()))
         build = self.target / "debug/build"
         self.old = make_unit(build, "demo", "a" * 16, "lib-demo.json", 3)
-        self.current = make_unit(build, "demo", "b" * 16, "lib-demo.json", 0)
+        self.current = make_unit(build, "demo", "b" * 16, "lib-demo.json", 2)
 
     def run_pruner(self):
         return subprocess.run(
@@ -34,6 +34,22 @@ class PruneCli(unittest.TestCase):
         self.assertIn("removed 0.1 GiB (apparent size); / has ", result.stdout)
         self.assertFalse(self.old.exists())
         self.assertTrue(self.current.exists())
+
+    def test_fails_without_deleting_when_stale_build_cannot_be_renamed(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can rename inside read-only directories")
+        crate = self.old.parent
+        crate.chmod(0o555)
+        try:
+            result = self.run_pruner()
+        finally:
+            crate.chmod(0o755)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("cache cleanup failed", result.stderr)
+        self.assertEqual((self.old / "out/binary").read_bytes(), b"x" * 10)
+        self.assertTrue((self.old / "fingerprint/lib-demo.json").is_file())
+        self.assertTrue((self.current / "out/binary").is_file())
+        self.assertTrue((self.current / "fingerprint/lib-demo.json").is_file())
 
     def assert_permission_failure(self, directory, mode):
         if os.geteuid() == 0:
@@ -55,8 +71,27 @@ class PruneCli(unittest.TestCase):
     def test_fails_on_unreadable_fingerprints(self):
         self.assert_permission_failure(self.current / "fingerprint", 0o000)
 
-    def test_fails_on_undeletable_output(self):
-        self.assert_permission_failure(self.old / "out", 0o555)
+    def test_partial_removal_cannot_replace_a_good_build_on_retry(self):
+        if os.geteuid() == 0:
+            self.skipTest("root can delete protected fixtures")
+        # Removing this entry makes the old directory look newer than the intact build.
+        stamp = self.old.stat().st_mtime_ns
+        dependency = self.old / "dep-info"
+        dependency.touch()
+        for path in (dependency, self.old):
+            os.utime(path, ns=(stamp, stamp))
+        (self.old / "fingerprint").chmod(0o555)
+        failed = self.run_pruner()
+        self.assertNotEqual(failed.returncode, 0, failed.stdout)
+        self.assertEqual(failed.stdout, "")
+        [leftover] = [p for p in self.current.parent.iterdir() if p != self.current]
+        self.assertIn(str(leftover), failed.stderr)
+        (leftover / "fingerprint").chmod(0o755)
+        retry = self.run_pruner()
+        self.assertEqual(retry.returncode, 0, retry.stderr)
+        self.assertTrue((self.current / "out/binary").exists(), "retry removed the good build")
+        self.assertFalse(self.old.exists())
+        self.assertTrue((leftover / "fingerprint/lib-demo.json").exists())
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ import shutil
 import stat
 import time
 from pathlib import Path
+from uuid import uuid4
 
 REPO = Path(__file__).resolve().parent.parent
 HASH = re.compile(r"[0-9a-f]{16}")
@@ -69,6 +70,15 @@ def unit_key(hash_dir: Path) -> tuple[str, ...]:
     return tuple(keys)
 
 
+def remove_stale_build(path: Path) -> None:
+    # A partial deletion updates directory mtimes. Never rank those as a new build.
+    retired = path.rename(path.with_name(f".pruning-{path.name}-{uuid4().hex}"))
+    try:
+        shutil.rmtree(retired)
+    except OSError as error:
+        raise OSError(f"could not remove {retired}: {error}") from error
+
+
 def prune_versions(versions: list[Path], cutoff_ns: int) -> int:
     if len(versions) < 2:
         return 0
@@ -77,7 +87,7 @@ def prune_versions(versions: list[Path], cutoff_ns: int) -> int:
     removed = 0
     for path, (mtime, size) in stats.items():
         if mtime < newest and mtime < cutoff_ns:
-            shutil.rmtree(path)
+            remove_stale_build(path)
             removed += size
     return removed
 
