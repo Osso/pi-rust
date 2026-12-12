@@ -91,7 +91,7 @@ async fn wait_for_restored_bash_job(options: &RunnerOwnedOptions) -> Result<Opti
         return Ok(None);
     }
     forward_restored_bash_output(&restored_state, &options.on_data)?;
-    result_from_terminal_bash_agent(&restored_state, false, options.timeout).map(Some)
+    result_from_terminal_bash_agent(&restored_state, options.timeout).map(Some)
 }
 
 async fn wait_for_adopted_job(
@@ -145,10 +145,9 @@ fn forward_restored_bash_output(
 
 fn result_from_terminal_bash_agent(
     agent: &crate::core::multi_agent_store::AgentSnapshot,
-    aborted: bool,
     timeout: Option<f64>,
 ) -> Result<BashRunnerResult, ToolError> {
-    if aborted || agent.lifecycle == AgentLifecycle::Aborted {
+    if agent.lifecycle == AgentLifecycle::Aborted {
         return Err(ToolError::new("aborted"));
     }
     if agent.lifecycle == AgentLifecycle::Failed
@@ -162,12 +161,17 @@ fn result_from_terminal_bash_agent(
             timeout.map_or_else(|| "undefined".to_owned(), js_number_to_string)
         )));
     }
+    let status = if agent.lifecycle == AgentLifecycle::Completed {
+        0
+    } else {
+        agent
+            .error
+            .as_ref()
+            .and_then(crate::core::detached_bash_runner::recorded_bash_status)
+            .unwrap_or(1)
+    };
     Ok(BashRunnerResult {
-        exit_code: Value::Number(if agent.lifecycle == AgentLifecycle::Completed {
-            0.0
-        } else {
-            1.0
-        }),
+        exit_code: Value::Number(f64::from(status)),
         detached: None,
     })
 }

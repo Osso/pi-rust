@@ -98,6 +98,30 @@ fn rpc_reopen_continues_the_restored_batch_before_the_pending_job_notice() {
     assert_eq!(std::fs::read_to_string(&counter).expect("counter"), "S\n");
 }
 
+/// QA r150: after reopening, the call and the job notice must agree on the command's exit code.
+#[test]
+fn rpc_reopen_keeps_the_exit_code_of_an_interrupted_bash_call_that_failed() {
+    let fixture = fixture();
+    let interrupted = interrupt_running_bash_call(&fixture, 37);
+    let session_id = interrupted.state["sessionId"].as_str().expect("session ID");
+    let mut reopened = spawn_rpc(&fixture, &["--session", session_id]);
+    wait_for_restored_call_start(&reopened);
+    std::fs::write(&interrupted.release, "").expect("release the job");
+    let messages = wait_for_job_notice(&mut reopened);
+    let result = tool_result(&messages, "t_slow");
+    assert_eq!(
+        result["content"][0]["text"], "slow\n\n\nCommand exited with code 37",
+        "{result}"
+    );
+    assert_eq!(result["isError"], true, "{result}");
+    let notice = messages
+        .iter()
+        .find(|message| is_job_notice(message))
+        .expect("job notice");
+    let notice_text = notice["content"].to_string();
+    assert!(notice_text.contains("Process exited with exit code 37."), "{notice}");
+}
+
 /// QA r147 EEH F2, TUI path: `pi --continue` on a session whose parallel batch SIGTERM stopped
 /// while its slow bash call ran, after that call's job finished and left its notice pending,
 /// continues the restored batch first. The slow call gets its real output, the finished call does
@@ -141,7 +165,7 @@ fn tui_resume_runs_the_restored_batch_before_the_pending_job_notice() {
 #[test]
 fn rpc_abort_cancels_the_bash_job_a_restored_batch_adopted() {
     let fixture = fixture();
-    let interrupted = interrupt_running_bash_call(&fixture);
+    let interrupted = interrupt_running_bash_call(&fixture, 0);
     let session_id = interrupted.state["sessionId"].as_str().expect("session ID");
     let mut reopened = spawn_rpc(&fixture, &["--session", session_id]);
     wait_for_restored_call_start(&reopened);
@@ -155,7 +179,7 @@ fn rpc_abort_cancels_the_bash_job_a_restored_batch_adopted() {
 #[test]
 fn rpc_switch_away_cancels_the_bash_job_a_restored_batch_adopted() {
     let fixture = fixture();
-    let interrupted = interrupt_running_bash_call(&fixture);
+    let interrupted = interrupt_running_bash_call(&fixture, 0);
     let mut rpc = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
     rpc.send(json!({"id": "prompt", "type": "prompt", "message": "hello B"}));
     assert_eq!(rpc.response("prompt")["success"], true);
@@ -181,12 +205,12 @@ struct RunningBashCall {
     _requests: Receiver<Vec<u8>>,
 }
 
-fn interrupt_running_bash_call(fixture: &Fixture) -> RunningBashCall {
+fn interrupt_running_bash_call(fixture: &Fixture, exit_code: u8) -> RunningBashCall {
     let started = fixture.work.join("started");
     let release = fixture.work.join("release");
     let bash = json!({"command": format!(
         "touch '{started}'; i=0; while [ ! -e '{release}' ] && [ $i -lt 1000 ]; do sleep 0.02; i=$((i+1)); done; \
-         [ -e '{release}' ] || exit 3; echo S >> '{counter}'; echo slow",
+         [ -e '{release}' ] || exit 3; echo S >> '{counter}'; echo slow; exit {exit_code}",
         started = started.display(),
         release = release.display(),
         counter = fixture.work.join("counter.txt").display()
@@ -425,7 +449,8 @@ fn prepare_auto_approved_provider(fixture: &Fixture, port: u16) {
     write_models_with_api_key(fixture, port);
     std::fs::write(
         fixture.agent_dir.join("settings.json"),
-        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
+        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve",
+            "disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#,
     )
     .expect("settings.json");
 }

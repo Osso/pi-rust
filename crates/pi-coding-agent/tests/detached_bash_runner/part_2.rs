@@ -477,6 +477,21 @@ async fn bash_gap_static_lifecycle_replays_terminal_output_and_errors() {
             Some("ordinary"),
             Some("restored\n\nCommand exited with code 1"),
         ),
+        (
+            "failed",
+            Some("Process exited with exit code 255."),
+            Some("restored\n\nCommand exited with code 255"),
+        ),
+        (
+            "failed",
+            Some("Process exited with signal SIGTERM."),
+            Some("restored\n\nCommand exited with code 143"),
+        ),
+        (
+            "failed",
+            Some("Process exited with exit code 0."),
+            Some("restored\n\nCommand exited with code 1"),
+        ),
         ("aborted", None, Some("restored\n\nCommand aborted")),
         (
             "failed",

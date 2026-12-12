@@ -622,6 +622,23 @@ where
     }
 }
 
+const EXIT_PREFIX: &str = "Process exited with exit code ";
+const SIGNAL_PREFIX: &str = "Process exited with signal ";
+
+/// The terminal snapshot retains the runner's error message, not the outcome's numeric exit code.
+pub(crate) fn recorded_bash_status(error: &AgentError) -> Option<i32> {
+    let message = error.message.to_utf8().ok()?;
+    let status = message.strip_suffix('.')?;
+    if let Some(code) = status.strip_prefix(EXIT_PREFIX) {
+        return code
+            .parse::<std::num::NonZeroU8>()
+            .ok()
+            .map(|code| i32::from(code.get()));
+    }
+    let signal = crate::utils::child_process::signal_number(status.strip_prefix(SIGNAL_PREFIX)?)?;
+    Some(128 + signal)
+}
+
 fn detached_bash_outcome(controlled: &ControlledExit) -> DetachedJobOutcome {
     if controlled.timed_out {
         return DetachedJobOutcome::Failed {
@@ -644,19 +661,15 @@ fn detached_bash_outcome(controlled: &ControlledExit) -> DetachedJobOutcome {
             summary: Some("Process exited successfully.".into()),
         };
     }
-    let detail = match controlled.exit.signal.and_then(signal_name) {
-        Some(signal) => js_format!("signal {}", signal),
-        None => format!(
-            "exit code {}",
-            exit_code.map_or_else(|| "null".to_owned(), |code| code.to_string())
-        )
-        .into(),
+    let message = match controlled.exit.signal.and_then(signal_name) {
+        Some(signal) => js_format!("{}{}.", SIGNAL_PREFIX, signal),
+        None => {
+            let code = exit_code.map_or_else(|| "null".to_owned(), |code| code.to_string());
+            format!("{EXIT_PREFIX}{code}.").into()
+        }
     };
     DetachedJobOutcome::Failed {
-        error: AgentError {
-            message: js_format!("Process exited with {}.", detail),
-            code: None,
-        },
+        error: AgentError { message, code: None },
         exit_code: exit_code.map(i64::from),
     }
 }
