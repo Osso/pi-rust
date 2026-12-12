@@ -13,6 +13,7 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 
 - [x] Compute due time at 90% of the cache lifetime: model names that start with `claude-` use 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
 - [x] Preserve numeric timestamps, including negative and fractional values.
+- Automatic and idle compaction ordering checks borrow entries from the active branch without cloning history payloads. If the assistant message is bound to a saved entry on that branch, use saved branch order even when timestamps disagree. If no saved entry is bound, treat the assistant message as preceding the compaction when its timestamp is less than or equal to the compaction timestamp.
 
 ## How it works
 

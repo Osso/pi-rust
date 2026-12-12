@@ -14,6 +14,10 @@ use std::time::Duration;
 
 const RETRY_EXPIRY_WAIT: Duration = Duration::from_millis(1_100);
 
+#[cfg(target_os = "linux")]
+mod memory;
+mod ordering;
+
 mod scripted_registry {
     use crate as pi_coding_agent;
     include!(concat!(

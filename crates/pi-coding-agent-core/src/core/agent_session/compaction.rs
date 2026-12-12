@@ -1,22 +1,5 @@
 use super::*;
 
-pub(super) fn assistant_precedes_compaction(
-    branch: &[SessionEntry],
-    compaction_entry: &SessionEntry,
-    assistant_entry_id: Option<&JsString>,
-    assistant_timestamp: f64,
-) -> bool {
-    let assistant_index = assistant_entry_id.and_then(|id| branch.iter().rposition(|entry| entry.id() == Some(id)));
-    if let Some(assistant_index) = assistant_index {
-        return branch
-            .iter()
-            .rposition(|candidate| candidate.id() == compaction_entry.id())
-            .is_some_and(|compaction_index| assistant_index < compaction_index);
-    }
-    let compaction_timestamp = compaction_entry.timestamp().and_then(parse_timestamp_millis);
-    compaction_timestamp.is_some_and(|timestamp| assistant_timestamp <= timestamp as f64)
-}
-
 impl AgentSession {
     /// Manually compacts the session context.
     pub async fn compact(

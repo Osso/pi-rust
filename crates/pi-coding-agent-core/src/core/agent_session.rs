@@ -51,7 +51,7 @@ use crate::core::runtime_message_markers::{
 use crate::core::session_control_db::{
     RuntimeMailboxMessage, RuntimeMailboxRegistrationOptions, SessionNameWriteResult,
 };
-use crate::core::session_manager::{SessionEntry, SessionManager, SessionManagerError, get_latest_compaction_entry};
+use crate::core::session_manager::{SessionEntry, SessionManager, SessionManagerError};
 use crate::core::settings_manager::{SettingsManager, SettingsManagerGuard, lock_settings_manager};
 use crate::core::slash_commands::builtin_slash_commands;
 use crate::core::source_info::{SyntheticSourceInfoOptions, create_synthetic_source_info};

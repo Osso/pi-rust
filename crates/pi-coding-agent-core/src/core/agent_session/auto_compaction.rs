@@ -1,5 +1,16 @@
-use super::compaction::assistant_precedes_compaction;
 use super::*;
+
+#[derive(Default)]
+struct CompactionBoundary {
+    timestamp: Option<i64>,
+    assistant_precedes: bool,
+}
+
+// A cyclic parent chain can repeat the leaf. Preserve which occurrence each check uses.
+enum AssistantOccurrence {
+    Oldest,
+    Newest,
+}
 
 impl AgentSession {
     pub(super) fn schedule_idle_compaction(&self) {
@@ -71,24 +82,38 @@ impl AgentSession {
         message: &AssistantMessage,
         identity: &pi_agent_core::agent::AgentMessageIdentity,
     ) -> bool {
+        self.compaction_boundary(message, Some(identity), AssistantOccurrence::Oldest)
+            .assistant_precedes
+    }
+
+    fn compaction_boundary(
+        &self,
+        message: &AssistantMessage,
+        identity: Option<&pi_agent_core::agent::AgentMessageIdentity>,
+        occurrence: AssistantOccurrence,
+    ) -> CompactionBoundary {
         let manager = lock(&self.inner.session_manager);
-        let branch = manager.get_branch(None);
-        let Some(compaction) = get_latest_compaction_entry(&branch) else {
-            return false;
+        let message_id = identity.and_then(|id| manager.message_entry_id(id));
+        let mut branch = manager.branch_from_leaf(None);
+        let mut newer = false;
+        let boundary = branch.find(|entry| {
+            newer |= message_id.is_some() && entry.id() == message_id;
+            entry.entry_type() == "compaction"
+        });
+        let Some(entry) = boundary else {
+            return CompactionBoundary::default();
         };
-        if let Some(message_id) = manager.message_entry_id(identity)
-            && let Some(assistant_index) = branch.iter().position(|entry| entry.id() == Some(message_id))
-        {
-            let compaction_index = branch
-                .iter()
-                .rposition(|entry| entry.id() == compaction.id())
-                .expect("branch compaction");
-            return assistant_index < compaction_index;
+        let timestamp = entry.timestamp().and_then(parse_timestamp_millis);
+        let assistant_precedes = match message_id {
+            Some(_) if newer && matches!(occurrence, AssistantOccurrence::Newest) => false,
+            Some(id) if branch.any(|entry| entry.id() == Some(id)) => true,
+            _ if newer => false,
+            _ => timestamp.is_some_and(|t| message.timestamp <= t as f64),
+        };
+        CompactionBoundary {
+            timestamp,
+            assistant_precedes,
         }
-        compaction
-            .timestamp()
-            .and_then(parse_timestamp_millis)
-            .is_some_and(|timestamp| message.timestamp <= timestamp as f64)
     }
 
     pub(super) async fn run_idle_compaction(
@@ -139,14 +164,8 @@ impl AgentSession {
             .inner
             .model_registry
             .is_message_from_model(assistant_message, &model);
-        let branch = lock(&self.inner.session_manager).get_branch(None);
-        let compaction_entry = get_latest_compaction_entry(&branch).cloned();
-        let assistant_entry_id =
-            identity.and_then(|identity| lock(&self.inner.session_manager).message_entry_id(identity).cloned());
-        let assistant_is_before_compaction = compaction_entry.as_ref().is_some_and(|entry| {
-            assistant_precedes_compaction(&branch, entry, assistant_entry_id.as_ref(), assistant_message.timestamp)
-        });
-        if assistant_is_before_compaction {
+        let boundary = self.compaction_boundary(assistant_message, identity, AssistantOccurrence::Newest);
+        if boundary.assistant_precedes {
             return Ok(false);
         }
         if same_model && pi_ai::utils::overflow::is_context_overflow(assistant_message, Some(context_window)) {
@@ -159,7 +178,7 @@ impl AgentSession {
 
         let context_tokens = self.threshold_context_tokens(
             assistant_message,
-            compaction_entry.as_ref(),
+            boundary.timestamp,
             identity,
             settings.threshold_tokens,
         );
@@ -203,7 +222,7 @@ impl AgentSession {
     pub(super) fn threshold_context_tokens(
         &self,
         assistant_message: &AssistantMessage,
-        compaction_entry: Option<&SessionEntry>,
+        compaction_timestamp: Option<i64>,
         identity: Option<&pi_agent_core::agent::AgentMessageIdentity>,
         threshold_tokens: Option<f64>,
     ) -> f64 {
@@ -215,11 +234,11 @@ impl AgentSession {
         let estimate = crate::core::compaction::estimate_context_tokens(&messages);
         // Without provider usage, estimate.tokens is the pure message-size estimate. Usage from kept
         // pre-compaction messages reflects the old (larger) context, so estimate the rebuilt context instead.
-        let usage_is_stale = compaction_entry.is_some_and(|compaction_entry| {
+        let usage_is_stale = compaction_timestamp.is_some_and(|timestamp| {
             let usage_message = estimate.last_usage_index.and_then(|index| messages.get(index as usize));
             matches!(
-                (usage_message, compaction_entry.timestamp().and_then(parse_timestamp_millis)),
-                (Some(AgentMessage::Assistant(usage_message)), Some(timestamp))
+                usage_message,
+                Some(AgentMessage::Assistant(usage_message))
                     if usage_message.timestamp <= timestamp as f64
             )
         });
