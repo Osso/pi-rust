@@ -418,6 +418,56 @@ fn start_persisted_session(rpc: &mut RpcProcess) -> String {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn restarted_rpc_reaps_a_child_that_already_exited_before_exec() {
+    let fixture = fixture();
+    let (port, _requests) = spawn_sse_capture_server();
+    write_models_with_api_key(&fixture, port);
+    let mut owner = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
+    let session = start_persisted_session(&mut owner);
+    let state = read_rpc_state(&mut owner);
+    drop(owner);
+
+    // WNOWAIT leaves the exited child for Pi to inherit under the same PID.
+    let mut command = Command::new("python3");
+    command.args([
+        "-c",
+        r#"
+import os, sys
+pid = os.fork()
+if pid == 0:
+    os._exit(0)
+os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+with open('exited-pid', 'w') as f:
+    print(pid, file=f)
+os.environ['PI_SELF_RESTART_OLD_PID'] = str(os.getpid())
+os.execv(sys.argv[1], [sys.argv[1], '--mode', 'rpc', '--offline'])
+"#,
+        env!("CARGO_BIN_EXE_pi"),
+    ]);
+    command
+        .env("PI_SELF_RESTART_REQUEST", "1")
+        .env("PI_SELF_RESTART_SESSION", state["sessionFile"].as_str().unwrap());
+    let mut rpc = spawn_rpc_command(&fixture, command);
+    assert_eq!(read_rpc_state(&mut rpc)["sessionId"], session);
+    let pid = std::fs::read_to_string(fixture.work.join("exited-pid")).unwrap();
+    assert_child_reaped(Path::new(&format!("/proc/{}", pid.trim())));
+}
+
+#[cfg(target_os = "linux")]
+fn assert_child_reaped(child: &Path) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while child.exists() {
+        assert!(
+            Instant::now() < deadline,
+            "unreaped child {child:?}: {:?}",
+            std::fs::read_to_string(child.join("status"))
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn restarted_rpc_reaps_a_runner_that_finishes_after_exec() {
     let fixture = fixture();
     let (port, _requests) = spawn_sse_capture_server();
@@ -444,15 +494,7 @@ fn restarted_rpc_reaps_a_runner_that_finishes_after_exec() {
     wait_for_rpc_restart(&mut rpc);
     assert!(status().lines().any(|line| line == parent));
     std::fs::write(release, "").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while child.exists() {
-        assert!(
-            Instant::now() < deadline,
-            "unreaped runner {pid}: {}",
-            status().lines().take(7).collect::<Vec<_>>().join(" ")
-        );
-        std::thread::sleep(Duration::from_millis(25));
-    }
+    assert_child_reaped(&child);
     assert_eq!(
         std::fs::read_to_string(fixture.work.join("completed")).unwrap(),
         "done\n"
