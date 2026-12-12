@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::json;
 
+mod field_matches;
+
 fn parent_source(file: &tempfile::NamedTempFile) -> HistorySearchSource {
     HistorySearchSource {
         kind: SearchSourceKind::ParentSession,
@@ -143,7 +145,8 @@ fn parent_matches_json_numbers_and_lone_surrogates_without_joining_fields() {
     let items = &details["entries"][0]["content"][0]["arguments"]["items"];
     assert!(items[0].is_null());
     let text = items[2].as_string().unwrap();
-    assert_eq!(text.units(), &[65, 0xd800, 66]);
+    const HIGH_SURROGATE: u16 = 0xd800;
+    assert_eq!(text.units(), &[u16::from(b'A'), HIGH_SURROGATE, u16::from(b'B')]);
     params.query = text.to_lowercase();
     assert_eq!(
         execute_search(&source, &params).unwrap().details.unwrap()["totalMatches"],

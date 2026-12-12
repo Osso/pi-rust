@@ -7,11 +7,11 @@ The frozen-source comparisons below are historical, not current verification req
 | Source symbol/branch | Rust | Proof |
 |---|---|---|
 | schema, description, label/name, snippet/guidelines, parallel mode | `parameters`, constants, definition | frozen `history:definition` exact JSON differential |
-| `collectArgumentTexts`: keys, nested arrays, string/number/bool/null | `collect_argument_texts`, shared `js_number_to_string` | nested key/value/scalar fixtures; reopened-session numeric queries and `search_current_session_history_live_numbers_differential` prove `1.0` exclusion / `0.000001` inclusion / `1e-6` exclusion against frozen |
-| `collectSearchTexts`, text/tool name/arguments, thinking/signature/image omission | `collect_search_texts` | assistant/tool fixtures, hidden thinking/signature no-match fixtures; image exclusion inspected |
-| `collectMessageSearchTexts`: nonself tool results, bash command/output, inline summaries | `collect_message_search_texts` | result, bash command/output and compactionSummary fixtures |
-| own tool calls/results excluded | both collection helpers | self-traffic no-match fixture, context retains full original content |
-| `searchableEntry`: message/custom/compaction/branch summary (frozen `search-current-session-history.ts:93-118`) | `searchable_entry` reads the raw stored record (loaded entries stay `SessionEntry::Unknown`; no typed decode) | exact result JSON for each entry family; `repin_session_storage::persisted_history_tool_recovers_source_compacted_ancestor` (RED `lossless-targets-a600f578.log`: totalMatches 0 because raw records were skipped; GREEN `search-history-green.log`) |
+| `collectArgumentTexts`: keys, nested arrays, string/number/bool/null | `any_argument_text`, `scalar_matches`; `js_number_to_string` for finite numbers, `stringify_lossless` for booleans, null and overflow | nested key/value/scalar fixtures; reopened-session numeric queries and `search_current_session_history_live_numbers_differential` prove `1.0` exclusion / `0.000001` inclusion / `1e-6` exclusion against frozen |
+| `collectSearchTexts`, text/tool name/arguments, thinking/signature/image omission | `content_matches` | assistant/tool fixtures, hidden thinking/signature no-match fixtures; image exclusion inspected |
+| `collectMessageSearchTexts`: nonself tool results, bash command/output, inline summaries | `message_matches` | result, bash command/output and compactionSummary fixtures |
+| own tool calls/results excluded from matching | `is_history_search_tool` in `content_matches` and `message_matches` | self-traffic no-match fixture, context retains full original content |
+| `searchableEntry`: message/custom message/compaction/branch summary (frozen `search-current-session-history.ts:93-118`) | `searchable_entry` borrows fields through `SessionEntry::object`; `SearchableEntry::result_fields` builds selected output | exact result JSON for each entry family; `repin_session_storage::persisted_history_tool_recovers_source_compacted_ancestor` (RED `lossless-targets-a600f578.log`: totalMatches 0 because raw records were skipped; GREEN `search-history-green.log`) |
 | cursor, chronological page, neighboring context/compacted flag | existing execute pipeline | two real deployment matches plus summary; pages 1/2; limit, context, huge/leading-zero/invalid cursors |
 | persisted guard / trimmed empty query / no match / inactive branch | execute guards and history reader | eight behavioral tests + differential empty-query/no-match |
 | `renderCall`, `renderResult` | retained renderers | inspected against frozen; prior renderer differential is historical, not rerun as fresh pin proof |
@@ -37,7 +37,7 @@ The old proof above describes the `4f9e6f8a4` contract. It does not establish th
 | `since`/`until`, named `MAX_LIMIT`, revised cursor description | `SearchCurrentSessionHistoryParams`, `parameters`, `parse_search_options` | Current-pin differential for inclusive bounds, invalid dates/ranges, fractional and capped limits; native bounds tests. |
 | `parseTimeBound`, `isWithinBounds`, bounded ordering | `parse_time_bound`, `is_within_bounds`, `execute_search` | Current-pin differential and native tests for UTC offsets, inclusive bounds, newest-first bounded output, chronological unbounded output, and bounded neighbors. |
 | `cursorScope` and bounded cursor parsing/rebasing | `cursor_scope`, `parse_cursor`, `encode_bounded_cursor` | Current-pin cursor differential for scope mismatch, equivalent time-zone bounds, page continuation, and an appended match; native page tests. |
-| Both history-search tool names are excluded from calls/results | `is_history_search_tool`, both content collectors | Current-pin self-traffic query cases for current and parent tools. |
+| Calls/results from both history-search tools are excluded from matching | `is_history_search_tool`, `content_matches`, `message_matches` | Current-pin self-traffic query cases for current and parent tools. |
 | `HistorySource`, parent file traversal, optional `compacted` | `HistorySearchSource`, `HistorySession::Parent`, `SessionHistorySearchEntry.compacted` | Native parent-source tests and pinned `search-session-history-date-bounds.test.ts`; output must omit `compacted` for parent entries. |
 | `createSearchParentSessionHistoryToolDefinition` and child default registration | parent factory in this module; registration in `session_factories.rs` | Exact metadata test; spawned/attached registrations for explore/browser; `factory_options_match_frozen_parent_registry_tools_and_settings` compares the merged parent-registry tools/settings. |
 
@@ -77,4 +77,10 @@ Each request indexes the search order during a single reverse walk. The page rea
 
 ## Nested tool arguments (`1e6b0a6d6`)
 
-The argument scan uses an explicit stack. Code inspection confirms array order and JavaScript object key order, with each key before its value. `parent_search_counts_deep_tool_arguments_outside_the_requested_page` checks two matches and a next cursor for a parent transcript with one match 10,000 levels deep. The first page does not return that entry. The test does not cover returning, serializing, or rendering the deep entry.
+`any_argument_text` uses an explicit stack. It visits arrays in order and object keys in JavaScript enumeration order, testing each key before its value. `parent_search_counts_deep_tool_arguments_outside_the_requested_page` checks two matches and a next cursor for a parent transcript with one match 10,000 levels deep. The first page does not return that entry. The test does not cover returning, serializing, or rendering the deep entry.
+
+## Field matching (`dd84fac74`)
+
+`SessionEntry::object` borrows imported records and serializes typed entries. `SearchableEntry::matches` lowercases and checks fields separately, stops at the first hit, and does not collect all search texts. Argument arrays use slice cursors; objects still collect ordered key/value references. `SearchableEntry::result_fields` builds output only for selected matches and neighbors, replacing hosted tool blocks with summaries.
+
+The Linux test `search_bounds_scratch_for_wide_arguments` sets a peak RSS growth threshold of less than 4 MiB for a prebuilt current-session snapshot with one small hit and one nonmatching tool call with 131,072 numeric array items. This threshold does not cover snapshot creation, file-backed decoding, wide objects, or returning or rendering the wide call. It is not a general search memory limit.
