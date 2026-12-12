@@ -93,7 +93,8 @@ impl RealDaemonFixture {
         std::fs::write(self.path("agent/models.json"), models.to_string()).unwrap();
         std::fs::write(
             self.path("agent/settings.json"),
-            r#"{"defaultProvider":"demo","defaultModel":"demo-model","approvalPreset":"auto-approve"}"#,
+            r#"{"defaultProvider":"demo","defaultModel":"demo-model","approvalPreset":"auto-approve",
+                "disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#,
         )
         .unwrap();
     }

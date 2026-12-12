@@ -31,7 +31,8 @@ impl Machine {
             "server":server,
             "defaultProvider":"remote-fixture","defaultModel":"remote-model","defaultThinkingLevel":"off",
             "approvalPreset":"auto-approve","approvalPolicy":"auto-approve","sandboxProfile":"full-access",
-            "quietStartup":true, "autoCompaction":false
+            "quietStartup":true, "autoCompaction":false,
+            "disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]
         });
         let machine = Self { root, host, settings };
         machine.write_settings();
