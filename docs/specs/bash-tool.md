@@ -2,6 +2,8 @@
 
 The Bash tool executes shell commands and can detach running jobs. [Module map](../porting/traceability/bash.md).
 
+On [Windows workers](server.md#native-windows-spoke-2026-12-12), local Git Bash calls stay in the foreground, including in persisted sessions. The detached runner requirements below apply to Unix.
+
 ## What it must do
 
 - [x] An optional remote server `host` and `cwd` route the original command and timeout through the hub, before local command or process setup. Omitted/local host keeps local shell behavior; direct remote use requires an extension context.

@@ -69,11 +69,11 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 - `crates/pi-coding-agent/tests/detached_pyrun_runner_process.rs` — process-boundary settlement and bridge behavior.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/bwrap/backend.rs` (`runner_starts_when_pyvenv_home_is_a_symlinked_runtime_alias`) — real bwrap launch of a uv-style venv runner.
 
-## Known gaps (current cycle)
+## Windows workers (2026-12-12)
 
-- None for the named-session slice.
+- [x] A persisted worker runs unnamed evaluations in the foreground. Named sessions that require the Unix proxy return an error. See [Windows worker limits](server.md#native-windows-spoke-2026-12-12).
 
 ## Out of scope
 
-- Windows named-pipe transport for the Unix-socket proxy. The existing Windows runner termination behavior is unchanged.
+- Windows named-pipe transport for the Unix-socket proxy.
 - OS-fault injection and scheduler-race proof beyond the repository's standing parity policy.

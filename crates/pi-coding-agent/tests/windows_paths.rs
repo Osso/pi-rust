@@ -67,6 +67,14 @@ fn drive_absolute_input_ignores_the_cwd() {
 }
 
 #[test]
+fn unc_resolution_preserves_the_share_root() {
+    let resolved = resolve_to_cwd(r"..\..\folder/notes.txt", r"\\host\share\work").unwrap();
+    assert_same_path(&resolved, Path::new(r"\\host\share\folder\notes.txt"));
+    let absolute = resolve_to_cwd("//host/share/folder/notes.txt", r"C:\work").unwrap();
+    assert_eq!(absolute, resolved);
+}
+
+#[test]
 fn relative_input_resolves_under_a_drive_absolute_cwd() {
     let temp = tempfile::tempdir().unwrap();
     let cwd = temp.path().join("work");

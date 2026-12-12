@@ -6,6 +6,8 @@
 
 #[path = "support/model_server.rs"]
 mod model_server;
+#[path = "support/windows_cleanup.rs"]
+mod windows_cleanup;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -187,6 +189,36 @@ impl Machine {
         (daemon, client)
     }
 
+    async fn check_stdio_connector(&self) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pi"))
+            .args(["server", "--stdio"])
+            .current_dir(self.path("work"))
+            .env("LOCALAPPDATA", self.local_app_data())
+            .env(pi_coding_agent::config::env_agent_dir(), self.path("agent"))
+            .env(pi_coding_agent::config::env_state_dir(), self.path("state"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        tokio::time::timeout(TIMEOUT, async {
+            let mut input = child.stdin.take().unwrap();
+            let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+            input
+                .write_all(b"{\"id\":\"stdio\",\"type\":\"hello\",\"version\":1}\n")
+                .await
+                .unwrap();
+            let line = output.next_line().await.unwrap().expect("stdio response");
+            let response: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(response["id"], "stdio");
+            assert_eq!(response["data"]["hostId"], self.host, "{response}");
+            drop(input);
+            assert!(child.wait().await.unwrap().success());
+        })
+        .await
+        .expect("stdio handshake and EOF");
+    }
+
     /// Whether any file the daemon and its workers keep under `relative` mentions `mark`.
     fn stored_text_mentions(&self, relative: &str, mark: &str) -> bool {
         let mut pending = vec![self.path(relative)];
@@ -359,6 +391,7 @@ if ($request.code -ne '21 * 2') { exit 1 }
     client.checked("stop_session", parent).await;
     daemon.stop().await;
     model.finish().await.unwrap();
+    windows_cleanup::remove_profile(machine.root).await;
     assert_eq!(pyrun["role"], "tool", "{pyrun}");
     assert_eq!(bash["role"], "tool", "{bash}");
     assert!(
@@ -373,6 +406,7 @@ async fn a_hub_parent_spawns_a_child_on_a_windows_spoke_and_receives_its_reply()
     let hub_machine = Machine::new(HUB, model.endpoint, None);
     let spoke_machine = Machine::new(SPOKE, model.endpoint, Some(&hub_machine));
     let (mut hub, mut hub_client) = hub_machine.start_daemon().await;
+    hub_machine.check_stdio_connector().await;
     let (mut spoke, spoke_client) = spoke_machine.start_daemon().await;
     wait_online(&mut hub_client, SPOKE).await;
 
@@ -407,6 +441,12 @@ async fn a_hub_parent_spawns_a_child_on_a_windows_spoke_and_receives_its_reply()
         !is_parent(&child_done),
         "the child continues after its write: {}",
         child_done.body
+    );
+    let write_result = child_done.body["messages"].as_array().unwrap().last().unwrap();
+    assert_eq!(write_result["role"], "tool");
+    assert!(
+        write_result["content"].to_string().contains("child-note.txt"),
+        "{write_result}"
     );
     assert_eq!(
         std::fs::read_to_string(spoke_machine.path("work/child-note.txt")).expect("the child wrote its note"),
@@ -448,4 +488,6 @@ async fn a_hub_parent_spawns_a_child_on_a_windows_spoke_and_receives_its_reply()
     spoke.stop().await;
     hub.stop().await;
     model.finish().await.expect("model listener");
+    windows_cleanup::remove_profile(spoke_machine.root).await;
+    windows_cleanup::remove_profile(hub_machine.root).await;
 }
