@@ -4,6 +4,77 @@ use serde_json::json;
 
 use super::{RealDaemonFixture, daemon_data, daemon_request};
 
+#[cfg(target_os = "linux")]
+fn thread_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/io")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar: "))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// A retained connection polls the same live path, most of whose agents have finished.
+/// Measure logical reads on this test thread, independently of page-cache hits on the host.
+#[cfg(target_os = "linux")]
+#[test]
+fn active_agent_polls_do_not_reread_terminal_history() {
+    use pi_coding_agent::cli::server_session_agents::read_active_session_agents;
+    use pi_coding_agent::core::session_control_db::{retain_control_db_connection, with_control_db};
+
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.db();
+    let db = rusqlite::Connection::open(path.to_utf8().unwrap()).unwrap();
+    // Existing v15 file, including records that cannot contribute to a summary.
+    db.execute_batch(
+        r#"
+        PRAGMA user_version=15;
+        CREATE TABLE multi_agent_agents (
+            session_path TEXT NOT NULL, agent_id TEXT NOT NULL, data TEXT NOT NULL, updated_at TEXT NOT NULL,
+            PRIMARY KEY(session_path, agent_id)
+        );
+        WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n < 2048)
+        INSERT INTO multi_agent_agents SELECT 'live', 'done-' || n,
+            json_object('lifecycle','completed','result',printf('%04096d',n)), 'now' FROM history;
+        INSERT INTO multi_agent_agents VALUES
+            ('live','bad','{','now'), ('live','missing','{}','now'),
+            ('live','failed','{"lifecycle":"failed"}','now'), ('live','cancelled','{"lifecycle":"aborted"}','now'),
+            ('live','first','{"lifecycle":"running","createdAt":"01"}','now'),
+            ('live','another','{"lifecycle":"running","createdAt":"02"}','now'),
+            ('outside','hidden','{"lifecycle":"running"}','now');
+    "#,
+    )
+    .unwrap();
+    drop(db);
+    let _guard = retain_control_db_connection(&path).unwrap();
+    let poll = || read_active_session_agents(&path, &["live".into(), "empty".into()]).unwrap();
+    let active = poll();
+    assert_eq!(active.len(), 1);
+    let agents = active.values().next().unwrap();
+    assert_eq!(agents.len(), 2);
+    assert_eq!(agents[0]["id"].as_string().unwrap(), "first");
+    assert_eq!(agents[1]["id"].as_string().unwrap(), "another");
+    with_control_db(&path, |db| {
+        db.execute_batch(
+            r#"
+            INSERT INTO multi_agent_agents VALUES ('live','bad-new','{','now');
+            UPDATE multi_agent_agents SET data = '{"lifecycle":"completed"}'
+            WHERE session_path='live' AND agent_id='first';
+        "#,
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let before = thread_read_bytes();
+    let updated = poll();
+    let bytes = thread_read_bytes() - before;
+    assert_eq!(updated.len(), 1);
+    assert_eq!(updated.values().next().unwrap(), &agents[1..]);
+    eprintln!("active-agent poll: {bytes} logical bytes read");
+    assert!(bytes < 256 * 1024, "poll reread terminal history: {bytes} bytes");
+}
+
 /// Answered questions the daemon re-reads on every update poll, as a busy question store has.
 fn seed_answered_questions(fixture: &RealDaemonFixture, count: usize) {
     let db = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&fixture.db())).unwrap();

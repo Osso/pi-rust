@@ -168,6 +168,11 @@ const CREATE_SCHEMA_SQL: &str = "
 		)
 		WHERE json_valid(data);
 
+		-- Match ACTIVE_AGENTS_SQL so summary polls skip terminal payloads on live paths.
+		CREATE INDEX IF NOT EXISTS multi_agent_agents_active_session_idx
+		ON multi_agent_agents(session_path)
+		WHERE json_valid(data) AND json_extract(data, '$.lifecycle') NOT IN ('completed','failed','aborted');
+
 		CREATE TABLE IF NOT EXISTS multi_agent_runtime_owners (
 			session_path TEXT NOT NULL,
 			agent_id TEXT NOT NULL,
