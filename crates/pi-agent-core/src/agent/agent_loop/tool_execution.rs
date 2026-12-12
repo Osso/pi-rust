@@ -550,11 +550,11 @@ async fn await_tool_execution<T: Send + 'static>(
     execution: impl Future<Output = T> + Send + 'static,
     signal: Option<&AbortSignal>,
 ) -> Result<T, AgentError> {
-    let confirm = Arc::new(AtomicBool::new(false));
-    let mut task = tokio::spawn(CONFIRM_TOOL_ABORT.scope(confirm.clone(), execution));
+    let (started, confirm) = oneshot::channel();
+    let mut task = tokio::spawn(CONFIRM_TOOL_ABORT.scope(Cell::new(false), start_tool(execution, started)));
     let joined = match await_with_abort(&mut task, signal).await {
         Ok(joined) => joined,
-        Err(_) if confirm.load(Ordering::Acquire) => task.await,
+        Err(_) if confirm.await == Ok(true) => task.await,
         Err(error) => {
             tokio::spawn(observe_detached_tool(task));
             return Err(error);

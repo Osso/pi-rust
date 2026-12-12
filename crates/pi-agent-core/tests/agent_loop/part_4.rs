@@ -434,6 +434,35 @@ async fn rejects_steering_and_follow_up_queue_failures_at_the_poll_boundary() {
 }
 
 #[tokio::test]
+async fn an_abort_before_the_first_tool_poll_waits_for_required_confirmation() {
+    let controller = pi_js_compat::abort::AbortController::new();
+    let abort = controller.clone();
+    let mut tool = TestTool::no_args("adopt", || text_result("unused"));
+    tool.execute = Arc::new(move |_id, _params, _signal, _on_update| {
+        abort.abort(None);
+        Box::pin(async {
+            pi_agent_core::agent::agent_loop::require_tool_abort_confirmation();
+            tokio::task::yield_now().await;
+            Ok(text_result("confirmed termination"))
+        })
+    });
+    let call = AssistantContent::ToolCall(tool_call("job-1", "adopt", json!({})));
+    let stream = agent_loop(
+        vec![agent_message(user("resume job"))],
+        context(Vec::new(), vec![Arc::new(tool)]),
+        config(),
+        Some(controller.signal()),
+        Some(scripted_stream_fn(vec![Script::message(tool_use(vec![call]))])),
+    );
+    let (events, failure) = collect_events_allowing_failure(stream).await;
+    assert_eq!(failure, Some(JsString::from("Agent run aborted")));
+    assert_eq!(
+        aborted_batch_result_texts(&events),
+        vec![("job-1".to_owned(), "confirmed termination".to_owned())]
+    );
+}
+
+#[tokio::test]
 async fn aborted_tool_batches_emit_results_for_every_call() {
     use pi_js_compat::abort::AbortController;
 

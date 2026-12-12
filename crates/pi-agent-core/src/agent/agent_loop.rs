@@ -1,9 +1,9 @@
 //! Port of `packages/agent-core/src/agent-loop.ts`.
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
@@ -16,7 +16,7 @@ use pi_ai::utils::event_stream::{AssistantMessageEventStream, EventStream, event
 use pi_ai::utils::validation::validate_tool_arguments;
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json::{JsString, JsValue as Value};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::agent::steering_interruption::interrupted_content_after_block;
@@ -644,13 +644,27 @@ fn is_aborted(signal: Option<&AbortSignal>) -> bool {
 }
 
 tokio::task_local! {
-    static CONFIRM_TOOL_ABORT: Arc<AtomicBool>;
+    static CONFIRM_TOOL_ABORT: Cell<bool>;
 }
 
-/// Keep the current tool's result authoritative through an abort. Direct tool calls
-/// already await their result; only the agent loop races the tool against cancellation.
+/// During the first poll, request that the loop wait for this call's actual result
+/// on abort. Direct calls already await the result without an abort race.
 pub fn require_tool_abort_confirmation() {
-    let _ = CONFIRM_TOOL_ABORT.try_with(|flag| flag.store(true, Ordering::Release));
+    let _ = CONFIRM_TOOL_ABORT.try_with(|flag| flag.set(true));
+}
+
+/// Publish the tool's cancellation policy before a concurrent abort can detach it.
+async fn start_tool<T>(execution: impl Future<Output = T>, started: oneshot::Sender<bool>) -> T {
+    tokio::pin!(execution);
+    let mut started = Some(started);
+    poll_fn(|cx| {
+        let poll = execution.as_mut().poll(cx);
+        if let Some(sender) = started.take() {
+            let _ = sender.send(CONFIRM_TOOL_ABORT.with(Cell::get));
+        }
+        poll
+    })
+    .await
 }
 
 fn throw_if_aborted(signal: Option<&AbortSignal>) -> Result<(), AgentError> {
