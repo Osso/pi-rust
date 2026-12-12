@@ -52,7 +52,7 @@ Port the headless JSONL server in frozen `packages/coding-agent/src/modes/rpc/rp
 - [x] Use shared `shutdownSignals()` and `signalExitCode()`: POSIX SIGINT/TERM/HUP exit 130/143/129; Windows uses SIGINT/TERM. The first signal detaches running Bash/Pyrun calls, kills tracked detached children and starts shutdown. A repeated signal exits immediately with its own code.
 - [x] Keep the input reader active during startup dialogs. On shutdown, detach input and skip stdout flush after SIGINT/SIGTERM; other shutdown paths flush stdout.
 - [x] Start all received command handlers before stdin EOF starts shutdown, including the handler for a final record without a newline. Flush the responses that have been queued without waiting for pending commands to finish.
-- [x] Forward the `agent_settled` session event unchanged as one JSONL event with its exact `aborted` value. A client session transition must also [settle a prompt during a retry delay](agent-settled.md) before replying (2026-12-11).
+- [x] Forward the `agent_settled` session event unchanged as one JSONL event with its exact `aborted` value. Before replying to a client session transition, [settle the outgoing prompt](agent-settled.md) even during retry backoff or the interval between cleanup and public notification. Do not abort an already completed prompt (2026-12-11).
 
 ### Extension UI
 - [x] Evaluate callable statuses immediately with no session override; emit an omitted statusText for undefined, and propagate the original throw. See [status contract](extension-status.md).

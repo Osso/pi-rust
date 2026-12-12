@@ -426,6 +426,63 @@ async fn manual_compaction_with_nothing_to_compact_leaves_the_running_turn_alone
 }
 
 #[tokio::test]
+async fn idle_wait_follows_the_interrupted_turn_into_manual_compaction() {
+    let probe = HoldToolProbe {
+        started: Arc::new(tokio::sync::Notify::new()),
+        release: Arc::new(tokio::sync::Notify::new()),
+        signal: Arc::new(Mutex::new(None)),
+    };
+    let factory = hold_tool_compaction_factory(&probe, true);
+    let compacting = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::clone(&compacting);
+    let fixture = hold_tool_fixture(
+        Arc::new(move |api| {
+            let started = Arc::clone(&started);
+            api.on_compaction(move |_: CompactionEvent, _: ExtensionContext| {
+                started.notify_one();
+                Box::pin(async {
+                    tokio::task::yield_now().await;
+                    Ok(None)
+                })
+                    as pi_ai::request::BoxFuture<'static, Result<Option<CompactionEventResult>, HandlerError>>
+            })
+            .unwrap();
+            factory(api)
+        }),
+        true,
+    )
+    .await;
+    let events = record_lifecycle_events(&fixture);
+    install_hold_then_resume_responses(&fixture, Arc::new(|_| {}));
+    let session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { session.prompt("start tool", Default::default()).await });
+    tokio::time::timeout(std::time::Duration::from_secs(5), probe.started.notified())
+        .await
+        .unwrap();
+    let session = &fixture.session;
+    let mut compact = Box::pin(session.compact(None));
+    let mut idle = Box::pin(session.wait_for_idle());
+    // Stop polling compaction after the interrupted turn has ended, before replaying its events.
+    tokio::select! {
+        biased;
+        () = compacting.notified() => {},
+        _ = &mut compact => panic!("compaction finished before the observer ran"),
+        _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("compaction hook did not start"),
+    }
+    settle_turn(prompt).await;
+    assert!(
+        futures_util::poll!(&mut idle).is_pending(),
+        "idle before the public settlement"
+    );
+    assert!(compact.await.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), idle)
+        .await
+        .unwrap();
+    assert_eq!(events.lock().unwrap().last(), Some(&"agent_settled_aborted"));
+    session.dispose();
+}
+
+#[tokio::test]
 async fn failed_manual_compaction_ends_and_persists_the_aborted_turn() {
     let HoldToolCompaction {
         fixture,

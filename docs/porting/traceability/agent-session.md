@@ -173,7 +173,7 @@ Actual first RED `compact-callback-success-red.log` proves the prior TODO droppe
 
 ## Re-pin session-level idle wait (e731bb033)
 
-`AgentSession.waitForIdle()` first waits for the core agent, then waits for `agent_settled` while the session dispatch remains active. The dispatch covers retry backoff and queued continuations. Rust uses `thinking_timeout_dispatch` as the active-state marker, subscribes to the public settled event, rechecks the marker after subscription to avoid a lost event, and waits for the agent again after settlement. Print/RPC and interactive command-context callbacks use `AgentSession::wait_for_idle` instead of `Agent::wait_for_idle`.
+`AgentSession.waitForIdle()` first waits for the core agent, then waits for `agent_settled` while the session dispatch remains active. The dispatch covers retry backoff and queued continuations. Rust waits for the core agent, then for all pending settlements to finish. A dispatch remains pending while cleanup starts the extension and notifies public listeners, even after it stops accepting cancellation. Manual compaction that takes over settlement keeps the wait pending across the handoff. Print/RPC and interactive command-context callbacks use `AgentSession::wait_for_idle` instead of `Agent::wait_for_idle`.
 
 `tests/agent_session.rs::wait_for_idle_spans_retry_backoff_and_queued_continuation` gates an initial error, a session retry, and its queued follow-up. It proves the wait stays pending during backoff and while the queued continuation is active, then returns after the three provider requests finish. VERIFIED (2026-11-26): the focused test passes 1/1.
 
