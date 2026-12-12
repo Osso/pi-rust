@@ -318,9 +318,6 @@ async fn prepare_restart_handoff(args: &[String]) -> Result<(Args, Option<SelfRe
 /// snapshot before the new session starts and never wait for a later tool's child.
 #[cfg(target_os = "linux")]
 fn reap_inherited_children() {
-    use nix::sys::wait::waitpid;
-    use nix::unistd::Pid;
-
     let children = match std::fs::read_to_string("/proc/thread-self/children") {
         Ok(children) => children,
         Err(error) => {
@@ -333,18 +330,21 @@ fn reap_inherited_children() {
             eprintln!("Pi restart: invalid child PID {child}");
             continue;
         };
-        std::thread::spawn(move || {
-            loop {
-                match waitpid(Pid::from_raw(pid), None) {
-                    Ok(_) => break,
-                    Err(nix::errno::Errno::EINTR) => continue,
-                    Err(error) => {
-                        eprintln!("Pi restart: cannot wait for inherited child {pid}: {error}");
-                        break;
-                    }
-                }
+        std::thread::spawn(move || wait_for_inherited_child(nix::unistd::Pid::from_raw(pid)));
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn wait_for_inherited_child(pid: nix::unistd::Pid) {
+    loop {
+        match nix::sys::wait::waitpid(pid, None) {
+            Ok(_) => return,
+            Err(nix::errno::Errno::EINTR) => continue,
+            Err(error) => {
+                eprintln!("Pi restart: cannot wait for inherited child {pid}: {error}");
+                return;
             }
-        });
+        }
     }
 }
 
