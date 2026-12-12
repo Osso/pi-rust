@@ -79,9 +79,13 @@ Each request indexes the search order during a single reverse walk. The page rea
 
 `any_argument_text` uses an explicit stack. It visits arrays in order and object keys in JavaScript enumeration order, testing each key before its value. `parent_search_counts_deep_tool_arguments_outside_the_requested_page` checks two matches and a next cursor for a parent transcript with one match 10,000 levels deep. The first page does not return that entry. The test does not cover returning, serializing, or rendering the deep entry.
 
-## Field matching (`dd84fac74`)
+## Field matching (`dd84fac74`, `5bd69c98f`)
 
-`SessionEntry::object` borrows imported records and serializes typed entries. `SearchableEntry::matches` lowercases and checks fields separately, stops at the first hit, and does not collect all search texts. Argument arrays use slice cursors; objects still collect ordered key/value references. `SearchableEntry::result_fields` builds output only for selected matches and neighbors, replacing hosted tool blocks with summaries. `HostedToolContent::summary_from_raw` builds the summary directly from the borrowed raw block without copying opaque tokens.
+`SessionEntry::object` borrows imported records and serializes typed entries. `SearchableEntry::matches` checks fields separately, stops at the first hit, and does not collect all search texts. `index_searchable_entries` creates one `JsString::lowercase_field_matcher` per request. It reuses a prefix table for the normalized query, checks each field for ASCII UTF-16 units, then lowercases ASCII units as it scans them without a field-sized copy. Fields with any non-ASCII unit use `JsString::to_lowercase`, which keeps contextual mappings, expansions, and unpaired surrogates. Argument arrays use slice cursors; objects still collect ordered key/value references. `SearchableEntry::result_fields` builds output only for selected matches and neighbors, replacing hosted tool blocks with summaries. `HostedToolContent::summary_from_raw` builds the summary directly from the borrowed raw block without copying opaque tokens.
+
+The Linux test `large_ascii_field_matches_without_a_lowercase_copy` asserts one match, returned as `aAaAb` for query `AaAb`, and less than 4 MiB of peak RSS growth with an 8 MiB mixed-case ASCII miss in a prebuilt snapshot. The threshold excludes snapshot creation, file decoding, and return of the large field. It does not apply to non-ASCII fields or search in general.
+
+`parent_unicode_lowercase_matches_only_searched_text` checks Kelvin sign, dotted I, and final sigma in searchable parent text, and excludes the same normalized strings in a nonsearchable payload. The existing `parent_matches_json_numbers_and_lone_surrogates_without_joining_fields` also checks a match through an unpaired high surrogate in a parent tool argument.
 
 The Linux test `selected_hosted_result_does_not_copy_opaque_tokens` uses a prebuilt current-session snapshot with a selected hosted result that contains a 7 MiB ASCII token. It sets a peak RSS growth limit of less than 4 MiB for the search, excluding snapshot creation.
 
