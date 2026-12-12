@@ -297,11 +297,24 @@ fn check_rg_exit(
                 code.map_or("null".to_owned(), |code| code.to_string())
             )
         } else {
-            message.to_owned()
+            without_pcre2_suggestion(message).to_owned()
         };
         return Err(ToolError::new(message));
     }
     Ok(search_errors)
+}
+
+/// The paragraph a PCRE2-enabled ripgrep build appends to a regex parse error. It names `--pcre2`,
+/// which the grep tool does not expose, and it makes the error depend on how rg was built.
+const PCRE2_SUGGESTION: &str =
+    "\n\nConsider enabling PCRE2 with the --pcre2 flag, which can handle backreferences\nand look-around.";
+
+/// A regex parse error reads the same from every ripgrep build: without the PCRE2 suggestion.
+fn without_pcre2_suggestion(message: &str) -> &str {
+    match message.strip_suffix(PCRE2_SUGGESTION) {
+        Some(error) if message.starts_with("rg: regex parse error:") => error,
+        _ => message,
+    }
 }
 
 fn throw_rg_pipe_error(error: &io::Error) -> ! {
@@ -320,4 +333,27 @@ pub(super) async fn read_grep_file_lines(operations: &dyn GrepOperations, file_p
         lines.pop();
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    const LOOK_AROUND_ERROR: &str = "rg: regex parse error:\n    (?:(?<=x)foo)\n       ^^^^\nerror: look-around, including look-ahead and look-behind, is not supported";
+
+    /// QA r147 EEG F7: rg built with PCRE2 appends a `--pcre2` hint to regex errors and rg built
+    /// without it does not; the grep error is the same for both builds. Other errors keep their text.
+    #[test]
+    fn regex_errors_drop_the_pcre2_suggestion_of_pcre2_builds() {
+        let exit_2 = std::process::ExitStatus::from_raw(2 << 8);
+        let pcre2_build = format!("{LOOK_AROUND_ERROR}{PCRE2_SUGGESTION}\n");
+        for stderr in [pcre2_build.as_str(), LOOK_AROUND_ERROR] {
+            let error = check_rg_exit(exit_2, stderr, false, 0.0).err().expect("regex error");
+            assert_eq!(error.message, LOOK_AROUND_ERROR);
+        }
+        let other = format!("rg: nope: No such file or directory (os error 2){PCRE2_SUGGESTION}");
+        let error = check_rg_exit(exit_2, &other, false, 0.0).err().expect("rg error");
+        assert_eq!(error.message, other.as_str());
+    }
 }

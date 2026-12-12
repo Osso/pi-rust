@@ -18,6 +18,8 @@ The grep tool searches files with ripgrep and returns formatted matches. This sp
 - [x] Preserve literal backslashes in POSIX filename components. Normalize path separators, not filename characters.
 - [x] 2026-12-11 (QA bwrap-grep-perf): To prevent stalls on large trees, sandboxed grep runs ripgrep inside bwrap with the same ignore, binary, regex, glob, context, limit and missing-tool behavior as local grep. Search only the checked root and do not follow symlinks during traversal (`sandboxed_grep_matches_local_ripgrep`, `sandboxed_grep_skips_external_symlinks_and_rejects_named_links`, `grep_uses_real_ripgrep_argv_and_reports_missing_binary`).
 - [x] Sandboxed grep shows notices once, in local grep order: match limit, byte limit, long lines (`grep_notices_match_the_local_grep_text_and_order`).
+- [x] 2026-12-11 (QA r147 EEG F4): sandboxed grep on a missing path, or on a path through a regular file, inside the workspace reports `Path not found: <path>` like local grep (`bwrap_file_tools::sandboxed_tool_errors_match_local_errors`).
+- [x] 2026-12-11 (QA r147 EEG F7): a regex parse error does not depend on how ripgrep was built: the `Consider enabling PCRE2 with the --pcre2 flag…` paragraph that PCRE2 builds append is removed (the tool has no `--pcre2` option). Other ripgrep errors keep their text. The sandbox resolves its own rg, so sandboxed and local grep give the same text (`grep::rg_search::tests::regex_errors_drop_the_pcre2_suggestion_of_pcre2_builds`, `bwrap_file_tools::sandboxed_tool_errors_match_local_errors`).
 - [x] Keep missing-tool, invalid-pattern process, abort, and renderer behavior at the source boundary. Render errors only; preserve the existing warning details and expansion hint.
 
 ## How it works

@@ -1,5 +1,5 @@
-//! Sandboxed ls and find through a real `pi --mode rpc` process and real bubblewrap, compared with
-//! the same calls under full access (QA r147 EEG F1, F2, F3, F5).
+//! Sandboxed file tools through a real `pi --mode rpc` process and real bubblewrap, compared with
+//! the same calls under full access (QA r147 EEG F1-F7).
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -225,4 +225,40 @@ fn sandboxed_ls_and_find_report_outside_paths_as_escapes() {
     let entries = listing.lines().collect::<Vec<_>>();
     assert!(entries.contains(&"link_out.txt"), "{listing}");
     assert!(entries.contains(&"link_outdir"), "{listing}");
+}
+
+/// F4/F6/F7: sandboxed grep and read fail with the local error text: a missing grep path is
+/// `Path not found`, a regex error has no ripgrep build hint (the sandbox resolves its own rg), and
+/// worker errors reach read and edit without an extra `Error: ` prefix.
+#[test]
+fn sandboxed_tool_errors_match_local_errors() {
+    let fixture = fixture();
+    let pipe = fixture.workspace.join("pipe");
+    assert!(Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+    let mut local = RpcSession::start(&fixture, "full-access");
+    let mut sandboxed = RpcSession::start(&fixture, "workspace-write");
+    for (tool, params) in [
+        ("grep", json!({"pattern": "foo", "path": "nope"})),
+        ("grep", json!({"pattern": "foo", "path": "nope/deeper"})),
+        ("grep", json!({"pattern": "foo", "path": "a.txt/x"})),
+        ("grep", json!({"pattern": "(?<=x)foo"})),
+        ("read", json!({"path": "pipe"})),
+    ] {
+        let expected = local.call(tool, params.clone());
+        assert!(expected.1, "{tool} {params}: {expected:?}");
+        assert_eq!(sandboxed.call(tool, params.clone()), expected, "{tool} {params}");
+    }
+    let missing = format!(
+        "ENOENT: no such file or directory, realpath '{}'",
+        fixture.workspace.join("nope.txt").display()
+    );
+    assert_eq!(
+        sandboxed.call("read", json!({"path": "nope.txt"})),
+        (missing.clone(), true)
+    );
+    let edit = json!({"path": "nope.txt", "edits": [{"oldText": "a", "newText": "b"}]});
+    assert_eq!(
+        sandboxed.call("edit", edit),
+        (format!("Could not edit file: nope.txt. Error: {missing}."), true)
+    );
 }

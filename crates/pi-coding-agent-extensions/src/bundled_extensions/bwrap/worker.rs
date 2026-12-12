@@ -170,8 +170,8 @@ fn resolve_missing_workspace_path(resolved: PathBuf, real_workspace: &Path, disp
     Ok(resolved)
 }
 
-/// Resolves an ls/find root. A missing root (or one under a regular file) inside the workspace goes
-/// to the local tool, which reports `Path not found`. A root outside the workspace, directly or
+/// Resolves a grep, ls or find root. A missing root (or one under a regular file) inside the
+/// workspace goes to the local tool, which reports `Path not found`. A root outside the workspace, directly or
 /// through a symlink, fails with the `sandbox path … escapes workspace` error.
 fn resolve_search_root(value: Option<&JsString>, workspace: &Path) -> Result<PathBuf, String> {
     let resolved = resolve_node_path(value, workspace)?;
@@ -331,11 +331,7 @@ fn read_worker_text(
 /// Runs the local grep, ls or find on its checked root inside the sandbox.
 async fn run_local_tool(operation: &str, payload: &Value, workspace: &Path) -> Result<Value, CallbackError> {
     let path_value = payload.get("path").and_then(Value::as_string);
-    let root = match operation {
-        "grep" => resolve_workspace_path(path_value, workspace, false, None)?,
-        _ => resolve_search_root(path_value, workspace)?,
-    };
-    let root = decode_node_path(root.as_os_str());
+    let root = decode_node_path(resolve_search_root(path_value, workspace)?.as_os_str());
     let cwd = decode_node_path(workspace.as_os_str());
     tool_result_json(match operation {
         "grep" => grep_at_path(&cwd, root, payload).await,
@@ -343,9 +339,6 @@ async fn run_local_tool(operation: &str, payload: &Value, workspace: &Path) -> R
         _ => find_at_path(&root, payload).await,
     })
 }
-
-/// Worker operations that run a local tool and report its result and error text unchanged.
-const LOCAL_TOOL_OPERATIONS: [&str; 3] = ["grep", "ls", "find"];
 
 fn tool_result_json(result: Result<AgentToolResult, ToolError>) -> Result<Value, CallbackError> {
     let result = result.map_err(|error| CallbackError::new(error.message))?;
@@ -371,13 +364,9 @@ pub async fn run_bwrap_fs_worker(args: &[String]) -> i32 {
             let _ = stdout.write_all(serde_json::to_string(&value).unwrap_or_default().as_bytes());
             0
         }
+        // The message alone: the tool that receives it adds any `Error: ` prefix itself.
         Err(error) => {
-            let message = if LOCAL_TOOL_OPERATIONS.contains(&operation) {
-                error.message
-            } else {
-                crate::utils::uncaught::format_uncaught(&error)
-            };
-            eprint!("{}", encode_node_utf8(&message));
+            eprint!("{}", encode_node_utf8(&error.message));
             1
         }
     }
