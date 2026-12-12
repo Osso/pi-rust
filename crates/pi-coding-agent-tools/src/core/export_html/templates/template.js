@@ -902,159 +902,153 @@
         return out;
       }
 
+      const INVALID_ARG = '<span class="tool-error">[invalid arg]</span>';
+
+      function toolResultText(result) {
+        if (!result) return '';
+        return result.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+      }
+
+      function renderToolResultImages(result) {
+        const images = result ? result.content.filter(c => c.type === 'image') : [];
+        if (images.length === 0) return '';
+        return '<div class="tool-images">' +
+          images.map(img => `<img src="data:${escapeHtml(img.mimeType || 'image/png')};base64,${escapeHtml(img.data || '')}" class="tool-image" />`).join('') +
+          '</div>';
+      }
+
+      /** Path argument as HTML: the invalid-arg marker for a non-string, else the shortened path. */
+      function toolPathHtml(filePath, emptyPath) {
+        return filePath === null ? INVALID_ARG : escapeHtml(shortenPath(filePath || emptyPath));
+      }
+
+      function toolHeaderHtml(name, pathHtml) {
+        return `<div class="tool-header"><span class="tool-name">${name}</span> <span class="tool-path">${pathHtml}</span></div>`;
+      }
+
+      function renderBashCall(args, result) {
+        const command = str(args.command);
+        const cmdDisplay = command === null ? INVALID_ARG : escapeHtml(command || '...');
+        const output = toolResultText(result).trim();
+        return `<div class="tool-command">$ ${cmdDisplay}</div>` + (output ? formatExpandableOutput(output, 5) : '');
+      }
+
+      function renderReadCall(args, result) {
+        const filePath = str(args.file_path ?? args.path);
+        const readLineRange = formatReadLineRange(args.offset, args.limit);
+        let pathHtml = toolPathHtml(filePath, '');
+        if (filePath !== null && readLineRange) pathHtml += `<span class="line-numbers">${escapeHtml(readLineRange)}</span>`;
+
+        const html = toolHeaderHtml('read', pathHtml);
+        if (!result) return html;
+        const output = toolResultText(result);
+        const lang = filePath ? getLanguageFromPath(filePath) : null;
+        return html + renderToolResultImages(result) + (output ? formatExpandableOutput(output, 10, lang) : '');
+      }
+
+      function writeLineCountHtml(content) {
+        const lineCount = content ? content.split('\n').length : 0;
+        return lineCount > 10 ? ` <span class="line-count">(${lineCount} lines)</span>` : '';
+      }
+
+      function writeContentHtml(filePath, content) {
+        if (content === null) return `<div class="tool-error">[invalid content arg - expected string]</div>`;
+        if (!content) return '';
+        const lang = filePath ? getLanguageFromPath(filePath) : null;
+        return formatExpandableOutput(content, 10, lang);
+      }
+
+      function renderWriteCall(args, result) {
+        const filePath = str(args.file_path ?? args.path);
+        const content = str(args.content);
+        let html = `<div class="tool-header"><span class="tool-name">write</span> <span class="tool-path">${toolPathHtml(filePath, '')}</span>`;
+        html += writeLineCountHtml(content) + '</div>';
+        html += writeContentHtml(filePath, content);
+        const output = toolResultText(result).trim();
+        if (output) html += `<div class="tool-output"><div>${escapeHtml(output)}</div></div>`;
+        return html;
+      }
+
+      function renderEditDiff(diff) {
+        const rows = diff.split('\n').map((line) => {
+          const cls = line.match(/^\+/) ? 'diff-added' : line.match(/^-/) ? 'diff-removed' : 'diff-context';
+          return `<div class="${cls}">${escapeHtml(replaceTabs(line))}</div>`;
+        });
+        return `<div class="tool-diff">${rows.join('')}</div>`;
+      }
+
+      function renderEditCall(args, result) {
+        const filePath = str(args.file_path ?? args.path);
+        const html = toolHeaderHtml('edit', toolPathHtml(filePath, ''));
+        if (result?.details?.diff) return html + renderEditDiff(result.details.diff);
+        const output = toolResultText(result).trim();
+        return output ? html + `<div class="tool-output"><pre>${escapeHtml(output)}</pre></div>` : html;
+      }
+
+      function renderLsCall(args, result) {
+        let pathHtml = toolPathHtml(str(args.path), '.');
+        if (args.limit !== undefined) {
+          pathHtml += ` <span class="line-count">(limit ${escapeHtml(String(args.limit))})</span>`;
+        }
+        const output = toolResultText(result).trim();
+        return toolHeaderHtml('ls', pathHtml) + (output ? formatExpandableOutput(output, 20) : '');
+      }
+
+      /** Result HTML of a custom tool with pre-rendered TUI HTML; shown only when `result` is on the displayed path. */
+      function prerenderedResultHtml(rendered, result) {
+        if (!result) return '';
+        const collapsed = rendered.resultHtmlCollapsed;
+        const expanded = rendered.resultHtmlExpanded;
+        if (collapsed && expanded && collapsed !== expanded) {
+          return `<div class="tool-output expandable ansi-rendered" onclick="if(window.getSelection().toString()||event.target.closest('a'))return;this.classList.toggle('expanded')">
+                  <div class="output-preview">${collapsed}</div>
+                  <div class="output-full">${expanded}</div>
+                </div>`;
+        }
+        if (expanded) return `<div class="tool-output ansi-rendered">${expanded}</div>`;
+        const output = toolResultText(result);
+        return output ? formatExpandableOutput(output, 10) : '';
+      }
+
+      function renderPrerenderedTool(name, rendered, result) {
+        const header = rendered.callHtml
+          ? `<div class="tool-header ansi-rendered">${rendered.callHtml}</div>`
+          : `<div class="tool-header"><span class="tool-name">${escapeHtml(name)}</span></div>`;
+        return header + prerenderedResultHtml(rendered, result);
+      }
+
+      function renderPlainTool(name, args, result) {
+        const output = toolResultText(result);
+        return `<div class="tool-header"><span class="tool-name">${escapeHtml(name)}</span></div>` +
+          `<div class="tool-output"><pre>${escapeHtml(JSON.stringify(args, null, 2))}</pre></div>` +
+          (output ? formatExpandableOutput(output, 10) : '');
+      }
+
+      function renderCustomToolCall(call, args, result) {
+        const rendered = renderedTools?.[call.id];
+        const hasRendered = rendered?.callHtml || rendered?.resultHtmlCollapsed || rendered?.resultHtmlExpanded;
+        const html = hasRendered ? renderPrerenderedTool(call.name, rendered, result) : renderPlainTool(call.name, args, result);
+        return html + renderToolResultImages(result);
+      }
+
+      function findBuiltinToolRenderer(name) {
+        switch (name) {
+          case 'bash': return renderBashCall;
+          case 'read': return renderReadCall;
+          case 'write': return renderWriteCall;
+          case 'edit': return renderEditCall;
+          case 'ls': return renderLsCall;
+          default: return null;
+        }
+      }
+
       function renderToolCall(call) {
         const result = findToolResult(call.id);
-        const isError = result?.isError || false;
-        const statusClass = result ? (isError ? 'error' : 'success') : 'pending';
-
-        const getResultText = () => {
-          if (!result) return '';
-          const textBlocks = result.content.filter(c => c.type === 'text');
-          return textBlocks.map(c => c.text).join('\n');
-        };
-
-        const getResultImages = () => {
-          if (!result) return [];
-          return result.content.filter(c => c.type === 'image');
-        };
-
-        const renderResultImages = () => {
-          const images = getResultImages();
-          if (images.length === 0) return '';
-          return '<div class="tool-images">' +
-            images.map(img => `<img src="data:${escapeHtml(img.mimeType || 'image/png')};base64,${escapeHtml(img.data || '')}" class="tool-image" />`).join('') +
-            '</div>';
-        };
-
-        const toolDomId = `tool-call-${escapeHtml(call.id)}`;
-        let html = `<div class="tool-execution ${statusClass}" id="${toolDomId}">`;
+        const statusClass = result ? (result.isError ? 'error' : 'success') : 'pending';
         const args = call.arguments || {};
-        const name = call.name;
-
-        const invalidArg = '<span class="tool-error">[invalid arg]</span>';
-
-        switch (name) {
-          case 'bash': {
-            const command = str(args.command);
-            const cmdDisplay = command === null ? invalidArg : escapeHtml(command || '...');
-            html += `<div class="tool-command">$ ${cmdDisplay}</div>`;
-            if (result) {
-              const output = getResultText().trim();
-              if (output) html += formatExpandableOutput(output, 5);
-            }
-            break;
-          }
-          case 'read': {
-            const filePath = str(args.file_path ?? args.path);
-            const readLineRange = formatReadLineRange(args.offset, args.limit);
-            let pathHtml = filePath === null ? invalidArg : escapeHtml(shortenPath(filePath || ''));
-            if (filePath !== null && readLineRange) pathHtml += `<span class="line-numbers">${escapeHtml(readLineRange)}</span>`;
-
-            html += `<div class="tool-header"><span class="tool-name">read</span> <span class="tool-path">${pathHtml}</span></div>`;
-            if (result) {
-              html += renderResultImages();
-              const output = getResultText();
-              const lang = filePath ? getLanguageFromPath(filePath) : null;
-              if (output) html += formatExpandableOutput(output, 10, lang);
-            }
-            break;
-          }
-          case 'write': {
-            const filePath = str(args.file_path ?? args.path);
-            const content = str(args.content);
-
-            html += `<div class="tool-header"><span class="tool-name">write</span> <span class="tool-path">${filePath === null ? invalidArg : escapeHtml(shortenPath(filePath || ''))}</span>`;
-            if (content !== null && content) {
-              const lines = content.split('\n');
-              if (lines.length > 10) html += ` <span class="line-count">(${lines.length} lines)</span>`;
-            }
-            html += '</div>';
-
-            if (content === null) {
-              html += `<div class="tool-error">[invalid content arg - expected string]</div>`;
-            } else if (content) {
-              const lang = filePath ? getLanguageFromPath(filePath) : null;
-              html += formatExpandableOutput(content, 10, lang);
-            }
-            if (result) {
-              const output = getResultText().trim();
-              if (output) html += `<div class="tool-output"><div>${escapeHtml(output)}</div></div>`;
-            }
-            break;
-          }
-          case 'edit': {
-            const filePath = str(args.file_path ?? args.path);
-            html += `<div class="tool-header"><span class="tool-name">edit</span> <span class="tool-path">${filePath === null ? invalidArg : escapeHtml(shortenPath(filePath || ''))}</span></div>`;
-
-            if (result?.details?.diff) {
-              const diffLines = result.details.diff.split('\n');
-              html += '<div class="tool-diff">';
-              for (const line of diffLines) {
-                const cls = line.match(/^\+/) ? 'diff-added' : line.match(/^-/) ? 'diff-removed' : 'diff-context';
-                html += `<div class="${cls}">${escapeHtml(replaceTabs(line))}</div>`;
-              }
-              html += '</div>';
-            } else if (result) {
-              const output = getResultText().trim();
-              if (output) html += `<div class="tool-output"><pre>${escapeHtml(output)}</pre></div>`;
-            }
-            break;
-          }
-          case 'ls': {
-            const dirPath = str(args.path);
-            const limit = args.limit;
-
-            let pathHtml = dirPath === null ? invalidArg : escapeHtml(shortenPath(dirPath || '.'));
-            if (limit !== undefined) {
-              pathHtml += ` <span class="line-count">(limit ${escapeHtml(String(limit))})</span>`;
-            }
-
-            html += `<div class="tool-header"><span class="tool-name">ls</span> <span class="tool-path">${pathHtml}</span></div>`;
-            if (result) {
-              const output = getResultText().trim();
-              if (output) html += formatExpandableOutput(output, 20);
-            }
-            break;
-          }
-          default: {
-            // Pre-rendered custom tool HTML covers every branch; show result HTML only when `result` is on the displayed path.
-            const rendered = renderedTools?.[call.id];
-            if (rendered?.callHtml || rendered?.resultHtmlCollapsed || rendered?.resultHtmlExpanded) {
-              // Custom tool with pre-rendered HTML from TUI renderer
-              if (rendered.callHtml) {
-                html += `<div class="tool-header ansi-rendered">${rendered.callHtml}</div>`;
-              } else {
-                html += `<div class="tool-header"><span class="tool-name">${escapeHtml(name)}</span></div>`;
-              }
-
-              if (result && rendered.resultHtmlCollapsed && rendered.resultHtmlExpanded && rendered.resultHtmlCollapsed !== rendered.resultHtmlExpanded) {
-                // Both collapsed and expanded differ - render expandable section
-                html += `<div class="tool-output expandable ansi-rendered" onclick="if(window.getSelection().toString()||event.target.closest('a'))return;this.classList.toggle('expanded')">
-                  <div class="output-preview">${rendered.resultHtmlCollapsed}</div>
-                  <div class="output-full">${rendered.resultHtmlExpanded}</div>
-                </div>`;
-              } else if (result && rendered.resultHtmlExpanded) {
-                // Only expanded exists (or collapsed is identical) - show directly
-                html += `<div class="tool-output ansi-rendered">${rendered.resultHtmlExpanded}</div>`;
-              } else if (result) {
-                // No pre-rendered result HTML - fallback to JSON
-                const output = getResultText();
-                if (output) html += formatExpandableOutput(output, 10);
-              }
-            } else {
-              html += `<div class="tool-header"><span class="tool-name">${escapeHtml(name)}</span></div>`;
-              html += `<div class="tool-output"><pre>${escapeHtml(JSON.stringify(args, null, 2))}</pre></div>`;
-              if (result) {
-                const output = getResultText();
-                if (output) html += formatExpandableOutput(output, 10);
-              }
-            }
-            html += renderResultImages();
-          }
-        }
-
-        html += '</div>';
-        return html;
+        const renderBuiltin = findBuiltinToolRenderer(call.name);
+        const body = renderBuiltin ? renderBuiltin(args, result) : renderCustomToolCall(call, args, result);
+        return `<div class="tool-execution ${statusClass}" id="tool-call-${escapeHtml(call.id)}">${body}</div>`;
       }
 
       /**
@@ -1166,149 +1160,135 @@
         </button>`;
       }
 
-      function renderEntry(entry) {
-        const ts = formatTimestamp(entry.timestamp);
-        const tsHtml = ts ? `<div class="message-timestamp">${ts}</div>` : '';
-        const entryDomId = `entry-${escapeHtml(entry.id)}`;
-        const copyBtnHtml = renderCopyLinkButton(entry.id);
+      /** Image blocks as `<img>` tags inside a message-images row; '' when there are none. */
+      function messageImagesHtml(images) {
+        if (images.length === 0) return '';
+        return '<div class="message-images">' +
+          images.map(img => `<img src="data:${escapeHtml(img.mimeType || 'image/png')};base64,${escapeHtml(img.data || '')}" class="message-image" />`).join('') +
+          '</div>';
+      }
 
-        if (entry.type === 'message') {
-          const msg = entry.message;
+      function skillUserMessageHtml(userMessage, images) {
+        let html = '<div class="user-message">' + messageImagesHtml(images);
+        if (userMessage) html += `<div class="markdown-content">${safeMarkedParse(userMessage)}</div>`;
+        return html + '</div>';
+      }
 
-          if (msg.role === 'user') {
-            const content = msg.content;
-            const text = typeof content === 'string' ? content :
-              content.filter(c => c.type === 'text').map(c => c.text).join('\n');
-            const skillBlock = parseSkillBlock(text);
-
-            if (skillBlock) {
-              // Collect images from content array
-              const images = Array.isArray(content) ? content.filter(c => c.type === 'image') : [];
-              const hasUserContent = skillBlock.userMessage || images.length > 0;
-              let html = `<div class="skill-user-entry" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
-
-              // Skill invocation (collapsed by default, click to expand)
-              html += `<div class="skill-invocation" onclick="if(window.getSelection().toString())return;this.classList.toggle('expanded')">
+      /** Skill invocation (collapsed by default, click to expand) plus the user's own text and images, if any. */
+      function renderSkillUserEntry(skillBlock, images, view) {
+        const { entryDomId, copyBtnHtml, tsHtml } = view;
+        let html = `<div class="skill-user-entry" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
+        html += `<div class="skill-invocation" onclick="if(window.getSelection().toString())return;this.classList.toggle('expanded')">
                 <div class="skill-invocation-label">[skill] ${escapeHtml(skillBlock.name)}</div>
                 <div class="skill-invocation-collapsed">${escapeHtml(skillBlock.name)} (click to expand)</div>
                 <div class="skill-invocation-content markdown-content">${safeMarkedParse(skillBlock.content)}</div>
               </div>`;
+        if (skillBlock.userMessage || images.length > 0) html += skillUserMessageHtml(skillBlock.userMessage, images);
+        return html + '</div>';
+      }
 
-              // User message (separate block if present)
-              if (hasUserContent) {
-                html += '<div class="user-message">';
-                if (images.length > 0) {
-                  html += '<div class="message-images">';
-                  for (const img of images) {
-                    html += `<img src="data:${escapeHtml(img.mimeType || 'image/png')};base64,${escapeHtml(img.data || '')}" class="message-image" />`;
-                  }
-                  html += '</div>';
-                }
-                if (skillBlock.userMessage) {
-                  html += `<div class="markdown-content">${safeMarkedParse(skillBlock.userMessage)}</div>`;
-                }
-                html += '</div>';
-              }
+      function renderUserMessage(content, view) {
+        const text = typeof content === 'string' ? content :
+          content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+        const images = Array.isArray(content) ? content.filter(c => c.type === 'image') : [];
+        const skillBlock = parseSkillBlock(text);
+        if (skillBlock) return renderSkillUserEntry(skillBlock, images, view);
 
-              html += '</div>';
-              return html;
-            }
+        let html = `<div class="user-message" id="${view.entryDomId}">${view.copyBtnHtml}${view.tsHtml}`;
+        html += messageImagesHtml(images);
+        if (text.trim()) html += `<div class="markdown-content">${safeMarkedParse(text)}</div>`;
+        return html + '</div>';
+      }
 
-            // No skill block - normal user message
-            let html = `<div class="user-message" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
-
-            if (Array.isArray(content)) {
-              const images = content.filter(c => c.type === 'image');
-              if (images.length > 0) {
-                html += '<div class="message-images">';
-                for (const img of images) {
-                  html += `<img src="data:${escapeHtml(img.mimeType || 'image/png')};base64,${escapeHtml(img.data || '')}" class="message-image" />`;
-                }
-                html += '</div>';
-              }
-            }
-
-            if (text.trim()) {
-              html += `<div class="markdown-content">${safeMarkedParse(text)}</div>`;
-            }
-            html += '</div>';
-            return html;
-          }
-
-          if (msg.role === 'assistant') {
-            let html = `<div class="assistant-message" id="${entryDomId}">${copyBtnHtml}${tsHtml}`;
-
-            for (const block of msg.content) {
-              if (block.type === 'text' && block.text.trim()) {
-                html += `<div class="assistant-text markdown-content">${safeMarkedParse(block.text)}</div>`;
-              } else if (block.type === 'thinking' && block.thinking.trim()) {
-                html += `<div class="thinking-block">
+      function assistantBlockHtml(block) {
+        if (block.type === 'text' && block.text.trim()) {
+          return `<div class="assistant-text markdown-content">${safeMarkedParse(block.text)}</div>`;
+        }
+        if (block.type === 'thinking' && block.thinking.trim()) {
+          return `<div class="thinking-block">
                   <div class="thinking-text">${escapeHtml(block.thinking)}</div>
                   <div class="thinking-collapsed">Thinking ...</div>
                 </div>`;
-              }
-            }
-
-            for (const block of msg.content) {
-              if (block.type === 'toolCall') {
-                html += renderToolCall(block);
-              }
-            }
-
-            if (msg.stopReason === 'aborted') {
-              html += '<div class="error-text">Aborted</div>';
-            } else if (msg.stopReason === 'error') {
-              html += `<div class="error-text">Error: ${escapeHtml(msg.errorMessage || 'Unknown error')}</div>`;
-            }
-
-            html += '</div>';
-            return html;
-          }
-
-          if (msg.role === 'bashExecution') {
-            const isError = msg.cancelled || (msg.exitCode != null && msg.exitCode !== 0);
-            let html = `<div class="tool-execution ${isError ? 'error' : 'success'}" id="${entryDomId}">${tsHtml}`;
-            html += `<div class="tool-command">$ ${escapeHtml(msg.command)}</div>`;
-            if (msg.output) html += formatExpandableOutput(msg.output, 10);
-            if (msg.cancelled) {
-              html += '<div style="color: var(--warning)">(cancelled)</div>';
-            } else if (msg.exitCode != null && msg.exitCode !== 0) {
-              html += `<div style="color: var(--error)">(exit ${msg.exitCode})</div>`;
-            }
-            html += '</div>';
-            return html;
-          }
-
-          if (msg.role === 'toolResult') return '';
         }
+        return '';
+      }
 
-        if (entry.type === 'model_change') {
-          return `<div class="model-change" id="${entryDomId}">${tsHtml}Switched to model: <span class="model-name">${escapeHtml(entry.provider)}/${escapeHtml(entry.modelId)}</span></div>`;
+      function assistantStopHtml(msg) {
+        if (msg.stopReason === 'aborted') return '<div class="error-text">Aborted</div>';
+        if (msg.stopReason === 'error') return `<div class="error-text">Error: ${escapeHtml(msg.errorMessage || 'Unknown error')}</div>`;
+        return '';
+      }
+
+      /** Text and thinking blocks first, then tool calls, then the stop reason. */
+      function renderAssistantMessage(msg, view) {
+        const blocks = msg.content.map(block => assistantBlockHtml(block)).join('');
+        const toolCalls = msg.content.filter(block => block.type === 'toolCall').map(block => renderToolCall(block)).join('');
+        return `<div class="assistant-message" id="${view.entryDomId}">${view.copyBtnHtml}${view.tsHtml}` +
+          blocks + toolCalls + assistantStopHtml(msg) + '</div>';
+      }
+
+      function bashExecutionStatusHtml(msg) {
+        if (msg.cancelled) return '<div style="color: var(--warning)">(cancelled)</div>';
+        if (msg.exitCode != null && msg.exitCode !== 0) return `<div style="color: var(--error)">(exit ${msg.exitCode})</div>`;
+        return '';
+      }
+
+      function renderBashExecution(msg, view) {
+        const isError = msg.cancelled || (msg.exitCode != null && msg.exitCode !== 0);
+        let html = `<div class="tool-execution ${isError ? 'error' : 'success'}" id="${view.entryDomId}">${view.tsHtml}`;
+        html += `<div class="tool-command">$ ${escapeHtml(msg.command)}</div>`;
+        if (msg.output) html += formatExpandableOutput(msg.output, 10);
+        return html + bashExecutionStatusHtml(msg) + '</div>';
+      }
+
+      function renderMessageEntry(msg, view) {
+        switch (msg.role) {
+          case 'user': return renderUserMessage(msg.content, view);
+          case 'assistant': return renderAssistantMessage(msg, view);
+          case 'bashExecution': return renderBashExecution(msg, view);
+          default: return '';
         }
+      }
 
-        if (entry.type === 'compaction') {
-          return `<div class="compaction" id="${entryDomId}" onclick="if(window.getSelection().toString())return;this.classList.toggle('expanded')">
+      function renderCompaction(entry, { entryDomId }) {
+        return `<div class="compaction" id="${entryDomId}" onclick="if(window.getSelection().toString())return;this.classList.toggle('expanded')">
             <div class="compaction-label">[compaction]</div>
             <div class="compaction-collapsed">Compacted from ${entry.tokensBefore.toLocaleString()} tokens</div>
             <div class="compaction-content"><strong>Compacted from ${entry.tokensBefore.toLocaleString()} tokens</strong>\n\n${escapeHtml(entry.summary)}</div>
           </div>`;
-        }
+      }
 
-        if (entry.type === 'branch_summary') {
-          return `<div class="branch-summary" id="${entryDomId}">${tsHtml}
+      function renderBranchSummary(entry, { entryDomId, tsHtml }) {
+        return `<div class="branch-summary" id="${entryDomId}">${tsHtml}
             <div class="branch-summary-header">Branch Summary</div>
             <div class="markdown-content">${safeMarkedParse(entry.summary)}</div>
           </div>`;
-        }
+      }
 
-        if (entry.type === 'custom_message' && entry.display) {
-          return `<div class="hook-message" id="${entryDomId}">${tsHtml}
+      function renderCustomMessage(entry, { entryDomId, tsHtml }) {
+        if (!entry.display) return '';
+        return `<div class="hook-message" id="${entryDomId}">${tsHtml}
             <div class="hook-type">[${escapeHtml(entry.customType)}]</div>
             <div class="markdown-content">${safeMarkedParse(extractContent(entry.content, '\n'))}</div>
           </div>`;
-        }
+      }
 
-        return '';
+      function renderEntry(entry) {
+        const ts = formatTimestamp(entry.timestamp);
+        const view = {
+          tsHtml: ts ? `<div class="message-timestamp">${ts}</div>` : '',
+          entryDomId: `entry-${escapeHtml(entry.id)}`,
+          copyBtnHtml: renderCopyLinkButton(entry.id),
+        };
+        switch (entry.type) {
+          case 'message': return renderMessageEntry(entry.message, view);
+          case 'model_change':
+            return `<div class="model-change" id="${view.entryDomId}">${view.tsHtml}Switched to model: <span class="model-name">${escapeHtml(entry.provider)}/${escapeHtml(entry.modelId)}</span></div>`;
+          case 'compaction': return renderCompaction(entry, view);
+          case 'branch_summary': return renderBranchSummary(entry, view);
+          case 'custom_message': return renderCustomMessage(entry, view);
+          default: return '';
+        }
       }
 
       // ============================================================
