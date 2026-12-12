@@ -2,7 +2,7 @@
 
 Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
 
-- Restored tool batches exclude completed calls and never replay an assistant stopped with `error` or `aborted`; expose `restoredPendingToolMessage` as `restored_pending_tool_message`.
+- Restored tool batches exclude completed calls and never replay an assistant stopped with `error` or `aborted`; expose `restoredPendingToolMessage` as `restored_pending_tool_message`. `Agent::restored_pending_tool_calls` returns just the unanswered calls in the same order. Selecting calls for child recovery must not copy earlier messages or unrelated text in the final assistant message.
 - A run failure preserves the current assistant partial, including content/usage/identity; emit `message_start` only when no assistant partial exists.
 - Reset clears transcript, queues and runtime state even during an active run; it does not abort or release that run.
 - Rejected low-level parallel sinks do not cancel already-started sibling tool promises. Any rejected update sink rejects the batch immediately, even while another sink stays pending.

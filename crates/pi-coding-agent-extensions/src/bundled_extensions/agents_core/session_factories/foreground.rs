@@ -1,18 +1,13 @@
 //! Restore only calls with an observer. Replaying the entire batch could repeat side effects.
 
 use super::*;
-use pi_ai::types::{AssistantContent, ToolResultMessage, ToolResultRole};
+use pi_ai::types::{ToolResultMessage, ToolResultRole};
 use pi_js_compat::abort::AbortSignal;
 
 pub(super) async fn recover(session: &AgentSession, signal: AbortSignal) -> Result<(), JsString> {
-    let Some(batch) = pi_agent_core::restored_pending_tool_message(&session.messages()) else {
-        return Ok(());
-    };
+    let batch = session.agent().restored_pending_tool_calls();
     let runner = session.extension_runner();
-    let calls = batch.content.into_iter().filter_map(|block| {
-        let AssistantContent::ToolCall(call) = block else {
-            return None;
-        };
+    let calls = batch.into_iter().filter_map(|call| {
         let resume = runner.get_registered_tool(&call.name)?.resume?;
         let ctx = runner.create_context();
         let signal = signal.clone();

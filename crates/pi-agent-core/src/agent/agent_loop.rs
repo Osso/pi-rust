@@ -279,7 +279,7 @@ fn resolve_stream_fn(stream_fn: Option<StreamFn>) -> StreamFn {
 /// Returns the trailing assistant batch reduced to calls without a tool result.
 pub fn restored_pending_tool_message(messages: &[AgentMessage]) -> Option<AssistantMessage> {
     let (assistant, completed) = restored_tool_batch(messages)?;
-    if !has_unanswered_call(assistant, &completed) {
+    if unanswered_calls(assistant, &completed).next().is_none() {
         return None;
     }
     let mut message = assistant.clone();
@@ -291,14 +291,25 @@ pub fn restored_pending_tool_message(messages: &[AgentMessage]) -> Option<Assist
 }
 
 pub(super) fn has_restored_pending_tool_calls(messages: &[AgentMessage]) -> bool {
-    restored_tool_batch(messages).is_some_and(|(assistant, completed)| has_unanswered_call(assistant, &completed))
+    restored_tool_batch(messages)
+        .is_some_and(|(assistant, completed)| unanswered_calls(assistant, &completed).next().is_some())
 }
 
-fn has_unanswered_call(assistant: &AssistantMessage, completed: &BTreeSet<&str>) -> bool {
-    assistant
-        .content
-        .iter()
-        .any(|content| matches!(content, AssistantContent::ToolCall(call) if !completed.contains(call.id.as_str())))
+pub(super) fn clone_unanswered_calls(messages: &[AgentMessage]) -> Vec<ToolCall> {
+    let Some((assistant, completed)) = restored_tool_batch(messages) else {
+        return Vec::new();
+    };
+    unanswered_calls(assistant, &completed).cloned().collect()
+}
+
+fn unanswered_calls<'a>(
+    assistant: &'a AssistantMessage,
+    completed: &BTreeSet<&str>,
+) -> impl Iterator<Item = &'a ToolCall> {
+    assistant.content.iter().filter_map(move |block| match block {
+        AssistantContent::ToolCall(call) if !completed.contains(call.id.as_str()) => Some(call),
+        _ => None,
+    })
 }
 
 fn restored_tool_batch(messages: &[AgentMessage]) -> Option<(&AssistantMessage, BTreeSet<&str>)> {

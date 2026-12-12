@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use pi_ai::request::{BoxFuture, CallbackError, OnPayload, OnResponse, OnRetry, SimpleStreamOptions};
 use pi_ai::types::{
     AssistantMessage, ImageContent, Message, Model, ModelCost, ModelCostRates, StopReason, TextContent,
-    TextOrImageContent, ThinkingBudgets, Transport, UserContent, UserMessage, UserRole,
+    TextOrImageContent, ThinkingBudgets, ToolCall, Transport, UserContent, UserMessage, UserRole,
 };
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_json::JsString;
@@ -337,6 +337,11 @@ impl Agent {
 
     pub fn messages(&self) -> Vec<AgentMessage> {
         self.state_lock().messages.clone()
+    }
+
+    /// Snapshot only unanswered calls in the trailing batch, in assistant order.
+    pub fn restored_pending_tool_calls(&self) -> Vec<ToolCall> {
+        super::agent_loop::clone_unanswered_calls(&self.state_lock().messages)
     }
 
     pub fn message_count(&self) -> usize {
