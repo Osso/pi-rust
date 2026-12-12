@@ -364,3 +364,90 @@ async fn pool_without_authenticated_members_returns_a_clear_error() {
     assert_eq!(result.timestamp.fract(), 0.0, "Date.now() is integer milliseconds");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[tokio::test]
+#[ignore = "child process probe"]
+async fn pool_stream_does_not_drain_upstream_while_reader_is_stalled() {
+    if !env_probe::in_probe() {
+        return;
+    }
+    use pi_ai::utils::event_stream::paced_assistant_message_event_stream;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const API: &str = "pool-stalled-reader-api";
+    const DELTAS: usize = 128;
+    let (dir, registry) = registry_with_pool_members(
+        "pool-stalled-reader",
+        API,
+        &[("pool-first", "first-model", "first-key")],
+    )
+    .await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let captured = Arc::clone(&calls);
+    let pushed = Arc::new(AtomicUsize::new(0));
+    let captured_pushed = Arc::clone(&pushed);
+    registry
+        .register_provider(
+            "pool-stalled-reader-fixture",
+            ProviderConfigInput {
+                api: Some(API.to_owned()),
+                stream_simple: Some(Arc::new(move |model, _context, _options| {
+                    captured.lock().unwrap().push(model.provider.clone());
+                    let message =
+                        AssistantMessage::empty(model.api.clone(), model.provider.clone(), model.id.clone(), 1.0);
+                    let (sender, stream) = paced_assistant_message_event_stream();
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: message.clone(),
+                    });
+                    let pushed = Arc::clone(&captured_pushed);
+                    tokio::spawn(async move {
+                        let mut partial = message.clone();
+                        partial.content = vec![AssistantContent::Text(TextContent::new(""))];
+                        for _ in 0..DELTAS {
+                            sender.wait_for_capacity().await;
+                            sender.push(AssistantMessageEvent::TextDelta {
+                                content_index: 0,
+                                delta: "x".into(),
+                                partial: partial.clone(),
+                            });
+                            pushed.fetch_add(1, Ordering::SeqCst);
+                        }
+                        sender.push(AssistantMessageEvent::Done {
+                            reason: DoneReason::Stop,
+                            message,
+                        });
+                    });
+                    Ok(stream)
+                })),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+    let mut stream = stream_pool(registry.find("pool", "flash").unwrap(), SimpleStreamOptions::default());
+    assert!(matches!(
+        stream.next().await,
+        Some(Ok(AssistantMessageEvent::Start { .. }))
+    ));
+    for _ in 0..DELTAS {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        pushed.load(Ordering::SeqCst) < DELTAS,
+        "upstream ran to completion while stalled"
+    );
+
+    // Draining releases capacity; the stream then completes normally.
+    let mut events = 0usize;
+    while let Some(event) = stream.next().await {
+        event.unwrap();
+        events += 1;
+    }
+    assert_eq!(events, DELTAS + 1);
+    let result = stream.result().await.unwrap();
+    assert_eq!(result.provider, "pool-first");
+    assert_eq!(result.stop_reason, StopReason::Stop);
+    assert_eq!(pushed.load(Ordering::SeqCst), DELTAS);
+    assert_eq!(*calls.lock().unwrap(), vec!["pool-first"]);
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -102,6 +102,7 @@ fn pool_stream_cases_run_in_isolated_processes() {
         "pool_rotation_probes::pool_stream_rotates_when_requested_retry_delay_exceeds_the_cap",
         "pool_rotation_probes::pool_stream_does_not_rotate_after_partial_output",
         "pool_failure_probes::pool_stream_reports_a_member_that_ends_without_a_final_event",
+        "pool_failure_probes::pool_stream_does_not_drain_upstream_while_reader_is_stalled",
         "pool_failure_probes::pool_stream_abort_reports_the_active_member_and_stops_fallback",
         "pool_failure_probes::pool_stream_callback_failure_keeps_active_member_identity",
         "pool_failure_probes::pool_stream_event_failure_keeps_member_identity",

@@ -11,6 +11,7 @@ use pi_ai::request::{BoxFuture, CallbackError, SimpleStreamOptions, StreamOption
 use pi_ai::types::{AssistantMessage, AssistantMessageEvent, Context, ErrorReason, Model, StopReason};
 use pi_ai::utils::event_stream::{
     AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
+    paced_assistant_message_event_stream,
 };
 use pi_ai::utils::provider_retry::DEFAULT_MAX_RETRY_DELAY_MS;
 use pi_ai::utils::retry::classify_provider_error;
@@ -194,7 +195,7 @@ impl ModelPools {
         options: Option<SimpleStreamOptions>,
         stream_member: Option<PoolMemberStream>,
     ) -> AssistantMessageEventStream {
-        let (sender, stream) = create_assistant_message_event_stream();
+        let (sender, stream) = paced_assistant_message_event_stream();
         let active = Arc::new(Mutex::new(model.clone()));
         let signal = options
             .as_ref()
@@ -526,6 +527,7 @@ async fn forward_member(
         sender.push(event);
     }
     loop {
+        sender.wait_for_capacity().await;
         let next = match next_member_event(&mut input, signal).await {
             Ok(Some(event)) => event,
             Ok(None) => break,
