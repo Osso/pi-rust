@@ -21,13 +21,41 @@ SPEC.loader.exec_module(SANDBOX)
 
 
 class SandboxTests(unittest.TestCase):
-    def run_guard(self, command, env=None):
+    def setUp(self):
+        # These tests launch their own outer guards, never reuse a caller's proof.
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = {**os.environ, "TMPDIR": str(self.tmp)}
+        for key in ("PI_TEST_SANDBOX_DIR", SANDBOX.NESTED_MARKER, SANDBOX.GOLDEN_BLESS_ENV):
+            self.env.pop(key, None)
+
+    def run_guard(self, command, *, status=0, **overrides):
         result = subprocess.run(
             [sys.executable, str(GUARD), "--", *command],
-            cwd=ROOT, capture_output=True, text=True, timeout=60, env=env,
+            cwd=ROOT, capture_output=True, text=True, timeout=60, env={**self.env, **overrides},
         )
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return result.stdout
+
+    def write_guard_log(self, status, **overrides):
+        probe = (
+            "import pathlib, sys; "
+            "pathlib.Path.home().joinpath('log').write_text(sys.argv[1]); "
+            "sys.exit(int(sys.argv[1]))"
+        )
+        self.run_guard(["/usr/bin/python3", "-c", probe, str(status)], status=status, **overrides)
+
+    def test_failed_guard_preserves_automatic_state(self):
+        self.write_guard_log(37)
+        [state] = self.tmp.iterdir()
+        self.assertTrue(state.name.startswith("pi-test-"))
+        self.assertEqual((state / "home/log").read_text(), "37")
+
+    def test_explicit_proof_survives_success_and_failure(self):
+        for status in (0, 37):
+            proof = self.tmp / f"proof-{status}"
+            self.write_guard_log(status, PI_TEST_SANDBOX_DIR=str(proof))
+            self.assertEqual((proof / "home/log").read_text(), str(status))
+        self.assertEqual(sorted(item.name for item in self.tmp.iterdir()), ["proof-0", "proof-37"])
 
     def test_only_blessing_makes_the_golden_directory_writable(self):
         probe = (
@@ -40,12 +68,11 @@ class SandboxTests(unittest.TestCase):
             "        print('read-only')\n"
         )
         targets = [str(SANDBOX.GOLDEN_DIRECTORY), str(ROOT / "scripts")]
-        environment = {k: v for k, v in os.environ.items() if k != SANDBOX.GOLDEN_BLESS_ENV}
-        plain = self.run_guard(["/usr/bin/python3", "-c", probe, *targets], env=environment)
+        plain = self.run_guard(["/usr/bin/python3", "-c", probe, *targets])
         self.assertEqual(plain.split(), ["read-only", "read-only"])
         blessing = self.run_guard(
             ["/usr/bin/python3", "-c", probe, *targets],
-            env={**environment, SANDBOX.GOLDEN_BLESS_ENV: "1"},
+            **{SANDBOX.GOLDEN_BLESS_ENV: "1"},
         )
         self.assertEqual(blessing.split(), ["writable", "read-only"])
 
@@ -58,7 +85,7 @@ class SandboxTests(unittest.TestCase):
             probe = "import subprocess; print(subprocess.check_output(['node'], text=True).strip())"
             output = self.run_guard(
                 ["/usr/bin/python3", "-c", probe],
-                env={**os.environ, "PI_TEST_NODE_DIR": directory},
+                PI_TEST_NODE_DIR=directory,
             )
             self.assertEqual(output.strip(), "pinned-node")
 
@@ -67,7 +94,7 @@ class SandboxTests(unittest.TestCase):
             result = subprocess.run(
                 [sys.executable, str(GUARD), "--", "/usr/bin/true"],
                 cwd=ROOT, capture_output=True, text=True, timeout=60,
-                env={**os.environ, "PI_TEST_NODE_DIR": directory},
+                env={**self.env, "PI_TEST_NODE_DIR": directory},
             )
             self.assertEqual(result.returncode, 1)
             self.assertIn("PI_TEST_NODE_DIR has no bin/node", result.stderr)
@@ -97,16 +124,14 @@ class SandboxTests(unittest.TestCase):
         )
         nested_probe = "import tempfile; print(tempfile.gettempdir())"
         with tempfile.TemporaryDirectory(dir="/var/tmp") as host_tmp:
-            env = {key: value for key, value in os.environ.items() if key != SANDBOX.NESTED_MARKER}
-            env["TMPDIR"] = host_tmp
-            seen = json.loads(self.run_guard(["/usr/bin/python3", "-c", probe], env=env).splitlines()[-1])
+            seen = json.loads(self.run_guard(["/usr/bin/python3", "-c", probe], TMPDIR=host_tmp).splitlines()[-1])
             state = Path(seen["state"]).parent
             self.assertEqual(Path(seen["tmp"]), state / "tmp")
             self.assertEqual(state.parent, Path(host_tmp))
             self.assertEqual(list(Path(host_tmp).iterdir()), [], "successful guard left host files")
             # A nested guard shares the outer guard's private TMPDIR, never the host one.
             outer = self.run_guard(
-                ["/usr/bin/python3", str(GUARD), "--", "/usr/bin/python3", "-c", nested_probe], env=env
+                ["/usr/bin/python3", str(GUARD), "--", "/usr/bin/python3", "-c", nested_probe], TMPDIR=host_tmp
             ).splitlines()[-1]
             self.assertTrue(Path(outer).is_relative_to(Path(host_tmp)), outer)
             self.assertNotEqual(Path(outer), Path(host_tmp))
@@ -173,8 +198,7 @@ class SandboxTests(unittest.TestCase):
         )
         payload = "import os, time; print(os.getpid(), flush=True); time.sleep(30)"
         with tempfile.TemporaryDirectory() as directory:
-            env = {**os.environ, "TMPDIR": directory}
-            env.pop("PI_TEST_SANDBOX_DIR", None)
+            env = {**self.env, "TMPDIR": directory}
             command = [
                 sys.executable, "-c", launcher, sys.executable, str(GUARD),
                 "--", "/usr/bin/python3", "-c", payload,
