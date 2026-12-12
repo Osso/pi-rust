@@ -51,7 +51,7 @@ Registered raw/simple callbacks preserve synchronous throws according to the sha
 
 ## Tests asserting this spec
 
-`crates/pi-coding-agent/tests/model_registry.rs`, `model_registry_lossless_config.rs`, `model_registry_registration_repin.rs`, `model_registry_provider_auth_repin.rs`, `model_registry_reentry.rs`, and `sdk.rs` cover registry configuration, provider registration, auth, pools, and SDK requests. AgentSession pool-member idle and overflow tests are listed in the [pool spec](model-pools.md). `model_registry::model_override_merges_nested_openrouter_routing_fields_and_request_payload` checks merged `models.json` output and the resulting request `provider` field. Pool cooldown/abort/error-stream cases remain open in [the pool spec](model-pools.md).
+`crates/pi-coding-agent/tests/model_registry.rs`, `model_registry_lossless_config.rs`, `model_registry_registration_repin.rs`, `model_registry_provider_auth_repin.rs`, `model_registry_reentry.rs`, and `sdk.rs` cover registry configuration, provider registration, auth, pools, and SDK requests. AgentSession pool-member idle and overflow tests are listed in the [pool spec](model-pools.md). `model_registry::model_override_merges_nested_openrouter_routing_fields_and_request_payload` checks merged `models.json` output and the resulting request `provider` field. See the [pool spec](model-pools.md) for stream pacing, cooldown, abort, and error tests.
 
 ## Known gaps (current cycle)
 
