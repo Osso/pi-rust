@@ -3,7 +3,8 @@ use pi_js_compat::js_json::JsString;
 #[cfg(unix)]
 pub use rustix::process::Signal;
 #[cfg(windows)]
-pub type Signal = std::convert::Infallible;
+#[derive(Clone, Copy)]
+pub struct Signal;
 
 #[cfg(unix)]
 pub fn parse(signal: &JsString) -> Signal {
@@ -27,6 +28,6 @@ pub fn raise(signal: Signal) {
 }
 
 #[cfg(windows)]
-pub fn raise(signal: Signal) {
-    match signal {}
+pub fn raise(_: Signal) {
+    panic!("earlySignal requires Unix signals")
 }
