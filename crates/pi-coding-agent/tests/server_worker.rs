@@ -202,6 +202,45 @@ fn a_starting_worker_session_is_hidden_until_its_session_id_is_known() {
 }
 
 #[test]
+fn worker_replies_resolve_only_matching_string_ids_without_forwarding_events() {
+    let mut worker = empty_worker("session-1", "runtime-1");
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    worker
+        .clients
+        .push(worker_test_client(AttachmentMode::Observe, false, Arc::clone(&sent)));
+    let (first, mut first_reply) = tokio::sync::oneshot::channel();
+    let (second, mut second_reply) = tokio::sync::oneshot::channel();
+    worker.pending.insert("1".into(), first);
+    worker.pending.insert("server-2".into(), second);
+
+    for line in [
+        r#"{"type":"response","success":true}"#,
+        r#"{"type":"response","id":1,"success":true}"#,
+        r#"{"type":"response","id":"unknown","success":true}"#,
+        r#"{"type":"response","id":"server-2","success":false,"error":"cancelled"}"#,
+        r#"{"type":"response","id":"server-2","success":true}"#,
+    ] {
+        parse_worker_line(&mut worker, line);
+    }
+    assert_eq!(
+        second_reply.try_recv().unwrap()["error"].as_string().unwrap(),
+        "cancelled"
+    );
+    assert_eq!(
+        first_reply.try_recv(),
+        Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+    );
+    parse_worker_line(&mut worker, r#"{"type":"response","id":"1","success":true,"data":[7]}"#);
+    assert_eq!(first_reply.try_recv().unwrap()["data"], pi_js_compat::js_json!([7]));
+
+    parse_worker_line(&mut worker, r#"{"type":"agent_start"}"#);
+    let frames = sent.lock().unwrap();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(frames[0]["sequence"], JsValue::Number(1.0));
+    assert_eq!(frames[0]["event"]["type"].as_string().unwrap(), "agent_start");
+}
+
+#[test]
 fn turn_activity_delta_only_changes_on_busy_transitions() {
     use pi_coding_agent::core::session_control_db::{
         RuntimeMailboxAddress, register_runtime_mailbox_listener, retire_runtime_mailbox_listener,

@@ -184,6 +184,7 @@ All five commands accept optional `hostId` and use the ordinary hub routing and 
 - `crates/pi-coding-agent/tests/server_load.rs`
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
 - `crates/pi-coding-agent/tests/server_worker.rs::turn_activity_delta_only_changes_on_busy_transitions`.
+- `server_worker::worker_replies_resolve_only_matching_string_ids_without_forwarding_events` — out-of-order replies resolve by exact string ID. Missing, numeric, unknown and repeated IDs do not resolve another request or consume a session event sequence.
 - `crates/pi-coding-agent/tests/server_daemon/rpc_control.rs::native_gap_observer_rpc_policy` — nine reads without command IDs and eight denied observer commands.
 - `crates/pi-coding-agent/tests/server_daemon/questions.rs::native_gap_worker_exit_cancels_pending_question` — a pending question becomes cancelled when its worker dies.
 - `crates/pi-coding-agent/tests/server_daemon/hub_links.rs::native_gap_remote_execution_defaults_to_allow_and_requires_issued_grant_when_disabled` — admission default, refusal, grants and exceptions.
