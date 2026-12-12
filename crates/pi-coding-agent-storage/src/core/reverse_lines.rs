@@ -60,3 +60,21 @@ fn assemble_line<'a>(prefix: &'a [u8], mut reversed: Vec<u8>) -> Cow<'a, [u8]> {
     reversed.reverse();
     Cow::Owned(reversed)
 }
+
+#[test]
+fn reverse_lines_preserve_bytes_and_offsets_at_every_chunk_boundary() {
+    use std::io::Write;
+
+    let bytes = b"\nabc\r\n\n\xc3\xa9\xff\n";
+    let expected: [(u64, &[u8]); 5] = [(11, b""), (7, b"\xc3\xa9\xff"), (6, b""), (1, b"abc\r"), (0, b"")];
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(bytes).unwrap();
+    for width in 1..=bytes.len() + 1 {
+        let mut reader = ReverseLines::new(bytes.len() as u64, width);
+        for (offset, contents) in expected {
+            let (start, line) = reader.read_line(&mut file).unwrap().unwrap();
+            assert_eq!((start, line.as_ref()), (offset, contents), "chunk size {width}");
+        }
+        assert!(reader.read_line(&mut file).unwrap().is_none());
+    }
+}
