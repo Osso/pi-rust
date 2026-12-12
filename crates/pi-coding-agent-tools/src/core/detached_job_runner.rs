@@ -316,16 +316,39 @@ impl DetachedJobLifecycleController {
         ownership: &DetachedJobOwnership,
         reason: Option<&JsString>,
     ) -> Result<LifecycleCommandResult, DetachedJobError> {
-        let cancelled = self
-            .options
-            .coordinator
-            .request_detached_cancellation(&DetachedCancellationCommandInput {
-                agent: ownership.agent.clone(),
-                ownership: ownership.control_ownership.clone(),
-                output_label: ownership.identity.output_label.clone(),
-                reason: reason.cloned(),
-                suppress_terminal_notification: None,
-            })?;
+        self.request_detached_cancellation(&DetachedCancellationCommandInput {
+            agent: ownership.agent.clone(),
+            ownership: ownership.control_ownership.clone(),
+            output_label: ownership.identity.output_label.clone(),
+            reason: reason.cloned(),
+            suppress_terminal_notification: None,
+        })
+    }
+
+    /// Cancels the running Bash job that a restored tool call adopted, as an aborted foreground
+    /// call stops its payload. The call's own result reports the abort, so the owner gets no job
+    /// notice. False when no runtime owns the job any more or the job is already finishing.
+    pub fn cancel_adopted_bash_job(&self, agent: &AgentSnapshot) -> Result<bool, DetachedJobError> {
+        let Some(ownership) =
+            read_multi_agent_runtime_ownership(&self.options.control_db_path, &self.options.session_path, &agent.id)?
+        else {
+            return Ok(false);
+        };
+        let cancelled = self.request_detached_cancellation(&DetachedCancellationCommandInput {
+            agent: agent.clone(),
+            ownership,
+            output_label: DetachedJobAgentType::Bash.output_label().into(),
+            reason: Some("aborted".into()),
+            suppress_terminal_notification: Some(true),
+        })?;
+        Ok(matches!(cancelled, LifecycleCommandResult::Ok { .. }))
+    }
+
+    fn request_detached_cancellation(
+        &self,
+        input: &DetachedCancellationCommandInput,
+    ) -> Result<LifecycleCommandResult, DetachedJobError> {
+        let cancelled = self.options.coordinator.request_detached_cancellation(input)?;
         if let LifecycleCommandResult::Ok { agent } = &cancelled {
             self.options.store.publish_lifecycle_coordinator_snapshot(agent)?;
         }

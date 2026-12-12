@@ -135,6 +135,121 @@ fn tui_resume_runs_the_restored_batch_before_the_pending_job_notice() {
     interrupted.assert_restored_batch_precedes_the_notice(&fixture, &tui);
 }
 
+/// QA r148 EEJ F2 (supervisor decision 2026-12-11): an RPC `abort` of the restored continuation
+/// while it waits for the bash job it adopted as the call cancels that job, as an abort of a live
+/// foreground bash call kills it. The job ends `aborted` and its command never finishes.
+#[test]
+fn rpc_abort_cancels_the_bash_job_a_restored_batch_adopted() {
+    let fixture = fixture();
+    let interrupted = interrupt_running_bash_call(&fixture);
+    let session_id = interrupted.state["sessionId"].as_str().expect("session ID");
+    let mut reopened = spawn_rpc(&fixture, &["--session", session_id]);
+    wait_for_adoption(&reopened);
+    reopened.send(json!({"id": "abort", "type": "abort"}));
+    assert_eq!(reopened.response("abort")["success"], true);
+    interrupted.assert_adopted_job_was_cancelled(&fixture);
+}
+
+/// QA r148 EEJ F2, switch path: `switch_session` away from the restored continuation while it
+/// waits for its adopted bash job cancels that job.
+#[test]
+fn rpc_switch_away_cancels_the_bash_job_a_restored_batch_adopted() {
+    let fixture = fixture();
+    let interrupted = interrupt_running_bash_call(&fixture);
+    let mut rpc = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
+    rpc.send(json!({"id": "prompt", "type": "prompt", "message": "hello B"}));
+    assert_eq!(rpc.response("prompt")["success"], true);
+    rpc.wait_for_frame("session B turn", |frame| frame["type"] == "agent_settled");
+    rpc.send(json!({"id": "state", "type": "get_state"}));
+    let session_b = rpc.response("state")["data"]["sessionFile"].clone();
+    let session_a = interrupted.state["sessionFile"].clone();
+    rpc.send(json!({"id": "to_a", "type": "switch_session", "sessionPath": session_a}));
+    assert_eq!(rpc.response("to_a")["success"], true);
+    wait_for_adoption(&rpc);
+    rpc.send(json!({"id": "to_b", "type": "switch_session", "sessionPath": session_b}));
+    assert_eq!(rpc.response("to_b")["success"], true);
+    interrupted.assert_adopted_job_was_cancelled(&fixture);
+}
+
+/// A session whose bash call `t_slow` SIGTERM moved to the background; its job waits up to 20 s
+/// for `release`, then writes `S` to the counter. Without a release it exits 3 and writes
+/// nothing, so a failed test leaves no runner behind.
+struct RunningBashCall {
+    state: Value,
+    release: PathBuf,
+    /// Stays open while the provider serves the later requests.
+    _requests: Receiver<Vec<u8>>,
+}
+
+fn interrupt_running_bash_call(fixture: &Fixture) -> RunningBashCall {
+    let started = fixture.work.join("started");
+    let release = fixture.work.join("release");
+    let bash = json!({"command": format!(
+        "touch '{started}'; i=0; while [ ! -e '{release}' ] && [ $i -lt 1000 ]; do sleep 0.02; i=$((i+1)); done; \
+         [ -e '{release}' ] || exit 3; echo S >> '{counter}'; echo slow",
+        started = started.display(),
+        release = release.display(),
+        counter = fixture.work.join("counter.txt").display()
+    )});
+    let (port, requests) = spawn_scripted_provider(tool_batch_sse(&[("t_slow", "bash", bash)]));
+    prepare_auto_approved_provider(fixture, port);
+    let state = sigterm_during_bash_call(fixture, &started, &[]);
+    RunningBashCall {
+        state,
+        release,
+        _requests: requests,
+    }
+}
+
+/// Waits until the restored continuation runs `t_slow` again, which adopts its running job.
+fn wait_for_adoption(rpc: &RpcProcess) {
+    rpc.wait_for_frame("restored t_slow", |frame| {
+        frame["type"] == "tool_execution_start" && frame["toolCallId"] == "t_slow"
+    });
+}
+
+impl RunningBashCall {
+    /// The job of `t_slow` ends `aborted` without a release, and its command never writes `S`.
+    fn assert_adopted_job_was_cancelled(&self, fixture: &Fixture) {
+        let control_db = fixture.state_dir.join("control.sqlite");
+        let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+        let mut lifecycle = bash_job_lifecycle(&control_db, "t_slow");
+        while !matches!(lifecycle.as_deref(), Some("completed" | "failed" | "aborted")) {
+            assert!(
+                Instant::now() < deadline,
+                "the adopted job is still {lifecycle:?} after the abort"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+            lifecycle = bash_job_lifecycle(&control_db, "t_slow");
+        }
+        assert_eq!(lifecycle.as_deref(), Some("aborted"));
+        std::fs::write(&self.release, "").expect("release the job");
+        std::thread::sleep(Duration::from_millis(300));
+        let counter = match std::fs::read_to_string(fixture.work.join("counter.txt")) {
+            Ok(counter) => counter,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => panic!("read counter.txt: {error}"),
+        };
+        assert_eq!(counter, "", "the cancelled command ran to completion");
+    }
+}
+
+/// The lifecycle of the bash job of `tool_call_id`; `None` when no job row exists. A running job
+/// records the call in its worker, a finished one in its result.
+fn bash_job_lifecycle(control_db: &Path, tool_call_id: &str) -> Option<String> {
+    use rusqlite::OptionalExtension;
+    let db = rusqlite::Connection::open(control_db).expect("open control.sqlite");
+    db.query_row(
+        "SELECT json_extract(data, '$.lifecycle') FROM multi_agent_agents \
+         WHERE coalesce(json_extract(data, '$.worker.toolCallId'), json_extract(data, '$.result.toolCallId')) = ?",
+        [tool_call_id],
+        |row| row.get::<_, Option<String>>(0),
+    )
+    .optional()
+    .expect("query the bash job lifecycle")
+    .flatten()
+}
+
 /// A session whose parallel batch SIGTERM stopped while its slow bash call ran; the call's
 /// detached job has finished and its notice is pending.
 struct InterruptedBatch {

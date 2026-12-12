@@ -80,7 +80,17 @@ async fn wait_for_restored_bash_job(options: &RunnerOwnedOptions) -> Result<Opti
     let Some(mut restored_state) = restored_job else {
         return Ok(None);
     };
+    // The adopted job is this call's foreground: an abort cancels it, and its terminal state
+    // decides the result.
+    let mut cancellation_requested = false;
     while is_active_lifecycle(restored_state.lifecycle) {
+        if !cancellation_requested && options.signal.as_ref().is_some_and(AbortSignal::aborted) {
+            cancellation_requested = true;
+            options
+                .lifecycle
+                .cancel_adopted_bash_job(&restored_state)
+                .map_err(|error| ToolError::new(error.to_string()))?;
+        }
         restored_state = options
             .lifecycle
             .observe(&restored_state.id)
