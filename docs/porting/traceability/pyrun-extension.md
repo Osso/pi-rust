@@ -210,6 +210,14 @@ connection remains.
 | socket basename matches frozen SHA-256 key construction | bidirectional `runnerWire` oracle and real proxy startup |
 | approved Rust-only fix 2026-12-05: an owner in a systemd user service starts the proxy through `runner_invocation_outside_service` (`systemd-run --user --scope`, as the detached runners do); frozen `session-proxy.ts:116` leaves it in the service cgroup, so each `pi-server` restart (`KillMode=control-group`) killed every proxy and failed running named evaluations with `Pyrun session proxy closed the connection` (3 production jobs, 2026-12-04/05) | live user-manager proof `named_context_and_running_evaluation_survive_owner_service_stop` (ignored in the sandbox, which has no user bus; run the `suite_extensions` binary with `--ignored --exact`): a transient service sets a named context, the service is stopped during a running evaluation, the evaluation returns the kept context. Without the fix it fails at the stop. |
 
+### Restart proof boundaries (2026-12-12)
+
+| Boundary | Evidence | Limit |
+| --- | --- | --- |
+| Daemon SIGTERM | `server_daemon::owned_restore::daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session` checks an unnamed local evaluation's completion marker and a new worker runtime. | The fixture signals the daemon, not the whole systemd control group. It does not assert a launch count. |
+| Local child recovery | `main_process::child_pyrun_recovery::rpc_reopen_recovers_a_child_foreground_pyrun_result_once` checks a single launch and one result before the next model request. | Only a matching [durable local launch](../../specs/pyrun-sessions.md#detached-evaluation). This is not generic tool replay. |
+| Named context | `direct_rpc_pyrun_calls_follow_session_id_rules` observes a third call in the same context after `restart_self`. The user-service test above sends the second request from a surviving process **before** stopping the service. | A separate scope protects against service control-group termination. It does not prevent the proxy from expiring idle interpreters when the old owner exits. |
+
 The proxy is dispatched before the CLI Tokio runtime is built because it creates
 its own runtime. Library callers use the asynchronous entry point. The transport
 is Unix-only; Windows named pipes are outside this slice.

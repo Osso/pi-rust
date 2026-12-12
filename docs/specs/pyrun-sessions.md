@@ -1,6 +1,6 @@
 # Pyrun named sessions
 
-Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/pyrun/src/`. A named evaluation keeps Python context for a Pi session, `session_id` and working directory. Named interpreters share a proxy for the persisted session and runner command/arguments; an unnamed evaluation uses a fresh interpreter. The transport and proof map are in [Pyrun traceability](../porting/traceability/pyrun-extension.md#session-proxy).
+A named Pyrun evaluation keeps Python context for a Pi session, `session_id` and working directory. Named interpreters share a proxy for the persisted session and runner command/arguments; an unnamed evaluation uses a fresh interpreter. The transport and proof map are in [Pyrun traceability](../porting/traceability/pyrun-extension.md#session-proxy).
 
 ## What it must do
 
@@ -13,10 +13,11 @@ Pyrun evaluations use the frozen contract in `packages/coding-agent/extensions/p
 - [x] New runner processes set `PI_SESSION_ID` to the current Pi session ID (not the Python context name) and `PI_TOOL` to `pyrun`, including inside bwrap. These values override inherited values. They are for display only, not a security boundary (`pyrun_exports_current_session_context`).
 - [x] Under a restricted sandbox profile, mount the runner's virtual environment and its Python runtime, including the `home` path named in `pyvenv.cfg` when it is a symlinked alias of the runtime (uv tool installs), so the runner starts.
 - [x] Optional `host` and `cwd` route evaluations through the Pi server hub. A named remote context is reused across tool calls from the same caller session/agent, host and cwd, independently of per-call tool-execution IDs. A `host=` evaluation can move to a background job on the remote worker, automatically or on the caller's request, and its finished job mails the caller (2026-12-10, user-approved; see [detached tools](agent-session-detached-tools.md)). A direct RPC evaluation without a durable tool owner (no persisted session) runs in the foreground under the same `session_id` rules: unnamed calls get a fresh runner, named calls use the session proxy (or a per-name runner when the Pi session has no file) and reject while busy (`main_process::direct_rpc_pyrun_calls_follow_session_id_rules`, `main_process::direct_rpc_pyrun_calls_follow_session_id_rules_without_a_session_file`).
-- [x] Transfer proxy ownership to a live Pi process that resumes the session. An in-place `restart_self` keeps the owner identity, so named contexts continue (`main_process::direct_rpc_pyrun_calls_follow_session_id_rules`).
+- [x] Keep persisted named contexts across an in-place `restart_self` with the same owner process identity (`main_process::direct_rpc_pyrun_calls_follow_session_id_rules`).
+- [x] Transfer ownership on a new request to the existing proxy. After a worker replacement, an idle interpreter can expire before the new owner contacts the proxy. Reopening the Pi session alone does not restore `ctx` (`a_new_owner_takes_over_a_named_session_before_the_old_owner_is_reaped`, `proxy_exits_after_its_owner_is_gone_and_python_is_idle`).
 - [x] Expire each Python interpreter independently after its idle interval (one hour by default), even when another name on the same proxy is busy (`pyrun_session_proxy::an_idle_interpreter_is_reaped_while_another_name_is_busy`). After owner exit, expire idle interpreters and remove the proxy socket and log when no connection or interpreter remains.
 - [x] Start the proxy outside the owner's process tree so Pi restarts do not leave an unreaped child.
-- [x] When the owner runs in a systemd user service, start the proxy in its own user scope so a service restart keeps named contexts and running evaluations (Rust-only fix, approved 2026-12-05).
+- [x] When the owner runs in a systemd user service, start the proxy in its own user scope. Stopping the service's control group must not kill the proxy or its running named evaluation. The owner and idle expiry rules still apply (`named_context_and_running_evaluation_survive_owner_service_stop`, approved 2026-12-05).
 - [x] Reject a second evaluation of a busy named session immediately with the supported wait, cancel or alternate-session guidance.
 - [x] Cancel Python when the requesting socket disconnects, and do not connect for an already-aborted request.
 
