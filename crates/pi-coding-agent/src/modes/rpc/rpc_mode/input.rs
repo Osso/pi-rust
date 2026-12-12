@@ -500,6 +500,8 @@ async fn dispatch_transition(
 
 /// Cleanup can still owe the client `agent_settled` after the dispatch stops accepting aborts.
 async fn end_running_dispatch(session: &AgentSession) -> Result<(), CallbackError> {
+    // A manual compaction may now own the interrupted dispatch's settlement.
+    session.abort_compaction();
     if session.has_active_dispatch() {
         session.abort().await?;
     }

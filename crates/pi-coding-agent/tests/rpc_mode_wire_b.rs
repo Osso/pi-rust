@@ -361,6 +361,29 @@ fn write_long_session_fixture(s: &Session) -> PathBuf {
 }
 
 #[test]
+fn rpc_transition_ends_manual_compaction_that_interrupted_a_running_prompt() {
+    let mut s = Session::start_with_responses(&[], r#"[{"pending":true},{"pending":true}]"#);
+    let path = write_long_session_fixture(&s);
+    let opened = s.command(json!({"id":"switch","type":"switch_session","sessionPath":path}));
+    assert_eq!(opened["success"], true, "{opened}");
+    assert_eq!(s.prompt("prompt", "Continue this work")["success"], true);
+    s.event("model_request_start");
+    s.send(r#"{"id":"compact","type":"compact"}"#);
+    s.event("compaction_start");
+    let response = s.command(json!({"id":"leave","type":"new_session"}));
+    assert_eq!(response["success"], true, "{response}");
+    let frames = s.rpc.collected.iter().map(|line| decode(line)).collect::<Vec<_>>();
+    assert!(
+        frames
+            .iter()
+            .any(|frame| frame["type"] == "compaction_end" && frame["aborted"] == true)
+    );
+    assert!(frames.contains(&json!({"type":"agent_settled","aborted":true})));
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
+#[test]
 fn rpc_transition_settles_a_prompt_waiting_to_retry() {
     let mut s = Session::start_with_settings(
         &[],
