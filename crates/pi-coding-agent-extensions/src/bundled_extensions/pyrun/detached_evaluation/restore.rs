@@ -27,15 +27,15 @@ pub(super) fn visit_complete_artifact_records(
     path: &JsString,
     mut visit: impl FnMut(Value) -> Result<(), HandlerError>,
 ) -> Result<(), HandlerError> {
-    use std::io::{BufRead, BufReader, Read};
+    use std::io::{BufRead, BufReader};
     let io_error = |error: std::io::Error| HandlerError::new(error.to_string());
     let file = match std::fs::File::open(js_json::encode_node_utf8(path)) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(io_error(error)),
     };
-    let size = file.metadata().map_err(io_error)?.len();
-    let mut reader = BufReader::new(file.take(size));
+    // The runner can append its terminal record while we process earlier output.
+    let mut reader = BufReader::new(file);
     let mut line = Vec::new();
     loop {
         line.clear();
