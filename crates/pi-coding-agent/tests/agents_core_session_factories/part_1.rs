@@ -7,10 +7,6 @@ async fn production_bound_child_exposes_the_live_model_and_effort_surface() {
     options.create_session = Arc::new(|mut options| {
         options.resource_loader = Some(StaticResourceLoader::new());
         Box::pin(async move {
-            let faux = faux();
-            let registry = faux_runtime(&faux).await;
-            registry.refresh().unwrap();
-            options.model_registry = Some(registry);
             let created = create_agent_session(options).await.map_err(|error| error.message)?;
             Ok(Arc::new(
                 pi_coding_agent::bundled_extensions::agents_core::session_factories::AgentSessionChildSession::new(
