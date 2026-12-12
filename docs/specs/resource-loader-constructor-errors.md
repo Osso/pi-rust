@@ -9,7 +9,7 @@ Match frozen `resource-loader.ts:302–311` at the [common pin](../porting/sourc
 
 ## Known gaps
 
-- [ ] Restore native coverage for the HOME-unset NSS failure at the constructor, SDK, session services and project-trust loader boundaries. `resource_loader_constructor_errors` contains only the ignored `resource_loader_constructor_nss_child`. No current test starts that child. The [historical comparison](../porting/traceability/resource-loader.md#constructor-error-carrier) is not an active test.
+- [ ] Restore native coverage for the HOME-unset NSS failure at the constructor, SDK, session services and project-trust loader boundaries. `resource_loader_constructor_errors` contains only the ignored `resource_loader_constructor_nss_child`. No current test starts that child. The [historical comparison](../porting/traceability/resource-loader.md#branch-audit) is not an active test.
 
 ## Out of scope
 
