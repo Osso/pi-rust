@@ -43,6 +43,37 @@ fn parent_search_counts_deep_tool_arguments_outside_the_requested_page() {
 }
 
 #[test]
+fn only_non_history_tools_match_nested_arguments_and_results() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut lines = Vec::new();
+    let mut parent = None;
+    for tool in [NAME, PARENT_NAME, "inspect"] {
+        let call = json!({"type":"toolCall", "name":tool, "arguments":{"items":[{"value":"needle"}]}});
+        let messages = [
+            json!({"role":"assistant", "content":[call]}),
+            json!({"role":"toolResult", "toolName":tool, "content":[{"type":"text", "text":"needle"}]}),
+        ];
+        for message in messages {
+            let id = format!("{tool}-{}", lines.len());
+            lines.push(json!({"type":"message", "id":id, "parentId":parent, "message":message}).to_string());
+            parent = Some(id);
+        }
+    }
+    std::fs::write(file.path(), lines.join("\n")).unwrap();
+    let source = parent_source(&file);
+    let search = |query: &str| {
+        let params = serde_json::from_value(json!({"query":query})).unwrap();
+        execute_search(&source, &params).unwrap().details.unwrap()
+    };
+    let hits = search("needle");
+    assert_eq!(hits["totalMatches"], Value::Number(2.0));
+    assert_eq!(hits["entries"][0]["id"].as_string().unwrap(), "inspect-4");
+    assert_eq!(hits["entries"][1]["id"].as_string().unwrap(), "inspect-5");
+    assert_eq!(search("inspect")["totalMatches"], Value::Number(1.0));
+    assert_eq!(search("session_history")["totalMatches"], Value::Number(0.0));
+}
+
+#[test]
 fn page_rejects_a_truncated_or_replaced_neighbor() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let source = parent_source(&file);
