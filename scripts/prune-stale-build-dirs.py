@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import time
 from pathlib import Path
 
@@ -26,31 +27,21 @@ REPO = Path(__file__).resolve().parent.parent
 HASH = re.compile(r"[0-9a-f]{16}")
 
 
-def newest_mtime(path: Path) -> float:
-    """Latest mtime of the dir, its subdirs and files (an empty new dir counts as new)."""
-    newest = 0.0
-    for dirpath, _, files in os.walk(path):
-        try:
-            newest = max(newest, os.lstat(dirpath).st_mtime)
-        except FileNotFoundError:
-            pass
-        for name in files:
-            try:
-                newest = max(newest, os.lstat(os.path.join(dirpath, name)).st_mtime)
-            except FileNotFoundError:
-                pass
-    return newest
-
-
-def tree_size(path: Path) -> int:
-    total = 0
-    for dirpath, _, files in os.walk(path):
-        for name in files:
-            try:
-                total += os.lstat(os.path.join(dirpath, name)).st_size
-            except FileNotFoundError:
-                pass
-    return total
+def tree_stats(path: Path) -> tuple[int, int]:
+    """Latest mtime in ns (including empty dirs) and apparent bytes, without following links."""
+    newest = path.lstat().st_mtime_ns
+    size = 0
+    pending = [path]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                info = entry.stat(follow_symlinks=False)
+                newest = max(newest, info.st_mtime_ns)
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(Path(entry.path))
+                else:
+                    size += info.st_size
+    return newest, size
 
 
 UNIT_FIELDS = ("path", "target", "profile", "features", "compile_kind", "rustflags")
@@ -59,7 +50,13 @@ UNIT_FIELDS = ("path", "target", "profile", "features", "compile_kind", "rustfla
 def unit_key(hash_dir: Path) -> tuple[str, ...]:
     """Group rebuilds of one variant even when dependency hashes or timestamps change."""
     keys = []
-    for path in sorted((hash_dir / "fingerprint").glob("*.json")):
+    try:
+        fingerprints = sorted((hash_dir / "fingerprint").iterdir())
+    except FileNotFoundError:
+        return ()
+    for path in fingerprints:
+        if path.suffix != ".json":
+            continue
         try:
             data = json.loads(path.read_bytes())
             if not data["target"]:  # Cargo omits unit identity on build-script outputs.
@@ -72,22 +69,33 @@ def unit_key(hash_dir: Path) -> tuple[str, ...]:
     return tuple(keys)
 
 
+def prune_versions(versions: list[Path], cutoff_ns: int) -> int:
+    if len(versions) < 2:
+        return 0
+    stats = {path: tree_stats(path) for path in versions}
+    newest = max(mtime for mtime, _ in stats.values())
+    removed = 0
+    for path, (mtime, size) in stats.items():
+        if mtime < newest and mtime < cutoff_ns:
+            shutil.rmtree(path)
+            removed += size
+    return removed
+
+
 def prune_build_dir(build: Path, cutoff: float) -> int:
-    freed = 0
+    removed = 0
+    cutoff_ns = int(cutoff * 1_000_000_000)
     for crate in build.iterdir():
-        hashes = [h for h in crate.iterdir() if h.is_dir() and HASH.fullmatch(h.name)] if crate.is_dir() else []
+        if not stat.S_ISDIR(crate.lstat().st_mode):
+            continue
         units: dict[tuple[str, ...], list[Path]] = {}
-        for hash_dir in hashes:
-            key = unit_key(hash_dir)
-            if key:
-                units.setdefault(key, []).append(hash_dir)
+        for path in crate.iterdir():
+            if HASH.fullmatch(path.name) and stat.S_ISDIR(path.lstat().st_mode):
+                if key := unit_key(path):
+                    units.setdefault(key, []).append(path)
         for versions in units.values():
-            dated = sorted((newest_mtime(h), h) for h in versions)
-            for mtime, stale in dated[:-1]:
-                if mtime < cutoff:
-                    freed += tree_size(stale)
-                    shutil.rmtree(stale, ignore_errors=True)
-    return freed
+            removed += prune_versions(versions, cutoff_ns)
+    return removed
 
 
 @contextlib.contextmanager
@@ -112,19 +120,24 @@ def main() -> None:
     args = parser.parse_args()
     targets = [Path(t) for t in args.targets] or [REPO / "target/refactor", REPO / "target/verify", REPO / "target"]
     cutoff = time.time() - args.idle_minutes * 60
-    freed = 0
+    removed = 0
     for target in targets:
         for profile in ("debug", "release"):
             build = target / profile / "build"
-            if not build.is_dir():
+            try:
+                build.stat()
+            except FileNotFoundError:
                 continue
             with cargo_locks(target / profile) as idle:
                 if idle:
-                    freed += prune_build_dir(build, cutoff)
+                    removed += prune_build_dir(build, cutoff)
                 else:
                     print(f"skipped {target / profile}: a cargo build is running")
-    print(f"freed {freed / 2**30:.1f} GiB; / has {shutil.disk_usage('/').free / 2**30:.1f} GiB free")
+    print(f"removed {removed / 2**30:.1f} GiB (apparent size); / has {shutil.disk_usage('/').free / 2**30:.1f} GiB free")
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except OSError as error:
+        raise SystemExit(f"cache cleanup failed: {error}") from error

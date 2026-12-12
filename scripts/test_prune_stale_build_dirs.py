@@ -54,6 +54,19 @@ class PruneBuildDir(unittest.TestCase):
             prune.prune_build_dir(build, time.time() - 3600)
             self.assertCountEqual((build / "syn").iterdir(), [*active, current])
 
+    def test_keeps_all_newest_when_mtimes_tie(self):
+        with tempfile.TemporaryDirectory() as root:
+            build = Path(root)
+            tied = [make_unit(build, "syn", c * 16, "lib-syn.json", 3) for c in "ab"]
+            older = make_unit(build, "syn", "c" * 16, "lib-syn.json", 5)
+            stamp = tied[0].stat().st_mtime
+            for directory in tied:
+                for path in [*directory.rglob("*"), directory]:
+                    os.utime(path, (stamp, stamp))
+            removed = sum(p.stat().st_size for p in older.rglob("*") if p.is_file())
+            self.assertEqual(prune.prune_build_dir(build, time.time() - 3600), removed)
+            self.assertCountEqual((build / "syn").iterdir(), tied)
+
     def test_keeps_build_script_outputs_without_unit_identity(self):
         with tempfile.TemporaryDirectory() as root:
             build = Path(root)

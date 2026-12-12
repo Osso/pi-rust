@@ -10,7 +10,9 @@ Use the targeted check for repeated type-only feedback. When a behavior test is 
 
 ## Cargo cache cleanup
 
-`scripts/prune-stale-build-dirs.py` keeps the newest build for each fingerprint name, source path, target, profile, feature set, compilation kind and Rust flags. An older build with the same variant is eligible for removal after 60 idle minutes. The script keeps unidentified builds, including build-script outputs with a zero target. Run `python3 -B scripts/test_prune_stale_build_dirs.py` to check retention without pruning a live cache.
+`scripts/prune-stale-build-dirs.py` keeps all builds tied for the newest modification time for each variant. The variant is defined by fingerprint name, source path, target, profile, feature set, compilation kind and Rust flags. An older build with the same variant is eligible for removal after 60 idle minutes. The script keeps unidentified builds, including build-script outputs with a zero target.
+
+It reports the apparent size of removed files separately from the free space on `/`. On a traversal or removal error, it reports the affected path and exits with a nonzero status. To test without pruning a live cache, run `python3 -B -m unittest discover -s scripts -p 'test_prune*.py'`.
 
 ## Incremental compilation
 
