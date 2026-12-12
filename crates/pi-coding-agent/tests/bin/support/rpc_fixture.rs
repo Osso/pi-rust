@@ -42,12 +42,7 @@ pub async fn resource_loader(cwd: &JsString) -> Arc<dyn ResourceLoader> {
     let early_signal = config
         .get("earlySignal")
         .and_then(JsValue::as_string)
-        .map(|signal| match signal {
-            signal if signal == "SIGINT" => rustix::process::Signal::INT,
-            signal if signal == "SIGTERM" => rustix::process::Signal::TERM,
-            signal if signal == "SIGHUP" => rustix::process::Signal::HUP,
-            _ => panic!("unsupported fixture signal"),
-        });
+        .map(crate::fixture_signal::parse);
     let root = PathBuf::from(std::env::var_os("PI_HARNESS_RPC_ROOT").unwrap());
     let ask_secret = config.get("askSecret").and_then(JsValue::as_bool) == Some(true);
     let detach_probe = config.get("detachProbe").and_then(JsValue::as_bool) == Some(true);
@@ -177,7 +172,7 @@ fn register_rpc_images_probe(
 fn register_rpc_shutdown_and_switch_commands(
     api: &pi_coding_agent::core::extensions::ExtensionApi,
     shutdown_flood: bool,
-    early_signal: Option<rustix::process::Signal>,
+    early_signal: Option<crate::fixture_signal::Signal>,
     shutdown_command: bool,
     switch_probe: bool,
 ) {
@@ -191,11 +186,7 @@ fn register_rpc_shutdown_and_switch_commands(
                 Box::pin(async move {
                     context.ui()?.notify(&"x".repeat(512 * 1024).into(), None)?;
                     tokio::spawn(async move {
-                        rustix::process::kill_process(
-                            rustix::process::Pid::from_raw(std::process::id() as i32).unwrap(),
-                            signal,
-                        )
-                        .unwrap();
+                        crate::fixture_signal::raise(signal);
                     });
                     Ok(())
                 })
@@ -475,7 +466,7 @@ fn register_rpc_questions_probe(
 fn register_rpc_shutdown_trace(
     api: &pi_coding_agent::core::extensions::ExtensionApi,
     root: &std::path::Path,
-    early_signal: Option<rustix::process::Signal>,
+    early_signal: Option<crate::fixture_signal::Signal>,
     pending_shutdown: bool,
 ) {
     if early_signal.is_some() {
@@ -561,7 +552,7 @@ fn register_rpc_startup_probe(
     api: &pi_coding_agent::core::extensions::ExtensionApi,
     root: &std::path::Path,
     mode: Option<&JsString>,
-    early_signal: Option<rustix::process::Signal>,
+    early_signal: Option<crate::fixture_signal::Signal>,
     shutdown_flood: bool,
     stdout_probe: bool,
     startup_dialog: bool,
@@ -578,7 +569,7 @@ fn register_rpc_startup_probe(
                 }
                 if let Some(signal) = early_signal.filter(|_|!shutdown_flood) {
                     tokio::spawn(async move {
-                        rustix::process::kill_process(rustix::process::Pid::from_raw(std::process::id() as i32).unwrap(), signal).unwrap();
+                        crate::fixture_signal::raise(signal);
                     });
                 }
                 if stdout_probe {

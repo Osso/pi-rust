@@ -1,8 +1,10 @@
-//! Deterministic mode harness used by the print/RPC differential tests.
+//! Deterministic mode harness used by the print/RPC tests.
 //!
 //! Builds a real `AgentSessionRuntime` over the faux provider from environment
 //! configuration, then runs the selected mode. stdout/stderr belong to the mode.
 
+#[path = "support/fixture_signal.rs"]
+mod fixture_signal;
 #[path = "support/print_fixture.rs"]
 mod print_fixture;
 #[path = "support/rpc_fixture.rs"]

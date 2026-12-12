@@ -27,7 +27,7 @@ pub fn arm_reload(runtime: &AgentSessionRuntime) {
 /// Probe switches read from the `PI_HARNESS_PRINT_FIXTURE` configuration.
 struct PrintFixtureFlags {
     rebind: bool,
-    early_signal: Option<rustix::process::Signal>,
+    early_signal: Option<crate::fixture_signal::Signal>,
     pending_shutdown: bool,
     session_start_entries: bool,
     shutdown_entry: bool,
@@ -44,7 +44,7 @@ impl PrintFixtureFlags {
             early_signal: config
                 .get("earlySignal")
                 .and_then(JsValue::as_string)
-                .map(parse_fixture_signal),
+                .map(crate::fixture_signal::parse),
             pending_shutdown: flag("pendingShutdown"),
             session_start_entries: flag("sessionStartEntries"),
             shutdown_entry: flag("shutdownEntry"),
@@ -63,15 +63,6 @@ impl PrintFixtureFlags {
             || self.local_command
             || self.local_input
             || self.trace_agent_starts
-    }
-}
-
-fn parse_fixture_signal(signal: &JsString) -> rustix::process::Signal {
-    match signal {
-        signal if signal == "SIGINT" => rustix::process::Signal::INT,
-        signal if signal == "SIGTERM" => rustix::process::Signal::TERM,
-        signal if signal == "SIGHUP" => rustix::process::Signal::HUP,
-        _ => panic!("unsupported fixture signal"),
     }
 }
 
@@ -281,7 +272,7 @@ fn register_print_agent_and_shutdown_traces(
 
 fn register_print_rebind_and_signal_probe(
     api: &pi_coding_agent::core::extensions::ExtensionApi,
-    early_signal: Option<rustix::process::Signal>,
+    early_signal: Option<crate::fixture_signal::Signal>,
 ) {
     api.register_command(
         "print-rebind-probe",
@@ -307,11 +298,7 @@ fn register_print_rebind_and_signal_probe(
                     if !RELOAD_ARMED.get().unwrap().load(Ordering::SeqCst) {
                         return Box::pin(async { Ok(None) });
                     }
-                    rustix::process::kill_process(
-                        rustix::process::Pid::from_raw(std::process::id() as i32).unwrap(),
-                        signal,
-                    )
-                    .unwrap();
+                    crate::fixture_signal::raise(signal);
                     Box::pin(std::future::pending())
                 },
             )
