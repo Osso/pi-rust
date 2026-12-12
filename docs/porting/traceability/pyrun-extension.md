@@ -125,10 +125,12 @@ cancelling-settlement tests, and `pyrun_detached_lifecycle`.
 
 ### Restore replay (`5136fba31`)
 
-Replay reads to EOF, one newline-terminated JSONL record at a time. It skips empty lines, replaces invalid UTF-8 before parsing,
-and ignores an unfinished final line. Instead of keeping all records, it keeps
-bounded console text (300 lines and 1 MiB), the first terminal record, one reusable
-line buffer, and flags for truncation and duplicate terminals. A truncation marker
+Since `0b2710cc3`, replay reads to the first EOF it encounters, not to the file
+length at open. It reads one newline-terminated JSONL record at a time and does
+not wait for more data at EOF. It skips empty lines, replaces invalid UTF-8
+before parsing, and ignores an unfinished final line. It keeps bounded console
+text (300 lines and 1 MiB), the first terminal record, one reusable line buffer,
+and flags for truncation and duplicate terminals. A truncation marker
 suppresses the replayed console override only for a `result` terminal.
 
 A JSON parse error on any complete line takes precedence over terminal validation,
@@ -139,8 +141,10 @@ no terminal, the `.runner-error` check still precedes the lost-runner check.
 - `replay_bounds_peak_memory_across_many_progress_records` checks Linux `VmHWM`
   growth below 12 MiB for 256 progress records of about 48 KiB each. It also
   checks result `42` and the last console text with an unfinished line at EOF.
-- `replay_reads_a_terminal_appended_while_processing_progress` checks a terminal
-  written during the scan, before the reader reaches EOF.
+- `replay_reads_a_terminal_appended_while_processing_progress` calls the artifact
+  reader directly. The callback appends a complete result while it processes the
+  first record. The test asserts that the reader visits two records and that the
+  second has result value `91`. It does not start a runner or test restart recovery.
 - `complete_artifact_records_replace_invalid_utf8` checks UTF-8 replacement and
   omission of an unfinished line. `rejects_multiple_terminal_records` checks
   duplicate rejection. `malformed_complete_line_takes_precedence_over_duplicate_terminals`
