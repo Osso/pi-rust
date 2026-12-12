@@ -13,7 +13,7 @@ Agent-session compaction exposes the frozen saved-entry event and controller lif
 
 ### Manual continuation and queued input
 
-- [x] Manual compaction of an active tool turn reports retry and resumes after aborting/waiting for that tool, as frozen.
+- [x] Successful manual compaction of an active tool turn reports retry and resumes after the interrupted tool stops.
 - [x] After a successful manual compaction the aborted turn also ends normally before the resumed turn: listeners receive its held `tool_execution_end`, `message_end` and `agent_end` events, its aborted tool result is saved after the compaction entry, and the live context is rebuilt from the session, so the model sees the same history before and after reopen (QA r141 F1).
 - [x] Manual compaction accepts cancellation as soon as it interrupts a turn. If cancelled while the tool stops, do not start a summary request or resume the interrupted turn (2026-12-11, `agent_session_manual_tool_compaction.rs::cancelling_manual_compaction_while_the_tool_stops_prevents_a_resumed_turn`).
 - [x] Keep a follow-up queued before manual compaction stops the active request; deliver it exactly once after the resumed turn.
