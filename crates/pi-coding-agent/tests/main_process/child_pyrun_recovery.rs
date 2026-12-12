@@ -14,8 +14,9 @@ fn has_user_text(messages: &Value, text: &str) -> bool {
         .any(|message| message["role"] == "user" && message["content"].to_string().contains(text))
 }
 
-/// Only the first child request starts an evaluation. Capture subsequent requests through steering.
-fn child_provider(release: &Path) -> (u16, Receiver<Value>) {
+/// Only the first child request starts an evaluation. The detach test holds the next reply
+/// until job completion because a child ending its turn cancels unfinished background work.
+fn child_provider(release: &Path, finish: Option<Receiver<()>>) -> (u16, Receiver<Value>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (sender, requests) = channel();
@@ -35,9 +36,12 @@ fn child_provider(release: &Path) -> (u16, Receiver<Value>) {
                 write_sse(&mut stream, &call);
                 continue;
             }
-            write_sse(&mut stream, SSE_BODY);
             sender.send(messages.clone()).unwrap();
-            if has_user_text(messages, STEERING) {
+            if let Some(finish) = &finish {
+                finish.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("job completion");
+            }
+            write_sse(&mut stream, SSE_BODY);
+            if finish.is_some() || has_user_text(messages, STEERING) {
                 break;
             }
         }
@@ -131,13 +135,11 @@ print(json.dumps({'type':'completed','executed':request['code'],'value':reply}),
     );
 }
 
-#[test]
-fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
-    let fixture = fixture();
+fn reopen_child(fixture: &Fixture, finish: Option<Receiver<()>>) -> (RpcProcess, Value, Receiver<Value>) {
     let release = fixture.work.join("release");
     let started = fixture.work.join("release.started");
-    let (port, requests) = child_provider(&release);
-    part_4::write_models_with_api_key(&fixture, port);
+    let (port, requests) = child_provider(&release, finish);
+    part_4::write_models_with_api_key(fixture, port);
     crate::shared_executable_script::write_executable_script(
         &fixture.work.join("counting-pyrun"),
         COUNTING_PYRUN_RUNNER,
@@ -148,14 +150,74 @@ fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
         "disabledExtensions":["claude-memory-enrich", "claude-memory-session-end"]
     });
     std::fs::write(fixture.agent_dir.join("settings.json"), settings.to_string()).unwrap();
-    let session = interrupt_child(&fixture, &started);
-    let mut reopened = spawn_counting_pyrun_rpc(&fixture, &["--session", &session, "--model", "demo/demo-model"]);
+    let session = interrupt_child(fixture, &started);
+    let mut reopened = spawn_counting_pyrun_rpc(fixture, &["--session", &session, "--model", "demo/demo-model"]);
     reopened.send(json!({"id":"agents","type":"get_agents"}));
     let agents = reopened.response("agents");
     assert_eq!(agents["data"]["agents"][0]["agentType"], "probe", "{agents}");
     let child = &agents["data"]["agents"][0];
     wait_for_observer(&mut reopened, child);
-    reopened.send(json!({"id":"steer","type":"steer_agent","agentId":child["id"],"message":STEERING}));
+    (reopened, child["id"].clone(), requests)
+}
+
+#[test]
+fn rpc_detaches_the_original_child_evaluation_after_reopen() {
+    let fixture = fixture();
+    let (finish, hold) = channel();
+    let (mut rpc, child_id, requests) = reopen_child(&fixture, Some(hold));
+    let detach = |call: &str| json!({"id":"detach","type":"detach_agent_tool","agentId":child_id,"toolCallId":call});
+    rpc.send(detach("other"));
+    assert_eq!(rpc.response("detach")["error"], "No active detachable tool call: other");
+    rpc.send(detach("jobprobe"));
+    let detached = rpc.response("detach");
+    assert_eq!(detached["success"], true, "{detached}");
+    assert!(detached.get("data").is_none());
+    let messages = requests
+        .recv_timeout(RPC_RESPONSE_TIMEOUT)
+        .expect("child continues before runner release");
+    rpc.send(json!({"id":"jobs","type":"get_agents"}));
+    let jobs = rpc.response("jobs");
+    let job = jobs["data"]["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|job| job["worker"]["toolCallId"] == "jobprobe")
+        .expect("background job");
+    assert_eq!(job["parentId"], child_id);
+    assert_eq!(job["lifecycle"], "running");
+    assert_eq!(job["detached"], true);
+    let job_id = job["id"].as_str().unwrap();
+    let expected = format!("Pyrun evaluation moved to background as job {job_id}.");
+    assert!(messages.as_array().unwrap().iter().any(|message| {
+        message["role"] == "tool"
+            && message["tool_call_id"] == "jobprobe"
+            && message["content"].to_string().contains(&expected)
+    }));
+    std::fs::write(fixture.work.join("release"), "").unwrap();
+    let terminal = rpc.wait_for_frame("original child job settles", |frame| {
+        let agent = &frame["agent"];
+        frame["type"] == "agent_updated"
+            && agent["id"] == job_id
+            && matches!(agent["lifecycle"].as_str(), Some("completed" | "failed" | "aborted"))
+    });
+    assert_eq!(terminal["agent"]["lifecycle"], "completed", "{terminal}");
+    finish.send(()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(fixture.work.join("release.started"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
+    let fixture = fixture();
+    let release = fixture.work.join("release");
+    let started = fixture.work.join("release.started");
+    let (mut reopened, child_id, requests) = reopen_child(&fixture, None);
+    reopened.send(json!({"id":"steer","type":"steer_agent","agentId":child_id,"message":STEERING}));
     let steer = reopened.response("steer");
     assert_eq!(steer["success"], true, "{steer}");
     // Wake the child mailbox without waiting for its 30-second poll.
