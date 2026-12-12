@@ -4,10 +4,12 @@
 //! is forbidden, so the same process shape comes from `setsid(1)` and a shell
 //! redirect: stdin is the gate pipe, fd 3 is a copy of it, and the payload's
 //! stdin is `/dev/null` — identical descriptors, identical pid, new session.
+//!
+//! Windows does not implement the pre-execution gate. Refuse launch rather than run a
+//! payload before its identity is persisted for dead-runtime recovery.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 
 use crate::core::runtime_process::{PayloadProcessIdentity, read_payload_process_identity};
@@ -16,6 +18,7 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
 /// `exec 3<&0 </dev/null` reproduces the source's fd-3 gate on stdin.
+#[cfg(unix)]
 const PAYLOAD_GATE_SCRIPT: &str = r#"exec 3<&0 </dev/null; IFS= read -r _ <&3 || exit 125; exec "$@""#;
 
 #[derive(Debug)]
@@ -25,6 +28,7 @@ pub enum DetachedPayloadError {
     AlreadyReleased,
     SplitOutput,
     SpawnFailed(JsString),
+    UnsupportedPlatform,
 }
 
 impl DetachedPayloadError {
@@ -35,8 +39,30 @@ impl DetachedPayloadError {
             Self::AlreadyReleased => "Detached payload gate was already released".into(),
             Self::SplitOutput => "Split detached payload output is not implemented".into(),
             Self::SpawnFailed(command) => js_format!("Could not start detached payload: {}", command),
+            Self::UnsupportedPlatform => {
+                "Detached payloads are not supported on Windows: the payload cannot be held until its identity is persisted"
+                    .into()
+            }
         }
     }
+}
+
+/// Fails on platforms where [`spawn_gated_detached_payload`] cannot gate a payload.
+pub fn require_gated_payload_support() -> Result<(), DetachedPayloadError> {
+    if cfg!(windows) {
+        return Err(DetachedPayloadError::UnsupportedPlatform);
+    }
+    Ok(())
+}
+
+/// Owner-only file on Unix; Windows files inherit the parent directory's ACL.
+pub(crate) fn private_file_options() -> OpenOptions {
+    let options = OpenOptions::new();
+    #[cfg(unix)]
+    let mut options = options;
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
 }
 impl std::fmt::Display for DetachedPayloadError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -95,15 +121,9 @@ fn set_payload_env(command: &mut Command, env: Option<&[(JsString, JsString)]>) 
 pub fn spawn_gated_detached_payload(
     input: &GatedDetachedPayloadInput<'_>,
 ) -> Result<GatedDetachedPayload, DetachedPayloadError> {
+    let mut command = gated_payload_command(input)?;
     let output = open_shared_output_file(input.stdout_path, input.stderr_path)?;
-    let mut command = Command::new("/bin/sh");
-    pi_js_compat::node_child_process::set_node_detached(&mut command);
     command
-        .arg("-c")
-        .arg(PAYLOAD_GATE_SCRIPT)
-        .arg("pi-detached-gate")
-        .arg(encode_node_utf8(input.command))
-        .args(input.args.iter().map(encode_node_utf8))
         .current_dir(encode_node_utf8(input.cwd))
         .stdin(Stdio::piped())
         .stdout(Stdio::from(output.try_clone()?))
@@ -122,6 +142,25 @@ pub fn spawn_gated_detached_payload(
         identity_persisted: false,
         released: false,
     })
+}
+
+/// The detached gate shell that runs the payload once the gate pipe delivers a line.
+#[cfg(unix)]
+fn gated_payload_command(input: &GatedDetachedPayloadInput<'_>) -> Result<Command, DetachedPayloadError> {
+    let mut command = Command::new("/bin/sh");
+    pi_js_compat::node_child_process::set_node_detached(&mut command);
+    command
+        .arg("-c")
+        .arg(PAYLOAD_GATE_SCRIPT)
+        .arg("pi-detached-gate")
+        .arg(encode_node_utf8(input.command))
+        .args(input.args.iter().map(encode_node_utf8));
+    Ok(command)
+}
+
+#[cfg(windows)]
+fn gated_payload_command(_input: &GatedDetachedPayloadInput<'_>) -> Result<Command, DetachedPayloadError> {
+    Err(DetachedPayloadError::UnsupportedPlatform)
 }
 
 impl GatedDetachedPayload {
@@ -162,21 +201,30 @@ impl GatedDetachedPayload {
 }
 
 fn exit_of(status: ExitStatus) -> GatedDetachedPayloadExit {
-    use std::os::unix::process::ExitStatusExt;
     GatedDetachedPayloadExit {
         exit_code: status.code(),
-        signal: status.signal(),
+        signal: exit_signal(&status),
     }
+}
+
+#[cfg(unix)]
+fn exit_signal(status: &ExitStatus) -> Option<i32> {
+    std::os::unix::process::ExitStatusExt::signal(status)
+}
+
+/// Windows processes end with an exit code, never a signal.
+#[cfg(windows)]
+fn exit_signal(_status: &ExitStatus) -> Option<i32> {
+    None
 }
 
 fn open_shared_output_file(stdout_path: &JsString, stderr_path: &JsString) -> Result<File, DetachedPayloadError> {
     if stdout_path != stderr_path {
         return Err(DetachedPayloadError::SplitOutput);
     }
-    OpenOptions::new()
+    private_file_options()
         .create_new(true)
         .append(true)
-        .mode(0o600)
         .open(encode_node_utf8(stdout_path))
         .map_err(|error| node_filesystem_error(&error, "open", stdout_path))
 }
@@ -190,11 +238,10 @@ pub fn persist_payload_identity(path: &JsString, pid: u32) -> Result<(), Detache
 
 fn write_identity_file(path: &JsString, identity: &PayloadProcessIdentity) -> Result<(), DetachedPayloadError> {
     let temporary_path = js_format!("{}.tmp", path);
-    let mut file = OpenOptions::new()
+    let mut file = private_file_options()
         .create(true)
         .write(true)
         .truncate(true)
-        .mode(0o600)
         .open(encode_node_utf8(&temporary_path))
         .map_err(|error| node_filesystem_error(&error, "open", &temporary_path))?;
     file.write_all(format!("{}\n", serde_json::to_string(identity)?).as_bytes())?;

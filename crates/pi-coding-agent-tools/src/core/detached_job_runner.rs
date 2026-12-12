@@ -2,7 +2,6 @@
 
 use std::fmt;
 use std::fs::{DirBuilder, File};
-use std::os::unix::fs::DirBuilderExt;
 use std::sync::Arc;
 
 use crate::utils::paths::{node_basename, node_extname, node_join};
@@ -191,11 +190,13 @@ impl From<crate::core::sqlite::ControlDbError> for DetachedJobError {
     }
 }
 
+/// Owner-only directory on Unix; Windows directories inherit the parent directory's ACL.
 fn make_private_directory(path: &JsString, recursive: bool) -> std::io::Result<()> {
-    DirBuilder::new()
-        .recursive(recursive)
-        .mode(0o700)
-        .create(encode_node_utf8(path))
+    let mut builder = DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(encode_node_utf8(path))
 }
 
 fn mkdir_error(error: &std::io::Error, path: &JsString) -> DetachedJobError {
@@ -512,8 +513,10 @@ fn write_launch_manifest_or_kill_runner(
         None => write_detached_bash_launch_manifest(manifest_path, manifest).map_err(|error| error.message().clone()),
     };
     write_result.map_err(|message| {
-        let _ =
-            crate::core::detached_bash_runner::terminate_foreground_runner(runner_pid, rustix::process::Signal::KILL);
+        let _ = crate::core::detached_bash_runner::terminate_foreground_runner(
+            runner_pid,
+            crate::utils::child_process::ChildSignal::KILL,
+        );
         DetachedJobError::Launch(message)
     })
 }

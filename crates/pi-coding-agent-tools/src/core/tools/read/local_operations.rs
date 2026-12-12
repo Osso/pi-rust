@@ -75,8 +75,7 @@ impl ReadOperations for LocalReadOperations {
         Box::pin(async move {
             super::node_fs::validate_node_path(absolute_path)?;
             super::node_fs::reject_named_pipe(absolute_path)?;
-            rustix::fs::access(encode_node_utf8(absolute_path), rustix::fs::Access::READ_OK)
-                .map_err(io::Error::from)
+            check_read_access(&encode_node_utf8(absolute_path))
                 .map_err(|error| super::node_fs::operation_error(node_fs_error(&error, "access", absolute_path)))?;
             Ok(())
         })
@@ -91,10 +90,42 @@ impl ReadOperations for LocalReadOperations {
     }
 }
 
+#[cfg(unix)]
+fn check_read_access(path: &str) -> io::Result<()> {
+    rustix::fs::access(path, rustix::fs::Access::READ_OK).map_err(io::Error::from)
+}
+
+/// Windows has no read permission bit: like libuv, `R_OK` only requires the path to exist.
+#[cfg(windows)]
+fn check_read_access(path: &str) -> io::Result<()> {
+    std::fs::metadata(path).map(drop)
+}
+
+/// Closes the descriptor explicitly so a Unix close error is reported.
+#[cfg(unix)]
+fn close_std_file(file: std::fs::File) -> io::Result<()> {
+    nix::unistd::close(std::os::fd::IntoRawFd::into_raw_fd(file)).map_err(io::Error::from)
+}
+
+/// Safe Rust cannot observe a Windows `CloseHandle` failure; dropping the file closes the handle.
+#[cfg(windows)]
+fn close_std_file(file: std::fs::File) -> io::Result<()> {
+    drop(file);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn read_file_at(file: &std::fs::File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buffer, offset)
+}
+
+#[cfg(windows)]
+fn read_file_at(file: &std::fs::File, buffer: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buffer, offset)
+}
+
 async fn close_local_file(file: tokio::fs::File) -> io::Result<()> {
-    let descriptor = std::os::fd::IntoRawFd::into_raw_fd(file.into_std().await);
-    nix::unistd::close(descriptor)
-        .map_err(io::Error::from)
+    close_std_file(file.into_std().await)
         .map_err(|error| super::node_fs::operation_error(node_fs_error(&error, "close", &JsString::default())))
 }
 
@@ -129,18 +160,14 @@ impl ReadStreamReader for NodeReadStream {
 /// One positioned read, followed by explicit close even on failure.
 fn read_local_range(path: &JsString, start: f64, end: f64) -> Result<Vec<u8>, JsString> {
     use pi_js_compat::node_fs::node_file_read_error_record;
-    use std::os::fd::IntoRawFd;
-    use std::os::unix::fs::FileExt;
     let length = pi_js_compat::number::js_math_max(0.0, end - start) as usize;
     let mut buffer = vec![0_u8; length];
     let file = std::fs::File::open(encode_node_utf8(path)).map_err(|error| node_fs_error(&error, "open", path))?;
-    let read = file.read_at(&mut buffer, start as u64).map_err(|error| {
+    let read = read_file_at(&file, &mut buffer, start as u64).map_err(|error| {
         let message = node_file_read_error_record(&error).message;
         super::node_fs::append_config_guard_hint(message, &error)
     });
-    nix::unistd::close(file.into_raw_fd())
-        .map_err(io::Error::from)
-        .map_err(|error| node_fs_error(&error, "close", &JsString::default()))?;
+    close_std_file(file).map_err(|error| node_fs_error(&error, "close", &JsString::default()))?;
     buffer.truncate(read?);
     Ok(buffer)
 }

@@ -83,15 +83,30 @@ impl EditOperations for LocalEditOperations {
         Box::pin(async move {
             super::node_fs::validate_node_path(absolute_path)?;
             super::node_fs::reject_named_pipe(absolute_path)?;
-            let path = std::ffi::CString::new(encode_node_utf8(absolute_path))
-                .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))?;
-            rustix::fs::access(
-                path.as_c_str(),
-                rustix::fs::Access::READ_OK | rustix::fs::Access::WRITE_OK,
-            )
-            .map_err(io::Error::from)
+            check_read_write_access(&encode_node_utf8(absolute_path))
         })
     }
+}
+
+#[cfg(unix)]
+fn check_read_write_access(path: &str) -> io::Result<()> {
+    let path = std::ffi::CString::new(path)
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "path contains a NUL byte"))?;
+    rustix::fs::access(
+        path.as_c_str(),
+        rustix::fs::Access::READ_OK | rustix::fs::Access::WRITE_OK,
+    )
+    .map_err(io::Error::from)
+}
+
+/// Like libuv on Windows: the path must exist, and `W_OK` fails only for a read-only file.
+#[cfg(windows)]
+fn check_read_write_access(path: &str) -> io::Result<()> {
+    let metadata = std::fs::metadata(path)?;
+    if !metadata.is_dir() && metadata.permissions().readonly() {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    Ok(())
 }
 
 /// Options for [`EditTool`].

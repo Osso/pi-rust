@@ -37,11 +37,10 @@ fn validate_artifact_path(path: &JsString) -> Result<(), DetachedBashRunnerError
 
 fn write_temporary_json(path: &JsString, value: &JsValue) -> Result<(), DetachedBashRunnerError> {
     validate_artifact_path(path)?;
-    let mut file = OpenOptions::new()
+    let mut file = private_file_options()
         .create(true)
         .write(true)
         .truncate(true)
-        .mode(0o600)
         .open(encode_node_utf8(path))
         .map_err(|error| DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(&error, "open", path)))?;
     let line = format!("{}\n", js_json::stringify_lossless(value));
@@ -69,6 +68,14 @@ fn fsync_artifact_path(path: &JsString) -> Result<(), DetachedBashRunnerError> {
     synced
 }
 
+/// Windows handles close in `Drop`, which does not report close errors.
+#[cfg(windows)]
+fn close_artifact_descriptor(file: std::fs::File) -> Result<(), DetachedBashRunnerError> {
+    drop(file);
+    Ok(())
+}
+
+#[cfg(unix)]
 fn close_artifact_descriptor(file: std::fs::File) -> Result<(), DetachedBashRunnerError> {
     nix::unistd::close(file).map_err(|error| {
         DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(
@@ -81,10 +88,9 @@ fn close_artifact_descriptor(file: std::fs::File) -> Result<(), DetachedBashRunn
 
 /// Appends one JSON line (`appendArtifactRecord`).
 pub fn append_artifact_record(path: &JsString, record: &pi_js_compat::js_json::JsValue) -> Result<(), std::io::Error> {
-    let mut file = OpenOptions::new()
+    let mut file = private_file_options()
         .create(true)
         .append(true)
-        .mode(0o600)
         .open(encode_node_utf8(path))?;
     let line = format!("{}\n", pi_js_compat::js_json::stringify_lossless(record));
     file.write_all(line.as_bytes())

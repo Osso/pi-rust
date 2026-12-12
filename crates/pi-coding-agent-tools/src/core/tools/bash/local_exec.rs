@@ -113,6 +113,7 @@ async fn spawn_local_bash_child(
     Ok((child, child_pid))
 }
 
+#[cfg(unix)]
 fn close_output_file(file: std::fs::File) -> Result<(), BashOperationError> {
     nix::unistd::close(file).map_err(|error| {
         ToolError::new(pi_js_compat::node_fs::node_fs_error(
@@ -122,6 +123,13 @@ fn close_output_file(file: std::fs::File) -> Result<(), BashOperationError> {
         ))
         .into()
     })
+}
+
+/// Safe Rust cannot observe a Windows `CloseHandle` failure; dropping the file closes the handle.
+#[cfg(windows)]
+fn close_output_file(file: std::fs::File) -> Result<(), BashOperationError> {
+    drop(file);
+    Ok(())
 }
 
 /// Spawn failure error; an asynchronous spawn failure also removes the detach artifacts.
@@ -412,15 +420,15 @@ fn resolve_shell_executable(shell: &JsString, cwd: &JsString) -> JsString {
 }
 
 fn open_output_file(path: &JsString) -> Result<std::fs::File, ToolError> {
-    use std::os::unix::fs::OpenOptionsExt;
     if let Some(error) = pi_js_compat::node_fs::node_path_argument_error(path) {
         return Err(ToolError::new(error.message));
     }
-    std::fs::OpenOptions::new()
-        .create(true)
-        .write(true)
-        .truncate(true)
-        .mode(0o600)
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).write(true).truncate(true);
+    // Windows has no mode bits; the file gets the ACL inherited from its directory.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options
         .open(encode_node_utf8(path))
         .map_err(|error| ToolError::new(pi_js_compat::node_fs::node_fs_error(&error, "open", path)))
 }

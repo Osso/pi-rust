@@ -338,7 +338,16 @@ pub(super) async fn read_grep_file_lines(operations: &dyn GrepOperations, file_p
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::process::ExitStatusExt;
+
+    #[cfg(unix)]
+    fn exit_code_status(code: i32) -> std::process::ExitStatus {
+        std::os::unix::process::ExitStatusExt::from_raw(code << 8)
+    }
+
+    #[cfg(windows)]
+    fn exit_code_status(code: u32) -> std::process::ExitStatus {
+        std::os::windows::process::ExitStatusExt::from_raw(code)
+    }
 
     const LOOK_AROUND_ERROR: &str = "rg: regex parse error:\n    (?:(?<=x)foo)\n       ^^^^\nerror: look-around, including look-ahead and look-behind, is not supported";
 
@@ -346,7 +355,7 @@ mod tests {
     /// without it does not; the grep error is the same for both builds. Other errors keep their text.
     #[test]
     fn regex_errors_drop_the_pcre2_suggestion_of_pcre2_builds() {
-        let exit_2 = std::process::ExitStatus::from_raw(2 << 8);
+        let exit_2 = exit_code_status(2);
         let pcre2_build = format!("{LOOK_AROUND_ERROR}{PCRE2_SUGGESTION}\n");
         for stderr in [pcre2_build.as_str(), LOOK_AROUND_ERROR] {
             let error = check_rg_exit(exit_2, stderr, false, 0.0).expect_err("regex error");

@@ -75,11 +75,10 @@ pub fn detached_bash_foreground_cancellation_path(directory: &JsString) -> JsStr
 
 pub fn request_detached_bash_foreground_cancellation(directory: &JsString) -> Result<(), DetachedBashRunnerError> {
     let path = detached_bash_foreground_cancellation_path(directory);
-    OpenOptions::new()
+    private_file_options()
         .create(true)
         .write(true)
         .truncate(true)
-        .mode(0o600)
         .open(encode_node_utf8(&path))
         .map_err(|error| DetachedBashRunnerError::new(pi_js_compat::node_fs::node_fs_error(&error, "open", &path)))?;
     Ok(())

@@ -703,12 +703,27 @@ impl FooterDataProvider {
     }
 }
 
+/// Change stamp compared for equality between polls: modified time, change time, and size.
+#[cfg(unix)]
 fn file_stamp(path: &JsString) -> Option<(f64, f64, f64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = std::fs::metadata(encode_node_utf8(path)).ok()?;
     let modified_ms = metadata.mtime() as f64 * 1000.0 + metadata.mtime_nsec() as f64 / 1_000_000.0;
     let changed_ms = metadata.ctime() as f64 * 1000.0 + metadata.ctime_nsec() as f64 / 1_000_000.0;
     Some((modified_ms, changed_ms, metadata.len() as f64))
+}
+
+/// Windows has no inode change time; the stamp uses last-write and creation times
+/// (100 ns FILETIME ticks) and size. Only equality between polls matters.
+#[cfg(windows)]
+fn file_stamp(path: &JsString) -> Option<(f64, f64, f64)> {
+    use std::os::windows::fs::MetadataExt;
+    let metadata = std::fs::metadata(encode_node_utf8(path)).ok()?;
+    Some((
+        metadata.last_write_time() as f64,
+        metadata.creation_time() as f64,
+        metadata.len() as f64,
+    ))
 }
 
 /// Unsubscribes a branch-change callback on drop.

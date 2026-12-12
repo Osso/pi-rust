@@ -306,11 +306,23 @@ impl CollectorState {
             self.temp_file = state;
             return;
         };
-        match nix::unistd::close(file).map_err(std::io::Error::from) {
+        match close_spill_file(file) {
             Ok(()) => self.temp_file = SpillFile::Closed,
             Err(_) => self.temp_file = SpillFile::Failed,
         }
     }
+}
+
+#[cfg(unix)]
+fn close_spill_file(file: File) -> std::io::Result<()> {
+    nix::unistd::close(file).map_err(std::io::Error::from)
+}
+
+/// Safe Rust cannot observe a Windows `CloseHandle` failure; dropping the file closes the handle.
+#[cfg(windows)]
+fn close_spill_file(file: File) -> std::io::Result<()> {
+    drop(file);
+    Ok(())
 }
 
 fn random_hex_8() -> String {

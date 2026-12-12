@@ -11,11 +11,12 @@ use pi_js_compat::js_json::{self, JsObject, JsString, JsValue};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
+#[cfg(unix)]
+use crate::core::session_control_db::mark_runtime_mailbox_signal_keepalive_installed;
 use crate::core::session_control_db::{
     ControlDbError, PostSupervisorRequestInput, RuntimeMailboxAddress, RuntimeMailboxMessage, SupervisorReplyRoute,
     SupervisorRequestKind, cancel_supervisor_request_by_route, deliver_runtime_mailbox_message,
-    mark_runtime_mailbox_signal_keepalive_installed, post_supervisor_request,
-    read_runtime_mailbox_message_for_delivery, take_runtime_mailbox_messages_for_delivery,
+    post_supervisor_request, read_runtime_mailbox_message_for_delivery, take_runtime_mailbox_messages_for_delivery,
 };
 use crate::core::supervisor_mail as store;
 use crate::supervisor::request_wake::notify_supervisor_request;

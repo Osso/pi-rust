@@ -144,30 +144,53 @@ async fn delete_session_batch(paths: &[JsString], deleted: &mut Vec<JsString>) -
 
 fn spawn_trash(paths: &[JsString]) -> std::io::Result<tokio::process::Child> {
     let arguments: Vec<String> = paths.iter().map(encode_node_utf8).collect();
-    let spawn = |command: &mut tokio::process::Command| {
-        command
-            .arg("--")
-            .args(&arguments)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-    };
-    let result = spawn(&mut tokio::process::Command::from(
-        pi_js_compat::node_child_process::node_command("trash"),
-    ));
+    let result = spawn_trash_command(
+        &mut tokio::process::Command::from(pi_js_compat::node_child_process::node_command("trash")),
+        &arguments,
+    );
+    retry_trash_script(result, &arguments)
+}
+
+fn spawn_trash_command(
+    command: &mut tokio::process::Command,
+    arguments: &[String],
+) -> std::io::Result<tokio::process::Child> {
+    command
+        .arg("--")
+        .args(arguments)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+}
+
+/// Node/libuv uses execvp: an executable text file without a shebang runs under /bin/sh.
+/// Only ENOEXEC selects this path; positional arguments never become shell source.
+#[cfg(unix)]
+fn retry_trash_script(
+    result: std::io::Result<tokio::process::Child>,
+    arguments: &[String],
+) -> std::io::Result<tokio::process::Child> {
     match result {
-        // Node/libuv uses execvp: an executable text file without a shebang runs under /bin/sh.
-        // Only ENOEXEC selects this path; positional arguments never become shell source.
-        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::NOEXEC.raw_os_error()) => spawn(
+        Err(error) if error.raw_os_error() == Some(rustix::io::Errno::NOEXEC.raw_os_error()) => spawn_trash_command(
             tokio::process::Command::from(pi_js_compat::node_child_process::node_command("/bin/sh")).args([
                 "-c",
                 "exec trash \"$@\"",
                 "trash",
             ]),
+            arguments,
         ),
         other => other,
     }
+}
+
+/// Windows has no ENOEXEC script fallback: CreateProcess runs only executable images.
+#[cfg(windows)]
+fn retry_trash_script(
+    result: std::io::Result<tokio::process::Child>,
+    _arguments: &[String],
+) -> std::io::Result<tokio::process::Child> {
+    result
 }
 
 async fn trash_session_files(paths: &[JsString]) -> Option<JsString> {
@@ -221,8 +244,8 @@ fn format_trash_error(status: std::process::ExitStatus, stderr: &[u8]) -> JsStri
 }
 
 fn exit_status_text(status: std::process::ExitStatus) -> String {
-    use std::os::unix::process::ExitStatusExt;
-    if let Some(signal) = status.signal() {
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&status) {
         return rustix::process::Signal::from_named_raw(signal).map_or_else(
             || signal.to_string(),
             |signal| {

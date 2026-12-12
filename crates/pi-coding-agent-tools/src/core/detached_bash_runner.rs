@@ -6,18 +6,17 @@
 use pi_js_compat::js_json::JsValueParts;
 use pi_js_compat::node_fs::exists_sync;
 use std::fmt;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use pi_js_compat::js_json::{self, JsObject, JsString, JsValue, encode_node_utf8};
-use rustix::process::{Pid, Signal, kill_process, kill_process_group};
 use serde::{Deserialize, Serialize};
 
 use crate::core::detached_job_bootstrap::{
-    DetachedPayloadError, GatedDetachedPayloadInput, spawn_gated_detached_payload,
+    DetachedPayloadError, GatedDetachedPayloadInput, private_file_options, require_gated_payload_support,
+    spawn_gated_detached_payload,
 };
 use crate::core::detached_job_control::{
     DetachedJobRuntimeCommand, EnqueueDetachedJobStatusResponseInput, claim_detached_job_runtime_commands,
@@ -37,6 +36,7 @@ use crate::core::session_control_db::{
     FinalizeDetachedJobInput, FinalizeDetachedJobResult, RuntimeMailboxAddress, finalize_detached_job,
 };
 use crate::core::sqlite::ControlDbError;
+use crate::utils::child_process::ChildSignal;
 use crate::utils::iso_time;
 
 pub use crate::core::runtime_process::is_process_identity_alive;
@@ -233,6 +233,8 @@ pub fn launch_detached_bash_runner(
     use crate::core::detached_runner_scope::{
         read_own_cgroup, runner_env_outside_service, runner_invocation_outside_service,
     };
+    // Fail before starting a runner whose payload could never start.
+    require_gated_payload_support()?;
     let cgroup = cgroup.map_or_else(read_own_cgroup, str::to_owned);
     let invocation = get_detached_bash_runner_invocation(
         manifest_path,
@@ -415,7 +417,7 @@ fn read_bash_activation_intent(path: &JsString) -> Result<Option<ProcessIdentity
 }
 
 fn terminate_payload_group(pid: u32, kill_at: &mut Option<f64>) -> Result<(), DetachedBashRunnerError> {
-    signal_payload_group(pid, Signal::TERM)?;
+    signal_payload_group(pid, ChildSignal::TERM)?;
     if kill_at.is_none() {
         *kill_at = Some(pi_js_compat::date::js_now_millis() + PAYLOAD_KILL_GRACE_MS);
     }
@@ -429,7 +431,7 @@ fn cancel_foreground_bash_payload(
     if !exists_sync(cancellation_path) {
         return Ok(None);
     }
-    signal_payload_group(pid, Signal::KILL)?;
+    signal_payload_group(pid, ChildSignal::KILL)?;
     Ok(Some("foreground cancellation".into()))
 }
 
@@ -553,22 +555,34 @@ fn enforce_payload_deadlines(
         terminate_payload_group(payload_pid, kill_at)?;
     }
     if kill_at.is_some_and(|deadline| now >= deadline) {
-        signal_payload_group(payload_pid, Signal::KILL)?;
+        signal_payload_group(payload_pid, ChildSignal::KILL)?;
     }
     Ok(())
 }
 
-fn signal_payload_group(pid: u32, signal: Signal) -> Result<(), DetachedBashRunnerError> {
-    let Ok(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw).ok_or(()) else {
+#[cfg(unix)]
+fn signal_payload_group(pid: u32, signal: ChildSignal) -> Result<(), DetachedBashRunnerError> {
+    let Ok(pid) = i32::try_from(pid)
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+        .ok_or(())
+    else {
         return Ok(());
     };
-    match kill_process_group(pid, signal) {
+    match rustix::process::kill_process_group(pid, signal) {
         Ok(()) => Ok(()),
         Err(rustix::io::Errno::SRCH) => Ok(()),
         Err(error) => Err(DetachedBashRunnerError::new(error.to_string())),
     }
 }
 
+/// Windows never starts a gated payload, so there is no payload group to signal.
+#[cfg(windows)]
+fn signal_payload_group(_pid: u32, _signal: ChildSignal) -> Result<(), DetachedBashRunnerError> {
+    Err(DetachedPayloadError::UnsupportedPlatform.into())
+}
+
+#[cfg(unix)]
 fn is_payload_group_alive(pid: u32) -> Result<bool, DetachedBashRunnerError> {
     let pid = i32::try_from(pid)
         .map_err(|_| DetachedBashRunnerError::new(js_format!("Invalid Bash payload process group ID {}", pid)))?;
@@ -581,6 +595,11 @@ fn is_payload_group_alive(pid: u32) -> Result<bool, DetachedBashRunnerError> {
             error.to_string()
         ))),
     }
+}
+
+#[cfg(windows)]
+fn is_payload_group_alive(_pid: u32) -> Result<bool, DetachedBashRunnerError> {
+    Err(DetachedPayloadError::UnsupportedPlatform.into())
 }
 
 /// Error classification for terminal finalization retries.
@@ -716,7 +735,9 @@ pub fn signal_name(signal: i32) -> Option<JsString> {
 }
 
 /// `terminateForegroundRunner`: signal the process group, then the process.
-pub fn terminate_foreground_runner(pid: u32, signal: Signal) -> Result<(), String> {
+#[cfg(unix)]
+pub fn terminate_foreground_runner(pid: u32, signal: ChildSignal) -> Result<(), String> {
+    use rustix::process::{Pid, kill_process, kill_process_group};
     let Ok(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw).ok_or(()) else {
         return Err(format!("invalid pid {pid}"));
     };
@@ -730,4 +751,13 @@ pub fn terminate_foreground_runner(pid: u32, signal: Signal) -> Result<(), Strin
         Err(rustix::io::Errno::SRCH) => Ok(()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// Windows never launches a detached runner, so there is no runner to terminate.
+#[cfg(windows)]
+pub fn terminate_foreground_runner(pid: u32, _signal: ChildSignal) -> Result<(), String> {
+    Err(format!(
+        "Cannot terminate detached runner {pid}: {}",
+        DetachedPayloadError::UnsupportedPlatform
+    ))
 }
