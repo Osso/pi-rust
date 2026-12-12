@@ -1,6 +1,7 @@
 """Prune only superseded versions of one cargo unit, never other units of the crate."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -12,11 +13,19 @@ prune = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(prune)
 
 
-def make_unit(build: Path, crate: str, hash_: str, fingerprint: str, age_hours: float) -> Path:
+def make_unit(build: Path, crate: str, hash_: str, fingerprint: str, age_hours: float, **metadata) -> Path:
     directory = build / crate / hash_
     (directory / "fingerprint").mkdir(parents=True)
     (directory / "out").mkdir()
-    (directory / "fingerprint" / fingerprint).write_text("{}")
+    unit = {
+        "path": 1116993682090705338,
+        "target": 9442126953582868550,
+        "profile": 16880194347855422523,
+        "features": '["full", "visit"]',
+        "compile_kind": 0,
+        "rustflags": [],
+    }
+    (directory / "fingerprint" / fingerprint).write_text(json.dumps(unit | metadata))
     (directory / "out" / "binary").write_bytes(b"x" * 10)
     stamp = time.time() - age_hours * 3600
     for path in [*directory.rglob("*"), directory]:
@@ -25,6 +34,35 @@ def make_unit(build: Path, crate: str, hash_: str, fingerprint: str, age_hours: 
 
 
 class PruneBuildDir(unittest.TestCase):
+    def test_keeps_distinct_build_variants_with_the_same_fingerprint_filename(self):
+        with tempfile.TemporaryDirectory() as root:
+            build = Path(root)
+            variants = [
+                {"path": 3368678581852073776},
+                {"features": '["full", "visit", "visit-mut"]'},
+                {"profile": 8803},
+                {"target": 11103975901103234717},
+                {"compile_kind": 1},
+                {"rustflags": ["-C", "target-cpu=native"]},
+            ]
+            active = [
+                make_unit(build, "syn", f"{i:016x}", "lib-syn.json", 3, **fields)
+                for i, fields in enumerate(variants)
+            ]
+            make_unit(build, "syn", "a" * 16, "lib-syn.json", 4, deps=[[42, "quote", False, 10]])
+            current = make_unit(build, "syn", "b" * 16, "lib-syn.json", 0, deps=[[42, "quote", False, 11]])
+            prune.prune_build_dir(build, time.time() - 3600)
+            self.assertCountEqual((build / "syn").iterdir(), [*active, current])
+
+    def test_keeps_build_script_outputs_without_unit_identity(self):
+        with tempfile.TemporaryDirectory() as root:
+            build = Path(root)
+            name = "run-build-script-build-script-build.json"
+            for digit in "ab":
+                make_unit(build, "bindgen", digit * 16, name, 3, target=0, path=0, profile=0, features="")
+            self.assertEqual(prune.prune_build_dir(build, time.time() - 3600), 0)
+            self.assertEqual(len(list((build / "bindgen").iterdir())), 2)
+
     def test_keeps_old_test_binaries_of_a_crate_whose_lib_was_rebuilt(self):
         with tempfile.TemporaryDirectory() as root:
             build = Path(root)

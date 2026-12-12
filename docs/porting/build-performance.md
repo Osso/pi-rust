@@ -8,6 +8,10 @@ With warm incremental caches, `-j4`, and no dependency rebuilds, a one-literal e
 
 Use the targeted check for repeated type-only feedback. When a behavior test is needed, run it directly instead of checking first. This single warm edit does not establish a cold-build speedup or justify a linker change.
 
+## Cargo cache cleanup
+
+`scripts/prune-stale-build-dirs.py` keeps the newest build for each fingerprint name, source path, target, profile, feature set, compilation kind and Rust flags. An older build with the same variant is eligible for removal after 60 idle minutes. The script keeps unidentified builds, including build-script outputs with a zero target. Run `python3 -B scripts/test_prune_stale_build_dirs.py` to check retention without pruning a live cache.
+
 ## Incremental compilation
 
 **Disabled again (user decision 2026-12-04).** `.cargo/config.toml` sets `incremental = false`. On 2026-12-04 `target/debug` held 275 GiB (29 GiB incremental, 239 GiB stale test binaries), and free disk fell to 139 GiB. The trade-off is slower edit loops, as the table below shows. Set `CARGO_INCREMENTAL=1` for one command when a hot loop needs it.

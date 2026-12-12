@@ -4,13 +4,10 @@
 Cargo keeps one `<profile>/build/<crate>/<hash>` dir per compilation unit
 (lib, each test or bench target, build script) and per feature/flag set, and
 never deletes old ones, so the shared target dirs grow by tens of GiB a day.
-A hash dir is removed when another hash of the same unit (same fingerprint
-name, for example `test-integration-test-suite_core.json`) is newer and the dir
-was not touched for `--idle-minutes` (default 60). Different units of one
-crate are never compared: they are all live (a running test suite execs them).
-A dir without a fingerprint is kept. A build that still needs a
-removed dir rebuilds it. A profile whose cargo lock is held (a build is
-running) is skipped; the lock is held while pruning so no build starts.
+Remove an idle hash directory only when a newer build of the same variant
+exists. A fingerprint name alone cannot distinguish package versions, features,
+profiles or compiler flags. Keep directories without an identifiable variant.
+Skip busy profiles and hold their cargo locks while pruning.
 
 Usage: scripts/prune-stale-build-dirs.py [--idle-minutes N] [target dirs...]
 Default target dirs: target/refactor, target/verify, target.
@@ -18,6 +15,7 @@ Default target dirs: target/refactor, target/verify, target.
 import argparse
 import contextlib
 import fcntl
+import json
 import os
 import re
 import shutil
@@ -55,12 +53,23 @@ def tree_size(path: Path) -> int:
     return total
 
 
+UNIT_FIELDS = ("path", "target", "profile", "features", "compile_kind", "rustflags")
+
+
 def unit_key(hash_dir: Path) -> tuple[str, ...]:
-    """The compilation unit a hash dir builds: its fingerprint `*.json` names."""
-    try:
-        return tuple(sorted(f.name for f in (hash_dir / "fingerprint").iterdir() if f.suffix == ".json"))
-    except FileNotFoundError:
-        return ()
+    """Group rebuilds of one variant even when dependency hashes or timestamps change."""
+    keys = []
+    for path in sorted((hash_dir / "fingerprint").glob("*.json")):
+        try:
+            data = json.loads(path.read_bytes())
+            if not data["target"]:  # Cargo omits unit identity on build-script outputs.
+                return ()
+            variant = [data[field] for field in UNIT_FIELDS]
+            keys.append(json.dumps([path.name, variant]))
+        except (FileNotFoundError, ValueError, KeyError, TypeError) as error:
+            print(f"kept {hash_dir}: cannot identify {path.name}: {error}")
+            return ()
+    return tuple(keys)
 
 
 def prune_build_dir(build: Path, cutoff: float) -> int:
