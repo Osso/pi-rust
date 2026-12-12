@@ -9,7 +9,7 @@ This specification covers `packages/coding-agent/src/core/context-usage-estimate
 - [x] If qualifying usage follows the latest compaction, use the ordinary context estimate for the messages.
 - [x] Ignore zero-usage assistant messages when searching for a valid post-compaction usage anchor.
 - [x] Do not copy the full session branch or agent message list to calculate live session usage.
-- [ ] For the selected child footer, borrow the saved branch entries for the usage estimate. Do not clone unrelated branch metadata. The rebuilt context messages remain owned.
+- [x] For the selected child footer, borrow the saved branch entries for the usage estimate. Do not clone unrelated branch metadata. The rebuilt context messages remain owned.
 
 ## How it works
 
@@ -31,7 +31,7 @@ This specification covers `packages/coding-agent/src/core/context-usage-estimate
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_uses_post_compaction_usage_and_skips_zero_usage_tail`
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_ignores_preceding_compaction_and_failed_post_compaction_replies`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests/viewed_child_models.rs::viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply`
-- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests/viewed_child_models.rs::viewed_child_footer_skips_non_context_payloads` — Linux-only regression test. It checks that eight 1 MiB custom metadata entries contribute zero tokens and that peak RSS grows by less than 8,192 KiB after fixture setup in an isolated test process. It does not measure the cost of rebuilding context messages.
+- `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests/viewed_child_models.rs::viewed_child_footer_skips_non_context_payloads` — Linux-only regression test. It checks that two 4 MiB custom metadata entries contribute zero tokens and that peak RSS grows by less than 8,192 KiB after fixture setup in an isolated test process. It does not measure the cost of rebuilding context messages.
 - `crates/pi-coding-agent/tests/agent_session/part_4.rs::context_usage_reads_the_anchor_without_copying_history` — `get_context_usage` returns 25,001 tokens from a usage anchor and a trailing user message, with eight large earlier user messages and no compaction.
 - `crates/pi-coding-agent/tests/agent_session/part_4.rs::context_usage_does_not_decode_large_imported_user_payloads` — `estimate_branch_context_tokens` returns 2,097,152 tokens with and without compaction for a large imported user message and no assistant usage. It does not cover imported assistant bodies or the full session path.
 
@@ -39,7 +39,7 @@ The two `part_4.rs` tests run only on Linux and require less than 8,192 KiB of p
 
 ## Known gaps (current cycle)
 
-- [ ] Verify the selected child footer’s metadata-only memory regression.
+- Rebuilding context still materializes the messages that belong in the context.
 
 ## Out of scope
 

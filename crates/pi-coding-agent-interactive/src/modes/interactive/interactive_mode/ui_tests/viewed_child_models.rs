@@ -105,9 +105,12 @@ async fn viewed_child_footer_skips_non_context_payloads() {
             );
             let (mode, _terminal, _faux, _temp) = build_mode_with_store(store).await;
             let mut manager = SessionManager::in_memory(Some(mode.session().cwd()), None).unwrap();
-            for _ in 0..8 {
+            for _ in 0..2 {
                 manager
-                    .append_custom_entry(&"metadata".into(), Some(JsValue::String("x".repeat(1_048_576).into())))
+                    .append_custom_entry(
+                        &"metadata".into(),
+                        Some(JsValue::String("x".repeat(4 * 1_048_576).into())),
+                    )
                     .unwrap();
             }
             *mode.child_view.borrow_mut() = Some(ChildAgentView {

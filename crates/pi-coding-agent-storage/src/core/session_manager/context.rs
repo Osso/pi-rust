@@ -91,13 +91,10 @@ pub(super) fn record_timestamp_millis(timestamp: &JsString) -> Option<i64> {
         .and_then(|text| pi_js_compat::date::date_parse_millis(&text))
 }
 
-pub(super) fn context_projection_fields(
-    entry_type: &JsString,
-    object: &JsObject,
-) -> Option<(&'static str, &'static [&'static str])> {
+fn context_projection_fields(entry_type: &JsString) -> Option<(&'static str, &'static [&'static str])> {
     let projection: (&str, &[&str]) = if entry_type == "custom_message" {
         ("custom", &["customType", "content", "display", "details"])
-    } else if entry_type == "branch_summary" && object.get("summary").is_some_and(pi_js_compat::js_json::is_truthy) {
+    } else if entry_type == "branch_summary" {
         ("branchSummary", &["summary", "fromId"])
     } else if entry_type == "compaction" {
         (
@@ -114,8 +111,12 @@ pub(super) fn message_from_context_entry(entry: &SessionEntry) -> Option<AgentMe
     if let Some(message) = entry.message() {
         return Some(message.into_owned());
     }
+    let kind = entry.entry_type();
+    let (role, fields) = context_projection_fields(&kind)?;
     let object = entry.object();
-    let (role, fields) = context_projection_fields(&entry.entry_type(), &object)?;
+    if kind == "branch_summary" && !object.get("summary").is_some_and(pi_js_compat::js_json::is_truthy) {
+        return None;
+    }
     let mut message = JsObject::new();
     message.insert("role".into(), JsValue::String(role.into()));
     for key in fields {
