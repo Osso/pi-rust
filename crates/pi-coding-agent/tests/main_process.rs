@@ -46,5 +46,9 @@ mod restart_batches;
 #[path = "main_process/child_pyrun_recovery.rs"]
 mod child_pyrun_recovery;
 
+#[cfg(unix)]
+#[path = "main_process/child_assignment_recovery.rs"]
+mod child_assignment_recovery;
+
 use support_1::*;
 use support_2::*;
