@@ -1,12 +1,13 @@
 # Readonly session manager
 
-Common-pin `core/readonly-session-manager.ts` returns a live session view with isolated object reads. It is the approved prerequisite for [footer overrides](footer-data-provider.md). [Mapping](../porting/traceability/readonly-session-manager.md).
+`ReadonlySessionManager` provides a live session view with isolated reads, including for [footer overrides](footer-data-provider.md). [Mapping](../porting/traceability/readonly-session-manager.md).
 
 ## What it must do
 
 - [x] Reads observe current underlying session state, not a constructor-time copy.
 - [x] Entries, headers, branches, context entries and tree nodes are owned snapshots; edits to returned data cannot mutate session storage.
-- [x] Expose all21 frozen methods, including the explicit set/clear goal mutators, without exposing the backing mutex or structural session mutators.
+- [x] Allow explicit set/clear goal operations without exposing the backing mutex or structural session mutators.
+- [x] `search_history()` returns an owned search snapshot and its context IDs from the same session state. It returns `None` if the session has no nonempty file path. See [history search](search-current-session-history.md).
 - [x] Propagate original goal/storage Result errors without reclassification; the invalid-database wrapper test compares complete error values.
 
 ## How it works
@@ -21,6 +22,7 @@ Common-pin `core/readonly-session-manager.ts` returns a live session view with i
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/readonly_session_manager.rs`
+- [History search tests](search-current-session-history.md#tests-asserting-this-spec) cover the persisted-session requirement and snapshot results through the tool.
 
 ## Known gaps (current cycle)
 

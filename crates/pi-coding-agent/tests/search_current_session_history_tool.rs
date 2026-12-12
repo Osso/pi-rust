@@ -277,22 +277,27 @@ fn write_compacted_history(path: &std::path::Path) {
 }
 
 #[cfg(target_os = "linux")]
-#[tokio::test]
-async fn bounded_search_skips_large_excluded_ancestors() {
+fn run_peak_probe(marker: &str) -> bool {
     // The peak RSS counter is process-wide. Do not measure the rest of suite_session_1.
     const PROBE: &str = "PI_BOUNDED_HISTORY_PEAK";
-    if std::env::var_os(PROBE).is_none() {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
-            .env(PROBE, "1")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&child.stderr);
-        assert!(
-            child.status.success() && stderr.contains("bounded history peak:"),
-            "{stderr}"
-        );
-        eprint!("{stderr}");
+    if std::env::var_os(PROBE).is_some() {
+        return true;
+    }
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+        .env(PROBE, "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&child.stderr);
+    assert!(child.status.success() && stderr.contains(marker), "{stderr}");
+    eprint!("{stderr}");
+    false
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bounded_search_skips_large_excluded_ancestors() {
+    if !run_peak_probe("bounded history peak:") {
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -327,20 +332,7 @@ async fn peak_search_skips_retained_custom_entries() {
     const RETAINED_CUSTOM_ENTRIES: usize = 32;
     const RETAINED_CUSTOM_NUMBERS: usize = 8192;
     const RETAINED_CUSTOM_MAX_PEAK_GROWTH_KIB: u64 = 8 * 1024;
-    // The peak RSS counter is process-wide. Do not measure the rest of suite_session_1.
-    const PROBE: &str = "PI_RETAINED_CUSTOM_PEAK";
-    if std::env::var_os(PROBE).is_none() {
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
-            .env(PROBE, "1")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&child.stderr);
-        assert!(
-            child.status.success() && stderr.contains("retained custom peak:"),
-            "{stderr}"
-        );
-        eprint!("{stderr}");
+    if !run_peak_probe("retained custom peak:") {
         return;
     }
     let (_temp_dir, mut manager) = manager_fixture();
@@ -357,7 +349,12 @@ async fn peak_search_skips_retained_custom_entries() {
             .expect("append custom entry");
     }
     let neighbor_id = manager
-        .append_message(user_message("neighbor tail", 2))
+        .append_custom_message_entry(
+            &"peak-probe".into(),
+            pi_agent_core::harness::messages::CustomMessageContent::Text("neighbor tail".into()),
+            true,
+            None,
+        )
         .expect("append neighbor");
     manager
         .append_compaction(
@@ -409,6 +406,7 @@ async fn peak_search_skips_retained_custom_entries() {
     assert_eq!(entries[1]["matched"], json!(false));
     assert_eq!(entries[1]["compacted"], json!(false));
     assert_eq!(entries[1]["content"], json!("neighbor tail"));
+    assert_eq!(entries[1]["role"], json!("custom"));
     assert!(
         growth < RETAINED_CUSTOM_MAX_PEAK_GROWTH_KIB,
         "retained custom entries grew peak RSS by {growth} KiB"

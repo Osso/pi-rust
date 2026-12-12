@@ -1,17 +1,17 @@
 # Session history search
 
-`search_current_session_history` searches the persisted active branch for the current session. Child agents also receive `search_parent_session_history`, which searches their direct parent session. The pinned TypeScript source is `packages/coding-agent/src/core/tools/search-current-session-history.ts`.
+`search_current_session_history` searches the persisted active branch for the current session. Child agents also receive `search_parent_session_history`, which searches their direct parent session.
 
 ## What it must do
 
 ### Search sources and matches
 - [x] Search only the active branch of the current session or the direct parent's persisted session. Parent search reads the file-owned leaf ancestry directly, without loading the parent into the child runtime.
 - [x] Require a persisted current session. Require child identity and a persisted parent session for parent search.
-- [x] Match user/assistant text, non-search tool names and arguments, non-search tool results, bash command/output, custom-message content, and summary text. Exclude thinking, signatures, images, and calls/results from either history-search tool.
+- [x] Match user/assistant text, non-search tool names and arguments, non-search tool results, bash command/output, `custom_message` content, and summary text. Exclude `custom` records, thinking, signatures, images, and calls/results from either history-search tool.
 - [x] Match hosted search queries, result titles and URLs in persisted assistant content. Exclude opaque provider result tokens from indexing and from matched and neighboring result entries.
 - [x] Return full matched entries and optional neighboring searchable entries, replacing hosted tool blocks with their summaries. Apply time bounds before selecting neighbors.
 - [x] Return current-session `compacted` flags. Omit `compacted` for parent entries because the child runtime does not know the parent's context set.
-- [x] (2026-12-12) Capture current branch records and context IDs in one snapshot without copying loaded `custom` payloads. `custom_message` remains searchable. Continue into file history from the parent of the oldest loaded record even when that record is not searchable. `peak_search_skips_retained_custom_entries` requires less than 8 MiB of Linux peak RSS growth with 32 retained custom arrays of 8,192 numbers each.
+- [x] (2026-12-12) Use one snapshot for the loaded branch and context IDs. Do not copy loaded `custom` payloads. Continue into file history from the parent of the oldest loaded record, even if that record is `custom`.
 
 ### Bounds, limits, and cursors
 - [x] Trim the literal query and search case-insensitively. Reject an empty query.
@@ -31,7 +31,7 @@
 
 - [Session history storage integration](../porting/traceability/session-storage-integration.md)
 - [Session archive proof limits](../porting/session-archive-history-proof.md)
-- [Current-pin traceability](../porting/traceability/search-current-session-history.md)
+- [Implementation traceability](../porting/traceability/search-current-session-history.md)
 
 ## Implementation inventory
 
@@ -47,6 +47,7 @@
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs::hosted_search_results_are_searchable_after_reopening_transcript` — mixed old and new records, reopened context, matching titles/queries/URLs, and summary-only output with opaque token exclusion for matches and neighbors.
 
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs` — `applies_inclusive_date_bounds_and_keeps_unbounded_results_chronological`, `caps_limits_and_scopes_newest_first_cursors_to_query_and_bounds`, `bounded_cursor_stays_on_the_next_older_matches_after_an_append`, `neighboring_context_stays_inside_date_bounds`, and `rejects_invalid_date_bounds_and_reversed_ranges` cover the date-bounds contract.
+- Linux native test `search_current_session_history_tool::peak_search_skips_retained_custom_entries` checks a file-backed match marked compacted, a loaded neighbor marked not compacted, and less than 8 MiB of peak RSS growth with 32 retained `custom` arrays of 8,192 numbers each.
 - Linux native test `search_current_session_history_tool::bounded_search_skips_large_excluded_ancestors` checks peak memory, logical bytes read, and matches across retained and file-backed history.
 - `page_rejects_a_truncated_or_replaced_neighbor` checks that a missing neighbor or changed ID at a selected position fails the search instead of returning a partial page.
 - Linux unit test `oldest_page_and_neighbors_do_not_rescan_parent_history` checks logical bytes read for the oldest page of a plain parent transcript and verifies cursor continuation.

@@ -2,6 +2,8 @@
 
 Frozen source: `packages/coding-agent/src/core/tools/search-current-session-history.ts` at `4f9e6f8a4` ([lock](../source-lock.json)). Rust: `crates/pi-coding-agent-tools/src/core/tools/search_current_session_history.rs`. Contract: [spec](../../specs/search-current-session-history.md).
 
+The frozen-source comparisons below are historical, not current verification requirements. See the page-read and snapshot notes for current behavior.
+
 | Source symbol/branch | Rust | Proof |
 |---|---|---|
 | schema, description, label/name, snippet/guidelines, parallel mode | `parameters`, constants, definition | frozen `history:definition` exact JSON differential |
@@ -53,7 +55,7 @@ Do not treat earlier `4f9e6f8a4` history-search evidence as proof for this delta
 
 ## Runtime progress at `0da55c1d3`
 
-The frozen tools await transcript I/O. Both Rust history tools now run the reverse scan and search on the blocking pool. Current-session search captures the branch, file path, and context IDs before the handoff. `blocking_session_scans::history_scan_allows_runtime_progress` blocks opening a compacted transcript with a Linux file lease. It checks that another task on the same runtime can release the reader before the tool returns the compacted match.
+The frozen tools await transcript I/O. Both Rust history tools now run the reverse scan and search on the blocking pool. Current-session search captures its snapshot before the handoff. `blocking_session_scans::history_scan_allows_runtime_progress` blocks opening a compacted transcript with a Linux file lease. It checks that another task on the same runtime can release the reader before the tool returns the compacted match.
 
 ## Streaming search (2026-12-03)
 
@@ -66,3 +68,9 @@ Each request indexes the search order during a single reverse walk. The page rea
 - `oldest_page_and_neighbors_do_not_rescan_parent_history` measures first-page logical reads on a plain parent transcript and checks a continuation page.
 - `bounded_search_skips_large_excluded_ancestors` checks peak memory and logical reads for bounded search in a compacted current session.
 - `parent_search_paginates_oldest_archive_pages_and_skips_inactive_branch` checks two archived parent pages, neighbors, inactive-branch exclusion, and preservation of the archive without restoring a sibling JSONL file. The single decompression per request that reads an archive follows from the code path; this test does not count decompressions.
+
+## Current-session snapshot (`46bfdf2dd`)
+
+`ReadonlySessionManager::search_history` takes one lock. `HistorySession::current_snapshot` records the transcript path and the parent of the oldest loaded record before excluding `custom` records from the copied branch. It derives context IDs from the unfiltered branch without copying context payloads. `custom_message` records remain searchable. The scan uses the captured parent to continue into persisted history.
+
+`peak_search_skips_retained_custom_entries` checks ancestry past an oldest loaded `custom` record, the `compacted` flags for a file-backed match and a loaded neighbor, and peak RSS growth. It does not test concurrent snapshot consistency.
