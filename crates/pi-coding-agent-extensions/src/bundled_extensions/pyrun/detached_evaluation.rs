@@ -58,10 +58,7 @@ use foreground_observer::{ForegroundObserver, ForegroundStep, watch_pyrun_artifa
 pub(super) use json_lines::{JsonLineCursor, read_json_line_chunk};
 use json_lines::{JsonLineReadResult, read_new_json_lines};
 use restore::{RestoredRunner, restore_child_pyrun_runner, restore_foreground_pyrun_runner};
-use results::{
-    detached_result, format_durable_pyrun_result, format_lost_pyrun_runtime, format_pyrun_artifact_result,
-    format_terminal_agent_error,
-};
+use results::{detached_result, format_durable_pyrun_result, format_lost_pyrun_runtime, format_terminal_agent_error};
 
 const ARTIFACT_POLL_MS: u64 = 1_000;
 const ARTIFACT_READ_BYTE_LIMIT: usize = 1_048_576;
@@ -614,11 +611,20 @@ async fn finish_restored_evaluation(
         RestoredRunner::Aborted(agent) => {
             return Ok(format_terminal_agent_error(&input.params, &agent));
         }
-        RestoredRunner::Terminal { records, result } => {
-            return format_pyrun_artifact_result(&input.params, *result, &records);
+        RestoredRunner::Terminal {
+            progress,
+            truncated,
+            result,
+        } => {
+            return Ok(format_durable_pyrun_result(
+                &input.params,
+                *result,
+                &progress,
+                truncated,
+            ));
         }
-        RestoredRunner::Lost(records, output_path) => {
-            return format_lost_pyrun_runtime(&input.params, &records, &output_path);
+        RestoredRunner::Lost(progress, output_path) => {
+            return Ok(format_lost_pyrun_runtime(&input.params, &progress, &output_path));
         }
         RestoredRunner::Detached { output_path } => {
             let job_id = input.agent_id.clone().unwrap_or_default();

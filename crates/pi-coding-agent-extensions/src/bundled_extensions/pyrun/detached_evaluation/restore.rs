@@ -23,62 +23,102 @@ pub(super) fn read_pyrun_manifest_candidate(
     }))
 }
 
-pub(super) fn read_complete_artifact_records(path: &JsString) -> Result<Vec<Value>, JsString> {
-    if !exists_sync(path) {
-        return Ok(Vec::new());
-    }
-    // readFileSync(path, "utf8")
-    let bytes = std::fs::read(js_json::encode_node_utf8(path)).map_err(|error| error.to_string())?;
-    let text = String::from_utf8_lossy(&bytes);
-    let Some(last_newline) = text.rfind('\n') else {
-        return Ok(Vec::new());
+pub(super) fn visit_complete_artifact_records(
+    path: &JsString,
+    mut visit: impl FnMut(Value) -> Result<(), HandlerError>,
+) -> Result<(), HandlerError> {
+    use std::io::{BufRead, BufReader, Read};
+    let io_error = |error: std::io::Error| HandlerError::new(error.to_string());
+    let file = match std::fs::File::open(js_json::encode_node_utf8(path)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(io_error(error)),
     };
-    let mut records = Vec::new();
-    for line in text[..last_newline].split('\n').filter(|line| !line.is_empty()) {
-        records.push(js_json::parse_lossless(line).map_err(pi_js_compat::js_json::JsonParseError::into_message)?);
+    let size = file.metadata().map_err(io_error)?.len();
+    let mut reader = BufReader::new(file.take(size));
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        reader.read_until(b'\n', &mut line).map_err(io_error)?;
+        if line.pop() != Some(b'\n') {
+            return Ok(());
+        }
+        if !line.is_empty() {
+            let record = js_json::parse_lossless(String::from_utf8_lossy(&line).as_ref())
+                .map_err(|error| HandlerError::new(error.into_message()))?;
+            visit(record)?;
+        }
     }
-    Ok(records)
 }
 
-fn restore_terminal_pyrun_result(records: &[Value]) -> Result<Option<CanonicalPyrunEvalResult>, JsString> {
-    let mut terminal = None;
-    for record in records {
-        if record
-            .get("kind")
-            .and_then(Value::as_string)
-            .is_some_and(|kind| kind == "progress" || kind == "truncation")
-        {
-            continue;
-        }
-        if terminal.is_some() {
-            return Err("Pyrun output artifact contains multiple terminal records".into());
-        }
-        terminal = Some(match record.get("kind").and_then(Value::as_string) {
-            Some(kind) if kind == "result" => {
-                js_json::from_value(&record.get("result").cloned().unwrap_or(Value::Null))
-                    .map_err(|error| error.to_string())?
+struct Replay {
+    progress: PyrunProgressReporter,
+    truncated: bool,
+    terminal: Option<Value>,
+    duplicate: bool,
+}
+
+fn replay_artifact(path: &JsString) -> Result<Replay, HandlerError> {
+    let mut replay = Replay {
+        progress: create_pyrun_progress_reporter(None),
+        truncated: false,
+        terminal: None,
+        duplicate: false,
+    };
+    visit_complete_artifact_records(path, |record| {
+        match record.get("kind").and_then(Value::as_string) {
+            Some(kind) if kind == "progress" => {
+                replay
+                    .progress
+                    .report(&super::super::runner::CanonicalPyrunProgressUpdate {
+                        raw: record["update"].clone(),
+                    })?;
             }
-            _ => CanonicalPyrunEvalResult {
-                approval: None,
-                console: None,
-                error: record.get("error").and_then(Value::as_string).cloned(),
-                executed: None,
-                result_type: "error".into(),
-                value: None,
-                raw: None,
-            },
-        });
+            Some(kind) if kind == "truncation" => replay.truncated = true,
+            _ if replay.terminal.is_some() => replay.duplicate = true,
+            _ => replay.terminal = Some(record),
+        }
+        Ok(())
+    })?;
+    Ok(replay)
+}
+
+// Parse every complete line before reporting a result-shape or duplicate-terminal error.
+fn restore_terminal(replay: Replay, record: Value) -> Result<RestoredRunner, HandlerError> {
+    let is_result = record
+        .get("kind")
+        .and_then(Value::as_string)
+        .is_some_and(|kind| kind == "result");
+    let result = if is_result {
+        js_json::from_value(record.get("result").unwrap_or(&Value::Null))
+            .map_err(|error| HandlerError::new(error.to_string()))?
+    } else {
+        CanonicalPyrunEvalResult {
+            error: record.get("error").and_then(Value::as_string).cloned(),
+            result_type: "error".into(),
+            ..Default::default()
+        }
+    };
+    if replay.duplicate {
+        return Err(HandlerError::new(
+            "Pyrun output artifact contains multiple terminal records",
+        ));
     }
-    Ok(terminal)
+    Ok(RestoredRunner::Terminal {
+        progress: replay.progress,
+        truncated: replay.truncated && is_result,
+        result: Box::new(result),
+    })
 }
 
 pub(super) enum RestoredRunner {
     Aborted(Box<AgentNode>),
     Terminal {
-        records: Vec<Value>,
+        progress: PyrunProgressReporter,
+        truncated: bool,
         result: Box<CanonicalPyrunEvalResult>,
     },
-    Lost(Vec<Value>, JsString),
+    Lost(PyrunProgressReporter, JsString),
     /// The call already detached: its live runner belongs to a background job.
     Detached {
         output_path: JsString,
@@ -190,12 +230,9 @@ fn restore_matching_runner(
     job_id: &JsString,
 ) -> Result<RestoredRunner, HandlerError> {
     let manifest = &candidate.manifest.data;
-    let records = read_complete_artifact_records(&manifest.artifacts.output_path).map_err(HandlerError::new)?;
-    if let Some(terminal) = restore_terminal_pyrun_result(&records).map_err(HandlerError::new)? {
-        return Ok(RestoredRunner::Terminal {
-            records,
-            result: Box::new(terminal),
-        });
+    let mut replay = replay_artifact(&manifest.artifacts.output_path)?;
+    if let Some(record) = replay.terminal.take() {
+        return restore_terminal(replay, record);
     }
     if let Some(error) = read_foreground_pyrun_runner_error(&candidate.manifest_path, &manifest.activation_path)? {
         fail_foreground_pyrun_runner(
@@ -206,7 +243,7 @@ fn restore_matching_runner(
     }
     if !is_process_identity_alive(&manifest.runner_process_identity) {
         return Ok(RestoredRunner::Lost(
-            records,
+            replay.progress,
             candidate.manifest.data.artifacts.output_path,
         ));
     }

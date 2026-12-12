@@ -39,33 +39,6 @@ pub(super) fn format_terminal_agent_error(params: &PyrunEvalParams, agent: &Agen
     }
 }
 
-pub(super) fn format_pyrun_artifact_result(
-    params: &PyrunEvalParams,
-    result: CanonicalPyrunEvalResult,
-    records: &[Value],
-) -> Result<AgentToolResult, HandlerError> {
-    let reporter = create_pyrun_progress_reporter(None);
-    for record in records {
-        if record.get("kind").and_then(Value::as_string) == Some(&JsString::from("progress")) {
-            reporter.report(&super::super::runner::CanonicalPyrunProgressUpdate {
-                raw: record["update"].clone(),
-            })?;
-        }
-    }
-    let has_truncated_progress = records
-        .iter()
-        .any(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("truncation")))
-        && records
-            .iter()
-            .any(|record| record.get("kind").and_then(Value::as_string) == Some(&JsString::from("result")));
-    Ok(format_durable_pyrun_result(
-        params,
-        result,
-        &reporter,
-        has_truncated_progress,
-    ))
-}
-
 pub(super) fn format_durable_pyrun_result(
     params: &PyrunEvalParams,
     result: CanonicalPyrunEvalResult,
@@ -81,9 +54,9 @@ pub(super) fn format_durable_pyrun_result(
 
 pub(super) fn format_lost_pyrun_runtime(
     params: &PyrunEvalParams,
-    records: &[Value],
+    progress: &PyrunProgressReporter,
     output_path: &JsString,
-) -> Result<AgentToolResult, HandlerError> {
+) -> AgentToolResult {
     let error = "Pyrun runner exited before producing a result.";
     let result = CanonicalPyrunEvalResult {
         approval: None,
@@ -94,7 +67,7 @@ pub(super) fn format_lost_pyrun_runtime(
         value: None,
         raw: None,
     };
-    let mut formatted = format_pyrun_artifact_result(params, result, records)?;
+    let mut formatted = format_streamed_pyrun_eval_result(params, result, progress);
     for item in &mut formatted.content {
         if let TextOrImageContent::Text(text) = item {
             text.text.push_str(js_format!("\nPreserved output: {}", output_path));
@@ -104,5 +77,5 @@ pub(super) fn format_lost_pyrun_runtime(
         details.insert("outputPath".into(), Value::String(output_path.to_owned()));
         details.insert("type".into(), Value::String("lost_runtime".to_owned().into()));
     }
-    Ok(formatted)
+    formatted
 }
