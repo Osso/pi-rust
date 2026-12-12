@@ -1,7 +1,38 @@
 use super::*;
 use serde_json::json;
-use std::io::Write;
 
+fn parent_source(file: &tempfile::NamedTempFile) -> HistorySearchSource {
+    HistorySearchSource {
+        kind: SearchSourceKind::ParentSession,
+        session: HistorySession::Parent {
+            path: file.path().to_str().unwrap().into(),
+        },
+        context_entry_ids: None,
+    }
+}
+
+#[test]
+fn page_rejects_a_truncated_or_replaced_neighbor() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let source = parent_source(&file);
+    let params = serde_json::from_value(json!({"query":"needle", "context_entries":1})).unwrap();
+    let options = parse_search_options(PARENT_NAME, &params).unwrap();
+    let hit = r#"{"type":"message","id":"m1","parentId":null,"message":{"role":"user","content":"needle"}}"#;
+    let neighbor = r#"{"type":"message","id":"m2","parentId":"m1","message":{"role":"user","content":"context"}}"#;
+    for replacement in [String::new(), neighbor.replace("m2", "m9")] {
+        std::fs::write(file.path(), format!("{hit}\n{neighbor}\n")).unwrap();
+        let indexed = index_searchable_entries(&source, &options).unwrap();
+        let page = select_page(&find_match_indexes(&indexed.entries), &options, false);
+        std::fs::write(file.path(), format!("{hit}\n{replacement}\n")).unwrap();
+        let error = read_page_entries(&source, indexed, &options, &page).unwrap_err();
+        assert_eq!(
+            error.message,
+            "search_parent_session_history entries disappeared from history during the search"
+        );
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn logical_reads() -> u64 {
     std::fs::read_to_string("/proc/thread-self/io")
         .unwrap()
@@ -12,7 +43,9 @@ fn logical_reads() -> u64 {
         .unwrap()
 }
 
+#[cfg(target_os = "linux")]
 fn seed_history(file: &mut std::fs::File) {
+    use std::io::Write;
     let mut parent: Option<String> = None;
     let padding = "x".repeat(64 * 1024);
     for n in 0..130 {
@@ -30,18 +63,13 @@ fn seed_history(file: &mut std::fs::File) {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn oldest_page_and_neighbors_do_not_rescan_parent_history() {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     seed_history(file.as_file_mut());
     let size = file.as_file().metadata().unwrap().len();
-    let source = HistorySearchSource {
-        kind: SearchSourceKind::ParentSession,
-        session: HistorySession::Parent {
-            path: file.path().to_str().unwrap().into(),
-        },
-        context_entry_ids: None,
-    };
+    let source = parent_source(&file);
     let mut params: SearchCurrentSessionHistoryParams = serde_json::from_value(json!({
         "query":"needle", "limit":1, "context_entries":1
     }))
