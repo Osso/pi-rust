@@ -50,7 +50,7 @@ use crate::utils::diagnostics::{
     format_thrown_value,
 };
 use crate::utils::event_stream::{
-    AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
+    AssistantMessageEventSender, AssistantMessageEventStream, paced_assistant_message_event_stream,
 };
 use crate::utils::provider_retry::ProviderErrorHeaders;
 use crate::utils::random_uuid::random_uuid;
@@ -281,7 +281,7 @@ impl Default for OpenAICodexWebSocketDebugStats {
 
 /// `stream`.
 pub fn stream(model: Model, context: Context, options: OpenAICodexResponsesOptions) -> AssistantMessageEventStream {
-    let (sender, stream) = create_assistant_message_event_stream();
+    let (sender, stream) = paced_assistant_message_event_stream();
     tokio::spawn(async move {
         run_stream(model, context, options, sender).await;
     });

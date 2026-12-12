@@ -21,7 +21,7 @@ use crate::types::{
     OpenAICompletionsCompat, ProviderHeaders, ProviderResponse, StopReason, TextContent, ThinkingBudgets,
     ThinkingContent, ThinkingFormat, Tool, ToolCall, Usage, UsageCost, spread_compat_properties,
 };
-use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
+use crate::utils::event_stream::{AssistantMessageEventSender, paced_assistant_message_event_stream};
 use crate::utils::hash::{sanitize_and_truncate_tool_call_id, truncate_with_hash};
 use crate::utils::headers::headers_to_record;
 use crate::utils::json_parse::{parse_streaming_tool_arguments, parse_tool_call_argument_parts};
@@ -498,7 +498,7 @@ fn run_and_emit(
     context: &Context,
     stream_options: StreamOptions,
 ) -> crate::utils::event_stream::AssistantMessageEventStream {
-    let (sender, stream) = create_assistant_message_event_stream();
+    let (sender, stream) = paced_assistant_message_event_stream();
     let model = model.clone();
     let context = context.clone();
     tokio::spawn(async move {

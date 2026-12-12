@@ -535,6 +535,7 @@ pub async fn process_responses_stream<S: ResponsesEventSource>(
     let mut output_slots: BTreeMap<Option<u64>, Slot> = BTreeMap::new();
 
     loop {
+        sender.wait_for_capacity().await;
         let event = match source.next_event().await {
             Ok(Some(event)) => event,
             Ok(None) => break,

@@ -18,7 +18,7 @@ use crate::types::{
     AssistantMessage, CacheRetention, CompatFields, Context, Model, ModelCompat, ModelThinkingLevel, ProviderHeaders,
     Usage,
 };
-use crate::utils::event_stream::{AssistantMessageEventSender, create_assistant_message_event_stream};
+use crate::utils::event_stream::{AssistantMessageEventSender, paced_assistant_message_event_stream};
 use crate::utils::provider_env::resolve_cache_retention;
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::number::js_number_value;
@@ -306,7 +306,7 @@ fn run_and_emit(
     context: &Context,
     stream_options: StreamOptions,
 ) -> crate::utils::event_stream::AssistantMessageEventStream {
-    let (sender, stream) = create_assistant_message_event_stream();
+    let (sender, stream) = paced_assistant_message_event_stream();
     let model = model.clone();
     let context = context.clone();
     tokio::spawn(async move {

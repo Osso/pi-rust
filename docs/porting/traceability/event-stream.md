@@ -1,5 +1,13 @@
 # EventStream traceability
 
+## Native streaming — 2026-12-12
+
+Spawned built-in providers and lazy forwarders pause between chunks when 16 snapshots are pending. One input can emit several events. This bounds the backlog in chunks, not bytes. The producer resumes when the reader drains events, requests the result first, or drops the stream. Dropping the reader discards pending snapshots; it does not replace provider cancellation or iterator return.
+
+`complete` and `complete_simple` consume the stream and release intermediate events. In contrast, a borrowed `result()` must allow later iteration, so it retains all events while waiting. Cancelling that wait restores pacing. Synchronous `push` and inline parser calls do not wait for a reader. No RPC event fields change.
+
+`openai_responses::backlog` checks immutable snapshots, replay after `result()`, and Linux peak RSS for delayed iteration and completion with 1,024 scripted SSE deltas.
+
 Source: `packages/ai/src/utils/event-stream.ts` at the current source lock.
 Rust: `crates/pi-ai/src/utils/event_stream.rs`.
 Tests: `crates/pi-ai/tests/event_stream.rs`; current-pin oracle in `differential_event_stream.rs`.

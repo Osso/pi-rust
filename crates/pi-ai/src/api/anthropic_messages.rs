@@ -32,7 +32,7 @@ use crate::types::{
     ToolResultMessage, UserContent,
 };
 use crate::utils::event_stream::{
-    AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
+    AssistantMessageEventSender, AssistantMessageEventStream, paced_assistant_message_event_stream,
 };
 use crate::utils::hash::sanitize_and_truncate_tool_call_id;
 use crate::utils::headers::headers_to_record;
@@ -521,6 +521,7 @@ async fn consume_anthropic_events(
     is_oauth: bool,
 ) -> Result<(), pi_js_compat::js_json::JsString> {
     while let Some(event) = reader.next_event().await? {
+        sender.wait_for_capacity().await;
         match metadata_text(&event["type"], "event type")?.as_deref() {
             Some("message_start") => apply_message_start(model, output, &event)?,
             Some("content_block_start") => apply_content_block_start(sender, context, output, &event, is_oauth)?,
@@ -573,7 +574,7 @@ fn spawn_stream(
     options: StreamOptions,
     anthropic: Result<AnthropicOptions, String>,
 ) -> AssistantMessageEventStream {
-    let (sender, stream) = create_assistant_message_event_stream();
+    let (sender, stream) = paced_assistant_message_event_stream();
     tokio::spawn(run_stream(sender, model, context, options, anthropic));
     stream
 }

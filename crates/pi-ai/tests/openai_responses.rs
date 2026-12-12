@@ -1,3 +1,6 @@
+#[path = "openai_responses/backlog.rs"]
+mod backlog;
+
 pub use crate::shared_provider_normalize as provider_normalize;
 
 use crate::shared_recording_fetch as recording_fetch;

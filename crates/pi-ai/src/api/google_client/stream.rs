@@ -172,7 +172,7 @@ pub(crate) fn spawn_generate_stream<P>(
 where
     P: std::future::Future<Output = Result<(GoogleClient, JsValue), JsString>> + Send + 'static,
 {
-    let (sender, stream) = crate::utils::event_stream::create_assistant_message_event_stream();
+    let (sender, stream) = crate::utils::event_stream::paced_assistant_message_event_stream();
     tokio::spawn(async move {
         let signal = request.signal.clone();
         let mut output = AssistantMessage::empty(

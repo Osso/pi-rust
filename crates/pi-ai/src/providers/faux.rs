@@ -17,7 +17,7 @@ use crate::types::{
     ThinkingContent, ToolCall, Usage, UsageCost, UserContent,
 };
 use crate::utils::event_stream::{
-    AssistantMessageEventSender, AssistantMessageEventStream, create_assistant_message_event_stream,
+    AssistantMessageEventSender, AssistantMessageEventStream, paced_assistant_message_event_stream,
 };
 
 mod stream;
@@ -349,7 +349,7 @@ impl FauxCore {
         context: Context,
         options: Option<SimpleStreamOptions>,
     ) -> AssistantMessageEventStream {
-        let (sender, stream) = create_assistant_message_event_stream();
+        let (sender, stream) = paced_assistant_message_event_stream();
         let step = self.take_next_step();
         lock(&self.state).call_count += 1;
 

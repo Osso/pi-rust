@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::request::{BoxFuture, CallbackError, ProviderStreams, SimpleStreamOptions, StreamOptions, now_millis};
 use crate::types::{AssistantMessage, AssistantMessageEvent, Context, Model, StopReason};
-use crate::utils::event_stream::{AssistantMessageEventStream, create_assistant_message_event_stream};
+use crate::utils::event_stream::{AssistantMessageEventStream, paced_assistant_message_event_stream};
 
 /// Async setup run behind a returned stream.
 pub type StreamSetup =
@@ -15,7 +15,7 @@ pub fn lazy_stream(
     model: Model,
     setup: impl FnOnce() -> BoxFuture<'static, Result<AssistantMessageEventStream, CallbackError>> + Send + 'static,
 ) -> AssistantMessageEventStream {
-    let (sender, stream) = create_assistant_message_event_stream();
+    let (sender, stream) = paced_assistant_message_event_stream();
     tokio::spawn(async move {
         match setup().await {
             Ok(mut inner) => forward_stream(&sender, &mut inner).await,
@@ -39,7 +39,10 @@ async fn forward_stream(
 ) {
     while let Some(event) = source.next().await {
         match event {
-            Ok(event) => sender.push(event),
+            Ok(event) => {
+                sender.wait_for_capacity().await;
+                sender.push(event);
+            }
             Err(failure) => {
                 let error = CallbackError::from_error(failure.message().clone(), failure);
                 pi_js_compat::callback_error::throw_callback_uncaught(error);

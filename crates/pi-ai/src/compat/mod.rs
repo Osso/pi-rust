@@ -407,7 +407,7 @@ pub async fn complete(
     options: StreamOptions,
 ) -> Result<AssistantMessage, crate::request::CallbackError> {
     stream(model, context, options)?
-        .result()
+        .into_result()
         .await
         .map_err(|error| crate::request::CallbackError::new(error.message().clone()))
 }
@@ -433,7 +433,7 @@ pub async fn complete_simple(
     options: SimpleStreamOptions,
 ) -> Result<AssistantMessage, crate::request::CallbackError> {
     stream_simple(model, context, options)?
-        .result()
+        .into_result()
         .await
         .map_err(|error| crate::request::CallbackError::new(error.message().clone()))
 }

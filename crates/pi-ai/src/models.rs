@@ -266,7 +266,7 @@ impl Models for ModelsCollection {
         options: StreamOptions,
     ) -> BoxFuture<'static, Result<AssistantMessage, StreamFailure>> {
         let stream = self.stream(model, context, options);
-        Box::pin(async move { stream.result().await })
+        Box::pin(async move { stream.into_result().await })
     }
     fn stream_simple(
         &self,
@@ -297,7 +297,7 @@ impl Models for ModelsCollection {
         options: SimpleStreamOptions,
     ) -> BoxFuture<'static, Result<AssistantMessage, StreamFailure>> {
         let stream = self.stream_simple(model, context, options);
-        Box::pin(async move { stream.result().await })
+        Box::pin(async move { stream.into_result().await })
     }
 }
 

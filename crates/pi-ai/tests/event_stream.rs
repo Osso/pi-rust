@@ -119,6 +119,28 @@ async fn fail_wakes_waiting_consumer() {
 }
 
 #[tokio::test]
+async fn cancelled_result_wait_restores_pacing_and_drop_releases_the_producer() {
+    use pi_ai::types::{AssistantMessage, AssistantMessageEvent};
+    use pi_ai::utils::event_stream::paced_assistant_message_event_stream;
+
+    let (sender, stream) = paced_assistant_message_event_stream();
+    let message = AssistantMessage::empty("api", "provider", "model", 1.0);
+    for _ in 0..32 {
+        sender.push(AssistantMessageEvent::Start {
+            partial: message.clone(),
+        });
+    }
+    let mut waiting = Box::pin(stream.result());
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(futures_util::poll!(sender.wait_for_capacity()).is_ready());
+    drop(waiting);
+    let mut space = Box::pin(sender.wait_for_capacity());
+    assert!(futures_util::poll!(&mut space).is_pending());
+    drop(stream);
+    tokio::time::timeout(Duration::from_secs(1), space).await.unwrap();
+}
+
+#[tokio::test]
 async fn completion_after_fail_is_ignored() {
     let (sender, stream) = number_stream();
     sender.fail(StreamFailure::new("first"));

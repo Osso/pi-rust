@@ -20,6 +20,7 @@ pub(crate) async fn pump_stream(
     let mut current: Option<(BlockKind, usize)> = None;
     let mut finished = false;
     while let Some(chunk) = google_stream.next_chunk().await {
+        sender.wait_for_capacity().await;
         finished |= apply_chunk(sender, output, model, &chunk?, &mut current)?;
     }
     close_block(sender, output, current);

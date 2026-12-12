@@ -56,6 +56,8 @@ type ResultExtractor<T, R> = Box<dyn Fn(&T) -> R + Send + Sync>;
 
 struct State<T, R> {
     queue: VecDeque<T>,
+    paced: bool,
+    result_waiters: usize,
     done: bool,
     failure: Option<StreamFailure>,
     failure_delivered: bool,
@@ -111,6 +113,8 @@ pub fn event_stream<T, R>(
     let shared = Arc::new(Shared {
         state: Mutex::new(State {
             queue: VecDeque::new(),
+            paced: false,
+            result_waiters: 0,
             done: false,
             failure: None,
             failure_delivered: false,
@@ -175,6 +179,29 @@ impl<T, R> EventSender<T, R> {
     }
 }
 
+impl<T, R> Drop for EventStream<T, R> {
+    fn drop(&mut self) {
+        let mut state = self.shared.lock();
+        if state.paced {
+            state.done = true;
+            let pending = std::mem::take(&mut state.queue);
+            drop(state);
+            self.shared.changed.notify_waiters();
+            drop(pending);
+        }
+    }
+}
+
+// A caller can await result() first and still iterate afterwards. Let the producer
+// finish in that case, but restore pacing if the result future is cancelled.
+struct ResultWaiter<'a, T, R>(&'a Shared<T, R>);
+
+impl<T, R> Drop for ResultWaiter<'_, T, R> {
+    fn drop(&mut self) {
+        self.0.lock().result_waiters -= 1;
+    }
+}
+
 impl<T, R: Clone> EventStream<T, R> {
     /// Next event; `Some(Err)` once when the stream failed, then `None`.
     pub async fn next(&mut self) -> Option<Result<T, StreamFailure>> {
@@ -189,6 +216,9 @@ impl<T, R: Clone> EventStream<T, R> {
 
     /// Resolves to the final result; pending forever if the stream ended without one.
     pub async fn result(&self) -> Result<R, StreamFailure> {
+        self.shared.lock().result_waiters += 1;
+        let _waiter = ResultWaiter(&self.shared);
+        self.shared.changed.notify_waiters();
         loop {
             let changed = self.shared.changed.notified();
             if let Some(result) = self.shared.lock().result.clone() {
@@ -201,6 +231,10 @@ impl<T, R: Clone> EventStream<T, R> {
     fn take_ready(&self) -> Option<Option<Result<T, StreamFailure>>> {
         let mut state = self.shared.lock();
         if let Some(event) = state.queue.pop_front() {
+            if state.paced && state.queue.len() == SNAPSHOT_WINDOW - 1 {
+                drop(state);
+                self.shared.changed.notify_waiters();
+            }
             return Some(Some(Ok(event)));
         }
         if !state.done {
@@ -216,6 +250,41 @@ impl<T, R: Clone> EventStream<T, R> {
 
 pub type AssistantMessageEventSender = EventSender<AssistantMessageEvent, AssistantMessage>;
 pub type AssistantMessageEventStream = EventStream<AssistantMessageEvent, AssistantMessage>;
+
+// Check between input chunks: one chunk can produce several ordered events.
+const SNAPSHOT_WINDOW: usize = 16;
+
+impl AssistantMessageEventSender {
+    /// Pause a spawned producer before reading another chunk of cumulative snapshots.
+    pub async fn wait_for_capacity(&self) {
+        loop {
+            let changed = self.shared.changed.notified();
+            {
+                let state = self.shared.lock();
+                if !state.paced || state.done || state.result_waiters > 0 || state.queue.len() < SNAPSHOT_WINDOW {
+                    return;
+                }
+            }
+            changed.await;
+        }
+    }
+}
+
+impl AssistantMessageEventStream {
+    /// Completion callers own the stream and will never replay intermediate events.
+    pub(crate) async fn into_result(mut self) -> Result<AssistantMessage, StreamFailure> {
+        while self.next().await.is_some() {}
+        self.result().await
+    }
+}
+
+/// For asynchronous producers that call `wait_for_capacity` between chunks.
+/// Synchronous producers and callers driving a parser inline must not wait on themselves.
+pub fn paced_assistant_message_event_stream() -> (AssistantMessageEventSender, AssistantMessageEventStream) {
+    let pair = create_assistant_message_event_stream();
+    pair.0.shared.lock().paced = true;
+    pair
+}
 
 /// `createAssistantMessageEventStream()`: completes on `done`/`error` with the carried message.
 pub fn create_assistant_message_event_stream() -> (AssistantMessageEventSender, AssistantMessageEventStream) {

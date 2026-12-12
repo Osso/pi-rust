@@ -220,6 +220,7 @@ pub async fn process_completions_stream(
     let mut state = ChatStreamState::default();
     let mut has_finish_reason = false;
     loop {
+        sender.wait_for_capacity().await;
         let chunk = match stream.next_event().await {
             Ok(Some(chunk)) => chunk,
             Ok(None) => break,

@@ -68,6 +68,7 @@ pub(super) async fn stream_with_deltas(
     });
 
     for (index, block) in message.content.iter().enumerate() {
+        sender.wait_for_capacity().await;
         if signal.is_some_and(AbortSignal::aborted) {
             end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(&partial));
             return Ok(());
@@ -144,6 +145,7 @@ async fn stream_thinking_deltas(
         partial: partial.clone(),
     });
     for chunk in split_text_by_token_size(&block.thinking, min_token_size, max_token_size) {
+        sender.wait_for_capacity().await;
         schedule_chunk(&chunk, tokens_per_second).await;
         if signal.is_some_and(AbortSignal::aborted) {
             end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(partial));
@@ -180,6 +182,7 @@ async fn stream_text_deltas(
         partial: partial.clone(),
     });
     for chunk in split_text_by_token_size(&block.text, min_token_size, max_token_size) {
+        sender.wait_for_capacity().await;
         schedule_chunk(&chunk, tokens_per_second).await;
         if signal.is_some_and(AbortSignal::aborted) {
             end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(partial));
@@ -240,6 +243,7 @@ async fn stream_tool_call_deltas(
     let arguments = stringify_object_lossless(&block.arguments);
     let chunks = split_text_by_token_size(&JsString::from(arguments), min_token_size, max_token_size);
     for chunk in &chunks {
+        sender.wait_for_capacity().await;
         schedule_chunk(chunk, tokens_per_second).await;
         if signal.is_some_and(AbortSignal::aborted) {
             end_faux_error(sender, ErrorReason::Aborted, create_aborted_message(partial));

@@ -35,6 +35,72 @@ async fn streams_through_the_provider() {
     assert_eq!(stream.result().await.unwrap().stop_reason, StopReason::Stop);
 }
 
+fn end_only_stream(model: &Model) -> AssistantMessageEventStream {
+    // No events: only an explicit end(Some(..)) settles result().
+    let (sender, stream) = create_assistant_message_event_stream();
+    sender.end(Some(done_message(model, "end-only")));
+    stream
+}
+
+fn failing_stream() -> AssistantMessageEventStream {
+    let (sender, stream) = create_assistant_message_event_stream();
+    sender.fail(StreamFailure::new("provider failed"));
+    stream
+}
+
+#[tokio::test]
+async fn compat_complete_reads_explicit_end_result_without_events() {
+    // Direct (non-lazy) compat path: the registered provider's stream is used
+    // as-is, so end(Some(..)) alone must settle complete().
+    pi_ai::compat::register_api_provider(
+        pi_ai::compat::ApiProvider::new(
+            "end-only-api",
+            |model, _context, _options| Ok(end_only_stream(&model)),
+            |model, _context, _options| Ok(end_only_stream(&model)),
+        ),
+        Some("end-only-test".to_owned()),
+    );
+    let mut model = test_model("end-only-provider", "model-a");
+    model.api = "end-only-api".to_owned();
+    let via_complete = pi_ai::compat::complete(model.clone(), context(), StreamOptions::default())
+        .await
+        .unwrap();
+    let via_complete_simple = pi_ai::compat::complete_simple(model, context(), SimpleStreamOptions::default())
+        .await
+        .unwrap();
+    pi_ai::compat::unregister_api_providers("end-only-test");
+    for result in [via_complete, via_complete_simple] {
+        assert_eq!(result.stop_reason, StopReason::Stop);
+        assert_eq!(
+            result.content,
+            vec![AssistantContent::Text(TextContent::new("end-only"))]
+        );
+    }
+}
+
+#[tokio::test]
+async fn compat_complete_propagates_stream_failure() {
+    pi_ai::compat::register_api_provider(
+        pi_ai::compat::ApiProvider::new(
+            "failing-api",
+            |_model, _context, _options| Ok(failing_stream()),
+            |_model, _context, _options| Ok(failing_stream()),
+        ),
+        Some("failing-test".to_owned()),
+    );
+    let mut model = test_model("failing-provider", "model-a");
+    model.api = "failing-api".to_owned();
+    let failure = pi_ai::compat::complete(model.clone(), context(), StreamOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(failure.message, "provider failed");
+    let failure = pi_ai::compat::complete_simple(model, context(), SimpleStreamOptions::default())
+        .await
+        .unwrap_err();
+    assert_eq!(failure.message, "provider failed");
+    pi_ai::compat::unregister_api_providers("failing-test");
+}
+
 #[tokio::test]
 async fn create_provider_dispatches_on_model_api_and_reports_missing_implementations() {
     let calls = Arc::new(Mutex::new(Vec::new()));
