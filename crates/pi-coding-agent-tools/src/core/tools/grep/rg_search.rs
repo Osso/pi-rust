@@ -349,11 +349,11 @@ mod tests {
         let exit_2 = std::process::ExitStatus::from_raw(2 << 8);
         let pcre2_build = format!("{LOOK_AROUND_ERROR}{PCRE2_SUGGESTION}\n");
         for stderr in [pcre2_build.as_str(), LOOK_AROUND_ERROR] {
-            let error = check_rg_exit(exit_2, stderr, false, 0.0).err().expect("regex error");
+            let error = check_rg_exit(exit_2, stderr, false, 0.0).expect_err("regex error");
             assert_eq!(error.message, LOOK_AROUND_ERROR);
         }
         let other = format!("rg: nope: No such file or directory (os error 2){PCRE2_SUGGESTION}");
-        let error = check_rg_exit(exit_2, &other, false, 0.0).err().expect("rg error");
+        let error = check_rg_exit(exit_2, &other, false, 0.0).expect_err("rg error");
         assert_eq!(error.message, other.as_str());
     }
 }
