@@ -18,7 +18,9 @@ The PIDs are evidence from this receipt, not permanent identifiers. Check curren
 
 Run the driver, its mock provider and every Pi invocation (including `--version`) inside `python3 scripts/test-sandbox.py -- <driver>`. Set `PI_TEST_SANDBOX_DIR` to a new absolute directory under `target/`. Put fixtures and mock settings there, not in the real agent directory. Remove this directory after the run.
 
-Before the first launch, put `claude-memory-enrich` and `claude-memory-session-end` in `disabledExtensions` in the fixture's `agent/settings.json`. A private `HOME` alone does not isolate the absolute indexer path. The test sandbox replaces that binary with a stub and isolates networking. Stop if isolation fails.
+Before starting the driver, copy the deployed executable into the fixture directory and check its SHA-256 against the running process. Use the copy's absolute path inside the sandbox. The installed path under `/home` is not mounted. Start the mock provider on the sandbox's loopback interface. The runner resets `agent/auth.json` to `{}`; create any fake credentials inside the driver.
+
+Before the first Pi launch, put `claude-memory-enrich` and `claude-memory-session-end` in `disabledExtensions` in the fixture's `agent/settings.json`. A private `HOME` alone does not isolate the absolute indexer path. The test sandbox replaces that binary with a stub and isolates networking. Stop if isolation fails.
 
 ## Sandboxed real-use rounds — 2026-12-05
 
