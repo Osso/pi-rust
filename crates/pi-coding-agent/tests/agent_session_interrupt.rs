@@ -95,7 +95,17 @@ async fn blocked_turn_wake_does_not_copy_message_payloads() {
         "supervisor".into(),
         JsValue::from(json!({"sessionId":"supervisor-session"})),
     );
-    let fixture = fixture_with(settings, Vec::new(), None, None).await;
+    let fixture = fixture_with_multi_agent(
+        settings,
+        Vec::new(),
+        None,
+        None,
+        FixtureOverrides {
+            persist_session: true,
+            ..Default::default()
+        },
+    )
+    .await;
     let started = Arc::new(Notify::new());
     set_interrupt_responses(&fixture, started.clone(), Arc::default());
     let prompt = start_blocked_prompt(&fixture, &started).await;
