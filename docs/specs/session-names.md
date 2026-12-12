@@ -9,6 +9,7 @@ Session display names follow the authorized [common source pin](../porting/sourc
 - [x] Ignore historical JSONL names; reset/rehydrate names on switching and do not inherit names into forks or copied imports.
 - [x] Persist CLI/RPC name changes without appending JSONL session-info entries.
 - [x] Register the `set_session_name` tool for persisted main sessions, with exact metadata, refusal ordering and returned content/details.
+- [x] On each prompt, add one hidden `session-name-reminder` only for a persisted main session with no stored name state and an active `set_session_name` tool (2026-12-12). Keep earlier reminders in history. An explicit clear counts as stored state. [Supervisor](supervisor-session.md) chat and `supervisor_request` turns do not expose the tool, so neither gets a reminder.
 - [x] Collapse whitespace and cap generated names at 80 Unicode code points without removing formatting or splitting valid surrogate pairs; preserve manual names and explicit clears, and propagate write failures without claiming success.
 - [x] Let persisted name writes take an optional expected revision. An omitted revision writes unconditionally; `null` writes only when no name is stored; a number writes only when it matches the current revision. Return `{name, hasStoredValue, written, revision}`. Metadata snapshots with no name preserve the stored name and revision.
 - [x] Emit `session_info_changed` only after a write succeeds. A stale write adopts the current stored name and emits no event.
@@ -32,6 +33,8 @@ Session display names follow the authorized [common source pin](../porting/sourc
 
 ## Tests asserting this spec
 
+- Reminder coverage: `rpc_mode_wire_a::part_1::rpc_name_reminder_persists_once_per_unnamed_prompt`, `supervisor_session::part_1::supervisor_chat_does_not_repeat_unavailable_naming_requests` and `supervisor_session::part_1::configured_session_serves_a_request_and_gates_supervisor_response`.
+
 `crates/pi-coding-agent/tests/{session_control_db,repin_control_schema,repin_control_sessions,session_manager,agent_session,agent_session_runtime,session_autoname,startup_session_name,main_process}.rs`; `crates/pi-js-compat/tests/string_utf16.rs`.
 
 ## Known gaps (current cycle)
@@ -41,5 +44,3 @@ No outstanding behavior gap in this scope; the approved intermediate-string repr
 ## Out of scope
 
 Exact in-memory representation of JS lone-surrogate helper strings: user approved UTF-8 U+FFFD representation on October 20, 2026 (“Match DB; record gap”), but not a storage discrepancy. General source pin and telemetry behavior remain unchanged.
-
-For an unnamed persisted main session, add a hidden `session-name-reminder` only when `set_session_name` is active. Named, explicitly cleared, child and ephemeral sessions get no reminder. Do not inject a reminder into Supervisor chat or a structured request. A previous reminder remains in history.

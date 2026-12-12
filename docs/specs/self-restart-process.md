@@ -20,7 +20,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] Start a consumed restart handoff with a `session_start` event whose reason is `restart` and whose `previous_session_file` is the handoff path; no handoff leaves the event unset.
 - [x] Spawn a replacement and support both waiting for its exit and immediate return.
 - [x] Built-in runtime restart defaults to actual exec-in-place, preserving kernel PID, without injected process hooks.
-- [x] On Linux, reap inherited children that exited before the in-place restart or that finish later. Do not stop them, delay startup until they exit, or take the exit status of commands the new runtime starts (`main_process::part_4::restarted_rpc_reaps_a_child_that_already_exited_before_exec`, `restarted_rpc_reaps_a_runner_that_finishes_after_exec`, 2026-12-12).
+- [x] On Linux, when the new process consumes a same-PID restart request, reap inherited children that have exited or that finish later (2026-12-12). Do not stop them, delay startup until they exit, or take the exit status of commands the new runtime starts. Report child discovery or wait errors on stderr.
 - [x] On Linux, SIGHUP during a held turn restarts with the notice `Pi restarted on SIGHUP. Continue the session.`, records `interruptedRun: true`, and continues the same prompt after startup.
 - [x] A SIGHUP that arrives because the controlling terminal closed (terminal ioctls on stdin fail with `EIO`) does not restart: interactive mode exits 129 like other dead-terminal errors. Restarting crashed on the dead terminal (QA r83: SIGABRT or exit 1 after tmux closed). Test: `interactive_crash::controlling_terminal_hangup_exits_129`.
 - [x] Interactive mode handles an external SIGINT (`kill -INT`) like SIGTERM: it stops foreground commands, shuts down and exits 0 (user-approved 2026-12-09, QA r84). Ctrl+C in raw mode stays a key. Test: `self_restart_sighup_process::sigint_shuts_down_like_sigterm`.
@@ -49,11 +49,13 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - `crates/pi-coding-agent-storage/src/core/self_restart.rs`: one dependency carrier, source dispatch and native process boundaries.
 - `crates/pi-coding-agent-core/src/core/agent_session_runtime.rs`: built-in process restarter selects the source exec-first function.
 - `crates/pi-coding-agent/src/main_runner.rs`: maps a consumed startup handoff to the restart lifecycle event.
+- `crates/pi-coding-agent/src/main_runner/startup_commands.rs`: snapshots `/proc/thread-self/children` at handoff and waits for those PIDs only.
 - `crates/pi-coding-agent-storage/src/core/self_restart/native_execve.rs`: supplementary Node POSIX errno/stdio boundary.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/self_restart.rs`: argument/environment and actual process regression fixtures.
+- `tests/main_process/part_4.rs`: `restarted_rpc_reaps_a_child_that_already_exited_before_exec` uses a Python launcher and `WNOWAIT` to leave a zombie at Pi startup. `restarted_rpc_reaps_a_runner_that_finishes_after_exec` uses `restart_self`, releases a running job, and checks the next command's exit status.
 - `crates/pi-coding-agent/tests/self_restart_exec_env.rs`: explicit-environment exec safety and non-Unicode environment spawn.
 - `crates/pi-coding-agent/tests/support/runtime_restart.rs`: constructor-default process restart and isolated systemd command boundary.
 - `crates/pi-coding-agent/tests/self_restart_sighup_process.rs`: held-turn continuation, restart after executable replacement, and repeated in-memory SIGHUP.
