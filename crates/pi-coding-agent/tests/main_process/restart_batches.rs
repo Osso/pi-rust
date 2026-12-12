@@ -84,12 +84,11 @@ fn rpc_reopen_continues_the_restored_batch_before_the_pending_job_notice() {
     )});
     let (port, requests) = spawn_scripted_provider(tool_batch_sse(&[("t_slow", "bash", bash)]));
     prepare_auto_approved_provider(&fixture, port);
-    let session_id = sigterm_during_bash_call(&fixture, &started);
-    std::fs::write(&release, "").expect("release the detached job");
-    wait_for_terminal_notice_status(&fixture.state_dir.join("control.sqlite"), Some("pending"));
-    while requests.try_recv().is_ok() {}
+    let state = sigterm_during_bash_call(&fixture, &started, &[]);
+    release_job_until_its_notice_is_pending(&fixture, &release, &requests);
 
-    let mut reopened = spawn_rpc(&fixture, &["--session", &session_id]);
+    let session_id = state["sessionId"].as_str().expect("session ID");
+    let mut reopened = spawn_rpc(&fixture, &["--session", session_id]);
     reopened.wait_for_frame("first turn after reopen", |frame| frame["type"] == "agent_settled");
     assert_real_result_precedes_the_notice(&wait_for_job_notice(&mut reopened));
     assert_model_requests_carry_the_real_result(&requests);
@@ -99,23 +98,138 @@ fn rpc_reopen_continues_the_restored_batch_before_the_pending_job_notice() {
     assert_eq!(std::fs::read_to_string(&counter).expect("counter"), "S\n");
 }
 
-/// Starts an owner session, prompts the scripted batch, and sends SIGTERM once the bash call runs.
-/// Returns the session ID; the bash call continues as a detached job.
-fn sigterm_during_bash_call(fixture: &Fixture, started: &Path) -> String {
+/// QA r147 EEH F2, TUI path: `pi --continue` on a session whose parallel batch SIGTERM stopped
+/// while its slow bash call ran, after that call's job finished and left its notice pending,
+/// continues the restored batch first. The slow call gets its real output, the finished call does
+/// not run again, the model never sees `No result provided`, the job notice comes after the
+/// result, and the TUI shows no failed continuation.
+#[test]
+fn tui_continue_runs_the_restored_batch_before_the_pending_job_notice() {
+    let fixture = fixture();
+    let interrupted = interrupt_parallel_batch(&fixture);
+    let environment = environment(&fixture, &fixture.package_dir);
+    let tui = crate::shared_pty::spawn(
+        env!("CARGO_BIN_EXE_pi").as_ref(),
+        &["--continue"],
+        &environment,
+        &fixture.work,
+    );
+    interrupted.assert_restored_batch_precedes_the_notice(&fixture, &tui);
+}
+
+/// QA r147 EEH F2, TUI switch path: `/resume` of the same interrupted session from a running TUI
+/// continues the restored batch before the pending job notice.
+#[test]
+fn tui_resume_runs_the_restored_batch_before_the_pending_job_notice() {
+    let fixture = fixture();
+    let interrupted = interrupt_parallel_batch(&fixture);
+    let environment = environment(&fixture, &fixture.package_dir);
+    let mut tui = crate::shared_pty::spawn(env!("CARGO_BIN_EXE_pi").as_ref(), &[], &environment, &fixture.work);
+    tui.wait_for("demo-model", RPC_RESPONSE_TIMEOUT);
+    tui.write_input("/resume");
+    std::thread::sleep(Duration::from_millis(200));
+    tui.write_input("\r");
+    tui.wait_for("Run the batch", RPC_RESPONSE_TIMEOUT);
+    std::thread::sleep(Duration::from_millis(200));
+    tui.write_input("\r");
+    interrupted.assert_restored_batch_precedes_the_notice(&fixture, &tui);
+}
+
+/// A session whose parallel batch SIGTERM stopped while its slow bash call ran; the call's
+/// detached job has finished and its notice is pending.
+struct InterruptedBatch {
+    state: Value,
+    requests: Receiver<Vec<u8>>,
+}
+
+fn interrupt_parallel_batch(fixture: &Fixture) -> InterruptedBatch {
+    let counter = fixture.work.join("counter.txt");
+    let started = fixture.work.join("started");
+    let release = fixture.work.join("release");
+    let fast = json!({"command": format!("echo F >> '{}'; echo fast", counter.display())});
+    let slow = json!({"command": format!(
+        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.02; done; echo S >> '{}'; echo slow",
+        started.display(),
+        release.display(),
+        counter.display()
+    )});
+    let batch = tool_batch_sse(&[("t_fast", "bash", fast), ("t_slow", "bash", slow)]);
+    let (port, requests) = spawn_scripted_provider(batch);
+    prepare_auto_approved_provider(fixture, port);
+    let state = sigterm_during_bash_call(fixture, &started, &["t_fast"]);
+    release_job_until_its_notice_is_pending(fixture, &release, &requests);
+    InterruptedBatch { state, requests }
+}
+
+impl InterruptedBatch {
+    /// The reopened session saved the slow call's real output before the job notice, ran
+    /// neither call again, never sent `No result provided`, and showed no failed continuation.
+    fn assert_restored_batch_precedes_the_notice(&self, fixture: &Fixture, tui: &crate::shared_pty::PtyChild) {
+        let session_file = Path::new(self.state["sessionFile"].as_str().expect("session file"));
+        assert_real_result_precedes_the_notice(&wait_for_saved_notice_turn(session_file));
+        assert_model_requests_carry_the_real_result(&self.requests);
+        let screen = tui.output();
+        assert!(!screen.contains("Agent is already processing"), "{screen}");
+        let counter = std::fs::read_to_string(fixture.work.join("counter.txt")).expect("counter");
+        assert_eq!(counter, "F\nS\n");
+    }
+}
+
+/// Lets the detached bash job finish, waits until its notice is pending, and discards the
+/// provider requests made so far.
+fn release_job_until_its_notice_is_pending(fixture: &Fixture, release: &Path, requests: &Receiver<Vec<u8>>) {
+    std::fs::write(release, "").expect("release the detached job");
+    wait_for_terminal_notice_status(&fixture.state_dir.join("control.sqlite"), Some("pending"));
+    while requests.try_recv().is_ok() {}
+}
+
+/// Polls the session file until the job notice has been answered, and returns its messages.
+fn wait_for_saved_notice_turn(session_file: &Path) -> Vec<Value> {
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    loop {
+        let messages = saved_messages(session_file);
+        let answered = messages
+            .iter()
+            .skip_while(|message| !is_job_notice(message))
+            .any(|message| message["role"] == "assistant");
+        if answered {
+            return messages;
+        }
+        assert!(Instant::now() < deadline, "no answered job notice: {messages:#?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn saved_messages(session_file: &Path) -> Vec<Value> {
+    std::fs::read_to_string(session_file)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|entry| entry["type"] == "message")
+        .map(|entry| entry["message"].clone())
+        .collect()
+}
+
+/// Starts an owner session, prompts the scripted batch, waits for the results of `finished_calls`,
+/// and sends SIGTERM once the slow bash call runs. Returns the session state; the slow call
+/// continues as a detached job.
+fn sigterm_during_bash_call(fixture: &Fixture, started: &Path, finished_calls: &[&str]) -> Value {
     let mut owner = spawn_rpc(fixture, &["--model", "demo/demo-model"]);
     owner.send(json!({"id": "state", "type": "get_state"}));
-    let session_id = owner.response("state")["data"]["sessionId"]
-        .as_str()
-        .expect("session ID")
-        .to_owned();
+    let state = owner.response("state")["data"].clone();
     owner.send(json!({"id": "prompt", "type": "prompt", "message": "Run the batch"}));
     assert_eq!(owner.response("prompt")["success"], true);
+    for call in finished_calls {
+        owner.wait_for_frame(call, |frame| {
+            frame["type"] == "message_end" && frame["message"]["toolCallId"] == *call
+        });
+    }
     wait_for_path(started);
     let pid = rustix::process::Pid::from_raw(owner.child.id() as i32).expect("owner pid");
     rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("SIGTERM the owner");
     let status = owner.child.wait().expect("owner exit");
     assert_eq!(status.code(), Some(143));
-    session_id
+    state
 }
 
 /// The bash call's transcript result is its real output, saved before the job notice.
@@ -154,9 +268,8 @@ fn wait_for_job_notice(rpc: &mut RpcProcess) -> Vec<Value> {
 
 fn is_job_notice(message: &Value) -> bool {
     message["role"] == "user"
-        && message["content"]
-            .to_string()
-            .contains("Background job bash_1 finished")
+        && message["content"].to_string().contains("Background job bash_")
+        && message["content"].to_string().contains(" finished")
 }
 
 fn message_index(messages: &[Value], matches: impl Fn(&Value) -> bool) -> usize {

@@ -103,3 +103,5 @@ pub mod supervisor_mail;
 pub mod shared_executable_script;
 #[path = "support/image_fixtures.rs"]
 pub mod shared_image_fixtures;
+#[path = "support/pty.rs"]
+pub mod shared_pty;
