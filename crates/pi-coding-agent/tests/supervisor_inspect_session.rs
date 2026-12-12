@@ -80,6 +80,7 @@ fn local_description_keeps_final_thirty_messages_in_order_across_non_message_lin
 fn local_description_shows_public_narration_and_clips_tool_results() {
     let assistant = serde_json::json!({"type":"message", "message":{"role":"assistant", "content":[
         {"type":"thinking", "thinking":"private"},
+        {"type":"thinking", "thinking":"not narration", "thinkingSignature":"Eg0KC0IJcHJpdmF0ZSEh"},
         {"type":"thinking", "thinking":"public", "thinkingSignature":"Eg0KC0IJbmFycmF0aW9u"},
         {"type":"text", "text":" answer"},
         {"type":"toolCall", "name":"read", "arguments":{"path":"file"}}
