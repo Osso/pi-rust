@@ -464,9 +464,34 @@ mod js_value_tests {
 
     #[test]
     fn collects_numeric_properties_in_javascript_order() {
-        let value = serde_json::from_str(r#"{"2":"second","1":"first"}"#).unwrap();
+        let value = serde_json::from_str(
+            r#"{"2":["second",true,[{"2":null,"10":42},"after-nested"],7],"1":{"10":"ten","2":null,"b":"nested"},"a":"after"}"#,
+        )
+        .unwrap();
         let mut texts = Vec::new();
         collect_argument_texts(&value, &mut texts);
-        assert_eq!(texts, ["1", "first", "2", "second"]);
+        assert_eq!(
+            texts,
+            [
+                "1",
+                "2",
+                "null",
+                "10",
+                "ten",
+                "b",
+                "nested",
+                "2",
+                "second",
+                "true",
+                "2",
+                "null",
+                "10",
+                "42",
+                "after-nested",
+                "7",
+                "a",
+                "after"
+            ]
+        );
     }
 }

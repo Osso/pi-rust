@@ -74,3 +74,7 @@ Each request indexes the search order during a single reverse walk. The page rea
 `ReadonlySessionManager::search_history` takes one lock. `HistorySession::current_snapshot` records the transcript path and the parent of the oldest loaded record before excluding `custom` records from the copied branch. It derives context IDs from the unfiltered branch without copying context payloads. `custom_message` records remain searchable. The scan uses the captured parent to continue into persisted history.
 
 `peak_search_skips_retained_custom_entries` checks ancestry past an oldest loaded `custom` record, the `compacted` flags for a file-backed match and a loaded neighbor, and peak RSS growth. It does not test concurrent snapshot consistency.
+
+## Nested tool arguments (`1e6b0a6d6`)
+
+The argument scan uses an explicit stack. Code inspection confirms array order and JavaScript object key order, with each key before its value. `parent_search_counts_deep_tool_arguments_outside_the_requested_page` checks two matches and a next cursor for a parent transcript with one match 10,000 levels deep. The first page does not return that entry. The test does not cover returning, serializing, or rendering the deep entry.
