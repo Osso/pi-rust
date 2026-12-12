@@ -16,13 +16,11 @@ pub use pi_coding_agent_base::internal_runner::{
 
 /// Runs the bwrap filesystem worker when the argv selects it. Returns the
 /// worker exit code, or `None` when the argv is not a worker invocation.
-pub fn run_internal_bwrap_fs_worker(args: &[String]) -> Option<i32> {
+pub async fn run_internal_bwrap_fs_worker(args: &[String]) -> Option<i32> {
     if args.first().map(String::as_str) != Some(BWRAP_FS_WORKER_MODE) {
         return None;
     }
-    Some(crate::bundled_extensions::bwrap::worker::run_bwrap_fs_worker(
-        &args[1..],
-    ))
+    Some(crate::bundled_extensions::bwrap::worker::run_bwrap_fs_worker(&args[1..]).await)
 }
 
 /// Runs the named Pyrun session proxy when argv selects its private config mode.

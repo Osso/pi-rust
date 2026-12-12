@@ -35,7 +35,7 @@ pub async fn run_cli_entry<'a>(
     detached_runner: &dyn DetachedRunnerHost,
     main: CliMain<'a>,
 ) -> Result<i32, String> {
-    if let Some(exit_code) = run_internal_bwrap_fs_worker(args) {
+    if let Some(exit_code) = run_internal_bwrap_fs_worker(args).await {
         return Ok(exit_code);
     }
     if args.first().map(String::as_str) == Some(PYRUN_SESSION_PROXY_MODE) {

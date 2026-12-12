@@ -243,95 +243,24 @@ impl FindOperations for SandboxFindOperations {
     }
 }
 
-pub(super) fn build_grep_notices(
-    details: &Map,
-    truncation: &crate::core::tools::truncate::TruncationResult,
-) -> Vec<JsString> {
-    let mut notices = Vec::new();
-    if let Some(limit) = details
-        .get("matchLimitReached")
-        .and_then(Value::as_f64)
-        .filter(|limit| *limit != 0.0)
-    {
-        notices.push(crate::core::tools::grep::match_limit_notice(limit));
-    }
-    if truncation.truncated {
-        notices.push(js_format!(
-            "{} limit reached",
-            pi_agent_core::harness::utils::format_size(DEFAULT_MAX_BYTES as f64)
-        ));
-    }
-    if details.get("linesTruncated").and_then(Value::as_bool) == Some(true) {
-        notices.push(crate::core::tools::grep::lines_truncated_notice());
-    }
-    notices
-}
-
 pub(super) async fn execute_sandboxed_grep(
     params: &SandboxParams,
     input: &Value,
     signal: Option<AbortSignal>,
 ) -> Result<AgentToolResult, JsString> {
-    let search_path = input
-        .get("path")
-        .and_then(Value::as_string)
-        .cloned()
-        .unwrap_or_else(|| ".".into());
     let mut payload = Map::new();
-    for key in ["context", "glob", "ignoreCase"] {
-        if let Some(value) = input.get(key).filter(|value| !value.is_null()) {
+    for key in ["context", "glob", "ignoreCase", "limit", "literal", "path", "pattern"] {
+        if let Some(value) = input.get(key) {
             payload.insert(key.into(), value.clone());
         }
-    }
-    payload.insert(
-        "limit".into(),
-        input
-            .get("limit")
-            .cloned()
-            .filter(|limit| !limit.is_null())
-            .unwrap_or_else(|| json!(DEFAULT_GREP_LIMIT)),
-    );
-    if let Some(value) = input.get("literal").filter(|value| !value.is_null()) {
-        payload.insert("literal".into(), value.clone());
-    }
-    payload.insert("path".into(), Value::String(search_path.to_owned()));
-    if let Some(value) = input.get("pattern").filter(|value| !value.is_null()) {
-        payload.insert("pattern".into(), value.clone());
     }
     let result = run_sandbox_operation(params, "grep", payload, signal).await?;
     let text = result
         .get("text")
         .and_then(Value::as_string)
-        .cloned()
-        .unwrap_or_default();
-    let truncation = crate::core::tools::truncate::truncate_head(
-        text,
-        pi_agent_core::harness::utils::TruncationOptions {
-            max_lines: usize::MAX as f64,
-            max_bytes: DEFAULT_MAX_BYTES as f64,
-        },
-    );
-    let mut details = result
-        .get("details")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    if truncation.truncated {
-        details.insert(
-            "truncation".into(),
-            js_json::to_value(&truncation).unwrap_or(Value::Null),
-        );
-    }
-    let notices = build_grep_notices(&details, &truncation);
-    let text = if notices.is_empty() {
-        truncation.content
-    } else {
-        truncation.content + "\n\n[" + JsString::join(notices, ". ") + "]"
-    };
+        .ok_or("missing grep worker text")?;
     Ok(AgentToolResult {
-        content: vec![TextOrImageContent::Text(TextContent::new(text))],
-        details: (!details.is_empty()).then_some(Value::Object(details)),
-        is_error: None,
-        terminate: None,
+        details: result.get("details").cloned(),
+        ..AgentToolResult::text_without_details(text.clone())
     })
 }

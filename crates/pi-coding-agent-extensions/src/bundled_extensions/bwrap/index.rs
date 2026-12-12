@@ -11,7 +11,6 @@ use std::sync::Arc;
 use crate::utils::child_process::node_spawn_error_message;
 use crate::utils::paths::{node_dirname, process_cwd};
 use pi_agent_core::AgentToolResult;
-use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
 use pi_js_compat::{
@@ -60,8 +59,6 @@ use worker_invocation::run_sandbox_operation;
 mod operation_tests;
 
 const DEFAULT_BWRAP_COMMAND: &str = "bwrap";
-const DEFAULT_GREP_LIMIT: f64 = 100.0;
-const DEFAULT_MAX_BYTES: usize = 10 * 1024;
 
 #[derive(Clone, Default)]
 pub struct BwrapExtensionOptions {

@@ -146,7 +146,11 @@ fn consumer_cwd_child() {
                 &SettingsManager::in_memory(Default::default(), Default::default()),
             ))
             .unwrap_err(),
-        pi_coding_agent::bundled_extensions::bwrap::worker::run_operation_json("exists", &pi_js_compat::js_json!({}))
+        runtime
+            .block_on(pi_coding_agent::bundled_extensions::bwrap::worker::run_operation_json(
+                "exists",
+                &pi_js_compat::js_json!({}),
+            ))
             .unwrap_err(),
         pi_ai::request::CallbackError::from_error(executable_error.message.clone(), executable_error),
         runtime

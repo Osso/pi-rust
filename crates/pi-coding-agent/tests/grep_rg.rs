@@ -142,6 +142,12 @@ fn run_missing_rg() {
         ))
         .expect_err("missing rg");
     assert_eq!(error.message, "ripgrep (rg) is not available on PATH");
+    let worker = run_grep_worker(temp.path(), json!({"pattern": "match"}));
+    assert_eq!(worker.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(worker.stderr).unwrap(),
+        error.message.to_utf8().unwrap()
+    );
 }
 
 fn run_config_is_ignored() {
@@ -261,6 +267,88 @@ fn grep_text(result: &pi_agent_core::agent::AgentToolResult) -> JsString {
         pi_ai::types::TextOrImageContent::Text(text) => text.text.clone(),
         _ => panic!("expected text result"),
     }
+}
+
+fn run_grep_worker(workspace: &std::path::Path, mut args: json::JsValue) -> std::process::Output {
+    args.as_object_mut()
+        .unwrap()
+        .insert("workspace".into(), json!(workspace.to_str().unwrap()));
+    std::process::Command::new(env!("CARGO_BIN_EXE_pi"))
+        .current_dir(workspace)
+        .args(["--internal-bwrap-fs-worker", "grep", &json::stringify_lossless(&args)])
+        .output()
+        .unwrap()
+}
+
+fn grep_worker_result(workspace: &std::path::Path, args: json::JsValue) -> json::JsValue {
+    let output = run_grep_worker(workspace, args);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    json::parse_lossless(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
+}
+
+#[test]
+fn sandboxed_grep_matches_local_ripgrep() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let tool = GrepTool::new(root.to_str().unwrap());
+    std::fs::write(root.join(".gitignore"), "ignored.txt\n").unwrap();
+    std::fs::write(root.join("ignored.txt"), "hit ignored\n").unwrap();
+    std::fs::write(root.join("other.md"), "hit excluded\n").unwrap();
+    std::fs::write(root.join("binary.txt"), b"\0hit binary\n").unwrap();
+    std::fs::write(root.join("first.txt"), "before\nHIT one\nafter\nhit two\n").unwrap();
+    let args = json!({"pattern":"hit", "ignoreCase":true, "glob":"*.txt", "context":1, "limit":1});
+    let local = grep_result(&tool, args.clone());
+    let worker = grep_worker_result(root, args);
+    assert_eq!(worker["text"].as_string(), Some(&grep_text(&local)));
+    assert_eq!(worker.get("details"), local.details.as_ref());
+    assert!(
+        grep_text(&local).starts_with("first.txt-1- before\nfirst.txt:2: HIT one\nfirst.txt-3- after\n\n[1 matches")
+    );
+
+    check_grep_limit_across_files(root, &tool);
+}
+
+fn check_grep_limit_across_files(root: &std::path::Path, tool: &GrepTool) {
+    std::fs::write(root.join("second.txt"), "hit three\n").unwrap();
+    let args = json!({"pattern":"hit", "literal":true, "glob":"*.txt", "limit":2});
+    let local = grep_result(tool, args.clone());
+    let worker = grep_worker_result(root, args.clone());
+    // Parallel rg searches can return the two files in either order.
+    let mut actual = worker["text"].as_string().unwrap().split('\n').collect::<Vec<_>>();
+    let mut expected = grep_text(&local).split('\n').collect::<Vec<_>>();
+    actual.sort();
+    expected.sort();
+    assert_eq!(actual, expected);
+    assert_eq!(actual, ["first.txt:4: hit two", "second.txt:1: hit three"]);
+    assert!(worker.get("details").is_none());
+
+    std::fs::write(root.join("third.txt"), "hit four\n").unwrap();
+    let limited = grep_worker_result(root, args.clone());
+    let text = limited["text"].as_string().unwrap().to_utf8().unwrap();
+    let (matches, notice) = text.split_once("\n\n").unwrap();
+    assert_eq!(matches.lines().count(), 2);
+    assert_eq!(
+        notice,
+        "[2 matches limit reached. Use limit=4 for more, or refine pattern]"
+    );
+    assert_eq!(limited.get("details"), grep_result(tool, args).details.as_ref());
+}
+
+#[cfg(unix)]
+#[test]
+fn sandboxed_grep_skips_external_symlinks_and_rejects_named_links() {
+    let temp = tempfile::tempdir().unwrap();
+    let workspace = temp.path().join("workspace");
+    std::fs::create_dir(&workspace).unwrap();
+    let outside = temp.path().join("outside");
+    std::fs::write(&outside, "needle outside\n").unwrap();
+    std::os::unix::fs::symlink(outside, workspace.join("link")).unwrap();
+    std::fs::write(workspace.join("inside"), "needle inside\n").unwrap();
+    let result = grep_worker_result(&workspace, json!({"pattern":"needle"}));
+    assert_eq!(result["text"].as_string().unwrap(), "inside:1: needle inside");
+    let named = run_grep_worker(&workspace, json!({"pattern":"needle", "path":"link"}));
+    assert_eq!(named.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&named.stderr).contains("symlink escapes workspace"));
 }
 
 #[test]

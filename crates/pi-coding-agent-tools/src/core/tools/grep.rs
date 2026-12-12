@@ -165,13 +165,20 @@ impl AgentTool for GrepTool {
     ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
         let cwd = self.cwd.clone();
         let operations = Arc::clone(&self.operations);
-        Box::pin(async move { execute_grep(&cwd, operations, params, signal).await })
+        Box::pin(async move {
+            let path = params
+                .get("path")
+                .and_then(Value::as_string)
+                .cloned()
+                .unwrap_or_else(|| ".".into());
+            let search_path = resolve_to_cwd(path, &cwd).map_err(|error| ToolError::new(error.message().clone()))?;
+            execute_grep(&cwd, search_path, operations.as_ref(), &params, signal.as_ref()).await
+        })
     }
 }
 
 struct GrepInput {
     pattern: JsString,
-    search_dir: Option<JsString>,
     glob: Option<JsString>,
     ignore_case: bool,
     literal: bool,
@@ -197,7 +204,6 @@ fn parse_grep_input(params: &JsValue) -> Result<GrepInput, ToolError> {
         .clone();
     Ok(GrepInput {
         pattern,
-        search_dir: params.get("path").and_then(Value::as_string).cloned(),
         glob: params.get("glob").and_then(Value::as_string).cloned(),
         ignore_case: params.get("ignoreCase").and_then(Value::as_bool).unwrap_or(false),
         literal: params.get("literal").and_then(Value::as_bool).unwrap_or(false),
@@ -222,10 +228,9 @@ fn search_path_error(error: &io::Error, search_path: &JsString) -> ToolError {
 async fn prepare_grep_search(
     input: GrepInput,
     cwd: &JsString,
+    search_path: JsString,
     operations: &dyn GrepOperations,
 ) -> Result<GrepSearch, ToolError> {
-    let search_path = resolve_to_cwd(input.search_dir.clone().unwrap_or_else(|| ".".into()), cwd)
-        .map_err(|error| ToolError::new(error.message().clone()))?;
     let is_directory = operations
         .is_directory(&search_path)
         .await
@@ -255,29 +260,42 @@ async fn prepare_grep_search(
     })
 }
 
+/// Search the exact absolute path checked by the sandbox worker, without expanding it again.
+pub async fn grep_at_path(
+    cwd: &JsString,
+    search_path: JsString,
+    params: &JsValue,
+) -> Result<AgentToolResult, ToolError> {
+    execute_grep(cwd, search_path, &LocalGrepOperations, params, None).await
+}
+
 async fn execute_grep(
     cwd: &JsString,
-    operations: Arc<dyn GrepOperations>,
-    params: JsValue,
-    signal: Option<AbortSignal>,
+    search_path: JsString,
+    operations: &dyn GrepOperations,
+    params: &JsValue,
+    signal: Option<&AbortSignal>,
 ) -> Result<AgentToolResult, ToolError> {
-    let input = parse_grep_input(&params)?;
-    check_aborted(signal.as_ref())?;
+    let input = parse_grep_input(params)?;
+    check_aborted(signal)?;
     let Some(rg_path) = ensure_tool(Tool::Rg, true) else {
         return Err(ToolError::new("ripgrep (rg) is not available on PATH"));
     };
-    let search = prepare_grep_search(input, cwd, operations.as_ref()).await?;
-    let matches = collect_matches(&rg_path, &search, signal.as_ref()).await?;
+    let search = prepare_grep_search(input, cwd, search_path, operations).await?;
+    let matches = collect_matches(&rg_path, &search, signal).await?;
+    Ok(format_grep_result(operations, &search, &matches).await)
+}
+
+async fn format_grep_result(
+    operations: &dyn GrepOperations,
+    search: &GrepSearch,
+    matches: &MatchCollection,
+) -> AgentToolResult {
     if matches.match_count == 0.0 {
-        return Ok(text_result("No matches found".to_owned(), None));
+        return text_result("No matches found", None);
     }
-    let (output_lines, lines_truncated) = format_match_entries(
-        operations.as_ref(),
-        &search.search_path,
-        search.is_directory,
-        &matches.entries,
-    )
-    .await;
+    let (output_lines, lines_truncated) =
+        format_match_entries(operations, &search.search_path, search.is_directory, &matches.entries).await;
     let raw_output = JsString::join(output_lines, "\n");
     let truncation = truncate_head(
         &raw_output,
@@ -286,12 +304,7 @@ async fn execute_grep(
             max_bytes: DEFAULT_MAX_BYTES as f64,
         },
     );
-    Ok(build_grep_result(
-        &matches,
-        search.effective_limit,
-        truncation,
-        lines_truncated,
-    ))
+    build_grep_result(matches, search.effective_limit, truncation, lines_truncated)
 }
 
 async fn format_match_entries(
@@ -338,7 +351,7 @@ fn build_grep_result(
 }
 
 /// Result notice for a reached match limit, shared with sandboxed grep.
-pub fn match_limit_notice(limit: f64) -> JsString {
+fn match_limit_notice(limit: f64) -> JsString {
     js_format!(
         "{} matches limit reached. Use limit={} for more, or refine pattern",
         pi_js_compat::number::js_number_to_string(limit),
@@ -347,7 +360,7 @@ pub fn match_limit_notice(limit: f64) -> JsString {
 }
 
 /// Result notice for lines shortened to `GREP_MAX_LINE_LENGTH`, shared with sandboxed grep.
-pub fn lines_truncated_notice() -> JsString {
+fn lines_truncated_notice() -> JsString {
     format!("Some lines truncated to {GREP_MAX_LINE_LENGTH} chars. Use read tool to see full lines").into()
 }
 

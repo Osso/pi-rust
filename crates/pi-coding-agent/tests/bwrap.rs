@@ -23,22 +23,28 @@ fn temp_dir(name: &str) -> String {
     dir.to_str().expect("utf-8 test path").to_owned()
 }
 
-#[test]
-fn worker_write_and_mkdir_round_trip() {
+#[tokio::test]
+async fn worker_write_and_mkdir_round_trip() {
     let workspace = temp_dir("worker-write");
     let payload = json!({"path": "new/dir/file.txt", "workspace": workspace});
     let mut mkdir_parent = payload.clone();
     mkdir_parent["path"] = json!("new/dir");
-    assert_eq!(run_operation_json("mkdir", &mkdir_parent).unwrap(), json!({"ok": true}));
+    assert_eq!(
+        run_operation_json("mkdir", &mkdir_parent).await.unwrap(),
+        json!({"ok": true})
+    );
     let mut write = payload.clone();
     write["content"] = json!("content");
-    assert_eq!(run_operation_json("writeFile", &write).unwrap(), json!({"ok": true}));
+    assert_eq!(
+        run_operation_json("writeFile", &write).await.unwrap(),
+        json!({"ok": true})
+    );
     assert_eq!(
         std::fs::read_to_string(Path::new(&workspace).join("new/dir/file.txt")).unwrap(),
         "content"
     );
     let mut mkdir = payload;
     mkdir["path"] = json!("another");
-    assert_eq!(run_operation_json("mkdir", &mkdir).unwrap(), json!({"ok": true}));
+    assert_eq!(run_operation_json("mkdir", &mkdir).await.unwrap(), json!({"ok": true}));
     assert!(Path::new(&workspace).join("another").is_dir());
 }

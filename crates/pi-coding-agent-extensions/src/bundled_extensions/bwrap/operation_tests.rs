@@ -1,4 +1,5 @@
-use super::sandbox_operations::{build_grep_notices, mime_type_for_path};
+use super::super::worker::run_operation_json;
+use super::sandbox_operations::mime_type_for_path;
 use super::worker_invocation::{build_sandbox_worker_invocation, run_json_in_sandbox};
 use super::*;
 use crate::core::slash_commands::{SlashCommandInfo, SlashCommandSource};
@@ -60,8 +61,8 @@ fn sample_thread_read_bytes() -> (u64, u64) {
 }
 
 #[cfg(target_os = "linux")]
-#[test]
-fn read_range_reads_only_the_requested_head_bytes() {
+#[tokio::test]
+async fn read_range_reads_only_the_requested_head_bytes() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("log.txt");
     let mut file = std::fs::File::create(&path).unwrap();
@@ -71,12 +72,17 @@ fn read_range_reads_only_the_requested_head_bytes() {
     let payload = json!({"workspace": workspace, "path": "log.txt", "start": 0, "end": 4});
 
     let (before, sample_bytes) = sample_thread_read_bytes();
-    let result = crate::bundled_extensions::bwrap::worker::run_operation_json("readRange", &payload).unwrap();
+    let result = run_operation_json("readRange", &payload).await.unwrap();
     let (after, _) = sample_thread_read_bytes();
 
     assert_eq!(result, json!({"data": "aGVhZA=="}));
     // The first counter sample contributes its own bytes to the next sample.
     assert_eq!(after - before - sample_bytes, 4);
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn run_fifo_operation(operation: &str, payload: &Value) -> Result<Value, pi_ai::request::CallbackError> {
+    run_operation_json(operation, payload).await
 }
 
 /// QA round 91: sandboxed read, write and grep opened a named pipe and waited for a peer.
@@ -107,9 +113,7 @@ fn worker_file_operations_refuse_a_named_pipe() {
     ] {
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = sender.send(crate::bundled_extensions::bwrap::worker::run_operation_json(
-                operation, &payload,
-            ));
+            let _ = sender.send(run_fifo_operation(operation, &payload));
         });
         let outcome = receiver
             .recv_timeout(std::time::Duration::from_secs(10))
@@ -126,9 +130,7 @@ fn worker_file_operations_refuse_a_named_pipe() {
     let payload = json!({"workspace": workspace, "path": ".", "pattern": "needle"});
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = sender.send(crate::bundled_extensions::bwrap::worker::run_operation_json(
-            "grep", &payload,
-        ));
+        let _ = sender.send(run_fifo_operation("grep", &payload));
     });
     let result = receiver
         .recv_timeout(std::time::Duration::from_secs(10))
@@ -193,8 +195,8 @@ async fn core_ops_bwrap_find_glob_preserves_runner_failure() {
     );
 }
 
-#[test]
-fn registered_user_skill_is_read_only_and_uses_its_real_path() {
+#[tokio::test]
+async fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     let directory = tempfile::tempdir().unwrap();
     let workspace = directory.path().join("home");
     let user_skill_dir = workspace.join(".pi/agent/skills/example-skill");
@@ -257,7 +259,7 @@ fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     let mut payload = payload;
     payload["workspace"] = Value::String(workspace.clone());
     assert_eq!(
-        crate::bundled_extensions::bwrap::worker::run_operation_json("readText", &payload).unwrap(),
+        run_operation_json("readText", &payload).await.unwrap(),
         json!({"text": "registered skill content"})
     );
 
@@ -271,7 +273,8 @@ fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     sibling_payload.insert("workspace".into(), Value::String(workspace.clone()));
     let sibling_payload = Value::Object(sibling_payload);
     assert!(
-        crate::bundled_extensions::bwrap::worker::run_operation_json("readText", &sibling_payload)
+        run_operation_json("readText", &sibling_payload)
+            .await
             .unwrap_err()
             .message
             .to_utf8()
@@ -283,7 +286,8 @@ fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     write_payload.insert("content".into(), Value::String("modified".into()));
     write_payload.insert("workspace".into(), Value::String(workspace));
     assert!(
-        crate::bundled_extensions::bwrap::worker::run_operation_json("writeFile", &Value::Object(write_payload))
+        run_operation_json("writeFile", &Value::Object(write_payload))
+            .await
             .is_err()
     );
     assert_eq!(
@@ -292,7 +296,13 @@ fn registered_user_skill_is_read_only_and_uses_its_real_path() {
     );
 }
 
-fn run_in_workspace(operation: &str, workspace: &Path, path: &str, content: Option<&str>) -> Result<Value, String> {
+#[tokio::main(flavor = "current_thread")]
+async fn run_in_workspace(
+    operation: &str,
+    workspace: &Path,
+    path: &str,
+    content: Option<&str>,
+) -> Result<Value, String> {
     let mut payload = path_payload(&JsString::from(path));
     payload.insert(
         "workspace".into(),
@@ -301,7 +311,8 @@ fn run_in_workspace(operation: &str, workspace: &Path, path: &str, content: Opti
     if let Some(content) = content {
         payload.insert("content".into(), Value::String(content.into()));
     }
-    crate::bundled_extensions::bwrap::worker::run_operation_json(operation, &Value::Object(payload))
+    run_operation_json(operation, &Value::Object(payload))
+        .await
         .map_err(|error| error.message.to_utf8().unwrap())
 }
 
@@ -373,33 +384,25 @@ fn worker_file_operations_never_leave_the_workspace_through_paths_or_symlinks() 
     );
 }
 
-#[test]
-fn zero_grep_limit_does_not_emit_a_notice() {
-    let details = js_json::parse_lossless(r#"{"matchLimitReached":0}"#).unwrap();
-    let truncation = crate::core::tools::truncate::truncate_head("none", Default::default());
-    assert!(build_grep_notices(details.as_object().unwrap(), &truncation).is_empty());
-}
-
-#[test]
-fn grep_notices_match_the_local_grep_text_and_order() {
-    let details = js_json::parse_lossless(r#"{"matchLimitReached":3,"linesTruncated":true}"#).unwrap();
-    let truncation = crate::core::tools::truncate::truncate_head(
-        "x".repeat(DEFAULT_MAX_BYTES + 1),
-        pi_agent_core::harness::utils::TruncationOptions {
-            max_lines: usize::MAX as f64,
-            max_bytes: DEFAULT_MAX_BYTES as f64,
-        },
-    );
-    assert!(truncation.truncated);
+#[tokio::test]
+async fn grep_notices_match_the_local_grep_text_and_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let line = format!("hit {}\n", "x".repeat(501));
+    std::fs::write(directory.path().join("long.txt"), line.repeat(22)).unwrap();
+    let payload = json!({"workspace": directory.path().to_str().unwrap(), "pattern": "hit", "limit": 21});
+    let result = run_operation_json("grep", &payload).await.unwrap();
+    let text = result["text"].as_string().unwrap().to_utf8().unwrap();
+    let (_, notices) = text.split_once("\n\n").unwrap();
     assert_eq!(
-        build_grep_notices(details.as_object().unwrap(), &truncation),
-        [
-            "3 matches limit reached. Use limit=6 for more, or refine pattern",
-            "10.0KB limit reached",
-            "Some lines truncated to 500 chars. Use read tool to see full lines",
-        ]
-        .map(JsString::from)
+        notices,
+        concat!(
+            "[21 matches limit reached. Use limit=42 for more, or refine pattern. ",
+            "10.0KB limit reached. Some lines truncated to 500 chars. Use read tool to see full lines]"
+        )
     );
+    assert_eq!(result["details"]["matchLimitReached"], json!(21));
+    assert_eq!(result["details"]["linesTruncated"], json!(true));
+    assert_eq!(result["details"]["truncation"]["truncated"], json!(true));
 }
 
 #[tokio::test]
