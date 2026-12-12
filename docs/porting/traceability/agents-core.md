@@ -4,12 +4,12 @@
 
 Approved contract: [Admission and recovery](../../specs/agents-core-runtime.md#admission-and-recovery). The following table maps the required behavior to the native runtime boundaries.
 
-| Boundary | Required behavior |
-| --- | --- |
-| `session_factories/assignment.rs::persist` before `commit_running_child` | Persist the original assignment for the exact child before it can run, for both fresh and inherited context. Keep the configured profile and existing consultation limits. |
-| `session_factories/assignment.rs::pending` and `TranscriptChildSession::prompt` | On parent reopen, check the exact child's saved initial user task. Do not count inherited messages or use a sibling's assignment. Restore that child's original assignment once if its task is not saved. Do not add a second copy if the task is already saved. |
-| Legacy child with neither the assignment nor its saved initial user task (`inherited_legacy_parent_turns_are_not_the_childs_assignment` checks copied parent entry IDs before and after parent compaction) | Fail only that child before any model request. Do not substitute a generic continuation prompt for the missing task. |
-| Existing recovery paths | Keep open blocking-question handling, manual attachments, foreground Pyrun recovery, and remote behavior unchanged. |
+| Boundary | Required behavior | Behavioral proof |
+| --- | --- | --- |
+| `session_factories/assignment.rs::persist` before `commit_running_child` | Persist the original assignment for the exact child before it can run, for both fresh and inherited context. Keep the configured profile and existing consultation limits. | `sibling_recovery_restores_only_unstarted_assignments_once` checks fresh and inherited children reopened before their first prompt, then reopens the fresh child again without duplicating its task. |
+| `session_factories/assignment.rs::pending` and `TranscriptChildSession::prompt` | On parent reopen, check the exact child's saved initial user task. Do not count inherited messages or use a sibling's assignment. Restore that child's original assignment once if its task is not saved. Do not add a second copy if the task is already saved. | `rpc_reopen_restores_only_the_missing_child_assignment` reopens the parent in a new RPC process. Both reader and searcher resume with their own task exactly once and retain their distinct tool sets: the reader's task is missing, and the searcher's task is already saved. |
+| Legacy child with neither the assignment nor its saved initial user task | Fail only that child before any model request. Do not substitute a generic continuation prompt for the missing task. | In the same RPC test, the third sibling reports `failed` with a missing-assignment error in the parent's `get_agents` response, and its transcript stays unchanged. `inherited_legacy_parent_turns_are_not_the_childs_assignment` checks that copied parent turns do not count before or after parent compaction. |
+| Existing recovery paths | Keep open blocking-question handling, manual attachments, foreground Pyrun recovery, and remote behavior unchanged. | Not covered by these assignment tests. |
 
 ## Re-pin 293fea626: remote placement (`eee8af1b5`, `0cc3331b7`, `1f08db623`)
 
