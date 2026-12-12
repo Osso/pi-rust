@@ -1,9 +1,12 @@
 //! Search-only session history traversal, including compacted ancestors.
+use super::reverse_lines::ReverseLines;
 use super::session_manager::{SessionEntry, SessionManagerError};
 use super::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
 use std::fs::{File, OpenOptions};
 use std::sync::Arc;
 
+#[cfg(all(test, target_os = "linux"))]
+mod memory_tests;
 mod restore;
 mod search;
 use restore::CustomOffsets;
@@ -25,10 +28,7 @@ struct FileRange {
 
 struct ReverseEntries {
     file: File,
-    position: u64,
-    pending: Vec<u8>,
-    /// The first line was returned; the next call ends the scan.
-    exhausted: bool,
+    lines: ReverseLines,
     directory: Option<tempfile::TempDir>,
 }
 impl ReverseEntries {
@@ -55,51 +55,8 @@ impl ReverseEntries {
         } else {
             (open_history_file(&source)?, None)
         };
-        let position = file.metadata().map_err(error)?.len();
-        Ok(Self {
-            file,
-            position,
-            pending: Vec::new(),
-            exhausted: false,
-            directory,
-        })
-    }
-    /// Next raw line, newest first; `None` after the first line, once the private spool is closed.
-    fn next_line(&mut self) -> Result<Option<Vec<u8>>, SessionManagerError> {
-        loop {
-            if let Some(index) = self.pending.iter().rposition(|b| *b == b'\n') {
-                let line = self.pending.split_off(index + 1);
-                self.pending.pop();
-                return Ok(Some(line));
-            }
-            if self.position == 0 {
-                if self.exhausted {
-                    if let Some(directory) = self.directory.take() {
-                        directory.close().map_err(error)?;
-                    }
-                    return Ok(None);
-                }
-                self.exhausted = true;
-                return Ok(Some(std::mem::take(&mut self.pending)));
-            }
-            let size = (READ_BUFFER_SIZE as u64).min(self.position) as usize;
-            self.position -= size as u64;
-            self.file.seek(SeekFrom::Start(self.position)).map_err(error)?;
-            let mut buffer = vec![0; size];
-            let read = self.file.read(&mut buffer).map_err(error)?;
-            buffer.truncate(read);
-            buffer.append(&mut self.pending);
-            self.pending = buffer;
-        }
-    }
-
-    /// `next_line` removes the preceding newline, except for the first line of the file.
-    fn line_start(&self) -> u64 {
-        if self.exhausted {
-            0
-        } else {
-            self.position + self.pending.len() as u64 + 1
-        }
+        let lines = ReverseLines::new(file.metadata().map_err(error)?.len(), READ_BUFFER_SIZE);
+        Ok(Self { file, lines, directory })
     }
 
     /// Refills seek independently, so page reads do not move the reverse scan's cursor.
@@ -118,7 +75,7 @@ impl ReverseEntries {
         keep: &EntryFilter,
         mut offsets: Option<&mut CustomOffsets>,
     ) -> Result<Option<(SessionEntry, FileRange)>, SessionManagerError> {
-        while let Some(line) = self.next_line()? {
+        while let Some((start, line)) = self.lines.read_line(&mut self.file).map_err(error)? {
             let Some(link) = chain_link(&line, keep) else {
                 continue;
             };
@@ -129,10 +86,7 @@ impl ReverseEntries {
                 continue;
             }
             *expected = link.parent_id.filter(|id| !id.is_empty());
-            let range = FileRange {
-                start: self.line_start(),
-                len: line.len(),
-            };
+            let range = FileRange { start, len: line.len() };
             if let Some(index) = offsets.as_deref_mut()
                 && let Some(kind) = link.custom_type
             {
@@ -146,6 +100,9 @@ impl ReverseEntries {
             if expected.is_none() {
                 return Ok(None);
             }
+        }
+        if let Some(directory) = self.directory.take() {
+            directory.close().map_err(error)?;
         }
         Ok(None)
     }

@@ -162,3 +162,93 @@ fn retained_view_after_restore_scope_drop_surfaces_missing_file_error() {
         "missing file must surface, got: {message}"
     );
 }
+
+#[test]
+fn multi_chunk_custom_history_keeps_exact_data_and_offsets_across_interleaved_lookups() {
+    // Each payload crosses several refills, with distinct bytes on either side.
+    let big_oldest = format!("old:{}:{}", "abc".repeat(30_000), "xyz".repeat(25_000));
+    let big_newest = format!("new:{}:{}", "123".repeat(25_000), "456".repeat(30_000));
+
+    let custom = |id: &str, parent: Option<&str>, custom_type: &str, data: String| {
+        json!({"type":"custom","id":id,"parentId":parent,"timestamp":"2025-01-01T00:00:00.000Z",
+            "customType":custom_type,"data":data})
+        .to_string()
+    };
+    let message = |id: &str, parent: &str| {
+        json!({"type":"message","id":id,"parentId":parent,"timestamp":"2025-01-01T00:00:00.000Z",
+            "message":{"role":"user","content":id,"timestamp":1}})
+        .to_string()
+    };
+    let lines = [
+        json!({"type":"session","version":3,"id":"s","timestamp":"2025-01-01T00:00:00.000Z","cwd":"/"}).to_string(),
+        custom("big-oldest", None, "big", big_oldest.clone()),
+        custom(
+            "other-oldest",
+            Some("big-oldest"),
+            "other",
+            "other-oldest-distinct".to_owned(),
+        ),
+        custom("big-newest", Some("other-oldest"), "big", big_newest.clone()),
+        custom(
+            "other-newest",
+            Some("big-newest"),
+            "other",
+            "other-newest-distinct".to_owned(),
+        ),
+        message("kept", "other-newest"),
+        json!({"type":"compaction","id":"compaction","parentId":"kept","timestamp":"2025-01-01T00:00:00.000Z",
+            "summary":"s","firstKeptEntryId":"kept","tokensBefore":1})
+        .to_string(),
+        message("leaf", "compaction"),
+    ];
+    let bytes = lines.join("\r\n");
+
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.jsonl");
+    std::fs::write(&path, bytes).unwrap();
+    let file = JsString::from(path.to_str().unwrap());
+    let manager = SessionManager::open_read_only(&file, None).unwrap();
+    assert_eq!(
+        manager.get_branch(None).len(),
+        3,
+        "custom ancestors must come from the file walk"
+    );
+    let scope = Arc::new(RestoreHistory::default());
+    let view =
+        create_readonly_session_manager(Arc::new(Mutex::new(manager))).with_restore_history(Arc::downgrade(&scope));
+
+    let expected = |payload: &str| Some(JsValue::String(JsString::from(payload)));
+    let mut big = view.custom_entry_data_reverse("big");
+    assert_eq!(
+        big.next().unwrap().unwrap(),
+        expected(&big_newest),
+        "newest big payload"
+    );
+
+    let mut other = view.custom_entry_data_reverse("other");
+    assert_eq!(
+        other.next().unwrap().unwrap(),
+        expected("other-newest-distinct"),
+        "cached other offset"
+    );
+
+    // A fresh lookup re-reads the cached multi-chunk range, seeking away between refills.
+    assert_eq!(
+        view.custom_entry_data_reverse("big").next().unwrap().unwrap(),
+        expected(&big_newest),
+        "cached big range"
+    );
+
+    assert_eq!(
+        other.next().unwrap().unwrap(),
+        expected("other-oldest-distinct"),
+        "other scan resumes after the seek"
+    );
+    assert!(other.next().is_none());
+    assert_eq!(
+        big.next().unwrap().unwrap(),
+        expected(&big_oldest),
+        "retained big scan resumes after both seeks"
+    );
+    assert!(big.next().is_none());
+}

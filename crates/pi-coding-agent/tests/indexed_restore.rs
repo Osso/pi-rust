@@ -66,3 +66,26 @@ fn unindexed_open_follows_ancestors_past_the_cutoff_to_the_preceding_cwd() {
         &(JsString::from("Session file contains malformed JSONL entry: ") + &file)
     );
 }
+
+#[test]
+fn unindexed_restore_follows_huge_split_ancestor_to_preceding_cwd() {
+    const ONE_MIB: usize = 1024 * 1024;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("huge-ancestor.jsonl");
+
+    write_cwd_scan_fixture(&path, false);
+    let mut fixture = fs::read_to_string(&path).unwrap();
+    fixture.push_str(r#"{"type":"message","id":"incomplete","parentId":"leaf""#);
+    // The first message is the ancestor between the cutoff and cwd change.
+    let (prefix, suffix) = fixture.split_once("\"text\"").unwrap();
+    let head = "a".repeat(2 * ONE_MIB);
+    let tail = "b".repeat(ONE_MIB - suffix.len() - 2);
+    let file = format!("{prefix}\"{head}é{tail}\"{suffix}");
+    let boundary = file.len() - ONE_MIB;
+    assert_eq!(&file.as_bytes()[boundary - 1..boundary + 1], &[0xC3, 0xA9]);
+    fs::write(&path, &file).unwrap();
+
+    let manager = SessionManager::open_read_only(&JsString::from(path.to_str().unwrap()), None).unwrap();
+    assert_eq!(manager.get_cwd(), "/preceding");
+    assert_eq!(entry_ids(&manager), ["kept", "compaction", "leaf"]);
+}

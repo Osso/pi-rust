@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::reverse_lines::ReverseLines;
 
 /// Default session directory for a cwd.
 pub fn get_default_session_dir_path(cwd: &JsString, agent_dir: &JsString) -> Result<JsString, SessionManagerError> {
@@ -485,28 +486,6 @@ pub(super) fn skip_line_past_cutoff(scan: &mut ReverseSessionScan, line: &[u8]) 
     true
 }
 
-pub(super) fn scan_complete_reverse_lines(
-    scan: &mut ReverseSessionScan,
-    pending: &[u8],
-    file_path: &JsString,
-) -> Result<(Vec<u8>, Option<LoadedSessionEntries>), SessionManagerError> {
-    let mut line_end = pending.len();
-    while let Some(newline_index) = pending[..line_end].iter().rposition(|byte| *byte == b'\n') {
-        let bytes = &pending[newline_index + 1..line_end];
-        if !skip_line_past_cutoff(scan, bytes)
-            && let Some(entry) = parse_reverse_session_entry(scan, &decode_utf8_lossy(bytes), file_path)?
-            && scan_session_entry_reverse(scan, &entry)
-        {
-            return Ok((Vec::new(), Some(scan.loaded_active_slice())));
-        }
-        line_end = newline_index;
-        if line_end == 0 {
-            break;
-        }
-    }
-    Ok((pending[..line_end].to_vec(), None))
-}
-
 pub(super) fn validate_complete_reverse_scan(
     scan: &ReverseSessionScan,
     file_path: &JsString,
@@ -539,34 +518,17 @@ pub(super) fn read_current_version_session_entries(
     has_authoritative_cwd: bool,
 ) -> Result<Option<LoadedSessionEntries>, SessionManagerError> {
     let mut scan = ReverseSessionScan::new(has_authoritative_cwd);
-    let mut position = file_size;
-    let mut pending: Vec<u8> = Vec::new();
-
-    while position > 0 {
-        let bytes_to_read = (SESSION_READ_BUFFER_SIZE as u64).min(position) as usize;
-        position -= bytes_to_read as u64;
-        file.seek(SeekFrom::Start(position))
-            .map_err(|error| SessionManagerError::new(error.to_string()))?;
-        let mut buffer = vec![0_u8; bytes_to_read];
-        let bytes_read = file
-            .read(&mut buffer)
-            .map_err(|error| SessionManagerError::new(error.to_string()))?;
-        buffer.truncate(bytes_read);
-        buffer.extend_from_slice(&pending);
-        pending = buffer;
-
-        let (remaining, loaded) = scan_complete_reverse_lines(&mut scan, &pending, file_path)?;
-        if let Some(loaded) = loaded {
-            return Ok(Some(loaded));
-        }
-        pending = remaining;
-    }
-
-    if !skip_line_past_cutoff(&mut scan, &pending)
-        && let Some(entry) = parse_reverse_session_entry(&mut scan, &decode_utf8_lossy(&pending), file_path)?
-        && scan_session_entry_reverse(&mut scan, &entry)
+    let mut lines = ReverseLines::new(file_size, SESSION_READ_BUFFER_SIZE);
+    while let Some((_, line)) = lines
+        .read_line(file)
+        .map_err(|cause| SessionManagerError::new(cause.to_string()))?
     {
-        return Ok(Some(scan.loaded_active_slice()));
+        if !skip_line_past_cutoff(&mut scan, &line)
+            && let Some(entry) = parse_reverse_session_entry(&mut scan, &decode_utf8_lossy(&line), file_path)?
+            && scan_session_entry_reverse(&mut scan, &entry)
+        {
+            return Ok(Some(scan.loaded_active_slice()));
+        }
     }
     validate_complete_reverse_scan(&scan, file_path)?;
     if scan.found_first_kept_entry || !scan.has_inactive_entries {

@@ -10,6 +10,7 @@ pub mod lifecycle_coordinator;
 pub mod multi_agent_store;
 pub mod readonly_session_manager;
 pub mod resident_session;
+mod reverse_lines;
 pub mod runtime_coordination_format;
 pub mod runtime_mailbox_acceptance;
 pub mod runtime_mailbox_transcript;
