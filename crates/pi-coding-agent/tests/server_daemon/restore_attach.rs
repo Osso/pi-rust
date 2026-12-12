@@ -1,6 +1,77 @@
 use serde_json::json;
 
-use super::{RealDaemonFixture, daemon_data, daemon_request};
+use super::{RealDaemonFixture, daemon_data, daemon_event, daemon_request};
+
+fn install_snapshot_worker(fixture: &RealDaemonFixture) {
+    use std::os::unix::fs::PermissionsExt;
+    let worker = fixture.path("snapshot-worker");
+    std::fs::write(
+        &worker,
+        r#"#!/usr/bin/python3
+import json, os, sys
+path = sys.argv[sys.argv.index('--session') + 1]
+data = {'get_state': {'sessionId':'snapshot', 'sessionFile':path},
+        'get_messages': {'messages':[]}, 'get_agents': {'agents':[]}}
+for line in sys.stdin:
+    request = json.loads(line)
+    command = request['type']
+    reply = dict(type='response', id=request['id'], command=command, success=True, data=data[command])
+    frames = [reply]
+    if command == 'get_messages':
+        frames = [dict(type='extension_ui_request', method='confirm', id='before'), reply,
+                  dict(type='message_end', message={'role':'user', 'content':'after'}),
+                  dict(type='extension_ui_dismiss', id='before')]
+    os.write(1, ''.join(json.dumps(frame) + '\n' for frame in frames).encode())
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let settings = json!({"server":{"workerExecutables":{"snapshot":worker}}});
+    std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
+}
+
+#[tokio::test]
+async fn attach_replays_events_in_the_same_pipe_write_after_the_messages_reply() {
+    use tokio::io::AsyncWriteExt;
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("snapshot");
+    install_snapshot_worker(&fixture);
+    let (mut server, mut client) = fixture.start().await;
+    let start = json!({"type":"start_session","id":"start","cwd":fixture.path("work"),"resumeSessionId":"snapshot"});
+    daemon_data(daemon_request(&mut client, start).await);
+    let attach = json!({"type":"attach_session","id":"attach","sessionId":"snapshot","mode":"observe"});
+    client
+        .get_mut()
+        .write_all(format!("{attach}\n").as_bytes())
+        .await
+        .unwrap();
+    let mut events = Vec::new();
+    let response = daemon_event(&mut client, |frame| {
+        if frame["type"] == "session_event" {
+            events.push((frame["sequence"].clone(), frame["event"].clone()));
+        }
+        frame["type"] == "response" && frame["id"] == "attach"
+    })
+    .await;
+    fixture.stop(&mut server).await;
+    let data = daemon_data(response);
+    assert_eq!(data["firstSequence"], 2, "snapshot: {data}, replay: {events:?}");
+    assert_eq!(data["snapshot"]["get_messages"]["messages"], json!([]));
+    assert_eq!(
+        data["snapshot"]["pending_dialogs"],
+        json!([{"type":"extension_ui_request","method":"confirm","id":"before"}])
+    );
+    assert_eq!(
+        events,
+        vec![
+            (
+                json!(2),
+                json!({"type":"message_end","message":{"role":"user","content":"after"}})
+            ),
+            (json!(3), json!({"type":"extension_ui_dismiss","id":"before"})),
+        ]
+    );
+}
 
 /// 2026-12-10: after a host restart, a parent's reattach to its remote child got
 /// "not_running" because the child's restore had not started yet; the child then

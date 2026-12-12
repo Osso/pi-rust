@@ -126,25 +126,31 @@ pub(super) fn register_worker_client(
 
 pub(super) async fn collect_attach_snapshot(worker: &SharedWorker) -> Result<(JsObject, u64), JsString> {
     let mut snapshot = JsObject::new();
-    let mut watermark = worker.lock().expect("worker state lock").sequence;
-    for command in ["get_state", "get_messages", "get_agents"] {
-        let mut response = rpc_command(worker, rpc_command_frame(command)).await?;
-        if let Some(reply) = response.as_object_mut()
-            && reply.get("success").and_then(JsValue::as_bool) == Some(true)
-            && let Some(data) = reply.shift_remove("data")
-        {
-            snapshot.insert(command.into(), data);
-        }
-        if command == "get_messages" {
-            let worker = worker.lock().expect("worker state lock");
-            watermark = worker.sequence;
-            snapshot.insert(
-                "pending_dialogs".into(),
-                JsValue::Array(worker.pending_dialogs.values().cloned().collect()),
-            );
-        }
+    insert_attach_snapshot_data(
+        &mut snapshot,
+        "get_state",
+        rpc_command(worker, rpc_command_frame("get_state")).await?,
+    );
+    let messages = crate::cli::server_worker::attach_messages(worker).await?;
+    insert_attach_snapshot_data(&mut snapshot, "get_messages", messages.frame);
+    snapshot.insert("pending_dialogs".into(), JsValue::Array(messages.pending_dialogs));
+    insert_attach_snapshot_data(
+        &mut snapshot,
+        "get_agents",
+        rpc_command(worker, rpc_command_frame("get_agents")).await?,
+    );
+    Ok((snapshot, messages.sequence))
+}
+
+fn insert_attach_snapshot_data(snapshot: &mut JsObject, command: &str, response: JsValue) {
+    let Some(mut reply) = response.into_object() else {
+        return;
+    };
+    if reply.get("success").and_then(JsValue::as_bool) == Some(true)
+        && let Some(data) = reply.shift_remove("data")
+    {
+        snapshot.insert(command.into(), data);
     }
-    Ok((snapshot, watermark))
 }
 
 pub(super) fn flush_buffered_events(

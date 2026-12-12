@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use indexmap::{IndexMap, IndexSet};
-use pi_coding_agent::cli::server_command::{Attachment, AttachmentMode, Client, SessionTurn, Worker};
+use pi_coding_agent::cli::server_command::{Attachment, AttachmentMode, Client, PendingRpc, SessionTurn, Worker};
 use pi_coding_agent::cli::server_worker::{parse_worker_line, session_summaries, session_summary_for_id};
 use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, get_control_db_path, write_session_metadata};
 use pi_js_compat::js_json::{JsString, JsValue, stringify_lossless};
@@ -210,8 +210,20 @@ fn worker_replies_resolve_only_matching_string_ids_without_forwarding_events() {
         .push(worker_test_client(AttachmentMode::Observe, false, Arc::clone(&sent)));
     let (first, mut first_reply) = tokio::sync::oneshot::channel();
     let (second, mut second_reply) = tokio::sync::oneshot::channel();
-    worker.pending.insert("1".into(), first);
-    worker.pending.insert("server-2".into(), second);
+    worker.pending.insert(
+        "1".into(),
+        PendingRpc {
+            sender: first,
+            capture_dialogs: false,
+        },
+    );
+    worker.pending.insert(
+        "server-2".into(),
+        PendingRpc {
+            sender: second,
+            capture_dialogs: false,
+        },
+    );
 
     for line in [
         r#"{"type":"response","success":true}"#,
@@ -223,15 +235,18 @@ fn worker_replies_resolve_only_matching_string_ids_without_forwarding_events() {
         parse_worker_line(&mut worker, line);
     }
     assert_eq!(
-        second_reply.try_recv().unwrap()["error"].as_string().unwrap(),
+        second_reply.try_recv().unwrap().frame["error"].as_string().unwrap(),
         "cancelled"
     );
-    assert_eq!(
+    assert!(matches!(
         first_reply.try_recv(),
         Err(tokio::sync::oneshot::error::TryRecvError::Empty)
-    );
+    ));
     parse_worker_line(&mut worker, r#"{"type":"response","id":"1","success":true,"data":[7]}"#);
-    assert_eq!(first_reply.try_recv().unwrap()["data"], pi_js_compat::js_json!([7]));
+    assert_eq!(
+        first_reply.try_recv().unwrap().frame["data"],
+        pi_js_compat::js_json!([7])
+    );
 
     parse_worker_line(&mut worker, r#"{"type":"agent_start"}"#);
     let frames = sent.lock().unwrap();

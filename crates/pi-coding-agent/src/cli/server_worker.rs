@@ -11,8 +11,8 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_command::{
-    AnsweredDirectQuestion, BufferedEvent, Client, DirectQuestion, MessageUpdateThrottle, ServerState, SessionTurn,
-    SharedWorker, Worker, WorkerProcess,
+    AnsweredDirectQuestion, BufferedEvent, Client, DirectQuestion, MessageUpdateThrottle, PendingRpc, ServerState,
+    SessionTurn, SharedWorker, Worker, WorkerProcess, WorkerReply,
 };
 use crate::cli::server_restore::{forget_owned_session, owned_sessions_path};
 use crate::cli::server_session_agents::read_active_session_agents;
@@ -331,14 +331,38 @@ fn session_attachment(status: SessionLiveStatus, is_owned: bool) -> &'static str
     }
 }
 
+enum RpcMode {
+    Normal,
+    UntilExit,
+    AttachMessages,
+}
+
 /// Sends one RPC command and resolves its matching response frame.
 pub async fn rpc_command(worker: &SharedWorker, command: JsObject) -> Result<JsValue, JsString> {
-    send_rpc_command(worker, command, false).await
+    Ok(send_rpc_command(worker, command, RpcMode::Normal).await?.frame)
 }
 
 /// Startup loading has no deadline other than the worker's exit.
 pub(super) async fn rpc_command_until_exit(worker: &SharedWorker, command: JsObject) -> Result<JsValue, JsString> {
-    send_rpc_command(worker, command, true).await
+    Ok(send_rpc_command(worker, command, RpcMode::UntilExit).await?.frame)
+}
+
+pub(super) async fn attach_messages(worker: &SharedWorker) -> Result<WorkerReply, JsString> {
+    let command = JsObject::from([("type".into(), JsValue::String("get_messages".into()))]);
+    send_rpc_command(worker, command, RpcMode::AttachMessages).await
+}
+
+fn worker_reply(worker: &Worker, frame: JsValue, capture_dialogs: bool) -> WorkerReply {
+    let pending_dialogs = if capture_dialogs {
+        worker.pending_dialogs.values().cloned().collect()
+    } else {
+        Vec::new()
+    };
+    WorkerReply {
+        frame,
+        sequence: worker.sequence,
+        pending_dialogs,
+    }
 }
 
 /// Commands that run a model turn or tool, which may take longer than `RPC_WORKER_TIMEOUT`.
@@ -355,38 +379,53 @@ fn register_rpc_request(
     worker: &SharedWorker,
     command: &mut JsObject,
     kind: &JsString,
-) -> Result<(JsString, oneshot::Receiver<JsValue>), JsValue> {
+    capture_dialogs: bool,
+) -> Result<(JsString, oneshot::Receiver<WorkerReply>), WorkerReply> {
     let mut worker = worker.lock().expect("worker state lock");
     if std::mem::take(&mut worker.spawn_error) {
-        return Err(worker_exit_response(&worker.stderr, kind));
+        return Err(worker_reply(
+            &worker,
+            worker_exit_response(&worker.stderr, kind),
+            capture_dialogs,
+        ));
     }
     worker.request_number = worker.request_number.wrapping_add(1);
     let id = pi_js_compat::js_format!("server-{}", worker.request_number);
     command.insert("id".into(), JsValue::String(id.clone()));
     let (sender, receiver) = tokio::sync::oneshot::channel();
-    worker.pending.insert(id.clone(), sender);
+    worker.pending.insert(
+        id.clone(),
+        PendingRpc {
+            sender,
+            capture_dialogs,
+        },
+    );
     Ok((id, receiver))
 }
 
-async fn send_rpc_command(worker: &SharedWorker, mut command: JsObject, until_exit: bool) -> Result<JsValue, JsString> {
+async fn send_rpc_command(
+    worker: &SharedWorker,
+    mut command: JsObject,
+    mode: RpcMode,
+) -> Result<WorkerReply, JsString> {
     let kind = command
         .get("type")
         .and_then(JsValue::as_string)
         .cloned()
         .unwrap_or_default();
-    let (id, receiver) = match register_rpc_request(worker, &mut command, &kind) {
+    let capture_dialogs = matches!(mode, RpcMode::AttachMessages);
+    let (id, receiver) = match register_rpc_request(worker, &mut command, &kind, capture_dialogs) {
         Ok(request) => request,
         Err(response) => return Ok(response),
     };
-    let unbounded = until_exit || is_unbounded_rpc(&kind);
-    let outgoing = JsValue::Object(command);
+    let unbounded = matches!(mode, RpcMode::UntilExit) || is_unbounded_rpc(&kind);
     let wait_for_response = async {
-        write_worker_line(worker, outgoing).await?;
+        write_worker_line(worker, JsValue::Object(command)).await?;
         // The exit watcher drops every pending sender when the worker exits.
-        Ok(match receiver.await {
-            Ok(response) => response,
-            Err(_) => worker_exit_response(&worker.lock().expect("worker state lock").stderr, &kind),
-        })
+        Ok(receiver.await.unwrap_or_else(|_| {
+            let worker = worker.lock().expect("worker state lock");
+            worker_reply(&worker, worker_exit_response(&worker.stderr, &kind), capture_dialogs)
+        }))
     };
     let result = if unbounded {
         wait_for_response.await
@@ -452,9 +491,10 @@ fn parse_worker_frame(worker: &mut Worker, line: &str) -> Option<JsValue> {
 
 fn resolve_worker_response(worker: &mut Worker, frame: JsValue) {
     if let Some(id) = frame.get("id").and_then(JsValue::as_string)
-        && let Some(sender) = worker.pending.shift_remove(id)
+        && let Some(request) = worker.pending.shift_remove(id)
     {
-        let _ = sender.send(frame);
+        let reply = worker_reply(worker, frame, request.capture_dialogs);
+        let _ = request.sender.send(reply);
     }
 }
 

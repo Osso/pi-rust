@@ -219,6 +219,19 @@ pub struct SessionTurn {
     pub since: JsString,
 }
 
+/// Only the attach snapshot needs a copy of the pending dialogs.
+pub struct PendingRpc {
+    pub sender: oneshot::Sender<WorkerReply>,
+    pub capture_dialogs: bool,
+}
+
+/// Capture the watermark when parsing the reply, before the next stdout line can advance it.
+pub struct WorkerReply {
+    pub frame: JsValue,
+    pub sequence: u64,
+    pub pending_dialogs: Vec<JsValue>,
+}
+
 pub struct Worker {
     pub child: Option<Arc<WorkerProcess>>,
     /// OS process id of the spawned worker; `None` when spawning failed.
@@ -235,7 +248,7 @@ pub struct Worker {
     pub turn: SessionTurn,
     pub sequence: u64,
     pub request_number: u64,
-    pub pending: IndexMap<JsString, oneshot::Sender<JsValue>>,
+    pub pending: IndexMap<JsString, PendingRpc>,
     pub clients: Vec<Arc<Mutex<Client>>>,
     pub direct_questions: IndexMap<JsString, DirectQuestion>,
     pub pending_dialogs: IndexMap<JsString, JsValue>,
