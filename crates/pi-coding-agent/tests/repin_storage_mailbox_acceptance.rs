@@ -42,6 +42,37 @@ fn gap_control_store_loaded_receipt_refs_short_circuit_on_first_match() {
 }
 
 #[test]
+fn listener_snapshot_preserves_imported_receipt_order_and_message_validity() {
+    use pi_coding_agent::core::runtime_mailbox_transcript::snapshot_mailbox_acceptance;
+    use pi_coding_agent::core::session_control_db::RuntimeMailboxStoreRef;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("recipient.jsonl");
+    let accepted = RuntimeMailboxStoreRef {
+        session_path: "sender".into(),
+        message_id: "accepted".into(),
+    };
+    let missing = RuntimeMailboxStoreRef {
+        session_path: "sender".into(),
+        message_id: "absent".into(),
+    };
+    let records = [
+        json!({"type":"session","version":3,"id":"recipient","cwd":"/","timestamp":"2026-12-12T00:00:00Z"}),
+        json!({"type":"message","id":"a","parentId":null,"message":{},"mailboxStoreRefs":[missing]}),
+        json!({"type":"message","id":"b","parentId":"a","timestamp":"2026-12-12T00:00:01Z","message":false,"mailboxStoreRefs":[missing]}),
+        json!({"type":"message","id":"c","parentId":"b","timestamp":"2026-12-12T00:00:02Z","message":{"role":"user","content":"ok","timestamp":2},"mailboxStoreRefs":[accepted]}),
+        json!({"type":"custom","id":"d","parentId":"c","timestamp":"2026-12-12T00:00:03Z","customType":"runtime_mailbox_acceptance","data":{"mailboxStoreRefs":false}}),
+    ];
+    std::fs::write(&path, records.map(|row| row.to_string()).join("\n")).unwrap();
+    let session = SessionManager::open_read_only(&path.to_str().unwrap().into(), None).unwrap();
+    let check = snapshot_mailbox_acceptance(&session);
+    assert!(check(&accepted).unwrap());
+    assert_eq!(
+        check(&missing).unwrap_err().message(),
+        "Runtime mailbox store refs must be an array"
+    );
+}
+
+#[test]
 fn release_keeps_claims_accepted_by_loaded_in_memory_entries() {
     use pi_coding_agent::core::session_control_db::{
         EnqueueRuntimeMailboxMessageInput, RuntimeMailboxMessageKind, RuntimeMailboxMessageStatus,

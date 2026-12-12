@@ -32,7 +32,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - [x] Retry missing-birth enqueues idempotently without accepting changed message identity.
 - [x] Claim before delivery; reject stale payload deletion; CAS-delete after explicit delivery and never consume foreign-host rows locally.
 - [x] Hide expired mailbox rows by creation age; delete dead claims with complete transcript acceptance rather than replaying.
-- [x] Listener refresh and claim release must check receipts in loaded entry order, including inactive branches, without copying unrelated transcript content. Validate references only until the first match.
+- [x] Listener refresh and claim release must snapshot only receipt values from loaded entries, including inactive branches. For each claim checked, compare references in loaded entry order and stop at the first match or validation error.
 - [x] Expire in-memory mailbox at exactly24h, evict peer-deleted rows, and consume/remove while returning the original message snapshot.
 - [x] Enforce store terminal-notification suppression; preserve activity `detail` and publish model/current activity under exact DB ownership.
 - [x] After detached finalization commits a terminal notification, wake the registered owner listener instead of waiting for its idle poll.

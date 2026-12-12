@@ -465,6 +465,9 @@ pub mod shared_scripted_registry;
 #[path = "agent_session_runtime_mailbox/part_1.rs"]
 mod part_1;
 
+#[path = "agent_session_runtime_mailbox/dead_claim.rs"]
+mod dead_claim;
+
 #[path = "agent_session_runtime_mailbox/part_2.rs"]
 mod part_2;
 
