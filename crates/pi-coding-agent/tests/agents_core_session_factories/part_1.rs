@@ -347,6 +347,41 @@ async fn spawned_and_attached_children_register_parent_history_search() {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn fresh_spawn_does_not_copy_the_parent_branch() {
+    if crate::peak_memory::run_isolated() {
+        return;
+    }
+    let env = test_env().await;
+    for _ in 0..8 {
+        let data = Value::String(JsString::from_utf16(vec![120; 1024 * 1024]));
+        lock_session_manager(&env.session_manager)
+            .append_custom_entry(&"parent-only".into(), Some(data))
+            .unwrap();
+    }
+    let captured = Arc::new(Captured::default());
+    let factory = create_production_child_agent_session_factory(child_options(&env, captured.clone(), None, None));
+    let mut input = child_input(
+        &env,
+        child_agent(&env, "fresh", "Reader"),
+        SpawnContext::Fresh,
+        "Inspect labels",
+    );
+    input.active_tool_call_id = Some("fresh-call".to_owned());
+    let measure = crate::peak_memory::measure_growth_kib();
+    let child = factory.call(input).await.unwrap();
+    let growth = measure();
+    child.prompt("Inspect labels".into(), true).await.unwrap();
+    assert_eq!(
+        session_texts(&captured_session_manager(&captured)),
+        [JsString::from("Inspect labels"), JsString::from("fresh child done")]
+    );
+    child.dispose().await.unwrap();
+    eprintln!("fresh spawn peak growth: {growth} KiB");
+    assert!(growth < 8192, "fresh spawn copied the parent transcript: {growth} KiB");
+}
+
 #[tokio::test]
 async fn fresh_child_gets_its_own_session_with_only_the_assignment() {
     let env = test_env().await;

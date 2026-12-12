@@ -44,7 +44,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 - [x] `grantHostAccess` is an optional boolean. Only `true` requests a new grant, and it requires a host other than the local host after trimming.
 - [x] A remote start sends any grant the parent holds for the destination. If the parent opts in, send the newly issued grant for the child and wait for acknowledgment before attaching or prompting it.
-- [x] New local descendants receive the parent's full held-grant map before session creation, even with fresh context.
+- [x] New local descendants receive the parent's full held-grant map before session creation, even with fresh context. Creating a fresh child must not copy the parent's conversation branch.
 - [x] Revoke the exact host/session pair before stopping a finished worker, on failed setup after the child ID is known, or when attach fails after the hub opens. An active detach, a successful reattach, and a failed hub open do not revoke the pair.
 
 

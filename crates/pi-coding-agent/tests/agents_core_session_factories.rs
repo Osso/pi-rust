@@ -1,6 +1,10 @@
 //! Behavioral tests for `extensions/agents-core/src/session-factories.ts`
 //! production child and attached session factories.
 
+#[cfg(target_os = "linux")]
+#[path = "support/peak_memory.rs"]
+mod peak_memory;
+
 use pi_js_compat::js_json::{JsObject, JsString};
 use std::sync::{Arc, Mutex};
 
