@@ -45,13 +45,19 @@ const languages = [...indexSource.matchAll(/registerLanguage\('([^']+)', require
 	([, name, file]) => ({ name, file }),
 );
 
-const EXPECTED_GRAMMARS = 189;
+const keyFile = new URL("./hljs-language-keys.txt", import.meta.url);
+const expectedKeys = readFileSync(keyFile, "utf8").trim().split(/\s+/);
 const OMITTED_CALLBACKS = new Map([
 	["mathematica", "SYSTEM_SYMBOLS_SET"],
 	["r", "beforeMatch"],
 ]);
 
-class UnsupportedCallback extends Error {}
+class UnsupportedCallback extends Error {
+	isApprovedFor(language) {
+		const marker = OMITTED_CALLBACKS.get(language);
+		return marker !== undefined && this.message.includes(marker);
+	}
+}
 
 class Serializer {
 	constructor() {
@@ -133,8 +139,7 @@ for (const { name, file } of languages) {
 			defs: serializer.defs,
 		});
 	} catch (error) {
-		const marker = OMITTED_CALLBACKS.get(name);
-		if (!(error instanceof UnsupportedCallback) || !marker || !error.message.includes(marker)) {
+		if (!(error instanceof UnsupportedCallback && error.isApprovedFor(name))) {
 			throw new Error(`cannot serialize grammar ${name}`, { cause: error });
 		}
 		unsupported.push({ name, reason: error.message });
@@ -142,8 +147,10 @@ for (const { name, file } of languages) {
 }
 
 const keys = new Set(output.languages.map(({ key }) => key));
-if (keys.size !== EXPECTED_GRAMMARS || output.languages.length !== keys.size) {
-	throw new Error(`expected ${EXPECTED_GRAMMARS} distinct grammars, got ${keys.size} in ${output.languages.length} entries`);
+const missing = expectedKeys.filter((key) => !keys.has(key));
+if (missing.length || output.languages.length !== expectedKeys.length) {
+	const counts = `expected ${expectedKeys.length} distinct grammars, got ${keys.size} in ${output.languages.length} entries`;
+	throw new Error(missing.length ? `${counts}; missing: ${missing.join(", ")}` : counts);
 }
 writeFileSync(outputPath, `${JSON.stringify(output)}\n`);
 process.stderr.write(`serialized ${output.languages.length} languages, ${unsupported.length} unsupported\n`);

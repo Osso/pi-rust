@@ -7,6 +7,7 @@ import tempfile
 import unittest
 
 GENERATOR = Path(__file__).resolve().with_name("hljs-grammar-gen.mjs")
+GRAMMARS = GENERATOR.parents[1] / "crates/pi-coding-agent-base/src/utils/syntax_highlight/grammars.json"
 SAMPLE = r"""
 module.exports = () => {
   const shared = { begin: /\bif\b/, keywords: { keyword: 'if else' } };
@@ -34,7 +35,8 @@ class GrammarGenerator(unittest.TestCase):
         (self.languages / "r.js").write_text("module.exports=()=>({hook: mode => mode.beforeMatch});")
         (self.languages / "mathematica.js").write_text("module.exports=()=>({hook: m => SYSTEM_SYMBOLS_SET.has(m)});")
         self.index = lib / "index.js"
-        self.registrations = [registration(f"test{i}", "sample") for i in range(189)]
+        self.keys = [lang["key"] for lang in json.loads(GRAMMARS.read_bytes())["languages"]]
+        self.registrations = [registration(key, "sample") for key in self.keys]
         self.registrations.extend([registration("mathematica", "mathematica"), registration("r", "r")])
         self.index.write_text("".join(self.registrations))
 
@@ -51,7 +53,7 @@ class GrammarGenerator(unittest.TestCase):
                 result = self.generate(package)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 languages = json.loads(self.output.read_text())["languages"]
-                self.assertEqual([lang["key"] for lang in languages], [f"test{i}" for i in range(189)])
+                self.assertEqual([lang["key"] for lang in languages], self.keys)
                 defs = languages[0]["defs"]
                 self.assertEqual(defs["0"]["contains"], [{"$ref": 1}, {"$ref": 1}])
                 self.assertEqual(defs["1"]["contains"], [{"$ref": 1}])
@@ -71,6 +73,10 @@ class GrammarGenerator(unittest.TestCase):
             with self.subTest(first=entries[:2]):
                 self.index.write_text("".join(entries))
                 self.assert_rejected("189")
+
+    def test_replacing_a_language_without_changing_the_count_is_rejected(self):
+        self.index.write_text(self.index.read_text().replace("'rust'", "'rust-lost'"))
+        self.assert_rejected("rust")
 
     def test_missing_module_is_not_an_approved_callback_omission(self):
         (self.languages / "r.js").unlink()

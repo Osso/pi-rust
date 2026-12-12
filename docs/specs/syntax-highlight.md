@@ -16,7 +16,7 @@ Frozen `packages/coding-agent/src/utils/syntax-highlight.ts` and `html.ts` at `4
 
 `node scripts/hljs-grammar-gen.mjs <highlight.js package dir> <output.json>`
 
-The highlight.js 10.7.3 package directory can be absolute or relative to the working directory. Before writing, the generator must produce 189 distinct grammars. Only the unsupported Mathematica and R callbacks may be omitted. An empty or incomplete index, duplicate keys, or any other load or serialization failure must produce a nonzero exit and leave existing output unchanged.
+The highlight.js 10.7.3 package directory can be absolute or relative to the working directory. Before writing, the generator must produce each of the [189 expected grammar keys](../../scripts/hljs-language-keys.txt) exactly once. Only the unsupported Mathematica and R callbacks may be omitted. An empty or incomplete index, duplicate keys, or any other load or serialization failure must produce a nonzero exit and leave existing output unchanged.
 
 Test path: `scripts/test_hljs_grammar_gen.py`.
 
