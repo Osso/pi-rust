@@ -230,19 +230,35 @@ pub fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages:
 
 /// A newer valid reply supersedes a compaction. Without a compaction use the ordinary estimate.
 pub(super) fn allows_provider_usage<'a>(newest_first: impl Iterator<Item = &'a SessionEntry>) -> bool {
+    let mut candidates = Vec::new();
     for entry in newest_first {
         if entry.entry_type() == "compaction" {
-            return false;
+            return candidates.into_iter().any(has_valid_assistant_usage);
         }
-        let Some(message) = entry.as_message() else { continue };
-        if let AgentMessage::Assistant(reply) = message.message.as_ref()
-            && !matches!(reply.stop_reason, StopReason::Aborted | StopReason::Error)
-            && calculate_context_tokens(&reply.usage) > 0.0
-        {
-            return true;
+        if entry.entry_type() == "message" {
+            candidates.push(entry);
         }
     }
     true
+}
+
+fn has_valid_assistant_usage(entry: &SessionEntry) -> bool {
+    // Project an imported body only if it can supply assistant usage.
+    if let SessionEntry::Unknown(fields) = entry
+        && fields
+            .get("message")
+            .and_then(|message| message.get("role"))
+            .and_then(JsValue::as_string)
+            .is_none_or(|role| role != "assistant")
+    {
+        return false;
+    }
+    let Some(message) = entry.as_message() else {
+        return false;
+    };
+    matches!(message.message.as_ref(), AgentMessage::Assistant(reply)
+        if !matches!(reply.stop_reason, StopReason::Aborted | StopReason::Error)
+            && calculate_context_tokens(&reply.usage) > 0.0)
 }
 
 pub(super) fn estimate_current_tokens(messages: &[AgentMessage], use_provider_usage: bool) -> f64 {

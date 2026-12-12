@@ -26,6 +26,46 @@ async fn context_usage_reads_the_anchor_without_copying_history() {
     fixture.session.dispose();
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn context_usage_does_not_decode_large_imported_user_payloads() {
+    use pi_coding_agent::core::agent_session::estimate_branch_context_tokens;
+    use pi_coding_agent::core::session_manager::SessionEntry;
+    if crate::peak_memory::run_isolated() {
+        return;
+    }
+    let mut entry: SessionEntry = serde_json::from_value(json!({
+        "id": "a", "type": "message", "timestamp": "2026-12-12T00:00:00Z",
+        "message": {"role":"user", "timestamp": 1, "content":""}
+    }))
+    .unwrap();
+    let SessionEntry::Unknown(fields) = &mut entry else {
+        unreachable!()
+    };
+    fields.get_mut("message").unwrap().as_object_mut().unwrap().insert(
+        "content".into(),
+        JsValue::String(JsString::from_utf16(vec![120; 8 * 1024 * 1024])),
+    );
+    let messages = [AgentMessage::User(pi_ai::types::UserMessage {
+        role: pi_ai::types::UserRole::Tag,
+        content: pi_ai::types::UserContent::Text(JsString::from_utf16(vec![120; 8 * 1024 * 1024])),
+        timestamp: 1.0,
+        provider_native: None,
+        input_source: None,
+    })];
+    let compaction: SessionEntry = serde_json::from_value(json!({
+        "type": "compaction", "id":"summary", "firstKeptEntryId":"a", "summary":"saved", "tokensBefore":123
+    }))
+    .unwrap();
+    let branch = [compaction, entry];
+    let measure = crate::peak_memory::measure_growth_kib();
+    assert_eq!(estimate_branch_context_tokens(&branch[1..], &messages), 2_097_152.0);
+    assert_eq!(estimate_branch_context_tokens(&branch, &messages), 2_097_152.0);
+    let growth = measure();
+    eprintln!("imported context peak growth: {growth} KiB");
+    assert!(growth < 8192, "projected an unrelated message body: {growth} KiB");
+}
+
 #[tokio::test]
 async fn context_usage_after_compaction_estimates_messages_until_fresh_usage() {
     let fixture = fixture().await;
