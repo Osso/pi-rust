@@ -11,6 +11,7 @@
 - [x] Match hosted search queries, result titles and URLs in persisted assistant content. Exclude opaque provider result tokens from indexing and from matched and neighboring result entries.
 - [x] Return full matched entries and optional neighboring searchable entries, replacing hosted tool blocks with their summaries. Apply time bounds before selecting neighbors.
 - [x] Return current-session `compacted` flags. Omit `compacted` for parent entries because the child runtime does not know the parent's context set.
+- [x] (2026-12-12) Capture current branch records and context IDs in one snapshot without copying loaded `custom` payloads. `custom_message` remains searchable. Continue into file history from the parent of the oldest loaded record even when that record is not searchable. `peak_search_skips_retained_custom_entries` requires less than 8 MiB of Linux peak RSS growth with 32 retained custom arrays of 8,192 numbers each.
 
 ### Bounds, limits, and cursors
 - [x] Trim the literal query and search case-insensitively. Reject an empty query.

@@ -339,8 +339,15 @@ pub fn read_session_file_history_reverse(path: JsString) -> SessionFileHistoryRe
 
 /// Search the current branch and its compacted ancestors, or a parent's persisted branch.
 pub enum HistorySession {
-    Current { branch: Vec<SessionEntry>, path: JsString },
-    Parent { path: JsString },
+    Current {
+        branch: Vec<SessionEntry>,
+        path: JsString,
+        /// Parent of the oldest loaded record, before omitting non-searchable records.
+        parent: Option<JsString>,
+    },
+    Parent {
+        path: JsString,
+    },
 }
 
 impl HistorySession {
@@ -352,7 +359,12 @@ impl HistorySession {
     ) -> Box<dyn Iterator<Item = Result<SessionEntry, SessionManagerError>>> {
         let keep = EntryFilter::time_bounds(since, until);
         match self {
-            Self::Current { branch, path } => Box::new(history_reverse(branch.clone(), Some(path.clone()), keep)),
+            Self::Current { branch, path, parent } => Box::new(history_from_snapshot(
+                branch.clone(),
+                Some(path.clone()),
+                parent.clone(),
+                keep,
+            )),
             Self::Parent { path } => Box::new(SessionFileHistoryReverse {
                 keep,
                 ..read_session_file_history_reverse(path.clone())

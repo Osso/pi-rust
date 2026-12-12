@@ -272,22 +272,14 @@ fn selected_indexes(match_indexes: &[usize], context_entries: i64, entry_count: 
 
 fn resolve_current_history_source(context: &ExtensionContext) -> Result<HistorySearchSource, ToolError> {
     let session = context.session_manager()?;
-    let Some(path) = session.get_session_file().filter(|path| !path.is_empty()) else {
+    let Some((session, context_entry_ids)) = session.search_history() else {
         return Err(ToolError::new(
             "search_current_session_history requires a persisted current session",
         ));
     };
-    let context_entry_ids = session
-        .build_context_entries()
-        .iter()
-        .filter_map(|entry| entry.id().cloned())
-        .collect();
     Ok(HistorySearchSource {
         kind: SearchSourceKind::CurrentSession,
-        session: HistorySession::Current {
-            branch: session.get_branch(None),
-            path,
-        },
+        session,
         context_entry_ids: Some(context_entry_ids),
     })
 }

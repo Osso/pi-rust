@@ -321,5 +321,100 @@ async fn bounded_search_skips_large_excluded_ancestors() {
     eprintln!("bounded history peak: +{growth} KiB, rchar +{rchar_growth} bytes");
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn peak_search_skips_retained_custom_entries() {
+    const RETAINED_CUSTOM_ENTRIES: usize = 32;
+    const RETAINED_CUSTOM_NUMBERS: usize = 8192;
+    const RETAINED_CUSTOM_MAX_PEAK_GROWTH_KIB: u64 = 8 * 1024;
+    // The peak RSS counter is process-wide. Do not measure the rest of suite_session_1.
+    const PROBE: &str = "PI_RETAINED_CUSTOM_PEAK";
+    if std::env::var_os(PROBE).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(PROBE, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&child.stderr);
+        assert!(
+            child.status.success() && stderr.contains("retained custom peak:"),
+            "{stderr}"
+        );
+        eprint!("{stderr}");
+        return;
+    }
+    let (_temp_dir, mut manager) = manager_fixture();
+    let hidden_id = manager
+        .append_message(user_message("needle hidden", 1))
+        .expect("append hidden match");
+    let custom_data = || Value::Array(vec![Value::Number(1.0); RETAINED_CUSTOM_NUMBERS]);
+    let first_custom_id = manager
+        .append_custom_entry(&JsString::from("peak-probe"), Some(custom_data()))
+        .expect("append first custom entry");
+    for _ in 1..RETAINED_CUSTOM_ENTRIES {
+        manager
+            .append_custom_entry(&JsString::from("peak-probe"), Some(custom_data()))
+            .expect("append custom entry");
+    }
+    let neighbor_id = manager
+        .append_message(user_message("neighbor tail", 2))
+        .expect("append neighbor");
+    manager
+        .append_compaction(
+            &JsString::from("Earlier discussion"),
+            &first_custom_id,
+            1000.0,
+            CompactionAppendOptions::default(),
+        )
+        .expect("append compaction");
+    manager
+        .append_message(user_message("tail after compaction", 3))
+        .expect("append tail");
+    manager.persist_for_recovery().expect("persist session");
+    let path = manager.get_session_file().cloned().expect("session path");
+    drop(manager);
+    let manager = SessionManager::open(&path, None, None).expect("reopen session");
+    assert_eq!(manager.branch_from_leaf(None).count(), RETAINED_CUSTOM_ENTRIES + 3);
+    assert_eq!(
+        manager.branch_from_leaf(None).last().unwrap().id(),
+        Some(&first_custom_id)
+    );
+    let manager = Arc::new(Mutex::new(manager));
+    // Build the tool context before measuring so one-time registry setup is not search peak.
+    let context = tool_context::TestContextBuilder::new("/repo", Arc::clone(&manager))
+        .build()
+        .await
+        .1;
+    reset_peak_rss();
+    let baseline = read_rss_kib("VmRSS:");
+    let result = SearchCurrentSessionHistoryTool::new()
+        .execute(
+            "search-history".to_owned(),
+            json!({"query": "needle", "context_entries": 1}),
+            None,
+            None,
+            Some(context),
+            None,
+        )
+        .await
+        .expect("search history");
+    let growth = read_rss_kib("VmHWM:").saturating_sub(baseline);
+    assert_eq!(matched_contents(&result), ["needle hidden"]);
+    let entries = details(&result)["entries"].as_array().expect("entries");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["id"], json!(hidden_id));
+    assert_eq!(entries[0]["matched"], json!(true));
+    assert_eq!(entries[0]["compacted"], json!(true));
+    assert_eq!(entries[1]["id"], json!(neighbor_id));
+    assert_eq!(entries[1]["matched"], json!(false));
+    assert_eq!(entries[1]["compacted"], json!(false));
+    assert_eq!(entries[1]["content"], json!("neighbor tail"));
+    assert!(
+        growth < RETAINED_CUSTOM_MAX_PEAK_GROWTH_KIB,
+        "retained custom entries grew peak RSS by {growth} KiB"
+    );
+    eprintln!("retained custom peak: +{growth} KiB");
+}
+
 #[path = "search_current_session_history_tool/part_1.rs"]
 mod part_1;

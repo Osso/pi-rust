@@ -189,15 +189,18 @@ pub fn build_context_entries(entries: &[SessionEntry], leaf: LeafSelection<'_>) 
 }
 
 pub(super) fn context_entries_from_path(path: Vec<&SessionEntry>) -> Vec<SessionEntry> {
-    let compaction = path.iter().rev().find(|entry| entry.entry_type() == "compaction");
-    let Some(compaction) = compaction else {
-        return path.into_iter().cloned().collect();
+    context_entry_refs(path).into_iter().cloned().collect()
+}
+
+pub(crate) fn context_entry_refs(path: Vec<&SessionEntry>) -> Vec<&SessionEntry> {
+    let Some(&compaction) = path.iter().rev().find(|entry| entry.entry_type() == "compaction") else {
+        return path;
     };
     let Some(compaction_index) = path.iter().position(|entry| entry.id() == compaction.id()) else {
-        return path.into_iter().cloned().collect();
+        return path;
     };
 
-    let mut context_entries = vec![(*compaction).clone()];
+    let mut context_entries = vec![compaction];
     let first_kept = compaction
         .object()
         .get("firstKeptEntryId")
@@ -209,10 +212,10 @@ pub(super) fn context_entries_from_path(path: Vec<&SessionEntry>) -> Vec<Session
             found_first = true;
         }
         if found_first {
-            context_entries.push((*entry).clone());
+            context_entries.push(*entry);
         }
     }
-    context_entries.extend(path.iter().skip(compaction_index + 1).map(|entry| (*entry).clone()));
+    context_entries.extend_from_slice(&path[compaction_index + 1..]);
     context_entries
 }
 

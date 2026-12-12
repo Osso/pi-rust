@@ -1,6 +1,8 @@
 //! Search pages use the same branch and open transcript as their match count.
 
 use super::*;
+use crate::core::session_manager::context_entry_refs;
+use std::collections::HashSet;
 
 /// A position returned by the scan, valid only for its page reader.
 #[derive(Clone, Copy)]
@@ -19,6 +21,28 @@ pub struct HistoryPageReader<'a> {
 }
 
 impl HistorySession {
+    pub(crate) fn current_snapshot(session: &SessionManager) -> Option<(Self, HashSet<JsString>)> {
+        let path = session.get_session_file().filter(|path| !path.is_empty())?.clone();
+        let mut loaded: Vec<_> = session.branch_from_leaf(None).collect();
+        loaded.reverse();
+        let parent = loaded
+            .first()
+            .and_then(|entry| entry.parent_id())
+            .filter(|id| !id.is_empty())
+            .cloned();
+        let branch = loaded
+            .iter()
+            .copied()
+            .filter(|entry| entry.entry_type() != "custom")
+            .cloned()
+            .collect();
+        let context_ids = context_entry_refs(loaded)
+            .into_iter()
+            .filter_map(|entry| entry.id().cloned())
+            .collect();
+        Some((Self::Current { branch, path, parent }, context_ids))
+    }
+
     /// Visit every in-bounds ancestor in reverse order without retaining the decoded transcript.
     pub fn scan_reverse(
         &self,
@@ -28,7 +52,7 @@ impl HistorySession {
     ) -> Result<HistoryPageReader<'_>, SessionManagerError> {
         let keep = EntryFilter::time_bounds(since, until);
         let (branch, path, mut parent) = match self {
-            Self::Current { branch, path } => (branch.as_slice(), path, preceding_parent(branch)),
+            Self::Current { branch, path, parent } => (branch.as_slice(), path, parent.clone()),
             Self::Parent { path } => (&[][..], path, None),
         };
         for (index, entry) in branch.iter().enumerate().rev() {

@@ -1,10 +1,11 @@
 //! Extension-facing live session access with owned read snapshots.
 
-use super::session_history::{RestoreHistory, SessionHistoryReverse};
+use super::session_history::{HistorySession, RestoreHistory, SessionHistoryReverse};
 use super::session_manager::{
     KnownSessionEntry, SessionEntry, SessionHeader, SessionManager, SessionManagerError, SessionTreeNode,
 };
 use pi_js_compat::js_json::{JsString, JsValue};
+use std::collections::HashSet;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 /// Read-only view: isolated reads plus the two explicitly allowed goal mutators.
@@ -73,6 +74,11 @@ impl ReadonlySessionManager {
     pub fn get_branch(&self, from_id: Option<&JsString>) -> Vec<SessionEntry> {
         self.lock_session().get_branch(from_id)
     }
+    /// Capture the searchable branch and its context membership under one lock.
+    pub fn search_history(&self) -> Option<(HistorySession, HashSet<JsString>)> {
+        HistorySession::current_snapshot(&self.lock_session())
+    }
+
     /// `data` of each `custom` entry with `custom_type` on the active branch, newest first,
     /// continuing into persisted ancestors.
     pub fn custom_entry_data_reverse(
