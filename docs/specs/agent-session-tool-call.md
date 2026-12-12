@@ -25,6 +25,7 @@ The frozen `coding-agent/src/core/agent-session-tool-call.ts` implements the `pi
 
 ## Tests asserting this spec
 
+- `agent_session/part_7.rs::programmatic_tool_call_approval_uses_latest_user_request_not_trailing_assistant` — the supervisor receives the second user request and denial prevents execution.
 - `agent_session_tool_call.rs::programmatic_call_bounds_peak_memory_with_unrelated_history` — less than 8 MiB of Linux peak RSS growth for a call with an earlier 8 Mi UTF-16 unit assistant reply. The extension rewrites the input and result.
 - `agent_session_tool_call.rs::standalone_programmatic_call_rejects_disabled_tools_first`
 - `agent_session_tool_call.rs::programmatic_tool_call_checks_active_state_before_argument_validation`

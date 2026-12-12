@@ -438,6 +438,87 @@ async fn llm_approval_uses_frozen_supervisor_timeout_and_original_user_request()
     fixture.session.dispose();
 }
 
+async fn rejecting_echo_fixture(
+    executed: Arc<std::sync::Mutex<Vec<JsString>>>,
+    request_sink: Arc<std::sync::Mutex<Vec<JsValue>>>,
+) -> Fixture {
+    let requester: SupervisorDecisionRequester = Arc::new(move |input| {
+        request_sink.lock().unwrap().push(JsValue::Object(input.payload));
+        Box::pin(async {
+            Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
+                reason: JsString::from("not approved"),
+            })
+        })
+    });
+    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
+    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
+    settings.insert(
+        JsString::from("approvalPreset"),
+        JsValue::from(json!("llm-approved-deny")),
+    );
+    fixture_with_multi_agent(
+        settings,
+        vec![Arc::new(PermissionEchoTool { executed })],
+        Some(vec!["echo".to_owned()]),
+        None,
+        FixtureOverrides {
+            supervisor_decision_requester: Some(requester),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn programmatic_tool_call_approval_uses_latest_user_request_not_trailing_assistant() {
+    let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let fixture = rejecting_echo_fixture(executed.clone(), requests.clone()).await;
+    let user_message = |text: &str| {
+        AgentMessage::User(pi_ai::types::UserMessage {
+            role: pi_ai::types::UserRole::Tag,
+            content: pi_ai::types::UserContent::Text(JsString::from(text)),
+            input_source: None,
+            provider_native: None,
+            timestamp: 0.0,
+        })
+    };
+    fixture.session.agent().set_messages(vec![
+        user_message("earlier user request"),
+        user_message("latest user request"),
+        AgentMessage::Assistant(Box::new(faux_assistant_message(
+            "trailing assistant reply",
+            FauxAssistantMessageOptions::default(),
+        ))),
+    ]);
+
+    let result = fixture
+        .session
+        .call_active_tool(
+            "echo",
+            json!({"text": "hello"}).into(),
+            None,
+            Some("call-programmatic".to_owned()),
+        )
+        .await
+        .expect("programmatic call");
+
+    assert_eq!(
+        result.is_error,
+        Some(true),
+        "denied programmatic call must be an error result"
+    );
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0]["currentUserRequest"],
+        JsValue::String(JsString::from("latest user request")),
+        "approval must see the latest user request, not the trailing assistant or earlier user text"
+    );
+    assert!(executed.lock().unwrap().is_empty(), "denied tools must not execute");
+    fixture.session.dispose();
+}
+
 #[tokio::test]
 async fn llm_reviewer_skips_self_review_for_supervisor_session() {
     let session_id = JsString::from("self-review-session");
@@ -509,34 +590,7 @@ async fn llm_reviewer_skips_self_review_for_supervisor_session() {
 async fn llm_approval_preserves_empty_current_user_request_in_supervisor_payload() {
     let executed = Arc::new(std::sync::Mutex::new(Vec::new()));
     let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let request_sink = Arc::clone(&requests);
-    let requester: SupervisorDecisionRequester = Arc::new(move |input| {
-        request_sink.lock().unwrap().push(JsValue::Object(input.payload));
-        Box::pin(async {
-            Ok(pi_coding_agent::core::session_control_db::SupervisorResponse::Reject {
-                reason: JsString::from("not approved"),
-            })
-        })
-    });
-    let mut settings = pi_coding_agent::core::settings_manager::Settings::new();
-    settings.insert(JsString::from("approvalPolicy"), JsValue::from(json!("on-request")));
-    settings.insert(
-        JsString::from("approvalPreset"),
-        JsValue::from(json!("llm-approved-deny")),
-    );
-    let fixture = fixture_with_multi_agent(
-        settings,
-        vec![Arc::new(PermissionEchoTool {
-            executed: Arc::clone(&executed),
-        })],
-        Some(vec!["echo".to_owned()]),
-        None,
-        FixtureOverrides {
-            supervisor_decision_requester: Some(requester),
-            ..Default::default()
-        },
-    )
-    .await;
+    let fixture = rejecting_echo_fixture(executed.clone(), requests.clone()).await;
     set_tool_approval_responses(&fixture, "hello");
 
     fixture
