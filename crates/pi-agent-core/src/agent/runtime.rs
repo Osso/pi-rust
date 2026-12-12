@@ -344,6 +344,18 @@ impl Agent {
         read(&self.state_lock().messages)
     }
 
+    /// Read the suffix after the first matching identity under one state lock.
+    /// The callback must not reenter the agent. A missing identity returns `None`.
+    pub fn read_messages_after<T>(
+        &self,
+        identity: &AgentMessageIdentity,
+        read: impl FnOnce(&[AgentMessage]) -> T,
+    ) -> Option<T> {
+        let state = self.state_lock();
+        let index = state.message_tokens.iter().position(|token| token == identity)?;
+        Some(read(&state.messages[index + 1..]))
+    }
+
     /// Timestamp of the last user entry in transcript order, without copying message content.
     pub fn last_user_timestamp(&self) -> Option<f64> {
         self.state_lock()

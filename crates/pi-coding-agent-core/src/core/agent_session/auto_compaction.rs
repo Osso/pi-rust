@@ -230,23 +230,24 @@ impl AgentSession {
         if assistant_message.stop_reason != StopReason::Error && direct_context_tokens != 0.0 {
             return self.estimate_threshold_context_tokens(identity, direct_context_tokens, threshold_tokens);
         }
-        let messages = self.inner.agent.messages();
-        let estimate = crate::core::compaction::estimate_context_tokens(&messages);
-        // Without provider usage, estimate.tokens is the pure message-size estimate. Usage from kept
-        // pre-compaction messages reflects the old (larger) context, so estimate the rebuilt context instead.
-        let usage_is_stale = compaction_timestamp.is_some_and(|timestamp| {
-            let usage_message = estimate.last_usage_index.and_then(|index| messages.get(index as usize));
-            matches!(
-                usage_message,
-                Some(AgentMessage::Assistant(usage_message))
-                    if usage_message.timestamp <= timestamp as f64
-            )
-        });
-        if usage_is_stale {
-            messages.iter().map(crate::core::compaction::estimate_tokens).sum()
-        } else {
-            estimate.tokens
-        }
+        self.inner.agent.read_messages(|messages| {
+            let estimate = crate::core::compaction::estimate_context_tokens(messages);
+            // Without provider usage, estimate.tokens is the pure message-size estimate. Usage from kept
+            // pre-compaction messages reflects the old (larger) context, so estimate the rebuilt context instead.
+            let usage_is_stale = compaction_timestamp.is_some_and(|timestamp| {
+                let usage_message = estimate.last_usage_index.and_then(|index| messages.get(index as usize));
+                matches!(
+                    usage_message,
+                    Some(AgentMessage::Assistant(usage_message))
+                        if usage_message.timestamp <= timestamp as f64
+                )
+            });
+            if usage_is_stale {
+                estimate_messages_tokens(messages)
+            } else {
+                estimate.tokens
+            }
+        })
     }
 
     pub(super) async fn recover_context_overflow(
@@ -292,18 +293,12 @@ impl AgentSession {
         let Some(identity) = identity else {
             return direct_context_tokens;
         };
-        let snapshot = self.inner.agent.identity_snapshot(|_| true);
-        let Some(index) = snapshot
-            .message_tokens()
-            .iter()
-            .position(|candidate| candidate == identity)
-        else {
-            return direct_context_tokens;
-        };
-        let messages = self.messages();
-        messages.get(index + 1..).map_or(direct_context_tokens, |trailing| {
-            direct_context_tokens + estimate_messages_tokens(trailing)
-        })
+        self.inner
+            .agent
+            .read_messages_after(identity, |trailing| {
+                direct_context_tokens + estimate_messages_tokens(trailing)
+            })
+            .unwrap_or(direct_context_tokens)
     }
 
     pub(super) async fn run_auto_compaction(
