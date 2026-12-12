@@ -95,6 +95,45 @@ async fn loop_survives_runtime_restart_before_first_message() {
 }
 
 #[tokio::test]
+async fn compacted_loop_restores_the_latest_start_or_stop_on_restart() {
+    for stopped in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let cwd = JsString::from(temp.path().to_str().unwrap());
+        let runtime = create_loop_runtime(&cwd).await;
+        bind_loop_ui(&runtime).await;
+        run_loop_command(&runtime, "1h old prompt").await;
+        run_loop_command(&runtime, if stopped { "stop" } else { "2h new prompt" }).await;
+        let loop_id = {
+            let handle = runtime.session().session_manager_handle();
+            let mut manager = lock_session_manager(&handle);
+            let loop_id = manager.get_leaf_id().unwrap().clone();
+            let message = serde_json::from_value(json!({"role":"user","content":"keep","timestamp":1})).unwrap();
+            let kept = manager.append_message(message).unwrap();
+            manager
+                .append_compaction(&"summary".into(), &kept, 100.0, Default::default())
+                .unwrap();
+            loop_id
+        };
+        runtime.restart(None, false).await.unwrap();
+        assert!(runtime.session().session_manager().get_entry(&loop_id).is_none());
+        let notices = bind_loop_ui(&runtime).await;
+        run_loop_command(&runtime, "status").await;
+        let expected = if stopped {
+            vec![JsString::from("No active loop")]
+        } else {
+            vec![
+                JsString::from("Loop restored: every 2h: new prompt"),
+                JsString::from("Loop active every 2h: new prompt"),
+            ]
+        };
+        assert_eq!(*notices.0.lock().unwrap(), expected);
+        if !stopped {
+            run_loop_command(&runtime, "stop").await;
+        }
+    }
+}
+
+#[tokio::test]
 async fn active_loop_keeps_empty_session_available_for_resume() {
     let temp = tempfile::tempdir().unwrap();
     let cwd = JsString::from(temp.path().to_str().unwrap());

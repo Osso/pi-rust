@@ -30,6 +30,7 @@ The bundled loop extension follows the [common source pin](../porting/source-loc
 - `crates/pi-coding-agent/tests/loop_runtime.rs::native_loop_defers_pending_and_busy_ticks_and_ignores_stale_events`: deferral, settlement, continuation, and generation and session guards.
 - `crates/pi-coding-agent/tests/loop_runtime.rs::loop_restores_command_and_tool_after_same_session_reopen`, `stopped_loop_does_not_restore_after_reopen`, `forked_loop_does_not_restore_even_on_later_reopen`, `legacy_session_without_loop_entry_opens_inactive`: reopen persisted JSONL with fresh extensions to exercise restore, timer delay, explicit stop, session ownership and old sessions.
 - `crates/pi-coding-agent/tests/support/runtime_loop_restart.rs::loop_survives_runtime_restart_before_first_message`, `active_loop_keeps_empty_session_available_for_resume`: runtime restart, cleanup and real extension persistence with no conversation messages.
+- `runtime_loop_restart::compacted_loop_restores_the_latest_start_or_stop_on_restart`: when compaction excludes both loop entries from the retained slice, restore the replacement prompt and interval or honor the later stop.
 
 ## Out of scope
 
