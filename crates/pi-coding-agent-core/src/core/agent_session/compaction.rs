@@ -44,10 +44,6 @@ impl AgentSession {
         } else {
             None
         };
-        if interrupts_turn {
-            self.hold_agent_events();
-            self.stop_agent_run().await;
-        }
         let result = self
             .run_manual_compaction(custom_instructions, uncompactable, was_running_agent_turn)
             .await;
@@ -108,9 +104,10 @@ impl AgentSession {
         uncompactable: Option<AgentSessionError>,
         was_running_agent_turn: bool,
     ) -> Result<(crate::core::compaction::CompactionResult, bool), AgentSessionError> {
-        let controller_abort = self.start_manual_compaction().await;
+        let controller_abort = self.start_manual_compaction(uncompactable.is_none()).await;
         let result = match uncompactable {
             Some(error) => Err(error),
+            None if controller_abort.signal().aborted() => Err(error("Compaction cancelled")),
             None => {
                 let abort = controller_abort.signal();
                 let started_at = now_millis();
@@ -134,11 +131,15 @@ impl AgentSession {
         result
     }
 
-    /// Cancels background compaction, installs the manual controller and emits `compaction_start`.
-    async fn start_manual_compaction(&self) -> AbortController {
-        self.cancel_background_compaction().await;
+    /// A transition can cancel the compaction while the interrupted tool is still stopping.
+    async fn start_manual_compaction(&self, interrupts_turn: bool) -> AbortController {
         let controller_abort = AbortController::new();
         *lock(&self.inner.compaction_abort_controller) = Some(controller_abort.clone());
+        if interrupts_turn {
+            self.hold_agent_events();
+            self.stop_agent_run().await;
+        }
+        self.cancel_background_compaction().await;
         let source_hint = self.get_compaction_source_hint("manual", false).await;
         self.emit(&AgentSessionEvent::CompactionStart(CompactionStartEvent {
             event_type: "compaction_start",

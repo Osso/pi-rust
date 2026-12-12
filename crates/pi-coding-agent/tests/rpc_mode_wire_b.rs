@@ -378,7 +378,8 @@ fn rpc_transition_ends_manual_compaction_that_interrupted_a_running_prompt() {
             .iter()
             .any(|frame| frame["type"] == "compaction_end" && frame["aborted"] == true)
     );
-    assert!(frames.contains(&json!({"type":"agent_settled","aborted":true})));
+    let settled: Vec<_> = frames.iter().filter(|frame| frame["type"] == "agent_settled").collect();
+    assert_eq!(settled, [&json!({"type":"agent_settled","aborted":true})]);
     let (_, code, error) = s.rpc.finish();
     assert_eq!(code, 0, "{error}");
 }

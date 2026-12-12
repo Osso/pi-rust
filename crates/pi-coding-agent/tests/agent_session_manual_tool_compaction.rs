@@ -426,6 +426,39 @@ async fn manual_compaction_with_nothing_to_compact_leaves_the_running_turn_alone
 }
 
 #[tokio::test]
+async fn cancelling_manual_compaction_while_the_tool_stops_prevents_a_resumed_turn() {
+    let probe = HoldToolProbe {
+        started: Arc::new(tokio::sync::Notify::new()),
+        release: Arc::new(tokio::sync::Notify::new()),
+        signal: Arc::new(Mutex::new(None)),
+    };
+    let fixture = hold_tool_fixture(hold_tool_compaction_factory(&probe, false), true).await;
+    let events = record_lifecycle_events(&fixture);
+    let requests = record_hold_then_resume_requests(&fixture);
+    let session = fixture.session.clone();
+    let prompt = tokio::spawn(async move { session.prompt("start tool", Default::default()).await });
+    let deadline = std::time::Duration::from_secs(5);
+    tokio::time::timeout(deadline, probe.started.notified()).await.unwrap();
+    let session = &fixture.session;
+    let mut compact = Box::pin(session.compact(None));
+    assert!(futures_util::poll!(&mut compact).is_pending());
+    assert!(probe.signal.lock().unwrap().as_ref().unwrap().aborted());
+    session.abort_compaction();
+    let result = tokio::time::timeout(deadline, compact)
+        .await
+        .expect("compaction stopped");
+    settle_turn(prompt).await;
+    assert_eq!(result.unwrap_err().message().to_utf8_lossy(), "Compaction cancelled");
+    assert_eq!(
+        requests.lock().unwrap().len(),
+        1,
+        "must not resume the interrupted turn"
+    );
+    assert_eq!(events.lock().unwrap().last(), Some(&"agent_settled_aborted"));
+    session.dispose();
+}
+
+#[tokio::test]
 async fn idle_wait_follows_the_interrupted_turn_into_manual_compaction() {
     let probe = HoldToolProbe {
         started: Arc::new(tokio::sync::Notify::new()),
