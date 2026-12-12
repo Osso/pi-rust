@@ -1,11 +1,13 @@
 """Behavioral regressions for the mandatory test-process boundary."""
 
-import hashlib
+import contextlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -101,7 +103,7 @@ class SandboxTests(unittest.TestCase):
             state = Path(seen["state"]).parent
             self.assertEqual(Path(seen["tmp"]), state / "tmp")
             self.assertEqual(state.parent, Path(host_tmp))
-            self.assertEqual([entry.name for entry in Path(host_tmp).iterdir()], [state.name])
+            self.assertEqual(list(Path(host_tmp).iterdir()), [], "successful guard left host files")
             # A nested guard shares the outer guard's private TMPDIR, never the host one.
             outer = self.run_guard(
                 ["/usr/bin/python3", str(GUARD), "--", "/usr/bin/python3", "-c", nested_probe], env=env
@@ -161,6 +163,43 @@ class SandboxTests(unittest.TestCase):
             "assert json.loads(subprocess.check_output(['/usr/bin/ip','-j','route'])) == []"
         )
         self.run_guard(["/usr/bin/python3", "-c", probe])
+
+    def test_guard_and_payload_stop_when_launcher_dies_without_signaling(self):
+        # The runner and its test use separate process groups, as in nextest.
+        launcher = (
+            "import subprocess, sys; "
+            "guard = subprocess.Popen(sys.argv[1:], process_group=0); "
+            "print(guard.pid, flush=True); guard.wait()"
+        )
+        payload = "import os, time; print(os.getpid(), flush=True); time.sleep(30)"
+        with tempfile.TemporaryDirectory() as directory:
+            env = {**os.environ, "TMPDIR": directory}
+            env.pop("PI_TEST_SANDBOX_DIR", None)
+            command = [
+                sys.executable, "-c", launcher, sys.executable, str(GUARD),
+                "--", "/usr/bin/python3", "-c", payload,
+            ]
+            with subprocess.Popen(command, env=env, stdout=subprocess.PIPE, bufsize=0) as runner:
+                guard = None
+                try:
+                    self.assertTrue(select.select([runner.stdout], [], [], 10)[0], "no guard")
+                    guard = int(runner.stdout.readline())
+                    self.assertTrue(select.select([runner.stdout], [], [], 10)[0], "no payload")
+                    payload_pid = int(runner.stdout.readline())
+                    with (
+                        os.fdopen(os.pidfd_open(guard), "rb") as guard_fd,
+                        os.fdopen(os.pidfd_open(payload_pid), "rb") as payload_fd,
+                    ):
+                        runner.kill()
+                        runner.wait(timeout=5)
+                        for name, fd in [("guard", guard_fd), ("payload", payload_fd)]:
+                            self.assertTrue(select.select([fd], [], [], 3)[0], f"{name} survived runner exit")
+                    guard = None
+                finally:
+                    runner.kill()
+                    if guard is not None:
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(guard, signal.SIGKILL)
 
 
 if __name__ == "__main__":

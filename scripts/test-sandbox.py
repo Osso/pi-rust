@@ -12,6 +12,7 @@ removed when the test exits 0 and kept for inspection when it fails.
 import json
 import os
 from pathlib import Path
+import select
 import shutil
 import signal
 import stat
@@ -163,6 +164,7 @@ def enter(command):
 
 
 def launch(command):
+    runner_pid = os.getppid()
     if not shutil.which("bwrap"):
         raise RuntimeError(
             "test isolation requires bubblewrap; no unsandboxed fallback"
@@ -270,13 +272,26 @@ def launch(command):
     if selected:
         # An explicit proof directory is the caller's to keep; nothing to clean up.
         os.execve(arguments[0], arguments, environment)
-    status = run_in_same_process_group(arguments, environment)
+    with os.fdopen(os.pidfd_open(runner_pid), "rb") as runner:
+        status = run_in_same_process_group(arguments, environment, runner)
     if status == 0:
         remove_state(state)
     exit_like(status)
 
 
-def run_in_same_process_group(arguments, environment):
+def wait_for_test(child, runner):
+    # A runner killed by an outer timeout cannot signal its separate test groups.
+    # Watch the whole runner process, not just the thread that spawned this guard.
+    with os.fdopen(os.pidfd_open(child.pid), "rb") as test:
+        events = select.poll()
+        events.register(test, select.POLLIN)
+        events.register(runner, select.POLLIN)
+        if test.fileno() not in dict(events.poll()):
+            child.kill()
+    return child.wait()
+
+
+def run_in_same_process_group(arguments, environment, runner):
     """Wait for the sandboxed test and report its status as if this process were it.
 
     The test stays in this process group, so group signals from the test runner reach it
@@ -313,7 +328,7 @@ def run_in_same_process_group(arguments, environment):
             preexec_fn=restore_inherited_dispositions,
         )
         children.append(child)
-        return child.wait()
+        return wait_for_test(child, runner)
     finally:
         for number, handler in previous.items():
             signal.signal(number, handler)
@@ -341,7 +356,8 @@ def remove_state(state):
 
 def exit_like(status):
     if status < 0:
-        signal.signal(-status, signal.SIG_DFL)
+        if -status != signal.SIGKILL:
+            signal.signal(-status, signal.SIG_DFL)
         os.kill(os.getpid(), -status)
     raise SystemExit(status)
 

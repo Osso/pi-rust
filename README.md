@@ -90,9 +90,12 @@ Only private
 state, namespace-local `/tmp`, and an inherited private `TMPDIR` are writable.
 The latter survives nested
 guards so parent fixture paths and sockets remain valid. Set `PI_TEST_SANDBOX_DIR`
-to a dedicated proof directory to retain state/logs there; otherwise a fresh
-`pi-test-*` directory is retained under TMPDIR. Remove retained directories after
-collecting proof.
+to a dedicated proof directory to retain state/logs there; the guard never removes
+it. Otherwise state/logs go to a fresh `pi-test-*` directory under TMPDIR: the guard
+removes it when the test exits 0 and keeps it for inspection when the test fails.
+Remove retained directories after collecting proof. With an automatic directory,
+the guard also stops its bwrap test when the test runner exits without a signal to
+the guard.
 
 The runner does not force `PI_OFFLINE`: network containment must not bypass
 injected fetch/npm/git fixtures. Tests requiring application offline semantics
