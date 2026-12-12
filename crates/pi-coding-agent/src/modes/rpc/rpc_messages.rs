@@ -24,12 +24,10 @@ pub(super) fn rpc_messages(session: &AgentSession) -> Result<JsValue, CallbackEr
 }
 
 fn tool_call_starts(manager: &SessionManager) -> JsObject {
-    let messages: Vec<_> = manager
-        .branch_from_leaf(None)
-        .filter_map(SessionEntry::as_message)
-        .collect();
+    // Imported entries decode to owned messages. Reverse references before decoding them.
+    let branch: Vec<_> = manager.branch_from_leaf(None).collect();
     let mut starts = JsObject::new();
-    for entry in messages.into_iter().rev() {
+    for entry in branch.into_iter().rev().filter_map(SessionEntry::as_message) {
         let AgentMessage::Assistant(message) = entry.message.as_ref() else {
             continue;
         };

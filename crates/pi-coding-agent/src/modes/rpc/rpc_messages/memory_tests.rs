@@ -18,21 +18,65 @@ fn peak_kib() -> u64 {
         .unwrap()
 }
 
+fn in_peak_probe() -> bool {
+    const PROBE: &str = "PI_RPC_BRANCH_PEAK";
+    if std::env::var_os(PROBE).is_some() {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+        .env(PROBE, "1")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stderr.contains("RPC branch peak:"),
+        "{stderr}"
+    );
+    eprint!("{stderr}");
+    false
+}
+
+#[test]
+fn reopened_tool_starts_bound_decoded_message_scratch() {
+    use pi_ai::types::{AssistantMessage, ToolCall};
+    use serde_json::json;
+    use std::io::Write;
+
+    if !in_peak_probe() {
+        return;
+    }
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    let timestamp = "2025-01-01T00:00:04Z";
+    let header = json!({"type":"session", "version":3, "id":"large", "timestamp":timestamp, "cwd":"/repo"});
+    writeln!(file, "{header}").unwrap();
+    let mut message = AssistantMessage::empty("faux", "faux", "test", 1.0);
+    let mut args = JsObject::new();
+    args.insert("series".into(), JsValue::Array(vec![JsValue::Number(7.0); 8192]));
+    message
+        .content
+        .push(AssistantContent::ToolCall(ToolCall::new("plot", "graph", args)));
+    let mut parent = None;
+    for i in 0..48 {
+        let id = format!("m{i}");
+        let entry = json!({"type":"message", "id":id,"parentId":parent,"timestamp":timestamp,"message":message});
+        writeln!(file, "{entry}").unwrap();
+        parent = Some(id);
+    }
+    let manager = SessionManager::open_read_only(&file.path().to_str().unwrap().into(), None).unwrap();
+    assert_eq!(manager.branch_from_leaf(None).count(), 48);
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let before = peak_kib();
+    let starts = tool_call_starts(&manager);
+    let growth = peak_kib().saturating_sub(before);
+    eprintln!("RPC branch peak: +{growth} KiB");
+    assert_eq!(js_json::stringify_object_lossless(&starts), r#"{"plot":1735689604000}"#);
+    assert!(growth < 8192, "reopened tool times exceeded 8 MiB");
+}
+
 #[tokio::test]
 async fn rpc_messages_bounds_scratch_for_non_conversation_branch_entries() {
-    const PROBE: &str = "PI_RPC_BRANCH_PEAK";
-    if std::env::var_os(PROBE).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
-            .env(PROBE, "1")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && stderr.contains("RPC branch peak:"),
-            "{stderr}"
-        );
-        eprint!("{stderr}");
+    if !in_peak_probe() {
         return;
     }
     let root = tempfile::tempdir().unwrap();
