@@ -75,19 +75,7 @@ async fn replays_a_complete_terminal_result_without_launching_replacement_code()
 #[tokio::test]
 async fn replay_bounds_peak_memory_across_many_progress_records() {
     use std::io::Write;
-    const PROBE: &str = "PI_PYRUN_REPLAY_RSS";
-    if std::env::var_os(PROBE).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", std::thread::current().name().unwrap(), "--nocapture"])
-            .env(PROBE, "1")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && stderr.contains("replay peak growth:"),
-            "{stderr}"
-        );
-        eprint!("{stderr}");
+    if crate::peak_memory::run_isolated() {
         return;
     }
     let fixture = fixture("progress-peak").await;
@@ -104,17 +92,11 @@ async fn replay_bounds_peak_memory_across_many_progress_records() {
         "{\"partial\":"
     ).as_bytes()).unwrap();
     drop(file);
-    let peak_kib = || -> u64 {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let peak = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
-        peak.split_whitespace().nth(1).unwrap().parse().unwrap()
-    };
-    std::fs::write("/proc/self/clear_refs", "5").unwrap();
-    let baseline = peak_kib();
+    let measure = crate::peak_memory::measure_growth_kib();
     let result = run_durable_detachable_pyrun_evaluation(evaluation_input(&fixture, "pyrun_1", "code", Some("call-1")))
         .await
         .unwrap();
-    let growth = peak_kib().saturating_sub(baseline);
+    let growth = measure();
     assert_eq!(result.details.as_ref().unwrap()["value"], json!(42));
     assert!(content_text(&result).contains("last output"));
     eprintln!("replay peak growth: {growth} KiB");

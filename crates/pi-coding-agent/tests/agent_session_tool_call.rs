@@ -290,19 +290,7 @@ fn result_text(result: &AgentToolResult) -> JsString {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn programmatic_call_bounds_peak_memory_with_unrelated_history() {
-    const PROBE: &str = "PI_PROGRAMMATIC_TOOL_RSS";
-    if std::env::var_os(PROBE).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
-            .env(PROBE, "1")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && stderr.contains("programmatic peak growth:"),
-            "{stderr}"
-        );
-        eprint!("{stderr}");
+    if crate::peak_memory::run_isolated() {
         return;
     }
     let test = setup_programmatic_call_fixture(None).await;
@@ -316,17 +304,11 @@ async fn programmatic_call_bounds_peak_memory_with_unrelated_history() {
         )));
     agent.append_message(AgentMessage::Assistant(Box::new(prior)));
     let count = agent.message_count();
-    let peak_kib = || -> u64 {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let peak = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
-        peak.split_whitespace().nth(1).unwrap().parse().unwrap()
-    };
-    std::fs::write("/proc/self/clear_refs", "5").unwrap();
-    let baseline = peak_kib();
+    let measure = crate::peak_memory::measure_growth_kib();
     let result = call_programmatic_tool(&test.api, "input", "large-history-call")
         .await
         .unwrap();
-    let growth = peak_kib().saturating_sub(baseline);
+    let growth = measure();
     assert_eq!(agent.message_count(), count);
     assert_eq!(result_text(&result), "after success");
     assert_eq!(test.observations.after.lock().unwrap()[0].input, "rewritten");

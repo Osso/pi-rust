@@ -11,6 +11,9 @@ mod detach;
 mod dispose;
 #[path = "agent_session_runtime_mailbox_finalize.rs"]
 mod finalize;
+#[cfg(target_os = "linux")]
+#[path = "support/peak_memory.rs"]
+mod peak_memory;
 
 #[path = "agent_session_runtime_mailbox_prompt.rs"]
 mod prompt_boundary;

@@ -75,19 +75,7 @@ async fn start_blocked_prompt(
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn blocked_turn_wake_does_not_copy_message_payloads() {
-    const PROBE: &str = "PI_BLOCKED_TURN_WAKE_RSS";
-    if std::env::var_os(PROBE).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
-            .env(PROBE, "1")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && stderr.contains("blocked wake peak growth:"),
-            "{stderr}"
-        );
-        eprint!("{stderr}");
+    if crate::peak_memory::run_isolated() {
         return;
     }
     let mut settings = pi_js_compat::js_json::JsObject::new();
@@ -122,15 +110,9 @@ async fn blocked_turn_wake_does_not_copy_message_payloads() {
         "later reply",
         Default::default(),
     ))));
-    let peak_kib = || -> u64 {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let peak = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
-        peak.split_whitespace().nth(1).unwrap().parse().unwrap()
-    };
-    std::fs::write("/proc/self/clear_refs", "5").unwrap();
-    let baseline = peak_kib();
+    let measure = crate::peak_memory::measure_growth_kib();
     fixture.session.drain_runtime_coordination().await.unwrap();
-    let growth = peak_kib().saturating_sub(baseline);
+    let growth = measure();
     assert!(fixture.session.is_streaming(), "stale interrupt stopped the newer turn");
     eprintln!("blocked wake peak growth: {growth} KiB");
     assert!(growth < 8192, "mailbox wake copied message content: {growth} KiB");

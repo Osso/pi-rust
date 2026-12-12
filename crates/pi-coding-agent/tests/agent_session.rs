@@ -16,6 +16,9 @@ mod headless_lifecycle;
 mod html_renderers;
 #[path = "agent_session_interrupt.rs"]
 mod interrupt;
+#[cfg(target_os = "linux")]
+#[path = "support/peak_memory.rs"]
+mod peak_memory;
 use crate::shared_image_fixtures as image_fixtures;
 #[path = "support/extensions.rs"]
 mod extension_support;

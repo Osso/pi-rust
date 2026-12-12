@@ -1,5 +1,9 @@
 // Process-local integration fixtures; process-sensitive fixtures keep standalone targets.
 
+#[cfg(target_os = "linux")]
+#[path = "support/peak_memory.rs"]
+mod peak_memory;
+
 #[path = "native_user_extensions.rs"]
 pub mod native_user_extensions;
 #[path = "native_user_extensions_process.rs"]

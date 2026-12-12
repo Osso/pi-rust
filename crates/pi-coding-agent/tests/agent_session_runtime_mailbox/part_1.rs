@@ -377,19 +377,7 @@ async fn idle_drain_delivers_after_tool_result_steer_when_turn_ended_without_too
 #[tokio::test(start_paused = true)]
 async fn listener_heartbeat_refreshes_without_copying_unrelated_history() {
     use pi_coding_agent::core::session_control_db::read_runtime_mailbox_listener;
-    const PROBE: &str = "PI_LISTENER_HEARTBEAT_RSS";
-    if std::env::var_os(PROBE).is_none() {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
-            .env(PROBE, "1")
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            output.status.success() && stderr.contains("heartbeat peak growth:"),
-            "{stderr}"
-        );
-        eprint!("{stderr}");
+    if crate::peak_memory::run_isolated() {
         return;
     }
     let env = test_env(false).await;
@@ -414,15 +402,9 @@ async fn listener_heartbeat_refreshes_without_copying_unrelated_history() {
     lock_session_manager(&env.session_manager)
         .append_custom_entry(&"unrelated".into(), Some(data))
         .unwrap();
-    let peak_kib = || -> u64 {
-        let status = std::fs::read_to_string("/proc/self/status").unwrap();
-        let peak = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
-        peak.split_whitespace().nth(1).unwrap().parse().unwrap()
-    };
-    std::fs::write("/proc/self/clear_refs", "5").unwrap();
-    let baseline = peak_kib();
+    let measure = crate::peak_memory::measure_growth_kib();
     advance(60_001).await;
-    let growth = peak_kib().saturating_sub(baseline);
+    let growth = measure();
     let after = read_listener();
     assert_eq!(after.pid, std::process::id());
     assert!(
