@@ -27,6 +27,7 @@ pub(super) fn write_json(root: WriteStep<'_>, indent: Option<usize>) -> String {
             }
             WriteStep::Array(items, depth) => write_array(&mut output, &mut pending, items, depth, indent),
             WriteStep::ArrayItems(items, depth) => schedule_item(&mut pending, items, depth, indent),
+            WriteStep::ObjectEntries(entries, depth) => schedule_entry(&mut pending, entries, depth, indent),
 
             WriteStep::Value(JsValue::Null, _) => output.push_str("null"),
             WriteStep::Value(JsValue::Bool(flag), _) => output.push_str(if *flag { "true" } else { "false" }),
@@ -40,11 +41,14 @@ pub(super) fn write_json(root: WriteStep<'_>, indent: Option<usize>) -> String {
     output
 }
 
+type ObjectEntries<'a> = std::vec::IntoIter<(&'a JsString, &'a JsValue)>;
+
 pub(super) enum WriteStep<'a> {
     Value(&'a JsValue, usize),
     Object(&'a JsObject, usize),
     Array(&'a [JsValue], usize),
     ArrayItems(&'a [JsValue], usize),
+    ObjectEntries(ObjectEntries<'a>, usize),
     Key(&'a JsString),
     Text(&'static str),
     LineBreak(usize),
@@ -88,15 +92,26 @@ fn schedule_object<'a>(pending: &mut Vec<WriteStep<'a>>, object: &'a JsObject, d
     if let Some(width) = indent {
         pending.push(WriteStep::LineBreak(width * depth));
     }
-    for (position, (key, value)) in object_entries_lossless(object).into_iter().enumerate().rev() {
-        pending.push(WriteStep::Value(value, depth + 1));
-        pending.push(WriteStep::Key(key));
-        if let Some(width) = indent {
-            pending.push(WriteStep::LineBreak(width * (depth + 1)));
-        }
-        if position != 0 {
-            pending.push(WriteStep::Text(","));
-        }
+    let entries = object_entries_lossless(object).into_iter();
+    schedule_entry(pending, entries, depth + 1, indent);
+}
+
+/// Keep the JavaScript enumeration order, but schedule only the next property.
+fn schedule_entry<'a>(
+    pending: &mut Vec<WriteStep<'a>>,
+    mut entries: ObjectEntries<'a>,
+    depth: usize,
+    indent: Option<usize>,
+) {
+    let (key, value) = entries.next().expect("nonempty object suffix");
+    if entries.len() != 0 {
+        pending.push(WriteStep::ObjectEntries(entries, depth));
+        pending.push(WriteStep::Text(","));
+    }
+    pending.push(WriteStep::Value(value, depth));
+    pending.push(WriteStep::Key(key));
+    if let Some(width) = indent {
+        pending.push(WriteStep::LineBreak(width * depth));
     }
 }
 

@@ -19,24 +19,67 @@ fn peak_kib() -> u64 {
 }
 
 #[cfg(target_os = "linux")]
+fn isolated_peak_probe(operations: &[&str]) -> Option<String> {
+    const PROBE: &str = "PI_WIDE_JSON_PROBE";
+    if let Ok(operation) = std::env::var(PROBE) {
+        return Some(operation);
+    }
+    let mut failures = Vec::new();
+    for operation in operations {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(PROBE, operation)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&child.stderr);
+        eprint!("{stderr}");
+        if !child.status.success() || !stderr.contains(" peak:") {
+            failures.push(operation);
+        }
+    }
+    assert!(failures.is_empty(), "failed probes: {failures:?}");
+    None
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wide_object_limits_peak_memory_during_compact_and_pretty_output() {
+    use pi_js_compat::js_json::stringify_lossless_pretty;
+    use std::fmt::Write;
+
+    let Some(operation) = isolated_peak_probe(&["compact", "pretty"]) else {
+        return;
+    };
+    const COUNT: usize = 131_072;
+    let mut fields = JsObject::with_capacity(COUNT + 2);
+    for i in 0..COUNT {
+        fields.insert(format!("k{i}").into(), JsValue::Number(7.0));
+    }
+    fields.insert("10".into(), JsValue::Bool(false));
+    fields.insert("2".into(), JsValue::Null);
+    let value = JsValue::Object(fields);
+    let before = peak_kib();
+    let (output, newline, pad, space) = match operation.as_str() {
+        "compact" => (stringify_lossless(&value), "", "", ""),
+        "pretty" => (stringify_lossless_pretty(&value), "\n", "  ", " "),
+        _ => panic!("unknown probe"),
+    };
+    let growth = peak_kib().saturating_sub(before);
+    eprintln!("{operation} object peak: +{growth} KiB");
+    let gap = format!("{newline}{pad}");
+    let mut expected = format!(r#"{{{gap}"2":{space}null,{gap}"10":{space}false"#);
+    for i in 0..COUNT {
+        write!(expected, r#",{gap}"k{i}":{space}7"#).unwrap();
+    }
+    write!(expected, "{newline}}}").unwrap();
+    assert!(output == expected, "{operation} output differs");
+    assert!(growth < 8 * 1024, "{operation} exceeded 8 MiB");
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn wide_nested_array_limits_peak_memory_when_written_and_dropped() {
-    const PROBE: &str = "PI_WIDE_ARRAY_PROBE";
-    let Ok(operation) = std::env::var(PROBE) else {
-        let mut failures = Vec::new();
-        for operation in ["write", "drop"] {
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
-                .env(PROBE, operation)
-                .output()
-                .unwrap();
-            let stderr = String::from_utf8_lossy(&child.stderr);
-            eprint!("{stderr}");
-            if !child.status.success() || !stderr.contains("array peak:") {
-                failures.push(operation);
-            }
-        }
-        assert!(failures.is_empty(), "failed probes: {failures:?}");
+    let Some(operation) = isolated_peak_probe(&["write", "drop"]) else {
         return;
     };
     const COUNT: usize = 262_144;
