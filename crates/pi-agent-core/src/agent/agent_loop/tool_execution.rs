@@ -167,6 +167,10 @@ async fn execute_tool_calls_sequential(
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut batch = ExecutedToolCallBatch::empty();
+    let after = config
+        .after_tool_call
+        .as_ref()
+        .map(|hook| (hook, current_context, assistant_message));
     for tool_call in tool_calls {
         let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
         let started_at = now_ms_f64();
@@ -178,16 +182,7 @@ async fn execute_tool_calls_sequential(
                 is_error,
             },
             Preparation::Prepared(prepared) => {
-                execute_and_finalize_prepared(
-                    current_context,
-                    assistant_message,
-                    prepared,
-                    config,
-                    signal,
-                    emit,
-                    started_at,
-                )
-                .await?
+                execute_and_finalize_prepared(prepared, after, signal, emit, started_at).await?
             }
         };
         let finalized = cap_finalized_tool_call_outcome(finalized);
@@ -205,12 +200,44 @@ async fn execute_tool_calls_parallel(
     signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
-    let mut entries: Vec<FinalizedEntry> = Vec::new();
-
+    let mut entries = Vec::with_capacity(tool_calls.len());
+    let mut snapshot = None;
     for tool_call in tool_calls {
-        entries.push(build_parallel_entry(current_context, assistant_message, tool_call, config, signal, emit).await?);
+        let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
+        let started_at = now_ms_f64();
+        emit_tool_execution_start(tool_call, &preparation, started_at, emit).await?;
+        let entry = match preparation {
+            Preparation::Immediate { result, is_error, .. } => {
+                let outcome = FinalizedToolCallOutcome {
+                    tool_call: tool_call.clone(),
+                    result,
+                    is_error,
+                };
+                finish_immediate_entry(outcome, started_at, emit).await?
+            }
+            Preparation::Prepared(prepared) => {
+                let after = config.after_tool_call.as_ref().map(|hook| {
+                    let shared = snapshot.get_or_insert_with(|| {
+                        Arc::new(AfterSnapshot {
+                            hook: Arc::clone(hook),
+                            context: current_context.clone(),
+                            message: assistant_message.clone(),
+                        })
+                    });
+                    Arc::clone(shared)
+                });
+                pending_entry(prepared, after, signal.cloned(), Arc::clone(emit), started_at)
+            }
+        };
+        entries.push(entry);
     }
+    run_parallel_entries(entries, emit).await
+}
 
+async fn run_parallel_entries(
+    entries: Vec<FinalizedEntry>,
+    emit: &FinalizingEventSink,
+) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut pending = JoinSet::new();
     let batch = emit_results_as_completed(entries, &mut pending, emit).await;
     if batch.is_err() {
@@ -248,49 +275,27 @@ async fn emit_results_as_completed(
     Ok(batch.finish())
 }
 
-async fn build_parallel_entry(
-    current_context: &AgentContext,
-    assistant_message: &AssistantMessage,
-    tool_call: &ToolCall,
-    config: &AgentLoopConfig,
-    signal: Option<&AbortSignal>,
-    emit: &FinalizingEventSink,
-) -> Result<FinalizedEntry, AgentError> {
-    let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
-    let started_at = now_ms_f64();
-    emit_tool_execution_start(tool_call, &preparation, started_at, emit).await?;
-    match preparation {
-        Preparation::Immediate { result, is_error, .. } => {
-            let outcome = FinalizedToolCallOutcome {
-                tool_call: tool_call.clone(),
-                result,
-                is_error,
-            };
-            finish_immediate_entry(outcome, started_at, emit).await
-        }
-        Preparation::Prepared(prepared) => {
-            let current_context = current_context.clone();
-            let assistant_message = assistant_message.clone();
-            let config = config.clone();
-            let signal = signal.cloned();
-            let emit = Arc::clone(emit);
-            Ok(FinalizedEntry::Pending(Box::pin(async move {
-                let finalized = execute_and_finalize_prepared(
-                    &current_context,
-                    &assistant_message,
-                    prepared,
-                    &config,
-                    signal.as_ref(),
-                    &emit,
-                    started_at,
-                )
-                .await?;
-                let finalized = cap_finalized_tool_call_outcome(finalized);
-                emit_tool_execution_end(&finalized, started_at, &emit).await?;
-                Ok(finalized)
-            })))
-        }
-    }
+/// Pending tasks can outlive the loop on a sink error. Share the batch until each hook starts.
+struct AfterSnapshot {
+    hook: AfterToolCallHook,
+    context: AgentContext,
+    message: AssistantMessage,
+}
+
+fn pending_entry(
+    prepared: PreparedToolCall,
+    after: Option<Arc<AfterSnapshot>>,
+    signal: Option<AbortSignal>,
+    emit: FinalizingEventSink,
+    started_at: f64,
+) -> FinalizedEntry {
+    FinalizedEntry::Pending(Box::pin(async move {
+        let inputs = after.as_ref().map(|s| (&s.hook, &s.context, &s.message));
+        let finalized = execute_and_finalize_prepared(prepared, inputs, signal.as_ref(), &emit, started_at).await?;
+        let finalized = cap_finalized_tool_call_outcome(finalized);
+        emit_tool_execution_end(&finalized, started_at, &emit).await?;
+        Ok(finalized)
+    }))
 }
 
 async fn finish_immediate_entry(
@@ -304,10 +309,8 @@ async fn finish_immediate_entry(
 }
 
 async fn execute_and_finalize_prepared(
-    current_context: &AgentContext,
-    assistant_message: &AssistantMessage,
     prepared: PreparedToolCall,
-    config: &AgentLoopConfig,
+    after: Option<(&AfterToolCallHook, &AgentContext, &AssistantMessage)>,
     signal: Option<&AbortSignal>,
     emit: &FinalizingEventSink,
     started_at: f64,
@@ -320,7 +323,17 @@ async fn execute_and_finalize_prepared(
         });
     }
     let executed = execute_prepared_tool_call(prepared.clone(), signal, emit, started_at).await?;
-    Ok(finalize_executed_tool_call(current_context, assistant_message, prepared, executed, config, signal).await)
+    let (result, is_error) = match after {
+        Some((hook, context, message)) => {
+            apply_after_tool_call(hook, context, message, &prepared, executed, signal).await
+        }
+        None => (executed.result, executed.is_error),
+    };
+    Ok(FinalizedToolCallOutcome {
+        tool_call: prepared.tool_call,
+        result,
+        is_error,
+    })
 }
 
 fn prepare_tool_call_arguments(tool: &Arc<dyn AgentTool>, tool_call: &ToolCall) -> Result<ToolCall, AgentError> {
@@ -591,36 +604,6 @@ async fn await_update_tasks(mut tasks: Vec<Result<UpdateTask, AgentError>>) -> R
         }
     })
     .await
-}
-
-async fn finalize_executed_tool_call(
-    current_context: &AgentContext,
-    assistant_message: &AssistantMessage,
-    prepared: PreparedToolCall,
-    executed: ExecutedToolCallOutcome,
-    config: &AgentLoopConfig,
-    signal: Option<&AbortSignal>,
-) -> FinalizedToolCallOutcome {
-    let (result, is_error) = match &config.after_tool_call {
-        Some(after_tool_call) => {
-            apply_after_tool_call(
-                after_tool_call,
-                current_context,
-                assistant_message,
-                &prepared,
-                executed,
-                signal,
-            )
-            .await
-        }
-        None => (executed.result, executed.is_error),
-    };
-
-    FinalizedToolCallOutcome {
-        tool_call: prepared.tool_call,
-        result,
-        is_error,
-    }
 }
 
 async fn apply_after_tool_call(

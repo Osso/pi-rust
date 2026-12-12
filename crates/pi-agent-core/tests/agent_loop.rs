@@ -198,6 +198,10 @@ fn tool_event_ids(events: &[AgentEvent], is_start: bool) -> Vec<String> {
         .collect()
 }
 
+#[cfg(target_os = "linux")]
+#[path = "agent_loop/parallel_memory.rs"]
+mod parallel_memory;
+
 #[path = "agent_loop/part_1.rs"]
 mod part_1;
 
