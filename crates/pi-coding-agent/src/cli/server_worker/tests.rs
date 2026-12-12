@@ -218,6 +218,65 @@ async fn a_held_message_update_is_sent_before_the_next_event_and_when_its_interv
     assert_eq!(trailing.get("message"), Some(&streamed_text("abcd")));
 }
 
+#[cfg(target_os = "linux")]
+fn peak_kib() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let peak = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
+    peak.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(start_paused = true)]
+async fn holding_a_large_tool_update_bounds_peak_memory() {
+    // VmHWM is process-wide. Keep other tests out of this measurement.
+    const PROBE: &str = "PI_HELD_UPDATE_PEAK";
+    if std::env::var_os(PROBE).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(PROBE, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&child.stderr);
+        assert!(
+            child.status.success() && stderr.contains("held update peak:"),
+            "{stderr}"
+        );
+        eprint!("{stderr}");
+        return;
+    }
+    const COUNT: usize = 131_072;
+    let values = "0,".repeat(COUNT - 1) + "7";
+    let message = format!(
+        r#"{{"role":"assistant","content":[{{"type":"toolCall","id":"call","name":"plot","arguments":{{"values":[{values}]}}}}]}}"#
+    );
+    let line = format!(
+        r#"{{"type":"message_update","message":{message},"assistantMessageEvent":{{"type":"toolcall_delta","contentIndex":0,"delta":"7","partial":{message}}}}}"#
+    );
+    let worker = super::test_worker();
+    worker.lock().unwrap().session_id = "fixture-session".into();
+    let (send, mut frames) = tokio::sync::mpsc::unbounded_channel();
+    attach_fixture_client(&worker, Arc::new(move |frame| send.send(frame).unwrap()));
+    let mut worker = worker.lock().unwrap();
+    super::parse_worker_line(&mut worker, &stringify_lossless(&text_delta_update("start", "start")));
+    frames.try_recv().unwrap();
+    let before = peak_kib();
+    super::parse_worker_line(&mut worker, &line);
+    let growth = peak_kib().saturating_sub(before);
+    eprintln!("held update peak: +{growth} KiB");
+    assert!(frames.try_recv().is_err());
+    super::parse_worker_line(&mut worker, r#"{"type":"message_end"}"#);
+    let packet = frames.try_recv().unwrap();
+    let update = &packet["event"];
+    let delta = &update["assistantMessageEvent"];
+    assert!(delta.get("partial").is_none());
+    assert_eq!(delta["delta"].as_string().unwrap(), "7");
+    let args = &update["message"]["content"].as_array().unwrap()[0]["arguments"];
+    let numbers = args["values"].as_array().unwrap();
+    assert_eq!(numbers.len(), COUNT);
+    assert_eq!(numbers[COUNT - 1], JsValue::Number(7.0));
+    assert!(growth < 32 * 1024, "held update exceeded 32 MiB");
+}
+
 #[tokio::test(start_paused = true)]
 async fn startup_get_state_waits_past_the_normal_deadline_for_a_real_worker() {
     let worker = fixture_worker("deferred-start").await;

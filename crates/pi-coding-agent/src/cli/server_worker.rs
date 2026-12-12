@@ -437,7 +437,7 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
     update_worker_turn(worker, &frame_type);
     update_direct_question_state(worker, &frame, &frame_type);
     update_pending_dialog_state(worker, &frame, &frame_type);
-    forward_worker_event(worker, &frame);
+    forward_worker_event(worker, frame);
 }
 
 fn parse_worker_frame(worker: &mut Worker, line: &str) -> Option<JsValue> {
@@ -571,7 +571,7 @@ pub(super) fn dismiss_answered_dialog(worker: &mut Worker, id: &JsString) {
             ("type", JsValue::String("extension_ui_dismiss".into())),
             ("id", JsValue::String(id.clone())),
         ]);
-        forward_worker_event(worker, &event);
+        forward_worker_event(worker, event);
     }
 }
 
@@ -579,18 +579,17 @@ pub(super) fn dismiss_answered_dialog(worker: &mut Worker, id: &JsString) {
 /// updates are sent at most once per [`MESSAGE_UPDATE_INTERVAL`] without the duplicate
 /// `assistantMessageEvent.partial`; the latest held update is sent before any other event.
 /// Incident 2026-12-10: 6,000 full-message updates overflowed the 64 MiB hub-link queue.
-fn forward_worker_event(worker: &mut Worker, event: &JsValue) {
+fn forward_worker_event(worker: &mut Worker, event: JsValue) {
     let is_message_update = event.get("type").and_then(JsValue::as_string) == Some(&JsString::from("message_update"));
     if is_message_update {
         forward_message_update(worker, without_partial(event), tokio::time::Instant::now());
         return;
     }
     flush_pending_message_update(worker);
-    send_session_event(worker, event);
+    send_session_event(worker, &event);
 }
 
-fn without_partial(update: &JsValue) -> JsValue {
-    let mut update = update.clone();
+fn without_partial(mut update: JsValue) -> JsValue {
     if let Some(assistant_event) = update.get_mut("assistantMessageEvent").and_then(JsValue::as_object_mut) {
         assistant_event.shift_remove("partial");
     }
