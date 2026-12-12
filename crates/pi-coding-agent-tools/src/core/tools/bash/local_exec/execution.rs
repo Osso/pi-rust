@@ -69,6 +69,13 @@ pub(super) async fn exec_local(
     };
 
     abort_local_bash_output_poller(process.poller);
+    // No adopter owns the process on rejection. Reap it before removing its artifacts.
+    let exit_status = if adoption_error.is_some() {
+        kill_local_bash_process_tree(process.child_pid);
+        Some(wait.await)
+    } else {
+        exit_status
+    };
     finish_local_bash_execution(
         process.child_pid,
         &options,
