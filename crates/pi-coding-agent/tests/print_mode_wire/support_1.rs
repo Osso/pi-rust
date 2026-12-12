@@ -413,6 +413,12 @@ pub(super) fn check_resumed_branch(late_user: bool) {
     let temp = mode_harness::golden_temp_root();
     let root = temp.path();
     std::fs::create_dir(root.join("state")).unwrap();
+    std::fs::create_dir(root.join("agent")).unwrap();
+    std::fs::write(
+        root.join("agent/settings.json"),
+        r#"{"disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#,
+    )
+    .unwrap();
     let mut messages = vec![assistant(json!({"type":"text","text":"Visible answer"}))];
     if late_user {
         messages.push(
