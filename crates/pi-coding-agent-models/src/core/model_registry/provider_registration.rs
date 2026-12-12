@@ -9,16 +9,11 @@ impl ModelRegistry {
 
     pub fn register_provider(&self, provider: &str, config: ProviderConfigInput) -> Result<(), CallbackError> {
         validate_provider_config(provider, &config)?;
-        let merged = {
-            let mut state = lock(&self.state);
-            state.registered.upsert(provider, config);
-            state
-                .registered
-                .get(provider)
-                .cloned()
-                .ok_or_else(|| CallbackError::new("Registered provider configuration disappeared"))?
-        };
+        let mut merged = self.get_provider(provider).unwrap_or_default();
+        upsert_provider_config(&mut merged, config.clone());
         self.apply_provider_config(provider, &merged)?;
+        // A callback can register other fields while applying. Commit only the incoming fields.
+        lock(&self.state).registered.upsert(provider, config);
         self.rebuild_pools();
         Ok(())
     }

@@ -11,21 +11,40 @@ fn model_definition() -> JsValue {
     js_json!({"id":"one","name":"One","reasoning":false,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":128,"maxTokens":32})
 }
 
+fn provider_config() -> ProviderConfigInput {
+    ProviderConfigInput {
+        api: Some("openai-completions".into()),
+        base_url: Some("https://provider.invalid".into()),
+        api_key: Some("fixture-key".into()),
+        models: Some(vec![js_json::from_value(&model_definition()).unwrap()]),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn rejected_model_endpoint_does_not_poison_registered_config_or_refresh() {
+    let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
+    registry.register_provider(PROVIDER, provider_config()).unwrap();
+    let mut invalid = provider_config();
+    invalid.name = Some("Rejected update".into());
+    invalid.models.as_mut().unwrap()[0].base_url = Some("".into());
+    let error = registry.register_provider(PROVIDER, invalid).unwrap_err();
+    assert_eq!(
+        error.message,
+        "Provider registry-model-input: \"baseUrl\" is required when defining models."
+    );
+    assert_eq!(registry.get_provider_display_name(PROVIDER), PROVIDER);
+    registry.refresh().unwrap();
+    assert_eq!(
+        registry.find(PROVIDER, "one").unwrap().base_url,
+        "https://provider.invalid"
+    );
+}
+
 #[tokio::test]
 async fn headers_only_update_keeps_the_registered_api_key() {
     let registry = ModelRegistry::in_memory(AuthStorage::in_memory(serde_json::Map::new())).unwrap();
-    registry
-        .register_provider(
-            PROVIDER,
-            ProviderConfigInput {
-                api: Some("openai-completions".into()),
-                base_url: Some("https://provider.invalid".into()),
-                api_key: Some("fixture-key".into()),
-                models: Some(vec![js_json::from_value(&model_definition()).unwrap()]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
+    registry.register_provider(PROVIDER, provider_config()).unwrap();
     registry
         .register_provider(
             PROVIDER,

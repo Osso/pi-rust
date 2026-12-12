@@ -2,7 +2,7 @@ use pi_coding_agent::core::{
     auth_storage::AuthStorage,
     model_registry::{ExtensionOAuthConfig, ModelRegistry, ModifyModelsFn, ProviderConfigInput, ProviderModelInput},
 };
-use pi_js_compat::{js_json, js_json::JsString};
+use pi_js_compat::{callback_error::CallbackError, js_json, js_json::JsString};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
@@ -88,6 +88,24 @@ fn assert_live_models(registry: &ModelRegistry, change: Change) {
     assert_eq!(registry.get_provider_display_name(SIDE), display);
 }
 
+fn enable_modifier(storage: &AuthStorage) {
+    let credential = js_json!({"type":"oauth","access":"access","refresh":"refresh","expires":9_999_999_999_999_f64});
+    storage.set(LIVE, credential).unwrap();
+}
+
+fn check_rejected_modifier() {
+    let storage = AuthStorage::in_memory(serde_json::Map::new());
+    enable_modifier(&storage);
+    let registry = ModelRegistry::in_memory(storage).unwrap();
+    let modify: ModifyModelsFn = Arc::new(|_, _| Err(CallbackError::new("rejected by modifier")));
+    assert_eq!(
+        registry.register_provider(LIVE, parent_config(modify)),
+        Err(CallbackError::new("rejected by modifier"))
+    );
+    assert!(registry.get_provider(LIVE).is_none());
+    registry.refresh().unwrap();
+}
+
 fn check_refresh(change: Change) {
     let storage = AuthStorage::in_memory(serde_json::Map::new());
     let registry = ModelRegistry::in_memory(storage.clone()).unwrap();
@@ -97,8 +115,7 @@ fn check_refresh(change: Change) {
     if change != Change::Append {
         registry.register_provider(SIDE, side_config("Side old")).unwrap();
     }
-    let credential = js_json!({"type":"oauth","access":"access","refresh":"refresh","expires":9_999_999_999_999_f64});
-    storage.set(LIVE, credential).unwrap();
+    enable_modifier(&storage);
     let nested_refreshes = usize::from(change != Change::Append);
     for pass in 1..=2 {
         registry.refresh().unwrap();
@@ -113,6 +130,7 @@ fn check_refresh(change: Change) {
 fn refresh_observes_provider_changes_from_model_callbacks() {
     let (finished, result) = mpsc::channel();
     let worker = std::thread::spawn(move || {
+        check_rejected_modifier();
         for change in [Change::Append, Change::Delete, Change::Reinsert] {
             check_refresh(change);
         }
