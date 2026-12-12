@@ -21,7 +21,8 @@ fn write_edge_case_history(path: &std::path::Path) {
         entry("root\"q", None, "custom:wanted"),
         // Raw invalid UTF-8 inside an ancestor forces the lossless parse.
         entry("bad-utf8", Some("root\"q"), "custom:wanted").replace("\"from\"", "\"BYTE\""),
-        entry("other", Some("bad-utf8"), "custom:other"),
+        // A repeated timestamp must not turn a different custom type into a match.
+        r#"{"type":"custom","id":"other","parentId":"bad-utf8","timestamp":3,"timestamp":"t","customType":"other","data":1}"#.to_owned(),
         // A duplicate chain field is rejected by serde; JSON.parse keeps the last value.
         r#"{"type":"custom","id":"dup","parentId":"nowhere","parentId":"other","timestamp":"t","customType":"wanted","data":1}"#.to_owned(),
         // An escaped customType and a lone-surrogate field still decide exactly.

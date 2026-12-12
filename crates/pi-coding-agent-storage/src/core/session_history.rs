@@ -174,7 +174,7 @@ fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
         return Some(ChainLink {
             id: entry.id().cloned(),
             parent_id: entry.parent_id().cloned(),
-            accepted: matches!(keep, EntryFilter::CustomType(_)) || keep.accepts_entry(&entry),
+            accepted: keep.accepts_entry(&entry),
         });
     };
     if skeleton.entry_type.as_deref() == Some("session") {
