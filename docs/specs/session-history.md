@@ -7,8 +7,8 @@ Search-only history follows frozen `core/session-history.ts` at the [common pin]
 - [x] Yield the retained branch newest first, then follow exact parent IDs through the physical transcript, skipping inactive records.
 - [x] For a session file owned by another runtime, start at the physical leaf and yield only its exact ancestors, newest first; skip inactive and malformed records and stop at the root.
 - [x] Stop without opening the transcript when the first retained parent is absent or empty.
-- [x] (2026-12-12) During one `session_start`, share a lazy walk of compacted ancestors across extension state lookups. Read only the required custom payloads. Keep newest-first order, including older candidates when the latest value is invalid. A retained session view must see later changes and file errors after the event.
-- [x] Read archived history without restoring or modifying the archive; bound memory by the read chunk and largest record; clean temporary plaintext after exhaustion or early drop.
+- [x] (2026-12-12) During one `session_start`, share a lazy walk of compacted ancestors across custom state lookups for the same transcript and starting parent. Open the transcript only when a lookup needs compacted history. Keep newest-first order so a caller can try older values if the latest value is invalid. A new lookup from a retained session view after `session_start` must not reuse the startup scan and must report file errors it encounters.
+- [x] Read archived history without restoring or modifying the archive. The reverse scan buffers a read chunk and up to the largest record. The shared startup scan also keeps one byte range per visited custom ancestor and a key per custom type, not a cache of payloads. It scans record bytes and can parse a full record to recover its chain fields. Temporary plaintext belongs to the scan: it can remain open between startup lookups and is cleaned up when the shared scan is released if it was not removed earlier.
 - [x] Preserve original Node open errors when the transcript disappears after manager creation.
 - [x] Preserve original decoder Error, code and errno when an archive becomes corrupt after manager creation.
 
@@ -20,6 +20,7 @@ Search-only history follows frozen `core/session-history.ts` at the [common pin]
 ## Implementation inventory
 
 - `crates/pi-coding-agent-storage/src/core/session_history.rs` — lazy active-ancestry traversal.
+- `crates/pi-coding-agent-storage/src/core/session_history/restore.rs` — shared startup scan and custom-record byte ranges.
 - `crates/pi-coding-agent-storage/src/core/session_transcript_spool.rs` — shared error-preserving archive byte copy.
 
 ## Tests asserting this spec
