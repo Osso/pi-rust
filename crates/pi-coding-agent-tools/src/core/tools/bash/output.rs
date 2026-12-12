@@ -109,25 +109,29 @@ fn format_bash_execution_result(
         }
         Err(error) => {
             let (text, _) = format_output(output, &snapshot, "");
-            if error.message == "aborted" {
-                return Err(ToolError::new(append_status(&text, "Command aborted")));
-            }
-            if error.message.starts_with("timeout:") {
-                let timeout_secs = error.message.split(':').nth(1).unwrap_or_default();
-                let mut status = JsString::from("Command timed out after ") + timeout_secs + " seconds";
-                if let Some(shell_exit) = error.shell_exit {
-                    status = status
-                        + ". The shell exited with code "
-                        + js_number_to_string(shell_exit.exit_code)
-                        + " after "
-                        + js_number_to_string(shell_exit.after_seconds)
-                        + " seconds, but background processes it started kept writing output until the timeout.";
-                }
-                return Err(ToolError::new(append_status(&text, status)));
-            }
-            Err(ToolError::new(error.message))
+            Err(format_bash_error(text, error))
         }
     }
+}
+
+fn format_bash_error(text: JsString, error: BashOperationError) -> ToolError {
+    if error.message == "aborted" {
+        return ToolError::new(append_status(text, "Command aborted"));
+    }
+    if !error.message.starts_with("timeout:") {
+        return ToolError::new(error.message);
+    }
+    let timeout_secs = error.message.split(':').nth(1).unwrap_or_default();
+    let mut status = JsString::from("Command timed out after ") + timeout_secs + " seconds";
+    if let Some(shell_exit) = error.shell_exit {
+        status = status
+            + ". The shell exited with code "
+            + js_number_to_string(shell_exit.exit_code)
+            + " after "
+            + js_number_to_string(shell_exit.after_seconds)
+            + " seconds, but background processes it started kept writing output until the timeout.";
+    }
+    ToolError::new(append_status(text, status))
 }
 
 fn finish_output(
