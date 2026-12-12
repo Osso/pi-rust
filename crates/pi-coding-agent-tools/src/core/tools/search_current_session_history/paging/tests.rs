@@ -116,6 +116,22 @@ fn search_bounds_scratch_for_wide_arguments() {
 
 #[cfg(target_os = "linux")]
 #[test]
+fn large_ascii_field_matches_without_a_lowercase_copy() {
+    if !isolated_search_probe() {
+        return;
+    }
+    let hit = r#"{"type":"message","id":"hit","parentId":null,"message":{"role":"user","content":"aAaAb"}}"#;
+    let miss = r#"{"type":"message","id":"miss","parentId":"hit","message":{"role":"user","content":"BODY"}}"#;
+    let miss = miss.replace("BODY", &"Aa".repeat(4 * 1024 * 1024));
+    let branch = vec![serde_json::from_str(hit).unwrap(), serde_json::from_str(&miss).unwrap()];
+    let (details, growth) = measure_loaded_search(branch, "AaAb");
+    assert_eq!(details["entries"][0]["content"].as_string().unwrap(), "aAaAb");
+    eprintln!("ASCII field peak +{growth} KiB");
+    assert!(growth < 4096, "matching a large ASCII field exceeded 4 MiB");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
 fn selected_hosted_result_does_not_copy_opaque_tokens() {
     if !isolated_search_probe() {
         return;

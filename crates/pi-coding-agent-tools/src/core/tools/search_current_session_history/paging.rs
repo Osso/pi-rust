@@ -24,6 +24,7 @@ fn index_searchable_entries<'a>(
     source: &'a HistorySearchSource,
     options: &HistorySearchOptions,
 ) -> Result<SearchIndex<'a>, ToolError> {
+    let matches = options.normalized_query.lowercase_field_matcher();
     let mut entries = Vec::new();
     let reader = source
         .session
@@ -32,7 +33,7 @@ fn index_searchable_entries<'a>(
             let Some(searchable) = entry_text::searchable_entry(&object) else {
                 return;
             };
-            let matched = searchable.matches(&options.normalized_query);
+            let matched = searchable.matches(&matches);
             entries.push(IndexedEntry {
                 matched,
                 id: entry.id().cloned(),

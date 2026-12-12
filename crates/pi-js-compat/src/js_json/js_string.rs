@@ -171,6 +171,27 @@ impl JsString {
         self.map_scalar_runs(str::to_lowercase)
     }
 
+    /// Match this already normalized pattern against each field's lowercase UTF-16 units.
+    /// Reuse the prefix table for all fields. Unicode casing can depend on adjacent characters.
+    pub fn lowercase_field_matcher(&self) -> impl Fn(&Self) -> bool + '_ {
+        let pattern = self.units();
+        let prefixes = build_unit_prefix_table(pattern);
+        move |field| {
+            if pattern.is_empty() {
+                return true;
+            }
+            if field.units().iter().all(|&unit| unit < 128) {
+                let lowercase = field
+                    .units()
+                    .iter()
+                    .map(|&unit| u16::from((unit as u8).to_ascii_lowercase()));
+                return find_unit_sequence_with_prefixes(lowercase, pattern, &prefixes).is_some();
+            }
+            let lowercase = field.to_lowercase();
+            find_unit_sequence_with_prefixes(lowercase.units().iter().copied(), pattern, &prefixes).is_some()
+        }
+    }
+
     /// JavaScript-style uppercase (full case mapping) preserving unmatched UTF-16 units.
     pub fn to_uppercase(&self) -> Self {
         self.map_scalar_runs(str::to_uppercase)
@@ -226,7 +247,7 @@ pub(crate) fn nonempty_match_indices<'a>(text: &'a [u16], pattern: &'a [u16]) ->
     let prefixes = build_unit_prefix_table(pattern);
     let mut start = 0;
     std::iter::from_fn(move || {
-        let offset = find_unit_sequence_with_prefixes(&text[start..], pattern, &prefixes)?;
+        let offset = find_unit_sequence_with_prefixes(text[start..].iter().copied(), pattern, &prefixes)?;
         let index = start + offset;
         start = index + pattern.len();
         Some(index)
@@ -238,16 +259,20 @@ fn find_unit_sequence(text: &[u16], pattern: &[u16]) -> Option<usize> {
         return Some(0);
     }
     let prefixes = build_unit_prefix_table(pattern);
-    find_unit_sequence_with_prefixes(text, pattern, &prefixes)
+    find_unit_sequence_with_prefixes(text.iter().copied(), pattern, &prefixes)
 }
 
-fn find_unit_sequence_with_prefixes(text: &[u16], pattern: &[u16], prefixes: &[usize]) -> Option<usize> {
+fn find_unit_sequence_with_prefixes(
+    text: impl Iterator<Item = u16>,
+    pattern: &[u16],
+    prefixes: &[usize],
+) -> Option<usize> {
     let mut matched = 0;
-    for (index, unit) in text.iter().enumerate() {
-        while matched > 0 && *unit != pattern[matched] {
+    for (index, unit) in text.enumerate() {
+        while matched > 0 && unit != pattern[matched] {
             matched = prefixes[matched - 1];
         }
-        if *unit == pattern[matched] {
+        if unit == pattern[matched] {
             matched += 1;
         }
         if matched == pattern.len() {

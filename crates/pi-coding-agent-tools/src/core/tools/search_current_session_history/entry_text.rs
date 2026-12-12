@@ -136,8 +136,7 @@ pub(super) fn searchable_entry(object: &JsObject) -> Option<SearchableEntry<'_>>
 }
 
 impl SearchableEntry<'_> {
-    pub(super) fn matches(&self, query: &JsString) -> bool {
-        let matches = |text: &JsString| text.to_lowercase().contains(query);
+    pub(super) fn matches(&self, matches: impl Fn(&JsString) -> bool) -> bool {
         match self {
             Self::Message(message) => message_matches(message, matches),
             Self::Custom(content) => content_matches(content, matches),

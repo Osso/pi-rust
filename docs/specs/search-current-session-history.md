@@ -18,6 +18,7 @@
 
 ### Bounds, limits, and cursors
 - [x] Trim the literal query and search case-insensitively. Reject an empty query.
+- [x] (2026-12-12) Match ASCII fields without a field-sized lowercase copy. Keep Unicode lowercase behavior for fields with non-ASCII units, including contextual forms, expansions and unpaired surrogates.
 - [x] Accept inclusive ISO timestamps with a timezone as `since` and/or `until`; reject invalid timestamps and reversed ranges.
 - [x] Keep unbounded results in active-branch order (oldest ancestor to leaf). Return time-bounded results in reverse active-branch order (leaf toward oldest ancestor), not in timestamp order. Skip entries with timestamps outside the inclusive bounds and continue along the branch; do not stop at the first out-of-range timestamp.
 - [x] For a time-bounded search, skip full decoding of excluded file-backed ancestor payloads when the reader can get the timestamp and parent ID without it. The reader still scans the record bytes and can decode the full record if it cannot read the chain fields separately.
@@ -54,6 +55,7 @@
 - Linux native test `search_current_session_history_tool::bounded_search_skips_large_excluded_ancestors` checks peak memory, logical bytes read, and matches across retained and file-backed history.
 - `only_non_history_tools_match_nested_arguments_and_results` checks that a parent search matches a normal tool name, nested value and result but neither history tool's name, arguments or result.
 - `page_rejects_a_truncated_or_replaced_neighbor` checks that a missing neighbor or changed ID at a selected position fails the search instead of returning a partial page.
+- Linux unit test `large_ascii_field_matches_without_a_lowercase_copy` limits peak RSS growth to less than 4 MiB for an 8 MiB ASCII miss and a small overlapping-prefix hit in a prebuilt snapshot. `parent_unicode_lowercase_matches_only_searched_text` checks the Kelvin sign, dotted I and final sigma.
 - Linux unit test `selected_hosted_result_does_not_copy_opaque_tokens` checks exact summary output and less than 4 MiB of peak RSS growth for a prebuilt snapshot with a 7 MiB ASCII token. It excludes snapshot creation and file decoding.
 - Linux unit test `search_bounds_scratch_for_wide_arguments` checks a loaded snapshot with one hit and one nonmatching tool call containing 131,072 numbers. Peak RSS growth during search must stay below 4 MiB. This excludes creating the snapshot and returning the wide call.
 - Linux unit test `oldest_page_and_neighbors_do_not_rescan_parent_history` checks logical bytes read for the oldest page of a plain parent transcript and verifies cursor continuation.

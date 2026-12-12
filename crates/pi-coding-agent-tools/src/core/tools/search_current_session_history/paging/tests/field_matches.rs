@@ -43,3 +43,18 @@ fn parent_matches_independent_fields_and_preserves_neighbor_content() {
         assert_eq!(search(query)["totalMatches"], Value::Number(1.0), "{query}");
     }
 }
+
+#[test]
+fn parent_unicode_lowercase_matches_only_searched_text() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let history = r#"{"type":"message","id":"unicode","parentId":null,"message":{"role":"assistant","content":[{"type":"text","text":"212\u212a \u0130 OKA\u03a3"}]}}
+{"type":"message","id":"alt","parentId":"unicode","message":{"role":"user","content":{"weird":"212k i\u0307 oka\u03c2"}}}"#;
+    std::fs::write(file.path(), history).unwrap();
+    let source = parent_source(&file);
+    for query in ["212k", "i\u{307}", "oka\u{3c2}"] {
+        let params = serde_json::from_value(json!({"query":query,"context_entries":0})).unwrap();
+        let details = execute_search(&source, &params).unwrap().details.unwrap();
+        assert_eq!(details["totalMatches"], Value::Number(1.0), "{query:?}");
+        assert_eq!(details["entries"][0]["id"].as_string().unwrap(), "unicode", "{query:?}");
+    }
+}
