@@ -1,6 +1,8 @@
 //! Bundled `claude-memory-enrich` extension (`extensions/claude-memory-enrich/src/index.ts`).
 
+use std::future::Future;
 use std::path::Path;
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -18,6 +20,7 @@ use pi_js_compat::js_json;
 
 const DEFAULT_CLAUDE_MEMORY: &str = "/home/osso/.cargo/bin/claude-memory";
 const TIMEOUT_MS: u64 = 75_000;
+#[cfg(unix)]
 const KILL_GRACE_MS: u64 = 1_000;
 const SECTION_START: &str = "<claude_memory_enrich>";
 const SECTION_END: &str = "</claude_memory_enrich>";
@@ -141,9 +144,9 @@ async fn run_enrich(
         return Err(HandlerError::new(message));
     }
     let mut child = spawn_enrich(command)?;
-    let pid = child.id().and_then(|id| rustix::process::Pid::from_raw(id as i32));
+    let pid = child.id();
     let stdin = child.stdin.take();
-    let output = async move {
+    let mut output = Box::pin(async move {
         if let Some(mut stdin) = stdin {
             let payload = format!(
                 "{}\n",
@@ -152,25 +155,46 @@ async fn run_enrich(
             stdin.write_all(payload.as_bytes()).await?;
         }
         child.wait_with_output().await
-    };
-    tokio::pin!(output);
+    });
     let termination = tokio::select! {
         result = &mut output => return interpret_output(&result.map_err(|error| HandlerError::new(error.to_string()))?),
         () = wait_for_cancellation(signal) => EnrichTermination::Abort,
         _ = shutdown.wait() => EnrichTermination::Shutdown,
         () = tokio::time::sleep(Duration::from_millis(TIMEOUT_MS)) => EnrichTermination::Timeout,
     };
-    if let Some(pid) = pid {
-        signal_enrich_process(pid, rustix::process::Signal::TERM)?;
-        if tokio::time::timeout(Duration::from_millis(KILL_GRACE_MS), &mut output)
-            .await
-            .is_err()
-        {
-            signal_enrich_process(pid, rustix::process::Signal::KILL)?;
-            output.await.map_err(|error| HandlerError::new(error.to_string()))?;
-        }
-    }
+    stop_enrich_process(pid, output).await?;
     termination.into_result()
+}
+
+/// Sends TERM, then KILL if `output` has not completed within the grace period.
+#[cfg(unix)]
+async fn stop_enrich_process<F>(pid: Option<u32>, mut output: Pin<Box<F>>) -> Result<(), HandlerError>
+where
+    F: Future<Output = std::io::Result<std::process::Output>>,
+{
+    let Some(pid) = pid.and_then(|id| rustix::process::Pid::from_raw(id as i32)) else {
+        return Ok(());
+    };
+    signal_enrich_process(pid, rustix::process::Signal::TERM)?;
+    if tokio::time::timeout(Duration::from_millis(KILL_GRACE_MS), &mut output)
+        .await
+        .is_err()
+    {
+        signal_enrich_process(pid, rustix::process::Signal::KILL)?;
+        output.await.map_err(|error| HandlerError::new(error.to_string()))?;
+    }
+    Ok(())
+}
+
+/// Windows has no graceful termination signal. Dropping `output` drops the child, whose
+/// `kill_on_drop` terminates the process at once.
+#[cfg(not(unix))]
+async fn stop_enrich_process<F>(_pid: Option<u32>, output: Pin<Box<F>>) -> Result<(), HandlerError>
+where
+    F: Future<Output = std::io::Result<std::process::Output>>,
+{
+    drop(output);
+    Ok(())
 }
 
 fn spawn_enrich(command: &str) -> Result<tokio::process::Child, HandlerError> {
@@ -205,6 +229,7 @@ impl EnrichTermination {
     }
 }
 
+#[cfg(unix)]
 fn signal_enrich_process(pid: rustix::process::Pid, signal: rustix::process::Signal) -> Result<(), HandlerError> {
     match rustix::process::kill_process(pid, signal) {
         Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),

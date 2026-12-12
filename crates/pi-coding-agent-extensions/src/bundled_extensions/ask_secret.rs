@@ -1,6 +1,7 @@
 //! Bundled `ask-secret` extension at the common source pin.
 
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::sync::{Arc, OnceLock};
 
@@ -22,8 +23,13 @@ use crate::utils::paths::{node_basename, node_dirname, node_join};
 const AUTH_SUDO_EXECUTABLE: &str = "authsudo";
 const SECRETS_BROKER_ADMIN: &str = "/usr/bin/secrets-broker-admin";
 const PROVISION_OPERATION: &str = "provision-browser";
+#[cfg(unix)]
 const DIRECTORY_MODE: u32 = 0o700;
+#[cfg(unix)]
 const FILE_MODE: u32 = 0o600;
+#[cfg(not(unix))]
+const UNSUPPORTED_SECRET_FILE: &str =
+    "ask_secret file secrets require Unix owner-only permissions, which this platform does not support";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AskSecretBrowserField {
@@ -179,6 +185,10 @@ async fn execute_ask_secret(
     ctx: ExtensionContext,
 ) -> Result<AgentToolResult, HandlerError> {
     let request = parse_request(&params)?;
+    #[cfg(windows)]
+    if matches!(&request, SecretRequest::File { .. }) {
+        return Err(HandlerError::new(UNSUPPORTED_SECRET_FILE));
+    }
     validate_request(&request)?;
     if !ctx.has_ui()? || !matches!(ctx.mode()?, ExtensionMode::Tui | ExtensionMode::Rpc) {
         return Ok(status_result(
@@ -399,8 +409,10 @@ fn validate_file_destination(path: &JsString) -> Result<(), HandlerError> {
     }
 }
 
-fn write_and_sync_secret(path: &JsString, payload: &[u8]) -> Result<(), HandlerError> {
-    let mut file = std::fs::OpenOptions::new()
+/// Creates `path` as a new file readable only by its owner.
+#[cfg(unix)]
+fn create_private_secret_file(path: &JsString) -> Result<std::fs::File, HandlerError> {
+    let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(FILE_MODE)
@@ -408,6 +420,32 @@ fn write_and_sync_secret(path: &JsString, payload: &[u8]) -> Result<(), HandlerE
         .map_err(|error| file_error(&error, "open", path))?;
     file.set_permissions(std::fs::Permissions::from_mode(FILE_MODE))
         .map_err(|error| file_error(&error, "fchmod", path))?;
+    Ok(file)
+}
+
+/// Without owner-only permissions a secret file could be readable by other users, so it is refused.
+#[cfg(not(unix))]
+fn create_private_secret_file(_path: &JsString) -> Result<std::fs::File, HandlerError> {
+    Err(HandlerError::new(UNSUPPORTED_SECRET_FILE))
+}
+
+/// Creates `directory` and its missing ancestors readable only by their owner.
+#[cfg(unix)]
+fn create_private_directory(directory: &JsString) -> Result<(), HandlerError> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(DIRECTORY_MODE)
+        .create(encode_node_utf8(directory))
+        .map_err(|error| file_error(&error, "mkdir", directory))
+}
+
+#[cfg(not(unix))]
+fn create_private_directory(_directory: &JsString) -> Result<(), HandlerError> {
+    Err(HandlerError::new(UNSUPPORTED_SECRET_FILE))
+}
+
+fn write_and_sync_secret(path: &JsString, payload: &[u8]) -> Result<(), HandlerError> {
+    let mut file = create_private_secret_file(path)?;
     file.write_all(payload)
         .map_err(|error| file_error(&error, "write", path))?;
     file.sync_all().map_err(|error| file_error(&error, "fsync", path))
@@ -421,11 +459,7 @@ async fn write_secret_payload_atomically(
 ) -> Result<(), HandlerError> {
     throw_if_aborted(signal.as_ref())?;
     let parent = node_dirname(path);
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(DIRECTORY_MODE)
-        .create(encode_node_utf8(&parent))
-        .map_err(|error| file_error(&error, "mkdir", &parent))?;
+    create_private_directory(&parent)?;
     validate_file_destination(path)?;
     let temporary = node_join(
         &parent,
@@ -561,11 +595,8 @@ async fn terminate_aborted_provisioner(
     child: &mut tokio::process::Child,
     signal: Option<&AbortSignal>,
 ) -> Result<(), HandlerError> {
-    if let Some(pid) = child.id().and_then(|pid| rustix::process::Pid::from_raw(pid as i32)) {
-        match rustix::process::kill_process(pid, rustix::process::Signal::TERM) {
-            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-            Err(_) => return Err(provisioning_failure(signal)),
-        }
+    if child.id().is_some() {
+        crate::utils::child_process::send_child_sigterm(child).map_err(|_| provisioning_failure(signal))?;
         child.wait().await.map_err(|_| provisioning_failure(signal))?;
     }
     Ok(())

@@ -3,7 +3,6 @@
 
 use std::fs::File;
 use std::io::Write;
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 use pi_agent_core::agent::{AgentToolResult, ToolError};
@@ -226,12 +225,24 @@ fn payload_usize(payload: &Value, key: &str) -> Option<usize> {
         .map(|value| value.max(0.0) as usize)
 }
 
+/// One positional read of `buffer.len()` bytes at `offset`.
+#[cfg(unix)]
+fn read_file_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buffer, offset)
+}
+
+/// One positional read of `buffer.len()` bytes at `offset`. The worker owns `file`, so the cursor
+/// movement of `seek_read` is not observable.
+#[cfg(windows)]
+fn read_file_at(file: &File, buffer: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buffer, offset)
+}
+
 fn read_file_range(path: &Path, start: usize, length: usize) -> Result<Vec<u8>, JsString> {
     let file = File::open(path).map_err(fs_error("open", path))?;
     let mut content = vec![0; length];
     if length != 0 {
-        let bytes_read = file
-            .read_at(&mut content, start as u64)
+        let bytes_read = read_file_at(&file, &mut content, start as u64)
             .map_err(|error| node_file_read_error_record(&error).message)?;
         content.truncate(bytes_read);
     }

@@ -99,10 +99,55 @@ type MergedFiles = Vec<(PathBuf, FileVersion)>;
 fn state_dir(home: &Path) -> PathBuf {
     home.join(".config/pi-claude-bridge/account-state")
 }
+#[cfg(unix)]
+fn file_identity(metadata: &std::fs::Metadata) -> std::io::Result<u64> {
+    Ok(std::os::unix::fs::MetadataExt::ino(metadata))
+}
+
+/// Whether a process with `pid` exists, including one this process may not signal.
+#[cfg(unix)]
+fn is_process_alive(pid: i32) -> std::io::Result<bool> {
+    Ok(rustix::process::Pid::from_raw(pid).is_some_and(|pid| {
+        matches!(
+            rustix::process::test_kill_process(pid),
+            Ok(()) | Err(rustix::io::Errno::PERM)
+        )
+    }))
+}
+
+#[cfg(unix)]
+fn restrict_to_owner(path: &Path, mode: u32) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+}
+
+/// Shared account state needs inode identity, process liveness and owner-only permissions.
+#[cfg(not(unix))]
+fn unsupported_account_state() -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Claude account state sharing requires Unix file identity, process and permission APIs",
+    )
+}
+
+#[cfg(not(unix))]
+fn file_identity(_metadata: &std::fs::Metadata) -> std::io::Result<u64> {
+    Err(unsupported_account_state())
+}
+
+#[cfg(not(unix))]
+fn is_process_alive(_pid: i32) -> std::io::Result<bool> {
+    Err(unsupported_account_state())
+}
+
+#[cfg(not(unix))]
+fn restrict_to_owner(_path: &Path, _mode: u32) -> std::io::Result<()> {
+    Err(unsupported_account_state())
+}
+
 fn version(path: &Path) -> std::io::Result<Option<FileVersion>> {
-    use std::os::unix::fs::MetadataExt;
     match std::fs::symlink_metadata(path) {
-        Ok(stat) => Ok(Some((stat.ino(), stat.modified()?))),
+        Ok(stat) => Ok(Some((file_identity(&stat)?, stat.modified()?))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
@@ -177,12 +222,11 @@ fn prune_merged_files(files: MergedFiles) -> std::io::Result<()> {
         let pid = path
             .file_stem()
             .and_then(|s| s.to_str())
-            .and_then(|s| s.parse::<i32>().ok())
-            .and_then(rustix::process::Pid::from_raw);
-        let alive = pid.is_some_and(|pid| match rustix::process::test_kill_process(pid) {
-            Ok(()) | Err(rustix::io::Errno::PERM) => true,
-            Err(_) => false,
-        });
+            .and_then(|s| s.parse::<i32>().ok());
+        let alive = match pid {
+            Some(pid) => is_process_alive(pid)?,
+            None => false,
+        };
         if !alive && version(&path)? == Some(merged_version) {
             match std::fs::remove_file(path) {
                 Ok(()) => {}
@@ -197,7 +241,6 @@ pub fn update_state(
     home: &Path,
     change: impl FnOnce(Option<AccountState>) -> AccountState,
 ) -> Result<(), CallbackError> {
-    use std::os::unix::fs::PermissionsExt;
     let (state, merged) = read_merged_state(home)?;
     let process = ProcessState {
         state: change(state),
@@ -210,13 +253,13 @@ pub fn update_state(
             if !std::fs::symlink_metadata(&path)?.is_dir() {
                 return Err("Account profile path must be a directory, not a symlink".into());
             }
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+            restrict_to_owner(&path, 0o700)?;
         }
         let temp = tempfile::Builder::new().prefix(".write-").tempdir_in(&dir)?;
         let file = temp.path().join("state.json");
         let content = format!("{}\n", serde_json::to_string(&process)?);
         std::fs::write(&file, content)?;
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
+        restrict_to_owner(&file, 0o600)?;
         std::fs::rename(file, dir.join(format!("{}.json", std::process::id())))?;
         prune_merged_files(merged)?;
         Ok(())
