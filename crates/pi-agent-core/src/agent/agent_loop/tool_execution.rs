@@ -201,7 +201,15 @@ async fn execute_tool_calls_parallel(
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut entries = Vec::with_capacity(tool_calls.len());
-    let mut snapshot = None;
+    let snapshot = std::sync::LazyLock::new(|| {
+        config.after_tool_call.as_ref().map(|hook| {
+            Arc::new(AfterSnapshot {
+                hook: Arc::clone(hook),
+                context: current_context.clone(),
+                message: assistant_message.clone(),
+            })
+        })
+    });
     for tool_call in tool_calls {
         let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
         let started_at = now_ms_f64();
@@ -215,22 +223,17 @@ async fn execute_tool_calls_parallel(
                 };
                 finish_immediate_entry(outcome, started_at, emit).await?
             }
-            Preparation::Prepared(prepared) => {
-                let after = config.after_tool_call.as_ref().map(|hook| {
-                    let shared = snapshot.get_or_insert_with(|| {
-                        Arc::new(AfterSnapshot {
-                            hook: Arc::clone(hook),
-                            context: current_context.clone(),
-                            message: assistant_message.clone(),
-                        })
-                    });
-                    Arc::clone(shared)
-                });
-                pending_entry(prepared, after, signal.cloned(), Arc::clone(emit), started_at)
-            }
+            Preparation::Prepared(prepared) => pending_entry(
+                prepared,
+                snapshot.clone(),
+                signal.cloned(),
+                Arc::clone(emit),
+                started_at,
+            ),
         };
         entries.push(entry);
     }
+    drop(snapshot);
     run_parallel_entries(entries, emit).await
 }
 
@@ -290,7 +293,9 @@ fn pending_entry(
     started_at: f64,
 ) -> FinalizedEntry {
     FinalizedEntry::Pending(Box::pin(async move {
-        let inputs = after.as_ref().map(|s| (&s.hook, &s.context, &s.message));
+        let inputs = after
+            .as_ref()
+            .map(|snapshot| (&snapshot.hook, &snapshot.context, &snapshot.message));
         let finalized = execute_and_finalize_prepared(prepared, inputs, signal.as_ref(), &emit, started_at).await?;
         let finalized = cap_finalized_tool_call_outcome(finalized);
         emit_tool_execution_end(&finalized, started_at, &emit).await?;

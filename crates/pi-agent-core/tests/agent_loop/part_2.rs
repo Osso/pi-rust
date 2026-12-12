@@ -580,3 +580,63 @@ async fn allows_parallel_execution_when_all_tools_declare_parallel() {
     collect_events(stream).await.1.unwrap();
     assert!(parallel_observed.load(Ordering::SeqCst));
 }
+
+#[tokio::test]
+async fn parallel_after_tool_call_hooks_get_isolated_owned_snapshots() {
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let mut cfg = config();
+    cfg.after_tool_call = Some(Arc::new(move |mut hook, _| {
+        let barrier = Arc::clone(&barrier);
+        Box::pin(async move {
+            assert_eq!(hook.context.system_prompt, JsString::default());
+            assert_eq!(hook.assistant_message.content.len(), 2);
+            let value = fixture_string(&hook.args["value"]);
+            hook.context.system_prompt = JsString::from(value.clone());
+            hook.assistant_message.content.clear();
+            barrier.wait().await;
+            let marker = hook.context.system_prompt.to_utf8().unwrap();
+            Ok(Some(AfterToolCallResult {
+                details: Some(json!({"value": marker})),
+                terminate: Some(true),
+                ..Default::default()
+            }))
+        })
+    }));
+    let calls = [("tool-1", "a"), ("tool-2", "b")]
+        .into_iter()
+        .map(|(id, value)| AssistantContent::ToolCall(tool_call(id, "echo", json!({"value": value}))))
+        .collect();
+    let stream_fn = scripted_stream_fn(vec![Script::message(tool_use(calls))]);
+    let tool = echo_tool_with_mode(Some(ToolExecutionMode::Parallel));
+    let stream = agent_loop(
+        vec![agent_message(user("run both"))],
+        context(Vec::new(), vec![Arc::new(tool)]),
+        cfg,
+        None,
+        Some(stream_fn),
+    );
+    let (_, result) = tokio::time::timeout(std::time::Duration::from_secs(10), collect_events(stream))
+        .await
+        .expect("parallel after_tool_call hooks did not both run");
+    let messages = result.unwrap();
+
+    let mut outcomes = messages
+        .iter()
+        .filter_map(|message| match message {
+            AgentMessage::ToolResult(result) => Some((
+                result.tool_call_id.clone(),
+                tool_result_text(result).to_utf8().unwrap(),
+                result.details.clone(),
+            )),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    outcomes.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        outcomes,
+        vec![
+            ("tool-1".to_owned(), "echoed: a".to_owned(), Some(json!({"value": "a"}))),
+            ("tool-2".to_owned(), "echoed: b".to_owned(), Some(json!({"value": "b"}))),
+        ]
+    );
+}

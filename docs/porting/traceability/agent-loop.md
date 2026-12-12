@@ -3,11 +3,11 @@
 Reference: immutable `e731bb033` (re-pinned from `258073c32`). Rust: `crates/pi-agent-core/src/agent/agent_loop.rs`.
 Current evidence and exclusions: [slice-1 proof ledger](agent-core-api-repin.md). Approved owned-value/event-snapshot and typed-input exclusions remain. Current e731 proof: 51 focused loop tests, 3 pinned-source differentials, and 3 steering-interruption helper tests.
 
-## Pending parallel tool memory (planned)
+## Pending parallel tool memory (2026-12-12)
 
 Avoid cloning the message history for each parallel tool while it waits. The after-tool hook still receives an owned context on each invocation.
 
-The planned test `agent_loop::parallel_memory::pending_parallel_tools_bound_resident_history` checks for less than 32 MiB of RSS growth while all 16 parallel tools are waiting, with a user message of 2,097,152 ASCII code units. This threshold applies only to the waiting phase of this test. It is not a peak RSS bound or a general memory limit.
+`agent_loop::parallel_memory::pending_parallel_tools_bound_resident_history` checks for less than 32 MiB of RSS growth while all 16 parallel tools are waiting, with a user message of 2,097,152 ASCII code units. This threshold applies only to the waiting phase of this test. It is not a peak RSS bound or a general memory limit.
 
 ## Tool progress dispatch (`0da55c1d3`, finding w115.2)
 
