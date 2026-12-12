@@ -152,7 +152,11 @@ fn an_open_owner_reports_a_job_whose_runner_died_on_its_mailbox_poll() {
     let session_id = start_persisted_session(&mut owner);
     detach_bash(
         &mut owner,
-        &format!("while :; do echo x >> '{}'; sleep 0.05; done", beat.display()),
+        // Outlast both 45-second waits but stop if this test exits before recovery.
+        &format!(
+            "for i in {{1..2400}}; do echo x >> '{}' || exit 3; sleep 0.05; done; exit 3",
+            beat.display()
+        ),
     );
     // Under load the payload can start after the detach returns; kill the runner only once the
     // payload runs, so the recovery below has a payload to stop.

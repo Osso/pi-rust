@@ -106,7 +106,7 @@ fn lifecycle_cases() -> Vec<JsValue> {
         // The timeout must outlast bash startup under load so ready is observed first.
         json!({"mode":"timeout","command":"printf ready; sleep 5","timeout":0.5}),
         json!({"mode":"abort","command":"printf ready; sleep 2"}),
-        json!({"mode":"abort-term-resistant","command":r#"trap '' TERM; printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done; printf survived > "$BASH_TEST_ROOT/abort-survived""#}),
+        json!({"mode":"abort-term-resistant","command":format!(r#"trap '' TERM; printf ready; {RELEASE_WAIT}; printf survived > "$BASH_TEST_ROOT/abort-survived""#)}),
         completion_case(
             "completion-fraction",
             r#"{"exitCode":1.25,"timedOut":false,"signal":null}"#,
@@ -129,10 +129,10 @@ fn lifecycle_cases() -> Vec<JsValue> {
         ),
         json!({"mode":"completion-directory","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed"; sleep .2"#}),
         json!({"mode":"completion-invalid-utf8","command":r#"printf '\377' > "$BASH_TEST_ROOT/detached-jobs/session/bash_1/foreground-completed"; sleep .2"#}),
-        json!({"mode":"output-directory","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#,"timeout":10}),
+        json!({"mode":"output-directory","command":format!("printf ready; {RELEASE_WAIT}"),"timeout":10}),
         json!({"mode":"runner-error","command":r#"printf '\357\273\277runner error\357\273\277' > "$BASH_TEST_ROOT/detached-jobs/session/bash_1/launch.json.runner-error"; kill -KILL "$PPID"; sleep .1"#}),
         json!({"mode":"runner-error-directory","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/launch.json.runner-error"; kill -KILL "$PPID"; sleep .1"#}),
-        json!({"mode":"detach-activation-error","command":r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/activation.json.tmp"; printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#,"timeout":10}),
+        json!({"mode":"detach-activation-error","command":format!(r#"mkdir "$BASH_TEST_ROOT/detached-jobs/session/bash_1/activation.json.tmp"; printf ready; {RELEASE_WAIT}"#),"timeout":10}),
         completion_case("completion-missing-code", r#"{"timedOut":false,"signal":null}"#, false),
         completion_case(
             "completion-null-code",
@@ -144,12 +144,12 @@ fn lifecycle_cases() -> Vec<JsValue> {
             r#"{"exitCode":0,"timedOut":"yes","signal":null}"#,
             false,
         ),
-        json!({"mode":"detach-completed","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#,"timeout":10}),
+        json!({"mode":"detach-completed","command":format!("printf ready; {RELEASE_WAIT}"),"timeout":10}),
         json!({"mode":"signal-exit","command":"kill -TERM $$"}),
-        json!({"mode":"detach-from-update","command":r#"printf 'start-of-output\n'; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.02; done; printf 'end-of-output\n'"#,"timeout":10}),
-        json!({"mode":"detach-intent-observed","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done; printf 'released payload output'"#,"timeout":10}),
-        json!({"mode":"detach","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done; printf tail"#,"timeout":10}),
-        json!({"mode":"detach-abort","command":r#"printf ready; while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done; printf tail"#,"timeout":10}),
+        json!({"mode":"detach-from-update","command":format!(r"printf 'start-of-output\n'; {RELEASE_WAIT}; printf 'end-of-output\n'"),"timeout":10}),
+        json!({"mode":"detach-intent-observed","command":format!("printf ready; {RELEASE_WAIT}; printf 'released payload output'"),"timeout":10}),
+        json!({"mode":"detach","command":format!("printf ready; {RELEASE_WAIT}; printf tail"),"timeout":10}),
+        json!({"mode":"detach-abort","command":format!("printf ready; {RELEASE_WAIT}; printf tail"),"timeout":10}),
     ]
 }
 
@@ -197,7 +197,11 @@ async fn check_completion_published_during_runner_exit(root: &Path) {
     assert_eq!(actual["hasRunningAfter"], json!(false));
 }
 
-const RELEASE_WAIT: &str = r#"while [ ! -f "$BASH_TEST_ROOT/release" ]; do sleep 0.01; done"#;
+const RELEASE_WAIT: &str = r#"i=0; while [ ! -f "$BASH_TEST_ROOT/release" ]; do
+    [ "$i" -lt 3000 ] || exit 3
+    sleep 0.01
+    i=$((i+1))
+done"#;
 
 /// An accepted receipt is gated on release, so the runner cannot replace it with its own
 /// receipt before the tool reads it. A rejected receipt needs the payload to exit.
