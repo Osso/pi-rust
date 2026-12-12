@@ -91,6 +91,13 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - [x] Wake a verified local mailbox listener for an explicitly empty recipient host through both stored-message and existing-row enqueue APIs
 - [x] Fence delivery against a real peer payload update; receipt refs come from loaded session entries and short-circuit on the first match (raw transcript scanning was replaced in 32b1fb3ef).
 
+### Supervisor request retention
+
+- [x] Delete non-question requests with status `completed` or `cancelled` when `completed_at` is at least 24 hours old. Do not expire pending or claimed non-question requests under this rule.
+- [x] Delete Supervisor requests of kind `question` when `created_at` is at least three days old, regardless of status or completion time. The 24-hour rule does not apply to these requests. See [User questions](user-questions.md) for retention of the separate `user_questions` records.
+- [x] Keep the existing 60-second sweep interval on retained connections. After the initial sweep, an idle sweep must check whether any Supervisor requests are due without rereading stored request payloads or issuing a Supervisor request delete when no rows are due.
+- [x] Open existing schema-version 15 files with support for this warm-read behavior. Repeated opens must be idempotent: keep schema version 15 and preserve request records except for normal retention deletes.
+
 ## How it works
 
 - [Control DB traceability](../porting/traceability/session-control-db.md)
@@ -114,6 +121,8 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - `crates/pi-coding-agent/tests/repin_control_schema.rs`: concurrent schema initialization.
 - `crates/pi-coding-agent/tests/repin_control_sessions.rs`: revision-checked name writes.
 - `crates/pi-coding-agent/tests/repin_control_question_requests.rs`: question response fields.
+- `session_control_db::retention::tests::idle_retention_does_not_reread_supervisor_payloads`: repeated initialization of a populated v15 file and bounded logical reads on the next idle sweep.
+- `session_control_db::retention::tests::supervisor_request_retention_uses_completion_or_question_creation`: retention by completion time for non-question requests and by creation time for question requests.
 - `crates/pi-coding-agent/tests/lossless_runtime_mailbox.rs`: raw payload/order, enqueue retries, supervisor response, terminal notifications.
 - `crates/pi-coding-agent/tests/repin_multi_agent_store.rs`: mailbox expiry and removal, activity detail, notification suppression. In `suite_core_4`, `repin_multi_agent_store::gap_control_store_listener_failures_are_logged_and_publication_continues` checks all three listener errors, later callbacks, the completed agent and one mailbox entry.
 - `crates/pi-coding-agent/tests/repin_storage_mailbox_acceptance.rs`: retains accepted in-memory mailbox claims.

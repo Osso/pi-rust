@@ -268,6 +268,13 @@ const CREATE_SCHEMA_SQL: &str = "
 		CREATE INDEX IF NOT EXISTS supervisor_requests_priority_idx
 		ON supervisor_requests(status, kind, id);
 
+		CREATE INDEX IF NOT EXISTS supervisor_requests_finished_expiry_idx
+		ON supervisor_requests(status, completed_at)
+		WHERE kind != 'question' AND status IN ('completed', 'cancelled');
+
+		CREATE INDEX IF NOT EXISTS supervisor_requests_question_expiry_idx
+		ON supervisor_requests(created_at) WHERE kind = 'question';
+
 		CREATE TABLE IF NOT EXISTS shared_channel_messages (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			sender_session_id TEXT NOT NULL,

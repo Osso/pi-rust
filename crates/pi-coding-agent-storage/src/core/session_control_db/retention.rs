@@ -167,6 +167,61 @@ mod tests {
 
     const NO_DEADLINE_ISO: &str = "9999-12-31T23:59:59.999Z";
 
+    #[cfg(target_os = "linux")]
+    fn thread_read_bytes() -> u64 {
+        std::fs::read_to_string("/proc/thread-self/io")
+            .unwrap()
+            .lines()
+            .find_map(|line| line.strip_prefix("rchar: "))
+            .unwrap()
+            .parse()
+            .unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn idle_retention_does_not_reread_supervisor_payloads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("control.sqlite");
+        // Populate a v15 file before the first open by this runtime. The rows exceed SQLite's page cache.
+        let db = Connection::open(&path).unwrap();
+        db.execute_batch(
+            "PRAGMA user_version=15;
+             CREATE TABLE supervisor_requests (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT, sender_session_id TEXT NOT NULL,
+                 project_id TEXT NOT NULL, kind TEXT NOT NULL, payload_json TEXT NOT NULL,
+                 deadline_at TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+                 claimed_at TEXT, claim_token TEXT, completed_at TEXT, response_json TEXT, reply_to_json TEXT
+             );
+             WITH RECURSIVE history(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM history WHERE n<1536)
+             INSERT INTO supervisor_requests
+                 (sender_session_id, project_id, kind, payload_json, deadline_at, status, created_at, completed_at)
+             SELECT 'sender', 'project', CASE WHEN n%2=0 THEN 'question' ELSE 'supervisor_advisory' END,
+                 json_object('body', printf('%02200d', n)), '9999-12-31T23:59:59.999Z', 'completed',
+                 '9999-12-30T00:00:00.000Z', '9999-12-31T00:00:00.000Z' FROM history;",
+        )
+        .unwrap();
+        drop(db);
+        let db = Connection::open(path).unwrap();
+        super::super::schema::initialize_schema(&db, None).unwrap();
+        super::super::schema::initialize_schema(&db, None).unwrap();
+        assert_eq!(super::super::schema::read_user_version(&db).unwrap(), 15);
+        let now = pi_js_compat::date::js_now_millis() as i64;
+        cleanup_expired_messages_at(&db, now).unwrap();
+        let before = thread_read_bytes();
+        cleanup_expired_messages_at(&db, now + 60_000).unwrap();
+        let bytes = thread_read_bytes() - before;
+        let count: i64 = db
+            .query_row("SELECT count(*) FROM supervisor_requests", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 1536);
+        eprintln!("idle supervisor retention: {bytes} logical bytes read");
+        assert!(
+            bytes < 256 * 1024,
+            "idle retention reread request payloads: {bytes} bytes"
+        );
+    }
+
     #[test]
     fn gap_mailbox_retention_literal_clock_and_birth_cases() {
         assert_eq!(MAILBOX_MESSAGE_RETENTION_MS, 86_400_000);
@@ -256,6 +311,50 @@ mod tests {
         assert!(is_mailbox_message_expired(Some(&boundary.into()), now as f64));
         assert!(!is_mailbox_message_expired(Some(&newer.into()), now as f64));
         assert!(is_mailbox_message_expired(None, now as f64));
+    }
+
+    #[test]
+    fn supervisor_request_retention_uses_completion_or_question_creation() {
+        let db = Connection::open_in_memory().unwrap();
+        super::super::schema::initialize_schema(&db, None).unwrap();
+        let now = JsString::from("2026-02-05T00:00:00.000Z");
+        let now_ms = pi_js_compat::date::date_parse_utf16(now.units()) as i64;
+        let day = "2026-02-04T00:00:00.000Z";
+        let fresh = "2026-02-04T00:00:00.001Z";
+        let three_days = "2026-02-02T00:00:00.000Z";
+        for (id, kind, status, created, completed) in [
+            (1, "approval_review", "completed", three_days, Some(day)),
+            (2, "approval_review", "completed", three_days, Some(fresh)),
+            (3, "approval_review", "cancelled", three_days, Some(day)),
+            (4, "approval_review", "claimed", three_days, None),
+            (5, "approval_review", "completed", three_days, None),
+            (6, "question", "escalated", three_days, None),
+            (7, "question", "completed", "2026-02-02T00:00:00.001Z", Some(day)),
+        ] {
+            db.execute(
+                "INSERT INTO supervisor_requests
+                    (id, sender_session_id, project_id, kind, payload_json, deadline_at, status, created_at, completed_at)
+                 VALUES (?, 's', 'p', ?, '{}', ?, ?, ?, ?)",
+                params![id, kind, NO_DEADLINE_ISO, status, created, completed],
+            ).unwrap();
+        }
+        let remaining = || {
+            db.prepare("SELECT id FROM supervisor_requests ORDER BY id")
+                .unwrap()
+                .query_map([], |row| row.get::<_, i64>(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        cleanup_expired_messages_at(&db, now_ms).unwrap();
+        assert_eq!(remaining(), [2, 4, 5, 7]);
+        db.execute(
+            "UPDATE supervisor_requests SET status='completed', completed_at=? WHERE id=4",
+            [day],
+        )
+        .unwrap();
+        cleanup_expired_messages_at(&db, now_ms).unwrap();
+        assert_eq!(remaining(), [2, 5, 7]);
     }
 
     #[test]
