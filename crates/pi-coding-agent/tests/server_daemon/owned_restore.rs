@@ -105,6 +105,23 @@ async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session(
     assert_eq!(loading["runtimeInstanceId"], restored["runtimeInstanceId"]);
 }
 
+#[path = "../support/release_gate.rs"]
+mod release_gate;
+use release_gate::wait_for_release;
+
+#[test]
+fn missing_release_stops_the_payload_before_its_side_effect() {
+    let directory = tempfile::tempdir().unwrap();
+    let gate = wait_for_release(&directory.path().join("release"), 2);
+    let result = std::process::Command::new("timeout")
+        .current_dir(directory.path())
+        .args(["3", "/bin/sh", "-c", &format!("{gate}; echo done > completed")])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(3), "{result:?}");
+    assert!(!directory.path().join("completed").exists());
+}
+
 /// QA 2026-12-11: a finished parallel call ran again after restart while a sibling was still running.
 #[tokio::test]
 async fn daemon_restart_does_not_rerun_a_finished_call_from_an_unfinished_parallel_batch() {
@@ -114,7 +131,7 @@ async fn daemon_restart_does_not_rerun_a_finished_call_from_an_unfinished_parall
     let counter = fixture.path("work/counter.txt");
     let release = fixture.path("work/release");
     let fast = format!("echo run >> '{}'", counter.display());
-    let slow = format!("while [ ! -e '{}' ]; do sleep 0.1; done", release.display());
+    let slow = wait_for_release(&release, 1500);
     let calls = [
         ("fast-call", json!({"command":fast})),
         ("slow-call", json!({"command":slow})),
@@ -128,7 +145,15 @@ async fn daemon_restart_does_not_rerun_a_finished_call_from_an_unfinished_parall
     wait_for_restored_worker(&mut client, &session).await;
     std::fs::write(&release, "").unwrap();
     let (request, context) = provider.request().await;
-    assert!(context.to_string().contains("slow-call"), "{context}");
+    let messages = context["messages"].as_array().expect("restored model context");
+    for id in ["fast-call", "slow-call"] {
+        let results: Vec<_> = messages
+            .iter()
+            .filter(|message| message["role"] == "tool" && message["tool_call_id"] == id)
+            .collect();
+        assert_eq!(results.len(), 1, "{id}: {context}");
+        assert_eq!(results[0]["content"], "(no output)", "{id}: {context}");
+    }
     assert_eq!(std::fs::read_to_string(&counter).unwrap(), "run\n");
     reply_with_tool(request, "done", "end_turn", json!({"reason":"done"}), Some("Deployed.")).await;
     drop(client);
@@ -515,7 +540,10 @@ import pathlib, signal, sys, time
 work = pathlib.Path(sys.argv[1])
 def stall(*_):
     (work / 'connector.stopping').touch()
+    deadline = time.monotonic() + 30
     while not (work / 'connector.release').exists():
+        if time.monotonic() >= deadline:
+            sys.exit('missing connector.release')
         time.sleep(0.02)
     sys.exit(0)
 signal.signal(signal.SIGTERM, stall)

@@ -337,6 +337,9 @@ async fn answers_status_requests_while_the_payload_runs() {
     assert_eq!(status["outputPath"], pi_js_compat::js_json!(data.artifacts.output_path));
 }
 
+#[path = "../support/release_gate.rs"]
+mod release_gate;
+
 #[tokio::test]
 async fn launches_an_independent_runner_that_remains_the_payload_parent() {
     let fixture = fixture("2026-07-11T22:00:00.000Z");
@@ -365,10 +368,11 @@ async fn launches_an_independent_runner_that_remains_the_payload_parent() {
         &JsString::from(&foreground_completion_path),
         vec![
             "-c".into(),
-            pi_js_compat::js_format!(
-                "while [ ! -e '{}' ]; do sleep 0.01; done; printf independent",
-                release_path.to_str().expect("utf-8 test path")
-            ),
+            format!(
+                "{}; printf independent",
+                release_gate::wait_for_release(&release_path, 1500)
+            )
+            .into(),
         ],
     );
     let manifest_path = fixture

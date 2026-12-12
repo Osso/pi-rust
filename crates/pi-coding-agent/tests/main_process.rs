@@ -35,6 +35,10 @@ mod part_4;
 #[path = "main_process/template_collisions.rs"]
 mod template_collisions;
 
+#[path = "support/release_gate.rs"]
+mod release_gate;
+use release_gate::wait_for_release;
+
 #[path = "main_process/restart_batches.rs"]
 mod restart_batches;
 

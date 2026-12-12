@@ -44,8 +44,8 @@ fn restart_gives_a_finished_background_bash_call_its_job_result() {
 fn restart_while_bash_finishes(fixture: &Fixture) -> (RpcProcess, Receiver<Vec<u8>>) {
     let release = fixture.work.join("release");
     let bash = json!({"command": format!(
-        "while [ ! -e '{}' ]; do sleep 0.02; done; echo R1 >> '{}'; echo r1",
-        release.display(),
+        "{}; echo R1 >> '{}'; echo r1",
+        wait_for_release(&release, 1500),
         fixture.work.join("counter.txt").display()
     )});
     let (port, requests) = spawn_scripted_provider(tool_batch_sse(&[
@@ -76,12 +76,7 @@ fn rpc_reopen_continues_the_restored_batch_before_the_pending_job_notice() {
     let counter = fixture.work.join("counter.txt");
     let started = fixture.work.join("started");
     let release = fixture.work.join("release");
-    let bash = json!({"command": format!(
-        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.02; done; echo S >> '{}'; echo slow",
-        started.display(),
-        release.display(),
-        counter.display()
-    )});
+    let bash = gated_slow_call(&started, &release, &counter, 0);
     let (port, requests) = spawn_scripted_provider(tool_batch_sse(&[("t_slow", "bash", bash)]));
     prepare_auto_approved_provider(&fixture, port);
     let state = sigterm_during_bash_call(&fixture, &started, &[]);
@@ -205,16 +200,17 @@ struct RunningBashCall {
     _requests: Receiver<Vec<u8>>,
 }
 
+fn gated_slow_call(started: &Path, release: &Path, counter: &Path, exit_code: u8) -> Value {
+    json!({"command": format!(
+        "touch '{}'; {}; echo S >> '{}'; echo slow; exit {exit_code}",
+        started.display(), wait_for_release(release, 1000), counter.display()
+    )})
+}
+
 fn interrupt_running_bash_call(fixture: &Fixture, exit_code: u8) -> RunningBashCall {
     let started = fixture.work.join("started");
     let release = fixture.work.join("release");
-    let bash = json!({"command": format!(
-        "touch '{started}'; i=0; while [ ! -e '{release}' ] && [ $i -lt 1000 ]; do sleep 0.02; i=$((i+1)); done; \
-         [ -e '{release}' ] || exit 3; echo S >> '{counter}'; echo slow; exit {exit_code}",
-        started = started.display(),
-        release = release.display(),
-        counter = fixture.work.join("counter.txt").display()
-    )});
+    let bash = gated_slow_call(&started, &release, &fixture.work.join("counter.txt"), exit_code);
     let (port, requests) = spawn_scripted_provider(tool_batch_sse(&[("t_slow", "bash", bash)]));
     prepare_auto_approved_provider(fixture, port);
     let state = sigterm_during_bash_call(fixture, &started, &[]);
@@ -287,12 +283,7 @@ fn interrupt_parallel_batch(fixture: &Fixture) -> InterruptedBatch {
     let started = fixture.work.join("started");
     let release = fixture.work.join("release");
     let fast = json!({"command": format!("echo F >> '{}'; echo fast", counter.display())});
-    let slow = json!({"command": format!(
-        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.02; done; echo S >> '{}'; echo slow",
-        started.display(),
-        release.display(),
-        counter.display()
-    )});
+    let slow = gated_slow_call(&started, &release, &counter, 0);
     let batch = tool_batch_sse(&[("t_fast", "bash", fast), ("t_slow", "bash", slow)]);
     let (port, requests) = spawn_scripted_provider(batch);
     prepare_auto_approved_provider(fixture, port);

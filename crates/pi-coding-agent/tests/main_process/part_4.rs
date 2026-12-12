@@ -466,8 +466,9 @@ fn restarted_rpc_reaps_a_runner_that_finishes_after_exec() {
     start_persisted_session(&mut rpc);
     let release = fixture.work.join("release");
     let pid_file = fixture.work.join("runner-pid");
-    let command = "echo $PPID > runner-pid.tmp && mv runner-pid.tmp runner-pid; for n in {1..600}; do if [ -e release ]; then echo done > completed; exit 0; fi; sleep 0.05; done; exit 99";
-    detach_bash(&mut rpc, command);
+    let gate = wait_for_release(&release, 1500);
+    let command = format!("echo $PPID > runner-pid.tmp && mv runner-pid.tmp runner-pid; {gate}; echo done > completed");
+    detach_bash(&mut rpc, &command);
     let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
     while !pid_file.exists() {
         assert!(Instant::now() < deadline, "payload did not start");
@@ -497,10 +498,7 @@ fn restarted_rpc_reaps_a_runner_that_finishes_after_exec() {
 }
 
 fn detach_bash_waiting_for(rpc: &mut RpcProcess, release: &Path) {
-    let command = format!(
-        "while [ ! -e '{}' ]; do sleep 0.05; done; echo finished",
-        release.display()
-    );
+    let command = format!("{}; echo finished", wait_for_release(release, 1500));
     detach_bash(rpc, &command);
 }
 
