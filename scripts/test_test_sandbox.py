@@ -137,6 +137,12 @@ class SandboxTests(unittest.TestCase):
             self.assertNotEqual(Path(outer), Path(host_tmp))
             self.assertEqual(Path(outer).name, "tmp")
 
+    def test_empty_tmpdir_uses_system_default_for_automatic_state(self):
+        probe = "import pathlib; print(pathlib.Path.home().parent)"
+        state = Path(self.run_guard(["/usr/bin/python3", "-c", probe], TMPDIR="").splitlines()[-1])
+        self.assertEqual(state.parent, Path("/tmp"))
+        self.assertFalse(state.exists())
+
     def test_installed_pyrun_launcher_starts_inside_guard(self):
         executable = shutil.which("pyrun-jsonl")
         self.assertIsNotNone(executable, "pyrun-jsonl is required for real-runner proof")

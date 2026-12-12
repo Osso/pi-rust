@@ -169,7 +169,7 @@ def launch(command):
         raise RuntimeError(
             "test isolation requires bubblewrap; no unsandboxed fallback"
         )
-    parent_tmp = Path(os.environ.get("TMPDIR", "/tmp")).absolute()
+    parent_tmp = Path(os.environ.get("TMPDIR") or "/tmp").absolute()
     nested = NESTED_MARKER in os.environ
     selected = os.environ.get("PI_TEST_SANDBOX_DIR")
     state = (
