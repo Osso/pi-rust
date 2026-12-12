@@ -30,6 +30,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 
 - `node_ignore` ports frozen npm `ignore@7.0.5` defaults over shared `JsString`/`JsRegex`; no additional dependency. Coding-agent package discovery uses this instead of Rust `ignore = 0.4.23` (removed).
 
+- Windows `pi-coding-agent-storage` uses `winsafe = 0.0.29` (`kernel`) to query process creation time, image and liveness through safe handles.
 - Windows `pi-coding-agent-base` uses `same-file = 1.0.6` to compare file identity across hard links before a transcript export.
 - Windows `pi-js-compat` uses `getrandom = 0.4.3` for temporary directory suffixes and the existing ICU4X pin for [lossless UTF-16 collation](specs/utf16-collation.md).
 - `rustix = 1.1.5` — runtime `io::Errno` names for the centralized Node filesystem/spawn error map, moved unchanged from coding-agent; existing exact dev pin promoted without a new package/version. Runtime `rand` supplies OS entropy for the shared Node `mkdtemp` six-character suffix; no new package or version. Runtime `process` supplies `setsid` for `node_child_process::set_node_detached` (Node `detached: true`), the workspace's single allowed `unsafe` site (`unsafe_code = "deny"`, user decision 2026-11-30).

@@ -595,12 +595,18 @@ pub(in crate::core::session_control_db) fn notify_runtime_mailbox_listener(
     if !is_verified_pi_runtime_process(listener.pid) {
         return;
     }
-    if listener.pid == std::process::id() && !runtime_mailbox_signal_keepalive_installed() {
+    signal_runtime_mailbox_listener(listener.pid);
+}
+
+/// SIGUSR2 wakes the listener early; without signals (Windows) its polling delivers the message.
+#[cfg(unix)]
+fn signal_runtime_mailbox_listener(listener_pid: u32) {
+    if listener_pid == std::process::id() && !runtime_mailbox_signal_keepalive_installed() {
         // Signalling ourselves before a SIGUSR2 handler exists would terminate the
         // process (OS default action). Polling delivers the message instead.
         return;
     }
-    let Some(pid) = i32::try_from(listener.pid)
+    let Some(pid) = i32::try_from(listener_pid)
         .ok()
         .and_then(rustix::process::Pid::from_raw)
     else {
@@ -608,3 +614,6 @@ pub(in crate::core::session_control_db) fn notify_runtime_mailbox_listener(
     };
     let _ = rustix::process::kill_process(pid, rustix::process::Signal::USR2);
 }
+
+#[cfg(not(unix))]
+fn signal_runtime_mailbox_listener(_listener_pid: u32) {}

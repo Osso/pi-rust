@@ -4,6 +4,7 @@ use pi_ai::request::CallbackError;
 use pi_js_compat::js_json::{JsObject, JsValue};
 use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::number::is_safe_integer;
+#[cfg(unix)]
 mod native_execve;
 
 use std::collections::BTreeMap;
@@ -105,7 +106,8 @@ pub struct SelfRestartDependencies {
     pub exec_argv: Option<Vec<JsString>>,
     /// Overrides the systemd user-manager environment for a restart.
     pub manager_environment: Option<RestartManagerEnvironment>,
-    /// Default is the real POSIX call; explicit None selects spawn handoff.
+    /// Default is the real POSIX call on Unix and spawn handoff on Windows,
+    /// which has no process-image replacement; explicit None selects spawn handoff.
     pub execve: Option<RestartExecve>,
     pub exit: Option<RestartExit>,
     pub spawn: Option<RestartSpawn>,
@@ -120,7 +122,7 @@ impl Default for SelfRestartDependencies {
             argv0: None,
             exec_argv: None,
             manager_environment: None,
-            execve: Some(Arc::new(native_execve::execve)),
+            execve: default_execve(),
             exit: None,
             spawn: None,
             spawn_self_restart: None,
@@ -205,6 +207,22 @@ impl Default for SelfRestartWaitDependencies {
     }
 }
 
+#[cfg(unix)]
+fn default_execve() -> Option<RestartExecve> {
+    Some(Arc::new(native_execve::execve))
+}
+
+#[cfg(windows)]
+fn default_execve() -> Option<RestartExecve> {
+    None
+}
+
+#[cfg(windows)]
+fn process_is_alive(pid: u32) -> bool {
+    crate::core::runtime_process::process_exists(pid)
+}
+
+#[cfg(unix)]
 fn process_is_alive(pid: u32) -> bool {
     let Ok(pid) = i32::try_from(pid)
         .ok()
@@ -216,6 +234,7 @@ fn process_is_alive(pid: u32) -> bool {
     kill_probe_result_is_alive(rustix::process::test_kill_process(pid))
 }
 
+#[cfg(unix)]
 fn kill_probe_result_is_alive(result: Result<(), rustix::io::Errno>) -> bool {
     result.is_ok()
 }

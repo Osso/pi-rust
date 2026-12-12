@@ -409,15 +409,28 @@ fn assert_test_avoids_real_control_db(path: &JsString) {
     if !cfg!(test) && std::env::var_os("PI_TEST_GUARD_NESTED").is_none() {
         return;
     }
-    let Ok(Some(user)) = nix::unistd::User::from_uid(nix::unistd::Uid::current()) else {
+    let Some(home) = real_home_directory() else {
         return;
     };
-    let real = user.dir.join(".local/state/pi/control.sqlite");
+    let real = home.join(".local/state/pi/control.sqlite");
     assert!(
         std::path::Path::new(&encode_node_utf8(path)) != real,
         "test resolved the real control DB {}; set PI_CODING_AGENT_STATE_DIR or pass a temporary path",
         real.display()
     );
+}
+
+#[cfg(unix)]
+fn real_home_directory() -> Option<std::path::PathBuf> {
+    let user = nix::unistd::User::from_uid(nix::unistd::Uid::current()).ok()??;
+    Some(user.dir)
+}
+
+/// Windows `os.homedir()` is the profile directory that holds the default state root.
+#[cfg(windows)]
+fn real_home_directory() -> Option<std::path::PathBuf> {
+    let home = pi_js_compat::node_os::homedir().ok()?;
+    Some(std::path::PathBuf::from(encode_node_utf8(&home)))
 }
 
 pub(crate) fn runtime_mailbox_agent_id_key(agent_id: Option<&JsString>) -> JsString {
@@ -519,10 +532,11 @@ mod tests {
     }
 
     fn real_state_root() -> String {
-        let user = nix::unistd::User::from_uid(nix::unistd::Uid::current())
-            .expect("passwd lookup")
-            .expect("passwd entry");
-        user.dir.join(".local/state/pi").display().to_string()
+        real_home_directory()
+            .expect("real home directory")
+            .join(".local/state/pi")
+            .display()
+            .to_string()
     }
 
     #[test]

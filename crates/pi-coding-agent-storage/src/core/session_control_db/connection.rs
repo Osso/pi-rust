@@ -106,13 +106,16 @@ fn create_writable_control_db(control_db_path: &JsString) -> Result<Connection, 
 fn create_private_directory(directory: &JsString) -> Result<(), ControlDbError> {
     use pi_js_compat::node_error::NativeNodeError;
     use pi_js_compat::node_fs::{node_fs_error_record, node_path_argument_error};
-    use std::os::unix::fs::DirBuilderExt;
 
     if let Some(error) = node_path_argument_error(directory) {
         return Err(NativeNodeError::from(error).into());
     }
     let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true).mode(0o700);
+    builder.recursive(true);
+    // Windows has no mode bits; new directories inherit the parent ACL, which is
+    // private under the user profile that holds the state root.
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder
         .create(encode_node_utf8(directory))
         .map_err(|error| NativeNodeError::from(node_fs_error_record(&error, "mkdir", directory)).into())

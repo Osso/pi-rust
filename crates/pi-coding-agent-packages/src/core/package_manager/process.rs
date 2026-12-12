@@ -286,13 +286,9 @@ fn stderr_redirect_stdout() -> Result<std::process::Stdio, PackageManagerError> 
 }
 
 fn terminate_child(child: &mut Child) {
-    if let Some(pid) = child.id()
-        && let Some(pid) = rustix::process::Pid::from_raw(pid as i32)
-    {
-        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-        return;
+    if let Err(error) = crate::utils::child_process::send_child_sigterm(child) {
+        eprintln!("Cannot stop package manager: {error}");
     }
-    let _ = child.start_kill();
 }
 
 impl DefaultPackageManager {

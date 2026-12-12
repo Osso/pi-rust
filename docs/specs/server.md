@@ -26,6 +26,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [ ] Run the server and RPC workers natively without WSL. Connect to the hub through `server.hubCommand` using the same JSONL frames as Unix.
 - [ ] Resolve relative Windows worker paths against the selected cwd. Accept either separator, preserve drive and UNC roots, and distinguish hard links by file identity (`windows_paths`).
 - [ ] Verify a routed tool worker and a remote subagent that returns a result to its parent. Use private test data and a separate hub, not the running user service.
+- [ ] Match a Windows worker by PID and process creation time. Keep `startTimeTicks` within the wire format’s safe integer range (microseconds since the Unix epoch). An exited process or a reused PID must not match (`windows_process`).
 - [ ] Reject `session_grants` on a non-Linux server. The grant daemons and attestation service are Linux-only.
 
 ### Session attestation socket

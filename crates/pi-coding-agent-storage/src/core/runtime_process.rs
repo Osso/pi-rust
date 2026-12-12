@@ -1,10 +1,23 @@
-//! Linux process identity and Pi-runtime detection (`core/runtime-process.ts`).
+//! Native process identity and Pi-runtime detection.
+
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(crate) use windows::process_exists;
+#[cfg(windows)]
+use windows::try_read_process_command_line;
+#[cfg(windows)]
+pub use windows::{
+    kill_payload_process_group, read_payload_process_identity, read_process_identity, read_process_identity_liveness,
+};
 
 use std::fmt;
 use std::path::Path;
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+#[cfg(unix)]
 use rustix::io::Errno;
+#[cfg(unix)]
 use rustix::process::{Pid, test_kill_process};
 
 const PI_RUNTIME_ENTRYPOINT_SUFFIXES: [&str; 3] = [
@@ -41,6 +54,7 @@ fn error(message: impl Into<JsString>) -> ProcessIdentityError {
     }
 }
 
+#[cfg(unix)]
 struct ProcessStat {
     identity: ProcessIdentity,
     state: String,
@@ -48,6 +62,7 @@ struct ProcessStat {
     parent_pid: u32,
 }
 
+#[cfg(unix)]
 fn stat_fields(pid: u32) -> Result<Vec<String>, ProcessIdentityError> {
     if !cfg!(target_os = "linux") {
         return Err(error("Exact process identity requires Linux /proc".to_owned()));
@@ -61,6 +76,7 @@ fn stat_fields(pid: u32) -> Result<Vec<String>, ProcessIdentityError> {
     Ok(stat[command_end + 2..].split_whitespace().map(str::to_owned).collect())
 }
 
+#[cfg(unix)]
 fn read_process_stat(pid: u32) -> Result<ProcessStat, ProcessIdentityError> {
     let fields = stat_fields(pid)?;
     let state = fields.first().cloned().unwrap_or_default();
@@ -88,16 +104,19 @@ fn read_process_stat(pid: u32) -> Result<ProcessStat, ProcessIdentityError> {
 }
 
 /// Read a live process and its parent from the same kernel stat snapshot.
+#[cfg(unix)]
 pub fn read_live_process_parent(pid: u32) -> Option<(ProcessIdentity, u32)> {
     let stat = read_process_stat(pid).ok()?;
     (!matches!(stat.state.as_str(), "Z" | "X")).then_some((stat.identity, stat.parent_pid))
 }
 
+#[cfg(unix)]
 pub fn read_process_identity(pid: u32) -> Result<ProcessIdentity, ProcessIdentityError> {
     read_process_stat(pid).map(|stat| stat.identity)
 }
 
 /// Process-group id from `/proc/<pid>/stat`, used by the detached payload identity.
+#[cfg(unix)]
 pub fn read_process_group_id(pid: u32) -> Result<u64, ProcessIdentityError> {
     read_process_stat(pid).map(|stat| stat.process_group_id)
 }
@@ -115,6 +134,7 @@ pub struct PayloadProcessIdentity {
 }
 
 /// Reads the identity of `pid` and its current process group.
+#[cfg(unix)]
 pub fn read_payload_process_identity(pid: u32) -> Result<PayloadProcessIdentity, ProcessIdentityError> {
     let stat = read_process_stat(pid)?;
     Ok(PayloadProcessIdentity {
@@ -127,6 +147,7 @@ pub fn read_payload_process_identity(pid: u32) -> Result<PayloadProcessIdentity,
 /// SIGKILLs the payload's process group while the recorded payload process still lives in it,
 /// plus the groups of its descendants that left it (Pyrun starts commands in new sessions).
 /// A reused pid, or a payload that left its group, never matches and is never signalled.
+#[cfg(unix)]
 pub fn kill_payload_process_group(identity: &PayloadProcessIdentity) -> Result<(), ProcessIdentityError> {
     let live = read_process_stat(identity.pid).ok().filter(|stat| {
         !matches!(stat.state.as_str(), "Z" | "X")
@@ -142,6 +163,7 @@ pub fn kill_payload_process_group(identity: &PayloadProcessIdentity) -> Result<(
 /// Signals the process groups that descendants of `pgid` moved to (Pyrun starts commands with
 /// setsid), then `pgid` itself. Descendants are found through their parents, so the groups are
 /// signalled while those parents still live.
+#[cfg(unix)]
 fn signal_process_group_tree(pgid: u64, signal: rustix::process::Signal) -> Result<(), ProcessIdentityError> {
     let processes = read_process_tree();
     let members = processes
@@ -159,6 +181,7 @@ fn signal_process_group_tree(pgid: u64, signal: rustix::process::Signal) -> Resu
 /// payload's own group; a runner uses it when it cancels the evaluation, before the payload
 /// exits and its descendants are orphaned beyond reach. A payload whose identity no longer
 /// matches is never walked.
+#[cfg(unix)]
 pub fn stop_payload_detached_descendants(
     identity: &PayloadProcessIdentity,
     signal: rustix::process::Signal,
@@ -176,6 +199,7 @@ pub fn stop_payload_detached_descendants(
 }
 
 /// Children `(pid, process group)` of each parent pid, from one `/proc` scan.
+#[cfg(unix)]
 fn read_process_tree() -> std::collections::HashMap<u32, Vec<(u32, u64)>> {
     let mut children: std::collections::HashMap<u32, Vec<(u32, u64)>> = std::collections::HashMap::new();
     let pids = std::fs::read_dir("/proc")
@@ -192,6 +216,7 @@ fn read_process_tree() -> std::collections::HashMap<u32, Vec<(u32, u64)>> {
 }
 
 /// Process groups other than `own_group` reached by walking down from the `pending` roots.
+#[cfg(unix)]
 fn groups_left_by_descendants(
     children: &std::collections::HashMap<u32, Vec<(u32, u64)>>,
     mut pending: Vec<u32>,
@@ -212,6 +237,7 @@ fn groups_left_by_descendants(
     groups
 }
 
+#[cfg(unix)]
 fn signal_group(pgid: u64, signal: rustix::process::Signal) -> Result<(), ProcessIdentityError> {
     let Some(group) = i32::try_from(pgid).ok().and_then(Pid::from_raw) else {
         return Ok(());
@@ -227,6 +253,7 @@ pub fn is_process_identity_alive(identity: &ProcessIdentity) -> bool {
 }
 
 /// A failed stat read is not proof of termination unless the process is absent.
+#[cfg(unix)]
 pub fn read_process_identity_liveness(identity: &ProcessIdentity) -> Option<bool> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -273,6 +300,7 @@ pub fn is_verified_pi_runtime_process(pid: u32) -> bool {
     try_read_process_command_line(pid).is_some_and(|command_line| command_line_is_pi_runtime(&command_line))
 }
 
+#[cfg(unix)]
 fn process_exists(pid: u32) -> bool {
     let Ok(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw).ok_or(()) else {
         return false;
@@ -285,6 +313,7 @@ fn process_exists(pid: u32) -> bool {
 }
 
 /// Linux `/proc/<pid>/cmdline`; the source's macOS `ps` fallback is a documented gap.
+#[cfg(unix)]
 fn try_read_process_command_line(pid: u32) -> Option<Vec<String>> {
     if !cfg!(target_os = "linux") {
         return None;

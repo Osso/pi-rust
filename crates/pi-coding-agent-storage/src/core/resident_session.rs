@@ -3,7 +3,9 @@
 #[cfg(unix)]
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
-use pi_js_compat::node_fs::{NodeFsError, NodePathArgumentError, exists_sync};
+#[cfg(unix)]
+use pi_js_compat::node_fs::exists_sync;
+use pi_js_compat::node_fs::{NodeFsError, NodePathArgumentError};
 #[cfg(unix)]
 use pi_js_compat::node_fs::{node_fs_error_record, node_path_argument_error};
 use serde::Serialize;

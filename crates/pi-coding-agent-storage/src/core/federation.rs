@@ -22,10 +22,15 @@ pub fn parse_federated_address(value: &JsString) -> Result<Option<FederatedAddre
 }
 
 pub fn local_federation_user() -> JsString {
-    use nix::unistd::{Uid, User};
     if let Some(user) = process_env::get_native("PI_SERVER_USER").filter(|user| !user.is_empty()) {
         return user;
     }
+    current_account_name()
+}
+
+#[cfg(unix)]
+fn current_account_name() -> JsString {
+    use nix::unistd::{Uid, User};
     match User::from_uid(Uid::current()) {
         Ok(Some(user)) => user.name.into(),
         Ok(None) => throw_uncaught("federation", "No passwd name for the current UID"),
@@ -33,6 +38,15 @@ pub fn local_federation_user() -> JsString {
             "federation",
             format!("Cannot read passwd name for the current UID: {error}"),
         ),
+    }
+}
+
+/// Windows sets `USERNAME` to the logon account name for every user process.
+#[cfg(windows)]
+fn current_account_name() -> JsString {
+    match process_env::get_native("USERNAME").filter(|user| !user.is_empty()) {
+        Some(user) => user,
+        None => throw_uncaught("federation", "USERNAME is not set for the current Windows account"),
     }
 }
 
