@@ -23,29 +23,29 @@ pub(super) fn pending(
     agent: &AgentSnapshot,
     parent: &crate::core::readonly_session_manager::ReadonlySessionManager,
 ) -> Result<Option<JsString>, JsString> {
+    let mut saved = None;
     for entry in manager.branch_from_leaf(None) {
-        let fields = entry.object();
-        if fields
-            .get("customType")
-            .and_then(JsValue::as_string)
-            .is_some_and(|kind| kind == ASSIGNMENT)
-            && entry.entry_type() == "custom"
+        if entry.entry_type() == "custom"
+            && let Some(data) = assignment_data(entry)
         {
-            return read_assignment(fields.get("data"), manager, agent).map(Some);
-        }
-        let role = fields
-            .get("message")
-            .and_then(|message| message.get("role"))
-            .and_then(JsValue::as_string);
-        let user = entry.entry_type() == "message" && role.is_some_and(|role| role == "user");
-        if !user && entry.entry_type() != "compaction" {
-            continue;
-        }
-        // Forking copies entry IDs unchanged. A legacy child can have an entire parent
-        // conversation but no assignment of its own. Never treat that prefix as its task.
-        if entry.id().is_some_and(|id| parent.get_entry(id).is_some()) {
+            if saved.is_none() {
+                return read_assignment(data, manager, agent).map(Some);
+            }
+            if data.get("sessionId").and_then(JsValue::as_string) == Some(manager.get_session_id()) {
+                return Ok(None);
+            }
             break;
         }
+        if saved.is_none() && is_task_context(entry) {
+            saved = entry.id();
+        }
+    }
+    // A legacy fork can contain only the parent's conversation, even after parent compaction.
+    if let Some(id) = saved
+        && !parent
+            .contains_history_entry(id)
+            .map_err(|error| error.message().clone())?
+    {
         return Ok(None);
     }
     Err(js_format!(
@@ -54,12 +54,25 @@ pub(super) fn pending(
     ))
 }
 
-fn read_assignment(
-    data: Option<&JsValue>,
-    manager: &SessionManager,
-    agent: &AgentSnapshot,
-) -> Result<JsString, JsString> {
-    let field = |name: &str| data?.get(name)?.as_string();
+fn assignment_data(entry: &SessionEntry) -> Option<JsValue> {
+    let fields = entry.object();
+    let kind = fields.get("customType")?.as_string()?;
+    (kind == ASSIGNMENT).then(|| fields.get("data").cloned().unwrap_or(JsValue::Null))
+}
+
+fn is_task_context(entry: &SessionEntry) -> bool {
+    entry.entry_type() == "compaction"
+        || (entry.entry_type() == "message"
+            && entry
+                .object()
+                .get("message")
+                .and_then(|message| message.get("role"))
+                .and_then(JsValue::as_string)
+                .is_some_and(|role| role == "user"))
+}
+
+fn read_assignment(data: JsValue, manager: &SessionManager, agent: &AgentSnapshot) -> Result<JsString, JsString> {
+    let field = |name: &str| data.get(name)?.as_string();
     if field("agentId") != Some(&agent.id) || field("sessionId") != Some(manager.get_session_id()) {
         return Err(js_format!(
             "Cannot resume child {}: assignment identity mismatch",

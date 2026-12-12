@@ -108,6 +108,17 @@ impl ReverseEntries {
     }
 }
 
+/// Forks copy entry IDs even if the parent later changes branches or compacts.
+pub(crate) fn contains_entry_id(path: &JsString, id: &JsString) -> Result<bool, SessionManagerError> {
+    let mut source = ReverseEntries::open(path)?;
+    while let Some((_, line)) = source.lines.read_line(&mut source.file).map_err(error)? {
+        if chain_link(&line, &EntryFilter::All).is_some_and(|link| link.id.as_ref() == Some(id)) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Which ancestors a walk yields.
 enum EntryFilter {
     All,

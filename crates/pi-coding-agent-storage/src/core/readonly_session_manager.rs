@@ -68,6 +68,18 @@ impl ReadonlySessionManager {
     pub fn get_entry(&self, id: &JsString) -> Option<SessionEntry> {
         self.lock_session().get_entry(id).cloned()
     }
+    /// Check fork provenance across the whole transcript, without expanding the live context.
+    pub fn contains_history_entry(&self, id: &JsString) -> Result<bool, SessionManagerError> {
+        let session = self.lock_session();
+        if session.get_entry(id).is_some() {
+            return Ok(true);
+        }
+        let Some(path) = session.get_session_file().filter(|_| session.has_active_slice).cloned() else {
+            return Ok(false);
+        };
+        drop(session);
+        super::session_history::contains_entry_id(&path, id)
+    }
     pub fn get_label(&self, id: &JsString) -> Option<JsString> {
         self.lock_session().get_label(id).cloned()
     }

@@ -99,6 +99,18 @@ async fn inherited_legacy_parent_turns_are_not_the_childs_assignment() {
     });
     let failure = reopen(&env, agent.clone()).await.unwrap_err();
     assert!(failure.to_utf8_lossy().contains("missing assignment"), "{failure:?}");
+    // The parent can compact after spawning, before recovery reopens either file.
+    {
+        let mut parent = lock_session_manager(&env.session_manager);
+        let kept = parent.append_message(user_message("later parent turn".into())).unwrap();
+        parent
+            .append_compaction(&"parent summary".into(), &kept, 120.0, Default::default())
+            .unwrap();
+        *parent = SessionManager::open(&source, None, None).unwrap();
+        assert_eq!(parent.build_session_context().messages.len(), 2);
+    }
+    let failure = reopen(&env, agent.clone()).await.unwrap_err();
+    assert!(failure.to_utf8_lossy().contains("missing assignment"), "{failure:?}");
     fork.append_message(user_message("inspect names only".into())).unwrap();
     assert_eq!(
         reopen(&env, agent).await.unwrap(),

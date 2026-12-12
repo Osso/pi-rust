@@ -318,7 +318,7 @@ pub struct SessionManager {
     persist: bool,
     flushed: bool,
     unterminated_session_file: Option<JsString>,
-    has_active_slice: bool,
+    pub(super) has_active_slice: bool,
     session_info_accumulator: Option<SessionInfoAccumulator>,
     file_entries: Vec<FileEntry>,
     by_id: HashMap<JsString, usize>,
