@@ -37,9 +37,9 @@ fn peak_kib() -> u64 {
         .unwrap()
 }
 
-fn probe(scan: impl FnOnce(JsString)) {
+fn isolated_probe(measure: impl FnOnce()) {
     // The process high-water mark must not include a concurrent test.
-    const CHILD: &str = "PI_TEST_LARGE_REVERSE_RECORD";
+    const CHILD: &str = "PI_TEST_HISTORY_PEAK";
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
@@ -51,14 +51,47 @@ fn probe(scan: impl FnOnce(JsString)) {
         eprint!("{stderr}");
         return;
     }
-    let mut file = tempfile::NamedTempFile::new().unwrap();
-    write_history(file.as_file_mut());
-    let baseline = peak_kib();
-    let start = std::time::Instant::now();
-    scan(file.path().to_str().unwrap().into());
-    let growth = peak_kib().saturating_sub(baseline);
-    eprintln!("record peak +{growth} KiB, elapsed {:?}", start.elapsed());
-    assert!(growth < 23 * 1024, "excess scratch for one 14 MiB record");
+    measure();
+}
+
+#[test]
+fn custom_lookup_skips_unrelated_loaded_data() {
+    use crate::core::readonly_session_manager::create_readonly_session_manager;
+    use pi_js_compat::js_json::JsValue;
+
+    isolated_probe(|| {
+        let mut manager = SessionManager::in_memory(None, None).unwrap();
+        manager
+            .append_custom_entry(&"wanted".into(), Some(JsValue::Bool(true)))
+            .unwrap();
+        for _ in 0..32 {
+            let data = JsValue::Array(vec![JsValue::Number(7.0); 8192]);
+            manager.append_custom_entry(&"ignored".into(), Some(data)).unwrap();
+        }
+        let view = create_readonly_session_manager(Arc::new(std::sync::Mutex::new(manager)));
+        let baseline = peak_kib();
+        let values = view
+            .custom_entry_data_reverse("wanted")
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap();
+        let growth = peak_kib().saturating_sub(baseline);
+        eprintln!("custom record peak +{growth} KiB");
+        assert_eq!(values, [Some(JsValue::Bool(true))]);
+        assert!(growth < 4096, "custom lookup exceeded 4 MiB");
+    });
+}
+
+fn probe(scan: impl FnOnce(JsString)) {
+    isolated_probe(|| {
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        write_history(file.as_file_mut());
+        let baseline = peak_kib();
+        let start = std::time::Instant::now();
+        scan(file.path().to_str().unwrap().into());
+        let growth = peak_kib().saturating_sub(baseline);
+        eprintln!("record peak +{growth} KiB, elapsed {:?}", start.elapsed());
+        assert!(growth < 23 * 1024, "excess scratch for one 14 MiB record");
+    });
 }
 
 #[test]

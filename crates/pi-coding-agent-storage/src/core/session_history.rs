@@ -1,6 +1,6 @@
 //! Search-only session history traversal, including compacted ancestors.
 use super::reverse_lines::ReverseLines;
-use super::session_manager::{SessionEntry, SessionManagerError};
+use super::session_manager::{SessionEntry, SessionManager, SessionManagerError};
 use super::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
 use std::fs::{File, OpenOptions};
 use std::sync::Arc;
@@ -152,14 +152,7 @@ impl EntryFilter {
         match self {
             Self::All => true,
             Self::TimeRange { since, until } => in_time_range(entry.timestamp(), *since, *until),
-            Self::CustomType(wanted) => {
-                entry.entry_type() == "custom"
-                    && entry
-                        .object()
-                        .get("customType")
-                        .and_then(pi_js_compat::js_json::JsValue::as_string)
-                        == Some(wanted)
-            }
+            Self::CustomType(wanted) => entry.custom_type() == Some(wanted),
         }
     }
 }
@@ -181,15 +174,7 @@ fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
             id: entry.id().cloned(),
             parent_id: entry.parent_id().cloned(),
             accepted: keep.accepts_entry(&entry),
-            custom_type: if entry.entry_type() == "custom" {
-                entry
-                    .object()
-                    .get("customType")
-                    .and_then(pi_js_compat::js_json::JsValue::as_string)
-                    .cloned()
-            } else {
-                None
-            },
+            custom_type: entry.custom_type().cloned(),
         });
     };
     if skeleton.entry_type.as_deref() == Some("session") {
@@ -266,6 +251,25 @@ impl Iterator for SessionHistoryReverse {
     }
 }
 impl SessionHistoryReverse {
+    pub(crate) fn custom_snapshot(session: &SessionManager, custom_type: &str) -> Self {
+        let keep = EntryFilter::CustomType(custom_type.into());
+        let mut oldest = None;
+        let mut branch = Vec::new();
+        for entry in session.branch_from_leaf(None) {
+            oldest = Some(entry);
+            if keep.accepts_entry(entry) {
+                branch.push(entry.clone());
+            }
+        }
+        // Resume before the entire loaded branch, not before the oldest matching record.
+        branch.reverse();
+        let parent = oldest
+            .and_then(SessionEntry::parent_id)
+            .filter(|id| !id.is_empty())
+            .cloned();
+        history_from_snapshot(branch, session.get_session_file().cloned(), parent, keep)
+    }
+
     pub(crate) fn with_restore_history(mut self, history: Option<Arc<RestoreHistory>>) -> Self {
         self.restore = history.as_deref().cloned();
         self
@@ -389,6 +393,15 @@ fn history_reverse(
     keep: EntryFilter,
 ) -> SessionHistoryReverse {
     let parent = preceding_parent(&branch);
+    history_from_snapshot(branch, session_file, parent, keep)
+}
+
+fn history_from_snapshot(
+    branch: Vec<SessionEntry>,
+    session_file: Option<JsString>,
+    parent: Option<JsString>,
+    keep: EntryFilter,
+) -> SessionHistoryReverse {
     SessionHistoryReverse {
         restore: None,
         custom_index: 0,

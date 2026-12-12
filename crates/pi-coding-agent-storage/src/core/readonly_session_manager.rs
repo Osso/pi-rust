@@ -1,6 +1,6 @@
 //! Extension-facing live session access with owned read snapshots.
 
-use super::session_history::{RestoreHistory, read_session_custom_history_reverse};
+use super::session_history::{RestoreHistory, SessionHistoryReverse};
 use super::session_manager::{
     KnownSessionEntry, SessionEntry, SessionHeader, SessionManager, SessionManagerError, SessionTreeNode,
 };
@@ -79,11 +79,7 @@ impl ReadonlySessionManager {
         &self,
         custom_type: &'static str,
     ) -> impl Iterator<Item = Result<Option<JsValue>, SessionManagerError>> {
-        let (branch, session_file) = {
-            let session = self.lock_session();
-            (session.get_branch(None), session.get_session_file().cloned())
-        };
-        read_session_custom_history_reverse(branch, session_file, custom_type)
+        SessionHistoryReverse::custom_snapshot(&self.lock_session(), custom_type)
             .with_restore_history(self.restore_history.upgrade())
             .filter_map(move |entry| match entry {
                 Err(error) => Some(Err(error)),
