@@ -170,6 +170,34 @@ fn restored_echo_agent() -> (Agent, CapturedAgentRequests, ExecutedToolValues) {
     (agent, requests, executed)
 }
 
+#[test]
+fn pending_calls_keep_assistant_order_after_out_of_order_results() {
+    let (agent, _, _) = restored_echo_agent();
+    let call = |id: &str| tool_call(id, "echo", json!({"value": id}));
+    let batch = tool_use(
+        ["z", "a", "b", "c"]
+            .into_iter()
+            .map(|id| AssistantContent::ToolCall(call(id)))
+            .collect(),
+    );
+    let saved = |id: &str| {
+        AgentMessage::ToolResult(ToolResultMessage {
+            role: ToolResultRole::Tag,
+            tool_call_id: id.to_owned(),
+            tool_name: "echo".into(),
+            content: vec![TextOrImageContent::Text(TextContent::new(id))],
+            details: None,
+            is_error: false,
+            timestamp: 1000.0,
+        })
+    };
+    agent.set_messages(vec![AgentMessage::Assistant(Box::new(batch)), saved("c"), saved("a")]);
+    assert_eq!(agent.restored_pending_tool_calls(), vec![call("z"), call("b")]);
+    agent.append_message(saved("b"));
+    agent.append_message(saved("z"));
+    assert!(agent.restored_pending_tool_calls().is_empty());
+}
+
 fn restored_echo_messages() -> Vec<AgentMessage> {
     vec![
         AgentMessage::User(user_block("Echo this")),
