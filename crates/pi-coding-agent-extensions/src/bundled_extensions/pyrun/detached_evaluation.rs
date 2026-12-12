@@ -55,8 +55,8 @@ mod results;
 pub(crate) use foreground_bridge::answer_pending_restart_requests;
 use foreground_bridge::{ForegroundBridgeRequests, service_pyrun_foreground_bridge};
 use foreground_observer::{ForegroundObserver, ForegroundStep, watch_pyrun_artifacts};
-pub(crate) use json_lines::{JsonLineCursor, read_new_json_lines};
-use json_lines::{JsonLineReadResult, read_json_line_chunk};
+pub(super) use json_lines::{JsonLineCursor, read_json_line_chunk};
+use json_lines::{JsonLineReadResult, read_new_json_lines};
 use restore::{RestoredRunner, restore_child_pyrun_runner, restore_foreground_pyrun_runner};
 use results::{
     detached_result, format_durable_pyrun_result, format_lost_pyrun_runtime, format_pyrun_artifact_result,

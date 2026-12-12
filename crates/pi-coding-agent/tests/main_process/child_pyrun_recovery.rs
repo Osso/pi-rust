@@ -86,6 +86,52 @@ fn wait_for_observer(reopened: &mut RpcProcess, child: &Value) {
 }
 
 #[test]
+fn rpc_reopen_settles_bridge_request_claimed_by_a_dead_observer() {
+    let fixture = fixture();
+    let port = spawn_sse_server(pyrun_tool_call_sse("bridge-call", "question"));
+    part_4::write_models_with_api_key(&fixture, port);
+    write_isolated_tool_settings(&fixture);
+    crate::shared_executable_script::write_executable_script(
+        &fixture.work.join("counting-pyrun"),
+        r#"#!/usr/bin/python3
+import json, os, pathlib, select, sys
+request = json.loads(sys.stdin.readline())
+with open('launch-count','a') as count:
+    print(os.getpid(), file=count)
+params = {'name':'ask_questions', 'params':{'blocking':True,'questions':[{'question':'Private bridge probe?'}]}}
+print(json.dumps({'type':'pi_request','method':'tools.call','params':params}), flush=True)
+reply = sys.stdin.readline() if select.select([sys.stdin], [], [], 6)[0] else 'no reply'
+pathlib.Path('bridge-reply').write_text(reply)
+print(json.dumps({'type':'completed','executed':request['code'],'value':reply}), flush=True)
+"#,
+    );
+    let mut parent = spawn_counting_pyrun_rpc(&fixture, &["--model", "demo/demo-model"]);
+    parent.send(json!({"id":"start","type":"prompt","message":"exercise the bridge"}));
+    assert_eq!(parent.response("start")["success"], true);
+    let dialog = parent.wait_for_frame("bridge dialog", |frame| {
+        frame["method"] == "questions" || frame["type"] == "tool_execution_end"
+    });
+    assert_eq!(dialog["method"], "questions", "{dialog}");
+    parent.send(json!({"id":"state","type":"get_state"}));
+    let state = parent.response("state");
+    let session = state["data"]["sessionId"].as_str().unwrap();
+    parent.terminate_and_read_stderr();
+    let reopened = spawn_counting_pyrun_rpc(&fixture, &["--session", session, "--model", "demo/demo-model"]);
+    let frame = reopened.wait_for_frame("restored bridge result", |frame| {
+        frame["method"] == "questions" || frame["type"] == "tool_execution_end"
+    });
+    assert_eq!(frame["type"], "tool_execution_end", "repeated the request: {frame}");
+    let launches = std::fs::read_to_string(fixture.work.join("launch-count")).unwrap();
+    assert_eq!(launches.lines().count(), 1);
+    let reply = std::fs::read_to_string(fixture.work.join("bridge-reply")).unwrap();
+    let response: Value = serde_json::from_str(&reply).expect("original bridge caller received no reply");
+    assert_eq!(
+        response,
+        json!({"error":"Pi bridge worker exited before replying; outcome unknown. The operation may have taken effect."})
+    );
+}
+
+#[test]
 fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
     let fixture = fixture();
     let release = fixture.work.join("release");

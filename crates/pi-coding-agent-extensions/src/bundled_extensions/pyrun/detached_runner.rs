@@ -22,6 +22,7 @@ use crate::core::detached_job_control::{
 };
 use crate::core::detached_job_runner::{DetachedJobArtifacts, DetachedJobOutcome, create_detached_job_terminal_input};
 use crate::core::extensions::types::BoxFuture;
+use crate::core::runtime_process::{ProcessIdentity, read_process_identity_liveness};
 use crate::core::session_control_db::{
     DetachedJobOwnershipIdentity, FinalizeDetachedJobInput, FinalizeDetachedJobResult, RuntimeMailboxAddress,
     finalize_detached_job,
@@ -517,27 +518,39 @@ fn append_bridge_request_record(
         .map_err(|error| JsString::from(error.to_string()))
 }
 
-/// The settled outcome of `request_id` among `records`, skipping responses the detached bridge claimed.
+/// A replacement worker can claim a request. The launch supervisor is not necessarily its observer.
 fn find_bridge_response(
     records: Vec<Value>,
     request_id: &JsString,
+    observer: &mut Option<ProcessIdentity>,
 ) -> Option<Result<Option<Value>, pi_ai::request::CallbackError>> {
-    let response = records.into_iter().find(|response| {
-        let matches_request = response
-            .get("requestId")
-            .and_then(Value::as_string)
-            .is_some_and(|id| id == request_id);
-        let claimed = response.get("claimed").and_then(Value::as_bool) == Some(true);
-        matches_request && !claimed
-    })?;
+    for response in records {
+        if response.get("requestId").and_then(Value::as_string) != Some(request_id) {
+            continue;
+        }
+        if response.get("claimed").and_then(Value::as_bool) != Some(true) {
+            return Some(bridge_outcome(&response));
+        }
+        // Older acknowledgements have no identity and cannot prove observer loss.
+        if let Some(owner) = response.get("observer") {
+            match js_json::from_value(owner) {
+                Ok(identity) => *observer = Some(identity),
+                Err(error) => return Some(Err(error.to_string().into())),
+            }
+        }
+    }
+    None
+}
+
+fn bridge_outcome(response: &Value) -> Result<Option<Value>, pi_ai::request::CallbackError> {
     let error = response
         .get("error")
         .and_then(Value::as_string)
         .filter(|error| !error.is_empty());
-    Some(match error {
+    match error {
         Some(error) => Err(error.to_owned().into()),
         None => Ok(response.get("result").cloned()),
-    })
+    }
 }
 
 async fn dispatch_foreground_pyrun_bridge_request(
@@ -549,12 +562,23 @@ async fn dispatch_foreground_pyrun_bridge_request(
     let request_id = JsString::from(pi_ai::utils::random_uuid::random_uuid()?);
     append_bridge_request_record(manifest, &request, &request_id)?;
     let mut cursor = super::detached_evaluation::JsonLineCursor::new();
+    let mut observer = None;
     while !evaluation_settled.aborted() {
-        let records =
-            super::detached_evaluation::read_new_json_lines(&manifest.data.bridge_response_path, &mut cursor, None)
+        // Check before reading so a final reply written just before exit always wins.
+        let exited = observer.as_ref().and_then(read_process_identity_liveness) == Some(false);
+        let chunk =
+            super::detached_evaluation::read_json_line_chunk(&manifest.data.bridge_response_path, &mut cursor, None)
                 .map_err(pi_ai::request::CallbackError::new)?;
-        if let Some(response) = find_bridge_response(records, &request_id) {
+        if let Some(response) = find_bridge_response(chunk.values, &request_id, &mut observer) {
             return response;
+        }
+        if chunk.has_unread_bytes {
+            continue;
+        }
+        if exited {
+            return Err(
+                "Pi bridge worker exited before replying; outcome unknown. The operation may have taken effect.".into(),
+            );
         }
         let identity = read_detached_pyrun_activation(&manifest.data.activation_path)?;
         if let Some(identity) = identity

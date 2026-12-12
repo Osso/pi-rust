@@ -113,13 +113,18 @@ async fn respond_to_foreground_bridge_request(
 }
 
 /// Claims a bridge request for this process and records the claim; false when another process
-/// already claimed it.
+/// already claimed it. The acknowledgement carries the current process identity as
+/// `observer` so a claimed-but-unanswered request can be resolved against the
+/// claiming process, not the original manifest supervisor.
 fn claim_and_acknowledge_bridge_request(runner: &LaunchedRunner, request_id: &JsString) -> Result<bool, HandlerError> {
     if !claim_foreground_bridge_request(&runner.artifacts.directory, request_id).map_err(HandlerError::new)? {
         return Ok(false);
     }
+    let observer = read_process_identity(std::process::id()).map_err(|error| HandlerError::new(error.message))?;
+    let observer = json::to_value(&observer).map_err(|error| HandlerError::new(error.to_string()))?;
     let mut claimed = Map::new();
     claimed.insert("claimed".into(), Value::Bool(true));
+    claimed.insert("observer".into(), observer);
     claimed.insert("requestId".into(), Value::String(request_id.to_owned()));
     append_artifact_record(&runner.bridge_response_path, &Value::Object(claimed))
         .map_err(|error| HandlerError::new(error.to_string()))?;

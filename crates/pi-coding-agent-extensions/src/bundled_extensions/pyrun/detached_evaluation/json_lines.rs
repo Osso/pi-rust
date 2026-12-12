@@ -27,12 +27,12 @@ pub(crate) fn read_new_json_lines(
 }
 
 #[derive(Default)]
-pub(super) struct JsonLineReadResult {
-    pub(super) values: Vec<Value>,
-    pub(super) has_unread_bytes: bool,
+pub(in super::super) struct JsonLineReadResult {
+    pub(in super::super) values: Vec<Value>,
+    pub(in super::super) has_unread_bytes: bool,
 }
 
-pub(super) fn read_json_line_chunk(
+pub(in super::super) fn read_json_line_chunk(
     path: &JsString,
     cursor: &mut JsonLineCursor,
     byte_limit: Option<usize>,

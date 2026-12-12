@@ -356,7 +356,7 @@ async fn resumes_a_live_runner_and_reports_its_terminal_result() {
 }
 
 #[tokio::test]
-async fn foreground_bridge_error_matches_frozen_jsonl_bytes() {
+async fn foreground_bridge_ack_carries_current_observer_and_terminal_error() {
     let fixture = fixture("foreground-bridge-error").await;
     let artifact = write_artifact(&fixture, "pyrun_1", Some("bridge-call"), "bridge probe", "");
     std::fs::write(
@@ -384,13 +384,20 @@ for _ in range(500):
     runner.wait().unwrap();
     assert_eq!(result.unwrap().details.unwrap()["value"], json!(7));
 
-    // Captured from runDurableDetachablePyrunEvaluation at 0da55c1d3 for bridge-1.
-    let frozen = concat!(
-        "{\"claimed\":true,\"requestId\":\"bridge-1\"}\n",
-        "{\"error\":\"Command not found: missing\",\"requestId\":\"bridge-1\"}\n",
-    );
     let response = std::fs::read_to_string(artifact.directory.join("bridge-responses.jsonl")).unwrap();
-    assert_eq!(response, frozen);
+    let mut lines = response.lines();
+    let ack = json::parse_lossless(lines.next().expect("claim ack record")).expect("ack parses");
+    let observer = read_process_identity(std::process::id()).expect("current observer identity");
+    assert_eq!(ack["claimed"], json!(true));
+    assert_eq!(ack["requestId"], json!("bridge-1"));
+    assert_eq!(ack["observer"]["pid"], json!(observer.pid));
+    assert_eq!(ack["observer"]["startTimeTicks"], json!(observer.start_time_ticks));
+    assert_eq!(ack["observer"].get("incarnation"), None);
+    assert_eq!(
+        lines.next(),
+        Some("{\"error\":\"Command not found: missing\",\"requestId\":\"bridge-1\"}")
+    );
+    assert_eq!(lines.next(), None);
 }
 
 #[tokio::test]
