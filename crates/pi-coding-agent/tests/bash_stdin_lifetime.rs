@@ -20,7 +20,7 @@ fn run_stdin_child(mode: &str, stdin_path: &std::path::Path, cwd: &std::path::Pa
         .unwrap();
     let stdout = String::from_utf8_lossy(&child.stdout);
     assert!(
-        child.status.success() && stdout.lines().any(|line| line == "STDIN_OK"),
+        child.status.success() && stdout.split_whitespace().any(|word| word == "STDIN_OK"),
         "{mode}: {child:?}"
     );
 }
@@ -30,9 +30,25 @@ fn run_blocked_stdin_child(mode: &str) {
     let cwd = directory.path();
     shared_executable_script::write_executable_script(
         &cwd.join(STDIN_SHELL),
-        "#!/bin/sh\nIFS= read -r line\nprintf '%s' \"$line\"\n/bin/sleep 6\nprintf 'late\\n'\n",
+        r#"#!/bin/sh
+IFS= read -r line
+/bin/sleep 6 &
+printf '%s %s' "$$" "$!" > pids
+printf '%s' "$line"
+wait
+printf 'late\n'
+"#,
     );
     run_stdin_child(mode, cwd, cwd);
+    #[cfg(target_os = "linux")]
+    {
+        let pids = std::fs::read_to_string(cwd.join("pids")).unwrap();
+        let (shell, sleep) = pids.split_once(' ').unwrap();
+        for pid in [shell, sleep] {
+            let live = pi_coding_agent::core::runtime_process::read_live_process_parent(pid.parse().unwrap());
+            assert!(live.is_none(), "{mode} left process {pid} running");
+        }
+    }
 }
 
 #[test]
@@ -75,8 +91,11 @@ async fn stdin_write_child() {
     let options = BashExecOptions {
         signal: Some(controller.signal()),
         on_data: Arc::new(move |bytes| {
-            capture.lock().unwrap().extend_from_slice(bytes);
-            if abort_on_output {
+            let mut output = capture.lock().unwrap();
+            output.extend_from_slice(bytes);
+            let ready = output.starts_with(b"ready");
+            drop(output);
+            if abort_on_output && ready {
                 controller.abort(None);
             }
             Ok(())
