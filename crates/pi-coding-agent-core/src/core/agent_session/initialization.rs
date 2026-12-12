@@ -60,6 +60,7 @@ struct InnerParts {
     pub(super) control_db_path: JsString,
     pub(super) placeholder_runner: ExtensionRunner,
     pub(super) permission_rule_store: crate::core::rule_store::PermissionRuleStore,
+    pub(super) supervisor_decision_requester: SupervisorDecisionRequester,
 }
 
 fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<Arc<Inner>, AgentSessionError> {
@@ -138,9 +139,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         overflow_recovery_attempted: AtomicBool::new(false),
         length_recovery_attempted: AtomicBool::new(false),
         permission_rule_store: Arc::new(Mutex::new(parts.permission_rule_store)),
-        supervisor_decision_requester: config
-            .supervisor_decision_requester
-            .unwrap_or_else(default_supervisor_decision_requester),
+        supervisor_decision_requester: parts.supervisor_decision_requester,
         multi_agent_store: config.multi_agent_store,
         multi_agent_agent_id: config.multi_agent_agent_id,
         multi_agent_parent_session_id: config.multi_agent_parent_session_id,
@@ -301,6 +300,10 @@ impl AgentSession {
         let control_db_path = resolve_session_control_db_path(&config)?;
 
         let permission_rule_store = configure_session_permissions(&mut config, &agent_dir)?;
+        let supervisor_decision_requester = config
+            .supervisor_decision_requester
+            .take()
+            .unwrap_or_else(default_supervisor_decision_requester);
         let inner = build_session_inner(
             config,
             InnerParts {
@@ -310,6 +313,7 @@ impl AgentSession {
                 control_db_path,
                 placeholder_runner,
                 permission_rule_store,
+                supervisor_decision_requester,
             },
         )?;
 
