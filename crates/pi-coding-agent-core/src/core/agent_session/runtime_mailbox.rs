@@ -88,12 +88,12 @@ impl AgentSession {
             return Ok(false);
         };
         let recipient = self.runtime_mailbox_recipient();
-        let messages = self.messages();
+        let turn_started_at = self.inner.agent.last_user_timestamp().unwrap_or(0.0);
         let global_settings = lock(&self.inner.settings_manager).get_global_settings();
         crate::core::blocked_turn_mailbox::read_blocked_turn_mailbox_action(
             &control_db_path,
             &recipient,
-            &messages,
+            turn_started_at,
             &global_settings,
             self.inner.tool_detach_registry.as_deref(),
         )

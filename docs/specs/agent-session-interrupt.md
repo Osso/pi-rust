@@ -5,6 +5,7 @@ An interrupt aborts the current run and submits the queued user input with the e
 ## What it must do
 
 - [x] Submit the interrupt through the RPC process path.
+- [x] For a blocked turn, compare the Supervisor interrupt time to the last user message timestamp (zero if absent). Do not copy message content to check freshness. See [blocked-turn mailbox](../porting/traceability/blocked-turn-mailbox.md).
 - [x] Capture steering and follow-up messages before abort; preserve queued user text and image order, and exclude converted assistant or tool-result messages.
 - [x] Join nonblank queued text followed by the explicit message with `\n\n`, then trim the result.
 - [x] Submit image-only queued input even when text is empty. If no text or images remain, abort without a replacement prompt.

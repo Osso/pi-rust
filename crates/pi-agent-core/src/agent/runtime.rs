@@ -339,6 +339,16 @@ impl Agent {
         self.state_lock().messages.clone()
     }
 
+    /// Timestamp of the last user entry in transcript order, without copying message content.
+    pub fn last_user_timestamp(&self) -> Option<f64> {
+        self.state_lock()
+            .messages
+            .iter()
+            .rev()
+            .find_map(AgentMessage::as_user)
+            .map(|user| user.timestamp)
+    }
+
     /// Snapshot only unanswered calls in the trailing batch, in assistant order.
     pub fn restored_pending_tool_calls(&self) -> Vec<ToolCall> {
         super::agent_loop::clone_unanswered_calls(&self.state_lock().messages)

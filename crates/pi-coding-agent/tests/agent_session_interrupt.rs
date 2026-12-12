@@ -72,6 +72,68 @@ async fn start_blocked_prompt(
     prompt
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn blocked_turn_wake_does_not_copy_message_payloads() {
+    const PROBE: &str = "PI_BLOCKED_TURN_WAKE_RSS";
+    if std::env::var_os(PROBE).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(PROBE, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stderr.contains("blocked wake peak growth:"),
+            "{stderr}"
+        );
+        eprint!("{stderr}");
+        return;
+    }
+    let mut settings = pi_js_compat::js_json::JsObject::new();
+    settings.insert(
+        "supervisor".into(),
+        JsValue::from(json!({"sessionId":"supervisor-session"})),
+    );
+    let fixture = fixture_with(settings, Vec::new(), None, None).await;
+    let started = Arc::new(Notify::new());
+    set_interrupt_responses(&fixture, started.clone(), Arc::default());
+    let prompt = start_blocked_prompt(&fixture, &started).await;
+    enqueue_test_supervisor_interrupt(&fixture, "older request");
+    let agent = fixture.session.agent();
+    agent.append_message(AgentMessage::User(pi_ai::types::UserMessage {
+        role: pi_ai::types::UserRole::Tag,
+        timestamp: pi_js_compat::date::js_now_millis() + 60_000.0,
+        content: pi_ai::types::UserContent::Text(JsString::from_utf16(vec![120; 8 * 1024 * 1024])),
+        provider_native: None,
+        input_source: None,
+    }));
+    agent.append_message(AgentMessage::Assistant(Box::new(faux_assistant_message(
+        "later reply",
+        Default::default(),
+    ))));
+    let peak_kib = || -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let peak = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
+        peak.split_whitespace().nth(1).unwrap().parse().unwrap()
+    };
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let baseline = peak_kib();
+    fixture.session.drain_runtime_coordination().await.unwrap();
+    let growth = peak_kib().saturating_sub(baseline);
+    assert!(fixture.session.is_streaming(), "stale interrupt stopped the newer turn");
+    eprintln!("blocked wake peak growth: {growth} KiB");
+    assert!(growth < 8192, "mailbox wake copied message content: {growth} KiB");
+    agent.truncate_messages(1);
+    fixture
+        .session
+        .interrupt(&JsString::default(), pi_ai::types::InputSource::Interactive)
+        .await
+        .unwrap();
+    prompt.await.unwrap().unwrap();
+    fixture.session.dispose();
+}
+
 fn image_block(image: pi_ai::types::ImageContent) -> pi_ai::types::TextOrImageContent {
     pi_ai::types::TextOrImageContent::Image(image)
 }
@@ -389,40 +451,27 @@ fn blocked_turn_interrupt_requires_a_fresh_message_from_the_configured_superviso
     )
     .unwrap();
     let started_before = pi_js_compat::date::js_now_millis() - 60_000.0;
-    let turn_start_message = pi_ai::types::UserMessage {
-        role: pi_ai::types::UserRole::Tag,
-        content: pi_ai::types::UserContent::Text("work".into()),
-        input_source: None,
-        provider_native: None,
-        timestamp: started_before,
-    };
-    let messages = vec![pi_agent_core::agent::types::AgentMessage::User(
-        turn_start_message.clone(),
-    )];
     let mut global_settings = JsObject::new();
     global_settings.insert(
         "supervisor".into(),
         JsValue::from(json!({"sessionId":"supervisor-session"})),
     );
-    let action = |settings: &JsObject, messages: &[pi_agent_core::agent::types::AgentMessage]| {
-        read_blocked_turn_mailbox_action(&control_db_path, &recipient, messages, settings, None).unwrap()
+    let action = |settings: &JsObject, started_at| {
+        read_blocked_turn_mailbox_action(&control_db_path, &recipient, started_at, settings, None).unwrap()
     };
 
-    assert!(action(&global_settings, &messages));
-    let later_turn = vec![pi_agent_core::agent::types::AgentMessage::User(
-        pi_ai::types::UserMessage {
-            timestamp: pi_js_compat::date::js_now_millis() + 60_000.0,
-            ..turn_start_message
-        },
-    )];
-    assert!(!action(&global_settings, &later_turn));
+    assert!(action(&global_settings, started_before));
+    assert!(!action(
+        &global_settings,
+        pi_js_compat::date::js_now_millis() + 60_000.0
+    ));
 
     let mut wrong_supervisor = JsObject::new();
     wrong_supervisor.insert(
         "supervisor".into(),
         JsValue::from(json!({"sessionId":"different-supervisor"})),
     );
-    assert!(!action(&wrong_supervisor, &messages));
+    assert!(!action(&wrong_supervisor, started_before));
 
     let remote_host = pi_js_compat::node_fs::decode_node_path(gethostname::gethostname().as_os_str()) + "-remote";
     let mut remote_supervisor = JsObject::new();
@@ -430,7 +479,7 @@ fn blocked_turn_interrupt_requires_a_fresh_message_from_the_configured_superviso
         "supervisor".into(),
         JsValue::from(json!({"sessionId":"supervisor-session","host":remote_host})),
     );
-    assert!(!action(&remote_supervisor, &messages));
+    assert!(!action(&remote_supervisor, started_before));
 }
 
 #[tokio::test]
@@ -486,17 +535,8 @@ async fn relayed_supervisor_interrupt_is_authorized_by_the_configured_remote_hos
         JsValue::from(json!({"sessionId":"supervisor-session","host":"supervisor-host"})),
     );
     let turn_started_at = pi_js_compat::date::js_now_millis() - 60_000.0;
-    let turn_messages = vec![pi_agent_core::agent::types::AgentMessage::User(
-        pi_ai::types::UserMessage {
-            role: pi_ai::types::UserRole::Tag,
-            content: pi_ai::types::UserContent::Text("work".into()),
-            input_source: None,
-            provider_native: None,
-            timestamp: turn_started_at,
-        },
-    )];
     let action =
-        read_blocked_turn_mailbox_action(&target_db, &recipient, &turn_messages, &global_settings, None).unwrap();
+        read_blocked_turn_mailbox_action(&target_db, &recipient, turn_started_at, &global_settings, None).unwrap();
     assert!(action);
 }
 

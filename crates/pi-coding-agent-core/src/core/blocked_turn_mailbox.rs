@@ -1,6 +1,5 @@
 //! Mailbox checks for a running turn that has no delivery checkpoint.
 
-use pi_agent_core::agent::types::AgentMessage;
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::date::date_parse;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
@@ -12,17 +11,6 @@ use crate::core::session_control_db::{
 use crate::core::tool_detach_registry::ToolDetachRegistry;
 use crate::supervisor::interrupt::is_authorized_supervisor_interrupt;
 use crate::supervisor::mail::SupervisorAddress;
-
-fn turn_started_at(messages: &[AgentMessage]) -> f64 {
-    messages
-        .iter()
-        .rev()
-        .find_map(|message| match message {
-            AgentMessage::User(message) => Some(message.timestamp),
-            _ => None,
-        })
-        .unwrap_or(0.0)
-}
 
 fn supervisor_address(settings: &JsObject) -> Option<SupervisorAddress> {
     let supervisor = settings.get("supervisor")?.as_object()?;
@@ -55,14 +43,13 @@ fn interrupt_stops_turn(
 pub fn read_blocked_turn_mailbox_action(
     control_db_path: &JsString,
     recipient: &RuntimeMailboxAddress,
-    messages: &[AgentMessage],
+    turn_started_at: f64,
     global_settings: &JsObject,
     tool_detach_registry: Option<&ToolDetachRegistry>,
 ) -> Result<bool, CallbackError> {
     if recipient.agent_id.is_none() {
         let supervisor = supervisor_address(global_settings);
         if supervisor.is_some() {
-            let turn_started_at = turn_started_at(messages);
             let has_interrupt = has_pending_runtime_mailbox_message(control_db_path, recipient, |message| {
                 Ok(interrupt_stops_turn(message, supervisor.as_ref(), turn_started_at))
             })?;
