@@ -271,6 +271,7 @@ pub struct ExtensionContext {
     relocate_handler: Option<RelocateCallback>,
     has_tool_result_relocation: bool,
     viewed_session_target: Option<ViewedSessionMutationTargetResolver>,
+    pub(in crate::core::extensions) restore_history: std::sync::Weak<crate::core::session_history::RestoreHistory>,
 }
 
 pub type ViewedSessionMutationTargetResolver =
@@ -295,6 +296,7 @@ impl ExtensionContext {
             relocate_handler,
             has_tool_result_relocation,
             viewed_session_target: None,
+            restore_history: std::sync::Weak::new(),
         }
     }
 
@@ -365,6 +367,7 @@ impl ExtensionContext {
     ) -> Result<crate::core::readonly_session_manager::ReadonlySessionManager, HandlerError> {
         self.read(|state| {
             crate::core::readonly_session_manager::create_readonly_session_manager(Arc::clone(&state.session_manager))
+                .with_restore_history(self.restore_history.clone())
         })
     }
 

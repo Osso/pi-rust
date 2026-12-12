@@ -1,9 +1,12 @@
+use pi_coding_agent::core::readonly_session_manager::create_readonly_session_manager;
 use pi_coding_agent::core::session_history::{
-    read_session_custom_history_reverse, read_session_file_history_reverse, read_session_history_reverse,
+    RestoreHistory, read_session_custom_history_reverse, read_session_file_history_reverse,
+    read_session_history_reverse,
 };
 use pi_coding_agent::core::session_manager::{KnownSessionEntry, SessionManager};
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, JsValue};
 use serde_json::json;
+use std::sync::{Arc, Mutex};
 
 /// Chain lines that exercise the skeleton fast path and every full-parse fallback.
 fn write_edge_case_history(path: &std::path::Path) {
@@ -92,4 +95,69 @@ fn custom_history_yields_exactly_the_matching_ancestors_of_the_full_walk() {
         .map(|entry| entry.id().unwrap().clone())
         .collect::<Vec<_>>();
     assert_eq!(ids, ["escaped", "dup", "bad-utf8", "root\"q"].map(JsString::from));
+}
+
+#[test]
+fn custom_entry_data_reverse_shares_one_restore_scope_across_types() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.jsonl");
+    write_edge_case_history(&path);
+    let file = JsString::from(path.to_str().unwrap());
+    let manager = SessionManager::open_read_only(&file, None).unwrap();
+    let scope = Arc::new(RestoreHistory::default());
+    let view =
+        create_readonly_session_manager(Arc::new(Mutex::new(manager))).with_restore_history(Arc::downgrade(&scope));
+
+    // Exhaust the walk before reading either saved type.
+    assert!(view.custom_entry_data_reverse("absent").next().is_none());
+    let wanted = view
+        .custom_entry_data_reverse("wanted")
+        .map(Result::unwrap)
+        .collect::<Vec<_>>();
+    assert_eq!(wanted.len(), 4, "wanted data: {wanted:?}");
+    assert_eq!(wanted[0], None, "escaped carries no data field");
+    assert_eq!(wanted[1], Some(JsValue::Number(1.0)), "dup data");
+    let bad_utf8 = wanted[2].as_ref().unwrap();
+    let bad_utf8_key = bad_utf8.as_object().unwrap().keys().next().unwrap();
+    assert_eq!(bad_utf8_key.to_utf8_lossy(), "\u{fffd}k", "bad-utf8 data key");
+    assert_eq!(
+        wanted[3],
+        Some(JsValue::from(json!({"from": "root\"q"}))),
+        "escaped-id ancestor data"
+    );
+
+    let other = view
+        .custom_entry_data_reverse("other")
+        .map(Result::unwrap)
+        .collect::<Vec<_>>();
+    assert_eq!(other, [Some(JsValue::Number(1.0))], "other data");
+}
+
+#[test]
+fn retained_view_after_restore_scope_drop_surfaces_missing_file_error() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.jsonl");
+    write_edge_case_history(&path);
+    let file = JsString::from(path.to_str().unwrap());
+    let manager = SessionManager::open_read_only(&file, None).unwrap();
+    let scope = Arc::new(RestoreHistory::default());
+    let view =
+        create_readonly_session_manager(Arc::new(Mutex::new(manager))).with_restore_history(Arc::downgrade(&scope));
+    let mut wanted = view.custom_entry_data_reverse("wanted");
+    assert_eq!(wanted.next().unwrap().unwrap(), None);
+    assert_eq!(
+        view.custom_entry_data_reverse("other").next().unwrap().unwrap(),
+        Some(JsValue::Number(1.0))
+    );
+    assert_eq!(wanted.next().unwrap().unwrap(), Some(JsValue::Number(1.0)));
+    drop(wanted);
+    drop(scope);
+    std::fs::remove_file(&path).unwrap();
+    let results = view.custom_entry_data_reverse("wanted").collect::<Vec<_>>();
+    assert_eq!(results.len(), 1, "retained view results: {results:?}");
+    let message = results[0].as_ref().unwrap_err().message().to_utf8_lossy();
+    assert!(
+        message.contains("ENOENT") || message.to_lowercase().contains("no such file"),
+        "missing file must surface, got: {message}"
+    );
 }

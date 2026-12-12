@@ -1,23 +1,32 @@
 //! Extension-facing live session access with owned read snapshots.
 
-use super::session_history::read_session_custom_history_reverse;
+use super::session_history::{RestoreHistory, read_session_custom_history_reverse};
 use super::session_manager::{
     KnownSessionEntry, SessionEntry, SessionHeader, SessionManager, SessionManagerError, SessionTreeNode,
 };
 use pi_js_compat::js_json::{JsString, JsValue};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 /// Read-only view: isolated reads plus the two explicitly allowed goal mutators.
 #[derive(Clone)]
 pub struct ReadonlySessionManager {
     session: Arc<Mutex<SessionManager>>,
+    restore_history: Weak<RestoreHistory>,
 }
 
 pub fn create_readonly_session_manager(session: Arc<Mutex<SessionManager>>) -> ReadonlySessionManager {
-    ReadonlySessionManager { session }
+    ReadonlySessionManager {
+        session,
+        restore_history: Weak::new(),
+    }
 }
 
 impl ReadonlySessionManager {
+    pub fn with_restore_history(mut self, history: Weak<RestoreHistory>) -> Self {
+        self.restore_history = history;
+        self
+    }
+
     fn lock_session(&self) -> MutexGuard<'_, SessionManager> {
         self.session.lock().expect("session manager poisoned")
     }
@@ -74,15 +83,17 @@ impl ReadonlySessionManager {
             let session = self.lock_session();
             (session.get_branch(None), session.get_session_file().cloned())
         };
-        read_session_custom_history_reverse(branch, session_file, custom_type).filter_map(move |entry| match entry {
-            Err(error) => Some(Err(error)),
-            Ok(entry) => match entry.known().as_deref() {
-                Some(KnownSessionEntry::Custom(custom)) if custom.custom_type == custom_type => {
-                    Some(Ok(custom.data.clone()))
-                }
-                _ => None,
-            },
-        })
+        read_session_custom_history_reverse(branch, session_file, custom_type)
+            .with_restore_history(self.restore_history.upgrade())
+            .filter_map(move |entry| match entry {
+                Err(error) => Some(Err(error)),
+                Ok(entry) => match entry.known().as_deref() {
+                    Some(KnownSessionEntry::Custom(custom)) if custom.custom_type == custom_type => {
+                        Some(Ok(custom.data.clone()))
+                    }
+                    _ => None,
+                },
+            })
     }
     pub fn build_context_entries(&self) -> Vec<SessionEntry> {
         self.lock_session().build_context_entries()

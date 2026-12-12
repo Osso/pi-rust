@@ -2,6 +2,11 @@
 use super::session_manager::{SessionEntry, SessionManagerError};
 use super::session_transcript::{create_session_transcript_read_stream, read_session_transcript_path};
 use std::fs::{File, OpenOptions};
+use std::sync::Arc;
+
+mod restore;
+use restore::CustomOffsets;
+pub use restore::RestoreHistory;
 use std::io::{Read, Seek, SeekFrom};
 
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
@@ -80,12 +85,22 @@ impl ReverseEntries {
         }
     }
 
+    /// `next_line` removes the preceding newline, except for the first line of the file.
+    fn line_start(&self) -> u64 {
+        if self.exhausted {
+            0
+        } else {
+            self.position + self.pending.len() as u64 + 1
+        }
+    }
+
     /// Next ancestor with id `expected` (any entry when `None`) that `keep` accepts, newest first.
     /// Follow the parent link even when a filter rejects this line. Timestamps can run backwards.
     fn next_ancestor(
         &mut self,
         expected: &mut Option<JsString>,
         keep: &EntryFilter,
+        mut offsets: Option<&mut CustomOffsets>,
     ) -> Result<Option<SessionEntry>, SessionManagerError> {
         while let Some(line) = self.next_line()? {
             let Some(link) = chain_link(&line, keep) else {
@@ -98,6 +113,11 @@ impl ReverseEntries {
                 continue;
             }
             *expected = link.parent_id.filter(|id| !id.is_empty());
+            if let Some(index) = offsets.as_deref_mut()
+                && let Some(kind) = link.custom_type
+            {
+                index.entry(kind).or_default().push((self.line_start(), line.len()));
+            }
             if link.accepted
                 && let Some(entry) = parse_entry(&line)
             {
@@ -164,6 +184,7 @@ struct ChainLink {
     id: Option<JsString>,
     parent_id: Option<JsString>,
     accepted: bool,
+    custom_type: Option<JsString>,
 }
 
 /// `None` for lines that are not entries. A line serde rejects (invalid UTF-8, duplicate or
@@ -175,6 +196,15 @@ fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
             id: entry.id().cloned(),
             parent_id: entry.parent_id().cloned(),
             accepted: keep.accepts_entry(&entry),
+            custom_type: if entry.entry_type() == "custom" {
+                entry
+                    .object()
+                    .get("customType")
+                    .and_then(pi_js_compat::js_json::JsValue::as_string)
+                    .cloned()
+            } else {
+                None
+            },
         });
     };
     if skeleton.entry_type.as_deref() == Some("session") {
@@ -184,6 +214,11 @@ fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
         id: skeleton.id.as_deref().map(JsString::from),
         parent_id: skeleton.parent_id.as_deref().map(JsString::from),
         accepted: keep.accepts_skeleton(&skeleton),
+        custom_type: skeleton
+            .custom_type
+            .as_deref()
+            .filter(|_| skeleton.entry_type.as_deref() == Some("custom"))
+            .map(JsString::from),
     })
 }
 
@@ -208,6 +243,8 @@ pub struct SessionHistoryReverse {
     parent: Option<JsString>,
     path: Option<JsString>,
     transcript: Option<ReverseEntries>,
+    restore: Option<Arc<RestoreHistory>>,
+    custom_index: usize,
     keep: EntryFilter,
     done: bool,
 }
@@ -244,12 +281,24 @@ impl Iterator for SessionHistoryReverse {
     }
 }
 impl SessionHistoryReverse {
+    pub(crate) fn with_restore_history(mut self, history: Option<Arc<RestoreHistory>>) -> Self {
+        self.restore = history;
+        self
+    }
+
     fn next_ancestor(&mut self) -> Result<Option<SessionEntry>, SessionManagerError> {
+        let path = self.path.as_ref().expect("checked path");
+        if let (Some(restore), EntryFilter::CustomType(kind)) = (&self.restore, &self.keep) {
+            let parent = self.parent.as_ref().expect("checked parent");
+            let entry = restore.entry(path, parent, kind, self.custom_index)?;
+            self.custom_index += 1;
+            return Ok(entry);
+        }
         if self.transcript.is_none() {
-            self.transcript = Some(ReverseEntries::open(self.path.as_ref().expect("checked path"))?);
+            self.transcript = Some(ReverseEntries::open(path)?);
         }
         let transcript = self.transcript.as_mut().expect("opened transcript");
-        transcript.next_ancestor(&mut self.parent, &self.keep)
+        transcript.next_ancestor(&mut self.parent, &self.keep, None)
     }
 }
 pub struct SessionFileHistoryReverse {
@@ -277,7 +326,7 @@ impl Iterator for SessionFileHistoryReverse {
             }
         }
         let transcript = self.transcript.as_mut().expect("opened transcript");
-        let result = transcript.next_ancestor(&mut self.expected_id, &self.keep);
+        let result = transcript.next_ancestor(&mut self.expected_id, &self.keep, None);
         if !matches!(result, Ok(Some(_))) || self.expected_id.is_none() {
             self.done = true;
             self.transcript = None;
@@ -354,6 +403,8 @@ fn history_reverse(
         .filter(|id| !id.is_empty())
         .cloned();
     SessionHistoryReverse {
+        restore: None,
+        custom_index: 0,
         branch: branch.into_iter().rev(),
         parent,
         path: session_file.filter(|path| !path.is_empty()),

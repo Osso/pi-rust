@@ -2,6 +2,85 @@ use serde_json::json;
 
 use super::{RealDaemonFixture, daemon_data, daemon_event, daemon_request};
 
+#[cfg(target_os = "linux")]
+fn worker_reads(pid: i32) -> u64 {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/io"))
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar: "))
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+async fn measure_compacted_restore(entries: usize) -> u64 {
+    use std::io::Write;
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("indexed");
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let seed = std::fs::read_to_string(&path).unwrap();
+    let mut answer: serde_json::Value = serde_json::from_str(seed.lines().nth(2).unwrap()).unwrap();
+    answer["id"] = json!("answer");
+    answer["parentId"] = json!("cut");
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let mode = json!({"type":"custom","id":"mode","parentId":"second","timestamp":now,
+        "customType":"multi-agent-mode","data":{"mode":"disabled"}});
+    writeln!(file, "{mode}").unwrap();
+    let mut parent = String::from("mode");
+    let padding = "x".repeat(64 * 1024);
+    for index in 0..entries {
+        let id = format!("old-{index}");
+        let record = json!({"type":"message","id":id,"parentId":parent,"timestamp":now,
+            "message":{"role":"user","content":padding,"timestamp":2}});
+        writeln!(file, "{record}").unwrap();
+        parent = id;
+    }
+    let kept = json!({"type":"message","id":"kept","parentId":parent,"timestamp":now,
+        "message":{"role":"user","content":"retained prompt","timestamp":3}});
+    let compact = json!({"type":"compaction","id":"cut","parentId":"kept","timestamp":now,
+        "summary":"previous conversation","firstKeptEntryId":"kept","tokensBefore":100000});
+    writeln!(file, "{kept}\n{compact}\n{answer}").unwrap();
+    drop(file);
+    let (mut server, mut client) = fixture.start().await;
+    let start = json!({"type":"start_session","id":"start","cwd":fixture.path("work"),"resumeSessionId":"indexed"});
+    let session = daemon_data(daemon_request(&mut client, start).await);
+    assert_eq!(session["session"]["sessionId"], "indexed");
+    let pid = super::worker_child_pid(&server);
+    let startup = worker_reads(pid);
+    let attach = json!({"type":"attach_session","id":"attach","sessionId":"indexed","mode":"observe"});
+    let attached = daemon_data(daemon_request(&mut client, attach).await);
+    let after = worker_reads(pid);
+    fixture.stop(&mut server).await;
+    let messages = &attached["snapshot"]["get_messages"]["messages"];
+    assert_eq!(messages[0]["summary"], "previous conversation");
+    assert_eq!(messages[1]["content"], "retained prompt");
+    let state = &attached["snapshot"]["get_state"];
+    assert_eq!(state["isStreaming"], false);
+    let mode = &state["extensionStatuses"]["multi-agent-mode"];
+    assert!(
+        mode.as_str().is_some_and(|status| status.contains("disabled")),
+        "{mode}"
+    );
+    eprintln!(
+        "{entries} entries: {} bytes, startup {startup}, attach {}",
+        std::fs::metadata(path).unwrap().len(),
+        after - startup
+    );
+    startup
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn indexed_worker_restore_scans_compacted_history_once() {
+    let small = measure_compacted_restore(0).await;
+    let large = measure_compacted_restore(256).await;
+    let extra = large.saturating_sub(small);
+    eprintln!("compacted prefix: {extra} additional logical bytes");
+    // Restoration must read the older mode entry, but not scan 16 MiB once per extension.
+    assert!(extra < 24 * 1024 * 1024, "restore reread the compacted prefix");
+}
+
 fn install_snapshot_worker(fixture: &RealDaemonFixture) {
     use std::os::unix::fs::PermissionsExt;
     let worker = fixture.path("snapshot-worker");
