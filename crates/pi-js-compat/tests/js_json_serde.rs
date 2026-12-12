@@ -152,3 +152,21 @@ fn serde_raw_fragments_work_inside_structs_and_preserve_null_presence() {
         assert_eq!(serde_json::to_string(&result).unwrap(), source);
     }
 }
+
+#[test]
+fn deeply_nested_objects_write_in_js_order_and_drop_without_recursion() {
+    let mut value = JsValue::Number(7.0);
+    for _ in 0..20_000 {
+        value = JsValue::object([
+            ("10", JsValue::Bool(false)),
+            ("next", value),
+            ("2", JsValue::Null),
+            ("after", JsValue::Bool(true)),
+        ]);
+    }
+    assert_eq!(
+        stringify_lossless(&value),
+        r#"{"2":null,"10":false,"next":"#.repeat(20_000) + "7" + &r#","after":true}"#.repeat(20_000)
+    );
+    drop(value);
+}

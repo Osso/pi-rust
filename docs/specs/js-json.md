@@ -9,7 +9,8 @@
 - [x] Enumerate canonical indices `0..=4294967294` numerically before other keys in insertion order; reject leading-zero, signed, decimal, and `4294967295` keys as indices.
 - [x] Stringify lone surrogates as lowercase `\uXXXX`, valid pairs as raw Unicode, and controls with JavaScript escapes; support compact and two-space pretty output.
 - [x] (2026-12-12) Write compact JSON and drop 20,000 nested arrays without stack overflow (`deeply_nested_arrays_write_and_drop_without_recursion`). For `{"values":[7,…]}` with 262,144 numbers, Linux peak RSS must grow by less than 4 MiB during compact output and separately during destruction (`js_json_lossless::wide_nested_array_limits_peak_memory_when_written_and_dropped`).
-- [x] (2026-12-12) Preserve exact compact and two-space pretty output for wide objects. For 131,072 named properties followed by `10` and `2`, each output must add less than 8 MiB of Linux peak RSS after input construction (`wide_object_limits_peak_memory_during_compact_and_pretty_output`). The bound includes the output and key ordering, not construction or parsing.
+- [x] (2026-12-12) Preserve exact compact and two-space pretty output for the flat object in `wide_object_limits_peak_memory_during_compact_and_pretty_output`. Insert `k0` through `k131071` (all `7`), then `"10": false`, then `"2": null`. Both outputs must put `"2": null` before `"10": false`, then emit the named properties in insertion order.
+  The Linux test runs each format in a separate child process. From just after input construction to just after serialization returns, `VmHWM` (peak RSS) must increase by less than 8 MiB in each child. This limit applies only to this fixture. It includes the output and key ordering, but not input construction, parsing, expected-output construction, or destruction.
 - [x] Supply UTF-16 construction/access, code-unit equality/hash/order, valid Rust-string construction, checked UTF-8 conversion, and explicitly lossy UTF-8 conversion. Numeric arguments do not implicitly convert to JsString; single units require explicit from_utf16 construction.
 - [x] Retain JavaScript binary64 numbers, including negative zero and overflow infinities, until JSON serialization or explicitly lossy serde JSON-value projection maps non-finite values to null.
 - [x] Checked to_serde rejects nonfinite numbers at every nesting depth instead of silently projecting them to null; scalar-string validation remains checked.
@@ -44,6 +45,7 @@ The audit has six uncertain groups (despite the brief's count of five): scanning
 
 ## Tests asserting this spec
 
+- `deeply_nested_objects_write_in_js_order_and_drop_without_recursion` checks 20,000 nested objects, each with a property after its nested value. `stringify_lossless_pretty_orders_nested_index_and_non_index_keys` checks indentation, empty and surrogate keys, and the array-index cutoff.
 - `crates/pi-js-compat/tests/js_json_lossless.rs::lossless_json_reports_utf16_positions_and_offending_units` — asserts diagnostic UTF-16 identity including split pairs and multiline positions.
 - `crates/pi-js-compat/tests/js_json_lossless.rs::legacy_parse_replaces_before_collisions_and_preserves_original_slot` — asserts nested arrays/objects and primitive values including null and booleans.
 

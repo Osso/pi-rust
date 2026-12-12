@@ -1,4 +1,6 @@
-use pi_js_compat::js_json::{object_entries, parse, stringify, stringify_pretty};
+use pi_js_compat::js_json::{
+    object_entries, parse, parse_lossless, stringify, stringify_lossless_pretty, stringify_pretty,
+};
 use serde_json::json;
 
 fn parse_error(text: &str) -> String {
@@ -126,6 +128,40 @@ fn pretty_output_matches_json_stringify_with_two_space_indent() {
     assert_eq!(
         stringify_pretty(&value),
         "{\n  \"a\": [],\n  \"b\": {},\n  \"c\": [\n    1,\n    {\n      \"d\": \"\\u0001\\u001f\u{7f}é\"\n    }\n  ],\n  \"e\": 1e+21,\n  \"f\": 1.5e-7\n}"
+    );
+}
+
+#[test]
+fn stringify_lossless_pretty_orders_nested_index_and_non_index_keys() {
+    let value = parse_lossless(
+        r#"{
+        "b":{"z":20,"3":21,"":22,"0":23,"01":24,"\udfff":25,"4294967295":26,"4294967294":27},
+        "10":10,"":11,"2":2,"\ud800":12,"4294967295":13,"1":1,"4294967294":14,"a":15
+    }"#,
+    )
+    .unwrap();
+    assert_eq!(
+        stringify_lossless_pretty(&value),
+        r#"{
+  "1": 1,
+  "2": 2,
+  "10": 10,
+  "4294967294": 14,
+  "b": {
+    "0": 23,
+    "3": 21,
+    "4294967294": 27,
+    "z": 20,
+    "": 22,
+    "01": 24,
+    "\udfff": 25,
+    "4294967295": 26
+  },
+  "": 11,
+  "\ud800": 12,
+  "4294967295": 13,
+  "a": 15
+}"#
     );
 }
 
