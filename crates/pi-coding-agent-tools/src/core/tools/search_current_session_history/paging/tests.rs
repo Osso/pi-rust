@@ -132,6 +132,31 @@ fn only_non_history_tools_match_nested_arguments_and_results() {
 }
 
 #[test]
+fn parent_matches_json_numbers_and_lone_surrogates_without_joining_fields() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let entry = r#"{"type":"message","id":"a","parentId":null,"message":{"role":"assistant","content":[{"type":"toolCall","name":"inspect","arguments":{"items":[1e400,1e-6,"A\ud800B"]}}]}}"#;
+    std::fs::write(file.path(), entry).unwrap();
+    let source = parent_source(&file);
+    let mut params: SearchCurrentSessionHistoryParams = serde_json::from_value(json!({"query":"null"})).unwrap();
+    let details = execute_search(&source, &params).unwrap().details.unwrap();
+    assert_eq!(details["totalMatches"], Value::Number(1.0));
+    let items = &details["entries"][0]["content"][0]["arguments"]["items"];
+    assert!(items[0].is_null());
+    let text = items[2].as_string().unwrap();
+    assert_eq!(text.units(), &[65, 0xd800, 66]);
+    params.query = text.to_lowercase();
+    assert_eq!(
+        execute_search(&source, &params).unwrap().details.unwrap()["totalMatches"],
+        Value::Number(1.0)
+    );
+    for (query, count) in [("0.000001", 1.0), ("1e-6", 0.0), ("Infinity", 0.0), ("null0", 0.0)] {
+        params.query = query.into();
+        let details = execute_search(&source, &params).unwrap().details.unwrap();
+        assert_eq!(details["totalMatches"], Value::Number(count), "{query}");
+    }
+}
+
+#[test]
 fn page_rejects_a_truncated_or_replaced_neighbor() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let source = parent_source(&file);

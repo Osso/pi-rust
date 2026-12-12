@@ -29,18 +29,20 @@ pub(super) fn any_argument_text(value: &Value, mut matches: impl FnMut(&JsString
                 pending.push(Fields(fields));
                 pending.push(Visit(item));
             }
-            Visit(scalar) => {
-                let found = match scalar {
-                    Value::String(text) => matches(text),
-                    other => matches(&stringify_lossless(other).into()),
-                };
-                if found {
-                    return true;
-                }
-            }
+            Visit(scalar) if scalar_matches(scalar, &mut matches) => return true,
+            Visit(_) => (),
         }
     }
     false
+}
+
+fn scalar_matches(value: &Value, matches: &mut impl FnMut(&JsString) -> bool) -> bool {
+    match value {
+        Value::String(text) => matches(text),
+        Value::Number(n) if n.is_finite() => matches(&pi_js_compat::number::js_number_to_string(*n).into()),
+        // JSON serialization maps an overflowing number to null.
+        other => matches(&stringify_lossless(other).into()),
+    }
 }
 
 fn is_history_search_tool(name: Option<&JsString>) -> bool {
