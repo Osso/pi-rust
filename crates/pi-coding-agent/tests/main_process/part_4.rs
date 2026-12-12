@@ -98,11 +98,7 @@ fn wait_agent_reporting_a_lost_job_settles_its_owner_notice() {
     let fixture = fixture();
     let (port, requests) = spawn_reply_by_prompt_server();
     write_models_with_api_key(&fixture, port);
-    std::fs::write(
-        fixture.agent_dir.join("settings.json"),
-        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
-    )
-    .expect("settings.json");
+    write_isolated_tool_settings(&fixture);
     let control_db = fixture.state_dir.join("control.sqlite");
     let mut owner = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
     let session_id = start_persisted_session(&mut owner);
@@ -149,11 +145,7 @@ fn an_open_owner_reports_a_job_whose_runner_died_on_its_mailbox_poll() {
     let fixture = fixture();
     let (port, requests) = spawn_reply_by_prompt_server();
     write_models_with_api_key(&fixture, port);
-    std::fs::write(
-        fixture.agent_dir.join("settings.json"),
-        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
-    )
-    .expect("settings.json");
+    write_isolated_tool_settings(&fixture);
     let control_db = fixture.state_dir.join("control.sqlite");
     let beat = fixture.work.join("beat");
     let mut owner = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
@@ -307,11 +299,7 @@ fn next_session_info_changed(rpc: &RpcProcess, timeout: Duration) -> Option<Valu
 /// the job, so its notice stays pending in the control DB. Returns the owner's session ID.
 fn leave_a_pending_job_notice(fixture: &Fixture, port: u16, requests: &Receiver<Vec<u8>>) -> String {
     write_models_with_api_key(fixture, port);
-    std::fs::write(
-        fixture.agent_dir.join("settings.json"),
-        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
-    )
-    .expect("settings.json");
+    write_isolated_tool_settings(fixture);
     let release = fixture.work.join("release");
 
     let mut owner = spawn_rpc(fixture, &["--model", "demo/demo-model"]);
@@ -422,6 +410,7 @@ fn restarted_rpc_reaps_a_child_that_already_exited_before_exec() {
     let fixture = fixture();
     let (port, _requests) = spawn_sse_capture_server();
     write_models_with_api_key(&fixture, port);
+    write_isolated_tool_settings(&fixture);
     let mut owner = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
     let session = start_persisted_session(&mut owner);
     let state = read_rpc_state(&mut owner);
@@ -472,7 +461,7 @@ fn restarted_rpc_reaps_a_runner_that_finishes_after_exec() {
     let fixture = fixture();
     let (port, _requests) = spawn_sse_capture_server();
     write_models_with_api_key(&fixture, port);
-    std::fs::write(fixture.agent_dir.join("settings.json"), r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve","disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#).unwrap();
+    write_isolated_tool_settings(&fixture);
     let mut rpc = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
     start_persisted_session(&mut rpc);
     let release = fixture.work.join("release");

@@ -447,12 +447,7 @@ fn wait_for_path(path: &Path) {
 
 fn prepare_auto_approved_provider(fixture: &Fixture, port: u16) {
     write_models_with_api_key(fixture, port);
-    std::fs::write(
-        fixture.agent_dir.join("settings.json"),
-        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve",
-            "disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#,
-    )
-    .expect("settings.json");
+    write_isolated_tool_settings(fixture);
 }
 
 /// One assistant turn that calls every `(id, tool, arguments)` in a single parallel batch.

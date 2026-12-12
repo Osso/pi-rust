@@ -238,15 +238,20 @@ pub(super) fn rpc_pyrun_text(response: &Value) -> &str {
         .expect("pyrun text")
 }
 
+pub(super) fn write_isolated_tool_settings(fixture: &Fixture) {
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve",
+           "disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#,
+    )
+    .expect("settings.json");
+}
+
 pub(super) fn spawn_counting_pyrun_rpc(fixture: &Fixture, args: &[&str]) -> RpcProcess {
     let runner = fixture.work.join("counting-pyrun");
     if !runner.exists() {
         crate::shared_executable_script::write_executable_script(&runner, COUNTING_PYRUN_RUNNER);
-        std::fs::write(
-            fixture.agent_dir.join("settings.json"),
-            r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
-        )
-        .expect("settings.json");
+        write_isolated_tool_settings(fixture);
     }
     let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
     command
