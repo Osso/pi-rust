@@ -14,7 +14,7 @@ fn provider() -> (u16, Receiver<Request>) {
     let port = listener.local_addr().unwrap().port();
     let (sender, receiver) = channel();
     std::thread::spawn(move || {
-        let mut remaining = 4;
+        let mut remaining = 5;
         for stream in listener.incoming() {
             let mut stream = stream.unwrap();
             let Some(body) = read_provider_request(&mut stream) else {
@@ -111,6 +111,28 @@ fn check_siblings(requests: &Receiver<Request>, phase: &str) -> [TcpStream; 2] {
     held
 }
 
+fn check_legacy_failure(rpc: &mut RpcProcess) {
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    loop {
+        rpc.send(json!({"id":"children", "type":"get_agents"}));
+        let response = rpc.response("children");
+        let children = response["data"]["agents"].as_array().expect("child records");
+        let legacy = children.iter().find(|child| child["agentType"] == "legacy").unwrap();
+        if legacy["lifecycle"] == "failed" {
+            assert!(
+                legacy["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("missing assignment")
+            );
+            eprintln!("parent observed legacy failure: {}", legacy["error"]["message"]);
+            return;
+        }
+        assert!(Instant::now() < deadline, "legacy failure not reported: {legacy}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn rpc_reopen_restores_only_the_missing_child_assignment() {
     let fixture = fixture();
@@ -119,7 +141,8 @@ fn rpc_reopen_restores_only_the_missing_child_assignment() {
     let settings = json!({
         "agents": {
             "reader": {"model":"demo/demo-model", "tools":["read", "end_turn"]},
-            "searcher": {"model":"demo/demo-model", "tools":["grep", "end_turn"]}
+            "searcher": {"model":"demo/demo-model", "tools":["grep", "end_turn"]},
+            "legacy": {"model":"demo/demo-model", "tools":["ls", "end_turn"]}
         },
         "approvalPreset":"auto-approve", "approvalPolicy":"auto-approve",
         "disabledExtensions":["claude-memory-enrich", "claude-memory-session-end"]
@@ -136,11 +159,24 @@ fn rpc_reopen_restores_only_the_missing_child_assignment() {
     let beta = spawn_child(&mut parent, "searcher", BETA);
     assert_ne!(alpha, beta);
     let held = check_siblings(&requests, "initial");
+    let legacy = spawn_child(&mut parent, "legacy", "List the project files.");
+    let (connection, initial) = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).unwrap();
+    assert!(initial["messages"].to_string().contains("List the project files."));
     parent.terminate_and_read_stderr();
-    drop(held);
-    // Recreate the pre-prompt boundary only for Alpha. Beta already has a durable prompt.
+    drop((held, connection));
+    // A legacy child could be published with only its header. Preserve that file on failure.
+    let header = std::fs::read_to_string(&legacy)
+        .unwrap()
+        .split_inclusive('\n')
+        .next()
+        .unwrap()
+        .to_owned();
+    std::fs::write(&legacy, &header).unwrap();
+    // Alpha has an assignment but no user message. Beta has both.
     truncate_before_first_user(&alpha);
     let mut reopened = part_4::spawn_rpc(&fixture, &["--session", session, "--model", "demo/demo-model"]);
     let _held = check_siblings(&requests, "reopened");
+    check_legacy_failure(&mut reopened);
+    assert_eq!(std::fs::read_to_string(&legacy).unwrap(), header);
     reopened.terminate_and_read_stderr();
 }
