@@ -2,18 +2,39 @@
 
 use super::*;
 
+enum ArgumentStep<'a> {
+    Visit(&'a Value),
+    Items(&'a [Value]),
+    Fields(std::vec::IntoIter<(&'a JsString, &'a Value)>),
+}
+
 pub(super) fn collect_argument_texts(value: &Value, texts: &mut Vec<JsString>) {
-    match value {
-        Value::String(text) => texts.push(text.clone()),
-        Value::Array(items) => items.iter().for_each(|item| collect_argument_texts(item, texts)),
-        Value::Object(object) => {
-            for (key, item) in pi_js_compat::js_json::object_entries_lossless(object) {
-                texts.push(key.clone());
-                collect_argument_texts(item, texts);
+    use ArgumentStep::*;
+    let mut pending = vec![Visit(value)];
+    while let Some(step) = pending.pop() {
+        match step {
+            Visit(Value::Array(items)) => pending.push(Items(items)),
+            Visit(Value::Object(object)) => {
+                pending.push(Fields(
+                    pi_js_compat::js_json::object_entries_lossless(object).into_iter(),
+                ));
             }
+            Items([]) => (),
+            Items([item, rest @ ..]) => {
+                pending.push(Items(rest));
+                pending.push(Visit(item));
+            }
+            Fields(mut fields) => {
+                if let Some((key, item)) = fields.next() {
+                    texts.push(key.clone());
+                    pending.push(Fields(fields));
+                    pending.push(Visit(item));
+                }
+            }
+            Visit(Value::String(text)) => texts.push(text.clone()),
+            Visit(Value::Number(number)) => texts.push(pi_js_compat::number::js_number_to_string(*number).into()),
+            Visit(other) => texts.push(pi_js_compat::js_json::stringify_lossless(other).into()),
         }
-        Value::Number(number) => texts.push(pi_js_compat::number::js_number_to_string(*number).into()),
-        _ => texts.push(pi_js_compat::js_json::stringify_lossless(value).into()),
     }
 }
 

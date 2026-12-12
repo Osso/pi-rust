@@ -12,6 +12,37 @@ fn parent_source(file: &tempfile::NamedTempFile) -> HistorySearchSource {
 }
 
 #[test]
+fn parent_search_counts_deep_tool_arguments_outside_the_requested_page() {
+    const CHILD: &str = "PI_HISTORY_DEEP_ARGUMENTS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stderr.contains("two matching records"),
+            "{stderr}"
+        );
+        return;
+    }
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let first = r#"{"type":"message","id":"first","parentId":null,"message":{"role":"user","content":"needle first"}}"#;
+    let last = r#"{"type":"message","id":"last","parentId":"first","message":{"role":"assistant","content":[{"type":"toolCall","name":"inspect","arguments":NESTED}]}}"#;
+    let nested = format!(r#"{}"needle last"{}"#, r#"{"items":["#.repeat(5000), "]}".repeat(5000));
+    std::fs::write(file.path(), format!("{first}\n{}\n", last.replace("NESTED", &nested))).unwrap();
+    let params = serde_json::from_value(json!({"query":"needle", "limit":1})).unwrap();
+    let details = execute_search(&parent_source(&file), &params).unwrap().details.unwrap();
+    assert_eq!(details["totalMatches"], Value::Number(2.0));
+    assert_eq!(details["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(details["entries"][0]["id"].as_string().unwrap(), "first");
+    assert_eq!(details["nextCursor"].as_string().unwrap(), "1");
+    eprintln!("two matching records");
+}
+
+#[test]
 fn page_rejects_a_truncated_or_replaced_neighbor() {
     let file = tempfile::NamedTempFile::new().unwrap();
     let source = parent_source(&file);
