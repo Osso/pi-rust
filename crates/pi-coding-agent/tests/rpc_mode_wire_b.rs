@@ -360,6 +360,29 @@ fn write_long_session_fixture(s: &Session) -> PathBuf {
     path
 }
 
+#[test]
+fn rpc_transition_settles_a_prompt_waiting_to_retry() {
+    let mut s = Session::start_with_settings(
+        &[],
+        r#"[{"stopReason":"error","errorMessage":"overloaded_error: server overloaded"},{"text":"late"}]"#,
+        Some(r#"{"retry":{"enabled":true,"maxRetries":1,"baseDelayMs":5000,"provider":{"maxRetries":0}}}"#),
+    );
+    assert_eq!(s.prompt("retry", "Retry this")["success"], true);
+    s.event("auto_retry_start");
+    let response = s.command(json!({"id":"transition","type":"new_session"}));
+    assert_eq!(response["success"], true, "{response}");
+    let events = s.rpc.collected.iter().map(|line| decode(line)).collect::<Vec<_>>();
+    let settled: Vec<_> = events.iter().filter(|event| event["type"] == "agent_settled").collect();
+    assert_eq!(settled, [&json!({"type":"agent_settled","aborted":true})], "{events:?}");
+    assert!(
+        events
+            .iter()
+            .any(|event| event["type"] == "auto_retry_end" && event["success"] == false)
+    );
+    let (_, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+}
+
 #[path = "rpc_mode_wire_b/part_1.rs"]
 mod part_1;
 

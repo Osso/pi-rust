@@ -498,12 +498,9 @@ async fn dispatch_transition(
     Ok(Some(data))
 }
 
-/// The outgoing session's listeners go away with it: end its running dispatch first, so the
-/// client gets that turn's `agent_end` (QA r139 F2) and the dispatch's one `agent_settled` (QA r148
-/// EEJ F1). `abort` returns at `agent_end`, before the dispatch cleanup that emits `agent_settled`,
-/// so wait for the event. Every agent run belongs to a dispatch, and the run stops streaming before
-/// its dispatch settles, so the listener added before the check cannot miss it. Tool-initiated
-/// switches skip this path.
+/// Keep the outgoing listeners until `agent_settled`. A retry delay is part of the dispatch
+/// even though streaming has stopped. Subscribe before checking: `abort` can return before
+/// dispatch cleanup emits the event. Tool-initiated switches skip this path.
 async fn end_running_dispatch(session: &AgentSession) -> Result<(), CallbackError> {
     let settled = Arc::new(tokio::sync::Notify::new());
     let notify = Arc::clone(&settled);
@@ -512,7 +509,7 @@ async fn end_running_dispatch(session: &AgentSession) -> Result<(), CallbackErro
             notify.notify_one();
         }
     }));
-    let result = if session.is_streaming() {
+    let result = if session.has_active_dispatch() {
         let result = session.abort().await;
         if result.is_ok() {
             settled.notified().await;

@@ -143,14 +143,15 @@ impl AgentSession {
         result
     }
 
+    /// A dispatch stays active between model attempts, including during a retry delay.
+    pub fn has_active_dispatch(&self) -> bool {
+        lock(&self.inner.thinking_timeout_dispatch).is_some()
+    }
+
     /// Waits for the agent and all session-level retry or queued continuation work to settle.
     pub async fn wait_for_idle(&self) {
         self.inner.agent.wait_for_idle().await;
-        loop {
-            if lock(&self.inner.thinking_timeout_dispatch).is_none() {
-                return;
-            }
-
+        while self.has_active_dispatch() {
             let settled = Arc::new(tokio::sync::Notify::new());
             let notify = Arc::clone(&settled);
             let listener = Arc::new(move |event: &AgentSessionEvent| {
@@ -160,7 +161,7 @@ impl AgentSession {
             });
             let listener_id = self.subscribe(listener);
 
-            if lock(&self.inner.thinking_timeout_dispatch).is_none() {
+            if !self.has_active_dispatch() {
                 self.unsubscribe(listener_id);
                 return;
             }

@@ -29,6 +29,7 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 - `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_emits_agent_settled_after_agent_end`: exact public event after `agent_end`.
 - `crates/pi-coding-agent/tests/agent_session.rs::thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery`: queued correction, one public event, extension/public ordering, non-blocking handler completion, and idle extension context.
 - `crates/pi-coding-agent/tests/rpc_mode_wire_b/part_2.rs::rpc_session_transitions_end_the_running_turn_first`: one `aborted: true` event before the `clone`, `new_session` and `switch_session` response.
+- `crates/pi-coding-agent/tests/rpc_mode_wire_b.rs::rpc_transition_settles_a_prompt_waiting_to_retry` (2026-12-11): a retry delay is part of the outgoing dispatch. Even after `agent_end`, send `auto_retry_end` with `success: false` and one `agent_settled` with `aborted: true` before the `new_session` response.
 - `crates/pi-coding-agent/tests/agent_session.rs::agent_settled_marks_provider_aborted_message`: aborted payload.
 - `crates/pi-coding-agent/tests/agent_session.rs::agent_settled_reports_final_error_after_dispatch_cleanup`: accepted post-run failure, retained aborted assistant message, one public event with `aborted: false`, cleanup state, and returned error.
 - `crates/pi-coding-agent/tests/agent_session.rs::prompt_rejects_unknown_slash_command`: no event for pre-dispatch rejection.
