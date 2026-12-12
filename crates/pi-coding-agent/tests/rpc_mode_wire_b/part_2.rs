@@ -612,19 +612,25 @@ fn rpc_abort_cancels_a_running_manual_compaction() {
     assert_eq!(code, 0, "{error}");
 }
 
-/// QA r139 F2: a session transition during a running turn ends that turn first, so the client
-/// gets one `agent_end` for each `agent_start`.
+/// QA r139 F2 and r148 EEJ F1: a session transition during a running prompt turn ends that
+/// dispatch first, so the client gets one `agent_end` for each `agent_start` and the prompt's one
+/// `agent_settled` before the transition response.
 #[test]
 fn rpc_session_transitions_end_the_running_turn_first() {
     for transition in [
         json!({"id":"transition","type":"clone"}),
         json!({"id":"transition","type":"new_session"}),
+        json!({"id":"transition","type":"switch_session"}),
     ] {
         let mut s = Session::start_with_settings(
             &[("PI_HARNESS_BASH_TOOL", "1")],
             r#"[{"tool":{"name":"bash","arguments":{"command":"true"},"id":"bash-held"}},{"text":"Ran it.","endTurn":"done","toolId":"finish-held"}]"#,
             Some(r#"{"approvalPreset":"ask-me"}"#),
         );
+        let mut transition = transition;
+        if transition["type"] == "switch_session" {
+            transition["sessionPath"] = json!(write_long_session_fixture(&s));
+        }
         assert_eq!(s.prompt("prompt", "Run one command")["success"], true);
         s.rpc.wait_for(|line| line.contains("\"method\":\"select\""));
         let response = s.command(transition.clone());
@@ -637,6 +643,25 @@ fn rpc_session_transitions_end_the_running_turn_first() {
         };
         assert_eq!(count("agent_start"), 1, "{transition}");
         assert_eq!(count("agent_end"), 1, "{transition}: the running turn must end");
+        let settled: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(_, line)| line.contains("\"type\":\"agent_settled\""))
+            .map(|(index, _)| index)
+            .collect();
+        assert_eq!(settled.len(), 1, "{transition}: the prompt dispatch must settle once");
+        assert_eq!(
+            decode(&lines[settled[0]]),
+            json!({"type":"agent_settled","aborted":true})
+        );
+        let responded = lines
+            .iter()
+            .position(|line| decode(line)["id"] == "transition")
+            .expect("transition response");
+        assert!(
+            settled[0] < responded,
+            "{transition}: settled after the transition response"
+        );
     }
 }
 

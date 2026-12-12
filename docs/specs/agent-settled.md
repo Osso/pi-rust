@@ -8,6 +8,7 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 - [x] Emit one extension `agent_settled` event after retries, compaction retries, and queued continuations finish. Its payload has no `aborted` field. Start dispatch before the public session event and do not wait for extension handlers to finish.
 - [x] Emit one public session event with the exact shape `{"type":"agent_settled","aborted":boolean}` after dispatch cleanup. Set `aborted` when the dispatch was cancelled, or when there is no final error and the last assistant message has stop reason `aborted`.
 - [x] Emit no settled event when a prompt is rejected before model dispatch. Do not emit one event for each retry or queued continuation.
+- [x] When an RPC `new_session`, `switch_session`, `fork` or `clone` ends a running dispatch, write that dispatch's one event, with `aborted: true`, before the transition response. The outgoing session's listeners are removed by the transition, so the transition waits for the event after `abort` returns (QA r148 EEJ F1; `rpc_mode_wire_b/part_2.rs::rpc_session_transitions_end_the_running_turn_first`). Tool-initiated transitions do not wait.
 - [x] When manual compaction interrupts a running dispatch, the interrupted turn emits no event of its own. Emit one event after the resumed turn, or with `aborted: true` after the replayed `agent_end` when the turn is not resumed (QA r144 EEA F1; `agent_session_manual_tool_compaction.rs::manual_compaction_during_a_running_tool_ends_the_tool_and_keeps_live_and_saved_history_equal` and `::failed_manual_compaction_ends_and_persists_the_aborted_turn`).
 
 ## How it works
@@ -21,11 +22,13 @@ The `agent_settled` event marks the end of one accepted AgentSession dispatch. A
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs`: extension event payload, registration, and handler list.
 - `crates/pi-coding-agent-tools/src/core/extensions/runner/emission.rs`: extension event dispatch.
 - `crates/pi-coding-agent/src/modes/rpc/rpc_mode.rs`: unchanged generic session-event serialization.
+- `crates/pi-coding-agent/src/modes/rpc/rpc_mode/input.rs`: `end_running_dispatch`, which ends the outgoing dispatch before an RPC session transition.
 
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_emits_agent_settled_after_agent_end`: exact public event after `agent_end`.
 - `crates/pi-coding-agent/tests/agent_session.rs::thinking_timeout_delivers_agent_end_correction_exactly_once_before_recovery`: queued correction, one public event, extension/public ordering, non-blocking handler completion, and idle extension context.
+- `crates/pi-coding-agent/tests/rpc_mode_wire_b/part_2.rs::rpc_session_transitions_end_the_running_turn_first`: one `aborted: true` event before the `clone`, `new_session` and `switch_session` response.
 - `crates/pi-coding-agent/tests/agent_session.rs::agent_settled_marks_provider_aborted_message`: aborted payload.
 - `crates/pi-coding-agent/tests/agent_session.rs::agent_settled_reports_final_error_after_dispatch_cleanup`: accepted post-run failure, retained aborted assistant message, one public event with `aborted: false`, cleanup state, and returned error.
 - `crates/pi-coding-agent/tests/agent_session.rs::prompt_rejects_unknown_slash_command`: no event for pre-dispatch rejection.
