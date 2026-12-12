@@ -544,22 +544,23 @@ async fn run_prepared_tool(
     }
 }
 
-/// Like an uncancelled JS promise, a tool ignoring its signal outlives the loop's
-/// abort race. It runs until completion or Tokio runtime shutdown; late results
-/// are discarded and the update callback is closed by the caller. A detached
-/// observer consumes task panics rather than leaving a failed JoinHandle unread.
+/// On abort, join a tool that must confirm its result. Otherwise observe the task
+/// for panics without waiting for a tool that might ignore its signal.
 async fn await_tool_execution<T: Send + 'static>(
     execution: impl Future<Output = T> + Send + 'static,
     signal: Option<&AbortSignal>,
 ) -> Result<T, AgentError> {
-    let mut task = tokio::spawn(execution);
-    match await_with_abort(&mut task, signal).await {
-        Ok(joined) => joined.map_err(|error| AgentError::new(error.to_string())),
+    let confirm = Arc::new(AtomicBool::new(false));
+    let mut task = tokio::spawn(CONFIRM_TOOL_ABORT.scope(confirm.clone(), execution));
+    let joined = match await_with_abort(&mut task, signal).await {
+        Ok(joined) => joined,
+        Err(_) if confirm.load(Ordering::Acquire) => task.await,
         Err(error) => {
             tokio::spawn(observe_detached_tool(task));
-            Err(error)
+            return Err(error);
         }
-    }
+    };
+    joined.map_err(|error| AgentError::new(error.to_string()))
 }
 
 async fn observe_detached_tool<T>(task: tokio::task::JoinHandle<T>) {

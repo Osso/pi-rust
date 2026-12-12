@@ -212,17 +212,11 @@ impl RunningBashCall {
     /// The job of `t_slow` ends `aborted` without a release, and its command never writes `S`.
     fn assert_adopted_job_was_cancelled(&self, fixture: &Fixture) {
         let control_db = fixture.state_dir.join("control.sqlite");
-        let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
-        let mut lifecycle = bash_job_lifecycle(&control_db, "t_slow");
-        while !matches!(lifecycle.as_deref(), Some("completed" | "failed" | "aborted")) {
-            assert!(
-                Instant::now() < deadline,
-                "the adopted job is still {lifecycle:?} after the abort"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-            lifecycle = bash_job_lifecycle(&control_db, "t_slow");
-        }
-        assert_eq!(lifecycle.as_deref(), Some("aborted"));
+        assert_eq!(
+            bash_job_lifecycle(&control_db, "t_slow").as_deref(),
+            Some("aborted"),
+            "the RPC response must not precede confirmation that the adopted job stopped"
+        );
         std::fs::write(&self.release, "").expect("release the job");
         std::thread::sleep(Duration::from_millis(300));
         let counter = match std::fs::read_to_string(fixture.work.join("counter.txt")) {

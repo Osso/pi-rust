@@ -80,33 +80,43 @@ async fn wait_for_restored_bash_job(options: &RunnerOwnedOptions) -> Result<Opti
     let Some(mut restored_state) = restored_job else {
         return Ok(None);
     };
-    // The adopted job is this call's foreground: an abort cancels it, and its terminal state
-    // decides the result.
-    let mut cancellation_requested = false;
-    while is_active_lifecycle(restored_state.lifecycle) {
-        if !cancellation_requested && options.signal.as_ref().is_some_and(AbortSignal::aborted) {
-            cancellation_requested = true;
-            options
-                .lifecycle
-                .cancel_adopted_bash_job(&restored_state)
-                .map_err(|error| ToolError::new(error.to_string()))?;
-        }
-        restored_state = options
-            .lifecycle
-            .observe(&restored_state.id)
-            .map_err(|error| ToolError::new(error.to_string()))?
-            .unwrap_or(restored_state);
-        if is_active_lifecycle(restored_state.lifecycle) {
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
+    if is_active_lifecycle(restored_state.lifecycle) {
+        pi_agent_core::agent::agent_loop::require_tool_abort_confirmation();
+        wait_for_adopted_job(options, &mut restored_state).await?;
     }
-    if restored_state.lifecycle == AgentLifecycle::Failed
+    if !options.signal.as_ref().is_some_and(AbortSignal::aborted)
+        && restored_state.lifecycle == AgentLifecycle::Failed
         && restored_state.error.as_ref().and_then(|error| error.code.as_deref()) == Some("lost_runtime")
     {
         return Ok(None);
     }
     forward_restored_bash_output(&restored_state, &options.on_data)?;
     result_from_terminal_bash_agent(&restored_state, false, options.timeout).map(Some)
+}
+
+async fn wait_for_adopted_job(
+    options: &RunnerOwnedOptions,
+    job: &mut crate::core::multi_agent_store::AgentSnapshot,
+) -> Result<(), ToolError> {
+    let mut signal = options.signal.as_ref();
+    while is_active_lifecycle(job.lifecycle) {
+        if signal.is_some_and(AbortSignal::aborted) {
+            options
+                .lifecycle
+                .cancel_adopted_bash_job(job)
+                .map_err(|error| ToolError::new(error.to_string()))?;
+            signal = None;
+        }
+        *job = options
+            .lifecycle
+            .observe(&job.id)
+            .map_err(|error| ToolError::new(error.to_string()))?
+            .ok_or_else(|| ToolError::new("Adopted Bash job disappeared before completion"))?;
+        if is_active_lifecycle(job.lifecycle) {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+    Ok(())
 }
 
 fn forward_restored_bash_output(

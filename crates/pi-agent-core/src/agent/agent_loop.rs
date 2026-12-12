@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
@@ -640,6 +641,16 @@ async fn emit_agent_start(emit: &FinalizingEventSink) -> Result<(), AgentError> 
 
 fn is_aborted(signal: Option<&AbortSignal>) -> bool {
     signal.is_some_and(AbortSignal::aborted)
+}
+
+tokio::task_local! {
+    static CONFIRM_TOOL_ABORT: Arc<AtomicBool>;
+}
+
+/// Keep the current tool's result authoritative through an abort. Direct tool calls
+/// already await their result; only the agent loop races the tool against cancellation.
+pub fn require_tool_abort_confirmation() {
+    let _ = CONFIRM_TOOL_ABORT.try_with(|flag| flag.store(true, Ordering::Release));
 }
 
 fn throw_if_aborted(signal: Option<&AbortSignal>) -> Result<(), AgentError> {
