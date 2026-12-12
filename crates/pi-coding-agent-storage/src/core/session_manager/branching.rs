@@ -1,29 +1,26 @@
 use super::*;
+use std::collections::HashSet;
 
 impl SessionManager {
     /// Walk from an entry to the root, returning the path in root-first order.
     pub fn get_branch(&self, from_id: Option<&JsString>) -> Vec<SessionEntry> {
-        let start_id = from_id.or(self.leaf_id.as_ref()).filter(|id| !id.is_empty());
-        let Some(mut current) = start_id.and_then(|id| self.get_entry(id)) else {
-            return Vec::new();
-        };
-        let mut path = Vec::new();
-        let mut seen: HashMap<JsString, ()> = HashMap::new();
-        loop {
-            path.push(current.clone());
-            let Some(parent_id) = current.parent_id().filter(|id| !id.is_empty()) else {
-                break;
-            };
-            let Some(parent) = self.get_entry(parent_id) else {
-                break;
-            };
-            if seen.insert(parent_id.to_owned(), ()).is_some() {
-                break;
-            }
-            current = parent;
-        }
+        let mut path: Vec<_> = self.branch_from_leaf(from_id).cloned().collect();
         path.reverse();
         path
+    }
+
+    /// Borrow the selected branch from `from_id` or the current leaf toward the root.
+    pub fn branch_from_leaf(&self, from_id: Option<&JsString>) -> impl Iterator<Item = &SessionEntry> {
+        let start_id = from_id.or(self.leaf_id.as_ref()).filter(|id| !id.is_empty());
+        let first = start_id.and_then(|id| self.get_entry(id));
+        let mut seen = HashSet::new();
+        std::iter::successors(first, move |&entry| {
+            let parent_id = entry.parent_id().filter(|id| !id.is_empty())?;
+            if !seen.insert(parent_id) {
+                return None;
+            }
+            self.get_entry(parent_id)
+        })
     }
 
     pub fn build_context_entries(&self) -> Vec<SessionEntry> {

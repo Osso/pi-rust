@@ -4,6 +4,7 @@ use super::*;
 fn tree_traversal_and_branching() {
     let mut session = SessionManager::in_memory(None, None).unwrap();
     assert_eq!(session.get_leaf_id(), None);
+    assert!(session.branch_from_leaf(None).next().is_none());
     let id1 = session.append_message(user_message("1", 1)).unwrap();
     let id2 = session.append_message(assistant_message("2", 2)).unwrap();
     let id3 = session.append_message(user_message("3", 3)).unwrap();
@@ -27,6 +28,16 @@ fn tree_traversal_and_branching() {
     assert!(child_ids.contains(&&id3));
     assert!(child_ids.contains(&&id4));
 
+    let leaf_ids = |start: Option<&JsString>| {
+        session
+            .branch_from_leaf(start)
+            .map(|entry| entry.id().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(leaf_ids(None), [&id4, &id2, &id1]);
+    assert_eq!(leaf_ids(Some(&id3)), [&id3, &id2, &id1]);
+    assert!(leaf_ids(Some(&JsString::from(""))).is_empty());
+    assert!(leaf_ids(Some(&JsString::from("nonexistent"))).is_empty());
     assert_eq!(session.get_leaf_entry().unwrap().id(), Some(&id4));
     assert_eq!(session.get_entry(&id1).unwrap().id(), Some(&id1));
     assert!(session.branch(&JsString::from("nonexistent")).is_err());
