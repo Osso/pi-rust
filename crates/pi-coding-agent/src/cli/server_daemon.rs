@@ -1,28 +1,36 @@
-//! Unix-socket server daemon mapped from `coding-agent/src/cli/server-daemon.ts`.
+//! Pi session server and hub-link dispatch over a native local endpoint.
 
-use std::io::{self, IsTerminal};
+use std::io;
 use std::ops::ControlFlow;
-use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-use std::os::unix::net::{
-    SocketAddr as UnixSocketAddr, UnixListener as StdUnixListener, UnixStream as BlockingUnixStream,
-};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+#[cfg(unix)]
+use std::{
+    io::IsTerminal,
+    os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd},
+    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::unix::net::{SocketAddr as UnixSocketAddr, UnixListener as StdUnixListener, UnixStream as BlockingUnixStream},
+    process::{Command, Stdio},
+};
 
 use indexmap::{IndexMap, IndexSet};
+#[cfg(unix)]
 use nix::sys::select::{FD_SETSIZE, FdSet, select};
+use pi_coding_agent_base::local_ipc::{LocalListener, LocalStream, OwnedReadHalf, OwnedWriteHalf};
 use pi_js_compat::js_json::{
     JsObject, JsString, JsValue, encode_node_utf8, object_entries_lossless, stringify_lossless,
 };
-use rustix::fs::{FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat};
-use rustix::net::{SocketAddrUnix, bind, listen};
-use rustix::process::umask;
+#[cfg(unix)]
+use rustix::{
+    fs::{FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat},
+    net::{SocketAddrUnix, bind, listen},
+    process::umask,
+};
 use tokio::io::AsyncWriteExt;
-use tokio::net::unix::OwnedWriteHalf;
-use tokio::net::{TcpListener, UnixListener, UnixSocket, UnixStream};
+use tokio::net::TcpListener;
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixSocket, UnixStream};
 use tokio::sync::{mpsc, watch};
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -33,15 +41,16 @@ use crate::cli::server_command::{
 use crate::cli::server_command_handlers::{
     dispatch_command, release_client, restart_crashed_sessions, restore_owned_sessions,
 };
-#[cfg(unix)]
 use crate::cli::server_device_http::serve_devices;
 use crate::cli::server_device_push::{
     LocalPushTriggers, PushKind, PushNotifier, RelayedPushTriggers, ServiceAccount, open_push_queue, run_push_sender,
 };
 use crate::cli::server_devices::{DeviceListenerSettings, DeviceRegistry};
+#[cfg(unix)]
 use crate::cli::server_federation::launch_configured_federation;
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_hub_requests::{LinkRequestHandler, LinkRequester, create_local_hub_request};
+#[cfg(unix)]
 use crate::cli::server_launch::remove_stale_socket;
 use crate::cli::server_link_heartbeat::{PING_TYPE, advertises_heartbeat, heartbeat_entry, read_link, start_pings};
 use crate::cli::server_load::{LOAD_INTERVAL, parse_load};
@@ -59,14 +68,13 @@ use pi_coding_agent_base::server_wire::{
     set_frame_field, socket_path,
 };
 
-#[cfg(unix)]
 mod snapshot_text;
 #[cfg(all(test, target_os = "linux"))]
 mod socket_tests;
-#[cfg(unix)]
 use snapshot_text::{UpdateSnapshot, snapshot_entries};
 
 mod connections;
+#[cfg(unix)]
 mod socket_bind;
 mod stdio_connector;
 mod tasks;
@@ -74,8 +82,11 @@ mod tool_owners;
 mod updates;
 use connections::serve_connection;
 pub(in crate::cli) use connections::{create_client, release_protocol_client};
+#[cfg(unix)]
 pub(in crate::cli) use socket_bind::bind_federation_listener;
+#[cfg(unix)]
 use socket_bind::bind_server_listener;
+#[cfg(unix)]
 pub use socket_bind::run_internal_server_socket_bind_worker;
 use stdio_connector::run_stdio_connector;
 use tasks::prepare_daemon;
@@ -120,11 +131,14 @@ pub async fn handle_server_command(
     }
 }
 
-#[cfg(unix)]
 async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> Result<(), JsString> {
     let default_worker_executable = std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?;
     let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
     let settings = load_server_settings()?;
+    #[cfg(windows)]
+    if settings.federation.is_some() {
+        return Err("Cross-user federation requires a Unix server".into());
+    }
     // One connection for the daemon's lifetime: opening one runs the database setup,
     // which costs CPU and waits for the write lock that session workers hold.
     let _control_db = super::server_worker::control_db_path()
@@ -133,19 +147,31 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let daemon = prepare_daemon(settings, server_host_id(), default_worker_executable)?;
     let shutdown = register_shutdown_signal()?;
     let device_socket = bind_device_listener(daemon.settings.device_listener.as_ref()).await?;
+    #[cfg(unix)]
     let (listener, bind_worker) = bind_server_listener(&path, find_bind_worker).await?;
+    #[cfg(windows)]
+    let listener = {
+        drop(find_bind_worker);
+        LocalListener::bind(&path).map_err(|error| JsString::from(format!("bind local pipe: {error}")))?
+    };
     let state = Arc::clone(&daemon.state);
     let clients = Arc::clone(&daemon.clients);
-    let (shutdown_sender, tasks) = daemon.start_tasks(&bind_worker, device_socket).await?;
+    let (shutdown_sender, tasks) = daemon
+        .start_tasks(
+            #[cfg(unix)]
+            &bind_worker,
+            device_socket,
+        )
+        .await?;
     let result = serve_until_shutdown(listener, shutdown, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let _ = shutdown_sender.send(true);
     tasks.stop().await;
     terminate_workers(&state.workers).await;
+    #[cfg(unix)]
     let _ = std::fs::remove_file(&path);
     result
 }
 
-#[cfg(unix)]
 async fn reopen_server_sessions(state: Arc<ServerState>, shutdown: watch::Receiver<bool>) {
     if let Err(error) = restore_owned_sessions(&state, &shutdown).await {
         eprintln!(
@@ -155,7 +181,6 @@ async fn reopen_server_sessions(state: Arc<ServerState>, shutdown: watch::Receiv
     }
 }
 
-#[cfg(unix)]
 fn initialize_server_state(
     settings: &ServerSettings,
     host_id: &JsString,
@@ -198,7 +223,6 @@ fn initialize_server_state(
 }
 
 /// The hub this server runs when `server.hub` names this host, relaying hub events to clients.
-#[cfg(unix)]
 fn create_server_hub(
     settings: &ServerSettings,
     host_id: &JsString,
@@ -226,7 +250,6 @@ fn create_server_hub(
 
 type SpokeLinkTask = (watch::Sender<bool>, JoinHandle<()>);
 
-#[cfg(unix)]
 fn launch_configured_spoke(
     settings: &ServerSettings,
     host_id: &JsString,
@@ -257,9 +280,20 @@ fn launch_configured_spoke(
     start_spoke_link(command, hello, Arc::clone(state), Arc::clone(clients), requester).map(Some)
 }
 
-#[cfg(not(unix))]
-async fn run_server(_find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> Result<(), JsString> {
-    Err(JsString::from("pi server requires Unix domain sockets"))
+#[cfg(windows)]
+fn register_shutdown_signal() -> Result<impl std::future::Future<Output = ()>, JsString> {
+    use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close};
+    let registration_error = |error: io::Error| JsString::from(format!("pi server: console handler: {error}"));
+    let mut interrupt = ctrl_c().map_err(registration_error)?;
+    let mut stop = ctrl_break().map_err(registration_error)?;
+    let mut close = ctrl_close().map_err(registration_error)?;
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = stop.recv() => {}
+            _ = close.recv() => {}
+        }
+    })
 }
 
 /// Global and untrusted-project settings for the daemon. Unreadable global settings fail here:
@@ -345,9 +379,8 @@ fn load_server_hub_command(server: Option<&JsObject>) -> Result<Option<Vec<JsStr
     }
 }
 
-#[cfg(unix)]
 async fn serve_until_shutdown(
-    listener: UnixListener,
+    listener: LocalListener,
     signal: impl std::future::Future<Output = ()>,
     state: Arc<ServerState>,
     clients: ServerClients,
@@ -374,7 +407,6 @@ async fn serve_until_shutdown(
     Ok(())
 }
 
-#[cfg(unix)]
 fn load_device_registry(
     settings: &ServerSettings,
     clients: &ServerClients,
@@ -389,7 +421,6 @@ fn load_device_registry(
         .map_err(|error| format!("could not load {}: {error}", path.join("devices.json").display()).into())
 }
 
-#[cfg(unix)]
 async fn bind_device_listener(settings: Option<&DeviceListenerSettings>) -> Result<Option<TcpListener>, JsString> {
     let Some(settings) = settings else { return Ok(None) };
     TcpListener::bind(settings.listen)
@@ -398,7 +429,6 @@ async fn bind_device_listener(settings: Option<&DeviceListenerSettings>) -> Resu
         .map_err(|error| format!("could not bind server.deviceListener at {}: {error}", settings.listen).into())
 }
 
-#[cfg(unix)]
 fn launch_device_listener(
     listener: Option<TcpListener>,
     state: &Arc<ServerState>,
@@ -431,7 +461,6 @@ fn register_shutdown_signal() -> Result<impl std::future::Future<Output = ()>, J
     })
 }
 
-#[cfg(unix)]
 async fn load_timer(state: Arc<ServerState>) {
     if state.hub.lock().expect("server hub lock").is_none() {
         return;
@@ -452,7 +481,6 @@ async fn load_timer(state: Arc<ServerState>) {
     }
 }
 
-#[cfg(unix)]
 async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>) {
     let processes = workers
         .lock()
@@ -468,7 +496,6 @@ async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>
     }
 }
 
-#[cfg(unix)]
 pub(super) fn broadcast(clients: &ServerClients, subscription: Subscription, frames: &[JsValue]) {
     let clients = clients.lock().expect("server clients lock").clone();
     for client in clients {
@@ -485,7 +512,6 @@ pub(super) fn broadcast(clients: &ServerClients, subscription: Subscription, fra
     }
 }
 
-#[cfg(unix)]
 fn hub_event_scope(frame: &JsValue) -> Option<Subscription> {
     let kind = frame.get("type").and_then(JsValue::as_string)?;
     match encode_node_utf8(kind).as_str() {
@@ -506,7 +532,6 @@ fn hub_event_scope(frame: &JsValue) -> Option<Subscription> {
     }
 }
 
-#[cfg(unix)]
 pub(super) async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
     if !*shutdown.borrow() {
         let _ = shutdown.changed().await;
@@ -519,7 +544,6 @@ fn socket_fs_error(operation: &str, path: &Path, error: &std::io::Error) -> JsSt
     pi_js_compat::node_fs::node_fs_error(error, operation, &path)
 }
 
-#[cfg(unix)]
 fn unix_socket_connect_error(path: &Path, error: &std::io::Error) -> JsString {
     let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
     pi_js_compat::node_fs::node_unix_connect_error(error, &path)

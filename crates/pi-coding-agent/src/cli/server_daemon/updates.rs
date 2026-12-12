@@ -19,7 +19,6 @@ pub(super) struct UpdateSnapshots {
     pub(super) push: LocalPushTriggers,
 }
 
-#[cfg(unix)]
 pub(super) fn create_update_publisher(
     workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
     clients: ServerClients,
@@ -35,7 +34,6 @@ pub(super) fn create_update_publisher(
     })
 }
 
-#[cfg(unix)]
 pub(super) fn publish_updates(
     workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
     clients: &ServerClients,
@@ -72,7 +70,6 @@ pub(super) fn publish_updates(
     Ok(())
 }
 
-#[cfg(unix)]
 pub(super) fn request_local_pushes(
     push: &PushNotifier,
     triggers: &mut LocalPushTriggers,
@@ -90,7 +87,6 @@ pub(super) fn request_local_pushes(
     Ok(())
 }
 
-#[cfg(unix)]
 pub(super) fn session_update_events(
     published: &mut PublishedSessions,
     current: UpdateSnapshot,
@@ -183,7 +179,6 @@ mod session_update_tests {
     }
 }
 
-#[cfg(unix)]
 pub(super) fn question_update_events(
     previous: &UpdateSnapshot,
     current: &UpdateSnapshot,
@@ -208,7 +203,6 @@ pub(super) fn question_update_events(
     events
 }
 
-#[cfg(unix)]
 pub(super) fn changed_update_events(
     previous: &UpdateSnapshot,
     current: &UpdateSnapshot,
@@ -225,7 +219,6 @@ pub(super) fn changed_update_events(
     events
 }
 
-#[cfg(unix)]
 pub(super) fn next_revision_event(
     revision: &mut u64,
     event_type: &str,
@@ -240,7 +233,6 @@ pub(super) fn next_revision_event(
     ])
 }
 
-#[cfg(unix)]
 pub(super) fn collect_update_snapshots(
     workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
     remote: &[JsValue],
@@ -265,7 +257,6 @@ pub(super) fn collect_update_snapshots(
     ))
 }
 
-#[cfg(unix)]
 pub(super) async fn update_timer(state: Arc<ServerState>) {
     let first_tick = tokio::time::Instant::now() + UPDATE_INTERVAL;
     let mut interval = tokio::time::interval_at(first_tick, UPDATE_INTERVAL);

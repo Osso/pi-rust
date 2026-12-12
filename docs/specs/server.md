@@ -23,7 +23,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 ### Native Windows spoke (2026-12-12)
 
 - Native Windows targets headless workers. Interactive terminal startup reports that raw mode is unavailable. Worker children use Windows process handles for cancellation, not Unix signals. Files created in a private profile inherit directory permissions.
-- [ ] Run the server and RPC workers natively without WSL. Connect to the hub through `server.hubCommand` using the same JSONL frames as Unix.
+- [ ] Run `pi server`, `pi server --stdio`, `pi server --link` and RPC workers natively without WSL. Handle console interrupt, break and close. Reject configured cross-user federation on Windows. Connect to the hub through `server.hubCommand` using the same JSONL frames as Unix.
 - [ ] Resolve relative Windows worker paths against the selected cwd. Accept either separator, preserve drive and UNC roots, and distinguish hard links by file identity (`windows_paths`).
 - [ ] Verify a routed tool worker and a remote subagent that returns a result to its parent. Use private test data and a separate hub, not the running user service.
 - Windows file tools use native file handles. Detached payload launch must fail before execution when the runner cannot persist identity before releasing the payload.

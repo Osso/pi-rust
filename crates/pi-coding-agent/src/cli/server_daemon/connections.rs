@@ -2,9 +2,8 @@
 
 use super::*;
 
-#[cfg(unix)]
 pub(super) async fn serve_connection(
-    socket: UnixStream,
+    socket: LocalStream,
     state: Arc<ServerState>,
     clients: ServerClients,
     mut shutdown: watch::Receiver<bool>,
@@ -36,7 +35,6 @@ pub(super) async fn serve_connection(
     finish_connection_writer(writer_task, outcome, wait_for_shutdown(&mut shutdown)).await;
 }
 
-#[cfg(unix)]
 pub(super) fn log_connection_exit(outcome: &ConnectionExit) {
     match outcome {
         ConnectionExit::Read(Err(error)) => eprintln!("pi server connection: {}", encode_node_utf8(error)),
@@ -56,7 +54,6 @@ pub(super) struct SocketLink {
     pub(super) pings: Option<JoinHandle<()>>,
 }
 
-#[cfg(unix)]
 pub(super) fn release_connection(
     mut link: SocketLink,
     client: &SharedClient,
@@ -80,7 +77,6 @@ pub(super) fn release_connection(
     (state.publish_updates)();
 }
 
-#[cfg(unix)]
 pub(super) async fn finish_connection_writer(
     mut writer_task: JoinHandle<Result<(), FrameWriteFailure>>,
     outcome: ConnectionExit,
@@ -110,7 +106,6 @@ pub(super) enum ConnectionExit {
     Shutdown,
 }
 
-#[cfg(unix)]
 pub(super) fn create_socket_client(
     output: &FrameWriteQueue,
     state: &ServerState,
@@ -119,7 +114,6 @@ pub(super) fn create_socket_client(
     create_client(queue_frame_sender(output), state, clients)
 }
 
-#[cfg(unix)]
 pub(in crate::cli) fn create_client(send: ClientSend, state: &ServerState, clients: &ServerClients) -> SharedClient {
     let hub_client = state
         .hub
@@ -138,7 +132,6 @@ pub(in crate::cli) fn create_client(send: ClientSend, state: &ServerState, clien
     client
 }
 
-#[cfg(unix)]
 pub(super) fn queue_frame_sender(output: &FrameWriteQueue) -> ClientSend {
     let output = output.clone();
     Arc::new(move |frame| {
@@ -146,9 +139,8 @@ pub(super) fn queue_frame_sender(output: &FrameWriteQueue) -> ClientSend {
     })
 }
 
-#[cfg(unix)]
 pub(super) async fn read_socket_frames(
-    mut reader: tokio::net::unix::OwnedReadHalf,
+    mut reader: OwnedReadHalf,
     output: FrameWriteQueue,
     client: SharedClient,
     state: Arc<ServerState>,
@@ -173,7 +165,6 @@ pub(super) async fn read_socket_frames(
     }
 }
 
-#[cfg(unix)]
 pub(super) fn dispatch_socket_frame(
     decoded: DecodedFrame,
     output: &FrameWriteQueue,
@@ -201,7 +192,6 @@ pub(super) fn dispatch_socket_frame(
     ControlFlow::Continue(())
 }
 
-#[cfg(unix)]
 pub(super) fn dispatch_link_frame(
     frame: &JsValue,
     state: &ServerState,
@@ -241,7 +231,6 @@ pub(super) fn dispatch_link_frame(
     }
 }
 
-#[cfg(unix)]
 pub(super) fn receive_link_load(frame: &JsValue, state: &ServerState, token: &HubLinkToken) {
     let Some(load) = parse_load(frame.get("load")) else {
         let value = frame.get("load").map_or_else(|| "undefined".into(), stringify_lossless);
@@ -253,7 +242,6 @@ pub(super) fn receive_link_load(frame: &JsValue, state: &ServerState, token: &Hu
     }
 }
 
-#[cfg(unix)]
 pub(super) fn accept_socket_link(
     frame: &JsValue,
     output: &FrameWriteQueue,
@@ -284,7 +272,6 @@ pub(super) fn accept_socket_link(
     }
 }
 
-#[cfg(unix)]
 pub(super) fn invalid_json_response() -> JsValue {
     frame_object([
         ("type", JsValue::String("response".into())),
@@ -299,7 +286,6 @@ pub(super) fn invalid_json_response() -> JsValue {
     ])
 }
 
-#[cfg(unix)]
 pub(super) fn register_link(
     frame: &JsValue,
     output: &FrameWriteQueue,
@@ -338,7 +324,6 @@ pub(super) fn register_link(
     Some((link, host_id.clone()))
 }
 
-#[cfg(unix)]
 pub(super) fn validate_link_hello<'a>(
     frame: &'a JsValue,
     hub_host_id: &JsString,
@@ -363,7 +348,6 @@ pub(super) fn validate_link_hello<'a>(
     Ok((host_id, server_instance_id, home))
 }
 
-#[cfg(unix)]
 pub(super) fn reject_link_hello(
     output: &FrameWriteQueue,
     code: &str,
@@ -383,7 +367,6 @@ pub(super) fn reject_link_hello(
     None
 }
 
-#[cfg(unix)]
 pub(in crate::cli) fn release_protocol_client(client: &SharedClient, state: &ServerState, clients: &ServerClients) {
     clients
         .lock()

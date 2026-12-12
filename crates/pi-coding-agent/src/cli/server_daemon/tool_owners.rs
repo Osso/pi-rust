@@ -4,7 +4,6 @@ use super::*;
 
 pub(super) const OWNER_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[cfg(unix)]
 pub(super) async fn tool_owner_timer(
     state: Arc<ServerState>,
     host_id: JsString,

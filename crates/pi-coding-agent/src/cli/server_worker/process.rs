@@ -23,6 +23,7 @@ pub async fn start_worker(
     let executable = mapped.map_or(default_executable, |(path, _)| path);
     let mut command = Command::new(executable);
     // current_exe resolves the libexec/pi-rust/pi symlink to bin/pi-rust on Linux.
+    #[cfg(unix)]
     if mapped.is_some() || executable.ends_with("pi-rust") {
         command.arg0("pi-rpc");
     }
@@ -97,6 +98,16 @@ pub(super) fn record_worker_process(worker: &SharedWorker, child: &Child) {
         .and_then(|pid| crate::core::runtime_process::read_process_identity(pid).ok());
 }
 
+#[cfg(windows)]
+pub(super) fn worker_spawn_diagnostic(
+    error: &std::io::Error,
+    program: &JsString,
+    _mapped: Option<MappedLaunch>,
+) -> Result<JsString, JsString> {
+    Err(pi_js_compat::node_fs::node_spawn_error_record(error, program).message)
+}
+
+#[cfg(unix)]
 /// Ok supplies stderr for the pending get_state reply; Err fails startup directly.
 pub(super) fn worker_spawn_diagnostic(
     error: &std::io::Error,

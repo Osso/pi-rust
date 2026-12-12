@@ -32,6 +32,7 @@ mod server_devices;
 mod server_federation;
 pub mod server_hub;
 pub mod server_hub_requests;
+#[cfg(unix)]
 pub mod server_launch;
 pub mod server_link_heartbeat;
 pub mod server_list_directory;
@@ -51,7 +52,6 @@ pub mod server_session_admin;
 pub mod server_session_agents;
 #[cfg(target_os = "linux")]
 mod server_session_grants;
-#[cfg(unix)]
 pub mod server_spoke_link;
 pub mod server_worker;
 pub mod session_picker;

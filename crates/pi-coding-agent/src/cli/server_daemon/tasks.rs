@@ -3,7 +3,6 @@
 use super::*;
 
 /// The daemon's state before its socket is bound, with what its background tasks start from.
-#[cfg(unix)]
 pub(super) struct PreparedDaemon {
     pub(super) state: Arc<ServerState>,
     pub(super) clients: ServerClients,
@@ -13,7 +12,6 @@ pub(super) struct PreparedDaemon {
     pub(super) push_task: Option<JoinHandle<()>>,
 }
 
-#[cfg(unix)]
 pub(super) fn prepare_daemon(
     mut settings: ServerSettings,
     host_id: JsString,
@@ -41,12 +39,11 @@ pub(super) fn prepare_daemon(
     })
 }
 
-#[cfg(unix)]
 impl PreparedDaemon {
     /// Starts every background task beside the accept loop; the sender signals their shutdown.
     pub(super) async fn start_tasks(
         self,
-        bind_worker: &Path,
+        #[cfg(unix)] bind_worker: &Path,
         device_socket: Option<TcpListener>,
     ) -> Result<(watch::Sender<bool>, DaemonTasks), JsString> {
         #[cfg(target_os = "linux")]
@@ -65,6 +62,7 @@ impl PreparedDaemon {
             self.push_task,
         );
         let spoke_link = launch_configured_spoke(&self.settings, &self.host_id, &self.state, &self.clients)?;
+        #[cfg(unix)]
         let federation = launch_configured_federation(
             self.settings.federation,
             self.host_id,
@@ -77,6 +75,7 @@ impl PreparedDaemon {
             #[cfg(target_os = "linux")]
             attestation,
             devices,
+            #[cfg(unix)]
             federation,
             spoke_link,
         };
@@ -84,13 +83,11 @@ impl PreparedDaemon {
     }
 }
 
-#[cfg(unix)]
 pub(super) struct DaemonTasks {
     pub(super) links: LinkTasks,
     pub(super) sessions: SessionTasks,
 }
 
-#[cfg(unix)]
 impl DaemonTasks {
     pub(super) async fn stop(self) {
         self.links.stop().await;
@@ -99,16 +96,15 @@ impl DaemonTasks {
 }
 
 /// Listeners and links to other processes and machines.
-#[cfg(unix)]
 pub(super) struct LinkTasks {
     #[cfg(target_os = "linux")]
     pub(super) attestation: Option<JoinHandle<()>>,
     pub(super) devices: Option<JoinHandle<()>>,
+    #[cfg(unix)]
     pub(super) federation: Option<JoinHandle<()>>,
     pub(super) spoke_link: Option<SpokeLinkTask>,
 }
 
-#[cfg(unix)]
 impl LinkTasks {
     async fn stop(self) {
         #[cfg(target_os = "linux")]
@@ -119,6 +115,7 @@ impl LinkTasks {
         if let Some(task) = self.devices {
             let _ = task.await;
         }
+        #[cfg(unix)]
         if let Some(task) = self.federation {
             let _ = task.await;
         }
@@ -130,7 +127,6 @@ impl LinkTasks {
 }
 
 /// Timers, session restore, and crash restarts.
-#[cfg(unix)]
 pub(super) struct SessionTasks {
     pub(super) update: JoinHandle<()>,
     pub(super) push: Option<JoinHandle<()>>,
@@ -140,7 +136,6 @@ pub(super) struct SessionTasks {
     pub(super) crash_restart: JoinHandle<()>,
 }
 
-#[cfg(unix)]
 impl SessionTasks {
     fn start(
         state: &Arc<ServerState>,

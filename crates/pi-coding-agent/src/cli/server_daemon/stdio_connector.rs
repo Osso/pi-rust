@@ -2,9 +2,8 @@
 
 use super::*;
 
-#[cfg(unix)]
 pub(super) async fn run_stdio_connector(path: &Path) -> Result<(), JsString> {
-    let socket = UnixStream::connect(path)
+    let socket = LocalStream::connect(path)
         .await
         .map_err(|error| unix_socket_connect_error(path, &error))?;
     relay_connector_stdio(socket)
@@ -40,9 +39,8 @@ pub(super) fn connector_stdin_is_file(stdin: &io::Stdin) -> io::Result<bool> {
     ) && !stdin.is_terminal())
 }
 
-#[cfg(unix)]
 pub(super) async fn copy_connector_streams(
-    socket: UnixStream,
+    socket: LocalStream,
     stdin: mpsc::Receiver<io::Result<Vec<u8>>>,
     file_stdin: bool,
 ) -> io::Result<()> {
@@ -72,7 +70,6 @@ pub(super) async fn copy_connector_streams(
     }
 }
 
-#[cfg(unix)]
 pub(super) async fn copy_connector_input(
     mut stdin: mpsc::Receiver<io::Result<Vec<u8>>>,
     writer: &mut OwnedWriteHalf,
@@ -134,7 +131,29 @@ pub(super) fn wait_for_connector_stdin(stdin: BorrowedFd<'_>, cancel: BorrowedFd
     }
 }
 
-#[cfg(not(unix))]
-pub(super) async fn run_stdio_connector(_path: &Path) -> Result<(), JsString> {
-    Err(JsString::from("pi server requires Unix domain sockets"))
+/// The connector is a standalone process. A blocking stdin read must not keep
+/// the Tokio runtime alive after the daemon closes its end of the pipe.
+#[cfg(windows)]
+async fn relay_connector_stdio(socket: LocalStream) -> io::Result<()> {
+    let (sender, receiver) = mpsc::channel(1);
+    std::thread::Builder::new()
+        .name("pi-connector-stdin".into())
+        .spawn(move || {
+            use std::io::Read;
+            let mut stdin = io::stdin().lock();
+            let mut buffer = [0; 8192];
+            loop {
+                let chunk = match stdin.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(count) => Ok(buffer[..count].to_vec()),
+                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(error) => Err(error),
+                };
+                let failed = chunk.is_err();
+                if sender.blocking_send(chunk).is_err() || failed {
+                    break;
+                }
+            }
+        })?;
+    copy_connector_streams(socket, receiver, false).await
 }
