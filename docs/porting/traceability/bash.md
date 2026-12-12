@@ -81,7 +81,7 @@ Child envp order is the [accepted runtime gap](child-process.md#accepted-runtime
 
 ## POSIX literal-backslash executable lookup
 
-`bash-posix-shell-path-red.log` compares actual frozen/native execution with the same `back\\slash` filename in cwd and PATH, each printing distinct bytes. Frozen POSIX spawn selects PATH; native incorrectly treated backslash as a separator and selected cwd. The private resolver now treats only `/` as a POSIX separator. GREEN in `bash-posix-shell-path-green.log`, alongside stdin timeout/abort2 and successful transport. Legacy-WSL stdin success fixture explicitly places its literal executable filename on PATH instead of relying on the erroneous cwd shortcut. This preserves its success assertion using the actual frozen lookup contract. Windows platform handling remains the approved gap. `2489c5d7` plus parentde659be4 merged0b74c75d: workspace0errors/0warnings, ownedbashclippy0/global1075 remain (`bash-posix-workspace.*`, `bash-posix-clippy.*`). Format0 and changed-line Rust readability clean; no TS changes. Inventory PASS686/186679,403done/19gap/87partial/177todo (`bash-posix-inventory.log`).
+On POSIX, only `/` is a path separator. A shell name such as `back\slash` uses `PATH` lookup, not a direct lookup in the working directory. The native regression in `crates/pi-coding-agent/tests/bash_stdin_lifetime.rs` runs an isolated child with executables of that name in the working directory and in a separate `PATH` directory. The two executables emit distinct output; the test requires output from the `PATH` copy. The earlier oracle comparison is retired.
 
 ## Durable descriptor close and precedence
 
@@ -91,9 +91,9 @@ No existing safe native injection boundary was found. Per the approved scope, st
 
 ## Stdin backpressure and cancellation ordering
 
-Frozen `bash.ts:153–156` queues `child.stdin.end(command)` and explicitly ignores pipe errors; timeout/abort setup follows without awaiting pipe drainage. Valid `bash-stdin-lifetime-red.log` uses an actual non-reading shell and200k stdin: source rejects timeout:0.05 while native wrongly waits for the shell to exit and returns0. Native now owns one asynchronous stdin-write task, preserving the source error-ignore policy and enabling timeout/abort observation immediately. No queue/framework or new callback introduced.
+Local Bash writes the command to stdin asynchronously and ignores stdin pipe errors. It does not wait for the write to finish before it can act on timeout or abort.
 
-`differential_bash_stdin_lifetime` compares real frozen/native shell processes for timeout and abort; both must kill the process group before its delayed `late` output, not merely eventually return a matching error. Child probes have3s bounds; `bash-stdin-lifetime-green.log` GREEN2 histories plus retained successful stdin transport. This tests the source's unguarded legacy-WSL-path transport recognition on POSIX, not a claim of Windows platform execution support. Integration evidence is recorded in the [descriptor checkpoint](#durable-descriptor-close-and-precedence); unchanged successful transport still passes.
+The native regression in `crates/pi-coding-agent/tests/bash_stdin_lifetime.rs` runs the legacy stdin transport in an isolated POSIX child. The shell shim reads one line, then holds stdin open without reading the rest. The timeout and abort cases each require the process group to stop before the shim can emit delayed output. Returning the expected error alone is not sufficient. The earlier oracle comparison is retired.
 
 ## Runner activation failure and completion controls
 

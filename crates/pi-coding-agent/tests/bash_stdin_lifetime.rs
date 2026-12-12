@@ -1,71 +1,104 @@
+#![cfg(unix)]
+
 use pi_coding_agent::core::tools::bash::{BashExecOptions, BashOperations, create_local_bash_operations};
 use pi_js_compat::abort::AbortController;
-use pi_js_compat::js_json as json;
-use pi_js_compat::js_json::{self, JsString};
+use pi_js_compat::js_json::JsString;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+const STDIN_SHELL: &str = r"C:\Windows\System32\bash.exe";
+const PATH_SHELL: &str = r"back\slash";
+
+// The custom shell must exist relative to the process cwd, not just the command cwd.
+fn run_stdin_child(mode: &str, stdin_path: &std::path::Path, cwd: &std::path::Path) {
+    let child = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "stdin_write_child", "--nocapture"])
+        .current_dir(cwd)
+        .env("PI_STDIN_MODE", mode)
+        .env("PI_STDIN_PATH", stdin_path)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.lines().any(|line| line == "STDIN_OK"),
+        "{mode}: {child:?}"
+    );
+}
+
+fn run_blocked_stdin_child(mode: &str) {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path();
+    shared_executable_script::write_executable_script(
+        &cwd.join(STDIN_SHELL),
+        "#!/bin/sh\nIFS= read -r line\nprintf '%s' \"$line\"\n/bin/sleep 6\nprintf 'late\\n'\n",
+    );
+    run_stdin_child(mode, cwd, cwd);
+}
+
 #[test]
+fn stdin_timeout_cancels_blocked_shell_before_late_output() {
+    run_blocked_stdin_child("timeout");
+}
+
+#[test]
+fn stdin_abort_cancels_blocked_shell_before_late_output() {
+    run_blocked_stdin_child("abort");
+}
+
+#[test]
+fn path_shell_lookup_prefers_path_over_cwd() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path();
+    let bin = cwd.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    shared_executable_script::write_executable_script(&cwd.join(PATH_SHELL), "#!/bin/sh\nprintf from-cwd\n");
+    shared_executable_script::write_executable_script(&bin.join(PATH_SHELL), "#!/bin/sh\nprintf from-path\n");
+    run_stdin_child("path", &bin, cwd);
+}
+
+#[tokio::test]
 #[ignore = "isolated real shell stdin process"]
-fn stdin_write_child() {
+async fn stdin_write_child() {
     let mode = std::env::var("PI_STDIN_MODE").unwrap();
-    let shell = JsString::from(if mode == "path" {
-        "back\\slash"
+    let path = JsString::from(std::env::var("PI_STDIN_PATH").unwrap());
+    let (shell, command) = if mode == "path" {
+        (PATH_SHELL, "probe".to_owned())
     } else {
-        "C:\\Windows\\System32\\bash.exe"
-    });
-    let command = if mode == "path" {
-        "probe".into()
-    } else {
-        "x".repeat(200_000)
+        // The shim echoes the first line but leaves more than a pipeful unread.
+        (STDIN_SHELL, format!("ready\n{}", "x".repeat(200_000)))
     };
     let cwd = pi_js_compat::process_cwd::cwd().unwrap();
-    let runtime = tokio::runtime::Runtime::new().unwrap();
     let controller = AbortController::new();
-    let abort = mode == "abort";
+    let abort_on_output = mode == "abort";
     let data = Arc::new(Mutex::new(Vec::new()));
     let capture = data.clone();
-    let result = runtime.block_on(async {
-        if abort {
-            let controller = controller.clone();
-            tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+    let options = BashExecOptions {
+        signal: Some(controller.signal()),
+        on_data: Arc::new(move |bytes| {
+            capture.lock().unwrap().extend_from_slice(bytes);
+            if abort_on_output {
                 controller.abort(None);
-            });
-        }
-        create_local_bash_operations(Some(&shell))
-            .exec(
-                &command.into(),
-                &cwd,
-                BashExecOptions {
-                    on_data: Arc::new(move |bytes| {
-                        capture.lock().unwrap().extend_from_slice(bytes);
-                        Ok(())
-                    }),
-                    signal: Some(controller.signal()),
-                    timeout: if mode == "timeout" { Some(0.05) } else { None },
-                    env: Some(
-                        [(
-                            JsString::from("PATH"),
-                            Some(JsString::from(std::env::var("PI_STDIN_PATH").unwrap())),
-                        )]
-                        .into(),
-                    ),
-                    detach: None,
-                },
-            )
-            .await
-    });
-    let result = match result {
-        Ok(value) => json!({"ok":true,"value":{"exitCode":value.exit_code}}),
-        Err(error) => json!({"ok":false,"error":error.message}),
+            }
+            Ok(())
+        }),
+        timeout: (mode == "timeout").then_some(1.0),
+        env: Some([("PATH".into(), Some(path))].into()),
+        detach: None,
     };
-    println!(
-        "STDIN_RESULT:{}",
-        js_json::stringify_lossless(
-            &json!({"result":result,"data":data.lock().unwrap().clone(),"artifactExists":false})
-        )
-    );
+    let operations = create_local_bash_operations(Some(&shell.into()));
+    let result = tokio::time::timeout(Duration::from_secs(4), operations.exec(&command.into(), &cwd, options))
+        .await
+        .expect("shell did not stop before delayed output");
+    let output = data.lock().unwrap();
+    if mode == "path" {
+        assert_eq!(result.unwrap().exit_code, Some(0.0));
+        assert_eq!(&*output, b"from-path");
+    } else {
+        let expected = if abort_on_output { "aborted" } else { "timeout:1" };
+        assert_eq!(result.unwrap_err().message, expected);
+        assert_eq!(&*output, b"ready");
+    }
+    println!("STDIN_OK");
 }
 
 // Shared support is compiled once per integration target.
