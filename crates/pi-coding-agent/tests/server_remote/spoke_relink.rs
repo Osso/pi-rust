@@ -19,7 +19,7 @@ struct LinkedPair {
     spoke_client: Client,
     watcher: Client,
     prompt: tokio::task::JoinHandle<Value>,
-    _hub_machine: Machine,
+    hub_machine: Machine,
 }
 
 impl LinkedPair {
@@ -47,7 +47,7 @@ impl LinkedPair {
             spoke_client,
             watcher,
             prompt,
-            _hub_machine: hub_machine,
+            hub_machine,
         }
     }
 
@@ -139,6 +139,48 @@ async fn a_remote_child_that_settles_while_its_spoke_is_unlinked_still_reports_i
     woken
         .respond(Some("The child finished."), "end_turn", json!({"reason":"done"}))
         .await;
+    pair.finish().await;
+}
+
+/// Failure to read the parent's grant directory must not leave a completed child in the
+/// spoke's restart manifest. Only the spoke owns the worker and its restore record.
+#[tokio::test]
+async fn a_completed_child_stops_even_when_local_grant_cleanup_fails() {
+    let mut pair = LinkedPair::prompting_parent().await;
+    let spawn = json!({"prompt":format!("{CHILD_MARK} work"), "host":SPOKE, "cwd":pair.spoke_machine.path("work")});
+    pair.model.next().await.respond(None, "spawn_agent", spawn).await;
+    let (after_spawn, child) = parent_and_child(&mut pair.model).await;
+    after_spawn
+        .respond(Some("The child is working."), "end_turn", json!({"reason":"waiting"}))
+        .await;
+    let manifest = pair.spoke_machine.path("agent/server-sessions.json");
+    let records = || serde_json::from_slice::<Vec<Value>>(&std::fs::read(&manifest).unwrap()).unwrap();
+    let running = records();
+    assert_eq!(running.len(), 1);
+    let id = running[0]["sessionId"].as_str().unwrap();
+    std::fs::write(pair.hub_machine.path("agent/remote-grants-issued"), "not a directory").unwrap();
+    child
+        .respond(Some("CHILD-DONE"), "end_turn", json!({"reason":"done"}))
+        .await;
+    let woken = pair.model.next().await;
+    assert!(is_parent(&woken) && woken.body["messages"].to_string().contains("CHILD-DONE"));
+    woken
+        .respond(Some("The child finished."), "end_turn", json!({"reason":"done"}))
+        .await;
+
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    while !records().is_empty() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "completed child {id} still scheduled for restore"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let attach = pair
+        .spoke_client
+        .request("attach_session", json!({"sessionId":id, "mode":"observe"}))
+        .await;
+    assert_eq!(attach["error"]["code"], "not_running", "{attach}");
     pair.finish().await;
 }
 

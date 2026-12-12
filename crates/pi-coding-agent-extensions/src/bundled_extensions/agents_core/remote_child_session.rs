@@ -276,7 +276,15 @@ impl RemoteChildSession {
     }
 
     async fn revoke_grants_and_stop_worker(&self) -> Result<(), JsString> {
-        revoke_child_grants(&self.host, &self.session_id)?;
+        if let Err(error) = revoke_child_grants(&self.host, &self.session_id) {
+            eprintln!(
+                "Failed to revoke grants for remote child {} (session {} on {}): {}",
+                encode_node_utf8(&self.agent_id),
+                encode_node_utf8(&self.session_id),
+                encode_node_utf8(&self.host),
+                encode_node_utf8(&error)
+            );
+        }
         self.hub()
             .request(
                 "stop_session",
