@@ -453,7 +453,8 @@ impl DurableOutputPoller {
 }
 
 fn poll_durable_output(path: &JsString, offset: &AtomicU64, on_data: &BashDataCallback) -> Result<(), CallbackError> {
-    let bytes = std::fs::read(encode_node_utf8(path)).map_err(|error| {
+    let start = offset.load(Ordering::SeqCst);
+    let bytes = read_durable_suffix(path, start).map_err(|error| {
         CallbackError::from(pi_js_compat::node_error::NativeNodeError::from(
             pi_js_compat::node_fs::node_read_error_record(
                 &error,
@@ -462,19 +463,22 @@ fn poll_durable_output(path: &JsString, offset: &AtomicU64, on_data: &BashDataCa
             ),
         ))
     })?;
-    loop {
-        let current = offset.load(Ordering::SeqCst);
-        let length = bytes.len() as u64;
-        if length <= current {
-            return Ok(());
-        }
-        if offset
-            .compare_exchange(current, length, Ordering::SeqCst, Ordering::SeqCst)
-            .is_ok()
-        {
-            return on_data(&bytes[current as usize..]);
-        }
+    // A concurrent detach poll can claim part or all of this suffix during the read.
+    let end = start + bytes.len() as u64;
+    let claimed = offset.fetch_max(end, Ordering::SeqCst);
+    if claimed >= end {
+        return Ok(());
     }
+    on_data(&bytes[(claimed - start) as usize..])
+}
+
+fn read_durable_suffix(path: &JsString, start: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(encode_node_utf8(path))?;
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 async fn wait_for_bash_timeout(deadline: Option<tokio::time::Instant>, handle: Option<&BashTimeoutHandle>) -> bool {
@@ -623,4 +627,62 @@ fn forward_bash_stream_chunks(chunks: [Vec<u8>; 2], on_data: &BashDataCallback) 
         }
     }
     Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod durable_output_poll_tests {
+    use super::*;
+    use std::io::Write;
+
+    const FORWARDED: u64 = 8 * 1024 * 1024;
+
+    fn thread_read_bytes() -> (u64, u64) {
+        let counters = std::fs::read_to_string("/proc/thread-self/io").unwrap();
+        let line = counters.lines().find_map(|line| line.strip_prefix("rchar: "));
+        (line.unwrap().parse().unwrap(), counters.len() as u64)
+    }
+
+    fn append(path: &std::path::Path, bytes: &[u8]) {
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(bytes).unwrap();
+    }
+
+    /// r152: every poll re-read the whole durable output file, so each second cost IO equal to
+    /// all output so far. Only bytes after the forwarded offset may be read and forwarded.
+    #[test]
+    fn poll_durable_output_reads_only_bytes_after_the_forwarded_offset() {
+        let dir = tempfile::tempdir().unwrap();
+        let file_path = dir.path().join("output.log");
+        // Sparse: an already-forwarded 8 MiB prefix that takes no disk space.
+        std::fs::File::create(&file_path).unwrap().set_len(FORWARDED).unwrap();
+        let path = JsString::from(file_path.to_str().unwrap());
+        let offset = AtomicU64::new(FORWARDED);
+        let calls = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+        let sink = Arc::clone(&calls);
+        let on_data: BashDataCallback = Arc::new(move |bytes: &[u8]| {
+            sink.lock().unwrap().push(bytes.to_vec());
+            Ok(())
+        });
+
+        let tail = b"tail\n";
+        append(&file_path, tail);
+        let (before, sample_size) = thread_read_bytes();
+        poll_durable_output(&path, &offset, &on_data).unwrap();
+        poll_durable_output(&path, &offset, &on_data).unwrap();
+        let (after, _) = thread_read_bytes();
+        assert_eq!(after - before - sample_size, tail.len() as u64);
+        assert_eq!(offset.load(Ordering::SeqCst), FORWARDED + tail.len() as u64);
+
+        let suffix: Vec<u8> = (0..(1 << 20) + 17).map(|index| b'a' + (index % 26) as u8).collect();
+        append(&file_path, &suffix);
+        poll_durable_output(&path, &offset, &on_data).unwrap();
+
+        let calls = calls.lock().unwrap();
+        let lengths: Vec<usize> = calls.iter().map(Vec::len).collect();
+        assert_eq!(lengths, [tail.len(), suffix.len()]);
+        assert_eq!(calls[0], tail);
+        assert!(calls[1] == suffix, "suffix callback bytes differ");
+        let expected_offset = FORWARDED + (tail.len() + suffix.len()) as u64;
+        assert_eq!(offset.load(Ordering::SeqCst), expected_offset);
+    }
 }

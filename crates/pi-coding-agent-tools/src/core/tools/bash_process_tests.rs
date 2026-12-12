@@ -1,6 +1,72 @@
 use std::os::unix::process::CommandExt;
 use std::process::Command;
 
+/// The timer and the final detach poll must each deliver only the bytes the other has not sent.
+#[tokio::test]
+async fn durable_output_flushes_new_bytes_at_detach() {
+    use super::{
+        BashDetachOptions, BashDetachedResult, BashExecOptions, BashOperations, DetachedJobArtifacts,
+        LocalBashOperations,
+    };
+    use pi_js_compat::abort::AbortController;
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+
+    let root = tempfile::tempdir().unwrap();
+    let log = root.path().join("output.log");
+    let artifacts = DetachedJobArtifacts {
+        directory: root.path().to_str().unwrap().into(),
+        output_path: log.to_str().unwrap().into(),
+    };
+    let chunks = Arc::new(Mutex::new(Vec::new()));
+    let received = Arc::clone(&chunks);
+    let detach = AbortController::new();
+    let signal = detach.signal();
+    let (exit_tx, mut exit_rx) = tokio::sync::mpsc::unbounded_channel();
+    let options = BashExecOptions {
+        on_data: Arc::new(move |chunk| {
+            received.lock().unwrap().push(chunk.to_vec());
+            if chunk == b"ready" {
+                let mut file = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+                file.write_all(b"tail").unwrap();
+                detach.abort(None);
+            }
+            Ok(())
+        }),
+        timeout: Some(5.0),
+        signal: None,
+        env: None,
+        detach: Some(BashDetachOptions {
+            artifacts: Some(artifacts),
+            signal,
+            job_id: None,
+            adopt: Some(Arc::new(move |process| {
+                exit_tx.send(process.exit).unwrap();
+                Box::pin(async {
+                    Ok(BashDetachedResult {
+                        job_id: "job".into(),
+                        message: "detached".into(),
+                        log_path: None,
+                    })
+                })
+            })),
+        }),
+    };
+    let cwd = root.path().to_str().unwrap().into();
+    let result = LocalBashOperations::new()
+        .exec(
+            &"printf ready; i=0; while [ ! -f release ] && [ $i -lt 200 ]; do sleep 0.02; i=$((i+1)); done".into(),
+            &cwd,
+            options,
+        )
+        .await
+        .unwrap();
+    assert!(result.detached.is_some());
+    std::fs::write(root.path().join("release"), "").unwrap();
+    exit_rx.recv().await.unwrap().wait().await.unwrap();
+    assert_eq!(*chunks.lock().unwrap(), [b"ready".to_vec(), b"tail".to_vec()]);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn failed_preaborted_detach_activation_returns_before_reading_completion() {
     use super::BashDetachOptions;
