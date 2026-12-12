@@ -294,7 +294,12 @@ async fn get_tree_round_trips_a_long_linear_session_through_the_real_rpc_server(
     let dir = tempfile::tempdir().expect("temp dir");
     let home = dir.path().join("home");
     let cwd = dir.path().join("cwd");
-    std::fs::create_dir_all(&home).expect("home");
+    std::fs::create_dir_all(home.join("agent")).expect("agent directory");
+    std::fs::write(
+        home.join("agent/settings.json"),
+        r#"{"disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#,
+    )
+    .expect("disable memory hooks");
     std::fs::create_dir_all(&cwd).expect("cwd");
     let session = dir.path().join("deep.jsonl");
     let mut lines = vec![
