@@ -1,29 +1,22 @@
 //! Resident discovery and fresh-file preparation.
 
-#[cfg(unix)]
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
-#[cfg(unix)]
-use pi_js_compat::node_fs::exists_sync;
-use pi_js_compat::node_fs::{NodeFsError, NodePathArgumentError};
-#[cfg(unix)]
-use pi_js_compat::node_fs::{node_fs_error_record, node_path_argument_error};
+use pi_js_compat::node_fs::{
+    NodeFsError, NodePathArgumentError, exists_sync, node_fs_error_record, node_path_argument_error,
+};
 use serde::Serialize;
 use std::fmt;
-#[cfg(unix)]
 use std::fs;
 
-#[cfg(unix)]
 use super::runtime_process::is_pi_runtime_process_alive;
 use super::session_control_db::ControlDbError;
-#[cfg(unix)]
 use super::session_control_db::{
     RuntimeMailboxAddress, SessionMetadata, list_session_metadata, read_runtime_mailbox_listener,
     remove_session_metadata,
 };
 use super::session_manager::SessionInfo;
 use crate::utils::paths::PathError;
-#[cfg(unix)]
 use crate::utils::paths::{node_basename, node_dirname, node_join, node_resolve};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +25,6 @@ pub enum ResidentRole {
     Supervisor,
 }
 
-#[cfg(unix)]
 impl ResidentRole {
     fn as_str(self) -> &'static str {
         match self {
@@ -103,8 +95,6 @@ pub fn is_resident_session_identity(session_id: &JsString, session_path: &JsStri
 }
 
 /// Select a resident file without creating its contents, preserving any live listener.
-/// Unix-only preparation is an approved gap; the existing predicate remains cross-platform.
-#[cfg(unix)]
 pub fn prepare_resident_session_file(
     agent_dir: &JsString,
     role: ResidentRole,
@@ -133,7 +123,6 @@ pub fn prepare_resident_session_file(
     })
 }
 
-#[cfg(unix)]
 fn find_latest_suffixed_file(files: &[JsString], suffix: &JsString) -> Option<JsString> {
     files
         .iter()
@@ -143,7 +132,6 @@ fn find_latest_suffixed_file(files: &[JsString], suffix: &JsString) -> Option<Js
 }
 
 /// Deletes every matching session file except `retained_file`, together with its metadata.
-#[cfg(unix)]
 fn remove_stale_resident_files(
     control_db_path: &JsString,
     session_dir: &JsString,
@@ -159,7 +147,6 @@ fn remove_stale_resident_files(
     Ok(())
 }
 
-#[cfg(unix)]
 fn remove_missing_resident_metadata(
     control_db_path: &JsString,
     role: ResidentRole,
@@ -178,7 +165,6 @@ fn remove_missing_resident_metadata(
 }
 
 /// `readdirSync(..., { withFileTypes: true })` names decode lossily, in libuv byte order.
-#[cfg(unix)]
 fn matching_session_files(
     session_dir: &JsString,
     canonical_file: &JsString,
@@ -203,7 +189,6 @@ fn matching_session_files(
     Ok(matching)
 }
 
-#[cfg(unix)]
 fn find_live_resident_session_path(
     control_db_path: &JsString,
     role: ResidentRole,
@@ -241,23 +226,19 @@ fn find_live_resident_session_path(
     Ok(Some(node_join(session_dir.clone(), node_basename(&session_path))))
 }
 
-#[cfg(unix)]
 fn canonicalize_directory(path: &JsString) -> Result<std::path::PathBuf, ResidentSessionError> {
     fs::canonicalize(encode_node_utf8(path)).map_err(|error| filesystem_error(&error, "realpath", path))
 }
 
-#[cfg(unix)]
 fn is_resident_session_for_role(session: &SessionMetadata, role: ResidentRole) -> bool {
     session.id == *role.as_str() || has_path_segment(&session.session_path, &format!("{}-sessions", role.as_str()))
 }
 
-#[cfg(unix)]
 fn filesystem_error(error: &std::io::Error, syscall: &str, path: &JsString) -> ResidentSessionError {
     ResidentSessionError::Filesystem(node_fs_error_record(error, syscall, path))
 }
 
 /// `path.resolve`; a failing `process.cwd()` propagates.
-#[cfg(unix)]
 fn resolve_path(path: &JsString) -> Result<JsString, ResidentSessionError> {
     node_resolve("", path.clone()).map_err(ResidentSessionError::Path)
 }

@@ -4,11 +4,16 @@
 //! is reproduced here: `join(agentDir, "debug", `${pid}.sock`)`.
 
 use pi_ai::request::CallbackError;
-use std::io::{Read, Write};
+#[cfg(unix)]
+use std::io::Read;
+use std::io::Write;
 
 use pi_ai::request::BoxFuture;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
+#[cfg(unix)]
+use pi_js_compat::js_json::{JsValue, stringify_lossless};
+#[cfg(unix)]
 use pi_js_compat::node_fs::node_unix_connect_error;
 
 use crate::config::get_user_state_root;

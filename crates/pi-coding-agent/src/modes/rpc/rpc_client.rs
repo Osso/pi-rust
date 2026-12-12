@@ -31,6 +31,7 @@ pub use error::RpcClientError;
 
 pub use model_records::{ModelInfo, ModelReference};
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
+#[cfg(unix)]
 use rustix::process::Signal;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -163,8 +164,14 @@ impl<'de> serde::Deserialize<'de> for MaterializedSummary {
     }
 }
 
+#[cfg(unix)]
 type KillFn = Arc<dyn Fn(u32, Signal) -> std::io::Result<()> + Send + Sync>;
 
+/// Windows kill request; the wait task that owns the live child answers it.
+#[cfg(windows)]
+type KillRequest = oneshot::Sender<std::io::Result<()>>;
+
+#[cfg(unix)]
 fn kill_process(pid: u32, signal: Signal) -> std::io::Result<()> {
     let Some(pid) = rustix::process::Pid::from_raw(pid as i32) else {
         return Ok(());
@@ -212,7 +219,10 @@ impl StopCompletion {
 }
 
 struct ProcessHandle {
+    #[cfg(unix)]
     pid: u32,
+    #[cfg(windows)]
+    kill: mpsc::UnboundedSender<KillRequest>,
     generation: u64,
     exit: watch::Receiver<Option<ExitInfo>>,
 }
@@ -237,6 +247,7 @@ struct ClientInner {
     options: RpcClientOptions,
     sync: Mutex<SyncState>,
     process: tokio::sync::Mutex<ProcessState>,
+    #[cfg(unix)]
     kill: KillFn,
     next_generation: AtomicU64,
 }
@@ -342,11 +353,18 @@ impl Default for RpcClient {
 }
 
 impl RpcClient {
+    #[cfg(unix)]
     pub fn new(options: RpcClientOptions) -> Self {
         Self::with_kill(options, Arc::new(kill_process))
     }
 
-    fn with_kill(options: RpcClientOptions, kill: KillFn) -> Self {
+    /// Windows stops the owned child through its wait task, not by PID.
+    #[cfg(windows)]
+    pub fn new(options: RpcClientOptions) -> Self {
+        Self::with_kill(options)
+    }
+
+    fn with_kill(options: RpcClientOptions, #[cfg(unix)] kill: KillFn) -> Self {
         Self {
             inner: Arc::new(ClientInner {
                 options,
@@ -365,6 +383,7 @@ impl RpcClient {
                     next_listener_id: 0,
                 }),
                 process: tokio::sync::Mutex::new(ProcessState::default()),
+                #[cfg(unix)]
                 kill,
                 next_generation: AtomicU64::new(0),
             }),
@@ -494,13 +513,19 @@ impl RpcClient {
             return Ok(());
         }
 
+        #[cfg(unix)]
         self.signal_child(handle, Signal::TERM)
             .map_err(RpcClientError::Native)?;
+        #[cfg(windows)]
+        self.kill_child(handle).await;
         if wait_for_exit(&mut handle.exit, TERMINATE_TIMEOUT).await {
             return Ok(());
         }
+        #[cfg(unix)]
         self.signal_child(handle, Signal::KILL)
             .map_err(RpcClientError::Native)?;
+        #[cfg(windows)]
+        self.kill_child(handle).await;
         if wait_for_exit(&mut handle.exit, KILL_TIMEOUT).await {
             return Ok(());
         }
@@ -509,6 +534,21 @@ impl RpcClient {
         })
     }
 
+    /// Asks the wait task to terminate its owned child; Windows has no TERM, so both phases kill.
+    #[cfg(windows)]
+    async fn kill_child(&self, handle: &ProcessHandle) {
+        let (reply, result) = oneshot::channel();
+        // A closed channel means the wait task already reaped the child.
+        if handle.kill.send(reply).is_err() {
+            return;
+        }
+        if let Ok(Err(error)) = result.await {
+            let native = pi_js_compat::node_fs::node_stream_error_record(&error, "kill").into();
+            publish_process_error(&self.inner, handle.generation, native);
+        }
+    }
+
+    #[cfg(unix)]
     fn signal_child(
         &self,
         handle: &ProcessHandle,
@@ -637,5 +677,5 @@ impl Drop for RpcEventSubscription {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;

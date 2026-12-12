@@ -15,6 +15,7 @@ pub(super) struct SpawnedProcess {
     stdin: ChildStdin,
     stdout: tokio::process::ChildStdout,
     stderr: tokio::process::ChildStderr,
+    #[cfg(unix)]
     pid: u32,
 }
 
@@ -118,13 +119,13 @@ pub(super) fn spawn_process(options: &RpcClientOptions, stderr: String) -> Resul
     let stdin = child.stdin.take().expect("piped child stdin must exist");
     let stdout = child.stdout.take().expect("piped child stdout must exist");
     let stderr = child.stderr.take().expect("piped child stderr must exist");
-    let pid = child.id().expect("spawned child must have a pid");
     Ok(SpawnedProcess {
+        #[cfg(unix)]
+        pid: child.id().expect("spawned child must have a pid"),
         child,
         stdin,
         stdout,
         stderr,
-        pid,
     })
 }
 
@@ -152,14 +153,21 @@ pub(super) fn install_process(
     });
 
     let wait_inner = Arc::clone(inner);
+    #[cfg(windows)]
+    let (kill_sender, kill_receiver) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        let mut child = spawned.child;
-        let status = child.wait().await;
+        #[cfg(unix)]
+        let status = wait_child(spawned.child).await;
+        #[cfg(windows)]
+        let status = wait_child(spawned.child, kill_receiver).await;
         publish_exit(wait_inner, generation, exit_sender, status);
     });
 
     process.child = Some(ProcessHandle {
+        #[cfg(unix)]
         pid: spawned.pid,
+        #[cfg(windows)]
+        kill: kill_sender,
         generation,
         exit: exit_receiver,
     });
@@ -172,6 +180,28 @@ pub(super) fn install_process(
     ));
     process.reader = Some(reader);
     sync.stdin = Some(stdin_sender);
+}
+
+/// Unix signals the child by PID, so waiting needs no kill channel.
+#[cfg(unix)]
+async fn wait_child(mut child: tokio::process::Child) -> std::io::Result<std::process::ExitStatus> {
+    child.wait().await
+}
+
+/// Waits for the owned child and serves kill requests while it is still running.
+#[cfg(windows)]
+async fn wait_child(
+    mut child: tokio::process::Child,
+    mut kills: mpsc::UnboundedReceiver<KillRequest>,
+) -> std::io::Result<std::process::ExitStatus> {
+    loop {
+        tokio::select! {
+            status = child.wait() => return status,
+            Some(reply) = kills.recv() => {
+                let _ = reply.send(child.start_kill());
+            }
+        }
+    }
 }
 
 /// Removes a request's correlation when its awaiting future ends for any reason.
@@ -250,6 +280,7 @@ async fn read_stderr(inner: Arc<ClientInner>, mut reader: impl AsyncRead + Unpin
     }
 }
 
+#[cfg(unix)]
 fn read_stderr_stream_socket(stderr: &std::io::Stderr) -> bool {
     let Ok(socket_type) = rustix::net::sockopt::socket_type(stderr) else {
         return false;
@@ -264,6 +295,15 @@ fn read_stderr_stream_socket(stderr: &std::io::Stderr) -> bool {
         )
 }
 
+/// Windows stderr is a console or pipe stream; write errors use Node's pipe record.
+#[cfg(windows)]
+fn write_stderr_chunk(chunk: &[u8]) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
+    std::io::stderr()
+        .write_all(chunk)
+        .map_err(|error| pi_js_compat::node_fs::node_pipe_write_error_record(&error).into())
+}
+
+#[cfg(unix)]
 fn write_stderr_chunk(chunk: &[u8]) -> Result<(), pi_js_compat::node_error::NativeNodeError> {
     use std::io::IsTerminal as _;
     let mut stderr = std::io::stderr();

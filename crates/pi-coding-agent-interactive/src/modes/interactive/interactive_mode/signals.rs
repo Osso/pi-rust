@@ -134,6 +134,7 @@ impl InteractiveMode {
         }
     }
 
+    #[cfg(unix)]
     pub(super) async fn shutdown_from_signal(&self) {
         if self.is_shutting_down.swap(true, Ordering::SeqCst) {
             return;
@@ -151,6 +152,7 @@ impl InteractiveMode {
         std::process::exit(0);
     }
 
+    #[cfg(unix)]
     pub(super) async fn restart_from_signal(&self) {
         self.remove_external_editor_draft();
         self.theme_controller.borrow_mut().disable_auto_sync();

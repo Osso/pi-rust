@@ -144,6 +144,12 @@ fn optional_code(code: Option<i32>) -> String {
     code.map_or_else(|| "null".to_owned(), |code| code.to_string())
 }
 
+#[cfg(windows)]
+fn optional_signal(_signal: Option<i32>) -> String {
+    "null".to_owned()
+}
+
+#[cfg(unix)]
 fn optional_signal(signal: Option<i32>) -> String {
     signal.map_or_else(|| "null".to_owned(), crate::utils::child_process::signal_name)
 }
