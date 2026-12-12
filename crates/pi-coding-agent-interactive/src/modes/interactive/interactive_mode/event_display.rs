@@ -256,7 +256,7 @@ impl InteractiveMode {
     }
 
     pub(super) fn handle_agent_start_display(&self) {
-        self.clear_pending_tool_components();
+        // Keep restored unanswered tool cards: a continuation that runs the call again updates them.
         self.interaction.executing_tool_names.borrow_mut().clear();
         self.interaction.executing_tool_started_at.borrow_mut().clear();
         self.stop_tool_waiting_timer_if_idle();

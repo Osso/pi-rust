@@ -458,3 +458,65 @@ async fn escape_during_a_tool_batch_keeps_the_result_of_a_finished_sibling() {
         })
         .await;
 }
+
+const RESTORED_RERUN_COMMAND: &str = "echo rerun-$((40+2))";
+
+/// Writes a session whose last assistant message has a bash call without a result.
+fn write_unanswered_tool_call_session(mode: &InteractiveMode) -> JsString {
+    use pi_ai::providers::faux::{FauxContent, faux_tool_call};
+    use pi_js_compat::js_json::JsObject;
+
+    let session_dir = mode.session().session_manager().get_session_dir().clone();
+    let mut target = SessionManager::create(&mode.cwd(), Some(&session_dir), None).unwrap();
+    target
+        .append_message(AgentMessage::User(pi_ai::types::UserMessage {
+            role: pi_ai::types::UserRole::Tag,
+            content: pi_ai::types::UserContent::Text("run the command".into()),
+            input_source: None,
+            provider_native: None,
+            timestamp: 1.0,
+        }))
+        .unwrap();
+    let args = JsObject::from_iter([("command".into(), JsValue::String(RESTORED_RERUN_COMMAND.into()))]);
+    let mut batch = faux_assistant_message(
+        FauxContent::Blocks(vec![faux_tool_call("bash", args, Some("restored-call".to_owned()))]),
+        Default::default(),
+    );
+    batch.stop_reason = pi_ai::types::StopReason::ToolUse;
+    target.append_message(AgentMessage::Assistant(Box::new(batch))).unwrap();
+    target.persist_for_recovery().unwrap();
+    target.get_session_file().unwrap().clone()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn continuing_a_restored_tool_call_shows_one_card_with_its_result() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let settings = SettingsManager::in_memory(
+                serde_json::from_value(
+                    serde_json::json!({"approvalPreset": "auto-approve", "approvalPolicy": "auto-approve"}),
+                )
+                .unwrap(),
+                SettingsManagerCreateOptions::default(),
+            );
+            let (mode, terminal, faux, _temp) =
+                build_mode_with_settings(StaticResourceLoader::new(), None, settings).await;
+            let mut events = start(&mode).await;
+            let target = write_unanswered_tool_call_session(&mode);
+            faux.set_responses(vec![completed_fixture_response("after rerun")]);
+            let switched = mode.runtime.switch_session(&target, Default::default()).await.unwrap();
+            assert!(!switched.cancelled);
+            mode.start_resumed_run_at_startup().await;
+            pump(&mode, &mut events, &terminal, |_| {
+                !mode.session().is_streaming() && chat_text(&mode).contains("after rerun")
+            })
+            .await;
+
+            // The rerun updates the restored card instead of adding a second card for the call id.
+            let chat = encode_node_utf8(&chat_text(&mode));
+            assert_eq!(chat.matches(RESTORED_RERUN_COMMAND).count(), 1, "{chat}");
+            assert!(chat.contains("rerun-42"), "{chat}");
+            mode.stop().unwrap();
+        })
+        .await;
+}
