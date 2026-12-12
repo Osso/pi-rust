@@ -2319,6 +2319,7 @@ dependencies = [
  "pi-js-compat",
  "regex",
  "rustix 1.1.5",
+ "same-file",
  "serde",
  "serde_json",
  "serde_yaml_ng",

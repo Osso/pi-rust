@@ -2,6 +2,8 @@ use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use pi_js_compat::node_error::NativeNodeError;
 use pi_js_compat::string::trim_js_units;
 
+mod windows;
+
 /// Options for the source `utils/paths.ts` input normalization.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PathInputOptions {
@@ -68,11 +70,14 @@ pub fn canonicalize_path(path: impl Into<JsString>) -> JsString {
 fn read_realpath(mut path: JsString) -> Result<JsString, PathError> {
     let mut known_hard = std::collections::HashSet::new();
     let mut links = RealpathLinks::default();
-    let mut current = JsString::from("/");
-    let mut position = 1;
+    let mut current = realpath_root(&path, &mut known_hard)?;
+    let mut position = current.len();
     while position < path.len() {
         let previous = current;
-        let next = path.find_from('/', position);
+        let next = path.units()[position..]
+            .iter()
+            .position(|&unit| unit == SEPARATOR)
+            .map(|offset| position + offset);
         let end = next.unwrap_or(path.len());
         let base = path.slice(0, end);
         position = next.map_or(path.len(), |index| index + 1);
@@ -92,10 +97,22 @@ fn read_realpath(mut path: JsString) -> Result<JsString, PathError> {
         let target = links.read_target(std::path::Path::new(&encoded), &metadata)?;
         let resolved = node_resolve(previous, target)?;
         path = node_resolve(resolved, path.slice(position, path.len()))?;
-        current = "/".into();
-        position = 1;
+        current = realpath_root(&path, &mut known_hard)?;
+        position = current.len();
     }
     Ok(path)
+}
+
+/// The resolved root a realpath walk starts after. Like Node, Windows checks that it exists.
+fn realpath_root(path: &JsString, known_hard: &mut std::collections::HashSet<JsString>) -> Result<JsString, PathError> {
+    if !cfg!(windows) {
+        return Ok("/".into());
+    }
+    let root = path.slice(0, windows::realpath_root_len(path.units()));
+    if known_hard.insert(root.clone()) {
+        std::fs::symlink_metadata(encode_node_utf8(&root)).map_err(|error| PathError::new(error.to_string()))?;
+    }
+    Ok(root)
 }
 
 /// Symlink targets read during one realpath walk, keyed by device and inode.
@@ -116,7 +133,11 @@ impl RealpathLinks {
         let target_metadata = std::fs::metadata(encoded).map_err(|error| PathError::new(error.to_string()))?;
         self.reached_pipe_or_socket = is_pipe_or_socket(&target_metadata);
         let target = std::fs::read_link(encoded).map_err(|error| PathError::new(error.to_string()))?;
-        let target = JsString::from(target.to_string_lossy().as_ref());
+        let target = if cfg!(windows) {
+            pi_js_compat::node_fs::decode_node_path(target.as_os_str())
+        } else {
+            JsString::from(target.to_string_lossy().as_ref())
+        };
         if let Some(identity) = identity {
             self.targets.insert(identity, target.clone());
         }
@@ -271,7 +292,9 @@ pub fn format_path_relative_to_cwd_or_absolute(
 
 /// The actual argv binding, rather than the normalization functions, encodes text.
 pub fn mark_path_ignored_by_cloud_sync(path: impl Into<JsString>) -> Result<(), Box<NativeNodeError>> {
-    use super::child_process::{ChildStdio, ChildStdioOptions, SpawnSyncOptions, spawn_sync};
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    use super::child_process::spawn_sync;
+    use super::child_process::{ChildStdio, ChildStdioOptions, SpawnSyncOptions};
     let options = || SpawnSyncOptions {
         stdio: ChildStdioOptions {
             stdin: ChildStdio::Ignore,
@@ -314,9 +337,18 @@ pub fn process_cwd() -> Result<JsString, PathError> {
     pi_js_compat::process_cwd::cwd().map_err(PathError::from)
 }
 
-/// Native POSIX path operations. Separators/dot components are ASCII; all other units are opaque.
+/// Native Node path operations: POSIX, or `path.win32` on Windows.
+/// Separators, drive letters and dot components are ASCII; all other units are opaque.
 pub fn node_is_absolute(path: impl Into<JsString>) -> bool {
-    is_absolute_posix(&path.into())
+    is_absolute_native(&path.into())
+}
+
+fn is_absolute_native(path: &JsString) -> bool {
+    if cfg!(windows) {
+        windows::is_absolute(path.units())
+    } else {
+        is_absolute_posix(path)
+    }
 }
 
 fn is_absolute_posix(path: &JsString) -> bool {
@@ -325,6 +357,9 @@ fn is_absolute_posix(path: &JsString) -> bool {
 
 pub fn node_normalize(path: impl Into<JsString>) -> JsString {
     let path = path.into();
+    if cfg!(windows) {
+        return windows::normalize(path.units());
+    }
     let trailing = path.units().last() == Some(&SLASH_UNIT);
     normalize_posix_paths(&path, &[], trailing)
 }
@@ -333,7 +368,7 @@ fn normalize_posix_paths(first: &JsString, rest: &[&JsString], trailing: bool) -
     const DOT: u16 = b'.' as u16;
     let absolute = is_absolute_posix(first);
     let paths = std::iter::once(first).chain(rest.iter().copied());
-    let parts = reduce_posix_components(paths.flat_map(posix_components), absolute);
+    let parts = reduce_path_components(paths.flat_map(posix_components), absolute);
     let mut result = Vec::with_capacity(first.len() + rest.iter().map(|path| path.len() + 1).sum::<usize>());
     if absolute {
         result.push(SLASH_UNIT);
@@ -353,7 +388,7 @@ fn normalize_posix_paths(first: &JsString, rest: &[&JsString], trailing: bool) -
     JsString::from_utf16(result)
 }
 
-fn reduce_posix_components<'a>(components: impl Iterator<Item = &'a [u16]>, absolute: bool) -> Vec<&'a [u16]> {
+fn reduce_path_components<'a>(components: impl Iterator<Item = &'a [u16]>, absolute: bool) -> Vec<&'a [u16]> {
     const DOT: u16 = b'.' as u16;
     let mut parts: Vec<&[u16]> = Vec::new();
     for part in components {
@@ -375,6 +410,9 @@ fn reduce_posix_components<'a>(components: impl Iterator<Item = &'a [u16]>, abso
 pub fn node_join(base: impl Into<JsString>, tail: impl Into<JsString>) -> JsString {
     let base = base.into();
     let tail = tail.into();
+    if cfg!(windows) {
+        return windows::join(base.units(), tail.units());
+    }
     if base.is_empty() {
         return node_normalize(tail);
     }
@@ -386,7 +424,15 @@ pub fn node_join(base: impl Into<JsString>, tail: impl Into<JsString>) -> JsStri
 }
 
 pub fn node_resolve(base: impl Into<JsString>, tail: impl Into<JsString>) -> Result<JsString, PathError> {
-    resolve_posix(&base.into(), &tail.into()).map_err(PathError::from)
+    resolve_native(&base.into(), &tail.into()).map_err(PathError::from)
+}
+
+fn resolve_native(base: &JsString, tail: &JsString) -> Result<JsString, NativeNodeError> {
+    if cfg!(windows) {
+        windows::resolve(base.units(), tail.units())
+    } else {
+        resolve_posix(base, tail)
+    }
 }
 
 fn resolve_posix(base: &JsString, tail: &JsString) -> Result<JsString, NativeNodeError> {
@@ -401,29 +447,34 @@ fn resolve_posix(base: &JsString, tail: &JsString) -> Result<JsString, NativeNod
 }
 
 const SLASH_UNIT: u16 = b'/' as u16;
+/// Node's native `path.sep`.
+const SEPARATOR: u16 = if cfg!(windows) { windows::BACKSLASH } else { SLASH_UNIT };
 
 /// Replace the resolved home directory with `~`. A relative home is resolved against cwd.
 pub fn shorten_home_path(path: &JsString, home_dir: &JsString) -> Result<JsString, NativeNodeError> {
-    if home_dir.is_empty() || !is_absolute_posix(path) {
+    if home_dir.is_empty() || !is_absolute_native(path) {
         return Ok(path.clone());
     }
-    let home = resolve_posix(&JsString::default(), home_dir)?;
-    let target = resolve_posix(&JsString::default(), path)?;
+    let home = resolve_native(&JsString::default(), home_dir)?;
+    let target = resolve_native(&JsString::default(), path)?;
     Ok(abbreviate_resolved_home(path, &target, &home))
 }
 
 /// Display the resolved path relative to home, keeping the original spelling outside home.
-/// `path` and `home` must be absolute and normalized by POSIX `resolve`.
+/// `path` and `home` must be absolute and normalized by native `resolve`.
 pub fn abbreviate_resolved_home(original: &JsString, path: &JsString, home: &JsString) -> JsString {
     match relative_within_directory(home, path) {
         Some([]) => "~".into(),
-        Some(suffix) => JsString::from_utf16([&[b'~' as u16, SLASH_UNIT], suffix].concat()),
+        Some(suffix) => JsString::from_utf16([&[b'~' as u16, SEPARATOR], suffix].concat()),
         None => original.clone(),
     }
 }
 
-/// Both paths must be resolved POSIX paths: absolute, with no trailing slash except root.
+/// Both paths must be resolved native paths: absolute, with no trailing separator except root.
 fn relative_within_directory<'a>(directory: &JsString, path: &'a JsString) -> Option<&'a [u16]> {
+    if cfg!(windows) {
+        return windows::relative_within_directory(directory.units(), path.units());
+    }
     if directory == path {
         return Some(&[]);
     }
@@ -445,6 +496,9 @@ pub fn relative_path(from: impl Into<JsString>, to: impl Into<JsString>) -> Resu
 
 /// `path.relative(path.resolve(from), path.resolve(to))`: resolve both inputs even when equal.
 pub fn relative_path_after_resolving(from: &JsString, to: &JsString) -> Result<JsString, PathError> {
+    if cfg!(windows) {
+        return windows::relative(from.units(), to.units()).map_err(PathError::from);
+    }
     let base = JsString::default();
     let from = resolve_posix(&base, from)?;
     let to = resolve_posix(&base, to)?;
@@ -472,6 +526,9 @@ fn posix_components(path: &JsString) -> impl Iterator<Item = &[u16]> {
 }
 
 fn basename_range(units: &[u16]) -> std::ops::Range<usize> {
+    if cfg!(windows) {
+        return windows::basename_range(units);
+    }
     let end = units
         .iter()
         .rposition(|&unit| unit != SLASH_UNIT)
@@ -485,6 +542,9 @@ fn basename_range(units: &[u16]) -> std::ops::Range<usize> {
 
 pub fn node_dirname(path: impl Into<JsString>) -> JsString {
     let path = path.into();
+    if cfg!(windows) {
+        return windows::dirname(path.units());
+    }
     let units = path.units();
     let absolute = units.first() == Some(&SLASH_UNIT);
     match basename_range(units).start {
@@ -543,12 +603,17 @@ fn file_url_to_path(value: &JsString) -> Result<JsString, PathError> {
 /// Whether two paths name the same existing file, including through hard links or symlinks.
 /// Export writers use it to refuse overwriting the session transcript they read.
 pub fn is_same_existing_file(first: &JsString, second: &JsString) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let (Ok(first), Ok(second)) = (
-        std::fs::metadata(encode_node_utf8(first)),
-        std::fs::metadata(encode_node_utf8(second)),
-    ) else {
-        return false;
-    };
-    first.dev() == second.dev() && first.ino() == second.ino()
+    let (first, second) = (encode_node_utf8(first), encode_node_utf8(second));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (Ok(first), Ok(second)) = (std::fs::metadata(first), std::fs::metadata(second)) else {
+            return false;
+        };
+        first.dev() == second.dev() && first.ino() == second.ino()
+    }
+    #[cfg(windows)]
+    {
+        same_file::is_same_file(first, second).unwrap_or(false)
+    }
 }

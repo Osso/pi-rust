@@ -5,6 +5,7 @@ use std::os::unix::fs::FileExt;
 #[cfg(windows)]
 use std::os::windows::fs::FileExt;
 
+#[cfg(unix)]
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::node_error::NativeNodeError;
 use pi_js_compat::node_fs::{

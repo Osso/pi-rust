@@ -47,6 +47,19 @@ async fn read_text(cwd: &Path, path: &str) -> Result<JsString, JsString> {
 }
 
 #[test]
+fn transcript_and_its_hard_link_are_the_same_export_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let transcript = dir.path().join("session.jsonl");
+    let link = dir.path().join("export.html");
+    std::fs::write(&transcript, "{}").unwrap();
+    std::fs::hard_link(&transcript, &link).unwrap();
+    assert!(pi_coding_agent::utils::paths::is_same_existing_file(
+        &js(&transcript),
+        &js(&link)
+    ));
+}
+
+#[test]
 fn drive_absolute_input_ignores_the_cwd() {
     let cwd = tempfile::tempdir().unwrap();
     let resolved = resolve_path(r"D:\work\file.txt", js(cwd.path()), &PathInputOptions::default()).unwrap();
