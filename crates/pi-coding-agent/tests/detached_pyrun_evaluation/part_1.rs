@@ -254,6 +254,24 @@ async fn rejects_a_manifest_written_for_another_agent() {
 }
 
 #[tokio::test]
+async fn malformed_complete_line_takes_precedence_over_duplicate_terminals() {
+    let fixture = fixture("corrupt-after-duplicate").await;
+    let invalid = "{bad";
+    let duplicate = r#"{"kind":"error","error":"saved failure"}"#;
+    write_artifact(
+        &fixture,
+        "pyrun_1",
+        Some("call-1"),
+        "code",
+        &format!("{duplicate}\n{duplicate}\n{invalid}\n"),
+    );
+    let error = run_durable_detachable_pyrun_evaluation(evaluation_input(&fixture, "pyrun_1", "code", Some("call-1")))
+        .await
+        .expect_err("malformed complete record");
+    assert_eq!(error.message, json::parse_lossless(invalid).unwrap_err().into_message());
+}
+
+#[tokio::test]
 async fn rejects_multiple_terminal_records() {
     let fixture = fixture("multiple-terminals").await;
     let output = [
