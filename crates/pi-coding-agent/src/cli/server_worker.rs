@@ -11,8 +11,8 @@ use tokio::process::{Child, ChildStderr, ChildStdout, Command};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_command::{
-    AnsweredDirectQuestion, BufferedEvent, Client, ClientSend, DirectQuestion, MessageUpdateThrottle, ServerState,
-    SessionTurn, SharedWorker, Worker, WorkerProcess,
+    AnsweredDirectQuestion, BufferedEvent, Client, DirectQuestion, MessageUpdateThrottle, ServerState, SessionTurn,
+    SharedWorker, Worker, WorkerProcess,
 };
 use crate::cli::server_restore::{forget_owned_session, owned_sessions_path};
 use crate::cli::server_session_agents::read_active_session_agents;
@@ -586,7 +586,7 @@ fn forward_worker_event(worker: &mut Worker, event: JsValue) {
         return;
     }
     flush_pending_message_update(worker);
-    send_session_event(worker, &event);
+    send_session_event(worker, event);
 }
 
 fn without_partial(mut update: JsValue) -> JsValue {
@@ -604,7 +604,7 @@ fn forward_message_update(worker: &mut Worker, update: JsValue, now: tokio::time
     if interval_ended {
         throttle.pending = None;
         throttle.last_forwarded = Some(now);
-        send_session_event(worker, &update);
+        send_session_event(worker, update);
     } else {
         throttle.pending = Some(update);
     }
@@ -613,7 +613,7 @@ fn forward_message_update(worker: &mut Worker, update: JsValue, now: tokio::time
 fn flush_pending_message_update(worker: &mut Worker) {
     if let Some(update) = worker.message_updates.pending.take() {
         worker.message_updates.last_forwarded = Some(tokio::time::Instant::now());
-        send_session_event(worker, &update);
+        send_session_event(worker, update);
     }
 }
 
@@ -631,44 +631,44 @@ async fn sleep_until_deadline(deadline: Option<tokio::time::Instant>) {
     }
 }
 
-fn send_session_event(worker: &mut Worker, event: &JsValue) {
+fn send_session_event(worker: &mut Worker, event: JsValue) {
     worker.sequence = worker.sequence.wrapping_add(1);
-    let sequence = worker.sequence;
-    let packet = session_event_packet(worker, sequence, event.clone());
-    for client in worker.clients.clone() {
-        if let Some(send) = prepare_client_event(&client, &worker.session_id, sequence, event) {
-            send(packet.clone());
-        }
+    let Some((last, others)) = worker.clients.split_last() else {
+        return;
+    };
+    for client in others {
+        deliver_client_event(worker, client, event.clone());
     }
+    deliver_client_event(worker, last, event);
 }
 
-fn session_event_packet(worker: &Worker, sequence: u64, event: JsValue) -> JsValue {
+fn deliver_client_event(worker: &Worker, client: &Mutex<Client>, event: JsValue) {
+    let send = {
+        let client = client.lock().expect("worker client lock");
+        let mut attachments = client.attachments.lock().expect("client attachments lock");
+        let Some(attachment) = attachments.get_mut(&worker.session_id) else {
+            return;
+        };
+        if attachment.buffering {
+            attachment.events.push(BufferedEvent {
+                sequence: worker.sequence,
+                event,
+            });
+            return;
+        }
+        Arc::clone(&client.send)
+    };
+    send(session_event_packet(worker, event));
+}
+
+fn session_event_packet(worker: &Worker, event: JsValue) -> JsValue {
     JsValue::object([
         ("type", JsValue::String("session_event".into())),
         ("sessionId", JsValue::String(worker.session_id.clone())),
         ("runtimeInstanceId", JsValue::String(worker.runtime_instance_id.clone())),
-        ("sequence", JsValue::Number(sequence as f64)),
+        ("sequence", JsValue::Number(worker.sequence as f64)),
         ("event", event),
     ])
-}
-
-fn prepare_client_event(
-    client: &Arc<std::sync::Mutex<Client>>,
-    session_id: &JsString,
-    sequence: u64,
-    event: &JsValue,
-) -> Option<ClientSend> {
-    let client = client.lock().expect("worker client lock");
-    let mut attachments = client.attachments.lock().expect("client attachments lock");
-    let attachment = attachments.get_mut(session_id)?;
-    if attachment.buffering {
-        attachment.events.push(BufferedEvent {
-            sequence,
-            event: event.clone(),
-        });
-        return None;
-    }
-    Some(Arc::clone(&client.send))
 }
 
 pub(super) fn now_iso() -> JsString {

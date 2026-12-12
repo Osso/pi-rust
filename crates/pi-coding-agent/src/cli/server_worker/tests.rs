@@ -265,6 +265,8 @@ async fn holding_a_large_tool_update_bounds_peak_memory() {
     eprintln!("held update peak: +{growth} KiB");
     assert!(frames.try_recv().is_err());
     super::parse_worker_line(&mut worker, r#"{"type":"message_end"}"#);
+    let delivered = peak_kib().saturating_sub(before);
+    eprintln!("through delivery: +{delivered} KiB");
     let packet = frames.try_recv().unwrap();
     let update = &packet["event"];
     let delta = &update["assistantMessageEvent"];
@@ -275,6 +277,7 @@ async fn holding_a_large_tool_update_bounds_peak_memory() {
     assert_eq!(numbers.len(), COUNT);
     assert_eq!(numbers[COUNT - 1], JsValue::Number(7.0));
     assert!(growth < 32 * 1024, "held update exceeded 32 MiB");
+    assert!(delivered < 32 * 1024, "delivery exceeded 32 MiB");
 }
 
 #[tokio::test(start_paused = true)]

@@ -292,3 +292,60 @@ pub(super) fn send_session_event(
     let send = Arc::clone(&client.lock().expect("client lock").send);
     send(JsValue::Object(frame));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli::server_worker::{parse_worker_line, test_worker};
+    use std::sync::Mutex;
+
+    #[tokio::test(start_paused = true)]
+    async fn live_and_buffered_clients_receive_the_same_ordered_events_after_the_watermark() {
+        let worker = test_worker();
+        let mut worker = worker.lock().unwrap();
+        worker.session_id = "session".into();
+        let session = worker.session_id.clone();
+        let runtime = worker.runtime_instance_id.clone();
+        let (send, mut frames) = tokio::sync::mpsc::unbounded_channel();
+        for index in 0..3 {
+            let send = send.clone();
+            let client = Arc::new(Mutex::new(Client {
+                send: Arc::new(move |frame| send.send((index, frame)).unwrap()),
+                attachments: Mutex::default(),
+                subscriptions: Mutex::default(),
+                hub_client: None,
+                via_hub_link: false,
+            }));
+            add_client_attachment(&client, &session, &runtime, AttachmentMode::Observe);
+            register_worker_client(&mut worker.clients, &client);
+            if index != 1 {
+                flush_buffered_events(&client, &session, &runtime, 1);
+            }
+        }
+        parse_worker_line(&mut worker, r#"{"type":"message_update","message":"first"}"#);
+        parse_worker_line(
+            &mut worker,
+            r#"{"type":"message_update","message":"last","assistantMessageEvent":{"partial":"last","delta":"t"}}"#,
+        );
+        parse_worker_line(&mut worker, r#"{"type":"message_end"}"#);
+        let mut live = Vec::new();
+        for sequence in 1..=3 {
+            let (index, packet) = frames.try_recv().unwrap();
+            assert_eq!(index, 0);
+            assert_eq!(packet["sequence"], JsValue::Number(sequence as f64));
+            assert_eq!(frames.try_recv().unwrap(), (2, packet.clone()));
+            live.push(packet);
+        }
+        assert!(frames.try_recv().is_err());
+        assert_eq!(
+            live[1]["event"],
+            pi_js_compat::js_json!({"type":"message_update","message":"last","assistantMessageEvent":{"delta":"t"}})
+        );
+        assert_eq!(live[2]["event"], pi_js_compat::js_json!({"type":"message_end"}));
+        flush_buffered_events(&worker.clients[1], &session, &runtime, 2);
+        for packet in live.into_iter().skip(1) {
+            assert_eq!(frames.try_recv().unwrap(), (1, packet));
+        }
+        assert!(frames.try_recv().is_err());
+    }
+}
