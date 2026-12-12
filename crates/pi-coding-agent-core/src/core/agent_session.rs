@@ -248,6 +248,7 @@ struct Inner {
     multi_agent_runtime_role: Option<MultiAgentRuntimeRole>,
     thinking_phase_timeout_ms: f64,
     thinking_timeout_dispatch: Mutex<Option<Arc<Mutex<ThinkingTimeoutDispatch>>>>,
+    pending_settlements: tokio::sync::watch::Sender<usize>,
     thinking_phase_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     idle_compaction_timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
     thinking_phase_timeout_error: Mutex<Option<AgentSessionError>>,

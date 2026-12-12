@@ -148,6 +148,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         multi_agent_runtime_role: config.multi_agent_runtime_role,
         thinking_phase_timeout_ms: config.thinking_phase_timeout_ms.unwrap_or(THINKING_PHASE_TIMEOUT_MS),
         thinking_timeout_dispatch: Mutex::new(None),
+        pending_settlements: tokio::sync::watch::Sender::new(0),
         thinking_phase_timer: Mutex::new(None),
         idle_compaction_timer: Mutex::new(None),
         thinking_phase_timeout_error: Mutex::new(None),

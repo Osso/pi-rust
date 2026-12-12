@@ -498,28 +498,13 @@ async fn dispatch_transition(
     Ok(Some(data))
 }
 
-/// Keep the outgoing listeners until `agent_settled`. A retry delay is part of the dispatch
-/// even though streaming has stopped. Subscribe before checking: `abort` can return before
-/// dispatch cleanup emits the event. Tool-initiated switches skip this path.
+/// Cleanup can still owe the client `agent_settled` after the dispatch stops accepting aborts.
 async fn end_running_dispatch(session: &AgentSession) -> Result<(), CallbackError> {
-    let settled = Arc::new(tokio::sync::Notify::new());
-    let notify = Arc::clone(&settled);
-    let listener = session.subscribe(Arc::new(move |event: &AgentSessionEvent| {
-        if matches!(event, AgentSessionEvent::AgentSettled(_)) {
-            notify.notify_one();
-        }
-    }));
-    let result = if session.has_active_dispatch() {
-        let result = session.abort().await;
-        if result.is_ok() {
-            settled.notified().await;
-        }
-        result
-    } else {
-        Ok(())
-    };
-    session.unsubscribe(listener);
-    Ok(result?)
+    if session.has_active_dispatch() {
+        session.abort().await?;
+    }
+    session.wait_for_idle().await;
+    Ok(())
 }
 
 async fn dispatch_new_session(state: &Arc<RpcState>, command: &JsValue) -> Result<JsValue, CallbackError> {

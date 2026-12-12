@@ -148,28 +148,15 @@ impl AgentSession {
         lock(&self.inner.thinking_timeout_dispatch).is_some()
     }
 
-    /// Waits for the agent and all session-level retry or queued continuation work to settle.
+    /// Wait through retries, queued continuations and delivery of the public `agent_settled` event.
     pub async fn wait_for_idle(&self) {
         self.inner.agent.wait_for_idle().await;
-        while self.has_active_dispatch() {
-            let settled = Arc::new(tokio::sync::Notify::new());
-            let notify = Arc::clone(&settled);
-            let listener = Arc::new(move |event: &AgentSessionEvent| {
-                if matches!(event, AgentSessionEvent::AgentSettled(_)) {
-                    notify.notify_one();
-                }
-            });
-            let listener_id = self.subscribe(listener);
-
-            if !self.has_active_dispatch() {
-                self.unsubscribe(listener_id);
-                return;
-            }
-
-            settled.notified().await;
-            self.unsubscribe(listener_id);
-            self.inner.agent.wait_for_idle().await;
-        }
+        self.inner
+            .pending_settlements
+            .subscribe()
+            .wait_for(|count| *count == 0)
+            .await
+            .expect("the session owns the settlement sender");
     }
 
     /// Aborts the current operation and waits for the agent to become idle.

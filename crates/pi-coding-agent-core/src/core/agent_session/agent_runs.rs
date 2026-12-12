@@ -139,6 +139,7 @@ impl AgentSession {
         &self,
         run: impl std::future::Future<Output = Result<(), pi_agent_core::agent::types::AgentError>> + Send,
     ) -> Result<(), AgentSessionError> {
+        let _settlement = self.track_settlement();
         let dispatch = Arc::new(Mutex::new(ThinkingTimeoutDispatch::default()));
         *lock(&self.inner.thinking_timeout_dispatch) = Some(Arc::clone(&dispatch));
         *lock(&self.inner.thinking_phase_timeout_error) = None;

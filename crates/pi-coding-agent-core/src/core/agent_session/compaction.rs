@@ -39,7 +39,11 @@ impl AgentSession {
             None
         };
         let interrupts_turn = uncompactable.is_none();
-        let settles_dispatch = interrupts_turn && self.take_over_dispatch_settlement();
+        let settlement = if interrupts_turn {
+            self.take_over_dispatch_settlement()
+        } else {
+            None
+        };
         if interrupts_turn {
             self.hold_agent_events();
             self.stop_agent_run().await;
@@ -51,7 +55,7 @@ impl AgentSession {
             .resume_after_manual_compaction(result, interrupts_turn, guard)
             .await;
         // A resumed run settles the dispatch itself; otherwise the interrupted, cancelled one settles here.
-        if settles_dispatch && !resumed {
+        if settlement.is_some() && !resumed {
             self.emit_agent_settled(true).await;
         }
         result
@@ -59,13 +63,10 @@ impl AgentSession {
 
     /// Makes the running dispatch leave its `agent_settled` event to this compaction, so the
     /// interrupted turn does not settle before compaction and its resumed turn finish.
-    fn take_over_dispatch_settlement(&self) -> bool {
-        lock(&self.inner.thinking_timeout_dispatch)
-            .as_ref()
-            .is_some_and(|dispatch| {
-                lock(dispatch).settled_by_compaction = true;
-                true
-            })
+    fn take_over_dispatch_settlement(&self) -> Option<PendingSettlement<'_>> {
+        let active = lock(&self.inner.thinking_timeout_dispatch);
+        lock(active.as_ref()?).settled_by_compaction = true;
+        Some(self.track_settlement())
     }
 
     /// Ends the interrupted turn and resumes it when compaction asks to retry. The flag tells

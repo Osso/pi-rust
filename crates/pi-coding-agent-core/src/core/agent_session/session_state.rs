@@ -15,6 +15,23 @@ pub(super) enum ThinkingTimeoutRecovery {
     Validation,
 }
 
+/// A dispatch can no longer be cancelled once cleanup starts, but its public event is still due.
+/// Manual compaction can take over settlement before the interrupted dispatch returns.
+pub(super) struct PendingSettlement<'a>(&'a tokio::sync::watch::Sender<usize>);
+
+impl AgentSession {
+    pub(super) fn track_settlement(&self) -> PendingSettlement<'_> {
+        self.inner.pending_settlements.send_modify(|count| *count += 1);
+        PendingSettlement(&self.inner.pending_settlements)
+    }
+}
+
+impl Drop for PendingSettlement<'_> {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct ThinkingTimeoutDispatch {
     pub(super) recovery_used: ThinkingTimeoutRecovery,

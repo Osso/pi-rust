@@ -66,6 +66,47 @@ async fn agent_settled_marks_provider_aborted_message() {
 }
 
 #[tokio::test]
+async fn waiting_for_idle_during_settlement_keeps_the_outgoing_listener_until_the_public_event() {
+    use pi_coding_agent::core::extensions::types::{AgentSettledEvent, ExtensionContext, HandlerError};
+
+    let settling = Arc::new(tokio::sync::Notify::new());
+    let started = Arc::clone(&settling);
+    let fixture = fixture_with_timeout_extension(Arc::new(move |api| {
+        let started = Arc::clone(&started);
+        api.on_agent_settled(move |_: AgentSettledEvent, _: ExtensionContext| {
+            started.notify_one();
+            Box::pin(async { Ok(None) }) as pi_ai::request::BoxFuture<'static, Result<Option<()>, HandlerError>>
+        })
+        .unwrap();
+        Box::pin(async { Ok(()) })
+    }))
+    .await;
+    fixture.faux.set_responses(vec![retry_completion_response().into()]);
+    let session = &fixture.session;
+    let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+    let listener = session.subscribe(Arc::new(move |event| {
+        if let AgentSessionEvent::AgentSettled(event) = event {
+            sender.send(event.aborted).unwrap();
+        }
+    }));
+    let leave_session = async {
+        settling.notified().await;
+        session.wait_for_idle().await;
+        session.unsubscribe(listener);
+    };
+    // Run the waiting client before the prompt resumes after starting the extension handler.
+    let dispatch = session.prompt("finish", PromptOptions::default());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        let ((), result) = tokio::join!(biased; leave_session, dispatch);
+        result.unwrap();
+    })
+    .await
+    .expect("the idle waiter must return");
+    assert_eq!(events.try_recv(), Ok(false), "the listener missed agent_settled");
+    session.dispose();
+}
+
+#[tokio::test]
 async fn agent_settled_reports_final_error_after_dispatch_cleanup() {
     use pi_coding_agent::core::extensions::types::{AgentSettledEvent, ExtensionContext};
     use pi_coding_agent::core::extensions::{ExtensionFactory, HandlerError};
