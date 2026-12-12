@@ -13,7 +13,9 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - [x] Send escalated questions to the configured TUI panel and suppress the answer reply after cancellation (`escalated_question_opens_tui_panel_and_cancel_sends_no_reply`).
 - [x] Open and reopen panels only for recent question rows with `escalated` status; store the user's answer before sending its reply (`reopens_only_persisted_escalated_questions_at_startup`, `user_answer_completes_escalation_and_reaches_the_asking_mailbox`).
 - [x] Ingest Supervisor request mail in the configured session and deliver other Supervisor mail through the runtime mailbox handler.
-- [x] Register `inspect_session` for local read-only session inspection. Include signed public narration in assistant descriptions and omit private thinking.
+- [x] Register `inspect_session` for local read-only session inspection; an unknown local session returns `No session <id> on host <host>.` (`inspect_session_tool_returns_a_local_session_description`).
+- [x] Local inspection (2026-12-12) must retain only the last 30 message objects in file order, not the full transcript. Non-message records do not count. Include signed public narration and omit private thinking. Clip text after 600 UTF-16 units (`supervisor_inspect_session::local_description_*`, `session_inspection::memory_tests`).
+- [x] Decode invalid UTF-8 lossily. Parse every nonblank JSONL line, including lines before the tail. A transcript error replaces the message lines with `Transcript unreadable: <error>`; a control DB error still fails the call.
 - [x] Register `interrupt_session` to stop a running main-session turn only when the interrupt is from the configured Supervisor; route remote interrupts through the relay and deliver the reason as the next prompt.
 - [x] Register `/ask`. Direct mode must resolve one session-ID prefix and preserve the question text. Bare mode must select a target and ask for a question (`ask_command_stores_prefixed_question_and_queues_remote_delivery`, `ask_command_picks_a_local_session_and_reads_the_question`).
 - [x] Exclude the current session and configured Supervisor from local targets; include eligible local sessions and remote sessions found in stored agent or user questions. Do not store a question after cancelled or blank input (`ask_command_rejects_empty_ambiguous_unknown_and_invalid_targets`, `ask_command_finds_remote_targets_in_stored_user_questions`, `ask_command_does_nothing_when_target_selection_or_input_is_cancelled`).
@@ -35,6 +37,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/ask_command.rs`: `/ask` target selection, question storage, and mailbox enqueue.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/server.rs`: session-bound request service, tool gate, mailbox handling, and escalation reply mapping.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/inspect_session_tool.rs`: read-only local and remote inspection tool.
+- `crates/pi-coding-agent-storage/src/core/session_inspection.rs`: local metadata lookup and bounded transcript-tail description.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/interrupt_session_tool.rs`: local and relay-routed Supervisor interrupt tool.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/request_message.rs`: request prompt summary and renderer.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/supervisor_session/due_tasks.rs`: due-task polling and delivery through `pi_ai::request::Fetch`.
@@ -51,7 +54,7 @@ The `supervisor-session` extension serves Supervisor requests inside the session
 
 ## Known gaps (current cycle)
 
-- None for the ported session-extension rows.
+- Memory use still depends on the largest JSONL record and the sizes of the 30 retained messages.
 
 ## Out of scope
 

@@ -1,6 +1,8 @@
 //! Bounded session descriptions used by Supervisor inspection mail.
 
+use std::collections::VecDeque;
 use std::fs;
+use std::io::{BufRead, BufReader};
 
 use gethostname::gethostname;
 use pi_js_compat::js_format;
@@ -14,6 +16,9 @@ use super::session_control_db::{ControlDbError, list_session_metadata};
 
 const TAIL_ENTRIES: usize = 30;
 const TEXT_LIMIT: usize = 600;
+
+#[cfg(all(test, target_os = "linux"))]
+mod memory_tests;
 
 /// Return names for requested sessions, matching source `lookupSessionNames`.
 pub fn lookup_session_names(control_db_path: &JsString, session_ids: &[JsString]) -> Result<JsObject, ControlDbError> {
@@ -66,21 +71,29 @@ fn read_transcript_tail(session_path: &JsString) -> Result<Vec<JsString>, JsStri
     if let Some(error) = node_path_argument_error(session_path) {
         return Err(error.message);
     }
-    let bytes = fs::read(encode_node_utf8(session_path))
-        .map_err(|error| node_fs_error_record(&error, "open", session_path).message)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let entries = text
-        .split('\n')
-        .filter(|line| !JsString::from(*line).trim().is_empty())
-        .map(|line| js_json::parse_lossless(line).map_err(|error| JsString::from(error.to_string())))
-        .collect::<Result<Vec<_>, _>>()?;
-    let messages = entries.into_iter().filter_map(transcript_message).collect::<Vec<_>>();
-    let start = messages.len().saturating_sub(TAIL_ENTRIES);
-    messages[start..]
-        .iter()
-        .map(describe_message)
-        .collect::<Result<Vec<_>, _>>()
-        .map(|lines| lines.into_iter().flatten().collect())
+    let file_error = |error| node_fs_error_record(&error, "open", session_path).message;
+    let file = fs::File::open(encode_node_utf8(session_path)).map_err(file_error)?;
+    let mut messages = VecDeque::with_capacity(TAIL_ENTRIES);
+    for bytes in BufReader::new(file).split(b'\n') {
+        let bytes = bytes.map_err(file_error)?;
+        let line = String::from_utf8_lossy(&bytes);
+        if line.encode_utf16().all(is_js_whitespace_unit) {
+            continue;
+        }
+        let entry = js_json::parse_lossless(&line).map_err(|error| JsString::from(error.to_string()))?;
+        let Some(message) = transcript_message(entry) else {
+            continue;
+        };
+        if messages.len() == TAIL_ENTRIES {
+            messages.pop_front();
+        }
+        messages.push_back(message);
+    }
+    let mut lines = Vec::new();
+    for message in messages {
+        lines.extend(describe_message(&message)?);
+    }
+    Ok(lines)
 }
 
 fn transcript_message(entry: JsValue) -> Option<JsObject> {
@@ -91,7 +104,7 @@ fn transcript_message(entry: JsValue) -> Option<JsObject> {
     if !is_message {
         return None;
     }
-    entry.get("message").and_then(JsValue::as_object).cloned()
+    entry.into_object()?.shift_remove("message")?.into_object()
 }
 
 fn describe_message(message: &JsObject) -> Result<Vec<JsString>, JsString> {
