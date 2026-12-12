@@ -299,6 +299,10 @@ name = "windows_paths"
 path = "tests/windows_paths.rs"
 
 [[test]]
+name = "windows_subagent"
+path = "tests/windows_subagent.rs"
+
+[[test]]
 name = "windows_spoke"
 path = "tests/windows_spoke.rs"
 
