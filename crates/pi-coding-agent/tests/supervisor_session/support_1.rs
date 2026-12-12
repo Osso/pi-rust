@@ -208,13 +208,19 @@ pub(super) async fn build_harness_with_settings(
 ) -> Harness {
     let directory = tempfile::tempdir().unwrap();
     let cwd = directory.path().to_str().unwrap().to_owned();
-    let session = extension_support::session_manager(&cwd);
+    let path = JsString::from(cwd.as_str());
+    let manager = pi_coding_agent::core::session_manager::SessionManager::create(&path, Some(&path), None).unwrap();
+    let session = Arc::new(Mutex::new(manager));
     let session_id = session.lock().unwrap().get_session_id().clone();
     let control_db_path = get_control_db_path(&cwd);
     let settings_manager = Arc::new(Mutex::new(create_settings(&cwd, session_id)));
     let runtime = create_extension_runtime();
     let extension = extension_support::extension(&runtime, &cwd, "<first-party:supervisor-session>", move |api| {
         supervisor_session_extension(api, due_task_options).unwrap();
+    })
+    .await;
+    let naming = extension_support::extension(&runtime, &cwd, "<first-party:session-autoname>", |api| {
+        pi_coding_agent::bundled_extensions::session_autoname::session_autoname_extension(api).unwrap();
     })
     .await;
     let notifications = Arc::new(Mutex::new(Vec::new()));
@@ -230,7 +236,7 @@ pub(super) async fn build_harness_with_settings(
     let idle = Arc::new(AtomicBool::new(true));
     let persist_reminders = Arc::new(AtomicBool::new(true));
     let mut runner = ExtensionRunner::new(
-        vec![extension],
+        vec![extension, naming],
         runtime,
         cwd,
         Arc::clone(&session),

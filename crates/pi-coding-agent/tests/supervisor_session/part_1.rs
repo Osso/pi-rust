@@ -1,5 +1,29 @@
 use super::*;
 
+async fn assert_no_name_reminder(harness: &Harness, prompt: &JsString) {
+    let event = harness
+        .runner
+        .emit_before_agent_start(prompt, None, &"system".into(), Default::default())
+        .await;
+    let messages = event.and_then(|event| event.messages).unwrap_or_default();
+    assert!(
+        messages
+            .iter()
+            .all(|message| message.custom_type != "session-name-reminder"),
+        "unexpected naming request during {prompt:?}"
+    );
+}
+
+#[tokio::test]
+async fn supervisor_chat_does_not_repeat_unavailable_naming_requests() {
+    let harness = build_harness(true, None, DueTaskOptions::default()).await;
+    harness.start().await;
+    for prompt in ["First chat", "Second chat"] {
+        assert_no_name_reminder(&harness, &prompt.into()).await;
+    }
+    harness.shutdown().await;
+}
+
 #[tokio::test]
 async fn configured_session_serves_a_request_and_gates_supervisor_response() {
     let mut harness = build_harness(true, None, DueTaskOptions::default()).await;
@@ -39,7 +63,10 @@ async fn configured_session_serves_a_request_and_gates_supervisor_response() {
 
     let request_id = harness.post_approval_request();
     let request_message = harness.receive_message("supervisor_request").await;
-    assert!(matches!(request_message.content, CustomMessageContent::Text(_)));
+    let CustomMessageContent::Text(prompt) = request_message.content else {
+        panic!("expected a request prompt")
+    };
+    assert_no_name_reminder(&harness, &prompt).await;
     assert!(
         harness
             .runner

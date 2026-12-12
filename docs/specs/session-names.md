@@ -42,4 +42,4 @@ No outstanding behavior gap in this scope; the approved intermediate-string repr
 
 Exact in-memory representation of JS lone-surrogate helper strings: user approved UTF-8 U+FFFD representation on October 20, 2026 (“Match DB; record gap”), but not a storage discrepancy. General source pin and telemetry behavior remain unchanged.
 
-For an eligible persisted main session without any stored name state, each prompt adds a hidden `session-name-reminder` asking the model to use `set_session_name`. Named, explicitly cleared, child and ephemeral sessions get no reminder. A previous reminder remains in history.
+For an unnamed persisted main session, add a hidden `session-name-reminder` only when `set_session_name` is active. Named, explicitly cleared, child and ephemeral sessions get no reminder. Do not inject a reminder into Supervisor chat or a structured request. A previous reminder remains in history.

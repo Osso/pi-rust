@@ -19,17 +19,24 @@ const NAME_REMINDER: &str = "This session has no name yet. Call set_session_name
 
 pub fn session_autoname_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
     pi.register_tool(set_session_name_tool(pi.clone()))?;
+    let tools = pi.clone();
     pi.on_before_agent_start(
-        |_, ctx: ExtensionContext| -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
-            Box::pin(async move { name_reminder(&ctx) })
+        move |_,
+              ctx: ExtensionContext|
+              -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
+            let reminder = name_reminder(&tools, &ctx);
+            Box::pin(async move { reminder })
         },
     )
     .map_err(HandlerError::from)
 }
 
 /// Asks an unnamed eligible session to name itself before the agent starts.
-fn name_reminder(ctx: &ExtensionContext) -> Result<Option<BeforeAgentStartEventResult>, HandlerError> {
-    if !needs_name(ctx)? {
+fn name_reminder(
+    pi: &ExtensionApi,
+    ctx: &ExtensionContext,
+) -> Result<Option<BeforeAgentStartEventResult>, HandlerError> {
+    if !needs_name(ctx)? || !pi.get_active_tools()?.iter().any(|name| name == "set_session_name") {
         return Ok(None);
     }
     Ok(Some(BeforeAgentStartEventResult {
