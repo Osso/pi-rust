@@ -17,6 +17,7 @@ use pi_ai::request::BoxFuture;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
 use crate::cli::args::Args;
+use crate::core::multi_agent_store::AgentSnapshot;
 use crate::core::session_manager::{SessionManager, SessionManagerError};
 
 /// `ENV_SELF_RESTART_REQUEST`.
@@ -274,11 +275,9 @@ pub fn resolve_restart_interrupted_tool_calls(
         let pi_ai::types::AssistantContent::ToolCall(call) = content else {
             continue;
         };
-        let job = jobs.iter().find(|job| {
-            job.get("worker").and_then(|worker| worker.get("toolCallId"))
-                == Some(&pi_js_compat::js_json::JsValue::String(call.id.as_str().into()))
-        });
-        let result = create_restart_tool_result(&call, job)?;
+        let call_id = JsString::from(call.id.as_str());
+        let job = jobs.iter().find(|job| job.tool_call_id() == Some(&call_id));
+        let result = create_restart_tool_result(&call, job);
         session_manager
             .append_message(pi_agent_core::agent::AgentMessage::ToolResult(result))
             .map_err(pi_ai::request::CallbackError::from)?;
@@ -286,9 +285,7 @@ pub fn resolve_restart_interrupted_tool_calls(
     Ok(())
 }
 
-fn read_detached_jobs(
-    session_manager: &SessionManager,
-) -> Result<Vec<pi_js_compat::js_json::JsValue>, pi_ai::request::CallbackError> {
+fn read_detached_jobs(session_manager: &SessionManager) -> Result<Vec<AgentSnapshot>, pi_ai::request::CallbackError> {
     let Some(db) = session_manager
         .get_metadata_control_db_path()
         .filter(|path| !path.is_empty())
@@ -300,20 +297,23 @@ fn read_detached_jobs(
     };
     let state = crate::core::session_control_db::read_multi_agent_state(db, path)
         .map_err(pi_ai::request::CallbackError::from)?;
-    Ok(state
-        .map(|state| state.agents)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|job| job.get("detached").is_some_and(pi_js_compat::js_json::is_truthy))
-        .collect())
+    let mut jobs = Vec::new();
+    for value in state.map(|state| state.agents).unwrap_or_default() {
+        let job: AgentSnapshot = pi_js_compat::js_json::from_value(&value)
+            .map_err(|error| pi_ai::request::CallbackError::from(error.to_string()))?;
+        if job.detached == Some(true) {
+            jobs.push(job);
+        }
+    }
+    Ok(jobs)
 }
 
 fn create_restart_tool_result(
     call: &pi_ai::types::ToolCall,
-    job: Option<&pi_js_compat::js_json::JsValue>,
-) -> Result<pi_ai::types::ToolResultMessage, pi_ai::request::CallbackError> {
+    job: Option<&AgentSnapshot>,
+) -> pi_ai::types::ToolResultMessage {
     let (text, details, is_error) = if let Some(job) = job {
-        detached_job_restart_outcome(job)?
+        detached_job_restart_outcome(job)
     } else if call.name == "restart_self" {
         ("Pi restarted.".into(), None, false)
     } else {
@@ -323,7 +323,7 @@ fn create_restart_tool_result(
             true,
         )
     };
-    Ok(pi_ai::types::ToolResultMessage {
+    pi_ai::types::ToolResultMessage {
         role: pi_ai::types::ToolResultRole::Tag,
         tool_call_id: call.id.clone(),
         tool_name: call.name.clone(),
@@ -333,35 +333,19 @@ fn create_restart_tool_result(
         details,
         is_error,
         timestamp: pi_js_compat::date::js_now_millis(),
-    })
+    }
 }
 
 /// Text, details and error flag reported for a tool call that moved to a background job.
-fn detached_job_restart_outcome(
-    job: &pi_js_compat::js_json::JsValue,
-) -> Result<
-    (
-        pi_js_compat::js_json::JsString,
-        Option<pi_js_compat::js_json::JsValue>,
-        bool,
-    ),
-    pi_ai::request::CallbackError,
-> {
-    use pi_js_compat::js_json::{JsObject, JsValue};
-    let id = match job.get("id") {
-        Some(value) => pi_js_compat::js_json::to_js_string(value).map_err(pi_ai::request::CallbackError::from)?,
-        None => "undefined".into(),
-    };
+fn detached_job_restart_outcome(job: &AgentSnapshot) -> (JsString, Option<JsValue>, bool) {
     let mut details = JsObject::new();
-    if let Some(id) = job.get("id") {
-        details.insert("backgroundJobId".into(), id.clone());
-    }
+    details.insert("backgroundJobId".into(), JsValue::String(job.id.clone()));
     details.insert("type".into(), JsValue::String("detached".into()));
     let text = pi_js_compat::js_format!(
         "Moved to background as job {} during a Pi restart; its result arrives as a job notification.",
-        id
+        job.id
     );
-    Ok((text, Some(JsValue::Object(details)), false))
+    (text, Some(JsValue::Object(details)), false)
 }
 
 /// `appendSelfRestartNotice`.

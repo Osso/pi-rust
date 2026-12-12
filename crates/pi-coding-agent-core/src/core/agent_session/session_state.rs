@@ -180,11 +180,7 @@ pub fn build_detached_tool_call_completion_entry(
     use crate::core::multi_agent_store::AgentLifecycle;
 
     let agent = agent?;
-    let tool_call_id = agent
-        .worker
-        .as_ref()
-        .and_then(|worker| worker.tool_call_id.clone())
-        .or_else(|| agent.result.as_ref().and_then(|result| result.tool_call_id.clone()))?;
+    let tool_call_id = agent.tool_call_id()?.clone();
     let lifecycle = match agent.lifecycle {
         AgentLifecycle::Completed => "completed",
         AgentLifecycle::Failed => "failed",

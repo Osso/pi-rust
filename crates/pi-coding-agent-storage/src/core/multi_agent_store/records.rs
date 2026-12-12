@@ -337,6 +337,17 @@ pub struct AgentNode {
     pub extra: JsObject,
 }
 
+impl AgentNode {
+    /// The tool call this agent runs for: a live worker records it, and a finished job keeps it
+    /// only in its result. Prefer the worker's.
+    pub fn tool_call_id(&self) -> Option<&JsString> {
+        self.worker
+            .as_ref()
+            .and_then(|worker| worker.tool_call_id.as_ref())
+            .or_else(|| self.result.as_ref().and_then(|result| result.tool_call_id.as_ref()))
+    }
+}
+
 impl PartialEq for AgentNode {
     fn eq(&self, other: &Self) -> bool {
         agent_node_json(self) == agent_node_json(other)

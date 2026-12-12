@@ -10,6 +10,7 @@ Port the current pinned `packages/coding-agent/src/core/self-restart.ts` contrac
 - [x] Skip absent/current/zero parent waits; poll the selected live parent until exit or the frozen deadline.
 - [x] Apply the handoff to Args, clearing provider/model/thinking and other session/input overrides exactly like frozen; no handoff leaves Args unchanged.
 - [x] Append pending restart results in call order with the first matching detached job, then truthy restart notices with the correct same/spawn PID text. Keep ordinary interruption outcomes distinct from restart_self success.
+- [x] (2026-12-11, QA r147 EEH F1) A detached job matches a pending call by its tool call ID wherever the job record keeps it: the live worker's, else the finished job's result. A bash call that the restart moved to the background and that finished before the restarted process resolved the batch therefore gets `Moved to background as job <id> during a Pi restart; …`, not the "rerun it if still needed" text. A call whose result the old process did not save and that has no job (for example a `read` in the same batch) keeps the interruption text, because the restarted process cannot know its result. Test: `main_process::restart_batches::restart_gives_a_finished_background_bash_call_its_job_result`.
 - [x] Carry `interruptedRun` through the restart request and environment handoff; consume only the exact marker `1` as true, remove it from the environment, and persist the boolean in `self_restart` notice details.
 
 ### Process replacement

@@ -152,7 +152,7 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
     let local = LocalSet::new();
     local
         .run_until(async {
-            resume_interrupted_session(&state.runtime);
+            start_opened_session(&state.runtime);
             loop {
                 tokio::select! {
                     line = receiver.recv() => {
@@ -234,16 +234,21 @@ fn session_model_error(runtime: &AgentSessionRuntime, session: &AgentSession) ->
     }
 }
 
-/// Continues a restored session that was interrupted or asked for a continuation.
-fn resume_interrupted_session(runtime: &AgentSessionRuntime) {
+/// Starts a session that was just opened or switched to. A session that was interrupted or asked
+/// for a continuation continues first, then mail queued while it was closed (such as a job notice)
+/// is delivered. The continuation adopts finished background jobs and saves their results; a
+/// notice turn started before it would make it fail (QA r147 EEH F2).
+fn start_opened_session(runtime: &AgentSessionRuntime) {
     let session = runtime.session();
     let extension_requested = session.consume_resume_continuation_request();
     if !extension_requested && !crate::core::agent_session::should_continue_interrupted_session(&session.messages()) {
+        session.wake_runtime_mailbox();
         return;
     }
     // Report the unavailable model, as a prompt would, rather than a credentials error for it.
     if let Some(model_error) = session_model_error(runtime, &session) {
         report_continuation_failure(&model_error);
+        session.wake_runtime_mailbox();
         return;
     }
     // An extension command callback can execute outside the RPC LocalSet.
@@ -251,6 +256,7 @@ fn resume_interrupted_session(runtime: &AgentSessionRuntime) {
         if let Err(error) = session.continue_run().await {
             report_continuation_failure(error.message());
         }
+        session.drain_runtime_mailbox_on_wake().await;
     });
 }
 
@@ -489,9 +495,6 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
         })
         .await
         .map_err(CallbackError::from)?;
-    // A reopened or switched session has no wake signal for mail queued while it was closed.
-    session.wake_runtime_mailbox();
-
     Ok(())
 }
 
@@ -614,7 +617,7 @@ fn switch_with_continuation(
         Box::pin(async move {
             let result = pending_switch.await?;
             if !result.cancelled {
-                resume_interrupted_session(&runtime);
+                start_opened_session(&runtime);
             }
             Ok(result)
         })

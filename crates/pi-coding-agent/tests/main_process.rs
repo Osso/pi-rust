@@ -35,5 +35,8 @@ mod part_4;
 #[path = "main_process/template_collisions.rs"]
 mod template_collisions;
 
+#[path = "main_process/restart_batches.rs"]
+mod restart_batches;
+
 use support_1::*;
 use support_2::*;

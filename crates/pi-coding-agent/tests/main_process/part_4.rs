@@ -388,7 +388,7 @@ fn spawn_reply_by_prompt_server() -> (u16, Receiver<Vec<u8>>) {
     (port, receiver)
 }
 
-fn spawn_rpc(fixture: &Fixture, args: &[&str]) -> RpcProcess {
+pub(super) fn spawn_rpc(fixture: &Fixture, args: &[&str]) -> RpcProcess {
     let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
     command
         .args(["--mode", "rpc", "--offline"])
@@ -398,7 +398,7 @@ fn spawn_rpc(fixture: &Fixture, args: &[&str]) -> RpcProcess {
 }
 
 /// The reopened process gets no `--api-key`, so the provider key lives in models.json.
-fn write_models_with_api_key(fixture: &Fixture, port: u16) {
+pub(super) fn write_models_with_api_key(fixture: &Fixture, port: u16) {
     write_models(fixture, port);
     let models_path = fixture.agent_dir.join("models.json");
     let mut models: Value = serde_json::from_str(&std::fs::read_to_string(&models_path).unwrap()).unwrap();
@@ -440,7 +440,7 @@ fn detach_bash(rpc: &mut RpcProcess, command: &str) {
 }
 
 /// Waits until the terminal notice row has `status`, or until no row remains pending (`None`).
-fn wait_for_terminal_notice_status(control_db: &Path, status: Option<&str>) {
+pub(super) fn wait_for_terminal_notice_status(control_db: &Path, status: Option<&str>) {
     let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
     loop {
         let statuses = read_terminal_notice_statuses(control_db);

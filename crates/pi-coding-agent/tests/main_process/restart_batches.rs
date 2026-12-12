@@ -1,0 +1,268 @@
+//! Parallel tool batches that a Pi restart or a SIGTERM interrupts (QA r147 EEH F1, F2).
+
+use super::part_4::{spawn_rpc, wait_for_terminal_notice_status, write_models_with_api_key};
+use super::*;
+use serde_json::json;
+
+const CONTINUATION_FAILURE: &str = "Failed to continue restored session";
+const NO_RESULT: &str = "No result provided";
+/// Written by the systemctl stub when the job finished during the restart handoff.
+const JOB_FINISHED_MARKER: &str = "job-finished-before-restart";
+
+/// QA r147 EEH F1: a bash call that a restart moved to the background and that finished before
+/// the restarted process resolved the batch gets its background-job result, not the "rerun it"
+/// interruption text, which invites a second run of a finished command. The systemctl stub runs
+/// inside the restart handoff: it releases the bash call, then waits until its job is completed,
+/// so the restarted process always sees a finished job without a live worker. QA r147 EEH F2:
+/// the restarted process continues the run before it delivers the job notice, so stderr reports
+/// no failed continuation.
+#[test]
+fn restart_gives_a_finished_background_bash_call_its_job_result() {
+    let fixture = fixture();
+    let (mut rpc, _requests) = restart_while_bash_finishes(&fixture);
+    assert!(
+        fixture.work.join(JOB_FINISHED_MARKER).exists(),
+        "the job must finish before the restarted process resolves the batch"
+    );
+    let messages = wait_for_job_notice(&mut rpc);
+    let result = tool_result(&messages, "rs_a");
+    let text = result["content"][0]["text"].as_str().expect("rs_a result text");
+    assert!(
+        text.starts_with("Moved to background as job bash_1 during a Pi restart"),
+        "{result}"
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let counter = std::fs::read_to_string(fixture.work.join("counter.txt")).expect("counter");
+    assert_eq!(counter, "R1\n");
+    let stderr = rpc.terminate_and_read_stderr();
+    assert!(!stderr.contains(CONTINUATION_FAILURE), "{stderr}");
+}
+
+/// Runs one batch of bash `rs_a` and `restart_self`. The restart handoff releases `rs_a` and
+/// waits until its job is completed. Returns the RPC process after the restart and the provider
+/// requests, which must stay open while the provider serves.
+fn restart_while_bash_finishes(fixture: &Fixture) -> (RpcProcess, Receiver<Vec<u8>>) {
+    let release = fixture.work.join("release");
+    let bash = json!({"command": format!(
+        "while [ ! -e '{}' ]; do sleep 0.02; done; echo R1 >> '{}'; echo r1",
+        release.display(),
+        fixture.work.join("counter.txt").display()
+    )});
+    let (port, requests) = spawn_scripted_provider(tool_batch_sse(&[
+        ("rs_a", "bash", bash),
+        ("rs_restart", "restart_self", json!({})),
+    ]));
+    prepare_auto_approved_provider(fixture, port);
+    let private_bin = write_job_waiting_systemctl(fixture, &release, &fixture.work.join(JOB_FINISHED_MARKER));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+    command
+        .args(["--mode", "rpc", "--offline", "--model", "demo/demo-model"])
+        .env("PATH", path_with(&private_bin))
+        .env_remove("PI_HEADLESS_TOOL_AUTO_DETACH_MS");
+    let mut rpc = spawn_rpc_command(fixture, command);
+    rpc.send(json!({"id": "prompt", "type": "prompt", "message": "Run the batch"}));
+    assert_eq!(rpc.response("prompt")["success"], true);
+    wait_for_rpc_restart(&mut rpc);
+    (rpc, requests)
+}
+
+/// QA r147 EEH F2: reopening a session whose bash call SIGTERM moved to the background, after the
+/// job finished and left its notice pending, continues the restored batch first: the call gets
+/// its real output and the model never sees `No result provided` for it. The job notice comes
+/// after, and nothing is written to stderr.
+#[test]
+fn rpc_reopen_continues_the_restored_batch_before_the_pending_job_notice() {
+    let fixture = fixture();
+    let counter = fixture.work.join("counter.txt");
+    let started = fixture.work.join("started");
+    let release = fixture.work.join("release");
+    let bash = json!({"command": format!(
+        "touch '{}'; while [ ! -e '{}' ]; do sleep 0.02; done; echo S >> '{}'; echo slow",
+        started.display(),
+        release.display(),
+        counter.display()
+    )});
+    let (port, requests) = spawn_scripted_provider(tool_batch_sse(&[("t_slow", "bash", bash)]));
+    prepare_auto_approved_provider(&fixture, port);
+    let session_id = sigterm_during_bash_call(&fixture, &started);
+    std::fs::write(&release, "").expect("release the detached job");
+    wait_for_terminal_notice_status(&fixture.state_dir.join("control.sqlite"), Some("pending"));
+    while requests.try_recv().is_ok() {}
+
+    let mut reopened = spawn_rpc(&fixture, &["--session", &session_id]);
+    reopened.wait_for_frame("first turn after reopen", |frame| frame["type"] == "agent_settled");
+    assert_real_result_precedes_the_notice(&wait_for_job_notice(&mut reopened));
+    assert_model_requests_carry_the_real_result(&requests);
+    let stderr = reopened.terminate_and_read_stderr();
+    assert!(!stderr.contains(CONTINUATION_FAILURE), "{stderr}");
+    assert_eq!(stderr, "");
+    assert_eq!(std::fs::read_to_string(&counter).expect("counter"), "S\n");
+}
+
+/// Starts an owner session, prompts the scripted batch, and sends SIGTERM once the bash call runs.
+/// Returns the session ID; the bash call continues as a detached job.
+fn sigterm_during_bash_call(fixture: &Fixture, started: &Path) -> String {
+    let mut owner = spawn_rpc(fixture, &["--model", "demo/demo-model"]);
+    owner.send(json!({"id": "state", "type": "get_state"}));
+    let session_id = owner.response("state")["data"]["sessionId"]
+        .as_str()
+        .expect("session ID")
+        .to_owned();
+    owner.send(json!({"id": "prompt", "type": "prompt", "message": "Run the batch"}));
+    assert_eq!(owner.response("prompt")["success"], true);
+    wait_for_path(started);
+    let pid = rustix::process::Pid::from_raw(owner.child.id() as i32).expect("owner pid");
+    rustix::process::kill_process(pid, rustix::process::Signal::TERM).expect("SIGTERM the owner");
+    let status = owner.child.wait().expect("owner exit");
+    assert_eq!(status.code(), Some(143));
+    session_id
+}
+
+/// The bash call's transcript result is its real output, saved before the job notice.
+fn assert_real_result_precedes_the_notice(messages: &[Value]) {
+    let result = tool_result(messages, "t_slow");
+    assert_eq!(result["content"][0]["text"], "slow\n", "{result}");
+    let result_index = message_index(messages, |message| message["toolCallId"] == "t_slow");
+    let notice_index = message_index(messages, is_job_notice);
+    assert!(result_index < notice_index, "{messages:#?}");
+}
+
+/// Every model request after the reopen has the real output for the call, never `No result provided`.
+fn assert_model_requests_carry_the_real_result(requests: &Receiver<Vec<u8>>) {
+    let first = requests
+        .recv_timeout(RPC_RESPONSE_TIMEOUT)
+        .expect("the reopened session made no model request");
+    for request in std::iter::once(first).chain(std::iter::from_fn(|| requests.try_recv().ok())) {
+        let request = String::from_utf8_lossy(&request);
+        assert!(request.contains(r"slow\n"), "{request}");
+        assert!(!request.contains(NO_RESULT), "{request}");
+    }
+}
+
+/// Polls `get_messages` until the job notice has been delivered, and returns the messages.
+fn wait_for_job_notice(rpc: &mut RpcProcess) -> Vec<Value> {
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    loop {
+        let messages = rpc_messages(rpc);
+        if messages.iter().any(is_job_notice) {
+            return messages;
+        }
+        assert!(Instant::now() < deadline, "no job notice: {messages:#?}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn is_job_notice(message: &Value) -> bool {
+    message["role"] == "user"
+        && message["content"]
+            .to_string()
+            .contains("Background job bash_1 finished")
+}
+
+fn message_index(messages: &[Value], matches: impl Fn(&Value) -> bool) -> usize {
+    messages
+        .iter()
+        .position(matches)
+        .unwrap_or_else(|| panic!("message not found: {messages:#?}"))
+}
+
+fn rpc_messages(rpc: &mut RpcProcess) -> Vec<Value> {
+    rpc.send(json!({"id": "messages", "type": "get_messages"}));
+    rpc.response("messages")["data"]["messages"]
+        .as_array()
+        .expect("RPC messages")
+        .clone()
+}
+
+/// The only tool result for `tool_call_id`.
+fn tool_result(messages: &[Value], tool_call_id: &str) -> Value {
+    let results = messages
+        .iter()
+        .filter(|message| message["role"] == "toolResult" && message["toolCallId"] == tool_call_id)
+        .collect::<Vec<_>>();
+    assert_eq!(results.len(), 1, "{tool_call_id}: {messages:#?}");
+    results[0].clone()
+}
+
+fn wait_for_path(path: &Path) {
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    while !path.exists() {
+        assert!(Instant::now() < deadline, "{} was not created", path.display());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn prepare_auto_approved_provider(fixture: &Fixture, port: u16) {
+    write_models_with_api_key(fixture, port);
+    std::fs::write(
+        fixture.agent_dir.join("settings.json"),
+        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve"}"#,
+    )
+    .expect("settings.json");
+}
+
+/// One assistant turn that calls every `(id, tool, arguments)` in a single parallel batch.
+fn tool_batch_sse(calls: &[(&str, &str, Value)]) -> String {
+    let tool_calls = calls
+        .iter()
+        .enumerate()
+        .map(|(index, (id, name, arguments))| {
+            json!({"index": index, "id": id, "type": "function",
+                "function": {"name": name, "arguments": arguments.to_string()}})
+        })
+        .collect::<Vec<_>>();
+    completion_sse(json!({"tool_calls": tool_calls}), "tool_calls")
+}
+
+/// Answers the first request with `first` and every later one with a reply that ends the turn,
+/// and captures every request body.
+fn spawn_scripted_provider(first: String) -> (u16, Receiver<Vec<u8>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("mock provider listener");
+    let port = listener.local_addr().expect("mock provider address").port();
+    let (sender, requests) = channel();
+    std::thread::spawn(move || {
+        let mut first = Some(first);
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let body = first.take().unwrap_or_else(|| SSE_BODY.to_owned());
+            serve_sse(stream, Some(sender.clone()), &body);
+        }
+    });
+    (port, requests)
+}
+
+/// A `systemctl --user show-environment` stub for the restart handoff: it releases the bash call,
+/// waits until the job of `rs_a` is completed in the control DB, then reports an empty
+/// environment. `finished` records that the job completed before the handoff went on.
+fn write_job_waiting_systemctl(fixture: &Fixture, release: &Path, finished: &Path) -> PathBuf {
+    let private_bin = fixture.work.join("private-bin");
+    std::fs::create_dir_all(&private_bin).expect("private bin");
+    let control_db = fixture.state_dir.join("control.sqlite");
+    let script = format!(
+        r#"#!/usr/bin/python3
+import pathlib, sqlite3, sys, time
+if sys.argv[1:] != ["--user", "show-environment"]:
+    sys.exit(1)
+pathlib.Path({release:?}).touch()
+query = ("SELECT 1 FROM multi_agent_agents WHERE json_extract(data, '$.lifecycle') = 'completed' "
+         "AND json_extract(data, '$.result.toolCallId') = 'rs_a'")
+deadline = time.monotonic() + 4
+while time.monotonic() < deadline:
+    try:
+        if sqlite3.connect({control_db:?}).execute(query).fetchone():
+            pathlib.Path({finished:?}).touch()
+            break
+    except sqlite3.Error:
+        pass
+    time.sleep(0.02)
+"#
+    );
+    crate::shared_executable_script::write_executable_script(&private_bin.join("systemctl"), &script);
+    private_bin
+}
+
+fn path_with(directory: &Path) -> std::ffi::OsString {
+    let mut search_path = vec![directory.to_path_buf()];
+    search_path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
+    std::env::join_paths(search_path).expect("fixture PATH")
+}

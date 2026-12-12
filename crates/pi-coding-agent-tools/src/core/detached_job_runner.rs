@@ -422,9 +422,7 @@ fn bash_job_matches(agent: &AgentSnapshot, parent_id: &JsString, tool_call_id: &
     if !has_bash_output {
         return false;
     }
-    let worker_matches = agent.worker.as_ref().and_then(|worker| worker.tool_call_id.as_ref()) == Some(tool_call_id);
-    let result_matches = agent.result.as_ref().and_then(|result| result.tool_call_id.as_ref()) == Some(tool_call_id);
-    worker_matches || result_matches
+    agent.tool_call_id() == Some(tool_call_id)
 }
 
 fn compare_persisted_bash_jobs(left: &AgentSnapshot, right: &AgentSnapshot) -> std::cmp::Ordering {
