@@ -1,17 +1,15 @@
 use super::*;
 
-async fn assert_no_name_reminder(harness: &Harness, prompt: &JsString) {
+async fn name_reminder_count(harness: &Harness, prompt: &JsString) -> usize {
     let event = harness
         .runner
         .emit_before_agent_start(prompt, None, &"system".into(), Default::default())
         .await;
     let messages = event.and_then(|event| event.messages).unwrap_or_default();
-    assert!(
-        messages
-            .iter()
-            .all(|message| message.custom_type != "session-name-reminder"),
-        "unexpected naming request during {prompt:?}"
-    );
+    messages
+        .iter()
+        .filter(|message| message.custom_type == "session-name-reminder")
+        .count()
 }
 
 #[tokio::test]
@@ -19,7 +17,7 @@ async fn supervisor_chat_does_not_repeat_unavailable_naming_requests() {
     let harness = build_harness(true, None, DueTaskOptions::default()).await;
     harness.start().await;
     for prompt in ["First chat", "Second chat"] {
-        assert_no_name_reminder(&harness, &prompt.into()).await;
+        assert_eq!(name_reminder_count(&harness, &prompt.into()).await, 0, "{prompt}");
     }
     harness.shutdown().await;
 }
@@ -66,7 +64,7 @@ async fn configured_session_serves_a_request_and_gates_supervisor_response() {
     let CustomMessageContent::Text(prompt) = request_message.content else {
         panic!("expected a request prompt")
     };
-    assert_no_name_reminder(&harness, &prompt).await;
+    assert_eq!(name_reminder_count(&harness, &prompt).await, 0);
     assert!(
         harness
             .runner
@@ -101,6 +99,7 @@ async fn other_session_keeps_its_tools_and_does_not_start_the_supervisor_server(
     let harness = build_harness(false, None, DueTaskOptions::default()).await;
     harness.start().await;
     assert!(harness.runner.get_tool_definition("inspect_session").is_none());
+    assert_eq!(name_reminder_count(&harness, &"First chat".into()).await, 1);
     assert!(
         harness
             .runner

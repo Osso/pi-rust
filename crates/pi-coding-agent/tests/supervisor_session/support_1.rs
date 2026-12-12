@@ -256,7 +256,8 @@ pub(super) async fn build_harness_with_settings(
         ExtensionMode::Tui,
     );
 
-    let actions = recording_supervisor_actions(&session, &messages, &persist_reminders, message_sender);
+    let mut actions = recording_supervisor_actions(&session, &messages, &persist_reminders, message_sender);
+    bind_startup_tools(&runner, &mut actions);
     let mut context_actions = extension_support::context_actions();
     let database_path = control_db_path.clone();
     context_actions.get_control_db_path = Some(Arc::new(move || Some(database_path.clone())));
@@ -286,6 +287,32 @@ pub(super) async fn build_harness_with_settings(
         idle,
         persist_reminders,
     }
+}
+
+/// Start with the ordinary extension tools enabled. The Supervisor's session_start hook
+/// must remove the naming tool, not rely on the default empty test inventory.
+fn bind_startup_tools(runner: &ExtensionRunner, actions: &mut pi_coding_agent::core::extensions::ExtensionActions) {
+    let tools: Vec<_> = runner
+        .get_all_registered_tools()
+        .into_iter()
+        .map(|tool| pi_coding_agent::core::extensions::types::ToolInfo {
+            name: tool.definition.name,
+            description: tool.definition.description,
+            parameters: tool.definition.parameters,
+            prompt_guidelines: tool.definition.prompt_guidelines,
+            source_info: tool.source_info,
+        })
+        .collect();
+    let active = Arc::new(Mutex::new(
+        tools.iter().map(|tool| tool.name.clone()).collect::<Vec<_>>(),
+    ));
+    let current = Arc::clone(&active);
+    actions.get_all_tools = Arc::new(move || Ok(tools.clone()));
+    actions.get_active_tools = Arc::new(move || Ok(current.lock().unwrap().clone()));
+    actions.set_active_tools = Arc::new(move |names| {
+        *active.lock().unwrap() = names.to_vec();
+        Ok(())
+    });
 }
 
 pub(super) fn recording_supervisor_actions(
