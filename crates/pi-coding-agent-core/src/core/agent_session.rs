@@ -146,8 +146,8 @@ mod message_helpers;
 pub(crate) use message_helpers::model_thinking_level;
 use message_helpers::*;
 pub use message_helpers::{
-    estimate_branch_context_tokens, get_assistant_message_text, is_duplicate_turn_guard_message,
-    should_continue_interrupted_session, thinking_level_from_model,
+    estimate_branch_context_tokens, estimate_session_context_tokens, get_assistant_message_text,
+    is_duplicate_turn_guard_message, should_continue_interrupted_session, thinking_level_from_model,
 };
 
 // =============================================================================

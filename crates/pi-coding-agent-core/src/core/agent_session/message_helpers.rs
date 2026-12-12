@@ -228,6 +228,11 @@ pub fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages:
     estimate_current_tokens(messages, allows_provider_usage(branch_entries.iter().rev()))
 }
 
+/// Estimate session context tokens without using assistant usage from before the latest compaction.
+pub fn estimate_session_context_tokens(manager: &SessionManager, messages: &[AgentMessage]) -> f64 {
+    estimate_current_tokens(messages, allows_provider_usage(manager.branch_from_leaf(None)))
+}
+
 /// A newer valid reply supersedes a compaction. Without a compaction use the ordinary estimate.
 pub(super) fn allows_provider_usage<'a>(newest_first: impl Iterator<Item = &'a SessionEntry>) -> bool {
     let mut candidates = Vec::new();

@@ -59,13 +59,14 @@ impl InteractiveMode {
         let model =
             selected_model.and_then(|model| self.session().model_registry().find(&model.provider, &model.model_id));
         let context_window = model.as_ref().map_or(0.0, |model| model.context_window);
-        let branch_entries = manager.get_branch(None);
-        let tokens =
-            crate::core::agent_session::estimate_branch_context_tokens(&branch_entries, &session_context.messages);
-        let context_usage = (context_window > 0.0).then(|| ContextUsage {
-            tokens: Some(tokens),
-            context_window,
-            percent: Some(tokens / context_window * 100.0),
+        let context_usage = (context_window > 0.0).then(|| {
+            let tokens =
+                crate::core::agent_session::estimate_session_context_tokens(&manager, &session_context.messages);
+            ContextUsage {
+                tokens: Some(tokens),
+                context_window,
+                percent: Some(tokens / context_window * 100.0),
+            }
         });
         Ok(Some(FooterSessionOverride {
             cwd: manager.get_cwd().to_owned(),

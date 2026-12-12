@@ -79,6 +79,60 @@ async fn selected_live_child_view_replays_and_streams_finished_tool_results() {
         .await;
 }
 
+#[cfg(target_os = "linux")]
+#[path = "../../../../../../pi-coding-agent/tests/support/peak_memory.rs"]
+mod peak_memory;
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn viewed_child_footer_skips_non_context_payloads() {
+    if peak_memory::run_isolated() {
+        return;
+    }
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let store = Arc::new(MultiAgentStore::new(Default::default()));
+            let child_id = spawn_agent(
+                &store,
+                "child",
+                None,
+                None,
+                Some(crate::core::multi_agent_store::AgentModel {
+                    provider_id: "faux".into(),
+                    model_id: "faux-1".into(),
+                    thinking_level: None,
+                }),
+            );
+            let (mode, _terminal, _faux, _temp) = build_mode_with_store(store).await;
+            let mut manager = SessionManager::in_memory(Some(mode.session().cwd()), None).unwrap();
+            for _ in 0..8 {
+                manager
+                    .append_custom_entry(&"metadata".into(), Some(JsValue::String("x".repeat(1_048_576).into())))
+                    .unwrap();
+            }
+            *mode.child_view.borrow_mut() = Some(ChildAgentView {
+                transcript_path: None,
+                agent_id: child_id,
+                live_session: None,
+                live_event_subscription: None,
+                session_manager: Some(Arc::new(Mutex::new(manager))),
+                watcher: None,
+                watch_path: None,
+                reload_deadline: None,
+                watch_retry_deadline: None,
+                reload_retries: 0,
+            });
+            let growth = peak_memory::measure_growth_kib();
+            let footer = mode.build_selected_agent_footer_override().unwrap().unwrap();
+            let peak = growth();
+            assert_eq!(footer.context_usage.unwrap().tokens, Some(0.0));
+            mode.stop().unwrap();
+            eprintln!("child footer peak growth: {peak} KiB");
+            assert!(peak < 8192);
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn viewed_child_footer_refreshes_after_store_model_update() {
     tokio::task::LocalSet::new()
