@@ -17,8 +17,13 @@ impl Drop for JsValue {
         let mut pending = vec![std::mem::take(self)];
         while let Some(mut value) = pending.pop() {
             match &mut value {
-                JsValue::Array(items) => pending.append(items),
-                JsValue::Object(object) => pending.extend(object.drain(..).map(|(_, child)| child)),
+                JsValue::Array(items) => pending.extend(items.drain(..).filter(Self::is_nonempty_container)),
+                JsValue::Object(object) => pending.extend(
+                    object
+                        .drain(..)
+                        .map(|(_, child)| child)
+                        .filter(Self::is_nonempty_container),
+                ),
                 _ => {}
             }
         }

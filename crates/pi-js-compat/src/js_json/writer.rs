@@ -20,15 +20,13 @@ pub(super) fn write_json(root: WriteStep<'_>, indent: Option<usize>) -> String {
             }
             WriteStep::Object(object, depth) | WriteStep::Value(JsValue::Object(object), depth) => {
                 output.push('{');
-                let entries = object_entries_lossless(object)
-                    .into_iter()
-                    .map(|(key, value)| (Some(key), value));
-                schedule_members(&mut pending, entries, "}", depth, indent);
+                schedule_object(&mut pending, object, depth, indent);
             }
             WriteStep::Value(JsValue::Array(items), depth) => {
                 write_array(&mut output, &mut pending, items, depth, indent)
             }
             WriteStep::Array(items, depth) => write_array(&mut output, &mut pending, items, depth, indent),
+            WriteStep::ArrayItems(items, depth) => schedule_item(&mut pending, items, depth, indent),
 
             WriteStep::Value(JsValue::Null, _) => output.push_str("null"),
             WriteStep::Value(JsValue::Bool(flag), _) => output.push_str(if *flag { "true" } else { "false" }),
@@ -46,6 +44,7 @@ pub(super) enum WriteStep<'a> {
     Value(&'a JsValue, usize),
     Object(&'a JsObject, usize),
     Array(&'a [JsValue], usize),
+    ArrayItems(&'a [JsValue], usize),
     Key(&'a JsString),
     Text(&'static str),
     LineBreak(usize),
@@ -59,28 +58,39 @@ fn write_array<'a>(
     indent: Option<usize>,
 ) {
     output.push('[');
-    schedule_members(pending, items.iter().map(|item| (None, item)), "]", depth, indent);
+    pending.push(WriteStep::Text("]"));
+    if !items.is_empty() {
+        if let Some(width) = indent {
+            pending.push(WriteStep::LineBreak(width * depth));
+        }
+        schedule_item(pending, items, depth + 1, indent);
+    }
 }
 
-fn schedule_members<'a>(
-    pending: &mut Vec<WriteStep<'a>>,
-    members: impl DoubleEndedIterator<Item = (Option<&'a JsString>, &'a JsValue)> + ExactSizeIterator,
-    close: &'static str,
-    depth: usize,
-    indent: Option<usize>,
-) {
-    pending.push(WriteStep::Text(close));
-    if members.len() == 0 {
+/// Keep one remaining slice per array instead of a stack entry for every value and comma.
+fn schedule_item<'a>(pending: &mut Vec<WriteStep<'a>>, items: &'a [JsValue], depth: usize, indent: Option<usize>) {
+    let (item, rest) = items.split_first().expect("nonempty array suffix");
+    if !rest.is_empty() {
+        pending.push(WriteStep::ArrayItems(rest, depth));
+        pending.push(WriteStep::Text(","));
+    }
+    pending.push(WriteStep::Value(item, depth));
+    if let Some(width) = indent {
+        pending.push(WriteStep::LineBreak(width * depth));
+    }
+}
+
+fn schedule_object<'a>(pending: &mut Vec<WriteStep<'a>>, object: &'a JsObject, depth: usize, indent: Option<usize>) {
+    pending.push(WriteStep::Text("}"));
+    if object.is_empty() {
         return;
     }
     if let Some(width) = indent {
         pending.push(WriteStep::LineBreak(width * depth));
     }
-    for (position, (key, value)) in members.enumerate().rev() {
+    for (position, (key, value)) in object_entries_lossless(object).into_iter().enumerate().rev() {
         pending.push(WriteStep::Value(value, depth + 1));
-        if let Some(key) = key {
-            pending.push(WriteStep::Key(key));
-        }
+        pending.push(WriteStep::Key(key));
         if let Some(width) = indent {
             pending.push(WriteStep::LineBreak(width * (depth + 1)));
         }

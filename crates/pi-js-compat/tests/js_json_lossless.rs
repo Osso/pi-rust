@@ -11,6 +11,67 @@ use pi_js_compat::js_json::{
 };
 use serde_json::json;
 
+#[cfg(target_os = "linux")]
+fn peak_kib() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let peak = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
+    peak.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn wide_nested_array_limits_peak_memory_when_written_and_dropped() {
+    const PROBE: &str = "PI_WIDE_ARRAY_PROBE";
+    let Ok(operation) = std::env::var(PROBE) else {
+        let mut failures = Vec::new();
+        for operation in ["write", "drop"] {
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+                .env(PROBE, operation)
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&child.stderr);
+            eprint!("{stderr}");
+            if !child.status.success() || !stderr.contains("array peak:") {
+                failures.push(operation);
+            }
+        }
+        assert!(failures.is_empty(), "failed probes: {failures:?}");
+        return;
+    };
+    const COUNT: usize = 262_144;
+    let array = JsValue::Array(vec![JsValue::Number(7.0); COUNT]);
+    let value = JsValue::object([("values", array)]);
+    let before = peak_kib();
+    let output = match operation.as_str() {
+        "write" => stringify_lossless(&value),
+        "drop" => {
+            drop(value);
+            String::new()
+        }
+        _ => panic!("unknown probe"),
+    };
+    let growth = peak_kib().saturating_sub(before);
+    eprintln!("{operation} array peak: +{growth} KiB");
+    if operation == "write" {
+        assert_eq!(output, format!(r#"{{"values":[{}7]}}"#, "7,".repeat(COUNT - 1)));
+    }
+    assert!(growth < 4096, "{operation} exceeded 4 MiB");
+}
+
+#[test]
+fn deeply_nested_arrays_write_and_drop_without_recursion() {
+    let mut value = JsValue::Number(7.0);
+    for _ in 0..20_000 {
+        value = JsValue::Array(vec![JsValue::Null, value]);
+    }
+    assert_eq!(
+        stringify_lossless(&value),
+        "[null,".repeat(20_000) + "7" + &"]".repeat(20_000)
+    );
+    drop(value);
+}
+
 #[test]
 fn strings_keep_units_equality_hash_and_utf16_sort_order() {
     let high = JsString::from_utf16(vec![0xd800]);
