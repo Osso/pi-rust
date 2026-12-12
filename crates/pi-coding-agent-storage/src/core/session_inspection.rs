@@ -80,7 +80,7 @@ fn read_transcript_tail(session_path: &JsString) -> Result<Vec<JsString>, JsStri
         if line.encode_utf16().all(is_js_whitespace_unit) {
             continue;
         }
-        let entry = js_json::parse_lossless(&line).map_err(|error| JsString::from(error.to_string()))?;
+        let entry = js_json::parse_lossless(line.as_ref()).map_err(|error| JsString::from(error.to_string()))?;
         let Some(message) = transcript_message(entry) else {
             continue;
         };
