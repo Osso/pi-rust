@@ -4,8 +4,10 @@ The grep tool searches files with ripgrep and returns formatted matches. This sp
 
 ## What it must do
 
+Sandboxed searches use the [shared path expansion rules](find-tool.md#paths-and-processes).
+
 - [x] Search a path, return matching lines with file paths and line numbers, and respect `.gitignore`, including outside Git repositories.
-- [x] A missing search path (or one through a regular file) is `Path not found: <path>`; other OS lookup failures (`ELOOP`, `EACCES`) report the Node `stat` error (QA round 97 follow-up, 2026-12-08). `edit_write_tools::grep_reports_a_symlink_loop_search_path_with_its_cause`.
+- [x] A missing search path (or one through a regular file) is `Path not found: <path>`; other local lookup failures (`ELOOP`, `EACCES`) report the Node `stat` error (QA round 97 follow-up, 2026-12-08). `edit_write_tools::grep_reports_a_symlink_loop_search_path_with_its_cause`.
 - [x] Ignore ambient ripgrep configuration with `--no-config`. Add `--no-require-git` only when no ancestor of the search path has a `.git` marker.
 - [x] Keep glob filtering compatible with `.gitignore`. For directory searches, apply directory-qualified inclusions and exclusions relative to the search root. A leading `./` anchors to that root. Pass simple filename patterns to ripgrep as type filters and simple exclusions as `--glob`. Preserve ripgrep event order.
 - [x] A filename pattern may contain `:` (escaped, unescaped or in a bracket expression). ripgrep type definitions cannot hold one, so such a pattern selects every non-ignored file in ripgrep and results are filtered by the exact pattern on the file name (`grep_rg::grep_glob_with_a_colon_matches_the_exact_file_name`).
@@ -19,7 +21,7 @@ The grep tool searches files with ripgrep and returns formatted matches. This sp
 - [x] 2026-12-11 (QA bwrap-grep-perf): To prevent stalls on large trees, sandboxed grep runs ripgrep inside bwrap with the same ignore, binary, regex, glob, context, limit and missing-tool behavior as local grep. Search only the checked root and do not follow symlinks during traversal (`sandboxed_grep_matches_local_ripgrep`, `sandboxed_grep_skips_external_symlinks_and_rejects_named_links`, `grep_uses_real_ripgrep_argv_and_reports_missing_binary`).
 - [x] Sandboxed grep shows notices once, in local grep order: match limit, byte limit, long lines (`grep_notices_match_the_local_grep_text_and_order`).
 - [x] 2026-12-11 (QA r147 EEG F4): sandboxed grep on a missing path, or on a path through a regular file, inside the workspace reports `Path not found: <path>` like local grep (`bwrap_file_tools::sandboxed_tool_errors_match_local_errors`).
-- [x] 2026-12-11 (QA r147 EEG F7): a regex parse error does not depend on how ripgrep was built: the `Consider enabling PCRE2 with the --pcre2 flag…` paragraph that PCRE2 builds append is removed (the tool has no `--pcre2` option). Other ripgrep errors keep their text. The sandbox resolves its own rg, so sandboxed and local grep give the same text (`grep::rg_search::tests::regex_errors_drop_the_pcre2_suggestion_of_pcre2_builds`, `bwrap_file_tools::sandboxed_tool_errors_match_local_errors`).
+- [x] 2026-12-11 (QA r147 EEG F7): local and sandboxed grep remove the trailing `Consider enabling PCRE2 with the --pcre2 flag…` suggestion from `rg: regex parse error:` diagnostics. The tool has no `--pcre2` option. Other ripgrep errors keep their text (`grep::rg_search::tests::regex_errors_drop_the_pcre2_suggestion_of_pcre2_builds`, `bwrap_file_tools::sandboxed_tool_errors_match_local_errors`).
 - [x] Keep missing-tool, invalid-pattern process, abort, and renderer behavior at the source boundary. Render errors only; preserve the existing warning details and expansion hint.
 
 ## How it works
