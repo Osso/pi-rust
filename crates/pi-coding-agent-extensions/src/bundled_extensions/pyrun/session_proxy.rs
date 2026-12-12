@@ -33,7 +33,7 @@ use crate::core::runtime_process::ProcessIdentity;
 use super::runner::{
     CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate, PiRequest,
     PyrunAsyncProgressCallback, PyrunPiRequestHandler, PyrunRunnerClient, PyrunRunnerError, PyrunRunnerOptions,
-    is_final_result,
+    is_final_result, pyrun_session_busy_error,
 };
 
 mod client;
@@ -527,13 +527,6 @@ async fn evaluate_in_session(
     state.busy = false;
     state.idle_since = now_millis();
     result.map_err(|error| error.message().clone())
-}
-
-pub(crate) fn pyrun_session_busy_error(session_id: &JsString) -> JsString {
-    js_format!(
-        "Pyrun session {} is busy with another evaluation. Wait for it to finish (wait_agent if it moved to the background), cancel its background job with close_agent, or use another session_id. Do not kill the runner process.",
-        session_id
-    )
 }
 
 async fn write_json_line(writer: &SharedWriter, value: &Value) -> Result<(), JsString> {

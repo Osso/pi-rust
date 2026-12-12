@@ -8,6 +8,10 @@ pub mod detached_runner;
 pub mod eval_tool;
 pub mod index;
 pub mod runner;
+#[cfg(unix)]
+pub mod session_proxy;
+#[cfg(windows)]
+#[path = "session_proxy_windows.rs"]
 pub mod session_proxy;
 
 pub use index::{PyrunExtensionOptions, install_pyrun_extension, pyrun_extension_factory};

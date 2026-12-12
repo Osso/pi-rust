@@ -164,9 +164,9 @@ pub(super) async fn evaluate_in_foreground(
     }
     let session = unpersisted_session(slot, &config, &session_id);
     let Some(_busy) = BusyGuard::acquire(&session.busy) else {
-        return Err(HandlerError::new(
-            super::super::session_proxy::pyrun_session_busy_error(&session_id),
-        ));
+        return Err(HandlerError::new(super::super::runner::pyrun_session_busy_error(
+            &session_id,
+        )));
     };
     run_foreground_call(Arc::new(session.runner), &config, dispatch_pi_request, call).await
 }

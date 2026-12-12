@@ -183,6 +183,8 @@ fn session_cwd(manifest: &DetachedPyrunLaunchManifestData) -> Result<JsString, J
 
 /// `runDetachedPyrunRunner`.
 pub async fn run_detached_pyrun_runner(manifest_path: &JsString) -> Result<Option<i64>, JsString> {
+    // Dead-runtime recovery cannot stop a Windows payload, so Windows never runs one detached.
+    crate::core::detached_job_bootstrap::require_gated_payload_support().map_err(|error| error.message())?;
     let manifest = wait_for_detached_pyrun_launch_manifest(manifest_path).await?;
     let release_control_db =
         retain_control_db_connection(&manifest.data.control_db_path).map_err(|error| error.message().clone())?;
@@ -428,6 +430,7 @@ fn record_detached_pyrun_cancel(
 /// They descend from the recorded Pyrun process; once it exits they are orphaned and cannot be
 /// found, so they are stopped first. A named Pyrun session records no payload and is shared,
 /// so nothing is stopped for it.
+#[cfg(unix)]
 fn stop_evaluation_commands(artifacts_directory: &JsString) {
     use crate::core::runtime_process::{
         PAYLOAD_IDENTITY_FILE, PayloadProcessIdentity, stop_payload_detached_descendants,
@@ -439,12 +442,21 @@ fn stop_evaluation_commands(artifacts_directory: &JsString) {
     let stopped = serde_json::from_str::<PayloadProcessIdentity>(&data)
         .map_err(|error| error.to_string())
         .and_then(|identity| {
-            stop_payload_detached_descendants(&identity, rustix::process::Signal::KILL)
+            stop_payload_detached_descendants(&identity, crate::utils::child_process::ChildSignal::KILL)
                 .map_err(|error| error.to_string())
         });
     if let Err(error) = stopped {
         eprintln!("Could not stop the commands of the cancelled Pyrun evaluation: {error}");
     }
+}
+
+/// Windows never runs a detached Pyrun runner: [`run_detached_pyrun_runner`] refuses to start.
+#[cfg(windows)]
+fn stop_evaluation_commands(_artifacts_directory: &JsString) {
+    eprintln!(
+        "Could not stop the commands of the cancelled Pyrun evaluation: {}",
+        crate::core::detached_job_bootstrap::DetachedPayloadError::UnsupportedPlatform
+    );
 }
 
 fn settle_bridge_response(pending: &PendingRequests, response: &DetachedJobResponseCommand) {

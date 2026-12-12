@@ -256,6 +256,14 @@ fn should_detach(options: &PyrunRunnerOptions) -> bool {
     options.detached.unwrap_or(!cfg!(windows))
 }
 
+/// A named Pyrun session runs one evaluation at a time.
+pub(crate) fn pyrun_session_busy_error(session_id: &JsString) -> JsString {
+    js_format!(
+        "Pyrun session {} is busy with another evaluation. Wait for it to finish (wait_agent if it moved to the background), cancel its background job with close_agent, or use another session_id. Do not kill the runner process.",
+        session_id
+    )
+}
+
 fn spawn_error(command: &JsString, error: &std::io::Error) -> PyrunRunnerError {
     PyrunRunnerError::new(node_spawn_error_message("spawn", command, error))
 }

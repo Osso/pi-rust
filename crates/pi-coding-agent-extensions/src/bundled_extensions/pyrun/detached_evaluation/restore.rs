@@ -92,7 +92,7 @@ async fn settle_cancelling_pyrun_job(
     persisted: AgentNode,
 ) -> Result<AgentNode, HandlerError> {
     if is_process_identity_alive(&manifest.data.runner_process_identity) {
-        terminate_foreground_runner(manifest.data.runner_process_identity.pid, rustix::process::Signal::KILL)
+        terminate_foreground_runner(manifest.data.runner_process_identity.pid, ChildSignal::KILL)
             .map_err(HandlerError::new)?;
     }
     let Some(identity) = read_detached_pyrun_activation(&manifest.data.activation_path).map_err(HandlerError::new)?

@@ -33,6 +33,7 @@ use crate::core::session_control_db::{
     FinalizeDetachedJobInput, FinalizeDetachedJobResult, finalize_detached_job, read_multi_agent_agent,
 };
 use crate::core::tool_detach_registry::{ToolDetachHandle, ToolDetachRegistry};
+use crate::utils::child_process::ChildSignal;
 
 use super::detached_runner::{
     DetachedPyrunLaunchManifest, DetachedPyrunLaunchManifestData, claim_foreground_bridge_request,
@@ -332,7 +333,7 @@ fn detach_state_fn(state: &DetachState) -> Result<bool, pi_js_compat::callback_e
     let ownership =
         ownership.map_err(|error| pi_js_compat::callback_error::CallbackError::from_error(error.message(), error))?;
     if write_detached_pyrun_activation(&state.activation_path, &ownership.identity).is_err() {
-        let _ = terminate_foreground_runner(state.runner_pid, rustix::process::Signal::KILL);
+        let _ = terminate_foreground_runner(state.runner_pid, ChildSignal::KILL);
         return Ok(false);
     }
     state.activated.store(true, Ordering::SeqCst);
@@ -366,7 +367,7 @@ fn cancel_pyrun_evaluation(state: &DetachState) -> Result<(), HandlerError> {
     if ownership_slot.is_some() {
         return Ok(());
     }
-    terminate_foreground_runner(state.runner_pid, rustix::process::Signal::TERM).map_err(HandlerError::new)
+    terminate_foreground_runner(state.runner_pid, ChildSignal::TERM).map_err(HandlerError::new)
 }
 
 struct ForegroundProgress<'a> {
@@ -439,7 +440,7 @@ fn fail_foreground_pyrun_runner(
 ) -> Result<(), HandlerError> {
     write_private(completion_path, b"failed\n").map_err(HandlerError::new)?;
     if is_process_identity_alive(runner_identity) {
-        terminate_foreground_runner(runner_identity.pid, rustix::process::Signal::TERM).map_err(HandlerError::new)?;
+        terminate_foreground_runner(runner_identity.pid, ChildSignal::TERM).map_err(HandlerError::new)?;
     }
     Err(HandlerError::new(error))
 }
@@ -582,6 +583,9 @@ async fn wait_for_pyrun_activity(
 pub async fn run_durable_detachable_pyrun_evaluation(
     input: DurablePyrunEvaluationInput,
 ) -> Result<AgentToolResult, HandlerError> {
+    // A durable evaluation needs a detached runner, which Windows cannot start.
+    crate::core::detached_job_bootstrap::require_gated_payload_support()
+        .map_err(|error| HandlerError::new(error.message()))?;
     let started_at = input
         .ctx
         .tool_execution_started_at

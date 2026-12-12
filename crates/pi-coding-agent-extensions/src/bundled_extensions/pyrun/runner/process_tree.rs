@@ -8,6 +8,21 @@ pub(super) fn terminate_process(pid: Option<u32>, detached: bool, inherited_grou
     }
 }
 
+/// Windows has no process groups: `taskkill /T` stops the runner and its descendants.
+/// Only a detached Pyrun runner sets an inherited group, and Windows never starts one.
+#[cfg(windows)]
+fn terminate_runner_tree(
+    pid: Option<u32>,
+    _detached: bool,
+    _inherited_group: Option<u32>,
+) -> Result<(), PyrunRunnerError> {
+    if let Some(pid) = pid {
+        crate::utils::shell::kill_process_tree(pid);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
 fn terminate_runner_tree(
     pid: Option<u32>,
     detached: bool,
@@ -34,12 +49,14 @@ fn terminate_runner_tree(
     }
 }
 
+#[cfg(unix)]
 fn read_linux_process_group_id(pid: u32) -> Option<u32> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let command_end = stat.rfind(')')?;
     stat.get(command_end + 2..)?.split(' ').nth(2)?.parse().ok()
 }
 
+#[cfg(unix)]
 fn signal_inherited_process_group_members(group: u32) -> Result<(), PyrunRunnerError> {
     if !cfg!(target_os = "linux") {
         return Ok(());
