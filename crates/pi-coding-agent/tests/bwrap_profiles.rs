@@ -129,6 +129,31 @@ async fn workspace_write_commits_from_a_git_worktree() {
     assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "feat");
 }
 
+/// G1 (user decision 2026-12-11): git later runs hooks and config commands outside the sandbox, so
+/// workspace-write cannot change `.git/hooks` or `.git/config`, from the repository root or from a
+/// worktree (whose hooks and config are in the common dir). Normal files and commits still work.
+#[tokio::test]
+async fn workspace_write_keeps_git_hooks_and_config_read_only() {
+    let folders = folders();
+    let (main, worktree) = git_repo_with_worktree(&folders.outside);
+    std::fs::create_dir_all(main.join(".git/hooks")).unwrap();
+    let config = std::fs::read_to_string(main.join(".git/config")).unwrap();
+    for cwd in [&main, &worktree] {
+        for command in [
+            format!("echo 'exit 0' > '{}'", main.join(".git/hooks/pre-commit").display()),
+            format!("echo '[core]' >> '{}'", main.join(".git/config").display()),
+        ] {
+            let code = run_sandboxed(SandboxProfileName::WorkspaceWrite, cwd, &command).await;
+            assert_ne!(code, Some(0.0), "{command} from {}", cwd.display());
+        }
+        let commit = format!("echo x > b && {GIT} add b && {GIT} commit -qm b");
+        let code = run_sandboxed(SandboxProfileName::WorkspaceWrite, cwd, &commit).await;
+        assert_eq!(code, Some(0.0), "commit from {}", cwd.display());
+    }
+    assert!(!main.join(".git/hooks/pre-commit").exists());
+    assert_eq!(std::fs::read_to_string(main.join(".git/config")).unwrap(), config);
+}
+
 /// Only the cwd is mounted, so from a subdirectory the rest of the work tree is invisible. git must not
 /// see the repository there, or `git add -A` records every file outside the mount as deleted.
 #[tokio::test]

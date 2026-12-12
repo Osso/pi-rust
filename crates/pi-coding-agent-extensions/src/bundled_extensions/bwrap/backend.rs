@@ -168,6 +168,7 @@ fn build_bwrap_arguments(
         options.home_dir.as_ref(),
     )?);
     arguments.extend(build_workspace_mount_arguments(cwd, options.profile));
+    arguments.extend(build_git_control_mount_arguments(cwd, options.profile));
     // The sandbox root is a tmpfs; without this, writes outside the mounts succeed and vanish on exit.
     arguments.extend(["--remount-ro", "/"].into_iter().map(JsString::from));
     arguments.push("--chdir".into());
@@ -509,6 +510,35 @@ fn build_git_mount_arguments(
         arguments.extend([bind_mode.into(), mount.clone(), mount]);
     }
     Ok(arguments)
+}
+
+/// workspace-write mounts the repository's `hooks` and `config` read-only over the writable git dir:
+/// git runs hooks and config commands later, outside the sandbox (user decision 2026-12-11).
+fn build_git_control_mount_arguments(cwd: &JsString, profile: BwrapSandboxProfile) -> Vec<JsString> {
+    if profile.filesystem != SandboxProfileName::WorkspaceWrite {
+        return Vec::new();
+    }
+    let Some(git_dir) = find_git_control_dir(Path::new(&encode_node_utf8(cwd))) else {
+        return Vec::new();
+    };
+    ["hooks", "config"]
+        .into_iter()
+        .map(|name| git_dir.join(name))
+        .filter(|path| path.exists())
+        .flat_map(|path| {
+            let path = JsString::from(path.to_string_lossy().into_owned());
+            ["--ro-bind".into(), path.clone(), path]
+        })
+        .collect()
+}
+
+/// The git dir that holds hooks and config: the cwd's `.git` directory, or a worktree's common dir.
+fn find_git_control_dir(cwd: &Path) -> Option<std::path::PathBuf> {
+    let dot_git = cwd.join(".git");
+    if dot_git.is_dir() {
+        return Some(dot_git);
+    }
+    find_git_mounts(cwd).into_iter().next()
 }
 
 /// Only the cwd is mounted, so git may see a repository only when the cwd is its work-tree root:
