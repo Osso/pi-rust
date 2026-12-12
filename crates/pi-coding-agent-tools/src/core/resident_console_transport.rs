@@ -2,12 +2,14 @@
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
+#[cfg(unix)]
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use futures_util::FutureExt;
+use pi_coding_agent_base::local_ipc::{LocalListener, LocalStream, OwnedReadHalf, OwnedWriteHalf};
 use pi_js_compat::{
     js_format, js_json as json,
     js_json::{self, JsString, JsValue as Value, encode_node_utf8},
@@ -15,11 +17,11 @@ use pi_js_compat::{
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::unix::OwnedWriteHalf;
-use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{mpsc, oneshot};
 
+#[cfg(unix)]
 use crate::supervisor::request_wake::socket_accepts_connections;
+#[cfg(unix)]
 use crate::utils::private_paths::{remove_socket_file_if_present, set_private_socket_mode};
 
 pub const RESIDENT_CONSOLE_PROTOCOL_VERSION: u32 = 1;
@@ -168,9 +170,8 @@ where
         if self.accept_task().is_some() {
             return Ok(());
         }
-        assert_unix_socket_support()?;
-        let socket_path = encode_node_utf8(&self.socket_path);
-        if let Some(directory) = Path::new(&socket_path).parent() {
+        #[cfg(unix)]
+        if let Some(directory) = Path::new(&encode_node_utf8(&self.socket_path)).parent() {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new()
                 .recursive(true)
@@ -182,6 +183,7 @@ where
                 })?;
         }
         let listener = listen_with_stale_socket_recovery(&self.socket_path, "Resident console socket").await?;
+        #[cfg(unix)]
         set_private_socket_mode(Path::new(&encode_node_utf8(&self.socket_path)))?;
         let state = Arc::clone(&self.state);
         let connection_tasks = Arc::clone(&self.connection_tasks);
@@ -216,6 +218,7 @@ where
         for (_, sender) in self.state.connections().drain(..) {
             let _ = sender.send(None);
         }
+        #[cfg(unix)]
         remove_socket_file_if_present(Path::new(&encode_node_utf8(&self.socket_path)));
         Ok(())
     }
@@ -237,6 +240,7 @@ impl<Entry, Event> Drop for ResidentConsoleServer<Entry, Event> {
         {
             task.abort();
         }
+        #[cfg(unix)]
         remove_socket_file_if_present(Path::new(&encode_node_utf8(&self.socket_path)));
     }
 }
@@ -280,7 +284,7 @@ fn send_error(sender: &LineSender, code: &str, message: impl Into<JsString>, id:
     write_message(sender, payload);
 }
 
-async fn serve_connection<Entry, Event>(state: Arc<ServerState<Entry, Event>>, stream: UnixStream)
+async fn serve_connection<Entry, Event>(state: Arc<ServerState<Entry, Event>>, stream: LocalStream)
 where
     Entry: Serialize + Send + Sync + 'static,
     Event: Serialize + Send + Sync + 'static,
@@ -476,22 +480,19 @@ fn enqueue_prompt<Entry, Event>(
     }
 }
 
-fn assert_unix_socket_support() -> Result<(), JsString> {
-    if cfg!(windows) {
-        return Err("Resident console requires Unix domain sockets".into());
-    }
-    Ok(())
-}
-
-async fn listen_with_stale_socket_recovery(socket_path: &JsString, label: &str) -> Result<UnixListener, JsString> {
-    match UnixListener::bind(encode_node_utf8(socket_path)) {
+async fn listen_with_stale_socket_recovery(socket_path: &JsString, label: &str) -> Result<LocalListener, JsString> {
+    #[cfg(windows)]
+    return LocalListener::bind(encode_node_utf8(socket_path))
+        .map_err(|error| js_format!("{}: {}", label, error.to_string()));
+    #[cfg(unix)]
+    match LocalListener::bind(encode_node_utf8(socket_path)) {
         Ok(listener) => Ok(listener),
         Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
             if socket_accepts_connections(socket_path).await? {
                 return Err(js_format!("{} is already active: {}", label, socket_path));
             }
             remove_socket_file_if_present(Path::new(&encode_node_utf8(socket_path)));
-            UnixListener::bind(encode_node_utf8(socket_path)).map_err(|error| JsString::from(error.to_string()))
+            LocalListener::bind(encode_node_utf8(socket_path)).map_err(|error| JsString::from(error.to_string()))
         }
         Err(error) => Err(error.to_string().into()),
     }

@@ -7,10 +7,13 @@ use pi_js_compat::{
 use std::path::Path;
 use std::sync::Mutex;
 
+use pi_coding_agent_base::local_ipc::LocalListener;
 use pi_js_compat::abort::AbortSignal;
-use tokio::net::{UnixListener, UnixStream};
+#[cfg(unix)]
+use tokio::net::UnixStream;
 use tokio::sync::watch;
 
+#[cfg(unix)]
 use crate::utils::private_paths::{create_private_directory, remove_socket_file_if_present, set_private_socket_mode};
 
 pub fn get_supervisor_request_socket_path(control_db_path: &JsString) -> JsString {
@@ -19,8 +22,11 @@ pub fn get_supervisor_request_socket_path(control_db_path: &JsString) -> JsStrin
 
 /// Fire-and-forget wake ping; a missing or refused socket is ignored, as in the source.
 pub fn notify_supervisor_request(control_db_path: &JsString) {
-    let _ =
-        std::os::unix::net::UnixStream::connect(encode_node_utf8(&get_supervisor_request_socket_path(control_db_path)));
+    let path = encode_node_utf8(&get_supervisor_request_socket_path(control_db_path));
+    #[cfg(unix)]
+    let _ = std::os::unix::net::UnixStream::connect(path);
+    #[cfg(windows)]
+    let _ = pi_coding_agent_base::local_ipc::notify(Path::new(&path));
 }
 
 pub struct SupervisorRequestWakeServer {
@@ -32,11 +38,7 @@ pub struct SupervisorRequestWakeServer {
 }
 
 /// Counts each accepted connection as one wake until shutdown or an accept error.
-async fn accept_wake_connections(
-    listener: tokio::net::UnixListener,
-    generation: watch::Sender<u64>,
-    shutdown: AbortSignal,
-) {
+async fn accept_wake_connections(listener: LocalListener, generation: watch::Sender<u64>, shutdown: AbortSignal) {
     loop {
         tokio::select! {
             _ = shutdown.wait() => break,
@@ -69,12 +71,12 @@ impl SupervisorRequestWakeServer {
         if self.accept_task().is_some() {
             return Ok(());
         }
-        assert_unix_socket_support()?;
-        let socket_path = encode_node_utf8(&self.socket_path);
-        if let Some(directory) = Path::new(&socket_path).parent() {
+        #[cfg(unix)]
+        if let Some(directory) = Path::new(&encode_node_utf8(&self.socket_path)).parent() {
             create_private_directory(directory)?;
         }
         let listener = listen_with_stale_socket_recovery(&self.socket_path).await?;
+        #[cfg(unix)]
         set_private_socket_mode(Path::new(&encode_node_utf8(&self.socket_path)))?;
         let generation = self.generation.clone();
         let shutdown = self.shutdown().signal();
@@ -117,6 +119,7 @@ impl SupervisorRequestWakeServer {
         if let Some(task) = self.accept_task().take() {
             task.abort();
         }
+        #[cfg(unix)]
         remove_socket_file_if_present(Path::new(&encode_node_utf8(&self.socket_path)));
         Ok(())
     }
@@ -142,20 +145,17 @@ impl Drop for SupervisorRequestWakeServer {
             .take()
         {
             task.abort();
+            #[cfg(unix)]
             remove_socket_file_if_present(Path::new(&encode_node_utf8(&self.socket_path)));
         }
     }
 }
 
-fn assert_unix_socket_support() -> Result<(), JsString> {
-    if cfg!(windows) {
-        return Err("Supervisor request wake requires Unix domain sockets".into());
-    }
-    Ok(())
-}
-
-async fn listen_with_stale_socket_recovery(socket_path: &JsString) -> Result<UnixListener, JsString> {
-    match UnixListener::bind(encode_node_utf8(socket_path)) {
+async fn listen_with_stale_socket_recovery(socket_path: &JsString) -> Result<LocalListener, JsString> {
+    #[cfg(windows)]
+    return LocalListener::bind(encode_node_utf8(socket_path)).map_err(|error| JsString::from(error.to_string()));
+    #[cfg(unix)]
+    match LocalListener::bind(encode_node_utf8(socket_path)) {
         Ok(listener) => Ok(listener),
         Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
             if socket_accepts_connections(socket_path).await? {
@@ -165,12 +165,13 @@ async fn listen_with_stale_socket_recovery(socket_path: &JsString) -> Result<Uni
                 ));
             }
             remove_socket_file_if_present(Path::new(&encode_node_utf8(socket_path)));
-            UnixListener::bind(encode_node_utf8(socket_path)).map_err(|error| JsString::from(error.to_string()))
+            LocalListener::bind(encode_node_utf8(socket_path)).map_err(|error| JsString::from(error.to_string()))
         }
         Err(error) => Err(error.to_string().into()),
     }
 }
 
+#[cfg(unix)]
 pub(crate) async fn socket_accepts_connections(socket_path: &JsString) -> Result<bool, JsString> {
     match UnixStream::connect(encode_node_utf8(socket_path)).await {
         Ok(stream) => {

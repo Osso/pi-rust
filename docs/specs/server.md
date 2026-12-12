@@ -27,7 +27,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [ ] Resolve relative Windows worker paths against the selected cwd. Accept either separator, preserve drive and UNC roots, and distinguish hard links by file identity (`windows_paths`).
 - [ ] Verify a routed tool worker and a remote subagent that returns a result to its parent. Use private test data and a separate hub, not the running user service.
 - Windows file tools use native file handles. Detached payload launch must fail before execution when the runner cannot persist identity before releasing the payload.
-- [ ] Give the local Windows server an owner-only named pipe. Reject duplicate listeners and carry the existing JSONL frames in both directions (`windows_pipe`).
+- [ ] Give the local Windows server an owner-only named pipe derived from `LOCALAPPDATA` instead of a filesystem socket. The local hub client, supervisor wake and resident console use the same pipe transport. Reject duplicate listeners and carry the existing JSONL frames in both directions (`windows_pipe`).
 - [ ] Match a Windows worker by PID and process creation time. Keep `startTimeTicks` within the wire format’s safe integer range (microseconds since the Unix epoch). An exited process or a reused PID must not match (`windows_process`).
 - [ ] Reject `session_grants` on a non-Linux server. The grant daemons and attestation service are Linux-only.
 

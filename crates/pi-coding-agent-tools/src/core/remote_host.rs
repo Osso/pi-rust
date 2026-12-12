@@ -152,23 +152,19 @@ impl HubConnection {
         Ok(connection)
     }
 
-    #[cfg(unix)]
     async fn connect_local() -> Result<Arc<HubState>, JsString> {
         let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
-        let socket = tokio::net::UnixStream::connect(&path).await.map_err(|error| {
-            let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
-            js_format!(
-                "Pi server hub connection failed: {}",
-                pi_js_compat::node_fs::node_unix_connect_error(&error, &path)
-            )
-        })?;
+        let socket = pi_coding_agent_base::local_ipc::LocalStream::connect(&path)
+            .await
+            .map_err(|error| {
+                let path = pi_js_compat::node_fs::decode_node_path(path.as_os_str());
+                js_format!(
+                    "Pi server hub connection failed: {}",
+                    pi_js_compat::node_fs::node_unix_connect_error(&error, &path)
+                )
+            })?;
         let (input, output) = socket.into_split();
         Ok(Self::from_streams(input, output))
-    }
-
-    #[cfg(not(unix))]
-    async fn connect_local() -> Result<Arc<HubState>, JsString> {
-        Err("pi server requires Unix domain sockets".into())
     }
 
     fn connect_command(settings: &HubSettings) -> Result<Arc<HubState>, JsString> {

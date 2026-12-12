@@ -27,7 +27,6 @@ where
     pub async fn connect(socket_path: impl Into<JsString>, service: ResidentConsoleService) -> Result<Self, JsString> {
         let runtime = tokio::runtime::Handle::try_current().map_err(|error| JsString::from(error.to_string()))?;
         let socket_path = socket_path.into();
-        assert_unix_socket_support()?;
         let stream = connect_resident_console(&socket_path).await?;
         let (read_half, write_half) = stream.into_split();
         let mut reader = BufReader::new(read_half);
@@ -206,7 +205,7 @@ impl<Event> ClientState<Event> {
     }
 }
 
-async fn read_attach_line(reader: &mut BufReader<tokio::net::unix::OwnedReadHalf>) -> Result<String, JsString> {
+async fn read_attach_line(reader: &mut BufReader<OwnedReadHalf>) -> Result<String, JsString> {
     let mut line = String::new();
     if reader.read_line(&mut line).await.map_err(|error| error.to_string())? == 0 {
         return Err("Resident console disconnected before attach".into());
@@ -270,7 +269,7 @@ fn read_resident_console_identity(value: &Value) -> Result<ResidentConsoleIdenti
     Ok(identity)
 }
 
-fn spawn_client_reader<Event>(reader: BufReader<tokio::net::unix::OwnedReadHalf>, state: Arc<ClientState<Event>>)
+fn spawn_client_reader<Event>(reader: BufReader<OwnedReadHalf>, state: Arc<ClientState<Event>>)
 where
     Event: DeserializeOwned + Send + 'static,
 {
@@ -352,8 +351,8 @@ fn settle_pending_prompt<Event>(state: &Arc<ClientState<Event>>, message: &Value
     }
 }
 
-async fn connect_resident_console(socket_path: &JsString) -> Result<UnixStream, JsString> {
-    match UnixStream::connect(encode_node_utf8(socket_path)).await {
+async fn connect_resident_console(socket_path: &JsString) -> Result<LocalStream, JsString> {
+    match LocalStream::connect(encode_node_utf8(socket_path)).await {
         Ok(stream) => Ok(stream),
         Err(error)
             if matches!(

@@ -27,6 +27,9 @@ pub enum ServerWireError {
 impl fmt::Display for ServerWireError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let message = match self {
+            #[cfg(windows)]
+            Self::RuntimeDirectoryRequired => "LOCALAPPDATA is required for pi server",
+            #[cfg(unix)]
             Self::RuntimeDirectoryRequired => "XDG_RUNTIME_DIR is required for pi server",
             Self::OutputBufferTooLarge => "Output buffer exceeds 64 MiB",
             Self::FrameTooLarge => "Frame exceeds 64 MiB",
@@ -65,9 +68,14 @@ pub fn default_hub_command(hub: &JsString) -> Vec<JsString> {
     ]
 }
 
-/// Resolves `$XDG_RUNTIME_DIR/pi/server.sock`.
+/// Unix uses XDG_RUNTIME_DIR. Windows names the local pipe under LOCALAPPDATA.
 pub fn socket_path() -> Result<PathBuf, ServerWireError> {
-    let runtime_directory = pi_js_compat::process_env::get_native("XDG_RUNTIME_DIR")
+    let key = if cfg!(windows) {
+        "LOCALAPPDATA"
+    } else {
+        "XDG_RUNTIME_DIR"
+    };
+    let runtime_directory = pi_js_compat::process_env::get_native(key)
         .filter(|directory| !directory.is_empty())
         .ok_or(ServerWireError::RuntimeDirectoryRequired)?;
     // `path.join` normalizes the runtime directory (`..`, repeated separators).
