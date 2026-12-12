@@ -44,8 +44,10 @@ pub use crate::internal_runner::DETACHED_BASH_RUNNER_MODE;
 
 mod artifact_io;
 mod launch_files;
+mod signals;
 use artifact_io::write_atomic_json;
 use launch_files::{bash_activation_intent_path, wait_for_detached_bash_launch_manifest};
+use signals::{EXIT_PREFIX, SIGNAL_PREFIX, is_payload_group_alive, signal_payload_group, terminate_payload_group};
 
 pub use artifact_io::{JsonLinesChunk, append_artifact_record, fsync_directory, hash_json, read_json_lines};
 pub use launch_files::{
@@ -53,11 +55,12 @@ pub use launch_files::{
     request_detached_bash_foreground_cancellation, with_detached_bash_activation_intent,
     write_detached_bash_activation, write_detached_bash_launch_manifest,
 };
+pub(crate) use signals::recorded_bash_status;
+pub use signals::{signal_name, terminate_foreground_runner};
 
 /// Launch manifest schema version.
 pub const DETACHED_BASH_LAUNCH_VERSION: i64 = 3;
 const LAUNCH_MANIFEST_POLL_MS: u64 = 10;
-const PAYLOAD_KILL_GRACE_MS: f64 = 1_000.0;
 const FOREGROUND_BASH_CANCELLATION_MARKER: &str = "foreground-cancelled";
 const LAUNCH_MANIFEST_TIMEOUT_MS: u64 = 30_000;
 const EXIT_POLL_MS: u64 = 25;
@@ -416,14 +419,6 @@ fn read_bash_activation_intent(path: &JsString) -> Result<Option<ProcessIdentity
         .map_err(|_| DetachedBashRunnerError::new(js_format!("Could not read Bash detach intent {}", path)))
 }
 
-fn terminate_payload_group(pid: u32, kill_at: &mut Option<f64>) -> Result<(), DetachedBashRunnerError> {
-    signal_payload_group(pid, ChildSignal::TERM)?;
-    if kill_at.is_none() {
-        *kill_at = Some(pi_js_compat::date::js_now_millis() + PAYLOAD_KILL_GRACE_MS);
-    }
-    Ok(())
-}
-
 fn cancel_foreground_bash_payload(
     pid: u32,
     cancellation_path: &JsString,
@@ -560,48 +555,6 @@ fn enforce_payload_deadlines(
     Ok(())
 }
 
-#[cfg(unix)]
-fn signal_payload_group(pid: u32, signal: ChildSignal) -> Result<(), DetachedBashRunnerError> {
-    let Ok(pid) = i32::try_from(pid)
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-        .ok_or(())
-    else {
-        return Ok(());
-    };
-    match rustix::process::kill_process_group(pid, signal) {
-        Ok(()) => Ok(()),
-        Err(rustix::io::Errno::SRCH) => Ok(()),
-        Err(error) => Err(DetachedBashRunnerError::new(error.to_string())),
-    }
-}
-
-/// Windows never starts a gated payload, so there is no payload group to signal.
-#[cfg(windows)]
-fn signal_payload_group(_pid: u32, _signal: ChildSignal) -> Result<(), DetachedBashRunnerError> {
-    Err(DetachedPayloadError::UnsupportedPlatform.into())
-}
-
-#[cfg(unix)]
-fn is_payload_group_alive(pid: u32) -> Result<bool, DetachedBashRunnerError> {
-    let pid = i32::try_from(pid)
-        .map_err(|_| DetachedBashRunnerError::new(js_format!("Invalid Bash payload process group ID {}", pid)))?;
-    match nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), None) {
-        Ok(()) => Ok(true),
-        Err(nix::errno::Errno::ESRCH) => Ok(false),
-        Err(error) => Err(DetachedBashRunnerError::new(js_format!(
-            "Could not inspect Bash payload process group {}: {}",
-            pid,
-            error.to_string()
-        ))),
-    }
-}
-
-#[cfg(windows)]
-fn is_payload_group_alive(_pid: u32) -> Result<bool, DetachedBashRunnerError> {
-    Err(DetachedPayloadError::UnsupportedPlatform.into())
-}
-
 /// Error classification for terminal finalization retries.
 pub trait DetachedFinalizeError {
     fn is_contention(&self) -> bool;
@@ -641,23 +594,6 @@ where
     }
 }
 
-const EXIT_PREFIX: &str = "Process exited with exit code ";
-const SIGNAL_PREFIX: &str = "Process exited with signal ";
-
-/// The terminal snapshot retains the runner's error message, not the outcome's numeric exit code.
-pub(crate) fn recorded_bash_status(error: &AgentError) -> Option<i32> {
-    let message = error.message.to_utf8().ok()?;
-    let status = message.strip_suffix('.')?;
-    if let Some(code) = status.strip_prefix(EXIT_PREFIX) {
-        return code
-            .parse::<std::num::NonZeroU8>()
-            .ok()
-            .map(|code| i32::from(code.get()));
-    }
-    let signal = crate::utils::child_process::signal_number(status.strip_prefix(SIGNAL_PREFIX)?)?;
-    Some(128 + signal)
-}
-
 fn detached_bash_outcome(controlled: &ControlledExit) -> DetachedJobOutcome {
     if controlled.timed_out {
         return DetachedJobOutcome::Failed {
@@ -691,73 +627,4 @@ fn detached_bash_outcome(controlled: &ControlledExit) -> DetachedJobOutcome {
         error: AgentError { message, code: None },
         exit_code: exit_code.map(i64::from),
     }
-}
-
-/// Linux signal names indexed by signal number minus one.
-const SIGNAL_NAMES: [&str; 31] = [
-    "SIGHUP",
-    "SIGINT",
-    "SIGQUIT",
-    "SIGILL",
-    "SIGTRAP",
-    "SIGABRT",
-    "SIGBUS",
-    "SIGFPE",
-    "SIGKILL",
-    "SIGUSR1",
-    "SIGSEGV",
-    "SIGUSR2",
-    "SIGPIPE",
-    "SIGALRM",
-    "SIGTERM",
-    "SIGSTKFLT",
-    "SIGCHLD",
-    "SIGCONT",
-    "SIGSTOP",
-    "SIGTSTP",
-    "SIGTTIN",
-    "SIGTTOU",
-    "SIGURG",
-    "SIGXCPU",
-    "SIGXFSZ",
-    "SIGVTALRM",
-    "SIGPROF",
-    "SIGWINCH",
-    "SIGIO",
-    "SIGPWR",
-    "SIGSYS",
-];
-
-/// Node signal names for the signals a detached payload can report.
-pub fn signal_name(signal: i32) -> Option<JsString> {
-    let index = usize::try_from(signal.checked_sub(1)?).ok()?;
-    SIGNAL_NAMES.get(index).map(|name| JsString::from(*name))
-}
-
-/// `terminateForegroundRunner`: signal the process group, then the process.
-#[cfg(unix)]
-pub fn terminate_foreground_runner(pid: u32, signal: ChildSignal) -> Result<(), String> {
-    use rustix::process::{Pid, kill_process, kill_process_group};
-    let Ok(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw).ok_or(()) else {
-        return Err(format!("invalid pid {pid}"));
-    };
-    match kill_process_group(pid, signal) {
-        Ok(()) => return Ok(()),
-        Err(rustix::io::Errno::SRCH) => {}
-        Err(error) => return Err(error.to_string()),
-    }
-    match kill_process(pid, signal) {
-        Ok(()) => Ok(()),
-        Err(rustix::io::Errno::SRCH) => Ok(()),
-        Err(error) => Err(error.to_string()),
-    }
-}
-
-/// Windows never launches a detached runner, so there is no runner to terminate.
-#[cfg(windows)]
-pub fn terminate_foreground_runner(pid: u32, _signal: ChildSignal) -> Result<(), String> {
-    Err(format!(
-        "Cannot terminate detached runner {pid}: {}",
-        DetachedPayloadError::UnsupportedPlatform
-    ))
 }
