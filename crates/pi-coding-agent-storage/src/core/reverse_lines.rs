@@ -47,7 +47,8 @@ impl ReverseLines {
         let size = self.position.min(self.chunk.len() as u64) as usize;
         self.position -= size as u64;
         file.seek(SeekFrom::Start(self.position))?;
-        self.end = Some(file.read(&mut self.chunk[..size])?);
+        file.read_exact(&mut self.chunk[..size])?;
+        self.end = Some(size);
         Ok(())
     }
 }
@@ -59,6 +60,22 @@ fn assemble_line<'a>(prefix: &'a [u8], mut reversed: Vec<u8>) -> Cow<'a, [u8]> {
     reversed.extend(prefix.iter().rev());
     reversed.reverse();
     Cow::Owned(reversed)
+}
+
+#[test]
+fn reverse_scan_rejects_a_gap_in_a_split_line_after_truncation() {
+    use std::io::Write;
+
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"abc\ndef\n").unwrap();
+    let mut reader = ReverseLines::new(file.metadata().unwrap().len(), 4);
+    let (offset, tail) = reader.read_line(&mut file).unwrap().unwrap();
+    assert_eq!((offset, tail.as_ref()), (8, b"".as_slice()));
+
+    // The reader still has "def" but the preceding chunk no longer contains "c\n".
+    file.set_len(2).unwrap();
+    let error = reader.read_line(&mut file).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
 }
 
 #[test]
