@@ -3,6 +3,7 @@
 Reference: `e731bb033` (re-pinned from `258073c32`), `packages/agent-core/src/{agent-loop,agent,types,proxy,node,index}.ts`.
 
 - Restored tool batches exclude completed calls and never replay an assistant stopped with `error` or `aborted`; expose `restoredPendingToolMessage` as `restored_pending_tool_message`. `Agent::restored_pending_tool_calls` returns just the unanswered calls in the same order. Selecting calls for child recovery must not copy earlier messages or unrelated text in the final assistant message.
+- `Agent::last_user_timestamp` returns the timestamp of the last user message in transcript order, or `None` if there is no user message. Blocked-turn mailbox wakes use this lookup without copying message payloads.
 - A run failure preserves the current assistant partial, including content/usage/identity; emit `message_start` only when no assistant partial exists.
 - Reset clears transcript, queues and runtime state even during an active run; it does not abort or release that run.
 - [x] (2026-12-12) Pending parallel tool calls must not each retain a copy of the conversation. Each after-hook still receives an independent snapshot. Linux `agent_loop::parallel_memory::pending_parallel_tools_bound_resident_history` checks RSS growth below 32 MiB while 16 calls wait with a 2,097,152-unit user message, before any after-hook starts.
