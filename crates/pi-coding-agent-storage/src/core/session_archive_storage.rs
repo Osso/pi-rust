@@ -166,7 +166,13 @@ fn remove_if_exists(path: &str) -> io::Result<()> {
 }
 
 fn replace_session_file(source: &str, target: &str, content: &[u8]) -> io::Result<()> {
-    let metadata = fs::metadata(source)?;
+    #[cfg(unix)]
+    let mode = {
+        use std::os::unix::fs::MetadataExt;
+        fs::metadata(source)?.mode() & 0o777
+    };
+    #[cfg(not(unix))]
+    fs::metadata(source)?;
     let temporary = format!(
         "{target}.archive-temp-{}",
         pi_ai::utils::random_uuid::random_uuid().map_err(io::Error::other)?
@@ -176,15 +182,15 @@ fn replace_session_file(source: &str, target: &str, content: &[u8]) -> io::Resul
         options.write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-            options.mode(metadata.mode() & 0o777);
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(mode);
         }
         let mut file = options.open(&temporary)?;
         file.write_all(content)?;
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{MetadataExt, PermissionsExt};
-            fs::set_permissions(&temporary, fs::Permissions::from_mode(metadata.mode() & 0o777))?;
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&temporary, fs::Permissions::from_mode(mode))?;
         }
         fs::rename(&temporary, target)?;
         fs::remove_file(source)

@@ -472,6 +472,9 @@ fn replace_with_temp_file(
         fs::set_permissions(&encoded_temp, fs::Permissions::from_mode(mode))
             .map_err(|error| node_fs_error(&error, "chmod", temp_path))?;
     }
+    // Windows has no POSIX mode; the replacement keeps default file attributes.
+    #[cfg(not(unix))]
+    let _ = mode;
     fs::rename(&encoded_temp, encode_node_utf8(file_path))
         .map_err(|error| node_fs_dest_error(&error, "rename", temp_path, file_path))
 }
