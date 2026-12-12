@@ -41,6 +41,7 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 ## Implementation inventory
 
 - `crates/pi-coding-agent-storage/src/core/session_manager.rs` — manager, record/context projections, migration, persistence and listing.
+- `crates/pi-coding-agent-storage/src/core/session_manager/loading.rs` — current-version restore and preceding-cwd search with the shared `reverse_lines.rs` reader.
 - `crates/pi-coding-agent-storage/src/core/readonly_session_manager.rs` — existing isolated read facade and explicit goal mutators; separate coverage row.
 - `crates/pi-coding-agent-core/src/core/agent_session.rs` — completed-assistant-message model recording.
 
@@ -56,6 +57,8 @@ Session management follows `packages/coding-agent/src/core/session-manager.ts` a
 - `crates/pi-coding-agent-storage/src/core/session_manager/migration.rs::record_identity_tests::migration_retries_generated_id_collision_and_preserves_raw_payload` — concrete colliding v1 ID samples, distinct migrated IDs, parent chain and lossless record payload.
 - `crates/pi-coding-agent/tests/support/runtime_reopen_cwd.rs` — explicit DB open and persisted cwd.
 - `crates/pi-coding-agent/tests/indexed_restore.rs::unindexed_open_follows_ancestors_past_the_cutoff_to_the_preceding_cwd`.
+- `crates/pi-coding-agent/tests/indexed_restore.rs::unindexed_restore_follows_huge_split_ancestor_to_preceding_cwd` — a large ancestor splits a UTF-8 character across a read boundary. With a truncated final record, read-only restore still selects the preceding cwd and returns exactly the active entries.
+- `crates/pi-coding-agent-storage/src/core/session_history/memory_tests.rs::restore_bounds_large_reverse_record_scratch` — unindexed read-only restore crosses a 14 MiB ancestor to recover the preceding cwd, keeps two active entries, and stays below 23 MiB of Linux peak RSS growth. It does not assert elapsed time or scaling.
 - `crates/pi-coding-agent/tests/session_manager.rs::empty_session_dir_and_database_options_preserve_constructor_and_listing_results`: child process checks empty options, create/open/read-only/continue/fork/set-file, leading blank header and all listing paths.
 - `crates/pi-coding-agent/tests/session_manager.rs::seeded_session_format_and_native_appends_have_exact_wire_bytes`: legacy-format seeded transcript opens, append preserves prior bytes and exact new record shape.
 - `crates/pi-coding-agent/tests/session_manager.rs::native_new_session_preserves_header_and_message_wire_format`: new header and user/assistant disk records have exact bytes except generated IDs/timestamps.

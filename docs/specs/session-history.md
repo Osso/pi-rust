@@ -8,8 +8,8 @@ Search-only history follows frozen `core/session-history.ts` at the [common pin]
 - [x] For a session file owned by another runtime, start at the physical leaf and yield only its exact ancestors, newest first; skip inactive and malformed records and stop at the root.
 - [x] Stop without opening the transcript when the first retained parent is absent or empty.
 - [x] (2026-12-12) During one `session_start`, share a lazy walk of compacted ancestors across custom state lookups for the same transcript and starting parent. Open the transcript only when a lookup needs compacted history. Keep newest-first order so a caller can try older values if the latest value is invalid. A new lookup from a retained session view after `session_start` must not reuse the startup scan, even when an earlier iterator is still open. It must report file errors it encounters.
-- [x] Read archived history without restoring or modifying the archive. The reverse scan buffers a read chunk and up to the largest record. The shared startup scan also keeps one byte range per visited custom ancestor and a key per custom type, not a cache of payloads. It scans record bytes and can parse a full record to recover its chain fields. Temporary plaintext belongs to the scan: it can remain open between startup lookups and is cleaned up when the shared scan is released if it was not removed earlier.
-- [x] (2026-12-12) For history and current-version restore, assemble a large record in linear time without another full copy of its growing contents at every chunk boundary. Preserve exact record bytes and file positions across boundaries.
+- [x] Read archived history without restoring or modifying the archive. The reverse scan uses a read chunk and scratch space proportional to the largest record it reads. The shared startup scan also keeps one byte range per visited custom ancestor and a key per custom type, not a cache of payloads. It scans record bytes and can parse a full record to recover its chain fields. Temporary plaintext belongs to the scan: it can remain open between startup lookups and is cleaned up when the shared scan is released if it was not removed earlier.
+- [x] (2026-12-12) For history and current-version restore, assemble records that span chunks without copying all accumulated bytes at each refill. Preserve record bytes and their start offsets across chunk boundaries.
 - [x] Preserve original Node open errors when the transcript disappears after manager creation.
 - [x] Preserve original decoder Error, code and errno when an archive becomes corrupt after manager creation.
 
@@ -27,8 +27,9 @@ Search-only history follows frozen `core/session-history.ts` at the [common pin]
 
 ## Tests asserting this spec
 
-- `crates/pi-coding-agent-storage/src/core/session_history/memory_tests.rs` — Linux peak RSS for a 14 MiB ancestor excluded from bounded search or skipped when finding a preceding cwd. The memory check does not measure time complexity.
-- `crates/pi-coding-agent/tests/repin_storage_history.rs` (module in `suite_session_1`).
+- `crates/pi-coding-agent-storage/src/core/reverse_lines.rs::reverse_lines_preserve_bytes_and_offsets_at_every_chunk_boundary` — leading and trailing empty lines, CRLF, split UTF-8 and invalid bytes for chunk widths 1 through 12.
+- `crates/pi-coding-agent-storage/src/core/session_history/memory_tests.rs::history_walk_bounds_large_reverse_record_scratch` — a time filter excludes the 14 MiB ancestor but the walk still reaches its parent. The test requires less than 23 MiB of Linux peak RSS growth; it does not assert elapsed time or scaling.
+- `crates/pi-coding-agent/tests/repin_storage_history.rs` (module in `suite_session_1`), including `multi_chunk_custom_history_keeps_exact_data_and_offsets_across_interleaved_lookups` — exact payloads and newest-first order for interleaved custom lookups, including a cached range reread, with CRLF records and no final newline.
 - `server_daemon::restore_attach::indexed_worker_restore_scans_compacted_history_once` — recover a pre-compaction mode and keep extra Linux main-thread logical reads below 24 MiB when a 16 MiB prefix is added.
 - `crates/pi-coding-agent/tests/repin_session_storage.rs` — compacted, large Unicode, memory and early-drop cases.
 
