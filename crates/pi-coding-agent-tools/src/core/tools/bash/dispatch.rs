@@ -33,7 +33,7 @@ pub(super) fn select_runner_target(
 
 pub(super) struct BashCommandOptions<'a> {
     pub(super) tool_call_id: &'a str,
-    pub(super) on_data: &'a BashDataCallback,
+    pub(super) output: &'a Arc<BashOutput>,
     pub(super) signal: &'a Option<AbortSignal>,
     pub(super) timeout: Option<f64>,
 }
@@ -76,7 +76,7 @@ async fn run_runner_owned_bash(
             lifecycle: target.lifecycle,
             payload: target.payload,
             on_activated: Arc::new(move || runner_activated.store(true, Ordering::SeqCst)),
-            on_data: Arc::clone(command.on_data),
+            output: Arc::clone(command.output),
             shell_path: options.shell_path.clone(),
             signal: command.signal.clone(),
             timeout: command.timeout,
@@ -99,7 +99,7 @@ async fn run_in_process_bash(
             &spawn.command,
             &spawn.cwd,
             BashExecOptions {
-                on_data: Arc::clone(command.on_data),
+                on_data: command.output.live_callback(),
                 signal: command.signal.clone(),
                 timeout: command.timeout,
                 env: Some(spawn.env.clone()),

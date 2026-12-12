@@ -152,6 +152,103 @@ async fn session_picker_archive_keeps_a_session_with_a_running_background_job() 
     job.runner.wait().expect("reap the runner");
 }
 
+/// Resets VmHWM to the current RSS (proc(5) `clear_refs` value 5).
+fn reset_peak_rss() {
+    fs::write("/proc/self/clear_refs", "5").unwrap();
+}
+
+fn peak_rss_kib() -> u64 {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
+    line.split_whitespace().nth(1).unwrap().parse().unwrap()
+}
+
+fn sha256_file(path: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut fs::File::open(path).unwrap(), &mut hasher).unwrap();
+    format!("{:x}", hasher.finalize())
+}
+
+/// A finished 96 MiB Bash log is hashed for the terminal receipt and replayed by a restored Bash
+/// call without either step holding the whole log in memory.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn terminal_input_and_restored_bash_stream_a_96_mib_log() {
+    use pi_agent_core::agent::AgentTool;
+    use pi_ai::types::TextOrImageContent;
+    const ZEROS: u64 = 96 << 20;
+    const SHA256: &str = "7588f862785cf8247b66ac998726d7ba241e363d2c2093a9b8c546258b1b9cb5";
+    const MAX_GROWTH_KIB: u64 = 64 * 1024;
+    let fixture = fixture("2026-12-11T10:00:00.000Z");
+    let job_id = JsString::from("bash_1");
+    let ownership = register(&fixture, &job_id, test_process_identity("runner"));
+    let output_path = encode_node_utf8(&ownership.artifacts.output_path);
+    let log = fs::File::create(&output_path).unwrap();
+    std::os::unix::fs::FileExt::write_all_at(&log, b"\nEND\n", ZEROS).unwrap();
+
+    reset_peak_rss();
+    let before = peak_rss_kib();
+    let terminal = create_detached_job_terminal_input(
+        &ownership.artifacts,
+        &ownership.identity,
+        DetachedJobOutcome::Completed {
+            exit_code: None,
+            summary: None,
+        },
+        &JsString::from("2026-12-11T10:00:00.000Z"),
+        None,
+        None,
+    )
+    .expect("terminal");
+    let terminal_growth_kib = peak_rss_kib() - before;
+
+    let tool = restored_tool(&fixture, "completed", None, Path::new(&output_path));
+    let updates = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let received = Arc::clone(&updates);
+    reset_peak_rss();
+    let before = peak_rss_kib();
+    let result = tool
+        .execute(
+            "restore".into(),
+            pi_js_compat::js_json!({"command":"printf must-not-launch"}),
+            None,
+            Arc::new(move |update| {
+                received.lock().unwrap().push(update.content);
+                Ok(())
+            }),
+            None,
+        )
+        .await
+        .expect("restored result");
+    let tool_growth_kib = peak_rss_kib() - before;
+
+    assert_eq!(terminal.output.size, ZEROS as i64 + 5);
+    assert_eq!(terminal.output.sha256, SHA256);
+    let [TextOrImageContent::Text(content)] = result.content.as_slice() else {
+        panic!("expected one text result");
+    };
+    assert!(content.text.starts_with("END\n"));
+    let updates = updates.lock().unwrap();
+    assert_eq!(updates.len(), 2, "only initial and final snapshots");
+    assert!(updates[0].is_empty());
+    let [TextOrImageContent::Text(tail)] = updates[1].as_slice() else {
+        panic!("expected the restored tail");
+    };
+    assert_eq!(tail.text, "END\n");
+    let saved = result.details.expect("details")["fullOutputPath"]
+        .as_string()
+        .map(encode_node_utf8)
+        .expect("fullOutputPath");
+    assert_eq!(fs::metadata(&saved).unwrap().len(), ZEROS + 5);
+    assert_eq!(sha256_file(&saved), SHA256);
+    fs::remove_file(&saved).unwrap();
+    assert!(
+        terminal_growth_kib <= MAX_GROWTH_KIB && tool_growth_kib <= MAX_GROWTH_KIB,
+        "peak RSS growth KiB: terminal input {terminal_growth_kib}, restored Bash {tool_growth_kib}; max {MAX_GROWTH_KIB}"
+    );
+}
+
 /// A job whose runner already died does not block deletion; its orphaned payload is stopped.
 #[tokio::test]
 async fn deleting_a_session_with_a_dead_runner_stops_the_orphaned_payload() {

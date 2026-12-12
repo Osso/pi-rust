@@ -69,7 +69,7 @@ mod runner_owned;
 use dispatch::{BashCommandOptions, run_bash_command, select_runner_target};
 pub use local_exec::{LocalBashOperations, create_local_bash_operations};
 use local_exec::{load_bash_environment, ordered_bash_environment, resolve_timeout_ms};
-use output::{UpdateThrottle, create_bash_output_callback, finish_output, format_bash_execution_result, now_millis};
+use output::{BashOutput, now_millis};
 pub use render::{render_call, render_result};
 use runner_owned::{BashRunnerResult, RunnerOwnedOptions, execute_runner_owned_bash};
 
@@ -503,8 +503,7 @@ async fn execute_bash(
     let (spawn_context, timeout) = resolve_spawn_context(cwd, &options, &params)?;
     let lifecycle = resolve_bash_background_lifecycle(options.background_jobs.as_deref())?;
     let (detach_controller, detach) = resolve_bash_detach(&options, lifecycle.is_some());
-    let (output, throttle) = start_bash_output(on_update)?;
-    let (accepting_output, on_data) = accept_bash_output(&output, &throttle);
+    let output = BashOutput::start(on_update)?;
 
     let runner_target = select_runner_target(&spawn_context, &options, detach.clone(), lifecycle)?;
     let runner_activated = Arc::new(AtomicBool::new(false));
@@ -520,7 +519,7 @@ async fn execute_bash(
         &options,
         BashCommandOptions {
             tool_call_id: &tool_call_id,
-            on_data: &on_data,
+            output: &output,
             signal: &signal,
             timeout,
         },
@@ -530,37 +529,13 @@ async fn execute_bash(
     )
     .await;
     unregister_bash_detach(detach_subscription);
-    accepting_output.store(false, Ordering::SeqCst);
-    let snapshot = finish_output(&output, &throttle)?;
-    format_bash_execution_result(result, &output, snapshot)
-}
-
-/// Output callback plus the flag that stops it from accepting data once the command finishes.
-fn accept_bash_output(
-    output: &Arc<Mutex<OutputAccumulator>>,
-    throttle: &Arc<UpdateThrottle>,
-) -> (Arc<AtomicBool>, BashDataCallback) {
-    let accepting_output = Arc::new(AtomicBool::new(true));
-    let on_data = create_bash_output_callback(output, throttle, &accepting_output);
-    (accepting_output, on_data)
+    output.finish(result)
 }
 
 fn unregister_bash_detach(subscription: Option<DetachSubscription>) {
     if let Some(subscription) = subscription {
         subscription.unregister();
     }
-}
-
-fn start_bash_output(
-    on_update: AgentToolUpdateCallback,
-) -> Result<(Arc<Mutex<OutputAccumulator>>, Arc<UpdateThrottle>), ToolError> {
-    let output = Arc::new(Mutex::new(OutputAccumulator::new(OutputAccumulatorOptions {
-        temp_file_prefix: "pi-bash".into(),
-        ..OutputAccumulatorOptions::default()
-    })));
-    let throttle = Arc::new(UpdateThrottle::new(on_update));
-    throttle.emit_initial()?;
-    Ok((output, throttle))
 }
 
 fn register_bash_detach(

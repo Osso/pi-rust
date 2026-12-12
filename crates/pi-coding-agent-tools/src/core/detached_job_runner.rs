@@ -2,7 +2,6 @@
 
 use std::fmt;
 use std::fs::{DirBuilder, File};
-use std::io::Read;
 use std::os::unix::fs::DirBuilderExt;
 use std::sync::Arc;
 
@@ -257,8 +256,10 @@ pub fn create_detached_job_terminal_input(
     duration_ms: Option<i64>,
     tool_call_id: Option<&JsString>,
 ) -> Result<DetachedJobTerminalInput, DetachedJobError> {
-    fsync_path(&artifacts.output_path)?;
-    let data = read_file(&artifacts.output_path)?;
+    let mut file = File::open(encode_node_utf8(&artifacts.output_path))?;
+    file.sync_all()?;
+    let mut digest = Sha256::new();
+    let size = std::io::copy(&mut file, &mut digest)?;
     Ok(DetachedJobTerminalInput {
         job_id: identity.job_id.clone(),
         owner: identity.owner.clone(),
@@ -271,30 +272,14 @@ pub fn create_detached_job_terminal_input(
         output: DetachedJobTerminalOutput {
             label: identity.output_label.clone(),
             path: artifacts.output_path.clone(),
-            sha256: sha256_hex(&data),
-            size: data.len() as i64,
+            sha256: format!("{:x}", digest.finalize()),
+            size: size as i64,
         },
     })
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
-    let digest = Sha256::digest(data);
-    let mut hex = String::with_capacity(digest.len() * 2);
-    for byte in digest {
-        hex.push_str(&format!("{byte:02x}"));
-    }
-    hex
-}
-
-fn fsync_path(path: &JsString) -> Result<(), DetachedJobError> {
-    File::open(encode_node_utf8(path))?.sync_all()?;
-    Ok(())
-}
-
-fn read_file(path: &JsString) -> Result<Vec<u8>, DetachedJobError> {
-    let mut data = Vec::new();
-    File::open(encode_node_utf8(path))?.read_to_end(&mut data)?;
-    Ok(data)
+    format!("{:x}", Sha256::digest(data))
 }
 
 impl DetachedJobLifecycleController {

@@ -3,30 +3,79 @@
 
 use super::*;
 
-pub(super) fn create_bash_output_callback(
-    output: &Arc<Mutex<OutputAccumulator>>,
-    throttle: &Arc<UpdateThrottle>,
-    accepting_output: &Arc<AtomicBool>,
-) -> BashDataCallback {
-    let output = Arc::clone(output);
-    let throttle = Arc::clone(throttle);
-    let accepting_output = Arc::clone(accepting_output);
-    Arc::new(move |data: &[u8]| {
-        if !accepting_output.load(Ordering::SeqCst) {
+pub(super) struct BashOutput {
+    accumulator: Arc<Mutex<OutputAccumulator>>,
+    throttle: Arc<UpdateThrottle>,
+    accepting: AtomicBool,
+}
+
+impl BashOutput {
+    pub(super) fn start(on_update: AgentToolUpdateCallback) -> Result<Arc<Self>, ToolError> {
+        let accumulator = OutputAccumulator::new(OutputAccumulatorOptions {
+            temp_file_prefix: "pi-bash".into(),
+            ..OutputAccumulatorOptions::default()
+        });
+        let throttle = UpdateThrottle::new(on_update);
+        throttle.emit_initial()?;
+        Ok(Arc::new(Self {
+            accumulator: Arc::new(Mutex::new(accumulator)),
+            throttle: Arc::new(throttle),
+            accepting: AtomicBool::new(true),
+        }))
+    }
+
+    pub(super) fn live_callback(self: &Arc<Self>) -> BashDataCallback {
+        let output = Arc::clone(self);
+        Arc::new(move |data| output.append_live(data))
+    }
+
+    pub(super) fn append_live(&self, data: &[u8]) -> Result<(), CallbackError> {
+        if !self.accepting.load(Ordering::SeqCst) {
             return Ok(());
         }
-        output
+        self.accumulator
             .lock()
             .expect("output lock")
             .append(data)
             .map_err(CallbackError::from)?;
-        throttle
-            .schedule(&output)
+        self.throttle
+            .schedule(&self.accumulator)
             .map_err(|error| CallbackError::new(error.message))
-    })
+    }
+
+    /// A finished log is one update, even when it takes many reads to reconstruct the tail.
+    pub(super) fn restore(&self, path: &JsString) -> Result<(), ToolError> {
+        use std::io::Read;
+        let read_error = |error| ToolError::new(pi_js_compat::node_fs::node_read_error(&error, path));
+        let mut file = std::fs::File::open(encode_node_utf8(path)).map_err(read_error)?;
+        let mut chunk = Vec::new();
+        loop {
+            chunk.clear();
+            let mut part = (&mut file).take(runner_owned::BASH_RUNNER_OUTPUT_CHUNK_BYTES);
+            let read = part.read_to_end(&mut chunk).map_err(read_error)?;
+            if read == 0 {
+                break;
+            }
+            self.accumulator
+                .lock()
+                .expect("output lock")
+                .append(&chunk)
+                .map_err(|error| ToolError::new(error.message))?;
+        }
+        self.throttle.schedule(&self.accumulator)
+    }
+
+    pub(super) fn finish(
+        &self,
+        result: Result<BashRunnerResult, BashOperationError>,
+    ) -> Result<AgentToolResult, ToolError> {
+        self.accepting.store(false, Ordering::SeqCst);
+        let snapshot = finish_output(&self.accumulator, &self.throttle)?;
+        format_bash_execution_result(result, &self.accumulator, snapshot)
+    }
 }
 
-pub(super) fn format_bash_execution_result(
+fn format_bash_execution_result(
     result: Result<BashRunnerResult, BashOperationError>,
     output: &Arc<Mutex<OutputAccumulator>>,
     snapshot: super::super::output_accumulator::OutputSnapshot,
@@ -81,7 +130,7 @@ pub(super) fn format_bash_execution_result(
     }
 }
 
-pub(super) fn finish_output(
+fn finish_output(
     output: &Arc<Mutex<OutputAccumulator>>,
     throttle: &Arc<UpdateThrottle>,
 ) -> Result<super::super::output_accumulator::OutputSnapshot, ToolError> {
@@ -227,7 +276,7 @@ pub(super) fn format_detached_output(
     }
 }
 
-pub(super) struct UpdateThrottle {
+struct UpdateThrottle {
     on_update: AgentToolUpdateCallback,
     last_update_at: Mutex<Instant>,
     timer_running: AtomicBool,

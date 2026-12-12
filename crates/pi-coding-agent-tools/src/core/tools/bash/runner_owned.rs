@@ -8,7 +8,7 @@ pub(super) struct RunnerOwnedOptions {
     pub(super) env: IndexMap<JsString, Option<JsString>>,
     pub(super) lifecycle: Arc<DetachedJobLifecycleController>,
     pub(super) on_activated: Arc<dyn Fn() + Send + Sync>,
-    pub(super) on_data: BashDataCallback,
+    pub(super) output: Arc<BashOutput>,
     /// Custom payload; `None` runs the command in the local shell.
     pub(super) payload: Option<BashRunnerPayload>,
     pub(super) shell_path: Option<JsString>,
@@ -90,7 +90,7 @@ async fn wait_for_restored_bash_job(options: &RunnerOwnedOptions) -> Result<Opti
     {
         return Ok(None);
     }
-    forward_restored_bash_output(&restored_state, &options.on_data)?;
+    forward_restored_bash_output(&restored_state, &options.output)?;
     result_from_terminal_bash_agent(&restored_state, options.timeout).map(Some)
 }
 
@@ -121,7 +121,7 @@ async fn wait_for_adopted_job(
 
 fn forward_restored_bash_output(
     restored_state: &crate::core::multi_agent_store::AgentSnapshot,
-    on_data: &BashDataCallback,
+    output: &BashOutput,
 ) -> Result<(), ToolError> {
     let output_path = restored_state
         .result
@@ -136,9 +136,7 @@ fn forward_restored_bash_output(
     if let Some(output_path) = output_path.filter(|path| !path.is_empty())
         && exists_sync(&output_path)
     {
-        let output = std::fs::read(encode_node_utf8(&output_path))
-            .map_err(|error| ToolError::new(pi_js_compat::node_fs::node_read_error(&error, &output_path)))?;
-        on_data(&output).map_err(|error| ToolError::new(error.message))?;
+        output.restore(&output_path)?;
     }
     Ok(())
 }
@@ -241,9 +239,9 @@ impl ForegroundBashObservation {
     fn forward_output(
         &self,
         runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
-        on_data: &BashDataCallback,
+        output: &BashOutput,
     ) -> Result<bool, CallbackError> {
-        forward_bash_runner_output(runner, &self.output_offset, on_data)
+        forward_bash_runner_output(runner, &self.output_offset, output)
     }
 
     /// Forwards, one chunk at a time, the output written before this call. A faster producer
@@ -251,12 +249,12 @@ impl ForegroundBashObservation {
     fn forward_output_backlog(
         &self,
         runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
-        on_data: &BashDataCallback,
+        output: &BashOutput,
     ) -> Result<(), CallbackError> {
         let end = bash_runner_output_len(&runner.artifacts.output_path)?;
         let mut more = true;
         while more && self.output_offset.load(Ordering::SeqCst) < end {
-            more = self.forward_output(runner, on_data)?;
+            more = self.forward_output(runner, output)?;
         }
         Ok(())
     }
@@ -335,7 +333,7 @@ pub(super) async fn observe_foreground_bash_runner(
         let aborted = observation.aborted.load(Ordering::SeqCst);
         let backlog = !aborted
             && observation
-                .forward_output(&runner, &options.on_data)
+                .forward_output(&runner, &options.output)
                 .map_err(|error| ToolError::new(error.message))?;
         if !backlog {
             if let Some(receipt) = &receipt {
@@ -373,7 +371,7 @@ fn read_bash_runner_file(path: &JsString) -> Result<Vec<u8>, Box<NativeNodeError
 }
 
 /// Largest output read and forwarded at once, so memory does not follow a fast producer's backlog.
-const BASH_RUNNER_OUTPUT_CHUNK_BYTES: u64 = 1 << 20;
+pub(super) const BASH_RUNNER_OUTPUT_CHUNK_BYTES: u64 = 1 << 20;
 
 fn bash_runner_output_len(path: &JsString) -> Result<u64, CallbackError> {
     match std::fs::metadata(encode_node_utf8(path)) {
@@ -406,7 +404,7 @@ fn read_bash_runner_text(path: &JsString) -> Result<JsString, Box<NativeNodeErro
 fn forward_bash_runner_output(
     runner: &crate::core::detached_job_runner::LaunchedDetachedBashJob,
     output_offset: &AtomicU64,
-    on_data: &BashDataCallback,
+    sink: &BashOutput,
 ) -> Result<bool, CallbackError> {
     let path = &runner.artifacts.output_path;
     if !exists_sync(path) {
@@ -418,7 +416,7 @@ fn forward_bash_runner_output(
         return Ok(false);
     }
     output_offset.store(offset + output.len() as u64, Ordering::SeqCst);
-    on_data(&output)?;
+    sink.append_live(&output)?;
     Ok(output.len() as u64 == BASH_RUNNER_OUTPUT_CHUNK_BYTES)
 }
 
@@ -537,7 +535,7 @@ fn activate_detached_bash_runner_with_intent(
         return Ok(None);
     }
     observation
-        .forward_output_backlog(runner, &options.on_data)
+        .forward_output_backlog(runner, &options.output)
         .map_err(|error| DetachedBashRunnerError::new(error.message))?;
     if observation.aborted.load(Ordering::SeqCst) || !is_process_identity_alive(&runner.process_identity) {
         return Ok(None);

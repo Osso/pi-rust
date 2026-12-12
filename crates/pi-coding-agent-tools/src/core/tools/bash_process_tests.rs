@@ -78,7 +78,7 @@ async fn failed_preaborted_detach_activation_returns_before_reading_completion()
         env: Default::default(),
         lifecycle,
         on_activated: Arc::new(|| {}),
-        on_data: Arc::new(|_| Ok(())),
+        output: super::BashOutput::start(Arc::new(|_| Ok(()))).unwrap(),
         payload: None,
         shell_path: None,
         signal: None,
@@ -149,7 +149,7 @@ fn concurrent_detach_activations_register_one_job_and_never_cancel() {
             on_activated: Arc::new(move || {
                 counter.fetch_add(1, Ordering::SeqCst);
             }),
-            on_data: Arc::new(|_| Ok(())),
+            output: super::BashOutput::start(Arc::new(|_| Ok(()))).unwrap(),
             payload: None,
             shell_path: None,
             signal: None,
