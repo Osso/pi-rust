@@ -23,8 +23,10 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 ### Native Windows spoke (2026-12-12)
 
 - Native Windows targets headless workers. Interactive terminal startup reports that raw mode is unavailable. Worker children use Windows process handles for cancellation, not Unix signals. Files created in a private profile inherit directory permissions.
-- [ ] Run `pi server`, `pi server --stdio`, `pi server --link` and RPC workers natively without WSL. Handle console interrupt, break and close. Reject configured cross-user federation on Windows. Connect to the hub through `server.hubCommand` using the same JSONL frames as Unix.
-- [ ] Resolve relative Windows worker paths against the selected cwd. Accept either separator, preserve drive and UNC roots, and distinguish hard links by file identity (`windows_paths`).
+- [x] Run `pi server`, `pi server --stdio`, `pi server --link` and RPC workers natively without WSL. Connect to the hub through `server.hubCommand` using the same JSONL frames as Unix (`windows_subagent`).
+- [ ] Handle console interrupt, break and close. Reject configured cross-user federation on Windows.
+- Use Git for Windows `sh.exe ./deploy.sh C:/absolute/prefix` to build and install `bin/pi.exe`. This does not start a service or change the user profile.
+- [x] Resolve relative Windows worker paths against the selected cwd. Accept either separator, preserve drive and UNC roots, and distinguish hard links by file identity (`windows_paths`).
 - [x] Verify a routed tool worker and a remote subagent that returns a result to its parent. Use private test data and a separate hub, not the running user service (`windows_spoke`, `windows_subagent`).
 - Windows workers reject file-secret prompts and shared Claude account state when Unix file protections are unavailable. A requested Bubblewrap profile must not run unconfined.
 - On Windows, run local Bash and unnamed Pyrun calls in the foreground when Git Bash or a Pyrun JSONL runner is available. Keep permission and sandbox checks. Do not offer background handoff or promise restart survival. Persisted named Pyrun sessions and explicit detached evaluations must return errors.
