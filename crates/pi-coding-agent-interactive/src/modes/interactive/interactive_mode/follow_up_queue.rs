@@ -224,6 +224,7 @@ impl InteractiveMode {
 
 /// Writes the external editor draft readable only by its owner (mode 0600): the draft sits in the
 /// shared temporary directory while the editor is open (user decision 2026-12-11).
+#[cfg(unix)]
 fn write_private_draft(path: &JsString, text: &JsString) -> std::io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
@@ -234,4 +235,12 @@ fn write_private_draft(path: &JsString, text: &JsString) -> std::io::Result<()> 
         .mode(0o600)
         .open(encode_node_utf8(path))?
         .write_all(encode_node_utf8(text).as_bytes())
+}
+
+#[cfg(windows)]
+fn write_private_draft(_path: &JsString, _text: &JsString) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "Private interactive drafts require a Unix terminal",
+    ))
 }

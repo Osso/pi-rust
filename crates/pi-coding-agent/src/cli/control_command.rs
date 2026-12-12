@@ -4,7 +4,10 @@ use pi_ai::request::CallbackError;
 use std::io::Write;
 
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
+#[cfg(unix)]
+use pi_js_compat::js_json::parse_lossless;
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, stringify_lossless};
+#[cfg(unix)]
 use rustix::process::{Pid, Signal, kill_process};
 
 use crate::config::get_user_state_root;
@@ -70,6 +73,12 @@ pub trait ControlCommandDependencies {
         request_local_server(request)
     }
 
+    #[cfg(windows)]
+    fn signal_process(&self, _pid: u32) -> Result<(), String> {
+        Err("Standalone process signalling requires Unix".to_owned())
+    }
+
+    #[cfg(unix)]
     /// `process.kill(pid, "SIGHUP")`.
     fn signal_process(&self, pid: u32) -> Result<(), String> {
         let pid = i32::try_from(pid).map_err(|error| error.to_string())?;

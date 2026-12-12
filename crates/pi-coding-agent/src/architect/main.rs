@@ -635,6 +635,17 @@ fn register_architect_hooks(api: &crate::core::extensions::types::ExtensionApi) 
     api.register_tool_gate(gate).map_err(HandlerError::from)
 }
 
+#[cfg(windows)]
+fn install_architect_stop_signals(stop: impl Fn() + Send + Sync + 'static) {
+    tokio::spawn(async move {
+        match tokio::signal::ctrl_c().await {
+            Ok(()) => stop(),
+            Err(error) => eprintln!("Cannot listen for console interrupt: {error}"),
+        }
+    });
+}
+
+#[cfg(unix)]
 fn install_architect_stop_signals(stop: impl Fn() + Send + Sync + 'static) {
     let stop = Arc::new(stop);
     tokio::spawn(async move {

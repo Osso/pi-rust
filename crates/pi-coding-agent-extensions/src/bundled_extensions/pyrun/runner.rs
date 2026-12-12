@@ -28,6 +28,7 @@ use line_protocol::handle_stdout_line;
 use process_tree::{terminate_generation, terminate_process};
 use requests::{complete_request_locked, reject_generation_locked, reject_request_locked, write_queued_request};
 
+#[cfg(unix)]
 pub(super) use line_protocol::is_final_result;
 pub use wire::{
     CanonicalPyrunApprovalRequest, CanonicalPyrunConsoleEntry, CanonicalPyrunEvalParams, CanonicalPyrunEvalResult,

@@ -391,19 +391,12 @@ fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     value.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-#[cfg(unix)]
 fn register_signal_handlers(state: &Arc<PrintState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
     crate::modes::register_shutdown_handlers(|signals, signal| spawn_signal_handler(signals, signal, Arc::clone(state)))
 }
 
-#[cfg(not(unix))]
-fn register_signal_handlers(_state: &Arc<PrintState>) -> Result<Vec<JoinHandle<()>>, CallbackError> {
-    Ok(Vec::new())
-}
-
-#[cfg(unix)]
 fn spawn_signal_handler(
-    mut signals: tokio::signal::unix::Signal,
+    mut signals: crate::modes::ShutdownSignal,
     signal: &'static str,
     state: Arc<PrintState>,
 ) -> JoinHandle<()> {

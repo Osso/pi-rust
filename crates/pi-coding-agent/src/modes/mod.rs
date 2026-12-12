@@ -19,8 +19,20 @@ pub use rpc::{
 };
 
 #[cfg(unix)]
+type ShutdownSignal = tokio::signal::unix::Signal;
+#[cfg(windows)]
+type ShutdownSignal = tokio::signal::windows::CtrlC;
+
+#[cfg(windows)]
 fn register_shutdown_handlers(
-    mut spawn: impl FnMut(tokio::signal::unix::Signal, &'static str) -> tokio::task::JoinHandle<()>,
+    mut spawn: impl FnMut(ShutdownSignal, &'static str) -> tokio::task::JoinHandle<()>,
+) -> Result<Vec<tokio::task::JoinHandle<()>>, pi_ai::request::CallbackError> {
+    Ok(vec![spawn(tokio::signal::windows::ctrl_c()?, "SIGINT")])
+}
+
+#[cfg(unix)]
+fn register_shutdown_handlers(
+    mut spawn: impl FnMut(ShutdownSignal, &'static str) -> tokio::task::JoinHandle<()>,
 ) -> Result<Vec<tokio::task::JoinHandle<()>>, pi_ai::request::CallbackError> {
     let mut tasks = Vec::new();
     for &signal in crate::utils::shell::shutdown_signals() {

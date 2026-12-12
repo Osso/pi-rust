@@ -458,10 +458,12 @@ fn read_approved(path: &Path) -> io::Result<IndexMap<String, ApprovedDevice>> {
 }
 
 fn persist_approved<'a>(path: &Path, approved: impl Iterator<Item = &'a ApprovedDevice>) -> io::Result<()> {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     let agent_dir = path.parent().expect("devices.json has an agent directory");
     let mut file = tempfile::NamedTempFile::new_in(agent_dir)?;
+    #[cfg(unix)]
     file.as_file().set_permissions(fs::Permissions::from_mode(0o600))?;
     let approved: Vec<_> = approved.collect();
     serde_json::to_writer_pretty(file.as_file_mut(), &approved)?;

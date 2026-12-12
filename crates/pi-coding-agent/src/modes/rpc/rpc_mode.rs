@@ -663,9 +663,8 @@ fn register_signal_handlers(state: &Arc<RpcState>) -> Result<Vec<JoinHandle<()>>
     crate::modes::register_shutdown_handlers(|signals, signal| spawn_signal_handler(signals, signal, Arc::clone(state)))
 }
 
-#[cfg(unix)]
 fn spawn_signal_handler(
-    mut signals: tokio::signal::unix::Signal,
+    mut signals: crate::modes::ShutdownSignal,
     signal: &'static str,
     state: Arc<RpcState>,
 ) -> JoinHandle<()> {

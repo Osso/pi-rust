@@ -1,6 +1,7 @@
 use super::*;
 
 /// `DEAD_TERMINAL_ERROR_CODES`: `EIO`, `EPIPE`, `ENOTCONN`.
+#[cfg(unix)]
 const DEAD_TERMINAL_ERROR_CODES: [i32; 3] = [
     rustix::io::Errno::IO.raw_os_error(),
     rustix::io::Errno::PIPE.raw_os_error(),
@@ -18,6 +19,12 @@ pub fn terminal_error_message(failure: &pi_tui::terminal::TerminalIoError) -> Js
 
 /// `isDeadTerminalError`: the terminal is gone (closed pty, dead SSH pipe).
 pub fn is_dead_terminal_error(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    return matches!(
+        error.kind(),
+        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::NotConnected
+    );
+    #[cfg(unix)]
     error
         .raw_os_error()
         .is_some_and(|code| DEAD_TERMINAL_ERROR_CODES.contains(&code))
