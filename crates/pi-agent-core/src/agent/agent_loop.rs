@@ -279,9 +279,7 @@ fn resolve_stream_fn(stream_fn: Option<StreamFn>) -> StreamFn {
 /// Returns the trailing assistant batch reduced to calls without a tool result.
 pub fn restored_pending_tool_message(messages: &[AgentMessage]) -> Option<AssistantMessage> {
     let (assistant, completed) = restored_tool_batch(messages)?;
-    if unanswered_calls(assistant, &completed).next().is_none() {
-        return None;
-    }
+    unanswered_calls(assistant, &completed).next()?;
     let mut message = assistant.clone();
     message.content.retain(|content| match content {
         AssistantContent::ToolCall(call) => !completed.contains(call.id.as_str()),
