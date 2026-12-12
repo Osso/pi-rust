@@ -252,5 +252,55 @@ fn read_rss_kib(field: &str) -> u64 {
         .expect("memory KiB")
 }
 
+#[cfg(target_os = "linux")]
+fn write_compacted_history(path: &std::path::Path) {
+    // Each block is small on disk but expensive to decode into a full JSON object.
+    let blocks = r#"{"type":"text","text":"needle excluded"},"#.repeat(50_000);
+    let transcript = r#"{"type":"session","version":3,"id":"history","cwd":"/repo","timestamp":"2026-01-01T00:00:00Z"}
+{"type":"message","id":"root","parentId":null,"timestamp":"2026-01-01T00:02:00Z","message":{"role":"user","content":"needle hidden","timestamp":1}}
+{"type":"message","id":"old","parentId":"root","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":[BLOCKS],"timestamp":2}}
+{"type":"message","id":"kept","parentId":"old","timestamp":"2026-01-01T00:01:00Z","message":{"role":"user","content":"needle kept","timestamp":3}}
+{"type":"compaction","id":"summary","parentId":"kept","timestamp":"2026-01-01T00:03:00Z","summary":"earlier","firstKeptEntryId":"kept","tokensBefore":1000}
+"#;
+    std::fs::write(path, transcript.replace("BLOCKS", blocks.trim_end_matches(','))).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn bounded_search_skips_large_excluded_ancestors() {
+    // The peak RSS counter is process-wide. Do not measure the rest of suite_session_1.
+    const PROBE: &str = "PI_BOUNDED_HISTORY_PEAK";
+    if std::env::var_os(PROBE).is_none() {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(PROBE, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&child.stderr);
+        assert!(
+            child.status.success() && stderr.contains("bounded history peak:"),
+            "{stderr}"
+        );
+        eprint!("{stderr}");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.jsonl");
+    write_compacted_history(&path);
+    let manager = SessionManager::open(&path.to_str().unwrap().into(), None, None).unwrap();
+    assert_eq!(manager.get_branch(None).len(), 2, "older ancestors must be file-backed");
+    let manager = Arc::new(Mutex::new(manager));
+    let params = json!({"query":"needle", "since":timestamp(1), "until":timestamp(2)});
+    reset_peak_rss();
+    let baseline = read_rss_kib("VmRSS:");
+    let result = search(&manager, params).await;
+    let growth = read_rss_kib("VmHWM:").saturating_sub(baseline);
+    eprintln!("bounded history peak: +{growth} KiB");
+    assert_eq!(matched_contents(&result), ["needle kept", "needle hidden"]);
+    assert_eq!(details(&result)["entries"][0]["compacted"], json!(false));
+    assert_eq!(details(&result)["entries"][1]["compacted"], json!(true));
+    assert!(growth < 32 * 1024, "excluded ancestor grew peak RSS by {growth} KiB");
+}
+
 #[path = "search_current_session_history_tool/part_1.rs"]
 mod part_1;

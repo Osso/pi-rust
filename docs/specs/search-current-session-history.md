@@ -15,7 +15,8 @@
 ### Bounds, limits, and cursors
 - [x] Trim the literal query and search case-insensitively. Reject an empty query.
 - [x] Accept inclusive ISO timestamps with a timezone as `since` and/or `until`; reject invalid timestamps and reversed ranges.
-- [x] Keep unbounded results chronological. Return bounded results newest first.
+- [x] Keep unbounded results in active-branch order (oldest ancestor to leaf). Return time-bounded results in reverse active-branch order (leaf toward oldest ancestor), not in timestamp order. Skip entries with timestamps outside the inclusive bounds and continue along the branch; do not stop at the first out-of-range timestamp.
+- [x] For a time-bounded search, large ancestor payloads excluded by the time bounds need not be materialized in memory. This is a memory-use goal, not a disk I/O guarantee.
 - [x] Default `limit` to 20 and cap direct execution at 50. Direct execution rejects non-positive, fractional, or unsafe integer limits. Model tool calls first pass shared argument validation, which truncates a fractional `integer` value (see [validation](validation.md)), so `1.5` arrives as `1`.
 - [x] Keep unbounded offset cursors. Scope bounded cursors to the normalized query and parsed time bounds; reject mismatched cursors and keep continuation stable when new matches are appended.
 
@@ -43,6 +44,7 @@
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs::hosted_search_results_are_searchable_after_reopening_transcript` — mixed old and new records, reopened context, matching titles/queries/URLs, and summary-only output with opaque token exclusion for matches and neighbors.
 
 - `crates/pi-coding-agent/tests/search_current_session_history_tool.rs` — `applies_inclusive_date_bounds_and_keeps_unbounded_results_chronological`, `caps_limits_and_scopes_newest_first_cursors_to_query_and_bounds`, `bounded_cursor_stays_on_the_next_older_matches_after_an_append`, `neighboring_context_stays_inside_date_bounds`, and `rejects_invalid_date_bounds_and_reversed_ranges` cover the date-bounds contract.
+- Linux native test `search_current_session_history_tool::bounded_search_skips_large_excluded_ancestors` covers the memory-use goal for large excluded ancestor payloads.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs`
 - `crates/pi-coding-agent-tools/src/core/tools/search_current_session_history.rs` unit tests
 

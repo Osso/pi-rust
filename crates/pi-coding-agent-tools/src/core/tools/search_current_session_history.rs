@@ -21,8 +21,8 @@ use crate::core::extensions::types::{
     ExtensionContext, ToolDefinition, ToolRenderContext, ToolRenderResultOptions, infallible_render_call,
     infallible_render_result,
 };
-use crate::core::session_history::{read_session_file_history_reverse, read_session_history_reverse};
-use crate::core::session_manager::{SessionEntry, SessionManagerError};
+use crate::core::session_history::HistorySession;
+use crate::core::session_manager::SessionEntry;
 use crate::modes::interactive::theme::{Theme, ThemeColor};
 use std::collections::{BTreeMap, HashMap};
 
@@ -124,12 +124,6 @@ impl SearchSourceKind {
             Self::ParentSession => "No matches found in parent session history.",
         }
     }
-}
-
-/// Where to re-read history from; each search pass streams it newest first.
-enum HistorySession {
-    Current { branch: Vec<SessionEntry>, path: JsString },
-    Parent { path: JsString },
 }
 
 /// One bounded searchable entry, remembered between the matching and page-reading passes.
@@ -271,19 +265,6 @@ fn parse_search_options(
     Ok(options)
 }
 
-fn is_within_bounds(entry: &SessionEntry, options: &HistorySearchOptions) -> bool {
-    if !options.newest_first {
-        return true;
-    }
-    let Some(timestamp) = entry.timestamp() else {
-        return false;
-    };
-    let timestamp = pi_js_compat::date::date_parse_utf16(timestamp.units());
-    timestamp.is_finite()
-        && options.since.is_none_or(|since| timestamp >= since)
-        && options.until.is_none_or(|until| timestamp <= until)
-}
-
 fn selected_indexes(match_indexes: &[usize], context_entries: i64, entry_count: usize) -> HashSet<usize> {
     let mut indexes = HashSet::new();
     let context_entries = usize::try_from(context_entries.max(0)).unwrap_or(usize::MAX);
@@ -354,26 +335,6 @@ fn resolve_history_source(
     match kind {
         SearchSourceKind::CurrentSession => resolve_current_history_source(context),
         SearchSourceKind::ParentSession => resolve_parent_history_source(context),
-    }
-}
-
-impl HistorySession {
-    /// Reads history newest first, holding one entry at a time; `visit` returns false to stop.
-    fn read_history_reverse(&self, mut visit: impl FnMut(&SessionEntry) -> bool) -> Result<(), ToolError> {
-        type Entries = Box<dyn Iterator<Item = Result<SessionEntry, SessionManagerError>>>;
-        let entries: Entries = match self {
-            Self::Current { branch, path } => {
-                Box::new(read_session_history_reverse(branch.clone(), Some(path.clone())))
-            }
-            Self::Parent { path } => Box::new(read_session_file_history_reverse(path.clone())),
-        };
-        for entry in entries {
-            let entry = entry.map_err(|cause| ToolError::new(cause.message()))?;
-            if !visit(&entry) {
-                break;
-            }
-        }
-        Ok(())
     }
 }
 

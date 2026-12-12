@@ -612,3 +612,40 @@ async fn parent_search_requires_child_identity_and_a_persisted_parent() {
         "search_parent_session_history requires a persisted parent session"
     );
 }
+
+#[tokio::test]
+async fn parent_file_history_bounds_follow_reverse_ancestry_not_timestamp_sort() {
+    let temp_dir = tempfile::tempdir().expect("temp dir");
+    let path = temp_dir.path().join("parent-history.jsonl");
+    let lines = [
+        serde_json::json!({"type":"session","version":3,"id":"parent-session","timestamp":timestamp(0),"cwd":"/repo"}).to_string(),
+        // Duplicate timestamp: the first value is out of bounds; the last value wins,
+        // is in bounds (`01:05+01:00` == `timestamp(5)`), and its timezone is escaped.
+        r#"{"type":"message","id":"ancestor-dup","parentId":null,"timestamp":"2026-01-01T00:00:00.000Z","timestamp":"2026-01-01T01:05:00.000\u002b01:00","message":{"role":"user","content":"needle ancestor-dup","timestamp":0}}"#
+            .to_owned(),
+        serde_json::json!({"type":"message","id":"older-oob","parentId":"ancestor-dup","timestamp":timestamp(0),"message":{"role":"user","content":"needle older out-of-bounds","timestamp":1}}).to_string(),
+        serde_json::json!({"type":"message","id":"invalid-ts","parentId":"older-oob","timestamp":"not-a-timestamp","message":{"role":"user","content":"needle invalid timestamp","timestamp":2}}).to_string(),
+        serde_json::json!({"type":"message","id":"missing-ts","parentId":"invalid-ts","message":{"role":"user","content":"needle missing timestamp","timestamp":3}}).to_string(),
+        serde_json::json!({"type":"message","id":"newer-oob","parentId":"missing-ts","timestamp":timestamp(9),"message":{"role":"user","content":"needle newer out-of-bounds","timestamp":4}}).to_string(),
+        serde_json::json!({"type":"message","id":"leaf","parentId":"newer-oob","timestamp":timestamp(2),"message":{"role":"user","content":"needle leaf","timestamp":5}}).to_string(),
+    ];
+    std::fs::write(&path, lines.join("\n") + "\n").expect("write synthetic parent history");
+    let context = parent_context(Some(JsString::from(path.to_str().expect("utf-8 path"))), Some("child")).await;
+
+    let result = search_parent(
+        json!({"query":"needle", "since":timestamp(2), "until":timestamp(5)}),
+        context,
+    )
+    .await
+    .expect("bounded parent search");
+
+    assert_eq!(details(&result)["totalMatches"], json!(2));
+    // The leaf at `since` precedes the ancestor at `until`, despite the older timestamp.
+    assert_eq!(matched_contents(&result), vec!["needle leaf", "needle ancestor-dup"]);
+    assert_eq!(details(&result)["entries"][0]["id"], json!("leaf"));
+    assert_eq!(details(&result)["entries"][1]["id"], json!("ancestor-dup"));
+    assert_eq!(
+        details(&result)["entries"][1]["timestamp"],
+        json!("2026-01-01T01:05:00.000+01:00")
+    );
+}

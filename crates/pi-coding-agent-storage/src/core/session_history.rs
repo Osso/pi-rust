@@ -81,14 +81,14 @@ impl ReverseEntries {
     }
 
     /// Next ancestor with id `expected` (any entry when `None`) that `keep` accepts, newest first.
-    /// Lines whose skeleton shows another id or a rejected kind are never fully parsed.
+    /// Follow the parent link even when a filter rejects this line. Timestamps can run backwards.
     fn next_ancestor(
         &mut self,
         expected: &mut Option<JsString>,
         keep: &EntryFilter,
     ) -> Result<Option<SessionEntry>, SessionManagerError> {
         while let Some(line) = self.next_line()? {
-            let Some(link) = chain_link(&line) else {
+            let Some(link) = chain_link(&line, keep) else {
                 continue;
             };
             if expected
@@ -98,7 +98,7 @@ impl ReverseEntries {
                 continue;
             }
             *expected = link.parent_id.filter(|id| !id.is_empty());
-            if keep.accepts(link.custom_type.as_ref())
+            if link.accepted
                 && let Some(entry) = parse_entry(&line)
             {
                 return Ok(Some(entry));
@@ -116,19 +116,37 @@ enum EntryFilter {
     All,
     /// `custom` entries with this `customType`, the only ones the state-restoring extensions read.
     CustomType(JsString),
+    TimeRange {
+        since: Option<f64>,
+        until: Option<f64>,
+    },
+}
+
+fn in_time_range(timestamp: Option<&JsString>, since: Option<f64>, until: Option<f64>) -> bool {
+    let Some(timestamp) = timestamp else { return false };
+    let time = pi_js_compat::date::date_parse_utf16(timestamp.units());
+    time.is_finite() && since.is_none_or(|start| time >= start) && until.is_none_or(|end| time <= end)
 }
 
 impl EntryFilter {
-    fn accepts(&self, custom_type: Option<&Option<JsString>>) -> bool {
+    fn accepts_skeleton(&self, skeleton: &super::session_manager::EntrySkeleton<'_>) -> bool {
         match self {
             Self::All => true,
-            Self::CustomType(wanted) => custom_type.is_none_or(|found| found.as_ref() == Some(wanted)),
+            Self::TimeRange { since, until } => {
+                let timestamp = skeleton.timestamp.as_deref().map(JsString::from);
+                in_time_range(timestamp.as_ref(), *since, *until)
+            }
+            Self::CustomType(wanted) => {
+                skeleton.entry_type.as_deref() == Some("custom")
+                    && skeleton.custom_type.as_deref().is_some_and(|found| wanted == found)
+            }
         }
     }
 
     fn accepts_entry(&self, entry: &SessionEntry) -> bool {
         match self {
             Self::All => true,
+            Self::TimeRange { since, until } => in_time_range(entry.timestamp(), *since, *until),
             Self::CustomType(wanted) => {
                 entry.entry_type() == "custom"
                     && entry
@@ -141,40 +159,31 @@ impl EntryFilter {
     }
 }
 
-/// Parent-chain fields of one entry line. `custom_type` is `None` when unknown (full parse needed),
-/// `Some(None)` when the line is not a `custom` entry.
+/// An excluded entry still connects its child to its parent.
 struct ChainLink {
     id: Option<JsString>,
     parent_id: Option<JsString>,
-    custom_type: Option<Option<JsString>>,
+    accepted: bool,
 }
 
 /// `None` for lines that are not entries. A line serde rejects (invalid UTF-8, duplicate or
 /// non-string chain fields, lone surrogates, deep nesting) takes the full lossless parse instead.
-fn chain_link(line: &[u8]) -> Option<ChainLink> {
+fn chain_link(line: &[u8], keep: &EntryFilter) -> Option<ChainLink> {
     let Some(skeleton) = super::session_manager::parse_entry_skeleton(line) else {
         let entry = parse_entry(line)?;
         return Some(ChainLink {
             id: entry.id().cloned(),
             parent_id: entry.parent_id().cloned(),
-            custom_type: None,
+            accepted: matches!(keep, EntryFilter::CustomType(_)) || keep.accepts_entry(&entry),
         });
     };
-    let entry_type = skeleton.entry_type.as_deref();
-    if entry_type == Some("session") {
+    if skeleton.entry_type.as_deref() == Some("session") {
         return None;
     }
-    let is_custom = entry_type == Some("custom");
     Some(ChainLink {
         id: skeleton.id.as_deref().map(JsString::from),
         parent_id: skeleton.parent_id.as_deref().map(JsString::from),
-        custom_type: Some(
-            skeleton
-                .custom_type
-                .as_deref()
-                .filter(|_| is_custom)
-                .map(JsString::from),
-        ),
+        accepted: keep.accepts_skeleton(&skeleton),
     })
 }
 
@@ -247,6 +256,7 @@ pub struct SessionFileHistoryReverse {
     path: JsString,
     transcript: Option<ReverseEntries>,
     expected_id: Option<JsString>,
+    keep: EntryFilter,
     done: bool,
 }
 
@@ -267,7 +277,7 @@ impl Iterator for SessionFileHistoryReverse {
             }
         }
         let transcript = self.transcript.as_mut().expect("opened transcript");
-        let result = transcript.next_ancestor(&mut self.expected_id, &EntryFilter::All);
+        let result = transcript.next_ancestor(&mut self.expected_id, &self.keep);
         if !matches!(result, Ok(Some(_))) || self.expected_id.is_none() {
             self.done = true;
             self.transcript = None;
@@ -282,7 +292,36 @@ pub fn read_session_file_history_reverse(path: JsString) -> SessionFileHistoryRe
         path,
         transcript: None,
         expected_id: None,
+        keep: EntryFilter::All,
         done: false,
+    }
+}
+
+/// Search the current branch and its compacted ancestors, or a parent's persisted branch.
+pub enum HistorySession {
+    Current { branch: Vec<SessionEntry>, path: JsString },
+    Parent { path: JsString },
+}
+
+impl HistorySession {
+    /// Inclusive millisecond bounds apply to both the in-memory branch and the file walk.
+    pub fn entries_reverse(
+        &self,
+        since: Option<f64>,
+        until: Option<f64>,
+    ) -> Box<dyn Iterator<Item = Result<SessionEntry, SessionManagerError>>> {
+        let keep = if since.is_none() && until.is_none() {
+            EntryFilter::All
+        } else {
+            EntryFilter::TimeRange { since, until }
+        };
+        match self {
+            Self::Current { branch, path } => Box::new(history_reverse(branch.clone(), Some(path.clone()), keep)),
+            Self::Parent { path } => Box::new(SessionFileHistoryReverse {
+                keep,
+                ..read_session_file_history_reverse(path.clone())
+            }),
+        }
     }
 }
 

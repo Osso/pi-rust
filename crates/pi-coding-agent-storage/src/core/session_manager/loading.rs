@@ -168,6 +168,8 @@ pub(crate) struct EntrySkeleton<'a> {
     pub(crate) parent_id: Option<Cow<'a, str>>,
     #[serde(rename = "customType", borrow, default)]
     pub(crate) custom_type: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    pub(crate) timestamp: Option<Cow<'a, str>>,
 }
 
 pub(crate) fn parse_entry_skeleton(line: &[u8]) -> Option<EntrySkeleton<'_>> {

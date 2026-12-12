@@ -8,12 +8,15 @@ fn read_searchable_entries(
     options: &HistorySearchOptions,
     mut visit: impl FnMut(SearchableSessionEntry) -> bool,
 ) -> Result<(), ToolError> {
-    source.session.read_history_reverse(|entry| {
-        let searchable = is_within_bounds(entry, options)
-            .then(|| searchable_entry(entry))
-            .flatten();
-        searchable.is_none_or(&mut visit)
-    })
+    for entry in source.session.entries_reverse(options.since, options.until) {
+        let entry = entry.map_err(|cause| ToolError::new(cause.message()))?;
+        if let Some(searchable) = searchable_entry(&entry)
+            && !visit(searchable)
+        {
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn encode_bounded_cursor(options: &HistorySearchOptions, remaining_matches: usize) -> JsString {
