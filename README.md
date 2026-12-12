@@ -19,12 +19,18 @@ in a temporary prefix without changing the installed CLI.
 ## Commands
 
 ```text
+./run-tests.sh
 ./run-tests.sh focused
 cargo nextest run --workspace --all-targets
 cargo fmt --check
 cargo check --workspace --all-targets
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 ```
+
+`./run-tests.sh` defaults to `all`. It runs `cargo nextest run --workspace --all-targets`
+and passes through arguments after `all`, for example `./run-tests.sh all --locked`.
+Unless `PI_TEST_SANDBOX_DIR` is set to a nonempty path, it first removes
+`pi-test-*` directories older than one day under `TMPDIR` (default `/tmp`).
 
 `focused` uses Cargo and libtest to run selected native regression tests.
 
@@ -90,8 +96,11 @@ Only private
 state, namespace-local `/tmp`, and an inherited private `TMPDIR` are writable.
 The latter survives nested
 guards so parent fixture paths and sockets remain valid. Set `PI_TEST_SANDBOX_DIR`
-to a dedicated proof directory to keep state and logs. Otherwise the guard creates
-`pi-test-*` under `TMPDIR` (default `/tmp`). It keeps the directory on failure
+to a dedicated directory for a single test process. Do not share it between tests:
+they would write to the same state and logs. To retain evidence across automatic
+runs, keep this directory outside the `pi-test-*` cleanup pattern. Without an
+explicit directory, the guard creates `pi-test-*` under `TMPDIR` (default `/tmp`).
+It keeps the directory on failure
 and tries to remove it on success. Cleanup errors are logged and do not fail the test.
 Remove retained directories after collecting proof. With an automatic directory,
 the guard stops its bwrap test if the runner exits without signaling the guard.
