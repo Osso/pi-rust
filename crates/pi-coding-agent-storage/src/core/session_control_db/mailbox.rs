@@ -124,6 +124,7 @@ pub fn mark_runtime_mailbox_signal_keepalive_installed() {
     RUNTIME_MAILBOX_SIGNAL_KEEPALIVE_INSTALLED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+#[cfg(unix)]
 pub fn runtime_mailbox_signal_keepalive_installed() -> bool {
     RUNTIME_MAILBOX_SIGNAL_KEEPALIVE_INSTALLED.load(std::sync::atomic::Ordering::SeqCst)
 }

@@ -2,6 +2,7 @@ use super::*;
 #[cfg(target_os = "linux")]
 use std::time::Duration;
 
+#[cfg(target_os = "linux")]
 const SYSTEMD_USER_ENVIRONMENT_TIMEOUT_MS: u64 = 5_000;
 const LAUNCH_OWNED_ENVIRONMENT_VARIABLES: [&str; 5] = ["PATH", "HOME", "USER", "LOGNAME", "SHELL"];
 /// Parses `systemctl --user show-environment` output, including systemd C-escaped values.

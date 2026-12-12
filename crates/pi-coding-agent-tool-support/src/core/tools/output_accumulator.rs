@@ -7,7 +7,9 @@ use pi_js_compat::node_error::{NativeErrorClass, NativeNodeError};
 use pi_js_compat::number::{js_math_max, js_slice_index};
 use pi_js_compat::string::js_trim;
 use std::fs::File;
-use std::io::{self, Write};
+#[cfg(unix)]
+use std::io;
+use std::io::Write;
 
 use super::truncate::{
     DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, TruncatedBy, TruncationOptions, TruncationResult, truncate_tail,
@@ -200,6 +202,9 @@ impl OutputAccumulator {
             return Ok(());
         }
         self.temp_file_stream_exists = false;
+        #[cfg(windows)]
+        drop(self.temp_file.take());
+        #[cfg(unix)]
         if let Some(file) = self.temp_file.take()
             && let Err(error) = nix::unistd::close(file).map_err(io::Error::from)
         {

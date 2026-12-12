@@ -2,6 +2,7 @@
 
 pub use pi_js_compat::node_fs::node_read_error;
 
+#[cfg(unix)]
 use nix::errno::Errno;
 use pi_js_compat::js_json::{JsString, JsValue};
 use pi_js_compat::node_error::NativeNodeError;
@@ -23,12 +24,22 @@ pub fn append_config_guard_hint(message: JsString, error: &io::Error) -> JsStrin
 
 pub fn native_fs_error_message(error: NativeNodeError) -> JsString {
     let errno = error.value().get("errno").and_then(JsValue::as_f64);
-    let is_eperm = errno == Some(-f64::from(Errno::EPERM as i32));
+    let is_eperm = errno.is_some_and(|value| matches_eperm(-value));
     append_config_guard_hint_at_marker(error.message, is_eperm, Path::new(CONFIG_GUARD_MARKER))
 }
 
 fn is_eperm(error: &io::Error) -> bool {
-    error.raw_os_error() == Some(Errno::EPERM as i32)
+    error.raw_os_error().is_some_and(|code| matches_eperm(f64::from(code)))
+}
+
+#[cfg(unix)]
+fn matches_eperm(code: f64) -> bool {
+    code == f64::from(Errno::EPERM as i32)
+}
+
+#[cfg(windows)]
+fn matches_eperm(_: f64) -> bool {
+    false
 }
 
 pub fn node_fs_error_at_marker(error: &io::Error, syscall: &str, path: &JsString, marker: &Path) -> JsString {
@@ -62,9 +73,17 @@ pub fn validate_node_path(path: &JsString) -> io::Result<()> {
 /// refuse one instead of stalling the turn. Other paths, including missing ones, pass; the
 /// following operation reports their errors.
 pub fn named_pipe_error(path: &std::path::Path) -> Option<JsString> {
-    use std::os::unix::fs::FileTypeExt;
-    let metadata = std::fs::metadata(path).ok()?;
-    metadata.file_type().is_fifo().then(|| {
+    #[cfg(unix)]
+    let pipe = {
+        use std::os::unix::fs::FileTypeExt;
+        std::fs::metadata(path).ok()?.file_type().is_fifo()
+    };
+    #[cfg(windows)]
+    let pipe = {
+        let name = path.to_string_lossy().replace('/', "\\").to_ascii_lowercase();
+        name.starts_with(r"\\.\pipe\") || name.starts_with(r"\\?\pipe\")
+    };
+    pipe.then(|| {
         pi_js_compat::js_format!(
             "{} is a named pipe (FIFO); file tools only read and write regular files",
             pi_js_compat::node_fs::decode_node_path(path.as_os_str())
