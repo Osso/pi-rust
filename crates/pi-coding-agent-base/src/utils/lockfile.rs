@@ -374,7 +374,20 @@ fn now_millis() -> i64 {
 fn set_mtime(path: &Path, millis: i64) -> Result<(), LockError> {
     let millis = u64::try_from(millis).unwrap_or(0);
     let timestamp = SystemTime::UNIX_EPOCH + Duration::from_millis(millis);
-    let file = fs::File::open(path).map_err(|error| io_error(&error, "open", path))?;
+    let mut options = fs::OpenOptions::new();
+    #[cfg(unix)]
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // The lock is a directory. SetFileTime needs attribute access, not file data access.
+        const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+        const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        options
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+    }
+    let file = options.open(path).map_err(|error| io_error(&error, "open", path))?;
     file.set_times(FileTimes::new().set_modified(timestamp))
         .map_err(|error| io_error(&error, "utimes", path))
 }
