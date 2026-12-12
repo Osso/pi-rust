@@ -123,6 +123,26 @@ fn sorted_lines(text: &str) -> Vec<&str> {
     lines
 }
 
+#[test]
+fn sandboxed_searches_expand_tool_paths_before_checking_the_root() {
+    let fixture = fixture();
+    write(&fixture.workspace.join("notes dir/deep/task.md"), "scoped\n");
+    write(&fixture.workspace.join("deep/unrelated.md"), "unrelated\n");
+    let mut sandboxed = RpcSession::start(&fixture, "workspace-write");
+    let path = "@notes\u{202f}dir";
+    assert_eq!(
+        sandboxed.call("find", json!({"path": path, "pattern": "deep/*.md"})),
+        ("deep/task.md".to_owned(), false)
+    );
+    assert_eq!(sandboxed.call("ls", json!({"path": path})), ("deep/".to_owned(), false));
+    assert_eq!(
+        sandboxed.call("grep", json!({"path": path, "pattern": "scoped"})),
+        ("deep/task.md:1: scoped".to_owned(), false)
+    );
+    let (text, error) = sandboxed.call("find", json!({"path": "~/notes", "pattern": "*"}));
+    assert!(error && text.starts_with("sandbox path escapes workspace:"), "{text}");
+}
+
 /// F2/F3: sandboxed find applies ignore files, lists dotfiles, directories and unignored
 /// `node_modules`, and skips an unreadable directory, exactly like local find.
 #[test]

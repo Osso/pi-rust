@@ -17,6 +17,7 @@ Match the 258073c32 re-pin of `coding-agent/src/core/tools/find.ts` from 4f9e6f8
 
 ### Paths and processes
 
+- [x] Sandboxed `find`, `ls` and `grep` expand a leading `@`, Unicode spaces and `~` as local tools do before checking the search root. An expanded path outside the workspace is still refused (`bwrap_file_tools::sandboxed_searches_expand_tool_paths_before_checking_the_root`, QA r147, 2026-12-11).
 - [x] Exclude `.git` from fd results. Report the missing search path when custom exists returns false.
 - [x] Keep custom relative result paths unchanged; convert absolute results with `path.relative(searchPath, result)`.
 - [x] Pass `effectiveLimit + 1` to fd. Anchor path-containing patterns at the escaped search root, remove repeated leading `./`, and add `--ignore-case` for lowercase relative patterns.

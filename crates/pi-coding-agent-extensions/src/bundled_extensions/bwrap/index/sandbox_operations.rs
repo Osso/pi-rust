@@ -1,6 +1,7 @@
 //! Read, write and edit operations, and the ls, find and grep tools, backed by the sandbox worker.
 
 use super::*;
+use crate::core::tools::path_utils::expand_path;
 
 pub(super) fn path_payload(path: &JsString) -> Map {
     let mut payload = Map::new();
@@ -182,6 +183,11 @@ pub(super) async fn execute_sandboxed_tool(
         if let Some(value) = input.get(key) {
             payload.insert((*key).into(), value.clone());
         }
+    }
+    // Expand before entering the worker: its HOME is not the session's HOME.
+    if let Some(path) = payload.get("path").and_then(Value::as_string) {
+        let expanded = expand_path(path).map_err(|error| error.message().clone())?;
+        payload.insert("path".into(), Value::String(expanded));
     }
     let result = run_sandbox_operation(params, operation, payload, signal).await?;
     let text = result
