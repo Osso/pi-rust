@@ -560,6 +560,10 @@ fn resolve_bash_detach(
     options: &BashExecutionOptions,
     has_lifecycle: bool,
 ) -> (Option<pi_js_compat::abort::AbortController>, Option<BashDetachOptions>) {
+    // Windows workers own their foreground child; there is no gated payload handoff.
+    if cfg!(windows) {
+        return (None, None);
+    }
     let detach_controller = if options.configured_detach.is_none() && has_lifecycle && options.detach_registry.is_some()
     {
         Some(pi_js_compat::abort::AbortController::new())

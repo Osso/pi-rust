@@ -388,7 +388,7 @@ fn evaluation_owner(options: &PyrunExtensionOptions, ctx: &ExtensionContext) -> 
     let persisted = store.and_then(|store| store.get_persistence_target().map(|target| (store, target)));
     let agent_id = ctx.tool_execution_agent_id.clone().map(JsString::from);
     Ok(match (persisted, detach_registry, agent_id) {
-        (Some((store, _)), Some(detach_registry), Some(agent_id)) => EvaluationOwner::Durable {
+        (Some((store, _)), Some(detach_registry), Some(agent_id)) if cfg!(unix) => EvaluationOwner::Durable {
             store,
             detach_registry,
             agent_id,

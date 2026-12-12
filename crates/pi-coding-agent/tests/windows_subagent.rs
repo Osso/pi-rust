@@ -126,10 +126,20 @@ impl Machine {
     }
 
     async fn start_daemon(&self) -> (Daemon, Client) {
+        self.start_with_runner(None).await
+    }
+
+    async fn start_with_runner(&self, runner: Option<(&Path, &str)>) -> (Daemon, Client) {
         let log = self.path("daemon.log");
         let home = self.home();
         let tmp = self.path("tmp");
-        let process = Command::new(env!("CARGO_BIN_EXE_pi"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pi"));
+        if let Some((program, args)) = runner {
+            command
+                .env("PI_PYRUN_RUNNER_COMMAND", program)
+                .env("PI_PYRUN_RUNNER_ARGS", args);
+        }
+        let process = command
             .arg("server")
             .current_dir(self.path("work"))
             .env("HOME", &home)
@@ -299,6 +309,64 @@ fn is_parent(request: &ModelRequest) -> bool {
     request.body.to_string().contains(PARENT_MARK)
 }
 
+async fn prompt_session(mut client: Client, machine: &Machine) -> (Value, tokio::task::JoinHandle<(Client, Value)>) {
+    let started = client
+        .checked("start_session", json!({"cwd":machine.path("work"),"toolSession":false}))
+        .await;
+    let id = &started["session"]["sessionId"];
+    let attached = client
+        .checked("attach_session", json!({"sessionId":id,"mode":"control"}))
+        .await;
+    let parent = json!({"sessionId":id,"runtimeInstanceId":attached["runtimeInstanceId"]});
+    let fields = json!({
+        "sessionId":id,"runtimeInstanceId":parent["runtimeInstanceId"],
+        "command":{"type":"prompt","message":format!("{PARENT_MARK} delegate")}
+    });
+    let prompt = tokio::spawn(async move {
+        let reply = client.request("session_rpc", fields).await;
+        (client, reply)
+    });
+    (parent, prompt)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn persisted_worker_returns_foreground_tool_outputs() {
+    let mut model = Model::new().await;
+    let machine = Machine::new(HUB, model.endpoint, None);
+    // Exercise Pi's JSONL adapter without a system Python install. Only a specific request succeeds.
+    let runner =
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\WindowsPowerShell\v1.0\powershell.exe");
+    let script = r#"$request = [Console]::ReadLine() | ConvertFrom-Json
+if ($request.code -ne '21 * 2') { exit 1 }
+[Console]::WriteLine('{"type":"completed","value":"pyrun-output-42"}')"#;
+    let args = json!(["-NoProfile", "-NonInteractive", "-Command", script]).to_string();
+    let (mut daemon, client) = machine.start_with_runner(Some((&runner, &args))).await;
+    let (parent, prompt) = prompt_session(client, &machine).await;
+    let initial = model.next().await;
+    initial.respond(None, "pyrun_eval", json!({"code":"21 * 2"})).await;
+    let after_pyrun = model.next().await;
+    let pyrun = after_pyrun.body["messages"].as_array().unwrap().last().unwrap().clone();
+    after_pyrun
+        .respond(None, "bash", json!({"command":"printf 'bash-output-%s' $((6 * 7))"}))
+        .await;
+    let after_bash = model.next().await;
+    let bash = after_bash.body["messages"].as_array().unwrap().last().unwrap().clone();
+    after_bash
+        .respond(Some("Finished"), "end_turn", json!({"reason":"done"}))
+        .await;
+    let (mut client, reply) = tokio::time::timeout(TIMEOUT, prompt).await.unwrap().unwrap();
+    assert_eq!(reply["success"], true, "{reply}");
+    client.checked("stop_session", parent).await;
+    daemon.stop().await;
+    model.finish().await.unwrap();
+    assert_eq!(pyrun["role"], "tool", "{pyrun}");
+    assert_eq!(bash["role"], "tool", "{bash}");
+    assert!(
+        pyrun.to_string().contains("pyrun-output-42") && bash.to_string().contains("bash-output-42"),
+        "pyrun: {pyrun}; bash: {bash}"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_hub_parent_spawns_a_child_on_a_windows_spoke_and_receives_its_reply() {
     let mut model = Model::new().await;
@@ -308,25 +376,7 @@ async fn a_hub_parent_spawns_a_child_on_a_windows_spoke_and_receives_its_reply()
     let (mut spoke, spoke_client) = spoke_machine.start_daemon().await;
     wait_online(&mut hub_client, SPOKE).await;
 
-    let started = hub_client
-        .checked(
-            "start_session",
-            json!({"cwd":hub_machine.path("work"),"toolSession":false}),
-        )
-        .await;
-    let parent_id = started["session"]["sessionId"].clone();
-    let attached = hub_client
-        .checked("attach_session", json!({"sessionId":parent_id,"mode":"control"}))
-        .await;
-    let parent = json!({"sessionId":parent_id,"runtimeInstanceId":attached["runtimeInstanceId"]});
-    let prompt_fields = json!({
-        "sessionId":parent["sessionId"],"runtimeInstanceId":parent["runtimeInstanceId"],
-        "command":{"type":"prompt","message":format!("{PARENT_MARK} delegate")}
-    });
-    let prompt = tokio::spawn(async move {
-        let reply = hub_client.request("session_rpc", prompt_fields).await;
-        (hub_client, reply)
-    });
+    let (parent, prompt) = prompt_session(hub_client, &hub_machine).await;
 
     let spawn = json!({"prompt":format!("{CHILD_MARK} work"),"host":SPOKE,"cwd":spoke_machine.path("work")});
     let first = next_request(&mut model, &mut hub, &mut spoke).await;

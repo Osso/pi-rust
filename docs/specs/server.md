@@ -25,12 +25,12 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - Native Windows targets headless workers. Interactive terminal startup reports that raw mode is unavailable. Worker children use Windows process handles for cancellation, not Unix signals. Files created in a private profile inherit directory permissions.
 - [ ] Run `pi server`, `pi server --stdio`, `pi server --link` and RPC workers natively without WSL. Handle console interrupt, break and close. Reject configured cross-user federation on Windows. Connect to the hub through `server.hubCommand` using the same JSONL frames as Unix.
 - [ ] Resolve relative Windows worker paths against the selected cwd. Accept either separator, preserve drive and UNC roots, and distinguish hard links by file identity (`windows_paths`).
-- [ ] Verify a routed tool worker and a remote subagent that returns a result to its parent. Use private test data and a separate hub, not the running user service.
+- [x] Verify a routed tool worker and a remote subagent that returns a result to its parent. Use private test data and a separate hub, not the running user service (`windows_spoke`, `windows_subagent`).
 - Windows workers reject file-secret prompts and shared Claude account state when Unix file protections are unavailable. A requested Bubblewrap profile must not run unconfined.
-- Windows does not provide the Unix named Pyrun session proxy. Persisted named sessions and detached evaluations must return explicit errors until supported.
+- On Windows, run local Bash and unnamed Pyrun calls in the foreground when Git Bash or a Pyrun JSONL runner is available. Keep permission and sandbox checks. Do not offer background handoff or promise restart survival. Persisted named Pyrun sessions and explicit detached evaluations must return errors.
 - Windows file tools use native file handles. Detached payload launch must fail before execution when the runner cannot persist identity before releasing the payload.
 - [ ] Give the local Windows server an owner-only named pipe derived from `LOCALAPPDATA` instead of a filesystem socket. The local hub client, supervisor wake and resident console use the same pipe transport. Reject duplicate listeners and carry the existing JSONL frames in both directions (`windows_pipe`).
-- [ ] Match a Windows worker by PID and process creation time. Keep `startTimeTicks` within the wire format’s safe integer range (microseconds since the Unix epoch). An exited process or a reused PID must not match (`windows_process`).
+- [x] Match a Windows worker by PID and process creation time. Keep `startTimeTicks` within the wire format’s safe integer range (microseconds since the Unix epoch). An exited process or a reused PID must not match (`windows_process`).
 - [ ] Reject `session_grants` on a non-Linux server. The grant daemons and attestation service are Linux-only.
 
 ### Session attestation socket
