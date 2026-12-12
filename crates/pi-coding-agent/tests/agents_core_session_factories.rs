@@ -597,6 +597,9 @@ use crate::shared_scripted_registry as scripted_registry;
 #[path = "support/scripted_registry.rs"]
 pub mod shared_scripted_registry;
 
+#[path = "agents_core_session_factories/assignment.rs"]
+mod assignment;
+
 #[path = "agents_core_session_factories/part_1.rs"]
 mod part_1;
 

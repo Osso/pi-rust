@@ -48,7 +48,7 @@ pub use attach::{AttachSessionAgentRuntimeInput, attach_session_agent};
 pub use recovery::{RecoverAgentsInput, recover_agents};
 use spawn_validation::{SpawnValidation, validate_spawn_input};
 
-const CRASH_RECOVERY_PROMPT: &str = "Continue the conversation from where it left off without asking the user any further questions. Resume directly from the saved session context.";
+pub(super) const CRASH_RECOVERY_PROMPT: &str = "Continue the conversation from where it left off without asking the user any further questions. Resume directly from the saved session context.";
 const ACTIVE_EXPLORE_CONSULTATION_ERROR: &str = "This child already has an active explore consultation.";
 const EXPLORE_CONSULTATION_TYPE_ERROR: &str = "Child agents can only spawn explore consultations.";
 const EXPLORE_CONSULTATION_PARENT_ERROR: &str = "Explore consultations must belong to the requesting child.";

@@ -38,6 +38,7 @@ use super::shared::{
 /// The longest goal objective or child prompt, in UTF-16 units.
 pub const MAX_GOAL_OBJECTIVE_UTF16_UNITS: usize = 10_000;
 
+mod assignment;
 mod child_session;
 mod foreground;
 mod inheritance;
@@ -248,7 +249,7 @@ struct CreateBoundChildSessionInput {
     agent: AgentSnapshot,
     ctx: ExtensionContext,
     options: SharedProductionSessionOptions,
-    persist_for_recovery: bool,
+    assignment: Option<JsString>,
     recover_foreground: bool,
     session_manager: SessionManager,
     session_start_event: SessionStartEvent,
@@ -385,15 +386,16 @@ async fn create_bound_child_session(
             session_id: manager.get_session_id().clone(),
             host: None,
         };
-        if input.persist_for_recovery {
-            manager
-                .persist_for_recovery()
-                .map_err(|error| error.message().clone())?;
+        if !input.recover_foreground
+            && let Some(prompt) = &input.assignment
+        {
+            assignment::persist(&mut manager, &input.agent, prompt)?;
         }
         transcript
     };
     Ok(Arc::new(TranscriptChildSession {
         inner: session,
+        pending_assignment: Mutex::new(input.assignment.filter(|_| input.recover_foreground)),
         transcript,
         messages_by_entry_id: Default::default(),
     }) as Arc<dyn ChildAgentSession>)
@@ -419,7 +421,7 @@ async fn create_production_child_session(
             multi_agent_store: options.multi_agent_store.clone(),
             session_dir: options.session_dir.clone(),
         },
-        persist_for_recovery: true,
+        assignment: Some(input.prompt),
         recover_foreground: false,
         session_manager,
         session_start_event: create_session_start_event(SessionStartReason::Fork, parent_session_file),
@@ -494,6 +496,14 @@ async fn create_production_attached_session(
 ) -> Result<Arc<dyn ChildAgentSession>, pi_js_compat::js_json::JsString> {
     let shared = SharedProductionSessionOptions::from(options);
     let session_manager = open_attached_session_manager(&input, &shared)?;
+    let assignment = if input.recover_foreground
+        && input.agent.origin != Some(AgentOrigin::Attached)
+        && input.prompt == super::spawn_attach_runtime::CRASH_RECOVERY_PROMPT
+    {
+        assignment::pending(&session_manager, &input.agent)?
+    } else {
+        None
+    };
     let parent_session_file = {
         let parent_manager = input.ctx.session_manager().map_err(|error| error.message)?;
         parent_manager.get_session_file()
@@ -502,7 +512,7 @@ async fn create_production_attached_session(
         agent: input.agent,
         ctx: input.ctx,
         options: shared,
-        persist_for_recovery: false,
+        assignment,
         recover_foreground: input.recover_foreground,
         session_manager,
         session_start_event: create_session_start_event(SessionStartReason::Resume, parent_session_file),

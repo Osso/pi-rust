@@ -5,6 +5,7 @@ use super::*;
 pub(super) struct TranscriptChildSession {
     pub(super) inner: Arc<dyn UnboundChildAgentSession>,
     pub(super) transcript: AgentTranscriptMetadata,
+    pub(super) pending_assignment: Mutex<Option<JsString>>,
     pub(super) messages_by_entry_id: std::sync::Mutex<std::collections::HashMap<JsString, Arc<AgentMessage>>>,
 }
 
@@ -57,7 +58,8 @@ impl ChildAgentSession for TranscriptChildSession {
         text: pi_js_compat::js_json::JsString,
         expand_prompt_templates: bool,
     ) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>> {
-        self.inner.prompt(text, expand_prompt_templates)
+        let assignment = self.pending_assignment.lock().expect("child assignment").take();
+        self.inner.prompt(assignment.unwrap_or(text), expand_prompt_templates)
     }
 
     fn transcript(&self) -> Option<AgentTranscriptMetadata> {

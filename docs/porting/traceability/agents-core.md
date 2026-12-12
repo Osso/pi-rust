@@ -1,5 +1,16 @@
 # Agents-core runtime — re-pin 258073c32 (historical audit from 4f9e6f8a4)
 
+## 2026-12-12 — Local spawn assignment recovery
+
+Approved contract: [Admission and recovery](../../specs/agents-core-runtime.md#admission-and-recovery). The following table maps the required behavior to the native runtime boundaries.
+
+| Boundary | Required behavior |
+| --- | --- |
+| `session_factories/assignment.rs::persist` before `commit_running_child` | Persist the original assignment for the exact child before it can run, for both fresh and inherited context. Keep the configured profile and existing consultation limits. |
+| `session_factories/assignment.rs::pending` and `TranscriptChildSession::prompt` | On parent reopen, check the exact child's saved initial user task. Do not count inherited messages or use a sibling's assignment. Restore that child's original assignment once if its task is not saved. Do not add a second copy if the task is already saved. |
+| Legacy child with neither the assignment nor its saved initial user task | Fail only that child before any model request. Do not substitute a generic continuation prompt for the missing task. |
+| Existing recovery paths | Keep open blocking-question handling, manual attachments, foreground Pyrun recovery, and remote behavior unchanged. |
+
 ## Re-pin 293fea626: remote placement (`eee8af1b5`, `0cc3331b7`, `1f08db623`)
 
 `spawn_agent` schema and admission now accept a trimmed host ID and optional cwd; hostless cwd and remote inherited context fail before admission. Remote dispatch selects a fresh server-session factory, omits local model metadata, records the remote transcript, and includes host in the dispatch message. Recovery chooses the remote attached factory before the local path case. Agents-core main shutdown closes cached tool workers, including reload, but child shutdown does not. Proofs: four spawn admission/lifecycle tests, both deterministic frozen registration/module comparisons, [remote child](remote-child-session.md) and [remote host](remote-host.md), all passing after server and relay integration.
