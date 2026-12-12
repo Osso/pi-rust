@@ -13,7 +13,7 @@
 - `suite_core_4`: `paths::accepts_file_urls_and_rejects_malformed_ones` checks `%20`, single decoding of `%2520`, and rejection of malformed UTF-8 escapes.
 - `suite_tool_data`: `edit_tool_preview::part_2::write_streaming_preview_keeps_output_and_native_path_error_across_callbacks` checks the error type, code, message and input for an encoded slash.
 
-The [historical comparison](../porting/traceability/paths.md) no longer runs. The only test in `paths_boundaries` is an ignored cloud-sync helper, not a file URL test.
+The [historical comparison](../porting/traceability/paths.md) no longer runs. `paths_boundaries` is for native Linux cloud-sync process coverage, not file URL coverage.
 
 ## Exclusions
 
