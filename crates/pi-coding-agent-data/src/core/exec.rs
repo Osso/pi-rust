@@ -1,18 +1,25 @@
 //! Shared command execution (`core/exec.ts`).
 
+#[cfg(unix)]
 use std::io;
 use std::process::Stdio;
+#[cfg(unix)]
 use std::sync::Arc;
+#[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
+#[cfg(unix)]
 use rustix::process::{Pid, Signal, kill_process};
 use tokio::process::Command;
 
-use crate::utils::child_process::{node_spawn_error_message, wait_for_child_process_with_exit_flag};
+use crate::utils::child_process::node_spawn_error_message;
+#[cfg(unix)]
+use crate::utils::child_process::wait_for_child_process_with_exit_flag;
 
+#[cfg(unix)]
 const SIGKILL_DELAY: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Default)]
@@ -55,6 +62,36 @@ fn spawn_exec_child(command: &str, args: &[&str], cwd: &JsString) -> Result<toki
         })
 }
 
+#[cfg(windows)]
+async fn run_exec_child(
+    command: &str,
+    args: &[&str],
+    cwd: &JsString,
+    options: &ExecOptions,
+) -> Result<ExecResult, String> {
+    use crate::utils::child_process::{ChildSignal, capture_child_process};
+    let mut child = spawn_exec_child(command, args, cwd)?;
+    let controller = pi_js_compat::abort::AbortController::new();
+    let signal = controller.signal();
+    let capture = capture_child_process(&mut child, None, Some(&signal), ChildSignal::KILL);
+    tokio::pin!(capture);
+    let timeout = options.timeout.filter(|ms| *ms > 0);
+    let result = tokio::select! {
+        output = &mut capture => output,
+        () = wait_for_termination(options.signal.clone(), timeout), if options.signal.is_some() || timeout.is_some() => {
+            controller.abort(None);
+            capture.await
+        }
+    }.map_err(|error| error.to_string())?;
+    Ok(ExecResult {
+        stdout: String::from_utf8_lossy(&result.output.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&result.output.stderr).into_owned(),
+        code: result.output.status.unwrap_or(1),
+        killed: result.stopped.is_some(),
+    })
+}
+
+#[cfg(unix)]
 async fn run_exec_child(
     command: &str,
     args: &[&str],
@@ -95,11 +132,6 @@ fn signal_terminated_exit_code(child: &mut tokio::process::Child) -> io::Result<
         .unwrap_or(1))
 }
 
-#[cfg(not(unix))]
-fn signal_terminated_exit_code(child: &mut tokio::process::Child) -> io::Result<i32> {
-    Ok(child.try_wait()?.and_then(|status| status.code()).unwrap_or(1))
-}
-
 fn failed_exec_result(stderr: String) -> ExecResult {
     ExecResult {
         stdout: String::new(),
@@ -110,6 +142,7 @@ fn failed_exec_result(stderr: String) -> ExecResult {
 }
 
 /// Starts one timeout/abort terminator and escalates to SIGKILL only if the child is still running after five seconds.
+#[cfg(unix)]
 fn start_terminator(
     pid: Option<u32>,
     killed: Arc<AtomicBool>,
@@ -149,6 +182,7 @@ async fn wait_for_termination(signal: Option<AbortSignal>, timeout: Option<u64>)
     }
 }
 
+#[cfg(unix)]
 async fn kill_after_grace_if_running(pid: u32, process_exited: Arc<AtomicBool>) {
     let Some(pid) = rustix_process_pid(pid) else {
         return;
@@ -159,12 +193,14 @@ async fn kill_after_grace_if_running(pid: u32, process_exited: Arc<AtomicBool>) 
     }
 }
 
+#[cfg(unix)]
 fn rustix_process_pid(child_id: u32) -> Option<Pid> {
     i32::try_from(child_id).ok().and_then(Pid::from_raw)
 }
 
 /// Set `killed` before killing the child; killing is a no-op once the child has
 /// exited (its pipes may still be draining); a reaped pid is never signalled.
+#[cfg(unix)]
 fn terminate(pid: u32, killed: &AtomicBool, process_exited: &AtomicBool) {
     killed.store(true, Ordering::SeqCst);
     if process_exited.load(Ordering::SeqCst) {
