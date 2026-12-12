@@ -8,9 +8,12 @@
 - Keep one pathname authority in `pi_js_compat::node_url`. The base caller uses its existing `url::Url` dependency only for host validation/IDNA, never for pathname parsing. No new dependency.
 - Classify tested IDNA verdict differences as gaps under main's 2026-10-24 approval; do not add an IDNA implementation.
 
-## Proof
+## Tests asserting this spec
 
-`paths_boundaries` invokes the unchanged frozen paths module, which delegates to actual Node `fileURLToPath`. Compare exact parsed results and native error fields. Initial RED includes multiple-leading-slash loss and invalid cloud-sync argv suppression.
+- `suite_core_4`: `paths::accepts_file_urls_and_rejects_malformed_ones` checks `%20`, single decoding of `%2520`, and rejection of malformed UTF-8 escapes.
+- `suite_tool_data`: `edit_tool_preview::part_2::write_streaming_preview_keeps_output_and_native_path_error_across_callbacks` checks the error type, code, message and input for an encoded slash.
+
+The [historical comparison](../porting/traceability/paths.md) no longer runs. The only test in `paths_boundaries` is an ignored cloud-sync helper, not a file URL test.
 
 ## Exclusions
 

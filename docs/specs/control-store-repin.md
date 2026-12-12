@@ -115,7 +115,7 @@ Control DB directory creation follows Node dirname/mkdir semantics and the share
 - `crates/pi-coding-agent/tests/repin_control_sessions.rs`: revision-checked name writes.
 - `crates/pi-coding-agent/tests/repin_control_question_requests.rs`: question response fields.
 - `crates/pi-coding-agent/tests/lossless_runtime_mailbox.rs`: raw payload/order, enqueue retries, supervisor response, terminal notifications.
-- `crates/pi-coding-agent/tests/repin_multi_agent_store.rs`: mailbox expiry and removal, activity detail, notification suppression.
+- `crates/pi-coding-agent/tests/repin_multi_agent_store.rs`: mailbox expiry and removal, activity detail, notification suppression. In `suite_core_4`, `repin_multi_agent_store::gap_control_store_listener_failures_are_logged_and_publication_continues` checks all three listener errors, later callbacks, the completed agent and one mailbox entry.
 - `crates/pi-coding-agent/tests/repin_storage_mailbox_acceptance.rs`: retains accepted in-memory mailbox claims.
 - `crates/pi-coding-agent/tests/repin_storage_control_finalization.rs`: wakes the registered owner listener.
 
