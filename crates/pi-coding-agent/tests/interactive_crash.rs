@@ -12,6 +12,8 @@ use std::time::Duration;
 use pi_coding_agent::modes::interactive::{is_dead_terminal_error, terminal_error_message};
 
 use crate::shared_executable_script as executable_script;
+#[path = "support/passwd_failure.rs"]
+mod passwd_failure;
 #[path = "support/pty.rs"]
 mod pty;
 #[path = "support/resource_display_home.rs"]
@@ -38,6 +40,11 @@ fn fixture() -> Fixture {
     for directory in [&work, &agent_dir, &state_dir, &home, &package_dir] {
         std::fs::create_dir_all(directory).expect("fixture directory");
     }
+    std::fs::write(
+        agent_dir.join("settings.json"),
+        r#"{"disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#,
+    )
+    .expect("disable external memory hooks");
     std::fs::write(
         package_dir.join("package.json"),
         r#"{"name":"@earendil-works/pi-coding-agent","version":"0.84.1"}"#,
@@ -619,17 +626,8 @@ fn rethrown_terminal_errors_use_the_node_stream_message() {
 #[test]
 fn uncaught_exception_restores_the_terminal_and_exits_one() {
     let fixture = fixture();
-    let library = fixture._temp.path().join("passwd-failure.so");
+    let library = passwd_failure::compile(fixture._temp.path());
     let marker = fixture._temp.path().join("fail-passwd");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/passwd_failure.c");
-    let output = std::process::Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(source)
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
     let cwd = JsString::from(fixture.work.to_str().unwrap());
     let agent = JsString::from(fixture.agent_dir.to_str().unwrap());
     let session_dir = pi_coding_agent::core::session_manager::get_default_session_dir(&cwd, Some(&agent)).unwrap();

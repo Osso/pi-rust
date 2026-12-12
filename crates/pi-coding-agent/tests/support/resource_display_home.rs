@@ -1,4 +1,4 @@
-use super::{agent_environment, fixture, pty};
+use super::{agent_environment, fixture, passwd_failure, pty};
 use pi_coding_agent::core::{
     agent_session_runtime::{
         CreateAgentSessionRuntimeFactory, CreateAgentSessionRuntimeResult, create_agent_session_runtime,
@@ -84,17 +84,8 @@ impl ResourceLoader for FailAtResourceDisplay {
 #[test]
 fn reload_catches_resource_display_homedir_error_without_crashing() {
     let fixture = fixture();
-    let library = fixture._temp.path().join("passwd-failure.so");
+    let library = passwd_failure::compile(fixture._temp.path());
     let marker = fixture._temp.path().join("fail-resource-home");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/passwd_failure.c");
-    let output = std::process::Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(source)
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
     let mut environment = agent_environment(&fixture);
     environment.extend([
         ("LD_PRELOAD".to_owned(), library.to_str().unwrap().to_owned()),
