@@ -282,6 +282,51 @@ for line in sys.stdin:
     assert_ne!(first.value.as_ref().unwrap()[1], second.value.as_ref().unwrap()[1]);
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn an_idle_interpreter_is_reaped_while_another_name_is_busy() {
+    let directory = tempfile::tempdir().unwrap();
+    let runner = write_runner(
+        directory.path(),
+        r#"
+import json, os, sys, time
+from pathlib import Path
+for line in sys.stdin:
+    request = json.loads(line)
+    if request['code'] == 'hold':
+        Path('started').write_text(str(os.getpid()))
+        deadline = time.monotonic() + 15
+        while not Path('release').exists():
+            if time.monotonic() >= deadline:
+                sys.exit('missing release')
+            time.sleep(0.02)
+    print(json.dumps({'type':'completed','value':os.getpid()}), flush=True)
+"#,
+    );
+    let socket = ensure_proxy(target(&directory, &runner), Some(500)).await;
+    let active = session_client(socket.clone(), &directory);
+    let held = tokio::spawn(async move { evaluate(&active, "hold", Some("active")).await.unwrap() });
+    let started = directory.path().join("started");
+    wait_for(|| started.exists(), "active interpreter").await;
+    let client = session_client(socket.clone(), &directory);
+    let idle = evaluate(&client, "finish", Some("idle")).await.unwrap();
+    let idle_pid = idle.value.unwrap().as_u64().unwrap();
+    let path = std::path::PathBuf::from(format!("/proc/{idle_pid}"));
+    assert!(path.exists());
+    wait_for(|| !path.exists(), "idle interpreter to be reaped").await;
+    assert!(socket.exists());
+    assert!(!held.is_finished());
+    std::fs::write(directory.path().join("release"), "").unwrap();
+    let active_pid = std::fs::read_to_string(started).unwrap().parse::<u64>().unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(5), held)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(result.value, Some(json!(active_pid)));
+    assert_ne!(active_pid, idle_pid);
+    wait_for(|| !socket.exists(), "proxy exit after both names expire").await;
+}
+
 #[tokio::test]
 async fn proxy_exits_after_its_owner_is_gone_and_python_is_idle() {
     let directory = tempfile::tempdir().unwrap();
