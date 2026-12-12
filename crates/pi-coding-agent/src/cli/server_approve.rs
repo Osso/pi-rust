@@ -293,7 +293,8 @@ async fn attested_session(request: &ApprovalRequest, approver: &Approver) -> Res
     };
     let db = approver.db.clone();
     let workers = Arc::clone(&approver.workers);
-    let attested = tokio::task::spawn_blocking(move || resolve_process(process, &db, &workers))
+    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    let attested = tokio::task::spawn_blocking(move || resolve_process(process, &db, &host, &workers))
         .await
         .map_err(|_| json!({"status":"error"}))?;
     match (attested["status"].as_str(), attested["sessionId"].as_str()) {

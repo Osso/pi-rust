@@ -148,23 +148,31 @@ pub struct SessionIdentity {
     pub state: &'static str,
     #[serde(skip)]
     pub is_main: bool,
+    #[serde(skip)]
+    pub authsudo_generation: u64,
 }
 
 pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option<SessionIdentity>, ControlDbError> {
     with_control_db(db_path, |db| {
-        Ok(db.query_row(
-            "SELECT id, root_ref, COALESCE(NULLIF(name, ''), subagent_name, id), archived_at IS NOT NULL, is_subagent = 0 AND tool_session = 0 FROM session_metadata WHERE id = ? ORDER BY modified_at DESC LIMIT 1",
-            [encode_node_utf8(id)],
-            |row| {
-                Ok(SessionIdentity {
-                    session_id: row.get(0)?,
-                    root_ref: row.get(1)?,
-                    label: row.get(2)?,
-                    state: if row.get::<_, bool>(3)? { "archived" } else { "active" },
-                    is_main: row.get(4)?,
-                })
-            },
-        ).optional()?)
+        Ok(db
+            .query_row(
+                "SELECT id, root_ref, COALESCE(NULLIF(name, ''), subagent_name, id), archived_at IS NOT NULL,
+                    is_subagent = 0 AND tool_session = 0, COALESCE(generation, 0)
+             FROM session_metadata LEFT JOIN authsudo_root_generations USING(root_ref)
+             WHERE id = ? ORDER BY modified_at DESC LIMIT 1",
+                [encode_node_utf8(id)],
+                |row| {
+                    Ok(SessionIdentity {
+                        session_id: row.get(0)?,
+                        root_ref: row.get(1)?,
+                        label: row.get(2)?,
+                        state: if row.get::<_, bool>(3)? { "archived" } else { "active" },
+                        is_main: row.get(4)?,
+                        authsudo_generation: row.get(5)?,
+                    })
+                },
+            )
+            .optional()?)
     })
 }
 

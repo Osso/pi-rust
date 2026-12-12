@@ -142,7 +142,7 @@ async fn serve_client(mut stream: UnixStream, db: JsString, host: String, worker
 fn resolve(request: Request, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
     match request {
         Request::Root(request) => resolve_root(&request.root_ref, db, host),
-        Request::Process(request) => resolve_process(request, db, workers),
+        Request::Process(request) => resolve_process(request, db, host, workers),
     }
 }
 
@@ -156,13 +156,22 @@ fn resolve_root(root_ref: &str, db: &JsString, host: &str) -> Value {
     }
     if root_host != host {
         return match read_foreign_root_state(db, root_ref) {
-            Ok(state) => json!({"state":state}),
+            Ok(state) => root_reply(state, 0),
             Err(error) => database_error(error),
         };
     }
     match read_session_identity(db, &id.into()) {
-        Ok(identity) => json!({"state":identity.map_or("deleted", |identity| identity.state)}),
+        Ok(Some(identity)) => root_reply(identity.state, identity.authsudo_generation),
+        Ok(None) => json!({"state":"deleted"}),
         Err(error) => database_error(error),
+    }
+}
+
+fn root_reply(state: &str, generation: u64) -> Value {
+    if state == "active" {
+        json!({"state":state,"authsudoGeneration":generation})
+    } else {
+        json!({"state":state})
     }
 }
 
@@ -171,7 +180,7 @@ fn database_error(error: crate::core::session_control_db::ControlDbError) -> Val
     json!({"status":"error"})
 }
 
-pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, workers: &WorkerSnapshot) -> Value {
+pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
     let mut registered = workers()
         .into_iter()
         .map(|(identity, session)| ((identity.pid, identity.start_time_ticks), session))
@@ -195,7 +204,14 @@ pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, workers: &
                 read_live_process_parent(identity.pid).as_ref() == Some(&(identity.clone(), *parent))
             }) =>
         {
-            let mut reply = serde_json::to_value(identity).expect("session identity is serializable");
+            let mut reply = serde_json::to_value(&identity).expect("session identity is serializable");
+            if identity.state == "active" {
+                let local = identity
+                    .root_ref
+                    .split_once('/')
+                    .is_some_and(|(owner, _)| owner == host);
+                reply["authsudoGeneration"] = json!(if local { identity.authsudo_generation } else { 0 });
+            }
             reply["status"] = json!("known");
             reply
         }
@@ -297,7 +313,7 @@ mod tests {
         let mut child = Command::new("sleep").arg("30").kill_on_drop(true).spawn().unwrap();
         let child_pid = child.id().unwrap();
         let child_start = read_process_identity(child_pid).unwrap().start_time_ticks;
-        let known = json!({"status":"known","sessionId":"root","rootRef":"test-host/root","label":"Test label","state":"active"});
+        let known = json!({"status":"known","sessionId":"root","rootRef":"test-host/root","label":"Test label","state":"active","authsudoGeneration":0});
         assert_eq!(attest(&name, pid, start).await, known);
         assert_eq!(attest(&name, child_pid, child_start).await, known);
         assert_eq!(
@@ -339,6 +355,63 @@ mod tests {
         child.kill().await.unwrap();
         child.wait().await.unwrap();
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn restored_root_and_child_attest_a_new_authsudo_generation_without_authd() {
+        use crate::core::session_control_db::{
+            relocate_and_archive_session, relocate_and_unarchive_session, unarchive_session,
+        };
+        let (_dir, db) = temporary_db();
+        seed_session(&db, "root");
+        seed_session(&db, "child");
+        let pid = std::process::id();
+        let identity = read_process_identity(pid).unwrap();
+        let start = identity.start_time_ticks;
+        let workers = Arc::new(move || vec![(identity.clone(), JsString::from("child"))]);
+        let (name, task) = fixture_listener(&db, workers);
+        let root = b"{\"rootRef\":\"test-host/root\"}\n";
+        let active = |generation: u64| json!({"state":"active","authsudoGeneration":generation});
+        assert_eq!(call(&name, root).await, active(0));
+        archive_session(&db, "/child.jsonl").unwrap();
+        unarchive_session(&db, "/child.jsonl").unwrap();
+        assert_eq!(call(&name, root).await, active(0));
+        relocate_and_archive_session(&db, "/root.jsonl", "/root.jsonl.zst").unwrap();
+        assert_eq!(call(&name, root).await, json!({"state":"archived"}));
+        relocate_and_unarchive_session(&db, "/root.jsonl.zst", "/root.jsonl").unwrap();
+        assert_eq!(call(&name, root).await, active(1));
+        assert_eq!(attest(&name, pid, start).await["authsudoGeneration"], 1);
+        archive_session(&db, "/root.jsonl").unwrap();
+        archive_session(&db, "/root.jsonl").unwrap();
+        unarchive_session(&db, "/root.jsonl").unwrap();
+        assert_eq!(call(&name, root).await, active(2));
+        assert_eq!(attest(&name, pid, start).await["authsudoGeneration"], 2);
+        register_server_session(&db, &"/child.jsonl".into(), Some("foreign/root"), false, None).unwrap();
+        assert_eq!(call(&name, b"{\"rootRef\":\"foreign/root\"}\n").await, active(0));
+        assert_eq!(attest(&name, pid, start).await["authsudoGeneration"], 0);
+        task.abort();
+    }
+
+    #[test]
+    fn restoring_a_root_archived_before_upgrade_invalidates_generation_zero() {
+        use crate::core::session_control_db::unarchive_session;
+        let (_dir, db) = temporary_db();
+        seed_session(&db, "root");
+        with_control_db(&db, |conn| {
+            conn.execute_batch(
+                "DROP TRIGGER IF EXISTS authsudo_archive_root;
+                                DROP TABLE IF EXISTS authsudo_root_generations;
+                                UPDATE session_metadata SET archived_at='2026-12-01' WHERE id='root';",
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        unarchive_session(&db, "/root.jsonl").unwrap();
+        let active = json!({"state":"active","authsudoGeneration":1});
+        assert_eq!(resolve_root("test-host/root", &db, "test-host"), active);
+        remove_session_metadata(&db, "/root.jsonl").unwrap();
+        seed_session(&db, "root");
+        assert_eq!(resolve_root("test-host/root", &db, "test-host"), active);
     }
 
     #[tokio::test]

@@ -316,6 +316,7 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     migrate_legacy_multi_agent_payloads(db, self_restart_process_id)?;
     add_missing_session_metadata_columns(db)?;
     super::session_roots::migrate_session_roots(db)?;
+    migrate_authsudo_generations(db)?;
     db.execute_batch(SESSION_METADATA_INDEXES_SQL)?;
     migrate_legacy_session_names(db, self_restart_process_id)?;
     add_missing_coordination_columns(db)?;
@@ -330,6 +331,33 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     super::agents::migrate_structured_terminal_notices(db)?;
     super::retention::cleanup_expired_messages(db)?;
     Ok(())
+}
+
+/// Retain revocations independently of metadata: a root may move away and be indexed again.
+fn migrate_authsudo_generations(db: &Connection) -> Result<(), ControlDbError> {
+    if table_exists(db, "authsudo_root_generations")? {
+        return Ok(());
+    }
+    with_immediate_transaction(db, |db| {
+        db.execute_batch(
+            "CREATE TABLE IF NOT EXISTS authsudo_root_generations (
+                root_ref TEXT PRIMARY KEY NOT NULL, generation INTEGER NOT NULL
+             );
+             INSERT OR IGNORE INTO authsudo_root_generations(root_ref, generation)
+             SELECT root_ref, 1 FROM session_metadata
+             WHERE archived_at IS NOT NULL AND is_subagent = 0 AND tool_session = 0
+               AND substr(root_ref, instr(root_ref, '/') + 1) = id;
+             CREATE TRIGGER IF NOT EXISTS authsudo_archive_root AFTER UPDATE OF archived_at ON session_metadata
+             WHEN OLD.archived_at IS NULL AND NEW.archived_at IS NOT NULL
+               AND NEW.is_subagent = 0 AND NEW.tool_session = 0
+               AND substr(NEW.root_ref, instr(NEW.root_ref, '/') + 1) = NEW.id
+             BEGIN
+                INSERT INTO authsudo_root_generations(root_ref, generation) VALUES (NEW.root_ref, 1)
+                ON CONFLICT(root_ref) DO UPDATE SET generation = generation + 1;
+             END;",
+        )?;
+        Ok(())
+    })
 }
 
 fn add_missing_coordination_columns(db: &Connection) -> Result<(), ControlDbError> {

@@ -37,7 +37,13 @@ fn session_root_reference_survives_metadata_refresh_and_archive() {
     write_session_metadata(db.as_str(), &local_child).unwrap();
     assert_eq!(root("/nested.jsonl"), "ancestor/original");
     // Reopen a v15 database without the additive identity columns.
-    connection.execute_batch("DROP INDEX session_metadata_unset_root_idx; ALTER TABLE session_metadata DROP COLUMN root_ref; ALTER TABLE session_metadata DROP COLUMN server_managed;").unwrap();
+    connection
+        .execute_batch(
+            "DROP TRIGGER authsudo_archive_root; DROP TABLE authsudo_root_generations;
+        DROP INDEX session_metadata_unset_root_idx; ALTER TABLE session_metadata DROP COLUMN root_ref;
+        ALTER TABLE session_metadata DROP COLUMN server_managed;",
+        )
+        .unwrap();
     assert_eq!(
         dbops::read_session_root_ref(&db.as_str().into(), &"nested".into())
             .unwrap()
@@ -111,7 +117,10 @@ fn an_old_control_db_gains_the_tool_session_column() {
     write_session_metadata(db.as_str(), &metadata("/old.jsonl", "old", None)).unwrap();
     let connection = rusqlite::Connection::open(&db).unwrap();
     connection
-        .execute_batch("ALTER TABLE session_metadata DROP COLUMN tool_session;")
+        .execute_batch(
+            "DROP TRIGGER authsudo_archive_root; DROP TABLE authsudo_root_generations;
+            ALTER TABLE session_metadata DROP COLUMN tool_session;",
+        )
         .unwrap();
     let has_column = || -> bool {
         connection
