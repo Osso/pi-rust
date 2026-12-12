@@ -496,18 +496,16 @@ async fn create_production_attached_session(
 ) -> Result<Arc<dyn ChildAgentSession>, pi_js_compat::js_json::JsString> {
     let shared = SharedProductionSessionOptions::from(options);
     let session_manager = open_attached_session_manager(&input, &shared)?;
+    let parent = input.ctx.session_manager().map_err(|error| error.message)?;
     let assignment = if input.recover_foreground
         && input.agent.origin != Some(AgentOrigin::Attached)
         && input.prompt == super::spawn_attach_runtime::CRASH_RECOVERY_PROMPT
     {
-        assignment::pending(&session_manager, &input.agent)?
+        assignment::pending(&session_manager, &input.agent, &parent)?
     } else {
         None
     };
-    let parent_session_file = {
-        let parent_manager = input.ctx.session_manager().map_err(|error| error.message)?;
-        parent_manager.get_session_file()
-    };
+    let parent_session_file = parent.get_session_file();
     create_bound_child_session(CreateBoundChildSessionInput {
         agent: input.agent,
         ctx: input.ctx,

@@ -75,6 +75,45 @@ async fn sibling_recovery_restores_only_unstarted_assignments_once() {
 }
 
 #[tokio::test]
+async fn inherited_legacy_parent_turns_are_not_the_childs_assignment() {
+    let env = test_env().await;
+    append_user(&env.session_manager, "plan the whole project");
+    append_assistant(&env.session_manager, "parent reply");
+    let source = lock_session_manager(&env.session_manager)
+        .get_session_file()
+        .cloned()
+        .unwrap();
+    let mut fork = SessionManager::fork_from(
+        &source,
+        &env.cwd.clone().into(),
+        Some(&env.agent_dir.clone().into()),
+        None,
+        None,
+    )
+    .unwrap();
+    let mut agent = child_agent(&env, "legacy-fork", "Reader");
+    agent.transcript = Some(AgentTranscriptMetadata {
+        session_id: fork.get_session_id().clone(),
+        path: fork.get_session_file().cloned(),
+        host: None,
+    });
+    let failure = reopen(&env, agent.clone()).await.unwrap_err();
+    assert!(failure.to_utf8_lossy().contains("missing assignment"), "{failure:?}");
+    fork.append_message(user_message("inspect names only".into())).unwrap();
+    assert_eq!(
+        reopen(&env, agent).await.unwrap(),
+        [
+            "plan the whole project",
+            "parent reply",
+            "inspect names only",
+            CONTINUE,
+            "done"
+        ]
+        .map(JsString::from)
+    );
+}
+
+#[tokio::test]
 async fn recovery_refuses_a_legacy_child_without_a_task() {
     let env = test_env().await;
     let mut manager =
