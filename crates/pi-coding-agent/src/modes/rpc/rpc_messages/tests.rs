@@ -16,7 +16,7 @@ fn tool_call_starts_keep_first_slot_last_duplicate_timestamp_and_null_for_invali
     let lines = [
         json!({"type":"session","version":3,"id":"starts","timestamp":"2025-01-01T00:00:00Z","cwd":dir.path()})
             .to_string(),
-        entry("first", None, "2025-01-01T00:00:02Z", "repeat"),
+        entry("first", None, "2025-01-01T00:00:05Z", "repeat"),
         entry("middle", Some("first"), "invalid-timestamp", "invalid"),
         entry("last", Some("middle"), "2025-01-01T00:00:04Z", "repeat"),
     ];
