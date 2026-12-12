@@ -7,14 +7,14 @@
  */
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 const [, , packageDir, outputPath] = process.argv;
 if (!packageDir || !outputPath) {
 	throw new Error("usage: hljs-grammar-gen.mjs <highlight.js package dir> <output.json>");
 }
 
-const require = createRequire(join(packageDir, "package.json"));
+const require = createRequire(resolve(packageDir, "package.json"));
 const hljs = require("./lib/core");
 
 const shebang = hljs.SHEBANG();
@@ -44,6 +44,14 @@ const indexSource = readFileSync(join(packageDir, "lib/index.js"), "utf8");
 const languages = [...indexSource.matchAll(/registerLanguage\('([^']+)', require\('\.\/languages\/([^']+)'\)\)/g)].map(
 	([, name, file]) => ({ name, file }),
 );
+
+const EXPECTED_GRAMMARS = 189;
+const OMITTED_CALLBACKS = new Map([
+	["mathematica", "SYSTEM_SYMBOLS_SET"],
+	["r", "beforeMatch"],
+]);
+
+class UnsupportedCallback extends Error {}
 
 class Serializer {
 	constructor() {
@@ -99,7 +107,7 @@ class Serializer {
 			if (!known && source.includes("afterMatchIndex") && source.includes("hasClosingTag")) {
 				return { $fn: "jsx_truly_opening_tag" };
 			}
-			if (!known) throw new Error(`unsupported function: ${source.slice(0, 160)}`);
+			if (!known) throw new UnsupportedCallback(`unsupported function: ${source.slice(0, 160)}`);
 			return { $fn: known };
 		}
 		return { $ref: this.ref(value) };
@@ -125,10 +133,18 @@ for (const { name, file } of languages) {
 			defs: serializer.defs,
 		});
 	} catch (error) {
-		unsupported.push({ name, reason: String(error.message ?? error) });
+		const marker = OMITTED_CALLBACKS.get(name);
+		if (!(error instanceof UnsupportedCallback) || !marker || !error.message.includes(marker)) {
+			throw new Error(`cannot serialize grammar ${name}`, { cause: error });
+		}
+		unsupported.push({ name, reason: error.message });
 	}
 }
 
+const keys = new Set(output.languages.map(({ key }) => key));
+if (keys.size !== EXPECTED_GRAMMARS || output.languages.length !== keys.size) {
+	throw new Error(`expected ${EXPECTED_GRAMMARS} distinct grammars, got ${keys.size} in ${output.languages.length} entries`);
+}
 writeFileSync(outputPath, `${JSON.stringify(output)}\n`);
 process.stderr.write(`serialized ${output.languages.length} languages, ${unsupported.length} unsupported\n`);
 for (const entry of unsupported) process.stderr.write(`  ${entry.name}: ${entry.reason}\n`);

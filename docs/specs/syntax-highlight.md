@@ -12,6 +12,14 @@ Frozen `packages/coding-agent/src/utils/syntax-highlight.ts` and `html.ts` at `4
 - [x] Accept all 189 serialized grammar names and preserve source text through highlighting.
 - [x] Produce exact themed output on representative samples for TypeScript (including JSX), Go, C, C++, Java, JSON, YAML, INI/TOML, Bash, SQL, XML/HTML, CSS, Markdown, diff, Ruby, PHP, Rust, Python, and JavaScript. Every registered alias of these 19 grammars must produce identical output to its canonical name on the same samples.
 
+## Grammar generator contract (2026-12-11)
+
+`node scripts/hljs-grammar-gen.mjs <highlight.js package dir> <output.json>`
+
+The highlight.js 10.7.3 package directory can be absolute or relative to the working directory. Before writing, the generator must produce 189 distinct grammars. Only the unsupported Mathematica and R callbacks may be omitted. An empty or incomplete index, duplicate keys, or any other load or serialization failure must produce a nonzero exit and leave existing output unchanged.
+
+Test path: `scripts/test_hljs_grammar_gen.py`.
+
 ## How it works
 
 - [Highlighting traceability](../porting/traceability/syntax-highlight.md).
