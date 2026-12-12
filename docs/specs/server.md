@@ -31,9 +31,12 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - Windows workers reject file-secret prompts and shared Claude account state when Unix file protections are unavailable. A requested Bubblewrap profile must not run unconfined.
 - On Windows, run local Bash and unnamed Pyrun calls in the foreground when Git Bash or a Pyrun JSONL runner is available. Keep permission and sandbox checks. Do not offer background handoff or promise restart survival. Persisted named Pyrun sessions and explicit detached evaluations must return errors.
 - Windows file tools use native file handles. Detached payload launch must fail before execution when the runner cannot persist identity before releasing the payload.
-- [ ] Give the local Windows server an owner-only named pipe derived from `LOCALAPPDATA` instead of a filesystem socket. The local hub client, supervisor wake and resident console use the same pipe transport. Reject duplicate listeners and carry the existing JSONL frames in both directions (`windows_pipe`).
-- [x] Match a Windows worker by PID and process creation time. Keep `startTimeTicks` within the wire format’s safe integer range (microseconds since the Unix epoch). An exited process or a reused PID must not match (`windows_process`).
+- [x] Use a named pipe derived from `LOCALAPPDATA` instead of a filesystem socket. Reject duplicate listeners and carry bytes in both directions for the same user (`windows_pipe`); keep the JSONL protocol (`windows_subagent`).
+- [ ] Limit pipe access to the owner, reject remote clients and use the same transport for Supervisor wake and the resident console. These cases lack Windows runtime proof.
 - [ ] Reject `session_grants` on a non-Linux server. The grant daemons and attestation service are Linux-only.
+- [x] Match a Windows worker by PID and process creation time. Keep `startTimeTicks` within the wire format’s safe integer range (microseconds since the Unix epoch). An exited process or a reused PID must not match (`windows_process`).
+
+**Windows proof limits (2026-12-12).** `windows_spoke` exercises a routed tool worker. `windows_subagent` checks a child’s file write and its reply to the parent, and separately checks Git Bash and the unnamed Pyrun adapter. The adapter test uses a PowerShell JSONL fixture, not `pyrun-jsonl`. `windows_process` checks a real exit and a mismatched creation time, not forced PID reuse.
 
 ### Session attestation socket
 
