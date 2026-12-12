@@ -252,3 +252,36 @@ fn multi_chunk_custom_history_keeps_exact_data_and_offsets_across_interleaved_lo
     );
     assert!(big.next().is_none());
 }
+
+#[test]
+fn retained_iterator_ignores_history_appended_after_it_started() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("history.jsonl");
+    write_edge_case_history(&path);
+    let mut manager = SessionManager::open_read_only(&path.to_str().unwrap().into(), None).unwrap();
+    manager
+        .append_custom_entry(&"wanted".into(), Some(JsValue::Null))
+        .unwrap();
+    manager
+        .append_custom_entry(&"other".into(), Some(JsValue::Bool(false)))
+        .unwrap();
+    let session = Arc::new(Mutex::new(manager));
+    let view = create_readonly_session_manager(Arc::clone(&session));
+    let retained = view.custom_entry_data_reverse("wanted");
+    session
+        .try_lock()
+        .unwrap()
+        .append_custom_entry(&"wanted".into(), Some(JsValue::Bool(true)))
+        .unwrap();
+
+    let original = retained.collect::<Result<Vec<_>, _>>().unwrap();
+    assert_eq!(original.len(), 5);
+    assert_eq!(original[0], Some(JsValue::Null));
+    assert_eq!(original[1], None, "file-backed ancestor has no data field");
+    let updated = view
+        .custom_entry_data_reverse("wanted")
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(updated[0], Some(JsValue::Bool(true)));
+    assert_eq!(updated[1..], original);
+}

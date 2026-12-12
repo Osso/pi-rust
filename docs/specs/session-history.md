@@ -28,6 +28,7 @@ Search-only history follows frozen `core/session-history.ts` at the [common pin]
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent-storage/src/core/session_history/memory_tests.rs::custom_lookup_skips_unrelated_loaded_data` — returns only `true` for `wanted` with 32 unrelated loaded custom records, each containing 8,192 numbers. The isolated Linux test requires less than 4 MiB of peak RSS growth during lookup.
 - `crates/pi-coding-agent-storage/src/core/reverse_lines.rs::reverse_lines_preserve_bytes_and_offsets_at_every_chunk_boundary` — leading and trailing empty lines, CRLF, split UTF-8 and invalid bytes for chunk widths 1 through 12.
 - `crates/pi-coding-agent-storage/src/core/session_history/memory_tests.rs::history_walk_bounds_large_reverse_record_scratch` — a time filter excludes the 14 MiB ancestor but the walk still reaches its parent. The test requires less than 23 MiB of Linux peak RSS growth; it does not assert elapsed time or scaling.
 - `crates/pi-coding-agent/tests/repin_storage_history.rs` (module in `suite_session_1`), including `multi_chunk_custom_history_keeps_exact_data_and_offsets_across_interleaved_lookups` — exact payloads and newest-first order for interleaved custom lookups, including a cached range reread, with CRLF records and no final newline.
