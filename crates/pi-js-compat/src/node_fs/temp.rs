@@ -30,10 +30,11 @@ pub fn mkdtemp(prefix: &JsString) -> Result<JsString, Box<NativeNodeError>> {
             Err(error) => return Err(mkdtemp_error(&error, &template)),
         }
     }
-    Err(mkdtemp_error(
-        &io::Error::from_raw_os_error(rustix::io::Errno::EXIST.raw_os_error()),
-        &template,
-    ))
+    #[cfg(unix)]
+    let collision = io::Error::from_raw_os_error(rustix::io::Errno::EXIST.raw_os_error());
+    #[cfg(windows)]
+    let collision = io::Error::from(io::ErrorKind::AlreadyExists);
+    Err(mkdtemp_error(&collision, &template))
 }
 
 fn mkdtemp_error(error: &io::Error, template: &JsString) -> Box<NativeNodeError> {
@@ -41,12 +42,11 @@ fn mkdtemp_error(error: &io::Error, template: &JsString) -> Box<NativeNodeError>
 }
 
 fn create_private_directory(path: &JsString) -> io::Result<()> {
-    let mut builder = DirBuilder::new();
+    let builder = DirBuilder::new();
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
-    }
+    let mut builder = builder;
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     builder.create(encode_node_utf8(path))
 }
 
@@ -54,7 +54,13 @@ fn read_random_suffix() -> io::Result<String> {
     let mut suffix = String::with_capacity(SUFFIX_SIZE);
     while suffix.len() < SUFFIX_SIZE {
         let mut bytes = [0; SUFFIX_SIZE];
+        #[cfg(unix)]
         let size = rustix::rand::getrandom(&mut bytes[..], rustix::rand::GetRandomFlags::empty())?;
+        #[cfg(windows)]
+        let size = {
+            getrandom::fill(&mut bytes).map_err(|error| io::Error::other(error.to_string()))?;
+            bytes.len()
+        };
         for byte in &bytes[..size] {
             // Reject the incomplete alphabet range so all62 symbols are equiprobable.
             if *byte < UNBIASED_RANDOM_LIMIT && suffix.len() < SUFFIX_SIZE {

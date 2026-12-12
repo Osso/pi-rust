@@ -3,6 +3,16 @@
 use crate::js_json::JsString;
 use crate::node_error::NativeNodeError;
 
+#[cfg(windows)]
+pub fn spawn_error_is_async(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(
+        error.kind(),
+        ErrorKind::PermissionDenied | ErrorKind::WouldBlock | ErrorKind::NotFound
+    )
+}
+
+#[cfg(unix)]
 /// Node v26.11.1 `lib/internal/child_process.js`, `ChildProcess.prototype.spawn`:
 /// only these uv_spawn failures emit `error` on the next tick; others throw.
 pub fn spawn_error_is_async(error: &std::io::Error) -> bool {
@@ -59,6 +69,14 @@ pub fn node_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Comma
     let mut command = std::process::Command::new(program);
     command.env_clear().envs(crate::process_env::vars());
     command
+}
+
+#[cfg(windows)]
+pub fn set_node_detached(command: &mut std::process::Command) -> &mut std::process::Command {
+    use std::os::windows::process::CommandExt;
+    const DETACHED_PROCESS: u32 = 0x0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0200;
+    command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
 }
 
 /// Node `spawn(..., { detached: true })` on POSIX: the child calls `setsid()` before exec, so it

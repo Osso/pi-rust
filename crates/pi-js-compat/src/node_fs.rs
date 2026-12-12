@@ -10,6 +10,7 @@ use inspect::inspect_string;
 pub use inspect::{InspectStyle, inspect_console_value, inspect_console_value_with_colors, stylize};
 pub use temp::mkdtemp;
 
+#[cfg(unix)]
 use rustix::io::Errno;
 use std::io;
 use std::path::Path;
@@ -48,6 +49,13 @@ fn encode_realpath_argument(path: &JsString) -> Result<String, Box<NativeNodeErr
     Ok(encode_node_utf8(path))
 }
 
+#[cfg(windows)]
+pub fn decode_node_path(path: &std::ffi::OsStr) -> JsString {
+    use std::os::windows::ffi::OsStrExt;
+    JsString::from_utf16(path.encode_wide().collect::<Vec<_>>())
+}
+
+#[cfg(unix)]
 /// Decode a POSIX OS path at Node's UTF-8 byte-ingress boundary.
 /// Invalid sequences become U+FFFD; native JS strings must not use this decoder.
 pub fn decode_node_path(path: &std::ffi::OsStr) -> JsString {
@@ -259,6 +267,7 @@ pub fn node_unix_connect_error(error: &io::Error, path: &JsString) -> JsString {
     js_format!("connect {} {}", node_error_code(error), path)
 }
 
+#[cfg(unix)]
 /// libuv reports an absent Unix bind parent as EACCES, not the native ENOENT.
 pub fn node_unix_listen_error(error: &io::Error, path: &JsString) -> JsString {
     let missing_parent = io::Error::from_raw_os_error(Errno::ACCESS.raw_os_error());
@@ -308,6 +317,12 @@ pub fn node_rm_error(error: &io::Error, path: &JsString) -> JsString {
     node_rm_recursive_error_record(error, path).message
 }
 
+#[cfg(windows)]
+pub fn node_rm_recursive_error_record(error: &io::Error, path: &JsString) -> NodeFsError {
+    node_fs_error_record(error, "rm", path)
+}
+
+#[cfg(unix)]
 /// Node rmSync's C++ filesystem errors use positive errno and syscall `rm`,
 /// unlike libuv unlink/rmdir errors. Source: node_file.cc::RmSync1778-1803.
 pub fn node_rm_recursive_error_record(error: &io::Error, path: &JsString) -> NodeFsError {
@@ -348,6 +363,9 @@ pub fn node_error_code(error: &io::Error) -> String {
 
 /// Node/libuv `uv_err_name` for a positive raw OS error number.
 pub fn node_errno_name(code: i32) -> Option<&'static str> {
+    #[cfg(windows)]
+    return Some(error_kind_code(io::Error::from_raw_os_error(code).kind()));
+    #[cfg(unix)]
     LIBUV_ERRORS
         .iter()
         .find_map(|(errno, name, _)| (*errno == code).then_some(*name))
@@ -355,6 +373,9 @@ pub fn node_errno_name(code: i32) -> Option<&'static str> {
 
 /// Node/libuv `uv_strerror`, including Node's exact unknown-number diagnostic.
 pub fn node_errno_description(code: i32) -> String {
+    #[cfg(windows)]
+    return io::Error::from_raw_os_error(code).to_string();
+    #[cfg(unix)]
     LIBUV_ERRORS
         .iter()
         .find_map(|(errno, _, description)| (*errno == code).then_some(*description))

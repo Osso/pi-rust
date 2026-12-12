@@ -13,11 +13,39 @@ pub fn locale_compare(left: &str, right: &str) -> Ordering {
 }
 
 /// Compare lossless JavaScript UTF-16 strings in the host locale.
+#[cfg(unix)]
 pub fn locale_compare_utf16(left: &[u16], right: &[u16]) -> Ordering {
     // UChar::from(Vec<u16>) adopts code units without repairing unpaired surrogates.
     let left = rust_icu_ustring::UChar::from(left.to_vec());
     let right = rust_icu_ustring::UChar::from(right.to_vec());
     HOST_UTF16_COLLATOR.with(|collator| collator.strcoll(&left, &right))
+}
+
+/// The Windows SDK does not supply the versioned ICU4C development libraries.
+#[cfg(windows)]
+pub fn locale_compare_utf16(left: &[u16], right: &[u16]) -> Ordering {
+    locale_compare(&collation_text(left), &collation_text(right))
+}
+
+// ICU gives surrogates implicit weights immediately before private use. Encode
+// each lone surrogate under the first private-use character, escaping that
+// character after all 2048 surrogates so real private-use text stays distinct.
+#[cfg(windows)]
+fn collation_text(units: &[u16]) -> String {
+    const ESCAPE: char = '\u{e000}';
+    let mut text = String::with_capacity(units.len());
+    for scalar in char::decode_utf16(units.iter().copied()) {
+        match scalar {
+            Ok(ESCAPE) => text.push_str("\u{e000}\u{e800}"),
+            Ok(c) => text.push(c),
+            Err(error) => {
+                let offset = error.unpaired_surrogate() - 0xd800;
+                text.push(ESCAPE);
+                text.push(char::from_u32(ESCAPE as u32 + u32::from(offset)).expect("private-use scalar"));
+            }
+        }
+    }
+    text
 }
 
 /// `new Intl.Collator(locale).compare(left, right)` for an explicit locale.
@@ -30,6 +58,7 @@ thread_local! {
     static HOST_COLLATOR: RefCell<CollatorBorrowed<'static>> =
         RefCell::new(build_collator(&host_locale()));
     // Node's ICU4C supports UTF-16 code units outside Rust's Unicode-scalar string domain.
+    #[cfg(unix)]
     static HOST_UTF16_COLLATOR: rust_icu_ucol::UCollator =
         rust_icu_ucol::UCollator::try_from(host_locale().as_str())
             .expect("ICU4C must initialize the host-locale UTF-16 collator");

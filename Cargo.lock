@@ -2548,6 +2548,7 @@ dependencies = [
 name = "pi-js-compat"
 version = "0.0.0"
 dependencies = [
+ "getrandom 0.4.3",
  "icu_collator",
  "icu_locale_core",
  "indexmap",

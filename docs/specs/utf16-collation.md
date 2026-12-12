@@ -15,9 +15,11 @@ Shared `pi_js_compat::collator::locale_compare_utf16` reproduces host-locale Nod
 
 ## Implementation inventory
 
-- `crates/pi-js-compat/src/collator.rs` — safe ICU4C-backed UTF-16 entrypoint alongside the existing ICU4X UTF-8 entrypoints.
+- `crates/pi-js-compat/src/collator.rs` — Unix uses ICU4C for UTF-16. Windows uses ICU4X with a distinct encoding for each lone surrogate and the first private-use character. UTF-8 comparisons use ICU4X on both platforms.
 
 ## Tests asserting this spec
+
+- `crates/pi-js-compat/tests/windows_native.rs` — Windows comparisons must distinguish lone surrogates, pairs, private-use characters and the replacement character.
 
 - `crates/pi-js-compat/tests/locale_compare.rs::utf16_collation_distinguishes_raw_surrogates_in_en_us` — checks exact pair-order signs including raw surrogates, replacement, valid pairs, case, numeric IDs and accents, with valid UTF-8 comparison cases.
 - `crates/pi-js-compat/tests/locale_compare.rs::utf16_collation_initialization_failure_does_not_replace_raw_units` — overlong locale provokes ICU4C initialization failure, no silent lossy comparison, and unchanged UTF-8 locale ordering.

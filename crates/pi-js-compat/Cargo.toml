@@ -30,13 +30,18 @@ jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-s
 # `String.prototype.localeCompare` / `Intl.Collator`.
 icu_collator = { version = "=2.3.1", features = ["compiled_data"] }
 icu_locale_core = "=2.3.0"
-# ICU4C preserves lone UTF-16 surrogates that ICU4X compare_utf16 replaces.
-rust_icu_ucol = "=5.8.0"
-rust_icu_ustring = "=5.8.0"
 # ECMAScript regex syntax and native UTF-16/UCS-2 matching for validation and globs.
 regress = { version = "=0.12.0", features = ["utf16"] }
 # `node:sqlite` TEXT binding of JavaScript strings (UTF-8 with U+FFFD for unpaired surrogates).
 rusqlite = { version = "=0.37.0", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+# ICU4C preserves lone UTF-16 surrogates that ICU4X compare_utf16 replaces.
+rust_icu_ucol = "=5.8.0"
+rust_icu_ustring = "=5.8.0"
+
+[target.'cfg(windows)'.dependencies]
+getrandom = "=0.4.3"
 
 [features]
 rusqlite = ["dep:rusqlite"]
@@ -63,6 +68,10 @@ path = "tests/suite_core.rs"
 [[test]]
 name = "suite_tools"
 path = "tests/suite_tools.rs"
+
+[[test]]
+name = "windows_native"
+path = "tests/windows_native.rs"
 
 [[test]]
 name = "node_os"

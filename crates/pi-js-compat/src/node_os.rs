@@ -8,6 +8,7 @@ use crate::{
 };
 use std::io;
 
+#[cfg(unix)]
 use nix::{
     errno::Errno,
     unistd::{Uid, User},
@@ -25,6 +26,14 @@ pub struct MemoryInfo {
     pub available: u64,
 }
 
+#[cfg(windows)]
+pub fn homedir() -> Result<JsString, NativeNodeError> {
+    crate::process_env::get_native("USERPROFILE")
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| homedir_system_error(-2, "ENOENT", "USERPROFILE is not set"))
+}
+
+#[cfg(unix)]
 /// Like Node, a missing passwd record or failed lookup throws; USERPROFILE is not a POSIX fallback.
 pub fn homedir() -> Result<JsString, NativeNodeError> {
     if let Some(home) = crate::process_env::get_native("HOME") {
@@ -137,6 +146,12 @@ fn memory_info_value(proc_meminfo: &str, key: &str) -> io::Result<u64> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("invalid {key} in /proc/meminfo")))
 }
 
+#[cfg(windows)]
+pub fn tmpdir() -> JsString {
+    decode_node_path(std::env::temp_dir().as_os_str())
+}
+
+#[cfg(unix)]
 /// Node v26.11.1 `lib/os.js::tmpdir` / POSIX getTempDir binding.
 /// Reads TMPDIR || TMP || TEMP || '/tmp', then removes exactly one trailing slash
 /// from non-root values, retaining native UTF-16 through the path boundary.
@@ -152,6 +167,7 @@ pub fn tmpdir() -> JsString {
     }
 }
 
+#[cfg(unix)]
 fn passwd_error(error: Errno) -> NativeNodeError {
     let code = crate::node_fs::node_error_code(&std::io::Error::from_raw_os_error(error as i32));
     let description = crate::node_fs::node_errno_description(error as i32);
