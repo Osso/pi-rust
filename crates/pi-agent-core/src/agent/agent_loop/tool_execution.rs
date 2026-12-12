@@ -201,15 +201,7 @@ async fn execute_tool_calls_parallel(
     emit: &FinalizingEventSink,
 ) -> Result<ExecutedToolCallBatch, AgentError> {
     let mut entries = Vec::with_capacity(tool_calls.len());
-    let snapshot = std::sync::LazyLock::new(|| {
-        config.after_tool_call.as_ref().map(|hook| {
-            Arc::new(AfterSnapshot {
-                hook: Arc::clone(hook),
-                context: current_context.clone(),
-                message: assistant_message.clone(),
-            })
-        })
-    });
+    let snapshot = std::sync::LazyLock::new(|| AfterSnapshot::capture(config, current_context, assistant_message));
     for tool_call in tool_calls {
         let preparation = prepare_tool_call(current_context, assistant_message, tool_call, config, signal).await;
         let started_at = now_ms_f64();
@@ -283,6 +275,17 @@ struct AfterSnapshot {
     hook: AfterToolCallHook,
     context: AgentContext,
     message: AssistantMessage,
+}
+
+impl AfterSnapshot {
+    fn capture(config: &AgentLoopConfig, context: &AgentContext, message: &AssistantMessage) -> Option<Arc<Self>> {
+        let hook = config.after_tool_call.clone()?;
+        Some(Arc::new(Self {
+            hook,
+            context: context.clone(),
+            message: message.clone(),
+        }))
+    }
 }
 
 fn pending_entry(
