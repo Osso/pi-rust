@@ -64,6 +64,20 @@ fn interrupt_child(fixture: &Fixture, started: &Path) -> String {
     session
 }
 
+fn wait_for_observer(reopened: &mut RpcProcess, child: &Value) {
+    let deadline = Instant::now() + RPC_RESPONSE_TIMEOUT;
+    loop {
+        reopened.send(json!({"id":"child","type":"get_agent_messages","agentId":child["id"]}));
+        let response = reopened.response("child");
+        assert_eq!(response["success"], true, "{response}");
+        if response["data"]["detachableToolCallIds"] == json!(["jobprobe"]) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "no live observer for jobprobe");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
     let fixture = fixture();
@@ -86,6 +100,7 @@ fn rpc_reopen_recovers_a_child_foreground_pyrun_result_once() {
     reopened.send(json!({"id":"agents","type":"get_agents"}));
     let agents = reopened.response("agents");
     assert_eq!(agents["data"]["agents"][0]["agentType"], "probe", "{agents}");
+    wait_for_observer(&mut reopened, &agents["data"]["agents"][0]);
     std::fs::write(release, "").unwrap();
     let messages = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("child continuation");
     let output: Vec<_> = messages

@@ -174,8 +174,7 @@ pub(super) fn restore_pyrun_candidate(
     tool_call_id: &JsString,
     job_id: &JsString,
 ) -> Result<RestoredRunner, HandlerError> {
-    let manifest = candidate.manifest;
-    let manifest_params = pyrun_call_identity(&manifest.data.params)?;
+    let manifest_params = pyrun_call_identity(&candidate.manifest.data.params)?;
     let expected_params = pyrun_call_identity(expected_params)?;
     if manifest_params != expected_params {
         return Err(HandlerError::new(js_format!(
@@ -183,33 +182,43 @@ pub(super) fn restore_pyrun_candidate(
             tool_call_id
         )));
     }
-    restore_matching_runner(manifest, candidate.directory, candidate.manifest_path, job_id)
+    restore_matching_runner(candidate, job_id)
 }
 
 fn restore_matching_runner(
-    manifest: DetachedPyrunLaunchManifest,
-    directory: JsString,
-    manifest_path: JsString,
+    candidate: PyrunManifestCandidate,
     job_id: &JsString,
 ) -> Result<RestoredRunner, HandlerError> {
-    let records = read_complete_artifact_records(&manifest.data.artifacts.output_path).map_err(HandlerError::new)?;
+    let manifest = &candidate.manifest.data;
+    let records = read_complete_artifact_records(&manifest.artifacts.output_path).map_err(HandlerError::new)?;
     if let Some(terminal) = restore_terminal_pyrun_result(&records).map_err(HandlerError::new)? {
         return Ok(RestoredRunner::Terminal {
             records,
             result: Box::new(terminal),
         });
     }
-    if let Some(error) = read_foreground_pyrun_runner_error(&manifest_path, &manifest.data.activation_path)? {
+    if let Some(error) = read_foreground_pyrun_runner_error(&candidate.manifest_path, &manifest.activation_path)? {
         fail_foreground_pyrun_runner(
             error,
-            &manifest.data.foreground_completion_path,
-            &manifest.data.runner_process_identity,
+            &manifest.foreground_completion_path,
+            &manifest.runner_process_identity,
         )?;
     }
-    if !is_process_identity_alive(&manifest.data.runner_process_identity) {
-        return Ok(RestoredRunner::Lost(records, manifest.data.artifacts.output_path));
+    if !is_process_identity_alive(&manifest.runner_process_identity) {
+        return Ok(RestoredRunner::Lost(
+            records,
+            candidate.manifest.data.artifacts.output_path,
+        ));
     }
-    // The activation is written only after the job's ownership is registered.
+    restore_live_runner(candidate, job_id)
+}
+
+fn restore_live_runner(candidate: PyrunManifestCandidate, job_id: &JsString) -> Result<RestoredRunner, HandlerError> {
+    let PyrunManifestCandidate {
+        manifest,
+        directory,
+        manifest_path,
+    } = candidate;
     if exists_sync(&manifest.data.activation_path) {
         return Ok(RestoredRunner::Detached {
             output_path: manifest.data.artifacts.output_path,
@@ -258,7 +267,7 @@ pub(super) fn restore_child_pyrun_runner(
     if registered.is_some() {
         return Ok(None);
     }
-    restore_matching_runner(candidate.manifest, directory, candidate.manifest_path, agent_id).map(Some)
+    restore_matching_runner(candidate, agent_id).map(Some)
 }
 
 fn matches_child_call(
