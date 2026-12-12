@@ -29,6 +29,10 @@ This specification covers `packages/coding-agent/src/core/context-usage-estimate
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_uses_post_compaction_usage_and_skips_zero_usage_tail`
 - `crates/pi-coding-agent/tests/agent_session.rs::context_usage_ignores_preceding_compaction_and_failed_post_compaction_replies`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::viewed_child_footer_ignores_pre_compaction_usage_until_a_new_reply`
+- `crates/pi-coding-agent/tests/agent_session/part_4.rs::context_usage_reads_the_anchor_without_copying_history` — `get_context_usage` returns 25,001 tokens from a usage anchor and a trailing user message, with eight large earlier user messages and no compaction.
+- `crates/pi-coding-agent/tests/agent_session/part_4.rs::context_usage_does_not_decode_large_imported_user_payloads` — `estimate_branch_context_tokens` returns 2,097,152 tokens with and without compaction for a large imported user message and no assistant usage. It does not cover imported assistant bodies or the full session path.
+
+Both Linux-only tests require less than 8,192 KiB of peak RSS growth after fixture setup in an isolated test process. This limit applies to these fixtures only; it does not establish zero allocations or copies.
 
 ## Known gaps (current cycle)
 
