@@ -320,6 +320,55 @@ print(json.dumps({"executed": request["code"], "type": "completed", "value": res
     );
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn foreground_bridge_preserves_saved_legacy_and_live_observer_replies() {
+    let fixture = fixture("2026-12-12T00:00:00.000Z");
+    let runner_command = write_runner(
+        fixture.directory.path(),
+        r#"
+import json, os, pathlib, select, sys, time
+request = json.loads(sys.stdin.readline())
+requests = pathlib.Path('bridge-requests.jsonl')
+answers = []
+for index in range(3):
+    print(json.dumps({'type':'pi_request','method':'models.scoped'}), flush=True)
+    deadline = time.monotonic() + 4
+    while not requests.exists() or requests.read_bytes().count(b'\n') <= index:
+        if time.monotonic() > deadline: raise TimeoutError('missing request')
+        time.sleep(0.01)
+    request_id = json.loads(requests.read_text().splitlines()[index])['requestId']
+    ack = {'claimed':True, 'requestId':request_id}
+    with open('bridge-responses.jsonl', 'a') as replies:
+        if index == 0:
+            ack['observer'] = {'pid':999999999,'startTimeTicks':1}
+        elif index == 2:
+            ticks = int(pathlib.Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19])
+            ack['observer'] = {'pid':os.getpid(),'startTimeTicks':ticks}
+        print(json.dumps(ack), file=replies, flush=True)
+        if index != 0:
+            # Neither a legacy claim nor a live observer inherits the dead launch supervisor's identity.
+            time.sleep(2.2)
+        print(json.dumps({'requestId':request_id,'result':42 + index}), file=replies)
+    if not select.select([sys.stdin], [], [], 4)[0]: raise TimeoutError('missing reply')
+    answers.append(json.loads(sys.stdin.readline()))
+print(json.dumps({'executed':request['code'],'type':'completed','value':answers}), flush=True)
+"#,
+    );
+    let job_id = fixture.controller.allocate_job_id(DetachedJobAgentType::Pyrun).unwrap();
+    let activation = fixture.directory.path().join("activation.json");
+    let mut data = manifest(&fixture, &job_id, activation.to_str().unwrap(), &runner_command);
+    let (_, runner) = launch_runner(&fixture, &job_id, &mut data, false);
+    assert_eq!(runner.await.unwrap().unwrap(), None);
+    let output = fs::read_to_string(encode_node_utf8(&data.artifacts.output_path)).unwrap();
+    let result: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert_eq!(
+        result["result"]["value"],
+        serde_json::json!([{"result":42}, {"result":43}, {"result":44}]),
+        "{result}"
+    );
+}
+
 #[tokio::test]
 async fn answers_status_requests_while_the_evaluation_runs() {
     let fixture = fixture("2026-07-11T22:00:00.000Z");
@@ -422,6 +471,18 @@ fn launch_registered_runner(
     DetachedJobOwnership,
     tokio::task::JoinHandle<Result<Option<i64>, JsString>>,
 ) {
+    launch_runner(fixture, job_id, data, true)
+}
+
+fn launch_runner(
+    fixture: &Fixture,
+    job_id: &JsString,
+    data: &mut DetachedPyrunLaunchManifestData,
+    activate: bool,
+) -> (
+    DetachedJobOwnership,
+    tokio::task::JoinHandle<Result<Option<i64>, JsString>>,
+) {
     let manifest_path = Path::new(&encode_node_utf8(&data.artifacts.directory)).join("launch.json");
     let child = tokio::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "detached_runner_process_entry", "--nocapture"])
@@ -435,7 +496,9 @@ fn launch_registered_runner(
     let identity = read_process_identity(child.id().unwrap()).unwrap();
     let ownership = register(fixture, job_id, identity.clone());
     data.runner_process_identity = identity;
-    write_detached_pyrun_activation(&data.activation_path, &ownership.identity).unwrap();
+    if activate {
+        write_detached_pyrun_activation(&data.activation_path, &ownership.identity).unwrap();
+    }
     write_detached_pyrun_launch_manifest(&manifest_path.to_str().unwrap().into(), data).unwrap();
     (ownership, tokio::spawn(wait_runner_child(child)))
 }
