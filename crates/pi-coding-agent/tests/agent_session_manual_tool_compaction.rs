@@ -469,12 +469,21 @@ async fn idle_wait_follows_the_interrupted_turn_into_manual_compaction() {
         _ = &mut compact => panic!("compaction finished before the observer ran"),
         _ = tokio::time::sleep(std::time::Duration::from_secs(5)) => panic!("compaction hook did not start"),
     }
-    settle_turn(prompt).await;
+    // The prompt also drains mail under the turn-start lock held by compaction.
+    // Wait for just its dispatch to end, not that later drain.
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while session.has_active_dispatch() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("interrupted dispatch ended");
     assert!(
         futures_util::poll!(&mut idle).is_pending(),
         "idle before the public settlement"
     );
     assert!(compact.await.is_err());
+    settle_turn(prompt).await;
     tokio::time::timeout(std::time::Duration::from_secs(5), idle)
         .await
         .unwrap();
