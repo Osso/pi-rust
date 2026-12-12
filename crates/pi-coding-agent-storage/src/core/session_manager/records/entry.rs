@@ -197,7 +197,8 @@ impl SessionEntry {
         }
     }
 
-    pub(crate) fn object(&self) -> Cow<'_, JsObject> {
+    /// Borrow the original fields of an imported entry, or serialize a typed entry once.
+    pub fn object(&self) -> Cow<'_, JsObject> {
         match self {
             Self::Unknown(object) => Cow::Borrowed(&object.0),
             Self::Known(_) => {

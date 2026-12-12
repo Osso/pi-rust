@@ -31,7 +31,6 @@ mod paging;
 mod render;
 mod time_bounds;
 use cursor::{cursor_scope, parse_cursor};
-use entry_text::searchable_entry;
 use paging::execute_search;
 use render::render_parent_call;
 use time_bounds::parse_time_bound;
@@ -69,14 +68,6 @@ struct SearchCurrentSessionHistoryParams {
     since: Option<JsString>,
     until: Option<JsString>,
     cursor: Option<JsString>,
-}
-
-#[derive(Debug, Clone)]
-struct SearchableSessionEntry {
-    entry: SessionEntry,
-    role: JsString,
-    content: Value,
-    search_texts: Vec<JsString>,
 }
 
 #[derive(Debug, Serialize)]
@@ -402,7 +393,7 @@ pub fn create_search_parent_session_history_tool_definition() -> ToolDefinition 
 
 #[cfg(test)]
 mod js_value_tests {
-    use super::entry_text::collect_argument_texts;
+    use super::entry_text::any_argument_text;
     use super::render::format_call;
     use super::*;
 
@@ -469,7 +460,10 @@ mod js_value_tests {
         )
         .unwrap();
         let mut texts = Vec::new();
-        collect_argument_texts(&value, &mut texts);
+        any_argument_text(&value, |text| {
+            texts.push(text.clone());
+            false
+        });
         assert_eq!(
             texts,
             [

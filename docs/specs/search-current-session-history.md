@@ -9,6 +9,7 @@
 - [x] Require a persisted current session. Require child identity and a persisted parent session for parent search.
 - [x] Match user/assistant text, non-search tool names and arguments, non-search tool results, bash command/output, `custom_message` content, and summary text. Exclude `custom` records, thinking, signatures, images, and calls/results from either history-search tool.
 - [x] (2026-12-12) Index nested tool arguments without using one call frame per level. Visit array items in order and object keys in JavaScript enumeration order, each key before its value. `parent_search_counts_deep_tool_arguments_outside_the_requested_page` counts a match 10,000 levels deep without rendering that entry on the first page.
+- [x] (2026-12-12) Match each field separately. During indexing, borrow imported records and check argument keys and values without building a list of all search texts. Build output only for selected matches and neighbors.
 - [x] Match hosted search queries, result titles and URLs in persisted assistant content. Exclude opaque provider result tokens from indexing and from matched and neighboring result entries.
 - [x] Return full matched entries and optional neighboring searchable entries, replacing hosted tool blocks with their summaries. Apply time bounds before selecting neighbors.
 - [x] Return current-session `compacted` flags. Omit `compacted` for parent entries because the child runtime does not know the parent's context set.
@@ -52,6 +53,7 @@
 - Linux native test `search_current_session_history_tool::bounded_search_skips_large_excluded_ancestors` checks peak memory, logical bytes read, and matches across retained and file-backed history.
 - `only_non_history_tools_match_nested_arguments_and_results` checks that a parent search matches a normal tool name, nested value and result but neither history tool's name, arguments or result.
 - `page_rejects_a_truncated_or_replaced_neighbor` checks that a missing neighbor or changed ID at a selected position fails the search instead of returning a partial page.
+- Linux unit test `search_bounds_scratch_for_wide_arguments` checks a loaded snapshot with one hit and one nonmatching tool call containing 131,072 numbers. Peak RSS growth during search must stay below 4 MiB. This excludes creating the snapshot and returning the wide call.
 - Linux unit test `oldest_page_and_neighbors_do_not_rescan_parent_history` checks logical bytes read for the oldest page of a plain parent transcript and verifies cursor continuation.
 - `search_current_session_history_tool::part_1::parent_search_paginates_oldest_archive_pages_and_skips_inactive_branch` checks archived parent pages, neighbors, inactive-branch exclusion, and archive preservation. It does not count decompressions.
 - `crates/pi-coding-agent/tests/agents_core_session_factories.rs`

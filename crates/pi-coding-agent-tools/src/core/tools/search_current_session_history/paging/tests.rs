@@ -42,6 +42,64 @@ fn parent_search_counts_deep_tool_arguments_outside_the_requested_page() {
     eprintln!("two matching records");
 }
 
+#[cfg(target_os = "linux")]
+fn memory_kib(field: &str) -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find_map(|line| line.strip_prefix(field))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn search_bounds_scratch_for_wide_arguments() {
+    const CHILD: &str = "PI_HISTORY_WIDE_ARGUMENTS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stderr.contains("wide argument peak"),
+            "{stderr}"
+        );
+        eprint!("{stderr}");
+        return;
+    }
+    let hit = r#"{"type":"message","id":"hit","parentId":null,"message":{"role":"user","content":"Needle"}}"#;
+    let wide = r#"{"type":"message","id":"wide","parentId":"hit","message":{"role":"assistant","content":[{"type":"toolCall","name":"inspect","arguments":{"items":[VALUES]}}]}}"#;
+    let wide = wide.replace("VALUES", &format!("{}8", "7,".repeat(131_071)));
+    let branch = vec![serde_json::from_str(hit).unwrap(), serde_json::from_str(&wide).unwrap()];
+    let source = HistorySearchSource {
+        kind: SearchSourceKind::CurrentSession,
+        session: HistorySession::Current {
+            branch,
+            path: "private.jsonl".into(),
+            parent: None,
+        },
+        context_entry_ids: Some(HashSet::from([JsString::from("hit")])),
+    };
+    let params = serde_json::from_value(json!({"query":"needle"})).unwrap();
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let baseline = memory_kib("VmRSS:");
+    let details = execute_search(&source, &params).unwrap().details.unwrap();
+    let growth = memory_kib("VmHWM:").saturating_sub(baseline);
+    assert_eq!(details["totalMatches"], Value::Number(1.0));
+    assert_eq!(details["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(details["entries"][0]["content"].as_string().unwrap(), "Needle");
+    assert_eq!(details["entries"][0]["compacted"], Value::Bool(false));
+    eprintln!("wide argument peak +{growth} KiB");
+    assert!(growth < 4096, "indexing the wide call exceeded 4 MiB");
+}
+
 #[test]
 fn only_non_history_tools_match_nested_arguments_and_results() {
     let file = tempfile::NamedTempFile::new().unwrap();

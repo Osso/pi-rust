@@ -28,13 +28,11 @@ fn index_searchable_entries<'a>(
     let reader = source
         .session
         .scan_reverse(options.since, options.until, |position, entry| {
-            let Some(searchable) = searchable_entry(entry) else {
+            let object = entry.object();
+            let Some(searchable) = entry_text::searchable_entry(&object) else {
                 return;
             };
-            let matched = searchable
-                .search_texts
-                .iter()
-                .any(|text| text.to_lowercase().contains(&options.normalized_query));
+            let matched = searchable.matches(&options.normalized_query);
             entries.push(IndexedEntry {
                 matched,
                 id: entry.id().cloned(),
@@ -82,44 +80,43 @@ fn read_page_entries(
         .into_iter()
         .map(|index| {
             let expected = &indexed.entries[index];
-            let searchable = indexed
+            let matched = page.match_indexes.binary_search(&index).is_ok();
+            indexed
                 .reader
                 .read(expected.position)
                 .map_err(|cause| ToolError::new(cause.message()))?
                 .filter(|entry| entry.id() == expected.id.as_ref())
-                .as_ref()
-                .and_then(searchable_entry)
+                .and_then(|entry| build_search_entry(source, &entry, matched))
                 .ok_or_else(|| {
                     ToolError::new(format!(
                         "{} entries disappeared from history during the search",
                         source.kind.name()
                     ))
-                })?;
-            let matched = page.match_indexes.binary_search(&index).is_ok();
-            Ok(build_search_entry(source, searchable, matched))
+                })
         })
         .collect()
 }
 
 fn build_search_entry(
     source: &HistorySearchSource,
-    searchable: SearchableSessionEntry,
+    entry: &SessionEntry,
     matched: bool,
-) -> SessionHistorySearchEntry {
-    let entry_id = searchable.entry.id().cloned().unwrap_or_default();
+) -> Option<SessionHistorySearchEntry> {
+    let (role, content) = entry_text::searchable_entry(&entry.object())?.result_fields();
+    let entry_id = entry.id().cloned().unwrap_or_default();
     let compacted = source
         .context_entry_ids
         .as_ref()
         .map(|context_entry_ids| !context_entry_ids.contains(&entry_id));
-    SessionHistorySearchEntry {
+    Some(SessionHistorySearchEntry {
         id: entry_id,
-        timestamp: searchable.entry.timestamp().cloned().unwrap_or_default(),
-        entry_type: searchable.entry.entry_type(),
-        role: searchable.role,
-        content: entry_text::summarize_hosted_tool_blocks(searchable.content),
+        timestamp: entry.timestamp().cloned().unwrap_or_default(),
+        entry_type: entry.entry_type(),
+        role,
+        content,
         matched,
         compacted,
-    }
+    })
 }
 
 fn next_cursor(options: &HistorySearchOptions, total_matches: usize, page: &SearchPage) -> Option<JsString> {
