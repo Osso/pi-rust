@@ -127,15 +127,32 @@ impl SessionEntry {
         }
     }
 
+    /// Read receipts only from entries that qualify for the typed message projection.
+    pub(crate) fn message_mailbox_store_refs(&self) -> Option<&JsValue> {
+        match self {
+            Self::Known(KnownSessionEntry::Message(entry)) => {
+                entry.mailbox_store_refs.as_ref().map(PersistedJsonValue::as_value)
+            }
+            Self::Unknown(object) if self.entry_type() == "message" => {
+                let refs = object.get("mailboxStoreRefs")?;
+                self.id()?;
+                self.timestamp()?;
+                object.get("message")?.as_object()?;
+                Some(refs)
+            }
+            _ => None,
+        }
+    }
+
     pub fn as_message(&self) -> Option<Cow<'_, SessionMessageEntry>> {
         match self {
             Self::Known(KnownSessionEntry::Message(entry)) => Some(Cow::Borrowed(entry)),
-            Self::Unknown(object) if self.entry_type() == "message" => Some(Cow::Owned(SessionMessageEntry {
+            Self::Unknown(_) if self.entry_type() == "message" => Some(Cow::Owned(SessionMessageEntry {
                 id: self.id()?.clone(),
                 parent_id: self.parent_id().cloned(),
                 timestamp: self.timestamp()?.clone(),
                 message: Box::new(self.message()?.into_owned()),
-                mailbox_store_refs: object.get("mailboxStoreRefs").cloned().map(PersistedJsonValue),
+                mailbox_store_refs: self.message_mailbox_store_refs().cloned().map(PersistedJsonValue),
             })),
             _ => None,
         }

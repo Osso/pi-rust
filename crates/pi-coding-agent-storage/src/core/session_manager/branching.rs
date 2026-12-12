@@ -83,13 +83,11 @@ impl SessionManager {
     }
 
     pub fn get_entries(&self) -> Vec<SessionEntry> {
-        self.file_entries
-            .iter()
-            .filter_map(|entry| match entry {
-                FileEntry::Entry(entry) => Some(entry.clone()),
-                FileEntry::Header(_) | FileEntry::Json(_) => None,
-            })
-            .collect()
+        self.loaded_entries().cloned().collect()
+    }
+
+    pub(crate) fn loaded_entries(&self) -> impl Iterator<Item = &SessionEntry> {
+        self.file_entries.iter().filter_map(FileEntry::entry)
     }
 
     pub fn get_tree(&self) -> Vec<SessionTreeNode> {

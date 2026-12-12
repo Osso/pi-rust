@@ -373,6 +373,67 @@ async fn idle_drain_delivers_after_tool_result_steer_when_turn_ended_without_too
     assert_eq!(user_texts(&env.session).len(), 1);
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test(start_paused = true)]
+async fn listener_heartbeat_refreshes_without_copying_unrelated_history() {
+    use pi_coding_agent::core::session_control_db::read_runtime_mailbox_listener;
+    const PROBE: &str = "PI_LISTENER_HEARTBEAT_RSS";
+    if std::env::var_os(PROBE).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([std::thread::current().name().unwrap(), "--exact", "--nocapture"])
+            .env(PROBE, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stderr.contains("heartbeat peak growth:"),
+            "{stderr}"
+        );
+        eprint!("{stderr}");
+        return;
+    }
+    let env = test_env(false).await;
+    env.session
+        .bind_extensions(ExtensionBindings {
+            control_db_path: Some(env.control_db.clone().into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let recipient = RuntimeMailboxAddress {
+        session_id: session_id(&env),
+        agent_id: None,
+    };
+    let read_listener = || {
+        read_runtime_mailbox_listener(&env.control_db, &recipient)
+            .unwrap()
+            .unwrap()
+    };
+    let before = read_listener();
+    let data = js_json::JsValue::String(JsString::from_utf16(vec![120; 8 * 1024 * 1024]));
+    lock_session_manager(&env.session_manager)
+        .append_custom_entry(&"unrelated".into(), Some(data))
+        .unwrap();
+    let peak_kib = || -> u64 {
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let peak = status.lines().find(|line| line.starts_with("VmHWM:")).unwrap();
+        peak.split_whitespace().nth(1).unwrap().parse().unwrap()
+    };
+    std::fs::write("/proc/self/clear_refs", "5").unwrap();
+    let baseline = peak_kib();
+    advance(60_001).await;
+    let growth = peak_kib().saturating_sub(baseline);
+    let after = read_listener();
+    assert_eq!(after.pid, std::process::id());
+    assert!(
+        after.updated_at > before.updated_at,
+        "listener was not refreshed: {after:?}"
+    );
+    eprintln!("heartbeat peak growth: {growth} KiB");
+    assert!(growth < 8192, "listener copied unrelated history: {growth} KiB");
+    env.session.dispose();
+}
+
 #[tokio::test(start_paused = true)]
 async fn polling_claims_mailbox_messages_only_after_listener_binding() {
     let env = test_env(false).await;

@@ -174,10 +174,8 @@ impl AgentSession {
     ) -> Result<(), ControlDbError> {
         let recipient = self.runtime_mailbox_recipient();
         let session_file = if agent_id.is_none() { self.session_file() } else { None };
-        let entries = lock(&self.inner.session_manager).get_entries();
-        let is_accepted: Arc<RuntimeMailboxAcceptanceCheck> = Arc::new(move |store_ref: &RuntimeMailboxStoreRef| {
-            crate::core::runtime_mailbox_transcript::is_mailbox_store_ref_accepted(&entries, store_ref)
-        });
+        let is_accepted =
+            crate::core::runtime_mailbox_transcript::snapshot_mailbox_acceptance(&lock(&self.inner.session_manager));
         let options = RuntimeMailboxRegistrationOptions {
             is_mailbox_store_ref_accepted: Some(is_accepted),
             ..Default::default()

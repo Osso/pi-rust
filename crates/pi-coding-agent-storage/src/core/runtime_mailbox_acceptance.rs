@@ -6,7 +6,7 @@ use pi_agent_core::AgentMessage;
 use pi_js_compat::js_json::JsString;
 use serde::Deserialize;
 
-use super::runtime_mailbox_transcript::{RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE, is_mailbox_store_ref_accepted};
+use super::runtime_mailbox_transcript::{RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE, snapshot_mailbox_acceptance};
 use super::session_control_db::{
     ControlDbError, RuntimeMailboxMessage, RuntimeMailboxStoreRef, deliver_runtime_mailbox_message,
     read_runtime_mailbox_message_for_delivery, release_runtime_mailbox_message_claim,
@@ -138,9 +138,9 @@ pub fn release_unaccepted_runtime_mailbox_messages(
     if messages.is_empty() {
         return Ok(());
     }
-    let entries = session.get_entries();
+    let accepted = snapshot_mailbox_acceptance(session);
     for message in messages {
-        if !is_mailbox_store_ref_accepted(&entries, &message.store_ref)? {
+        if !accepted(&message.store_ref)? {
             release_runtime_mailbox_message_claim(control_db_path, message.id)?;
         }
     }

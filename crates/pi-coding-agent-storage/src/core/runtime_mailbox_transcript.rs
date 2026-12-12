@@ -1,8 +1,8 @@
 //! Entry-based acceptance checks from `runtime-mailbox-transcript.ts`.
-use super::session_control_db::{ControlDbError, RuntimeMailboxStoreRef};
-use super::session_manager::{KnownSessionEntry, SessionEntry};
-use pi_js_compat::js_json::JsValueParts;
+use super::session_control_db::{ControlDbError, RuntimeMailboxAcceptanceCheck, RuntimeMailboxStoreRef};
+use super::session_manager::{KnownSessionEntry, SessionEntry, SessionManager};
 use pi_js_compat::js_json::{self, JsString, JsValue};
+use std::sync::Arc;
 
 pub const RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE: &str = "runtime_mailbox_acceptance";
 
@@ -17,22 +17,30 @@ pub fn mailbox_store_refs_equal(left: &JsValue, right: &JsValue) -> Result<bool,
     ))
 }
 
+/// Take a snapshot before entering SQLite. Only dead claims need to validate these receipts.
+pub fn snapshot_mailbox_acceptance(session: &SessionManager) -> Arc<RuntimeMailboxAcceptanceCheck> {
+    let receipts: Vec<_> = session.loaded_entries().filter_map(entry_mailbox_store_refs).collect();
+    Arc::new(move |expected| accepts_receipt(&receipts, expected))
+}
+
 /// Check all loaded entries, including entries that are no longer on the active branch.
 pub fn is_mailbox_store_ref_accepted(
     entries: &[SessionEntry],
     expected: &RuntimeMailboxStoreRef,
 ) -> Result<bool, ControlDbError> {
+    let receipts: Vec<_> = entries.iter().filter_map(entry_mailbox_store_refs).collect();
+    accepts_receipt(&receipts, expected)
+}
+
+fn accepts_receipt(receipts: &[JsValue], expected: &RuntimeMailboxStoreRef) -> Result<bool, ControlDbError> {
     let expected = js_json::to_value(expected).map_err(|error| ControlDbError::new(error.to_string()))?;
-    for entry in entries {
-        let Some(refs) = entry_mailbox_store_refs(entry) else {
-            continue;
-        };
-        let refs = match refs.into_parts() {
-            JsValueParts::Null => continue,
-            JsValueParts::Array(refs) => refs,
+    for refs in receipts {
+        let refs = match refs {
+            JsValue::Null => continue,
+            JsValue::Array(refs) => refs,
             _ => return Err(ControlDbError::new("Runtime mailbox store refs must be an array")),
         };
-        for reference in &refs {
+        for reference in refs {
             if mailbox_store_refs_equal(reference, &expected)? {
                 return Ok(true);
             }
@@ -42,15 +50,17 @@ pub fn is_mailbox_store_ref_accepted(
 }
 
 fn entry_mailbox_store_refs(entry: &SessionEntry) -> Option<JsValue> {
-    let entry = entry.known()?;
-    match entry.as_ref() {
-        KnownSessionEntry::Message(message) => message.mailbox_store_refs.as_ref().map(|refs| refs.as_value().clone()),
-        KnownSessionEntry::Custom(custom) if custom.custom_type == RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE => custom
-            .data
-            .as_ref()
-            .and_then(|data| data.get("mailboxStoreRefs").cloned()),
-        _ => None,
+    if entry.entry_type() == "message" {
+        return entry.message_mailbox_store_refs().cloned();
     }
+    if entry.custom_type()? != RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE {
+        return None;
+    }
+    let known = entry.known()?;
+    let KnownSessionEntry::Custom(custom) = known.as_ref() else {
+        return None;
+    };
+    custom.data.as_ref()?.get("mailboxStoreRefs").cloned()
 }
 
 fn property<'a>(value: &'a JsValue, key: &str) -> Result<Option<&'a JsValue>, ControlDbError> {
