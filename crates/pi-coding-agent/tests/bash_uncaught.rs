@@ -10,8 +10,49 @@ use pi_js_compat::js_json::{self, JsString};
 use std::{path::Path, sync::Arc};
 const MARKER: &str = "__PI_BASH_READ_FAILURE__";
 const DURABLE_MARKER: &str = "__PI_BASH_DURABLE_READY__";
-// Match the oracle observation deadline: this bounds the child if the probe exits early.
+// Bound the child if the probe exits early.
 const DETACH_CHILD_LIMIT_SECONDS: u32 = 3;
+
+fn observe_read_failure(mode: &str, expected_exit: i32) -> (serde_json::Value, std::path::PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let output = std::process::Command::new("timeout")
+        .arg("10")
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", "--ignored", "bash_uncaught_child", "--nocapture"])
+        .env("PI_BASH_UNCAUGHT_MODE", mode)
+        .env("PI_BASH_UNCAUGHT_CWD", directory.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(expected_exit), "{mode}: {output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let payload = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("BASH_UNCAUGHT:"))
+        .expect("failure payload");
+    let path = directory.path().join(format!("uncaught-{mode}/output.log"));
+    (serde_json::from_str(payload).unwrap(), path)
+}
+
+#[test]
+fn initially_requested_detach_returns_the_read_error_instead_of_crashing() {
+    let (record, path) = observe_read_failure("prepoll", 0);
+    assert_eq!(record["ok"], false, "{record}");
+    assert_eq!(
+        record["error"],
+        format!("EACCES: permission denied, open '{}'", path.display())
+    );
+}
+
+#[test]
+fn removed_durable_output_reports_the_native_read_error_during_poll_and_detach() {
+    for mode in ["poll", "detachpoll"] {
+        let (record, path) = observe_read_failure(mode, 19);
+        assert_eq!(record["constructor"], "Error", "{record}");
+        assert_eq!(record["uncaught"]["code"], "ENOENT", "{record}");
+        assert_eq!(record["uncaught"]["syscall"], "open", "{record}");
+        assert_eq!(record["uncaught"]["path"], path.to_str().unwrap(), "{record}");
+    }
+}
 
 #[test]
 #[ignore = "isolated real process-hook read failure"]
@@ -99,6 +140,15 @@ fn durable_artifacts(mode: &str, directory: &Path, output_path: &Path) -> Option
         return None;
     }
     std::fs::create_dir(directory).unwrap();
+    if mode == "prepoll" {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(output_path, "").unwrap();
+        std::fs::set_permissions(output_path, std::fs::Permissions::from_mode(0o200)).unwrap();
+        assert_eq!(
+            std::fs::File::open(output_path).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+    }
     Some(DetachedJobArtifacts {
         directory: directory.to_str().unwrap().into(),
         output_path: output_path.to_str().unwrap().into(),
