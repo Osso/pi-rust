@@ -1,5 +1,15 @@
 # coding-agent session-manager traceability
 
+## Context projection at `b06c9c3a7`
+
+[Requirements](../../specs/session-manager.md#what-it-must-do). The manager builds all three projections from the same borrowed ancestry using its existing entry index. It does not clone the loaded entry list first. The standalone slice helpers still build a temporary index. Context selection is separate from `branch_from_leaf`: an unresolved selection starts context at the last loaded session entry, but a reset leaf starts no path.
+
+| Boundary | Test assertions inspected in source |
+|---|---|
+| Compaction and identity | `core::session_manager::context_memory::compacted_context_skips_unrelated_payloads` checks that the entry projection contains only the compaction and kept message, the message projection preserves the kept question and the earlier `high` thinking level, and the stored message identity remains stable and maps to its entry. The generated summary identity changes on each projection. |
+| Linux memory | The same test measures peak RSS growth in a fresh test process after it creates 16 inactive and 16 summarized custom entries with 8,192 numbers each. The combined calls to all three manager projections must add less than 4 MiB to that peak. This is a fixture limit, not a general memory bound. |
+| Leaf selection | `session_manager::part_3::empty_string_leaf_from_jsonl_uses_last_entry_until_leaf_is_reset` checks manager entries and messages after reopening a transcript with an empty-string leaf ID, then after reset. `session_manager::part_1::unknown_leaf_falls_back_to_last_entry_and_orphans_stop_walking` checks unknown IDs and missing parents in the standalone message projection. |
+
 ## Default-root listing ties at `0da55c1d3`
 
 | Pinned branch | Behavior and proof |
