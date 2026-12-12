@@ -61,4 +61,8 @@ A child's `search_parent_session_history` over a 434 MB parent transcript grew o
 
 ## Page reads (2026-12-12)
 
-Each request indexes the search order during a single reverse walk. The page reader uses retained branch positions or JSONL byte ranges, including for the temporary plaintext of an archived transcript. Only selected records are decoded again. `oldest_page_and_neighbors_do_not_rescan_parent_history` measures first-page logical reads and checks a continuation page. `bounded_search_skips_large_excluded_ancestors` covers a compacted current session.
+Each request indexes the search order during a single reverse walk. The page reader clones selected entries from the retained branch and decodes selected file-backed entries again at their JSONL byte ranges. For an archive, the reverse walk and page reads use the same temporary plaintext file. A continuation request builds a new index and decompresses the archive again if it needs archived history.
+
+- `oldest_page_and_neighbors_do_not_rescan_parent_history` measures first-page logical reads on a plain parent transcript and checks a continuation page.
+- `bounded_search_skips_large_excluded_ancestors` checks peak memory and logical reads for bounded search in a compacted current session.
+- `parent_search_paginates_oldest_archive_pages_and_skips_inactive_branch` checks two archived parent pages, neighbors, inactive-branch exclusion, and preservation of the archive without restoring a sibling JSONL file. The single decompression per request that reads an archive follows from the code path; this test does not count decompressions.
