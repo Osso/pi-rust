@@ -150,12 +150,13 @@ fn retained_view_after_restore_scope_drop_surfaces_missing_file_error() {
         Some(JsValue::Number(1.0))
     );
     assert_eq!(wanted.next().unwrap().unwrap(), Some(JsValue::Number(1.0)));
-    drop(wanted);
+    // Keeping an existing iterator must not extend sharing to new lookups.
     drop(scope);
     std::fs::remove_file(&path).unwrap();
     let results = view.custom_entry_data_reverse("wanted").collect::<Vec<_>>();
     assert_eq!(results.len(), 1, "retained view results: {results:?}");
     let message = results[0].as_ref().unwrap_err().message().to_utf8_lossy();
+    drop(wanted);
     assert!(
         message.contains("ENOENT") || message.to_lowercase().contains("no such file"),
         "missing file must surface, got: {message}"

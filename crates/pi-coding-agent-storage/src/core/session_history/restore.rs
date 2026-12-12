@@ -4,9 +4,10 @@ use super::*;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-/// Extension contexts retain only a weak reference after the start handlers return.
-#[derive(Default)]
-pub struct RestoreHistory(Mutex<Option<RestoreScan>>);
+/// Views hold a weak reference to the emission's scope. An iterator can retain the
+/// scan without keeping the scope alive for subsequent lookups.
+#[derive(Clone, Default)]
+pub struct RestoreHistory(Arc<Mutex<Option<RestoreScan>>>);
 
 /// Record byte ranges, not payloads. Each type's ranges are in newest-first order.
 pub(super) type CustomOffsets = HashMap<JsString, Vec<(u64, usize)>>;

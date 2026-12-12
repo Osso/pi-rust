@@ -243,7 +243,7 @@ pub struct SessionHistoryReverse {
     parent: Option<JsString>,
     path: Option<JsString>,
     transcript: Option<ReverseEntries>,
-    restore: Option<Arc<RestoreHistory>>,
+    restore: Option<RestoreHistory>,
     custom_index: usize,
     keep: EntryFilter,
     done: bool,
@@ -282,7 +282,7 @@ impl Iterator for SessionHistoryReverse {
 }
 impl SessionHistoryReverse {
     pub(crate) fn with_restore_history(mut self, history: Option<Arc<RestoreHistory>>) -> Self {
-        self.restore = history;
+        self.restore = history.as_deref().cloned();
         self
     }
 
