@@ -1,4 +1,5 @@
-//! Server-owned clients for listing and revoking session grants.
+//! Server-owned clients for session grants.
+mod authsudo;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixStream};
@@ -10,11 +11,13 @@ use secrets_broker_client::{Client, ClientError, TransportStage};
 use serde_json::{Value, json};
 
 use super::server_command::CommandContext;
+use crate::core::runtime_process::{ProcessIdentity, is_process_identity_alive};
 use crate::core::session_control_db::read_session_identity;
+use pi_coding_agent_base::server_wire::server_host_id;
 
-const NETWORK_DEADLINE: Duration = Duration::from_secs(2);
+const SHORT_DEADLINE: Duration = Duration::from_secs(2);
 const NETWORK_REQUEST_LIMIT: usize = 4096;
-const NETWORK_RESPONSE_LIMIT: usize = 65536;
+const RESPONSE_LIMIT: usize = 65536;
 
 #[derive(Debug)]
 enum GrantAction {
@@ -29,7 +32,9 @@ enum Source {
     Network,
 }
 
+#[derive(Clone)]
 struct GrantDaemons {
+    authd: PathBuf,
     broker: PathBuf,
     network: String,
 }
@@ -37,6 +42,7 @@ struct GrantDaemons {
 impl Default for GrantDaemons {
     fn default() -> Self {
         Self {
+            authd: "/run/authd.sock".into(),
             broker: secrets_broker_client::DEFAULT_SOCKET_PATH.into(),
             network: format!("appfw-control-{}", rustix::process::getuid().as_raw()),
         }
@@ -102,14 +108,14 @@ fn network_request(socket: &str, root: &str, action: &GrantAction) -> Result<Val
 }
 
 fn exchange_network(mut stream: UnixStream, request: &[u8]) -> io::Result<Value> {
-    stream.set_read_timeout(Some(NETWORK_DEADLINE))?;
-    stream.set_write_timeout(Some(NETWORK_DEADLINE))?;
+    stream.set_read_timeout(Some(SHORT_DEADLINE))?;
+    stream.set_write_timeout(Some(SHORT_DEADLINE))?;
     stream.write_all(request)?;
     let mut response = Vec::new();
     BufReader::new(stream)
-        .take((NETWORK_RESPONSE_LIMIT + 1) as u64)
+        .take((RESPONSE_LIMIT + 1) as u64)
         .read_until(b'\n', &mut response)?;
-    if response.len() > NETWORK_RESPONSE_LIMIT || response.last() != Some(&b'\n') {
+    if response.len() > RESPONSE_LIMIT || response.last() != Some(&b'\n') {
         return Err(io::Error::other("Invalid network grant response frame"));
     }
     let reply: Value = serde_json::from_slice(&response)?;
@@ -126,7 +132,7 @@ fn parse_request(frame: &Value) -> Result<(Source, GrantAction), &'static str> {
     let source = match frame["source"].as_str() {
         Some("broker") => Source::Broker,
         Some("network") => Source::Network,
-        _ => return Err("source must be broker or network"),
+        _ => return Err("source must be broker, network or authsudo"),
     };
     let action = match (frame["action"].as_str(), source) {
         (Some("list"), _) if frame.get("scope").is_none() && frame.get("ruleId").is_none() => GrantAction::List,
@@ -169,6 +175,9 @@ async fn session_grants_with(
         context.frame.clone(),
     )))
     .map_err(|error| JsString::from(error.to_string()))?;
+    if frame["source"] == "authsudo" {
+        return handle_authsudo(context, db, &daemons.authd, &frame).await;
+    }
     let (source, action) = match parse_request(&frame) {
         Ok(request) => request,
         Err(error) => {
@@ -194,25 +203,93 @@ async fn session_grants_with(
     let result = tokio::task::spawn_blocking(move || daemons.request(&identity.root_ref, source, &action))
         .await
         .map_err(|error| JsString::from(error.to_string()))?;
+    reply(context, result);
+    Ok(())
+}
+
+fn reply(context: &CommandContext<'_>, result: Result<Value, String>) {
     match result {
         Ok(value) => context.respond(JsValue::from(value)),
         Err(error) => context.fail("grant_failed", error),
     }
+}
+
+async fn handle_authsudo(
+    context: &CommandContext<'_>,
+    db: &JsString,
+    socket: &Path,
+    frame: &Value,
+) -> Result<(), JsString> {
+    let Some(id) = frame["sessionId"].as_str().filter(|id| !id.is_empty()) else {
+        context.fail("invalid_request", "Authsudo needs a sessionId");
+        return Ok(());
+    };
+    let Some(identity) = read_session_identity(db, &id.into()).map_err(|error| error.message().clone())? else {
+        context.fail("not_found", "Session metadata not found");
+        return Ok(());
+    };
+    let local_root = format!("{}/{id}", server_host_id().to_utf8_lossy());
+    if !identity.is_main || identity.state != "active" || identity.root_ref != local_root {
+        context.fail("not_allowed", "Authsudo needs an active local main session");
+        return Ok(());
+    }
+    match authsudo_action(context, frame, id) {
+        Ok(action) => reply(context, authsudo::request(socket, &identity.root_ref, action).await),
+        Err((code, reason)) => context.fail(code, reason),
+    }
     Ok(())
+}
+
+fn authsudo_action(
+    context: &CommandContext<'_>,
+    frame: &Value,
+    id: &str,
+) -> Result<authsudo::Action, (&'static str, &'static str)> {
+    const ALLOWED: [&str; 6] = ["type", "id", "sessionId", "source", "action", "hostId"];
+    let fields = frame.as_object().expect("grant request object");
+    if fields.keys().any(|key| !ALLOWED.contains(&key.as_str())) {
+        return Err((
+            "invalid_request",
+            "Authsudo does not accept selectors or worker identity",
+        ));
+    }
+    match frame["action"].as_str() {
+        Some("list") => Ok(authsudo::Action::List),
+        Some("revoke") => Ok(authsudo::Action::Revoke),
+        Some("grant") => {
+            let worker = read_registered_worker(context, id)
+                .filter(is_process_identity_alive)
+                .ok_or(("not_server_session", "Authsudo needs a live session worker"))?;
+            Ok(authsudo::Action::Grant(worker.pid, worker.start_time_ticks))
+        }
+        _ => Err(("invalid_request", "Invalid authsudo grant action")),
+    }
+}
+
+fn read_registered_worker(context: &CommandContext<'_>, id: &str) -> Option<ProcessIdentity> {
+    let worker = lookup_worker(context, id)?;
+    let worker = worker.lock().expect("worker state lock");
+    if worker.session_id != id || worker.session_path.is_none() || worker.tool_session {
+        return None;
+    }
+    worker.process_identity.clone()
+}
+
+fn lookup_worker(context: &CommandContext<'_>, session_id: &str) -> Option<super::server_command::SharedWorker> {
+    context
+        .state
+        .workers
+        .lock()
+        .expect("server worker map lock")
+        .get(&JsString::from(session_id))
+        .cloned()
 }
 
 fn matches_worker_pid(context: &CommandContext<'_>, session_id: &str, pid: &Value) -> bool {
     let Some(pid) = pid.as_u64() else {
         return false;
     };
-    let worker = context
-        .state
-        .workers
-        .lock()
-        .expect("server worker map lock")
-        .get(&JsString::from(session_id))
-        .cloned();
-    worker.is_some_and(|worker| {
+    lookup_worker(context, session_id).is_some_and(|worker| {
         worker
             .lock()
             .expect("worker state lock")

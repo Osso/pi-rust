@@ -703,4 +703,9 @@ pub(crate) fn control_db_path() -> Result<JsString, ControlDbError> {
 }
 
 #[cfg(test)]
+pub(super) fn test_worker() -> SharedWorker {
+    process::build_worker_state("/tmp".into(), None, "test".into(), None, None, JsString::default())
+}
+
+#[cfg(test)]
 mod tests;

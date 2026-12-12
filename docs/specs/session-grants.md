@@ -45,6 +45,13 @@ Session grants let one approval of a Secrets Broker scope (for example `mysql-gc
 
 Server JSONL request: `{"type":"session_grants","id":"request-id","sessionId":"session-id","action":"list|revoke","source":"broker|network"}`. Revoke one broker scope with `scope`, or one network rule with `ruleId` (`id` is reserved for request correlation). Omit the selector to revoke all of that source. Successful data has `status: "ok"` and `grants`, `rules`, `scopes`, or `removed` depending on the operation; absent daemon data has `status: "unavailable"`. The server resolves the root reference from metadata and owns the daemon connection.
 
+### Local authsudo grants (user decision 2026-12-11)
+
+- `session_grants` also accepts `source: "authsudo"` with `action: "list" | "grant" | "revoke"` and `sessionId`. Only a local Unix socket client can manage an active local main root. Refuse forwarding in either direction, child sessions, tool sessions, selectors, and caller-supplied worker identity. Other sources and archive/delete behavior do not change.
+- Only `grant` requires a live registered worker. Pi obtains its PID and start ticks from that worker, not the request. Authd verifies the server and worker and requires explicit user approval in Pi Desktop via `@pi-approve-<uid>`. The same client can answer while the grant is pending. Authd owns the grant for the UID and active root across restarts until explicit revocation or loss of eligibility. The server never infers approval.
+- On `/run/authd.sock`, send one raw MessagePack value and keep the write side open: `{"PiGrant":["host/id","List"]}`, `{"PiGrant":["host/id",{"Grant":[pid,start_ticks]}]}` or `{"PiGrant":["host/id","Revoke"]}`. Allow 620 seconds for grant (including the 600-second approval window), two seconds otherwise. `{"State":bool}` returns `{"status":"ok","granted":bool}`; `"Unavailable"` or an absent daemon returns `{"status":"unavailable"}`. `{"Error":string}`, timeout or invalid replies fail the command.
+- Tests: `server_session_grants::tests::authsudo_*` and `server_session_grants::tests::approval` use private sockets, a fixture database and a simulated daemon.
+
 ## Open points
 - A same-user process could bind the attestation socket name first; clients reject it by the peer check, so attestation fails closed (falls back to per-process grants).
 

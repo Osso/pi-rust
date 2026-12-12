@@ -366,4 +366,15 @@ fn closing_reply(question_id: &JsString, ended: Ended, decided: &mut oneshot::Re
 }
 
 #[cfg(test)]
+pub(super) fn serve_test_approvals(name: &str, db: JsString, state: &Arc<ServerState>) -> tokio::task::JoinHandle<()> {
+    let approver = Approver {
+        peer_uids: vec![rustix::process::getuid().as_raw()],
+        db,
+        workers: worker_snapshot(Arc::clone(state)),
+        publish: Arc::clone(&state.publish_updates),
+    };
+    tokio::spawn(serve(bind_listener(name).unwrap(), Arc::new(approver)))
+}
+
+#[cfg(test)]
 mod tests;

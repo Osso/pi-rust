@@ -77,7 +77,12 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     if dispatch_local_computer_use_admin(&context) {
         return;
     }
-    if targets_spoke(&context) {
+    let remote = targets_spoke(&context);
+    if is_authsudo_request(&frame) && (remote || client.lock().expect("client lock").via_hub_link) {
+        context.fail("not_allowed", "Authsudo grants require a local connection");
+        return;
+    }
+    if remote {
         forward_to_spoke(&context);
         return;
     }
@@ -85,6 +90,12 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     if let Err(error) = dispatch_local(&mut context).await {
         context.fail("server_error", error);
     }
+}
+
+fn is_authsudo_request(frame: &JsObject) -> bool {
+    let field = |key: &str| frame.get(key).and_then(JsValue::as_string);
+    matches!(field("type"), Some(kind) if kind == "session_grants")
+        && matches!(field("source"), Some(source) if source == "authsudo")
 }
 
 fn targets_spoke(context: &CommandContext<'_>) -> bool {

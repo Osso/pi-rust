@@ -1,4 +1,5 @@
 use super::*;
+mod approval;
 use crate::cli::server_command::{Client as ServerClient, RevisionCounters, ServerState};
 use crate::core::session_archive_storage::archive_persisted_session;
 use crate::core::session_control_db::with_control_db;
@@ -129,34 +130,179 @@ fn state() -> ServerState {
 }
 
 async fn call(db: &JsString, daemons: &GrantDaemons, request: Value) -> Value {
-    let responses = Arc::new(Mutex::new(Vec::new()));
-    let output = Arc::clone(&responses);
+    call_with_state(db, daemons, request, &state()).await
+}
+
+fn capture_client(
+    via_hub_link: bool,
+) -> (
+    crate::cli::server_command::SharedClient,
+    tokio::sync::mpsc::UnboundedReceiver<JsValue>,
+) {
+    let (output, responses) = tokio::sync::mpsc::unbounded_channel();
     let client = Arc::new(Mutex::new(ServerClient {
-        send: Arc::new(move |reply| output.lock().unwrap().push(reply)),
+        send: Arc::new(move |reply| output.send(reply).unwrap()),
         attachments: Default::default(),
         subscriptions: Default::default(),
         hub_client: None,
-        via_hub_link: false,
+        via_hub_link,
     }));
+    (client, responses)
+}
+
+async fn call_with_state(db: &JsString, daemons: &GrantDaemons, request: Value, state: &ServerState) -> Value {
+    let (client, mut responses) = capture_client(false);
     let frame = JsValue::from(request).into_object().unwrap();
-    let state = state();
     let ctx = CommandContext {
         frame: &frame,
         client: &client,
-        state: &state,
+        state,
     };
-    session_grants_with(
-        &ctx,
-        db,
-        GrantDaemons {
-            broker: daemons.broker.clone(),
-            network: daemons.network.clone(),
-        },
-    )
-    .await
-    .unwrap();
-    let reply = responses.lock().unwrap().pop().unwrap();
+    session_grants_with(&ctx, db, daemons.clone()).await.unwrap();
+    let reply = responses.try_recv().unwrap();
     serde_json::from_str(&pi_js_compat::js_json::stringify_lossless(&reply)).unwrap()
+}
+
+fn register_worker(state: &ServerState, id: &str) -> ProcessIdentity {
+    let process = crate::core::runtime_process::read_process_identity(std::process::id()).unwrap();
+    let worker = crate::cli::server_worker::test_worker();
+    {
+        let mut worker = worker.lock().unwrap();
+        worker.session_id = id.into();
+        worker.session_path = Some(format!("/{id}.jsonl").into());
+        worker.process_identity = Some(process.clone());
+    }
+    state.workers.lock().unwrap().insert(id.into(), worker);
+    process
+}
+
+fn authsudo_frame(id: &str, action: &str) -> Value {
+    json!({"type":"session_grants","id":"a1","sessionId":id,"source":"authsudo","action":action})
+}
+
+#[tokio::test]
+async fn authsudo_requires_a_local_main_root_and_a_live_worker_for_grant() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = JsString::from(temp.path().join("control.sqlite").to_str().unwrap());
+    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    let root = format!("{host}/root");
+    seed(&db, "root", &root, "/root.jsonl");
+    seed(&db, "child", &root, "/child.jsonl");
+    seed(&db, "foreign", "other/foreign", "/foreign.jsonl");
+    let daemons = GrantDaemons {
+        authd: temp.path().join("fake.sock"),
+        ..Default::default()
+    };
+    let grant = call(&db, &daemons, authsudo_frame("root", "grant")).await;
+    assert_eq!(grant["error"]["code"], "not_server_session", "{grant}");
+    for id in ["tool", "subagent", "archived"] {
+        seed(&db, id, &format!("{host}/{id}"), &format!("/{id}.jsonl"));
+    }
+    with_control_db(&db, |db| {
+        db.execute_batch(
+            "UPDATE session_metadata SET tool_session=1 WHERE id='tool';
+                          UPDATE session_metadata SET is_subagent=1 WHERE id='subagent';
+                          UPDATE session_metadata SET archived_at='now' WHERE id='archived';",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    for id in ["child", "foreign", "tool", "subagent", "archived"] {
+        for action in ["list", "grant", "revoke"] {
+            let rejected = call(&db, &daemons, authsudo_frame(id, action)).await;
+            assert_eq!(rejected["error"]["code"], "not_allowed", "{rejected}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn authsudo_refuses_remote_routes_before_forwarding_or_looking_up_the_session() {
+    for action in ["list", "grant", "revoke"] {
+        for via_hub in [true, false] {
+            let (client, mut replies) = capture_client(via_hub);
+            let mut frame = authsudo_frame("no-such-session", action);
+            if !via_hub {
+                frame["hostId"] = json!("remote-test-host");
+            }
+            let frame = JsValue::from(frame).into_object().unwrap();
+            crate::cli::server_command_handlers::handle_command(frame, client, &state()).await;
+            let reply = replies.try_recv().unwrap();
+            assert_eq!(reply["error"]["code"], JsValue::String("not_allowed".into()));
+        }
+    }
+}
+
+#[tokio::test]
+async fn authsudo_rejects_selectors_and_stale_or_supplied_worker_identity() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = JsString::from(temp.path().join("control.sqlite").to_str().unwrap());
+    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    seed(&db, "root", &format!("{host}/root"), "/root.jsonl");
+    let daemons = GrantDaemons {
+        authd: temp.path().join("absent.sock"),
+        ..Default::default()
+    };
+    let state = state();
+    let process = register_worker(&state, "root");
+    for field in ["scope", "ruleId", "workerPid", "startTime", "rootRef"] {
+        let mut request = authsudo_frame("root", "grant");
+        request[field] = json!(process.pid);
+        let response = call_with_state(&db, &daemons, request, &state).await;
+        assert_eq!(response["error"]["code"], "invalid_request", "{field}: {response}");
+    }
+    let worker = state.workers.lock().unwrap()[&JsString::from("root")].clone();
+    worker
+        .lock()
+        .unwrap()
+        .process_identity
+        .as_mut()
+        .unwrap()
+        .start_time_ticks += 1;
+    let rejected = call_with_state(&db, &daemons, authsudo_frame("root", "grant"), &state).await;
+    assert_eq!(rejected["error"]["code"], "not_server_session", "{rejected}");
+}
+
+#[tokio::test]
+async fn authsudo_list_and_revoke_use_raw_messagepack_without_a_worker() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = JsString::from(temp.path().join("control.sqlite").to_str().unwrap());
+    let host = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+    let root = format!("{host}/root");
+    seed(&db, "root", &root, "/root.jsonl");
+    let daemons = GrantDaemons {
+        authd: temp.path().join("authd.sock"),
+        ..Default::default()
+    };
+    let listener = UnixListener::bind(&daemons.authd).unwrap();
+    let server = thread::spawn(move || {
+        for (operation, response) in [
+            ("List", json!({"State":true})),
+            ("Revoke", json!({"State":false})),
+            ("List", json!("Unavailable")),
+            ("List", json!({"Error":"denied"})),
+            ("List", json!({"State":"bad"})),
+        ] {
+            let mut stream = accept(&listener);
+            let request: Value = rmp_serde::from_read(&mut stream).unwrap();
+            assert_eq!(request, json!({"PiGrant":[root,operation]}));
+            let bytes = rmp_serde::to_vec(&response).unwrap();
+            stream.write_all(&bytes[..1]).unwrap();
+            stream.write_all(&bytes[1..]).unwrap();
+            assert_eq!(stream.read(&mut [0]).unwrap(), 0, "client did not finish after reply");
+        }
+    });
+    for (action, granted) in [("list", true), ("revoke", false)] {
+        let response = call(&db, &daemons, authsudo_frame("root", action)).await;
+        assert_eq!(response["data"], json!({"status":"ok","granted":granted}));
+    }
+    let list = || call(&db, &daemons, authsudo_frame("root", "list"));
+    assert_eq!(list().await["data"], json!({"status":"unavailable"}));
+    let denied = list().await;
+    assert_eq!(denied["error"]["code"], "grant_failed");
+    assert!(denied["error"]["message"].as_str().unwrap().contains("denied"));
+    assert_eq!(list().await["error"]["code"], "grant_failed");
+    server.join().unwrap();
+    assert_eq!(list().await["data"], json!({"status":"unavailable"}));
 }
 
 fn broker_list(root: &str) -> Value {
@@ -196,7 +342,11 @@ async fn server_session_grants_resolves_child_root_and_routes_list_revoke_unavai
             json!({"status":"ok","removed":1}),
         ),
     ]);
-    let daemons = GrantDaemons { broker, network };
+    let daemons = GrantDaemons {
+        broker,
+        network,
+        authd: temp.path().join("unused.sock"),
+    };
     let base = |source, action| json!({"type":"session_grants","id":"request","sessionId":"child","source":source,"action":action});
     let mut standalone = base("broker", "list");
     standalone["workerPid"] = json!(std::process::id());
@@ -274,7 +424,11 @@ fn start_archive_daemons(
     );
     ARCHIVE_FIXTURE
         .set(ArchiveFixture {
-            daemons: GrantDaemons { broker, network },
+            daemons: GrantDaemons {
+                broker,
+                network,
+                authd: directory.join("unused.sock"),
+            },
             db: db.clone(),
         })
         .ok()

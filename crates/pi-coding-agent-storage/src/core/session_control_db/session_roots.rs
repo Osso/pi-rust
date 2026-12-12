@@ -146,12 +146,14 @@ pub struct SessionIdentity {
     pub root_ref: String,
     pub label: String,
     pub state: &'static str,
+    #[serde(skip)]
+    pub is_main: bool,
 }
 
 pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option<SessionIdentity>, ControlDbError> {
     with_control_db(db_path, |db| {
         Ok(db.query_row(
-            "SELECT id, root_ref, COALESCE(NULLIF(name, ''), subagent_name, id), archived_at IS NOT NULL FROM session_metadata WHERE id = ? ORDER BY modified_at DESC LIMIT 1",
+            "SELECT id, root_ref, COALESCE(NULLIF(name, ''), subagent_name, id), archived_at IS NOT NULL, is_subagent = 0 AND tool_session = 0 FROM session_metadata WHERE id = ? ORDER BY modified_at DESC LIMIT 1",
             [encode_node_utf8(id)],
             |row| {
                 Ok(SessionIdentity {
@@ -159,6 +161,7 @@ pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option
                     root_ref: row.get(1)?,
                     label: row.get(2)?,
                     state: if row.get::<_, bool>(3)? { "archived" } else { "active" },
+                    is_main: row.get(4)?,
                 })
             },
         ).optional()?)

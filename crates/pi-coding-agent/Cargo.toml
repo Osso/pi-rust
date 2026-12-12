@@ -30,6 +30,7 @@ pi-tui = { version = "=0.0.0", path = "../pi-tui" }
 serde = { version = "=1.0.229", features = ["derive"] }
 secrets-broker-client = { git = "https://github.com/Osso/secrets-broker-client.git", rev = "5e94c2c731ee2bf19a5e6c54f217a514d380b5e8" }
 serde_json = { version = "=1.0.157", features = ["preserve_order", "float_roundtrip", "raw_value"] }
+rmp-serde = "=1.3.1"
 regex = "=1.13.1"
 gethostname = "=1.1.0"
 # Frozen codex-usage all-account reset labels use America/Chicago, independent of host TZ.
@@ -156,7 +157,6 @@ name = "sdk_13_session_runtime"
 path = "examples/sdk/13_session_runtime.rs"
 
 [dev-dependencies]
-rmp-serde = "=1.3.1"
 tokio = { version = "=1.53.3", features = ["net", "rt-multi-thread", "fs", "test-util"] }
 # `pty::openpty` for process-boundary crash tests that need a pty without a
 # controlling terminal (`script(1)` delivers SIGHUP when its master closes).
