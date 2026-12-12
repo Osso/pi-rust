@@ -225,27 +225,28 @@ pub(super) fn estimate_messages_tokens(messages: &[AgentMessage]) -> f64 {
 
 /// Estimate branch context tokens without using assistant usage from before the latest compaction.
 pub fn estimate_branch_context_tokens(branch_entries: &[SessionEntry], messages: &[AgentMessage]) -> f64 {
-    let Some(compaction_index) = get_latest_compaction_entry(branch_entries)
-        .and_then(|compaction| branch_entries.iter().position(|entry| entry == compaction))
-    else {
-        return estimate_context_tokens(messages).tokens;
-    };
-    let has_post_compaction_usage = branch_entries
-        .iter()
-        .skip(compaction_index + 1)
-        .rev()
-        .find_map(|entry| {
-            let message = entry.as_message()?;
-            let AgentMessage::Assistant(assistant) = message.message.as_ref() else {
-                return None;
-            };
-            if assistant.stop_reason == StopReason::Aborted || assistant.stop_reason == StopReason::Error {
-                return None;
-            }
-            (calculate_context_tokens(&assistant.usage) > 0.0).then_some(())
-        })
-        .is_some();
-    if has_post_compaction_usage {
+    estimate_current_tokens(messages, allows_provider_usage(branch_entries.iter().rev()))
+}
+
+/// A newer valid reply supersedes a compaction. Without a compaction use the ordinary estimate.
+pub(super) fn allows_provider_usage<'a>(newest_first: impl Iterator<Item = &'a SessionEntry>) -> bool {
+    for entry in newest_first {
+        if entry.entry_type() == "compaction" {
+            return false;
+        }
+        let Some(message) = entry.as_message() else { continue };
+        if let AgentMessage::Assistant(reply) = message.message.as_ref()
+            && !matches!(reply.stop_reason, StopReason::Aborted | StopReason::Error)
+            && calculate_context_tokens(&reply.usage) > 0.0
+        {
+            return true;
+        }
+    }
+    true
+}
+
+pub(super) fn estimate_current_tokens(messages: &[AgentMessage], use_provider_usage: bool) -> f64 {
+    if use_provider_usage {
         estimate_context_tokens(messages).tokens
     } else {
         estimate_messages_tokens(messages)

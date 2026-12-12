@@ -8,6 +8,7 @@ This specification covers `packages/coding-agent/src/core/context-usage-estimate
 - [x] If no qualifying usage follows the latest compaction, return the sum of message estimates. Usage before that compaction does not describe the rebuilt context.
 - [x] If qualifying usage follows the latest compaction, use the ordinary context estimate for the messages.
 - [x] Ignore zero-usage assistant messages when searching for a valid post-compaction usage anchor.
+- [x] Do not copy the full session branch or agent message list to calculate usage.
 
 ## How it works
 
@@ -18,7 +19,7 @@ This specification covers `packages/coding-agent/src/core/context-usage-estimate
 ## Implementation inventory
 
 - `packages/coding-agent/src/core/context-usage-estimate.ts` — chooses between post-compaction usage and message estimates.
-- `crates/pi-coding-agent-core/src/core/agent_session.rs` — implements `estimate_branch_context_tokens`; `AgentSession::get_context_usage` and the interactive child footer share it.
+- `crates/pi-coding-agent-core/src/core/agent_session/message_helpers.rs` — the session and interactive child footer share the provider usage check and token estimate.
 - `crates/pi-coding-agent/tests/agent_session.rs` — checks compaction-aware context usage through concrete session entries.
 - `crates/pi-coding-agent/tests/compaction.rs` — native usage and token-estimation tests.
 

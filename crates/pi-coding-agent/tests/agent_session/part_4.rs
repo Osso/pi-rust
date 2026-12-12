@@ -1,5 +1,31 @@
 use super::*;
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn context_usage_reads_the_anchor_without_copying_history() {
+    if crate::peak_memory::run_isolated() {
+        return;
+    }
+    let fixture = fixture().await;
+    let messages = {
+        let mut manager = fixture.session.session_manager();
+        for _ in 0..8 {
+            append_context_user(&mut manager, JsString::from_utf16(vec![120; 1024 * 1024]));
+        }
+        append_context_assistant(&mut manager, "usage anchor", 25_000.0);
+        append_context_user(&mut manager, "next");
+        manager.build_session_context().messages
+    };
+    fixture.session.agent().set_messages(messages);
+    let measure = crate::peak_memory::measure_growth_kib();
+    let usage = fixture.session.get_context_usage().unwrap();
+    let growth = measure();
+    assert_eq!(usage.tokens, 25_001.0);
+    eprintln!("context usage peak growth: {growth} KiB");
+    assert!(growth < 8192, "context lookup copied history: {growth} KiB");
+    fixture.session.dispose();
+}
+
 #[tokio::test]
 async fn context_usage_after_compaction_estimates_messages_until_fresh_usage() {
     let fixture = fixture().await;

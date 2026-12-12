@@ -339,6 +339,11 @@ impl Agent {
         self.state_lock().messages.clone()
     }
 
+    /// Read the current messages under the state lock. The callback must not reenter the agent.
+    pub fn read_messages<T>(&self, read: impl FnOnce(&[AgentMessage]) -> T) -> T {
+        read(&self.state_lock().messages)
+    }
+
     /// Timestamp of the last user entry in transcript order, without copying message content.
     pub fn last_user_timestamp(&self) -> Option<f64> {
         self.state_lock()

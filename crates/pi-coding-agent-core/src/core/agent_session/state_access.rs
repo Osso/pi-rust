@@ -392,9 +392,11 @@ impl AgentSession {
         if context_window <= 0.0 {
             return None;
         }
-        let branch_entries = lock(&self.inner.session_manager).get_branch(None);
-        let messages = self.messages();
-        let tokens = estimate_branch_context_tokens(&branch_entries, &messages);
+        let use_provider_usage = allows_provider_usage(lock(&self.inner.session_manager).branch_from_leaf(None));
+        let tokens = self
+            .inner
+            .agent
+            .read_messages(|messages| estimate_current_tokens(messages, use_provider_usage));
         Some(ContextUsage {
             tokens,
             context_window,
