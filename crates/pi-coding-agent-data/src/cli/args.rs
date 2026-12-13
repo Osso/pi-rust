@@ -126,7 +126,6 @@ pub struct Args {
     pub session_id: Option<String>,
     pub fork: Option<String>,
     pub session_dir: Option<String>,
-    pub worktree: Option<String>,
     pub models: Option<Vec<String>>,
     pub tools: Option<Vec<String>>,
     pub exclude_tools: Option<Vec<String>>,
@@ -343,7 +342,14 @@ fn parse_session_flags(arg: &str, next: Option<&str>, index: &mut usize, result:
         "--no-session" => result.no_session = Some(true),
         "--no-supervisor" => result.no_supervisor = Some(true),
         "--tool-session" => result.tool_session = true,
-        _ => return parse_session_value(arg, next, index, result),
+        "--name" | "-n" => match next {
+            Some(value) => {
+                result.name = Some(value.to_owned());
+                *index += 1;
+            }
+            None => result.diagnostics.push(error("--name requires a value")),
+        },
+        _ => return false,
     }
     true
 }
@@ -360,21 +366,6 @@ fn parse_mode(next: Option<&str>, index: &mut usize, result: &mut Args) {
             "Invalid --mode value: {mode}. Valid values: text, json, rpc"
         ))),
     }
-}
-
-fn parse_session_value(arg: &str, next: Option<&str>, index: &mut usize, result: &mut Args) -> bool {
-    let (field, flag) = match arg {
-        "--name" | "-n" => (&mut result.name, "--name"),
-        "--worktree" | "-w" => (&mut result.worktree, "--worktree"),
-        _ => return false,
-    };
-    if let Some(value) = next {
-        *field = Some(value.to_owned());
-        *index += 1;
-    } else {
-        result.diagnostics.push(error(format!("{flag} requires a value")));
-    }
-    true
 }
 
 fn parse_tool_and_approval_flags(

@@ -137,12 +137,6 @@ impl From<crate::utils::paths::PathError> for ConfigError {
     }
 }
 
-impl From<crate::utils::git_worktree::WorktreeStartupError> for pi_ai::request::CallbackError {
-    fn from(error: crate::utils::git_worktree::WorktreeStartupError) -> Self {
-        Self::from_error(error.message().clone(), error)
-    }
-}
-
 /// Package identity derived from `package.json` (`piConfig` overrides the app name and config dir).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageConfig {

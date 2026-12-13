@@ -72,7 +72,7 @@ pub(super) async fn run_main_inner(args: &[String], options: MainOptions) -> Res
         return Ok(code);
     }
     let MainBootstrap {
-        mut cwd,
+        cwd,
         agent_dir,
         fetch,
         offline_mode,
@@ -89,10 +89,9 @@ pub(super) async fn run_main_inner(args: &[String], options: MainOptions) -> Res
     load_openrouter_catalog_at_startup()
         .await
         .map_err(CallbackError::from)?;
-    let app_mode = match resolve_main_mode_and_cwd(&parsed, &mut cwd) {
+    let app_mode = match prepare_main_mode(&parsed) {
         Ok(mode) => mode,
-        Err(MainFailure::Exit(MainExit(code))) => return Ok(Some(code)),
-        Err(MainFailure::Thrown(error)) => return Err(error),
+        Err(MainExit(code)) => return Ok(Some(code)),
     };
     let startup = match prepare_main_session(&parsed, &cwd, &agent_dir, app_mode, handoff.as_ref()).await {
         Ok(startup) => startup,
@@ -423,24 +422,17 @@ async fn handle_parsed_main_commands(
     Ok(None)
 }
 
-fn resolve_main_mode_and_cwd(parsed: &Args, cwd: &mut JsString) -> MainResult<AppMode> {
+fn prepare_main_mode(parsed: &Args) -> Result<AppMode, MainExit> {
     let app_mode = resolve_app_mode(parsed, std::io::stdin().is_terminal(), std::io::stdout().is_terminal());
     let should_take_over_stdout = app_mode != AppMode::Interactive && !is_plain_runtime_metadata_command(parsed);
 
     if parsed.mode == Some(Mode::Rpc) && !parsed.file_args.is_empty() {
         console_error(Chalk::stdout().red("Error: @file arguments are not supported in RPC mode"));
-        return Err(MainExit(1).into());
+        return Err(MainExit(1));
     }
 
-    if let Err(MainExit(code)) = validate_fork_flags(parsed) {
-        return Err(MainExit(code).into());
-    }
-    if let Err(MainExit(code)) = validate_session_id_flags(parsed) {
-        return Err(MainExit(code).into());
-    }
-    if let Some(worktree) = parsed.worktree.as_deref() {
-        *cwd = resolve_worktree(&worktree.into(), cwd).map_err(CallbackError::from)?;
-    }
+    validate_fork_flags(parsed)?;
+    validate_session_id_flags(parsed)?;
 
     if should_take_over_stdout {
         take_over_stdout();

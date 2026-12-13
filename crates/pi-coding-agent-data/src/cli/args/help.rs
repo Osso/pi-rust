@@ -135,7 +135,6 @@ const HELP_TEMPLATE: &str = "{title} - AI coding assistant with file, command, a
   --session-id <id>              Use exact project session ID, creating it if missing
   --fork <path|id>               Fork specific session file or partial UUID into a new session
   --session-dir <dir>            Directory for session storage and lookup
-  --worktree, -w <name>          Create or reuse a sibling git worktree before startup
   --no-session                   Don't save session (ephemeral)
   --no-supervisor                Standalone worker; requires --no-session; no orchestration or Supervisor
   --name, -n <name>              Set session display name

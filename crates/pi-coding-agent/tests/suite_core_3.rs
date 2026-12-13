@@ -8,8 +8,6 @@ pub mod fs_watch;
 pub mod git;
 #[path = "git_project.rs"]
 pub mod git_project;
-#[path = "git_worktree.rs"]
-pub mod git_worktree;
 #[path = "host_relay.rs"]
 pub mod host_relay;
 #[path = "host_relay_protocol.rs"]

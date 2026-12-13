@@ -97,7 +97,6 @@ use crate::package_manager_cli::{
 };
 use crate::utils::chalk::Chalk;
 use crate::utils::git_project::read_git_common_directory;
-use crate::utils::git_worktree::resolve_worktree;
 use crate::utils::iso_time::now_iso_string;
 use crate::utils::paths::{PathError, PathInputOptions, is_local_path, normalize_path, process_cwd, resolve_path};
 use crate::utils::windows_self_update::cleanup_windows_self_update_quarantine;

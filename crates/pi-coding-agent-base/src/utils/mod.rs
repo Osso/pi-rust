@@ -17,7 +17,6 @@ pub mod frontmatter;
 pub mod fs_watch;
 pub mod git;
 pub mod git_project;
-pub mod git_worktree;
 pub mod html;
 pub mod image_convert;
 pub mod image_process;

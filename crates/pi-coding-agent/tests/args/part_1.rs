@@ -112,23 +112,36 @@ fn parses_print_flag_and_prompt_consumption() {
 }
 
 #[test]
-fn parses_continue_resume_worktree_flags() {
+fn parses_continue_resume_flags() {
     assert_eq!(parse(&["--continue"]).continue_session, Some(true));
     assert_eq!(parse(&["-c"]).continue_session, Some(true));
     assert_eq!(parse(&["--resume"]).resume, Some(true));
     assert_eq!(parse(&["-r"]).resume, Some(true));
+}
+
+#[test]
+fn removed_worktree_flag_uses_unknown_flag_contract() {
+    let long = parse(&["--worktree", "feature-a"]);
     assert_eq!(
-        parse(&["--worktree", "feature-a"]).worktree.as_deref(),
-        Some("feature-a")
+        long.unknown_flags.get("worktree"),
+        Some(&UnknownFlagValue::String("feature-a".to_owned()))
     );
-    assert_eq!(parse(&["-w", "feature-a"]).worktree.as_deref(), Some("feature-a"));
+    assert!(long.diagnostics.is_empty(), "{:?}", long.diagnostics);
+    assert!(long.messages.is_empty(), "{:?}", long.messages);
+
+    let short = parse(&["-w", "feature-a"]);
     assert_eq!(
-        parse(&["--worktree"]).diagnostics,
+        short.diagnostics,
         vec![pi_coding_agent::cli::args::Diagnostic {
             kind: DiagnosticType::Error,
-            message: "--worktree requires a value".to_owned(),
+            message: "Unknown option: -w".to_owned(),
         }]
     );
+    assert_eq!(short.messages, messages(&["feature-a"]));
+
+    let help = print_help(&[]);
+    assert!(!help.contains("--worktree"), "help must not document --worktree");
+    assert!(!help.contains(", -w <name>"), "help must not document -w");
 }
 
 #[test]

@@ -12,7 +12,6 @@ fn source_less_callback_messages_keep_raw_utf16_units() {
             pi_coding_agent::core::sqlite::ControlDbError::new(raw.clone()).into(),
             pi_coding_agent::core::multi_agent_store::MultiAgentStoreError::new(raw.clone()).into(),
             pi_coding_agent::core::package_manager::PackageManagerError::new(raw.clone()).into(),
-            pi_coding_agent::utils::git_worktree::WorktreeStartupError::new(raw.clone()).into(),
             pi_coding_agent::modes::interactive::theme::ThemeError::Syntax { message: raw.clone() }.into(),
         ];
         for error in errors {
