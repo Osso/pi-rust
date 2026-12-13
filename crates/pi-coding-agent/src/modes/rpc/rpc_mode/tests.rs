@@ -51,7 +51,6 @@ fn rpc_agent_store_updates_emit_the_current_snapshot() {
         created_at: "2026-11-27T00:00:00.000Z".into(),
         updated_at: "2026-11-27T00:00:00.000Z".into(),
         cwd: "/repo".into(),
-        worktree: None,
         model: None,
         account: None,
         permission: AgentPermission {

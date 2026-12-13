@@ -37,7 +37,6 @@ fn scout_input(parent: Option<&JsString>) -> AgentSnapshot {
         created_at: fresh_time().into(),
         updated_at: fresh_time().into(),
         cwd: "/repo".into(),
-        worktree: None,
         model: None,
         account: None,
         permission: AgentPermission {

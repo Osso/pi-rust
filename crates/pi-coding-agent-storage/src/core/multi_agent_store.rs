@@ -711,10 +711,10 @@ pub use records::{
     AgentAccount, AgentActivity, AgentCurrentActivity, AgentCurrentActivityOwner, AgentError, AgentEventStreamMetadata,
     AgentFileReference, AgentLifecycle, AgentLifecycleState, AgentMailboxMessage, AgentModel, AgentNode, AgentOrigin,
     AgentPermission, AgentRateLimit, AgentResult, AgentSlot, AgentSnapshot, AgentTokenBudget, AgentTranscriptMetadata,
-    AgentWorkerAdapter, AgentWorkerAdapterKind, AgentWorktree, ContactParentInput, MailboxMessageKind,
-    MailboxMessageKindValue, MailboxMessageStatus, MailboxMessageStatusValue, NetworkAccess,
-    RecordOutboundSessionMessageInput, SendMailboxMessageInput, SendSteeringInput, SpawnAgent, SpawnAgentInput,
-    SteeringCheckpoint, TerminalAgentLifecycle, TerminalAgentLifecycleState,
+    AgentWorkerAdapter, AgentWorkerAdapterKind, ContactParentInput, MailboxMessageKind, MailboxMessageKindValue,
+    MailboxMessageStatus, MailboxMessageStatusValue, NetworkAccess, RecordOutboundSessionMessageInput,
+    SendMailboxMessageInput, SendSteeringInput, SpawnAgent, SpawnAgentInput, SteeringCheckpoint,
+    TerminalAgentLifecycle, TerminalAgentLifecycleState,
 };
 
 mod snapshot;

@@ -91,7 +91,6 @@ fn child_input(parent_id: Option<&JsString>) -> SpawnAgent {
             narrowed: true,
         },
         network_access: None,
-        worktree: None,
         model: None,
         account: None,
         slot: None,

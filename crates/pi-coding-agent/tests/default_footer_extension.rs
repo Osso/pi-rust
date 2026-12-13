@@ -205,7 +205,6 @@ fn spawn_agent(store: &MultiAgentStore, name: &str, slot: Option<i64>) -> JsStri
         created_at: JsString::from("2026-06-27T00:00:00.000Z"),
         updated_at: JsString::from("2026-06-27T00:00:00.000Z"),
         cwd: JsString::from("/repo"),
-        worktree: None,
         model: None,
         account: None,
         permission: AgentPermission {

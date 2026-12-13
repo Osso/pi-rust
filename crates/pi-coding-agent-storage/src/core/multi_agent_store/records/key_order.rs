@@ -20,7 +20,6 @@ const AGENT_COPY_SPREAD_FIELDS: &[(&str, &[&str])] = &[
     ("model", &["providerId", "modelId", "thinkingLevel"]),
     ("permission", &["policy", "inheritedFrom", "narrowed"]),
     ("slot", &["index", "pinned"]),
-    ("worktree", &["path", "branch", "base"]),
 ];
 
 pub(super) fn capture_agent_copy_extras(object: &JsObject) -> Vec<(JsString, JsObject)> {

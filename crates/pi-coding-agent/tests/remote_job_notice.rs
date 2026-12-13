@@ -52,7 +52,6 @@ fn detached_bash_job() -> AgentNode {
         created_at: "2026-12-10T00:00:00.000Z".into(),
         updated_at: "2026-12-10T00:00:00.000Z".into(),
         cwd: "/repo".into(),
-        worktree: None,
         model: None,
         account: None,
         permission: AgentPermission {

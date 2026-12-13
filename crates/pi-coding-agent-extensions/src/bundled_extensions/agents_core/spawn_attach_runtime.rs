@@ -330,7 +330,6 @@ fn build_prepare_spawn_command(
             cwd,
             permission: super::shared::narrowed_on_request_permission(),
             network_access: input.params.network_access,
-            worktree: None,
             model,
             account: None,
             slot: None,

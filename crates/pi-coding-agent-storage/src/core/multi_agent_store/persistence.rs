@@ -198,7 +198,6 @@ impl MultiAgentStore {
             revision: 0,
             updated_at: timestamp,
             origin: None,
-            worktree: None,
             model: None,
             account: None,
             slot: None,

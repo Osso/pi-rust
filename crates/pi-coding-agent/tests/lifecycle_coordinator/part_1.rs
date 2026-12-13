@@ -43,7 +43,6 @@ fn acquires_attached_runtime_ownership_and_advances_revision() {
         created_at: "2026-07-11T19:00:00.000Z".into(),
         updated_at: "2026-07-11T19:00:00.000Z".into(),
         cwd: "/tmp/worktree".into(),
-        worktree: None,
         model: None,
         account: None,
         permission: AgentPermission {

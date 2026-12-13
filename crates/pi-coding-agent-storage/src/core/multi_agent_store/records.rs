@@ -231,16 +231,6 @@ pub struct AgentEventStreamMetadata {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AgentWorktree {
-    pub path: JsString,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub branch: Option<JsString>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub base: Option<JsString>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct AgentModel {
     pub provider_id: String,
     pub model_id: String,
@@ -317,7 +307,6 @@ pub struct AgentNode {
     pub created_at: JsString,
     pub updated_at: JsString,
     pub cwd: JsString,
-    pub worktree: Option<AgentWorktree>,
     pub model: Option<AgentModel>,
     pub account: Option<AgentAccount>,
     pub permission: AgentPermission,
@@ -375,7 +364,6 @@ pub(super) fn agent_node_json(agent: &AgentNode) -> JsValue {
         "createdAt": agent.created_at,
         "updatedAt": agent.updated_at,
         "cwd": agent.cwd,
-        "worktree": agent.worktree,
         "model": agent.model,
         "account": agent.account,
         "permission": agent.permission,
@@ -396,7 +384,6 @@ pub(super) fn agent_node_json(agent: &AgentNode) -> JsValue {
     let presence = [
         ("parentId", agent.parent_id.is_some()),
         ("origin", agent.origin.is_some()),
-        ("worktree", agent.worktree.is_some()),
         ("model", agent.model.is_some()),
         ("account", agent.account.is_some()),
         ("networkAccess", agent.network_access.is_some()),
@@ -434,6 +421,8 @@ impl<'de> Deserialize<'de> for AgentNode {
         let JsValueParts::Object(mut object) = JsValue::deserialize(deserializer)?.into_parts() else {
             return Err(serde::de::Error::custom("expected agent object"));
         };
+        // Discard legacy worktree metadata before capturing key order and unknown fields.
+        object.shift_remove("worktree");
         let mut node = take_agent_definition_fields(&mut object)?;
         take_agent_runtime_fields(&mut node, &mut object)?;
         node.extra = object;
@@ -456,7 +445,6 @@ fn take_agent_definition_fields<E: serde::de::Error>(object: &mut JsObject) -> R
         created_at: take_native_field(object, "createdAt")?,
         updated_at: take_native_field(object, "updatedAt")?,
         cwd: take_native_field(object, "cwd")?,
-        worktree: take_native_field(object, "worktree")?,
         model: take_native_field(object, "model")?,
         account: take_native_field(object, "account")?,
         permission: take_native_field(object, "permission")?,
@@ -515,8 +503,6 @@ pub struct SpawnAgent {
     pub permission: AgentPermission,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network_access: Option<NetworkAccess>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub worktree: Option<AgentWorktree>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<AgentModel>,
     #[serde(skip_serializing_if = "Option::is_none")]

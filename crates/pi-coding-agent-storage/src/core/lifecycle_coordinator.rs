@@ -585,7 +585,6 @@ fn snapshot_from_spawn(input: &SpawnAgent, now_iso: String, agent_id: JsString) 
         transcript: input.transcript.clone(),
         updated_at: now_iso.into(),
         worker: input.worker.clone(),
-        worktree: input.worktree.clone(),
         current_activity: None,
         last_activity: None,
         error: None,

@@ -172,7 +172,6 @@ pub(super) fn spawn_agent(
         created_at: JsString::from("2026-06-27T00:00:00.000Z"),
         updated_at: JsString::from("2026-06-27T00:00:00.000Z"),
         cwd: JsString::from("/repo"),
-        worktree: None,
         model,
         account: None,
         permission: crate::core::multi_agent_store::AgentPermission {

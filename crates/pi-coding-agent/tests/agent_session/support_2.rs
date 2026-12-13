@@ -55,7 +55,6 @@ pub(super) fn running_agent(id: &str) -> pi_coding_agent::core::multi_agent_stor
         created_at: JsString::from("2026-06-21T00:00:00.000Z"),
         updated_at: JsString::from("2026-06-21T00:00:00.000Z"),
         cwd: JsString::from("/repo"),
-        worktree: None,
         model: None,
         account: None,
         permission: AgentPermission {

@@ -187,7 +187,6 @@ fn build_attachment_spawn(
             host: None,
         }),
         origin: None,
-        worktree: None,
         slot: None,
         event_stream: None,
         worker: None,

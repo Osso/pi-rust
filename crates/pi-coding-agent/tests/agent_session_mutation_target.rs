@@ -174,7 +174,6 @@ fn agent(id: &str, agent_type: &str, lifecycle: AgentLifecycle) -> AgentSnapshot
         created_at: JsString::from("2026-06-21T00:00:00.000Z"),
         updated_at: JsString::from("2026-06-21T00:00:00.000Z"),
         cwd: JsString::from("/repo"),
-        worktree: None,
         model: None,
         account: None,
         permission: AgentPermission {

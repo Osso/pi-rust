@@ -44,7 +44,7 @@ fn normalize_snapshot_key_order(agent: &AgentNode, copied: &mut AgentNode) {
 }
 
 /// Optional snapshot fields appended (in this order) to the root key order when absent.
-const OPTIONAL_SNAPSHOT_FIELDS: [&str; 12] = [
+const OPTIONAL_SNAPSHOT_FIELDS: [&str; 11] = [
     "account",
     "error",
     "currentActivity",
@@ -56,7 +56,6 @@ const OPTIONAL_SNAPSHOT_FIELDS: [&str; 12] = [
     "eventStream",
     "transcript",
     "worker",
-    "worktree",
 ];
 
 fn append_missing_snapshot_fields(copied: &mut AgentNode) {
@@ -159,9 +158,6 @@ pub fn validate_agent_paths(agent: &AgentNode) -> Result<(), MultiAgentStoreErro
     }
     if let Some(worker) = &agent.worker {
         validate_optional_path(worker.cwd.as_ref(), "agent_worker.cwd")?;
-    }
-    if let Some(worktree) = &agent.worktree {
-        validate_absolute_path(&worktree.path, "agent_worktree.path")?;
     }
     Ok(())
 }

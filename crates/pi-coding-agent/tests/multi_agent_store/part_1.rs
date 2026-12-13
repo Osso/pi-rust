@@ -169,6 +169,42 @@ fn active_counts_follow_core_lifecycle_state() {
 }
 
 #[test]
+fn legacy_worktree_metadata_is_readable_but_never_emitted() {
+    use pi_coding_agent::core::multi_agent_store::SpawnAgent;
+    use pi_coding_agent::core::session_control_db::{bootstrap_multi_agent_agent, read_multi_agent_agent};
+
+    let mut scout = scout_input(Some(&JsString::from("root")));
+    scout.id = "agent_legacy".into();
+    scout.extra.insert("customField".into(), pi_js_compat::js_json!("keep"));
+    let expected = js_json::to_value(&scout).expect("scout snapshot");
+    let mut legacy = expected.clone();
+    legacy.as_object_mut().unwrap().insert(
+        "worktree".into(),
+        pi_js_compat::js_json!({"path": "/repo-worktrees/worker", "branch": "agent/worker", "base": "main"}),
+    );
+
+    let directory = tempfile::tempdir().expect("tempdir");
+    let session = TestSession {
+        control_db_path: directory.path().join("control.sqlite").display().to_string(),
+        session_path: "/sessions/main.jsonl".into(),
+    };
+    bootstrap_multi_agent_agent(&session.control_db_path, &session.session_path, &scout.id, &legacy)
+        .expect("store legacy row");
+    let stored = read_multi_agent_agent(&session.control_db_path, &session.session_path, &scout.id)
+        .expect("read legacy row")
+        .expect("stored agent");
+    let restored = new_store();
+    restored.restore_from_session_manager(&session).expect("restore");
+    let snapshot = restored.get_agent(&scout.id).expect("restored agent");
+    assert_eq!(js_json::to_value(&snapshot).unwrap(), expected);
+    assert_eq!(js_json::to_value(&stored).unwrap(), expected);
+
+    let spawn: SpawnAgent = js_json::from_value(&legacy).expect("legacy spawn input");
+    assert_eq!(spawn.cwd, scout.cwd);
+    assert!(js_json::to_value(&spawn).unwrap().get("worktree").is_none());
+}
+
+#[test]
 fn pinned_slots_preserve_metadata_and_conflict_with_occupants() {
     let store = new_store();
     let mut input = scout_input(Some(&JsString::from("root")));
@@ -191,11 +227,6 @@ fn pinned_slots_preserve_metadata_and_conflict_with_occupants() {
         session_id: "session-1".into(),
         path: Some("/tmp/sessions/child.jsonl".into()),
         host: None,
-    });
-    input.worktree = Some(pi_coding_agent::core::multi_agent_store::AgentWorktree {
-        path: "/repo-worktrees/worker".into(),
-        branch: Some("agent/worker".into()),
-        base: Some("main".into()),
     });
     let spawned = input.clone();
     store.publish_lifecycle_coordinator_snapshot(&input).unwrap();

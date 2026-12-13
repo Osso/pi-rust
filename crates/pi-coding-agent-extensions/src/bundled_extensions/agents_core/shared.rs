@@ -170,7 +170,6 @@ pub fn empty_agent(agent_id: impl Into<JsString>) -> AgentSnapshot {
         created_at: timestamp.clone().into(),
         updated_at: timestamp.into(),
         cwd: JsString::default(),
-        worktree: None,
         model: None,
         account: None,
         permission: narrowed_on_request_permission(),

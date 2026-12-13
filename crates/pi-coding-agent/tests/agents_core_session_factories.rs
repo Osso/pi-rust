@@ -271,7 +271,6 @@ fn child_agent(env: &TestEnv, id: &str, display_name: &str) -> AgentSnapshot {
         created_at: "2026-06-21T00:00:00.000Z".to_owned().into(),
         updated_at: "2026-06-21T00:00:00.000Z".to_owned().into(),
         cwd: env.cwd.clone().into(),
-        worktree: None,
         model: Some(AgentModel {
             provider_id: "faux".to_owned(),
             model_id: "faux-1".to_owned(),
