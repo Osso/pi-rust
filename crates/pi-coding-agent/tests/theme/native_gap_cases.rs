@@ -242,7 +242,7 @@ fn reloads_theme_for_filename_less_watch_event() {
     let compiled = std::process::Command::new("cc")
         .args(["-shared", "-fPIC", "-o"])
         .arg(&library)
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/theme_filename_less_event.c"))
+        .arg(manifest_dir().join("tests/support/theme_filename_less_event.c"))
         .arg("-ldl")
         .output()
         .unwrap();

@@ -15,15 +15,17 @@ use std::process::Output;
 
 use tempfile::TempDir;
 
+// Shared targets can reuse a test binary built in another checkout.
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"))
+}
+
 fn fixture_package_dir() -> TempDir {
     let directory = tempfile::tempdir().expect("package fixture dir");
     fs::create_dir(directory.path().join("theme")).expect("theme dir");
+    let themes = manifest_dir().join("theme");
     for name in ["dark.json", "light.json"] {
-        fs::copy(
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("theme").join(name),
-            directory.path().join("theme").join(name),
-        )
-        .expect("copy built-in theme");
+        fs::copy(themes.join(name), directory.path().join("theme").join(name)).expect("copy built-in theme");
     }
     directory
 }

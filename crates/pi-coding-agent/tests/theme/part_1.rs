@@ -11,10 +11,7 @@ fn detects_terminal_background_and_theme_settings() {
 fn resolves_theme_export_colors() {
     let package = fixture_package_dir();
     let agent = fixture_agent_dir();
-    let dark: serde_json::Value = serde_json::from_str(
-        &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json")).unwrap(),
-    )
-    .unwrap();
+    let dark = read_json_file(&package.path().join("theme/dark.json"));
     let mut vars = dark["vars"].clone();
     vars["pageBgVar"] = serde_json::json!("#112233");
     vars["pageBgAlias"] = serde_json::json!("pageBgVar");
@@ -72,10 +69,7 @@ fn invalid_builtin_color_index_matches_frozen_error() {
 fn lists_themes_by_content_name() {
     let package = fixture_package_dir();
     let agent = fixture_agent_dir();
-    let dark: serde_json::Value = serde_json::from_str(
-        &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json")).unwrap(),
-    )
-    .unwrap();
+    let dark = read_json_file(&package.path().join("theme/dark.json"));
     let mut custom = dark;
     custom["name"] = serde_json::json!("bar");
     let theme_path = agent.path().join("themes/foo.json");
