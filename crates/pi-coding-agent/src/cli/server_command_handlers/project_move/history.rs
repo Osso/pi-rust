@@ -134,7 +134,7 @@ fn filename(id: &JsString) -> Result<String, JsString> {
     Ok(format!("{id}.jsonl"))
 }
 fn reader(source: &str) -> Result<Box<dyn BufRead>, JsString> {
-    let path = encode_node_utf8(&read_session_transcript_path(source.into()));
+    let path = encode_node_utf8(&read_session_transcript_path(source));
     let file = fs::File::open(&path).map_err(io_error)?;
     if path.ends_with(".zst") {
         return Ok(Box::new(BufReader::new(zstd::Decoder::new(file).map_err(io_error)?)));
