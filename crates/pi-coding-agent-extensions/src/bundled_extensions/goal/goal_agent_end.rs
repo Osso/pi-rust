@@ -72,27 +72,7 @@ pub async fn handle_goal_agent_end(options: GoalAgentEndOptions) -> Result<(), H
         (options.defer_review)(goal, options.ctx.clone(), options.event.messages.clone())?;
         return Ok(());
     }
-    if goal.continuation_turns.unwrap_or_default() > 0.0 && only_empty_waits(&options.event) {
-        let wait = ReviewedGoalResponse {
-            decision: super::goal_types::GoalSupervisorResponse::Wait {
-                display_id: None,
-                reason: "No agent wake".into(),
-            },
-            evidence_count: 0,
-        };
-        return (options.apply_decision)(wait, goal, options.ctx, options.event.messages).await;
-    }
-    let mut payload = pi_js_compat::js_json::JsObject::new();
-    payload.insert(
-        "objective".into(),
-        pi_js_compat::js_json::JsValue::String(goal.objective.clone()),
-    );
-    let reviewed = (options.review_goal)(GoalReviewInput {
-        kind: GoalReviewKind::GoalIdleReview,
-        payload,
-        ctx: options.ctx.clone(),
-    })
-    .await?;
+    let reviewed = review_idle_turn(&options, &goal).await?;
     if !review_still_applies(&options, &goal)? {
         return Ok(());
     }
@@ -100,5 +80,28 @@ pub async fn handle_goal_agent_end(options: GoalAgentEndOptions) -> Result<(), H
         (options.defer_decision)(reviewed, goal, options.ctx.clone(), options.event.messages.clone())?;
         return Ok(());
     }
-    (options.apply_decision)(reviewed, goal, options.ctx.clone(), options.event.messages.clone()).await
+    (options.apply_decision)(reviewed, goal, options.ctx, options.event.messages).await
+}
+
+async fn review_idle_turn(options: &GoalAgentEndOptions, goal: &Goal) -> Result<ReviewedGoalResponse, HandlerError> {
+    if goal.continuation_turns.unwrap_or_default() > 0.0 && only_empty_waits(&options.event) {
+        return Ok(ReviewedGoalResponse {
+            decision: super::goal_types::GoalSupervisorResponse::Wait {
+                display_id: None,
+                reason: "No agent wake".into(),
+            },
+            evidence_count: 0,
+        });
+    }
+    let mut payload = pi_js_compat::js_json::JsObject::new();
+    payload.insert(
+        "objective".into(),
+        pi_js_compat::js_json::JsValue::String(goal.objective.clone()),
+    );
+    (options.review_goal)(GoalReviewInput {
+        kind: GoalReviewKind::GoalIdleReview,
+        payload,
+        ctx: options.ctx.clone(),
+    })
+    .await
 }
