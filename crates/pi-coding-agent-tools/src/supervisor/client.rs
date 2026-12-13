@@ -20,6 +20,9 @@ use crate::supervisor::mail::{
     submit_supervisor_request, watch_supervisor_replies,
 };
 
+#[cfg(target_os = "linux")]
+mod project;
+
 pub const SUPERVISOR_REQUEST_CANCELLED_REASON: &str = "Supervisor request cancelled";
 pub const DEFAULT_SUPERVISOR_POLL_INTERVAL_MS: f64 = 300.0;
 const SUPERVISOR_RESTART_GRACE_MS: f64 = 3.0 * 60_000.0;
@@ -275,6 +278,12 @@ pub async fn request_supervisor_decision_with_dependencies(
 ) -> Result<SupervisorResponse, NativeNodeError> {
     if aborted(input.signal.as_ref()) {
         return Ok(cancelled());
+    }
+    #[cfg(target_os = "linux")]
+    if input.kind != SupervisorRequestKind::ApprovalReview
+        && std::env::current_exe().is_ok_and(|exe| exe == std::path::Path::new("/opt/pi-project/pi-rust"))
+    {
+        return project::request_via_socket("/opt/pi-project/models/supervisor.sock".as_ref(), input).await;
     }
     let (supervisor, not_running_reason) = match resolve_supervisor(input, dependencies).await {
         Ok(resolved) => resolved,

@@ -10,6 +10,11 @@ The client submits a decision request to the configured Supervisor session and r
 - [x] Submit one durable request to the configured local or remote session. Route the reply to the sender session and optional agent ID.
 - [x] Consume the reply from the sender's runtime mailbox. Do not poll the Supervisor request row for a response.
 
+### Linux managed projects
+- [ ] In a Linux managed project with the pilot enabled, send goal reviews, advisory requests and questions through `supervisor.sock` in the existing `project-models` mount, even when no proxy is configured. The host validates the project and session and uses its own Supervisor settings and control DB. See [Pi server](server.md#managed-project-supervisor-relay).
+- [ ] Do not send approval requests through the relay. The project client does not need access to host settings or the host control DB.
+- [ ] Keep the relay connection open while waiting for a reply. If the client disconnects before it receives a reply, the host cancels the pending request.
+
 ### Waiting and cancellation
 - [x] Accept a reply from a local session during its restart grace. On grace expiry, return the not-running error and leave the request pending.
 - [x] Accept a reply delivered through a remote relay. A remote not-running notice starts the same restart grace.
