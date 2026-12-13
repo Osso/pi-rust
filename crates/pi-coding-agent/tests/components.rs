@@ -3,7 +3,6 @@
 
 use pi_js_compat::js_json::JsString;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pi_coding_agent::core::session_manager::SessionInfo;
@@ -21,25 +20,18 @@ use pi_coding_agent::modes::interactive::components::session_selector_search::{
 use pi_coding_agent::modes::interactive::components::user_message_selector::{
     UserMessageItem, UserMessageSelectorComponent,
 };
-use pi_coding_agent::modes::interactive::theme::{load_theme_from_path, set_theme_instance};
+use pi_coding_agent::modes::interactive::theme::set_theme_instance;
 use pi_tui::keybindings::{KeybindingsManager, set_keybindings, tui_keybindings};
 use pi_tui::tui::Component;
 
 /// Serializes tests that replace the process-global keybindings.
 static KEYBINDINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+#[path = "support/render_theme.rs"]
+mod render_theme;
+
 fn install_dark_theme() {
-    let theme = load_theme_from_path(
-        &JsString::from(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("theme/dark.json")
-                .to_str()
-                .expect("fixture path must be UTF-8"),
-        ),
-        Some(pi_coding_agent::modes::interactive::theme::ColorMode::Truecolor),
-    )
-    .expect("dark theme");
-    set_theme_instance(Arc::new(theme));
+    set_theme_instance(render_theme::dark_theme());
 }
 
 fn make_session(id: &str, modified: i64, first_message: &str) -> SessionInfo {
