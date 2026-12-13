@@ -20,19 +20,7 @@ use pi_coding_agent::core::tools::read::{ReadToolOptions, create_read_tool_defin
 use pi_coding_agent::core::tools::write::{WriteToolOptions, create_write_tool_definition};
 use serde_json::json;
 
-fn dark_theme() -> std::sync::Arc<pi_coding_agent::modes::interactive::theme::Theme> {
-    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path, set_theme_instance};
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
-    let theme = std::sync::Arc::new(
-        load_theme_from_path(
-            &JsString::from(path.to_str().expect("fixture path must be UTF-8")),
-            Some(ColorMode::Truecolor),
-        )
-        .expect("built-in dark theme"),
-    );
-    set_theme_instance(std::sync::Arc::clone(&theme));
-    theme
-}
+use crate::dark_theme;
 
 fn tool_title(text: &str) -> String {
     format!("\x1b[38;2;212;212;212m{text}\x1b[39m")

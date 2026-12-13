@@ -125,9 +125,13 @@ fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
         .collect()
 }
 
+fn package_dir() -> std::ffi::OsString {
+    std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory")
+}
+
 fn dark_theme_json() -> serde_json::Value {
-    serde_json::from_str(&fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json")).unwrap())
-        .unwrap()
+    let path = PathBuf::from(package_dir()).join("theme/dark.json");
+    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
 }
 
 fn write_theme(dir: &Path, file: &str, name: &str) -> String {
@@ -253,13 +257,7 @@ fn in_memory_settings() -> SettingsManager {
 
 #[test]
 fn session_picker_validation_retry_and_cancel_reach_the_terminal_boundary() {
-    let output = env_probe::run_probe(
-        "session_picker_ui_probe_child",
-        &[(
-            "PI_PACKAGE_DIR",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).into_os_string(),
-        )],
-    );
+    let output = env_probe::run_probe("session_picker_ui_probe_child", &[("PI_PACKAGE_DIR", package_dir())]);
     assert!(String::from_utf8(output.stdout).unwrap().contains("PICKER_UI_PROOF:ok"));
 }
 
@@ -384,10 +382,7 @@ fn run_selector_probe(key: &str) -> String {
         &[
             ("PI_STARTUP_SELECTOR_KEY", key.into()),
             ("PI_STARTUP_SELECTOR_OUT", out.as_os_str().to_owned()),
-            (
-                "PI_PACKAGE_DIR",
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).into_os_string(),
-            ),
+            ("PI_PACKAGE_DIR", package_dir()),
         ],
     );
     assert!(
@@ -473,10 +468,7 @@ fn run_input_probe(keys: &[&str]) -> Option<String> {
         &[
             ("PI_STARTUP_INPUT_KEYS", json!(keys).to_string().into()),
             ("PI_STARTUP_INPUT_OUT", out.as_os_str().to_owned()),
-            (
-                "PI_PACKAGE_DIR",
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).into_os_string(),
-            ),
+            ("PI_PACKAGE_DIR", package_dir()),
         ],
     );
     assert!(

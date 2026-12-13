@@ -43,6 +43,20 @@ pub mod tool_renderer;
 #[path = "tool_renderers.rs"]
 pub mod tool_renderers;
 
+fn dark_theme() -> std::sync::Arc<pi_coding_agent::modes::interactive::theme::Theme> {
+    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path, set_theme_instance};
+    use pi_js_compat::js_json::JsString;
+    use std::sync::Arc;
+
+    // A shared target can reuse a test binary built in a different checkout.
+    let package = std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory");
+    let path = std::path::PathBuf::from(package).join("theme/dark.json");
+    let path = JsString::from(path.to_str().expect("fixture path must be UTF-8"));
+    let theme = Arc::new(load_theme_from_path(&path, Some(ColorMode::Truecolor)).expect("built-in dark theme"));
+    set_theme_instance(Arc::clone(&theme));
+    theme
+}
+
 // Shared support is compiled once per integration target.
 #[path = "support/pty_process_id.rs"]
 mod pty_process_id;
