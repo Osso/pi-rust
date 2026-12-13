@@ -276,6 +276,24 @@ fn finish_is_idempotent_and_flushes_pending_bytes() {
     assert_eq!(output.snapshot(SnapshotOptions::default()).unwrap().content, "\u{FFFD}");
 }
 
+fn compile_entropy_fixture(root: &std::path::Path) -> std::path::PathBuf {
+    let library = root.join("accumulator-entropy.so");
+    let package = std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory");
+    let compiled = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&library)
+        .arg(std::path::Path::new(&package).join("tests/support/output_accumulator_entropy.c"))
+        .arg("-ldl")
+        .output()
+        .unwrap();
+    assert!(
+        compiled.status.success(),
+        "{}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    library
+}
+
 #[test]
 fn accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close() {
     const CHILD: &str = "PI_ACCUMULATOR_TMPDIR_CHILD";
@@ -339,21 +357,7 @@ fn accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close() {
     let before = root.path().join("before");
     fs::create_dir(&before).unwrap();
     fs::create_dir(root.path().join("after")).unwrap();
-    let library = root.path().join("accumulator-entropy.so");
-    let fixture = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"))
-        .join("tests/support/output_accumulator_entropy.c");
-    let compiled = std::process::Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(fixture)
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
+    let library = compile_entropy_fixture(root.path());
     let output = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
