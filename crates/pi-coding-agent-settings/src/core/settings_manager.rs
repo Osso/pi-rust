@@ -253,7 +253,7 @@ impl SettingsManager {
         let storage = FileSettingsStorage::new(cwd, &agent_dir)?;
         let manager = Self::from_storage(Box::new(storage), options);
         #[cfg(target_os = "linux")]
-        if std::env::current_exe().is_ok_and(|exe| exe == Path::new("/opt/pi-project/pi-rust")) {
+        if crate::config::is_project_worker() {
             return manager.with_host_preferences(Path::new("/opt/pi-project/models/preferences.json"));
         }
         Ok(manager)

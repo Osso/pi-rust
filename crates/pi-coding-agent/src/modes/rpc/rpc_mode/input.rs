@@ -283,9 +283,7 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
     }
     match tag.as_str() {
         #[cfg(target_os = "linux")]
-        "receive_project_mail"
-            if std::env::current_exe().is_ok_and(|p| p == std::path::Path::new("/opt/pi-project/pi-rust")) =>
-        {
+        "receive_project_mail" if crate::config::is_project_worker() => {
             crate::cli::server_daemon::project_mailbox::receive(&session.session_id(), &command["mail"])
                 .map_err(|e| CallbackError::from(e.to_string()))?;
             session.wake_runtime_mailbox();

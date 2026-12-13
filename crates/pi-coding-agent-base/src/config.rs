@@ -38,8 +38,27 @@ pub use install_method::{
     detect_install_method, get_self_update_command, get_self_update_unavailable_instruction, get_update_instruction,
 };
 
+/// The launcher pins this inode even when a deployment replaces the host pathname.
+#[cfg(target_os = "linux")]
+pub fn is_project_worker() -> bool {
+    running_binary_is(Path::new("/opt/pi-project/pi-rust"))
+}
+
+#[cfg(target_os = "linux")]
+fn running_binary_is(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let (Ok(mounted), Ok(running)) = (std::fs::metadata(path), std::fs::metadata("/proc/self/exe")) else {
+        return false;
+    };
+    mounted.dev() == running.dev() && mounted.ino() == running.ino()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod project_worker_tests;
+
 const DEFAULT_PACKAGE_NAME: &str = "@earendil-works/pi-coding-agent";
 const DEFAULT_VERSION: &str = "0.0.0";
+
 const DEFAULT_APP_NAME: &str = "pi";
 const DEFAULT_CONFIG_DIR_NAME: &str = ".pi";
 const DEFAULT_SHARE_VIEWER_URL: &str = "https://pi.dev/session/";

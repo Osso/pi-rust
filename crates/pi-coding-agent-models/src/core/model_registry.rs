@@ -42,11 +42,8 @@ use crate::core::config_value::{
     resolve_config_value_uncached, resolve_headers_or_throw,
 };
 
-/// Linux project-worker binary (read-only bind mount of the deployed binary).
-#[cfg(any(test, target_os = "linux"))]
-const PROJECT_WORKER_BINARY: &str = "/opt/pi-project/pi-rust";
 /// Sanitized read-only catalog mounted into every project worker.
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 const PROJECT_MODELS_PATH: &str = "/opt/pi-project/models/models.json";
 
 pub use model_pool::PoolMemberStream;
@@ -250,22 +247,16 @@ impl ModelRegistry {
             None => Some(requested),
         }
     }
-    /// True only for the sandboxed Linux project worker with its catalog present.
-    #[cfg(any(test, target_os = "linux"))]
-    pub(super) fn is_linux_project_worker(
-        exe: &std::path::Path,
-        catalog: &std::path::Path,
-        catalog_exists: bool,
-    ) -> bool {
-        exe == std::path::Path::new(PROJECT_WORKER_BINARY)
-            && catalog == std::path::Path::new(PROJECT_MODELS_PATH)
-            && catalog_exists
+    #[cfg(target_os = "linux")]
+    fn project_catalog(managed: bool, catalog: &std::path::Path) -> Option<std::path::PathBuf> {
+        (managed && catalog.is_file()).then(|| catalog.to_path_buf())
     }
     #[cfg(target_os = "linux")]
     fn detected_project_catalog() -> Option<std::path::PathBuf> {
-        let exe = std::env::current_exe().ok()?;
-        let catalog = std::path::PathBuf::from(PROJECT_MODELS_PATH);
-        Self::is_linux_project_worker(&exe, &catalog, catalog.is_file()).then_some(catalog)
+        Self::project_catalog(
+            crate::config::is_project_worker(),
+            std::path::Path::new(PROJECT_MODELS_PATH),
+        )
     }
     #[cfg(not(target_os = "linux"))]
     fn detected_project_catalog() -> Option<std::path::PathBuf> {

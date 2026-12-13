@@ -91,6 +91,8 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 ### Managed project selection
 
+- [x] On Linux, when `deploy.sh` atomically replaces the host executable, running managed project workers retain their registered identity until the server restarts. During that interval, host-to-managed and managed-to-host mail delivery, managed preferences and model catalog access, and Supervisor routing continue to work without restarting or re-registering the workers.
+
 - [x] On a Linux server with the managed pilot enabled, a local fresh main `start_session` can select a registered `projectId` instead of `cwd`. Launch in `/home/osso/<projectId>/src` through the project launcher. Only the launcher resolves the registered account. Return `projectId` on managed session summaries and preserve it on automatic restore. Reject session files outside the selected project. Do not infer membership from ordinary host paths.
 
 - [x] `preview_project_move` identifies the selected live main by session and runtime ID. Show the directory, destination and affected sessions before moving anything. Only local managed Linux servers may preview. Select an ordinary running main in a real directory below `~/Projects` or `~/.worktrees`. Include listed sessions in nested directories and preserve their relative paths. Exclude Syncthing, external writers, busy sessions, compaction, background jobs and active children. A new project uses `src`; an existing project uses a separate directory named after the source.

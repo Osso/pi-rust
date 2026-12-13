@@ -70,22 +70,14 @@ fn explicit_empty_path_still_disables_loading_with_project_catalog() {
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn linux_worker_detection_requires_sandboxed_binary_and_catalog_file() {
-    let exe = Path::new("/opt/pi-project/pi-rust");
-    let catalog = Path::new("/opt/pi-project/models/models.json");
-    assert!(ModelRegistry::is_linux_project_worker(exe, catalog, true));
-    assert!(!ModelRegistry::is_linux_project_worker(
-        Path::new("/home/osso/.local/bin/pi-rust"),
-        catalog,
-        true
-    ));
-    assert!(!ModelRegistry::is_linux_project_worker(exe, catalog, false));
-    assert!(!ModelRegistry::is_linux_project_worker(
-        Path::new("/opt/pi-project/other"),
-        catalog,
-        true
-    ));
+    let dir = tempfile::tempdir().unwrap();
+    let catalog = write_catalog(dir.path(), "models.json", PROJECT_CATALOG);
+    assert_eq!(ModelRegistry::project_catalog(true, &catalog), Some(catalog.clone()));
+    assert!(ModelRegistry::project_catalog(false, &catalog).is_none());
+    assert!(ModelRegistry::project_catalog(true, &dir.path().join("missing")).is_none());
 }
 
 #[test]

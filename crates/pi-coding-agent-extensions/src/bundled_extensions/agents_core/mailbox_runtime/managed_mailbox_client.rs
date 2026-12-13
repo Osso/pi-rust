@@ -3,10 +3,6 @@ use super::*;
 use crate::core::tools::list_sessions::project;
 use std::path::Path;
 
-fn managed_worker() -> bool {
-    std::env::current_exe().is_ok_and(|p| p == Path::new("/opt/pi-project/pi-rust"))
-}
-
 pub(super) fn route(
     params: &SendAgentMessageParams,
     sender: Option<&JsString>,
@@ -21,7 +17,7 @@ pub(super) fn route(
     {
         return Ok(false);
     }
-    if managed_worker() {
+    if crate::config::is_project_worker() {
         let known = crate::core::session_control_db::is_known_local_session(db, id)
             .map_err(|e| HandlerError::new(e.to_string()))?;
         return Ok(!known);
@@ -76,7 +72,7 @@ struct ManagedMailboxMessage {
 }
 
 fn send(message: &ManagedMailboxMessage) -> Result<(), JsString> {
-    if managed_worker() {
+    if crate::config::is_project_worker() {
         return send_via_managed_mailbox(Path::new("/opt/pi-project/models/mailbox.sock"), message);
     }
     let socket = project::host_socket().ok_or_else(|| JsString::from("Missing host mailbox socket"))?;

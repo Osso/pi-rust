@@ -280,9 +280,7 @@ pub async fn request_supervisor_decision_with_dependencies(
         return Ok(cancelled());
     }
     #[cfg(target_os = "linux")]
-    if input.kind != SupervisorRequestKind::ApprovalReview
-        && std::env::current_exe().is_ok_and(|exe| exe == std::path::Path::new("/opt/pi-project/pi-rust"))
-    {
+    if input.kind != SupervisorRequestKind::ApprovalReview && crate::config::is_project_worker() {
         return project::request_via_socket("/opt/pi-project/models/supervisor.sock".as_ref(), input).await;
     }
     let (supervisor, not_running_reason) = match resolve_supervisor(input, dependencies).await {
