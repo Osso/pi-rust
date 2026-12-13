@@ -18,6 +18,12 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
     if sys.argv[3:5] == ['set','unknown']:
         print('unknown project', file=sys.stderr)
         sys.exit(65)
+    if sys.argv[3:5] == ['set','partial']:
+        print('PARTIAL: disk applied, rollback failed', file=sys.stderr)
+        sys.exit(70)
+    if sys.argv[3:5] == ['set','malformed']:
+        print('{"projects":null}')
+        sys.exit(0)
     print(json.dumps({'projects':[dict(projectId='file-manager',uid=42001,diskUsedBytes=100,
         diskMaxBytes=130000000000,memoryCurrentBytes=200,memoryWorkingBytes=150,
         memoryHighBytes=None,memoryMaxBytes=None if sys.argv[3]=='list' else int(sys.argv[7]))]}))
@@ -54,7 +60,10 @@ async fn project_quotas_read_back_effective_limits_without_a_session() {
         "diskMaxBytes":129999999999_u64,"memoryHighBytes":8589934592_u64,"memoryMaxBytes":17179869184_u64});
     for (field, value) in [
         ("projectId", json!("../foo")),
+        ("projectId", json!("-option")),
         ("diskMaxBytes", json!(0)),
+        ("diskMaxBytes", Value::Null),
+        ("diskMaxBytes", json!(9_007_199_254_740_992_u64)),
         ("memoryHighBytes", json!(1.5)),
         ("memoryMaxBytes", json!("max")),
     ] {
@@ -91,6 +100,30 @@ async fn project_quotas_read_back_effective_limits_without_a_session() {
         ]
     );
     fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn project_quotas_report_uncertain_writes_without_retrying() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    for (project, reason) in [
+        ("partial", "PARTIAL: disk applied, rollback failed"),
+        ("malformed", "Invalid project quota read-back; refresh before retrying"),
+    ] {
+        let request = json!({"type":"set_project_quota","id":project,"projectId":project,
+            "diskMaxBytes":130000000000_u64,"memoryHighBytes":null,"memoryMaxBytes":null});
+        let reply = daemon_request(&mut client, request).await;
+        assert_eq!(reply["success"], false);
+        assert_eq!(reply["error"]["code"], "server_error");
+        assert_eq!(reply["error"]["message"], reason);
+    }
+    fixture.stop(&mut server).await;
+    let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
+    let projects: Vec<Value> = calls
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()[3].clone())
+        .collect();
+    assert_eq!(projects, ["partial", "malformed"]);
 }
 
 async fn listed(client: &mut Client) -> Vec<Value> {
