@@ -12,6 +12,7 @@ pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
     let action = match kind.to_utf8().as_deref() {
         Ok("list_project_quotas") => "list",
         Ok("set_project_quota") => "set",
+        Ok("set_account_quota") => "set-account",
         Ok("create_project") => "create",
         _ => return false,
     };
@@ -22,6 +23,8 @@ pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
     } else {
         let args = if action == "list" {
             Ok(vec!["list".to_owned()])
+        } else if action == "set-account" {
+            account_write_arguments(context.frame)
         } else {
             write_arguments(context.frame, action)
         };
@@ -34,6 +37,24 @@ pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
         }
     }
     true
+}
+
+pub(super) fn account_write_arguments(frame: &JsObject) -> Result<Vec<String>, &'static str> {
+    let user = frame
+        .get("user")
+        .and_then(JsValue::as_string)
+        .and_then(|id| id.to_utf8().ok())
+        .ok_or("Missing user")?;
+    if user != "allison" {
+        return Err("Invalid user");
+    }
+    let bytes = frame
+        .get("diskMaxBytes")
+        .ok_or("diskMaxBytes")?
+        .as_u64()
+        .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+        .ok_or("Expected a positive integer byte count")?;
+    Ok(vec!["set-account".to_owned(), user, bytes.to_string()])
 }
 
 pub(super) fn write_arguments(frame: &JsObject, action: &str) -> Result<Vec<String>, &'static str> {

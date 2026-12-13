@@ -24,9 +24,16 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
     if sys.argv[3:5] == ['set','malformed']:
         print('{"projects":null}')
         sys.exit(0)
+    if sys.argv[3] == 'set-account':
+        print(json.dumps({'projects':[dict(projectId='file-manager',uid=42001,diskUsedBytes=100,
+            diskMaxBytes=130000000000,memoryCurrentBytes=200,memoryWorkingBytes=150,
+            memoryHighBytes=None,memoryMaxBytes=None)],
+            'accountQuotas':[dict(user=sys.argv[4],uid=1001,diskUsedBytes=12345,diskMaxBytes=200000000000)]}))
+        sys.exit(0)
     print(json.dumps({'projects':[dict(projectId='file-manager',uid=42001,diskUsedBytes=100,
         diskMaxBytes=130000000000,memoryCurrentBytes=200,memoryWorkingBytes=150,
-        memoryHighBytes=None,memoryMaxBytes=None if sys.argv[3]=='list' else int(sys.argv[7]))]}))
+        memoryHighBytes=None,memoryMaxBytes=None if sys.argv[3]=='list' else int(sys.argv[7]))],
+        'accountQuotas':[dict(user='allison',uid=1001,diskUsedBytes=12345,diskMaxBytes=200000000000)]}))
     sys.exit(0)
 if sys.argv[4] == 'missing':
     print('pi-project-launch: cwd missing', file=sys.stderr)
@@ -102,6 +109,70 @@ async fn project_quotas_read_back_effective_limits_without_a_session() {
         ]
     );
     fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn account_quota_sets_allison_disk_limit_and_lists_it() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let valid = json!({"type":"set_account_quota","id":"account","user":"allison",
+        "diskMaxBytes":199999999999_u64,"memoryHighBytes":123,"memoryMaxBytes":456});
+    for (field, value) in [
+        ("user", json!("osso")),
+        ("user", json!("ALLISON")),
+        ("user", json!("")),
+        ("user", Value::Null),
+        ("user", json!(42)),
+        ("diskMaxBytes", json!(0)),
+        ("diskMaxBytes", Value::Null),
+        ("diskMaxBytes", json!(-1)),
+        ("diskMaxBytes", json!(1.5)),
+        ("diskMaxBytes", json!("200000000000")),
+        ("diskMaxBytes", json!(9_007_199_254_740_992_u64)),
+    ] {
+        let mut invalid = valid.clone();
+        invalid[field] = value;
+        let reply = daemon_request(&mut client, invalid).await;
+        assert_eq!(reply["success"], false, "{reply}");
+        assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
+    }
+    for field in ["user", "diskMaxBytes"] {
+        let mut invalid = valid.clone();
+        invalid.as_object_mut().unwrap().remove(field);
+        let reply = daemon_request(&mut client, invalid).await;
+        assert_eq!(reply["success"], false, "{reply}");
+        assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
+    }
+    assert!(!fixture.path("calls").exists());
+
+    let data = daemon_data(daemon_request(&mut client, valid).await);
+    // Response carries both the existing projects list and the additive
+    // accountQuotas array; the account row is the helper read-back
+    // (200000000000), not the requested 199999999999.
+    assert_eq!(data["projects"][0]["projectId"], "file-manager");
+    assert_eq!(
+        data["accountQuotas"],
+        json!([{"user":"allison","uid":1001,"diskUsedBytes":12345,"diskMaxBytes":200000000000_u64}])
+    );
+
+    let data = daemon_data(daemon_request(&mut client, json!({"type":"list_project_quotas","id":"list"})).await);
+    assert_eq!(data["projects"][0]["projectId"], "file-manager");
+    assert_eq!(
+        data["accountQuotas"],
+        json!([{"user":"allison","uid":1001,"diskUsedBytes":12345,"diskMaxBytes":200000000000_u64}])
+    );
+
+    fixture.stop(&mut server).await;
+    let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
+    let actual: Vec<Value> = calls.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let helper = "/usr/local/libexec/pi-project-quota";
+    assert_eq!(
+        actual,
+        [
+            json!(["-n", helper, "set-account", "allison", "199999999999"]),
+            json!(["-n", helper, "list"])
+        ]
+    );
 }
 
 #[tokio::test]

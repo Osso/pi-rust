@@ -41,7 +41,7 @@ mod move_session;
 #[tokio::test]
 async fn project_quotas_require_local_enabled_administration() {
     let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
-    for command in ["list_project_quotas", "set_project_quota"] {
+    for command in ["list_project_quotas", "set_project_quota", "set_account_quota"] {
         for (linked, host) in [(true, None), (false, Some("other-machine")), (false, None)] {
             let fixture = grant_command_native::Fixture::new(linked, None);
             let mut request = json!({"type":command});
