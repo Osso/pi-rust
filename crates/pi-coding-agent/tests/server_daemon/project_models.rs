@@ -5,7 +5,8 @@ use serde_json::json;
 async fn project_supervisor_refuses_unregistered_senders_without_a_model_catalog() {
     let fixture = RealDaemonFixture::new();
     fixture.set_server_settings(json!({"fileManagerPilot":true}));
-    let (mut server, _client) = fixture.start().await;
+    let (mut server, mut client) = fixture.start().await;
+    daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
     let mut socket = UnixStream::connect(fixture.path("runtime/pi/project-models/supervisor.sock"))
         .await
         .unwrap();
@@ -24,7 +25,8 @@ async fn project_supervisor_refuses_unregistered_senders_without_a_model_catalog
 async fn project_mailbox_rejects_an_unregistered_sender() {
     let fixture = RealDaemonFixture::new();
     fixture.set_server_settings(json!({"fileManagerPilot":true}));
-    let (mut server, _client) = fixture.start().await;
+    let (mut server, mut client) = fixture.start().await;
+    daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
     let mut socket = UnixStream::connect(fixture.path("runtime/pi/project-models/mailbox.sock"))
         .await
         .unwrap();
@@ -63,7 +65,8 @@ async fn project_models_share_only_proxy_inference_and_follow_login_rotation() {
     let url = format!("http://{}/v1", upstream.local_addr().unwrap());
     let config = json!({"providers":{"proxy":{"name":"test proxy","api":"openai-responses","baseUrl":url,"authHeader":true,"headers":{"x-private":"hidden"},"models":[{"id":"gpt-6.3-astra","name":"Astra"},{"id":"second","name":"Other","headers":{"x-private":"hidden"}}]},"unrelated":{"apiKey":"hidden"}}});
     std::fs::write(fixture.path("agent/models.json"), config.to_string()).unwrap();
-    let (mut server, _client) = fixture.start().await;
+    let (mut server, mut client) = fixture.start().await;
+    daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
     let catalog = std::fs::read_to_string(fixture.path("runtime/pi/project-models/models.json")).unwrap();
     assert!(!catalog.contains("hidden") && !catalog.contains("unrelated") && !catalog.contains("127.0.0.1"));
     let config: serde_json::Value = serde_json::from_str(&catalog).unwrap();
