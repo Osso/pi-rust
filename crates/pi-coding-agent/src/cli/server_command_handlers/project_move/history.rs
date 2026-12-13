@@ -357,7 +357,10 @@ mod tests {
         let main_path = root.path().join("sessions/main.jsonl");
         write_transcript(&main_path, "other-id", "/old", None);
         let db = js_string_of(&root.path().join("control.db"));
-        let before: HashSet<_> = fs::read_dir(root.path()).unwrap().map(|e| e.file_name()).collect();
+        let before: HashSet<_> = fs::read_dir(root.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
 
         let result = stage(
             &source,
@@ -366,7 +369,10 @@ mod tests {
             &db,
         );
         assert!(result.is_err());
-        let after: HashSet<_> = fs::read_dir(root.path()).unwrap().map(|e| e.file_name()).collect();
+        let after: HashSet<_> = fs::read_dir(root.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
         assert_eq!(before, after);
     }
 

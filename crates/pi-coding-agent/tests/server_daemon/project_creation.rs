@@ -60,6 +60,7 @@ if a[0]=='adopt':
 assert a[:5]==['books','demo','--','--mode','rpc']
 file=pathlib.Path(a[6]); local=root/file.relative_to('/home/osso/books')
 header=json.loads(local.read_text().splitlines()[0]); assert header['cwd']=='/home/osso/books/demo'
+assert 'Fixture prompt' in local.read_text() and 'Done.' in local.read_text()
 for line in sys.stdin:
     req=json.loads(line)
     print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=dict(sessionId=header['id'],sessionFile=str(file)))),flush=True)
@@ -73,7 +74,8 @@ for line in sys.stdin:
     let mut client = tokio::io::BufReader::new(
         connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await,
     );
-    let request = json!({"type":"start_session","id":"start","cwd":dir,"name":"Test"});
+    fixture.seed_session_in("persisted", &dir);
+    let request = json!({"type":"start_session","id":"start","cwd":dir,"resumeSessionId":"persisted"});
     let session = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
     let mut req = json!({"id":"preview","type":"preview_project_move","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"create":false,"projectId":"books"});
     let data = daemon_data(daemon_request(&mut client, req.clone()).await);

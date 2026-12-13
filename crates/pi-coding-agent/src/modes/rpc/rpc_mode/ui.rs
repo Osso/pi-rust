@@ -358,7 +358,7 @@ pub(super) fn parse_dialog_confirm(response: &JsValue) -> Result<bool, JsString>
     }
 }
 
-fn parse_dialog_questions(response: &JsValue) -> Result<ExtensionUiQuestionsResult, JsString> {
+pub(super) fn parse_dialog_questions(response: &JsValue) -> Result<ExtensionUiQuestionsResult, JsString> {
     match response.get("answers").and_then(JsValue::as_object) {
         Some(answers) => {
             let images: Vec<crate::core::session_control_db::QuestionAnswerImage> = match response.get("images") {

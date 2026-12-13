@@ -298,7 +298,7 @@ fn question_dialog_rejects_invalid_answer_images() {
         let error = parse_dialog_questions(&response(images)).expect_err(label);
         assert!(
             error.to_utf8().unwrap().contains("image"),
-            "{label}: error must name the image failure, got {error}"
+            "{label}: error must name the image failure, got {error:?}"
         );
     }
 

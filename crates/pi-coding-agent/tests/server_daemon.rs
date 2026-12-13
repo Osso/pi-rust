@@ -117,9 +117,12 @@ impl RealDaemonFixture {
     }
 
     fn seed_ended_session(&self, session_id: &str) -> std::path::PathBuf {
+        self.seed_session_in(session_id, &self.path("work"))
+    }
+
+    fn seed_session_in(&self, session_id: &str, cwd: &Path) -> std::path::PathBuf {
         use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, write_session_metadata};
         use serde_json::json;
-        let cwd = self.path("work");
         let path = self.path(&format!("state/sessions/{session_id}.jsonl"));
         let now = pi_coding_agent::utils::iso_time::now_iso_string();
         let millis = pi_js_compat::date::date_parse_millis(&now).unwrap();
