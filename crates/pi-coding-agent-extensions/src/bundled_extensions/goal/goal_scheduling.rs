@@ -185,6 +185,19 @@ fn wait_wake_evidence(result: &AgentToolResult) -> Result<Value, HandlerError> {
     Ok(Value::Object(evidence))
 }
 
+/// A `wait_agent` result with no content and no wake details (`{}` or absent);
+/// nothing woke the goal, so it is not a genuine wake.
+fn is_empty_wait_result(result: &AgentToolResult) -> bool {
+    if !result.content.is_empty() {
+        return false;
+    }
+    match &result.details {
+        None => true,
+        Some(Value::Object(details)) => details.is_empty(),
+        Some(_) => false,
+    }
+}
+
 fn session_id(ctx: &ExtensionContext) -> Result<JsString, HandlerError> {
     let session = ctx.session_manager()?;
     Ok(session.get_session_id())
@@ -616,6 +629,10 @@ where
                 if let Err(error) = (callbacks.on_review_scheduled)(&scheduled.review_at) {
                     report(&scheduler.inner.options, error, ctx);
                 }
+            } else {
+                // A successful exit owns its controller: genuine wakes claim it,
+                // aborted/epoch exits clear it, and the empty-wait exit reaches here.
+                scheduler.release_wait_controller(&session_id, &controller);
             }
         });
         Ok(())
@@ -664,6 +681,9 @@ where
                 &result.details,
                 Some(Value::Object(details)) if details.get("timedOut") == Some(&Value::Bool(true))
             );
+            if is_empty_wait_result(&result) {
+                return Ok(());
+            }
             if !timed_out {
                 break result;
             }

@@ -107,6 +107,106 @@ async fn goal_scheduling_repeats_timed_out_wait_until_deadline() {
     scheduler.clear_all();
 }
 
+#[tokio::test(start_paused = true)]
+async fn goal_scheduling_empty_wait_result_releases_wait_and_keeps_deadline_review() {
+    let directory = tempfile::tempdir().unwrap();
+    let cwd = directory.path().to_str().unwrap();
+    let (mut runner, api) = scheduler_runner(cwd, "scheduler").await;
+    let wait_calls = Arc::new(AtomicUsize::new(0));
+    let events = Arc::new(Mutex::new(Vec::<String>::new()));
+    let tools = events.clone();
+    let wait_count = Arc::clone(&wait_calls);
+    let mut actions = support::actions();
+    actions.call_tool = Arc::new(move |name, _, _, _| {
+        tools.lock().unwrap().push(name.clone());
+        let is_wait = name == "wait_agent";
+        if is_wait {
+            wait_count.fetch_add(1, Ordering::SeqCst);
+        }
+        Box::pin(async move {
+            Ok(AgentToolResult {
+                content: Vec::new(),
+                // Listing reports an active agent so the scheduler enters the wait.
+                // Every wait_agent stub returns no content and {} details.
+                details: Some(if is_wait { json!({}) } else { json!({"activeCount": 1}) }),
+                is_error: None,
+                terminate: None,
+            })
+        })
+    });
+    runner.bind_core(actions, support::context_actions(), None).unwrap();
+    let review_events = events.clone();
+    let apply_events = events.clone();
+    let scheduler = create_goal_scheduler(GoalSchedulingOptions {
+        pi: api.lock().unwrap().take().unwrap(),
+        review_goal: Arc::new(move |_, _, _, _| {
+            review_events.lock().unwrap().push("review".into());
+            Box::pin(async { Ok(()) })
+        }),
+        apply_decision: Arc::new(move |_, _, _, _| {
+            apply_events.lock().unwrap().push("apply".into());
+            Box::pin(async { Ok(()) })
+        }),
+        is_same_running_goal: Arc::new(|_, _: ()| Ok(true)),
+        report_error: Arc::new(|_, _| {}),
+    });
+    let ctx = runner.create_context();
+    let session_id = ctx.session_manager().unwrap().get_session_id();
+    let waiting = events.clone();
+    let woke = events.clone();
+    scheduler
+        .wait_for_agents_or_schedule_review(
+            ctx.clone(),
+            (),
+            Vec::new(),
+            GoalWaitCallbacks {
+                on_agent_wait: Arc::new(move |_| {
+                    waiting.lock().unwrap().push("waiting".into());
+                    Ok(())
+                }),
+                on_agent_wake: Arc::new(move || {
+                    woke.lock().unwrap().push("wake".into());
+                    Ok(())
+                }),
+                on_review_scheduled: Arc::new(|_| Ok(())),
+            },
+        )
+        .await
+        .unwrap();
+    yield_scheduler(8).await;
+    assert_eq!(
+        wait_calls.load(Ordering::SeqCst),
+        1,
+        "an empty wait_agent result must not poll wait_agent again"
+    );
+    assert!(
+        scheduler.has_scheduled_work(&session_id),
+        "the original 55-minute review timer must remain scheduled after the empty wait exits"
+    );
+    assert!(
+        !events.lock().unwrap().contains(&"wake".to_owned()),
+        "an empty wait_agent result must not be treated as a genuine wake"
+    );
+    assert!(!events.lock().unwrap().contains(&"review".to_owned()));
+    tokio::time::advance(std::time::Duration::from_secs(50 * 60)).await;
+    yield_scheduler(8).await;
+    assert_eq!(
+        wait_calls.load(Ordering::SeqCst),
+        1,
+        "an empty wait_agent result must not poll wait_agent again"
+    );
+    assert!(!events.lock().unwrap().contains(&"review".to_owned()));
+    tokio::time::advance(std::time::Duration::from_secs(5 * 60)).await;
+    yield_scheduler(8).await;
+    assert_eq!(
+        wait_calls.load(Ordering::SeqCst),
+        1,
+        "an empty wait_agent result must not poll wait_agent again"
+    );
+    assert!(events.lock().unwrap().ends_with(&["review".into(), "apply".into()]));
+    scheduler.clear_all();
+}
+
 async fn yield_scheduler(turns: usize) {
     for _ in 0..turns {
         tokio::task::yield_now().await;
