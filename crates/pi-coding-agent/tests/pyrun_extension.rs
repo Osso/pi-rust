@@ -317,6 +317,17 @@ async fn assert_builtin_command_dispatch(
     .unwrap()
     .expect("handled");
     assert_eq!(result, json!({"name": "goal", "args": "status"}));
+    let result = dispatcher(
+        PiRequest {
+            method: "commands.run".into(),
+            params: json!({"name":"grants","args":"list"}),
+        },
+        ctx.clone(),
+        None,
+        None,
+    )
+    .await;
+    assert!(result.unwrap_err().to_string().contains("interactive"));
 
     let result = dispatcher(
         PiRequest {

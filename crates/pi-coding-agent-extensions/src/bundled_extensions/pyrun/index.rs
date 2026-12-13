@@ -159,6 +159,11 @@ pub fn create_pyrun_pi_dispatcher(pi: &ExtensionApi, options: &PyrunExtensionOpt
             }
             if request.method == "commands.run" {
                 let (name, args) = normalize_command_run_params(Some(&request.params))?;
+                if name == "grants" {
+                    return Err(HandlerError::new(
+                        "/grants requires an interactive selector; open it in Pi instead of Pyrun",
+                    ));
+                }
                 return pi.call_command(name, Some(args)).await;
             }
             if let Some(result) =

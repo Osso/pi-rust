@@ -4,6 +4,8 @@ A named Pyrun evaluation keeps Python context for a Pi session, `session_id` and
 
 ## What it must do
 
+- [x] Reject `pi.commands.run("grants", ...)` before opening the interactive grant selector. Leave the user’s `/grants` command available.
+
 ### Session identity and lifetime
 
 - [x] Key the shared proxy by persisted session path, runner command and arguments; exclude environment, session name and cwd from the proxy key.
