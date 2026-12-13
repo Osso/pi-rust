@@ -107,10 +107,7 @@ fn session_info_displays_grouped_fractional_tokens_with_js_rounding() {
 #[test]
 fn interactive_temp_consumers_use_changed_tmpdir() {
     use std::os::unix::fs::PermissionsExt;
-    let fixture = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../pi-coding-agent/tests/fixtures/tmpdir_consumers.py"
-    ));
+    let fixture = fixture_package().join("tests/fixtures/tmpdir_consumers.py");
     for operation in ["powershell", "image", "share", "editor"] {
         let sandbox = tempfile::tempdir().unwrap();
         let before = sandbox.path().join("before");
@@ -121,7 +118,7 @@ fn interactive_temp_consumers_use_changed_tmpdir() {
         }
         for program in ["wl-paste", "xclip", "wslpath", "gh", "editor"] {
             let target = bin.join(program);
-            std::fs::copy(fixture, &target).unwrap();
+            std::fs::copy(&fixture, &target).unwrap();
             std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
         }
         let path = std::env::join_paths(
