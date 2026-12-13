@@ -51,6 +51,7 @@ fn open_editor(fixture: &Fixture, child: &mut pty::PtyChild) -> PathBuf {
     child.wait_for("signal draft", TIMEOUT);
     child.write_input("\x07");
     let draft = PathBuf::from(read_written_file(&fixture.work.join("editor-draft"), child));
+    assert_eq!(draft.parent(), Some(fixture._temp.path()));
     let content = std::fs::read_to_string(&draft).expect("draft file exists while the editor is open");
     assert_eq!(content, "signal draft");
     let mode = std::fs::metadata(&draft).expect("draft metadata").permissions().mode() & 0o777;

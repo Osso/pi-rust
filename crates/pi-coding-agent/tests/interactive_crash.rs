@@ -67,6 +67,7 @@ fn fixture() -> Fixture {
 fn agent_environment(fixture: &Fixture) -> Vec<(String, String)> {
     vec![
         ("HOME".to_owned(), fixture.home.display().to_string()),
+        ("TMPDIR".to_owned(), fixture._temp.path().display().to_string()),
         ("PI_PACKAGE_DIR".to_owned(), fixture.package_dir.display().to_string()),
         (
             "PI_CODING_AGENT_DIR".to_owned(),
@@ -209,10 +210,11 @@ fn external_editor_read_failure_is_reported_and_tui_continues() {
     );
     child.write_input("\x07");
     child.wait_for("Launching external editor:", Duration::from_secs(20));
-    child.wait_for(
-        "Error: ENOENT: no such file or directory, open '",
-        Duration::from_secs(20),
-    );
+    // A long sandbox path wraps onto the next terminal row.
+    let error = "Error: ENOENT: no such file or directory, open";
+    child.wait_for(error, Duration::from_secs(20));
+    let draft = format!("'{}/pi-editor-", fixture._temp.path().display());
+    child.wait_for(&draft, Duration::from_secs(20));
     let text = child.output();
     let launch = text
         .find("Launching external editor:")
@@ -221,9 +223,8 @@ fn external_editor_read_failure_is_reported_and_tui_continues() {
         .find("\x1b[?2004h")
         .map(|offset| launch + offset)
         .expect("TUI restarts after external editor exits");
-    let reported = text
-        .find("Error: ENOENT: no such file or directory, open '")
-        .expect("read error appears in chat");
+    let reported = text.find(error).expect("read error appears in chat");
+    assert!(text[reported..].contains(&draft));
     assert!(launch < restarted, "TUI restart follows editor exit");
     assert!(restarted < reported, "the error appears after TUI restart");
 
