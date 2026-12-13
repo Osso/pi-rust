@@ -128,7 +128,7 @@ fn enqueue(db: JsString, project: &str, mail: Mail) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::core::session_control_db::{
-        register_temporary_runtime_mailbox_waiter, take_runtime_mailbox_messages_for_delivery,
+        register_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
     };
 
     #[test]
@@ -139,7 +139,7 @@ mod tests {
             session_id: "host".into(),
             agent_id: None,
         };
-        let unregister = register_temporary_runtime_mailbox_waiter(&db, &recipient).unwrap();
+        register_runtime_mailbox_listener(&db, &recipient, std::process::id(), None, Default::default()).unwrap();
         let mail = Mail {
             sender_session_id: "original".into(),
             recipient_session_id: recipient.session_id.clone(),
@@ -148,7 +148,6 @@ mod tests {
         };
         enqueue(db.clone(), "world-of-osso", mail).unwrap();
         let messages = take_runtime_mailbox_messages_for_delivery(&db, &recipient, |_| Ok(true), 2).unwrap();
-        unregister().unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].sender.session_id, "original");
         assert_eq!(messages[0].kind, RuntimeMailboxMessageKind::Message);
