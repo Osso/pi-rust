@@ -30,6 +30,12 @@ async fn context_usage_reads_the_anchor_without_copying_history() {
     assert_eq!(usage.tokens, 25_001.0);
     eprintln!("context usage peak growth: {growth} KiB");
     assert!(growth < 8192, "context lookup copied history: {growth} KiB");
+    let measure = crate::peak_memory::measure_growth_kib();
+    let reply = fixture.session.get_last_assistant_text();
+    let growth = measure();
+    assert_eq!(reply, Some("usage anchor".into()));
+    eprintln!("last reply peak growth: {growth} KiB");
+    assert!(growth < 8192, "last reply lookup copied history: {growth} KiB");
     fixture.session.dispose();
 }
 

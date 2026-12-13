@@ -460,13 +460,15 @@ impl AgentSession {
 
     /// Text content of the last assistant message.
     pub fn get_last_assistant_text(&self) -> Option<JsString> {
-        let last_assistant_text = self.messages().into_iter().rev().find_map(|message| {
-            let AgentMessage::Assistant(assistant) = message else {
-                return None;
-            };
-            let text = get_assistant_message_text(&assistant);
-            let is_public_reply = assistant.stop_reason == StopReason::Stop || !text.trim().is_empty();
-            is_public_reply.then_some(text)
+        let last_assistant_text = self.inner.agent.read_messages(|messages| {
+            messages.iter().rev().find_map(|message| {
+                let AgentMessage::Assistant(assistant) = message else {
+                    return None;
+                };
+                let text = get_assistant_message_text(assistant);
+                let is_public_reply = assistant.stop_reason == StopReason::Stop || !text.trim().is_empty();
+                is_public_reply.then_some(text)
+            })
         })?;
         let trimmed = last_assistant_text.trim();
         (!trimmed.is_empty()).then(|| trimmed.to_owned())
