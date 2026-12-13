@@ -43,6 +43,8 @@ pub mod tool_renderer;
 #[path = "tool_renderers.rs"]
 pub mod tool_renderers;
 
+#[path = "support/package_themes.rs"]
+mod package_themes;
 #[path = "support/render_theme.rs"]
 mod render_theme;
 

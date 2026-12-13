@@ -12,6 +12,8 @@ use std::time::Duration;
 use pi_coding_agent::modes::interactive::{is_dead_terminal_error, terminal_error_message};
 
 use crate::shared_executable_script as executable_script;
+#[path = "support/package_themes.rs"]
+mod package_themes;
 #[path = "support/passwd_failure.rs"]
 mod passwd_failure;
 #[path = "support/pty.rs"]
@@ -50,10 +52,7 @@ fn fixture() -> Fixture {
         r#"{"name":"@earendil-works/pi-coding-agent","version":"0.84.1"}"#,
     )
     .expect("package.json");
-    copy_directory(
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("theme"),
-        &package_dir.join("theme"),
-    );
+    crate::package_themes::install(&package_dir);
     Fixture {
         _temp: temp,
         work,
@@ -61,14 +60,6 @@ fn fixture() -> Fixture {
         state_dir,
         home,
         package_dir,
-    }
-}
-
-fn copy_directory(source: &Path, target: &Path) {
-    std::fs::create_dir_all(target).expect("theme directory");
-    for entry in std::fs::read_dir(source).expect("theme entries") {
-        let entry = entry.expect("theme entry");
-        std::fs::copy(entry.path(), target.join(entry.file_name())).expect("theme file copy");
     }
 }
 

@@ -75,10 +75,7 @@ impl Fixture {
             r#"{"name":"@earendil-works/pi-coding-agent","version":"0.84.1"}"#,
         )
         .expect("write package.json");
-        copy_directory(
-            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("theme"),
-            &self.package_dir.join("theme"),
-        );
+        crate::package_themes::install(&self.package_dir);
     }
 
     fn write_settings(&self) {
@@ -153,14 +150,6 @@ impl Fixture {
 
 fn path_string(path: &Path) -> String {
     path.to_str().expect("fixture path is UTF-8").to_owned()
-}
-
-fn copy_directory(source: &Path, target: &Path) {
-    std::fs::create_dir_all(target).expect("create package theme directory");
-    for entry in std::fs::read_dir(source).expect("read package theme directory") {
-        let entry = entry.expect("read package theme entry");
-        std::fs::copy(entry.path(), target.join(entry.file_name())).expect("copy package theme asset");
-    }
 }
 
 async fn read_provider_request(stream: TcpStream) -> io::Result<(TcpStream, Value)> {
