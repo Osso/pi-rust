@@ -69,6 +69,16 @@ async fn dispatch_lifecycle_info(
     Ok(Some(response))
 }
 
+fn registered_remote_tool(session: &AgentSession) -> Result<bool, CallbackError> {
+    let Some(path) = session.session_manager().get_session_file().cloned() else {
+        return Ok(false);
+    };
+    let db = crate::cli::server_worker::control_db_path().map_err(|e| CallbackError::from(e.message().clone()))?;
+    crate::core::session_control_db::tool_session_caller(&db, &path)
+        .map(|caller| caller.is_some())
+        .map_err(|e| CallbackError::from(e.message().clone()))
+}
+
 async fn call_tool_response(
     command: &JsValue,
     session: &AgentSession,
@@ -86,12 +96,13 @@ async fn call_tool_response(
         .to_utf8()
         .map_err(|error| CallbackError::from(error.to_string()))?;
     let call = session.call_active_tool(&tool_name, params, Some(signal), Some(call_id.to_owned()));
-    let result = if command.get("remoteComputerUse") == Some(&JsValue::Bool(true)) {
-        crate::core::extensions::types::with_remote_input(call).await
-    } else {
-        call.await
-    }
-    .map_err(|error| CallbackError::from(error.message))?;
+    let result =
+        if command.get("remoteComputerUse") == Some(&JsValue::Bool(true)) && registered_remote_tool(session)? {
+            crate::core::extensions::types::with_remote_input(call).await
+        } else {
+            call.await
+        }
+        .map_err(|error| CallbackError::from(error.message))?;
     Ok(success_response(command, pi_js_compat::js_json!({"result": result})))
 }
 

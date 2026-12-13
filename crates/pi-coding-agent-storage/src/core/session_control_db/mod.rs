@@ -27,7 +27,7 @@ mod session_roots;
 mod sessions;
 pub use session_roots::{
     SessionIdentity, read_foreign_root_state, read_server_runner_identities, read_session_identity,
-    read_session_root_ref, register_server_session,
+    read_session_root_ref, register_server_session, tool_session_caller,
 };
 mod user_questions;
 

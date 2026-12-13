@@ -625,6 +625,33 @@ async fn remote_tool_input_requires_both_grants_on_each_call() {
 }
 
 #[tokio::test]
+async fn remote_input_is_off_for_an_unrelated_caller() {
+    use pi_coding_agent::cli::server_remote_grants::{Grantee, RemoteGrantStore};
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let (mut server, _local, mut hub) = start_grant_test_spoke(&fixture, Some(true)).await;
+    let store = RemoteGrantStore::new(fixture.path("agent"));
+    let token = store
+        .issue_remote_grant(&Grantee {
+            host_id: "fake-hub".into(),
+            session_id: "parent".into(),
+        })
+        .unwrap();
+    let fields = json!({"client":"operator","toolSession":true,"grant":token,"caller":{"hostId":"fake-hub","sessionId":"unrelated","agentId":"main"}});
+    let session = daemon_data(grant_test_start(&mut hub, &fixture.path("work"), fields).await)["session"].clone();
+    daemon_data(daemon_request(&mut hub,json!({"client":"operator","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"})).await);
+    let rpc = json!({"client":"operator","id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","remoteComputerUse":true,"toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
+    let data = daemon_data(daemon_request(&mut hub, rpc).await);
+    assert!(
+        data["response"]["data"]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("permission=off")
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn native_gap_remote_tool_revocation_denies_new_writes_not_dispatched_work() {
     use pi_coding_agent::cli::server_remote_grants::{Grantee, RemoteGrantStore};
     use serde_json::json;

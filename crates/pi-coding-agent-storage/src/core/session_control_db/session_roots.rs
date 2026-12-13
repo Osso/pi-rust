@@ -127,6 +127,10 @@ pub fn register_server_session(
     })
 }
 
+pub fn tool_session_caller(db_path: &JsString, path: &JsString) -> Result<Option<String>, ControlDbError> {
+    with_control_db(db_path, |db| read_tool_session_caller(db, &encode_node_utf8(path)))
+}
+
 /// The `pi-host://` caller stored for the tool session at `session_path`, if any.
 pub(crate) fn read_tool_session_caller(db: &Connection, session_path: &str) -> Result<Option<String>, ControlDbError> {
     Ok(db

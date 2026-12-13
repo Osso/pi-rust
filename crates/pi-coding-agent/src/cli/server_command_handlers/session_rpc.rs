@@ -164,6 +164,22 @@ async fn remote_input_allowed(context: &CommandContext<'_>, worker: &SharedWorke
     let Some(grantee) = store.issued_grantee(&hash).map_err(|e| e.to_string())? else {
         return Ok(false);
     };
+    let path = worker
+        .lock()
+        .expect("worker state lock")
+        .session_path
+        .clone()
+        .ok_or("Missing tool session path")?;
+    let db = control_db_path().map_err(|e| e.message().clone())?;
+    let caller = crate::core::session_control_db::tool_session_caller(&db, &path).map_err(|e| e.message().clone())?;
+    let prefix = format!(
+        "pi-host://{}/{}/",
+        encode_node_utf8(&grantee.host_id),
+        encode_node_utf8(&grantee.session_id)
+    );
+    if !caller.is_some_and(|caller| caller.starts_with(&prefix)) {
+        return Ok(false);
+    }
     let Some(hub) = context.state.hub_request.lock().expect("hub request lock").clone() else {
         return Ok(false);
     };
