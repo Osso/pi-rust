@@ -165,18 +165,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
     .expect("worker closed stdin");
 
     let worker = Arc::new(Mutex::new(Worker {
-        child: None,
         stdin: Some(Arc::new(AsyncMutex::new(stdin))),
-        session_id: "s1".into(),
-        session_path: None,
-        cwd: "/tmp".into(),
-        name: None,
-        runtime_instance_id: "runtime-1".into(),
-        turn: fixture_idle_turn(),
-        sequence: 0,
-        request_number: 0,
-        pending: IndexMap::new(),
-        clients: Vec::new(),
         direct_questions: IndexMap::from([(
             JsString::from("q1"),
             DirectQuestion {
@@ -189,17 +178,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
                 supervisor_escalated: false,
             },
         )]),
-        pending_dialogs: IndexMap::new(),
-        answered_direct_questions: IndexMap::new(),
-        stderr: JsString::default(),
-        tool_session: false,
-        tool_owner: None,
-        project_worker: false,
-        remote_tool_grant_hash: None,
-        spawn_error: false,
-        pid: None,
-        process_identity: None,
-        message_updates: Default::default(),
+        ..worker_state(WorkerSetup::Control)
     }));
     let workers = Arc::new(Mutex::new(IndexMap::from([("s1".into(), Arc::clone(&worker))])));
     let (client, responses) = response_recording_client();
