@@ -95,6 +95,7 @@ pub struct ServerState {
     /// `server.allowRemoteExecution`; false requires a grant for hub-link tool or sub-agent starts.
     pub allow_remote_execution: bool,
     pub file_manager_pilot: bool,
+    pub authsudo_proof: Option<super::server_authsudo_proof::AuthsudoProof>,
     /// Executable path resolved at daemon startup, before the binary can be replaced.
     pub default_worker_executable: std::path::PathBuf,
     pub worker_executables: IndexMap<JsString, std::path::PathBuf>,

@@ -20,7 +20,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
 use super::server_attest::{ProcessRequest, WorkerSnapshot, bind_listener, resolve_process, worker_snapshot};
-use super::server_command::{DirectQuestion, PublishUpdates, ServerState};
+use super::server_command::{CommandContext, DirectQuestion, PublishUpdates, ServerState};
 use super::server_question_handlers::direct_answered_summary;
 use super::server_question_utils::direct_question_summary;
 
@@ -35,6 +35,7 @@ const MAX_TIMEOUT_SECS: u64 = 600;
 static APPROVALS: LazyLock<Mutex<IndexMap<JsString, Approval>>> = LazyLock::new(Default::default);
 
 struct Approval {
+    authsudo: bool,
     session_id: JsString,
     question: DirectQuestion,
     text: JsString,
@@ -66,6 +67,7 @@ enum Ended {
 }
 
 struct Approver {
+    authd_uid: u32,
     /// Peer uids that may ask: root (authd) and the `secrets-broker` user when it exists.
     peer_uids: Vec<u32>,
     db: JsString,
@@ -132,6 +134,7 @@ pub(super) fn launch(state: &Arc<ServerState>) {
         }
     };
     let approver = Approver {
+        authd_uid: ROOT_UID,
         peer_uids,
         db,
         workers: worker_snapshot(Arc::clone(state)),
@@ -147,10 +150,12 @@ pub(super) fn question_summaries() -> Vec<JsObject> {
         .expect("approval prompts lock")
         .iter()
         .map(|(question_id, approval)| {
-            approval
+            let mut summary = approval
                 .resolved
                 .clone()
-                .unwrap_or_else(|| direct_question_summary(question_id, &approval.session_id, &approval.question))
+                .unwrap_or_else(|| direct_question_summary(question_id, &approval.session_id, &approval.question));
+            approval.mark_source(&mut summary);
+            summary
         })
         .collect()
 }
@@ -158,18 +163,49 @@ pub(super) fn question_summaries() -> Vec<JsObject> {
 /// Resolves an approval prompt from an `answer_question` frame; `None` when `question_id` is not one.
 pub(super) fn resolve(
     question_id: &JsString,
-    frame: &JsObject,
+    context: &CommandContext<'_>,
 ) -> Option<Result<JsObject, (&'static str, &'static str)>> {
     let mut approvals = APPROVALS.lock().expect("approval prompts lock");
     let approval = approvals.get_mut(question_id)?;
-    Some(approval.resolve(question_id, frame))
+    Some(approval.resolve(question_id, context))
 }
 
 impl Approval {
-    fn resolve(&mut self, question_id: &JsString, frame: &JsObject) -> Result<JsObject, (&'static str, &'static str)> {
-        let Some((decision, summary)) = self.read_decision(question_id, frame) else {
+    fn mark_source(&self, summary: &mut JsObject) {
+        if self.authsudo {
+            summary.insert("authsudo".into(), JsValue::Bool(true));
+        }
+    }
+
+    fn resolve(
+        &mut self,
+        question_id: &JsString,
+        context: &CommandContext<'_>,
+    ) -> Result<JsObject, (&'static str, &'static str)> {
+        let Some((decision, mut summary)) = self.read_decision(question_id, context.frame) else {
             return Err(("invalid_request", "Answer with one of the approval options, or cancel"));
         };
+        if self.authsudo
+            && let Some(proof) = &context.state.authsudo_proof
+        {
+            let choice = match &decision {
+                Decision::Chosen(value) if value == "cancelled" => {
+                    return Err(("invalid_request", "Reserved cancellation option"));
+                }
+                Decision::Chosen(value) => value.to_utf8_lossy(),
+                Decision::Cancelled => "cancelled".to_owned(),
+            };
+            let intent = super::server_authsudo_proof::Intent {
+                action: "",
+                session: &self.session_id.to_utf8_lossy(),
+                question: &question_id.to_utf8_lossy(),
+                decision: &choice,
+            };
+            if context.client.lock().expect("client lock").via_hub_link || !proof.accepts(context, intent) {
+                return Err(("not_allowed", "A fresh authsudo signature is required"));
+            }
+        }
+        self.mark_source(&mut summary);
         let Some(decide) = self.decide.take() else {
             return Err(("already_resolved", "The approval is no longer pending"));
         };
@@ -202,10 +238,11 @@ async fn serve(listener: UnixListener, approver: Arc<Approver>) {
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
-                Ok((stream, _)) if is_approval_peer(&stream, &approver.peer_uids) => {
-                    clients.spawn(serve_client(stream, Arc::clone(&approver)));
+                Ok((stream, _)) => {
+                    if let Some(uid) = approval_peer(&stream, &approver.peer_uids) {
+                        clients.spawn(serve_client(stream, Arc::clone(&approver), uid == approver.authd_uid));
+                    }
                 }
-                Ok(_) => {}
                 Err(error) => {
                     eprintln!("pi server: approval accept failed: {error}");
                     return;
@@ -216,23 +253,23 @@ async fn serve(listener: UnixListener, approver: Arc<Approver>) {
     }
 }
 
-fn is_approval_peer(stream: &UnixStream, peer_uids: &[u32]) -> bool {
+fn approval_peer(stream: &UnixStream, peer_uids: &[u32]) -> Option<u32> {
     match rustix::net::sockopt::socket_peercred(stream) {
-        Ok(peer) if peer_uids.contains(&peer.uid.as_raw()) => true,
+        Ok(peer) if peer_uids.contains(&peer.uid.as_raw()) => Some(peer.uid.as_raw()),
         Ok(peer) => {
             eprintln!("pi server: approval refused for uid {}", peer.uid.as_raw());
-            false
+            None
         }
         Err(error) => {
             eprintln!("pi server: approval peer check failed: {error}");
-            false
+            None
         }
     }
 }
 
-async fn serve_client(mut stream: UnixStream, approver: Arc<Approver>) {
+async fn serve_client(mut stream: UnixStream, approver: Arc<Approver>, authsudo: bool) {
     let reply = match read_request(&mut stream).await {
-        Some(request) => ask(&mut stream, request, &approver).await,
+        Some(request) => ask(&mut stream, request, &approver, authsudo).await,
         None => Some(json!({"status":"error"})),
     };
     let Some(reply) = reply else { return };
@@ -257,8 +294,8 @@ async fn read_request(stream: &mut UnixStream) -> Option<ApprovalRequest> {
 }
 
 /// Shows the prompt until a decision, the timeout or the broker's disconnect; `None` means no reply.
-async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Approver) -> Option<Value> {
-    let session_id = match attested_session(&request, approver).await {
+async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Approver, authsudo: bool) -> Option<Value> {
+    let session_id = match attested_session(&request, approver, authsudo).await {
         Ok(session_id) => session_id,
         Err(reply) => return Some(reply),
     };
@@ -267,7 +304,7 @@ async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Appro
         return Some(json!({"status":"error"}));
     };
     let timeout = Duration::from_secs(request.timeout_secs);
-    let (question_id, mut decided) = register(session_id, format!("approval-{dialog_id}").into(), request);
+    let (question_id, mut decided) = register(session_id, format!("approval-{dialog_id}").into(), request, authsudo);
     (approver.publish)();
     let mut byte = [0];
     let ended = tokio::select! {
@@ -286,7 +323,7 @@ async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Appro
     reply
 }
 
-async fn attested_session(request: &ApprovalRequest, approver: &Approver) -> Result<JsString, Value> {
+async fn attested_session(request: &ApprovalRequest, approver: &Approver, authsudo: bool) -> Result<JsString, Value> {
     let process = ProcessRequest {
         pid: request.pid,
         start_time: request.start_time,
@@ -297,6 +334,16 @@ async fn attested_session(request: &ApprovalRequest, approver: &Approver) -> Res
     let attested = tokio::task::spawn_blocking(move || resolve_process(process, &db, &host, &workers))
         .await
         .map_err(|_| json!({"status":"error"}))?;
+    if authsudo && attested["status"] == "known" {
+        let local = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+        if attested["state"] != "active"
+            || !attested["rootRef"]
+                .as_str()
+                .is_some_and(|root| root.starts_with(&format!("{local}/")))
+        {
+            return Err(json!({"status":"error"}));
+        }
+    }
     match (attested["status"].as_str(), attested["sessionId"].as_str()) {
         (Some("known"), Some(session_id)) => Ok(session_id.into()),
         (Some("unknown"), _) => Err(json!({"status":"unknown"})),
@@ -308,6 +355,7 @@ fn register(
     session_id: JsString,
     dialog_id: JsString,
     request: ApprovalRequest,
+    authsudo: bool,
 ) -> (JsString, oneshot::Receiver<Decision>) {
     let text = JsString::from(format!("{}\n\n{}", request.message, request.detail));
     let options = request.options.into_iter().map(JsString::from).collect::<Vec<_>>();
@@ -324,6 +372,7 @@ fn register(
     let question_id = super::server_worker::question_key(&session_id, &dialog_id);
     let (decide, decided) = oneshot::channel();
     let approval = Approval {
+        authsudo,
         session_id,
         question,
         text,
@@ -369,6 +418,7 @@ fn closing_reply(question_id: &JsString, ended: Ended, decided: &mut oneshot::Re
 #[cfg(test)]
 pub(super) fn serve_test_approvals(name: &str, db: JsString, state: &Arc<ServerState>) -> tokio::task::JoinHandle<()> {
     let approver = Approver {
+        authd_uid: rustix::process::getuid().as_raw(),
         peer_uids: vec![rustix::process::getuid().as_raw()],
         db,
         workers: worker_snapshot(Arc::clone(state)),

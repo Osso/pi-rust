@@ -9,6 +9,9 @@ use pi_js_compat::js_json::{JsValue, parse_lossless, stringify_lossless};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
+#[cfg(target_os = "linux")]
+#[path = "server_daemon/authsudo_proof.rs"]
+mod authsudo_proof;
 #[path = "server_daemon/computer_use.rs"]
 mod computer_use;
 #[path = "server_daemon/control_db_writer.rs"]

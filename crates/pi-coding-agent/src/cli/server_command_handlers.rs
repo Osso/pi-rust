@@ -222,6 +222,9 @@ fn handle_hello(context: &CommandContext<'_>) -> Result<(), JsString> {
     let mut data = JsObject::new();
     data.insert("version".into(), JsValue::Number(PROTOCOL_VERSION as f64));
     data.insert("hostId".into(), JsValue::String(server_host_id()));
+    if context.state.authsudo_proof.is_some() {
+        data.insert("authsudoProofRequired".into(), JsValue::Bool(true));
+    }
     data.insert(
         "home".into(),
         JsValue::String(pi_js_compat::node_os::homedir().map_err(|error| error.message)?),

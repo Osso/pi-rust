@@ -120,6 +120,7 @@ fn state() -> ServerState {
         hub: Arc::new(Mutex::new(None)),
         allow_remote_execution: false,
         file_manager_pilot: false,
+        authsudo_proof: None,
         default_worker_executable: std::env::current_exe().unwrap(),
         worker_executables: Default::default(),
         hub_request: Mutex::new(None),

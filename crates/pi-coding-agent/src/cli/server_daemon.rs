@@ -94,6 +94,7 @@ use tool_owners::tool_owner_timer;
 use updates::{UPDATE_INTERVAL, create_update_publisher, update_timer};
 
 struct ServerSettings {
+    authsudo_proof: Option<super::server_authsudo_proof::AuthsudoProof>,
     file_manager_pilot: bool,
     worker_executables: IndexMap<JsString, PathBuf>,
     hub: Option<JsString>,
@@ -211,6 +212,7 @@ fn initialize_server_state(
         hub,
         default_worker_executable,
         file_manager_pilot: settings.file_manager_pilot,
+        authsudo_proof: settings.authsudo_proof.clone(),
         worker_executables: settings.worker_executables.clone(),
         allow_remote_execution: settings.allow_remote_execution,
         hub_request: Mutex::new(None),
@@ -346,6 +348,9 @@ fn load_server_settings() -> Result<ServerSettings, JsString> {
     let hub_command = load_server_hub_command(server)?;
     let federation = parse_federation_settings(global.get("server").unwrap_or(&JsValue::Null))?;
     Ok(ServerSettings {
+        authsudo_proof: super::server_authsudo_proof::AuthsudoProof::read(
+            global.get("server").and_then(|s| s.get("authsudoPublicKey")),
+        )?,
         file_manager_pilot,
         worker_executables,
         hub,

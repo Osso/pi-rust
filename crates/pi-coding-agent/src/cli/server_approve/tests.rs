@@ -3,6 +3,8 @@ use crate::cli::server_command::{Client, RevisionCounters};
 use crate::cli::server_command_handlers::handle_command;
 use crate::core::runtime_process::read_process_identity;
 use crate::core::session_control_db::{register_server_session, with_control_db};
+use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::SocketAddr;
 use tokio::task::JoinHandle;
@@ -22,13 +24,29 @@ impl Drop for Fixture {
     }
 }
 
+/// No peer uid is simulated as authd.
+const NO_AUTHD_UID: u32 = u32::MAX;
+
 /// A listener that admits `broker_uid` and attests this test process as a fresh session.
 fn fixture(broker_uid: u32) -> Fixture {
+    fixture_with(broker_uid, NO_AUTHD_UID, None)
+}
+
+/// A listener that admits this test process as authd (`authd_uid`) and verifies answers with `key`.
+fn fixture_authd(authd_uid: u32, key: &Ed25519KeyPair) -> Fixture {
+    fixture_with(
+        NO_AUTHD_UID,
+        authd_uid,
+        Some(STANDARD.encode(key.public_key().as_ref())),
+    )
+}
+
+fn fixture_with(broker_uid: u32, authd_uid: u32, authsudo_key: Option<String>) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let db = JsString::from(dir.path().join("control.sqlite").to_str().unwrap());
     let session = format!("approve-{}", pi_ai::utils::random_uuid::random_uuid().unwrap());
     with_control_db(&db, |conn| {
-        conn.execute("INSERT INTO session_metadata (session_path,id,cwd,name,root_ref,created_at,modified_at,message_count,first_message,updated_at) VALUES (?,?,'/tmp','Test label','test-host/root','now','now',0,'','now')", [format!("/{session}.jsonl"), session.clone()])?;
+        conn.execute("INSERT INTO session_metadata (session_path,id,cwd,name,root_ref,created_at,modified_at,message_count,first_message,updated_at) VALUES (?,?,'/tmp','Test label',?,'now','now',0,'','now')", [format!("/{session}.jsonl"), session.clone(), format!("{}/{}", pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy(), session)])?;
         Ok(())
     }).unwrap();
     register_server_session(&db, &format!("/{session}.jsonl").into(), None, false, None).unwrap();
@@ -36,7 +54,8 @@ fn fixture(broker_uid: u32) -> Fixture {
     let start = identity.start_time_ticks;
     let worker = JsString::from(session.as_str());
     let approver = Approver {
-        peer_uids: vec![broker_uid],
+        peer_uids: vec![broker_uid, authd_uid],
+        authd_uid,
         db,
         workers: Arc::new(move || vec![(identity.clone(), worker.clone())]),
         publish: Arc::new(|| {}),
@@ -48,12 +67,12 @@ fn fixture(broker_uid: u32) -> Fixture {
         name,
         session,
         start,
-        state: server_state(),
+        state: server_state_with_proof(authsudo_key.as_deref()),
         task,
     }
 }
 
-fn server_state() -> ServerState {
+fn server_state_with_proof(authsudo_key: Option<&str>) -> ServerState {
     ServerState {
         workers: Default::default(),
         server_instance_id: "test".into(),
@@ -62,6 +81,9 @@ fn server_state() -> ServerState {
         hub: Arc::new(Mutex::new(None)),
         allow_remote_execution: false,
         file_manager_pilot: false,
+        authsudo_proof: authsudo_key.and_then(|key| {
+            crate::cli::server_authsudo_proof::AuthsudoProof::read(Some(&JsValue::String(key.into()))).unwrap()
+        }),
         default_worker_executable: std::env::current_exe().unwrap(),
         worker_executables: Default::default(),
         hub_request: Mutex::new(None),
@@ -138,6 +160,65 @@ impl Fixture {
             .extend(answer.as_object().unwrap().clone());
         self.command(frame).await
     }
+
+    /// Connects like authd: an `Allow authsudo approval` prompt with the session-grant choices.
+    async fn ask_authd(&self, pid: u32, start: u64, timeout_secs: u64) -> UnixStream {
+        let addr = SocketAddr::from_abstract_name(&self.name).unwrap();
+        let stream = std::os::unix::net::UnixStream::connect_addr(&addr).unwrap();
+        stream.set_nonblocking(true).unwrap();
+        let mut stream = UnixStream::from_std(stream).unwrap();
+        let request = json!({
+            "pid":pid,"startTime":start,"title":"Allow authsudo approval","message":"Allow authsudo for this Pi session?",
+            "detail":"Requested by authd","options":["Allow for this pi session","Deny"],
+            "timeoutSecs":timeout_secs
+        });
+        // A refused peer may be closed before the request is written.
+        if let Err(error) = stream.write_all(format!("{request}\n").as_bytes()).await {
+            assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        }
+        stream
+    }
+
+    /// Answers like a signed authsudo approval: the frame carries `authsudoProof` over the decision.
+    async fn answer_signed(&self, question: &Value, answer: Value, key: &Ed25519KeyPair, nonce: [u8; 16]) -> Value {
+        let text = question["questions"][0]["question"].as_str().unwrap();
+        let decision = if answer.get("cancelled") == Some(&json!(true)) {
+            "cancelled"
+        } else {
+            answer["answers"][text].as_str().unwrap()
+        };
+        let mut frame = json!({"id":"answer","type":"answer_question","questionId":question["questionId"]});
+        frame
+            .as_object_mut()
+            .unwrap()
+            .extend(answer.as_object().unwrap().clone());
+        frame
+            .as_object_mut()
+            .unwrap()
+            .insert("authsudoProof".into(), signed_proof(key, question, decision, nonce));
+        self.command(frame).await
+    }
+}
+
+/// The `authsudoProof` object a signer attaches to an `answer_question` frame for `decision`.
+fn signed_proof(key: &Ed25519KeyPair, question: &Value, decision: &str, nonce: [u8; 16]) -> Value {
+    let issued_at_ms = pi_js_compat::date::js_now_millis() as u64;
+    let nonce = STANDARD.encode(nonce);
+    let payload = json!([
+        "pi-authsudo-v1",
+        pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy(),
+        "test",
+        "answer",
+        "answer_question",
+        "",
+        question["sessionId"],
+        question["questionId"].as_str().unwrap(),
+        decision,
+        issued_at_ms,
+        nonce,
+    ]);
+    let signature = STANDARD.encode(key.sign(payload.to_string().as_bytes()).as_ref());
+    json!({"issuedAtMs": issued_at_ms, "nonce": nonce, "signature": signature})
 }
 
 /// The broker's reply line, or `None` when the server closed the connection without one.
@@ -272,4 +353,111 @@ async fn approval_broker_disconnect_withdraws_the_question() {
     assert!(fixture.wait_listed(0).await.is_empty());
     let late = fixture.answer(&question, json!({"answers":{TEXT:"Deny"}})).await;
     assert_eq!(late["error"]["code"], "not_found");
+}
+
+const AUTHSUDO_TEXT: &str = "Allow authsudo for this Pi session?\n\nRequested by authd";
+
+#[tokio::test]
+async fn authsudo_approval_lists_marker_and_signed_answer_reaches_authd() {
+    let key = Ed25519KeyPair::generate().unwrap();
+    let fixture = fixture_authd(own_uid(), &key);
+    let mut authd = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
+    let question = fixture.wait_listed(1).await.remove(0);
+    assert_eq!(question["authsudo"], true);
+    assert_eq!(
+        question["questions"],
+        json!([{"question":AUTHSUDO_TEXT,"header":"Allow authsudo approval","options":[{"label":"Allow for this pi session"},{"label":"Deny"}],"multiSelect":false}])
+    );
+    let answered = fixture
+        .answer_signed(
+            &question,
+            json!({"answers":{AUTHSUDO_TEXT:"Allow for this pi session"}}),
+            &key,
+            [1; 16],
+        )
+        .await;
+    assert_eq!(answered["success"], true, "{answered}");
+    assert_eq!(answered["data"]["question"]["state"], "answered");
+    assert_eq!(
+        reply_line(&mut authd).await,
+        Some(json!({"status":"answered","choice":"Allow for this pi session"}))
+    );
+    assert!(fixture.listed().await.is_empty());
+}
+
+#[tokio::test]
+async fn broker_approval_carries_no_authsudo_marker_and_keeps_unsigned_answers() {
+    let key = Ed25519KeyPair::generate().unwrap();
+    let fixture = fixture_with(
+        own_uid(),
+        NO_AUTHD_UID,
+        Some(STANDARD.encode(key.public_key().as_ref())),
+    );
+    let mut broker = fixture.ask(std::process::id(), fixture.start, 60).await;
+    let question = fixture.wait_listed(1).await.remove(0);
+    assert_eq!(question.get("authsudo"), None);
+    let answered = fixture.answer(&question, json!({"answers":{TEXT:"Deny"}})).await;
+    assert_eq!(answered["success"], true);
+    assert_eq!(
+        reply_line(&mut broker).await,
+        Some(json!({"status":"answered","choice":"Deny"}))
+    );
+}
+
+#[tokio::test]
+async fn authsudo_approval_rejects_unsigned_and_forged_answers_without_consuming_the_prompt() {
+    let key = Ed25519KeyPair::generate().unwrap();
+    let fixture = fixture_authd(own_uid(), &key);
+    let mut authd = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
+    let question = fixture.wait_listed(1).await.remove(0);
+    let unsigned = fixture
+        .answer(&question, json!({"answers":{AUTHSUDO_TEXT:"Deny"}}))
+        .await;
+    assert_eq!(unsigned["error"]["code"], "not_allowed", "{unsigned}");
+    let other_key = Ed25519KeyPair::generate().unwrap();
+    let forged = fixture
+        .answer_signed(
+            &question,
+            json!({"answers":{AUTHSUDO_TEXT:"Deny"}}),
+            &other_key,
+            [2; 16],
+        )
+        .await;
+    assert_eq!(forged["error"]["code"], "not_allowed", "{forged}");
+    // A proof for another decision does not authorize this one.
+    let mut frame = json!({"id":"answer","type":"answer_question","questionId":question["questionId"],"answers":{AUTHSUDO_TEXT:"Allow for this pi session"}});
+    frame
+        .as_object_mut()
+        .unwrap()
+        .insert("authsudoProof".into(), signed_proof(&key, &question, "Deny", [3; 16]));
+    let tampered = fixture.command(frame).await;
+    assert_eq!(tampered["error"]["code"], "not_allowed", "{tampered}");
+    assert_eq!(fixture.listed().await[0]["state"], "pending");
+    let signed_for_deny = fixture
+        .answer_signed(&question, json!({"answers":{AUTHSUDO_TEXT:"Deny"}}), &key, [4; 16])
+        .await;
+    assert_eq!(signed_for_deny["success"], true, "{signed_for_deny}");
+    assert_eq!(
+        reply_line(&mut authd).await,
+        Some(json!({"status":"answered","choice":"Deny"}))
+    );
+    assert!(fixture.listed().await.is_empty());
+}
+
+#[tokio::test]
+async fn authsudo_cancel_requires_a_signed_proof() {
+    let key = Ed25519KeyPair::generate().unwrap();
+    let fixture = fixture_authd(own_uid(), &key);
+    let mut authd = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
+    let question = fixture.wait_listed(1).await.remove(0);
+    let unsigned = fixture.answer(&question, json!({"cancelled":true})).await;
+    assert_eq!(unsigned["error"]["code"], "not_allowed", "{unsigned}");
+    assert_eq!(fixture.listed().await[0]["state"], "pending");
+    let cancelled = fixture
+        .answer_signed(&question, json!({"cancelled":true}), &key, [5; 16])
+        .await;
+    assert_eq!(cancelled["success"], true, "{cancelled}");
+    assert_eq!(cancelled["data"]["question"]["state"], "cancelled");
+    assert_eq!(reply_line(&mut authd).await, Some(json!({"status":"cancelled"})));
+    assert!(fixture.listed().await.is_empty());
 }

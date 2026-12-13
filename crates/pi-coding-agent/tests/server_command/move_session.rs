@@ -305,6 +305,7 @@ pub(super) async fn run_move_command(frame: Value, worker: Option<Worker>, hub_r
         publish_updates: Arc::new(|| {}),
         hub: Arc::new(Mutex::new(None)),
         file_manager_pilot: false,
+        authsudo_proof: None,
         default_worker_executable: std::env::current_exe().unwrap(),
         worker_executables: Default::default(),
         allow_remote_execution: true,

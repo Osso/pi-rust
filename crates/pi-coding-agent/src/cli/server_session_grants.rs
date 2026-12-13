@@ -224,6 +224,21 @@ async fn handle_authsudo(
         context.fail("invalid_request", "Authsudo needs a sessionId");
         return Ok(());
     };
+    let intent = super::server_authsudo_proof::Intent {
+        action: frame["action"].as_str().unwrap_or_default(),
+        session: id,
+        question: "",
+        decision: "",
+    };
+    if context
+        .state
+        .authsudo_proof
+        .as_ref()
+        .is_some_and(|proof| !proof.accepts(context, intent))
+    {
+        context.fail("not_allowed", "A fresh authsudo signature is required");
+        return Ok(());
+    }
     let Some(identity) = read_session_identity(db, &id.into()).map_err(|error| error.message().clone())? else {
         context.fail("not_found", "Session metadata not found");
         return Ok(());
@@ -245,7 +260,7 @@ fn authsudo_action(
     frame: &Value,
     id: &str,
 ) -> Result<authsudo::Action, (&'static str, &'static str)> {
-    const ALLOWED: [&str; 6] = ["type", "id", "sessionId", "source", "action", "hostId"];
+    const ALLOWED: [&str; 7] = ["type", "id", "sessionId", "source", "action", "hostId", "authsudoProof"];
     let fields = frame.as_object().expect("grant request object");
     if fields.keys().any(|key| !ALLOWED.contains(&key.as_str())) {
         return Err((
