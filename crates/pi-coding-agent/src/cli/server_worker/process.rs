@@ -50,6 +50,25 @@ pub async fn start_worker(
     Ok(worker)
 }
 
+/// The project cwd exists only after the launcher enters its mount namespace.
+pub(crate) fn start_project_worker(
+    cwd: JsString,
+    relative: &std::path::Path,
+    name: Option<JsString>,
+) -> Result<SharedWorker, JsString> {
+    let mut command = Command::new("sudo");
+    command
+        .args(["-n", "/usr/local/libexec/pi-project-launch", "file-manager"])
+        .arg(relative)
+        .args(["--", "--mode", "rpc"]);
+    if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
+        command.arg("--name").arg(encode_node_utf8(name));
+    }
+    let worker = spawn_worker_command(&mut command, cwd, name, None)?;
+    worker.lock().expect("worker state lock").project_worker = true;
+    Ok(worker)
+}
+
 pub(super) fn spawn_worker_command(
     command: &mut Command,
     cwd: JsString,
@@ -194,6 +213,7 @@ pub(super) fn build_worker_state(
         answered_direct_questions: IndexMap::<JsString, AnsweredDirectQuestion>::new(),
         stderr,
         tool_session: false,
+        project_worker: false,
         tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,

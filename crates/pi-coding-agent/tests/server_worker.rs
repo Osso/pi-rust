@@ -110,6 +110,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         stderr: JsString::default(),
         tool_session: false,
         tool_owner: None,
+        project_worker: false,
         remote_tool_grant_hash: None,
         spawn_error: false,
         pid: None,

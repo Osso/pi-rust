@@ -25,6 +25,9 @@ pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: Js
             .is_some_and(|owned| Arc::ptr_eq(owned, &worker));
         remove_owned_worker(&mut workers, &session_id, &worker);
         drop(workers);
+        if worker.lock().expect("worker state lock").project_worker {
+            return;
+        }
         if status.is_some_and(|status| status.code() == Some(0)) {
             owned_sessions_path()
                 .and_then(|path| forget_owned_session(&path, &session_id))
@@ -234,6 +237,9 @@ pub(in crate::cli) async fn reopen_owned_session(
     session_id: &JsString,
     cwd: &JsString,
 ) -> Result<(), JsString> {
+    if super::session_start::project_relative(state, cwd).is_some() {
+        return Err("File Manager pilot sessions cannot resume".into());
+    }
     let saved =
         find_session_summary(state, session_id)?.ok_or_else(|| JsString::from("it is not in the session directory"))?;
     let resume_path = saved

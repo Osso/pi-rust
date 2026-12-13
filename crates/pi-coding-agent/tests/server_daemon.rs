@@ -19,6 +19,9 @@ mod crash_restart;
 mod device_listener;
 #[path = "server_daemon/device_push.rs"]
 mod device_push;
+#[cfg(target_os = "linux")]
+#[path = "server_daemon/file_manager_pilot.rs"]
+mod file_manager_pilot;
 #[path = "server_daemon/hub_links.rs"]
 mod hub_links;
 #[path = "server_daemon/logins.rs"]

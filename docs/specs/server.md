@@ -85,6 +85,13 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 - [x] Repeated polls must not reread completed, failed or aborted agent payloads on live session paths. Preserve creation order, omit invalid JSON and records without a lifecycle, and drop an agent from the next poll when it finishes. Existing v15 databases must gain the same behavior on open (2026-12-12, `server_daemon::slow_update_poll::active_agent_polls_do_not_reread_terminal_history`).
 
+### File Manager pilot
+
+- [ ] Enable the pilot on one Linux server only when its trusted global settings set `server.fileManagerPilot` to `true`. The pilot is off by default. Project settings and request fields cannot enable it. Leave existing sessions and sessions outside the managed directory unchanged.
+- [ ] For a fresh `start_session` with cwd `/home/osso/file-manager` or a descendant, launch `sudo -n /usr/local/libexec/pi-project-launch file-manager <relative-path> -- --mode rpc [--name <name>]`. Pass `.` for the root and a path relative to the root for a descendant. Pass arguments separately. Do not change to the requested cwd on the host. The launcher resolves and validates symlinks.
+- [ ] Keep pilot RPC sessions in the daemon's memory. Support `list_sessions`, `attach_session`, and `stop_session`. Do not create a shared control DB row or make a pilot session eligible for mailbox delivery.
+- [ ] Reject resume and explicit restart for pilot sessions. Reject fork, clone, import, tool-session starts, and child-session starts into the managed cwd. Do not restart pilot workers after exit or auto-restore them on daemon startup.
+
 ### Questions and hub
 - [x] List each server-session `ask_questions` call only by its dialog ID while its worker shows the dialog. Update its review from `supervisor` to `escalated` when the Supervisor escalates it. List every stored question past Supervisor review (TUI requests marked `inbox: true` and RPC requests alike) unless a running worker on any connected machine still shows it as a dialog with the same session and tool call ID. When the dialog disappears or its spoke inventory becomes stale, restore the stored question to the list and publish the update. After a worker restart, the stored question stays answerable, and its answer reaches the session through the reply route. `server_question_utils::escalated_rpc_questions_reach_the_inbox_once_their_dialog_is_gone`; `server_daemon::hub_links::hub_lists_escalated_question_once_while_spoke_dialog_is_live` (user report 2026-12-09).
 - [x] A question posted to the Supervisor has `review:"supervisor"` in the originating session's direct entry. Only `none` and `escalated` are user inbox entries; answering through `session_rpc` removes the direct entry and publishes the change.
@@ -176,6 +183,7 @@ All five commands accept optional `hostId` and use the ordinary hub routing and 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
 - `crates/pi-coding-agent/tests/server_daemon.rs`
+- `crates/pi-coding-agent/tests/server_daemon/file_manager_pilot.rs` — File Manager pilot launch and session lifecycle contract.
 - `crates/pi-coding-agent/src/cli/server_daemon/socket_tests.rs` — Linux process checks of socket creation metadata, listen readiness before handoff, and an unchanged daemon umask during and after successful and failed binds, without a client connection.
 - `crates/pi-coding-agent/tests/server_command.rs`
 - `crates/pi-coding-agent/tests/server_worker.rs`

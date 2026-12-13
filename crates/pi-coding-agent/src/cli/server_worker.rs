@@ -26,8 +26,11 @@ use crate::core::session_health::{SessionDirectoryEntry, SessionLiveStatus};
 use crate::utils::iso_time::format_iso_millis;
 
 mod process;
+mod project;
+pub(crate) use process::start_project_worker;
 use process::worker_exit_response;
 pub use process::{MappedLaunch, start_worker};
+use project::{append_project_workers, project_summary_for};
 
 const WORKER_STDERR_LIMIT: usize = 16_384;
 const RPC_WORKER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -72,13 +75,15 @@ pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<V
     let resumable = resumable_sessions(&control_db_path)?;
     let listed = list_visible_session_entries(&control_db_path, &owned, &resumable, &hidden)?;
     let supervisor_id = supervisor_session_id()?;
-    summarize_entries(
+    let mut summaries = summarize_entries(
         &control_db_path,
         listed.iter().collect(),
         &owned,
         &resumable,
         supervisor_id.as_ref(),
-    )
+    )?;
+    append_project_workers(workers, &mut summaries);
+    Ok(summaries)
 }
 
 fn list_visible_session_entries(
@@ -129,6 +134,9 @@ pub fn session_summary_for_id(
     workers: &IndexMap<JsString, SharedWorker>,
     session_id: &JsString,
 ) -> Result<Option<JsObject>, ControlDbError> {
+    if let Some(summary) = project_summary_for(workers, session_id) {
+        return Ok(Some(summary));
+    }
     let control_db_path = control_db_path()?;
     let metadata = list_active_session_metadata_by_id(&control_db_path, session_id)?;
     let Some(newest) = metadata.first() else {
@@ -635,10 +643,10 @@ fn without_partial(mut update: JsValue) -> JsValue {
 
 fn forward_message_update(worker: &mut Worker, update: JsValue, now: tokio::time::Instant) {
     let throttle = &mut worker.message_updates;
-    let interval_ended = throttle
+    if throttle
         .last_forwarded
-        .is_none_or(|last| now >= last + MESSAGE_UPDATE_INTERVAL);
-    if interval_ended {
+        .is_none_or(|last| now >= last + MESSAGE_UPDATE_INTERVAL)
+    {
         throttle.pending = None;
         throttle.last_forwarded = Some(now);
         send_session_event(worker, update);
@@ -714,9 +722,9 @@ pub(super) fn now_iso() -> JsString {
 
 /// Removes a worker from server ownership, forgets its restart record, and waits for its stdin-closed exit.
 pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<(), JsString> {
-    let (session_id, process) = {
+    let (session_id, process, project_worker) = {
         let worker = worker.lock().expect("worker state lock");
-        (worker.session_id.clone(), worker.child.clone())
+        (worker.session_id.clone(), worker.child.clone(), worker.project_worker)
     };
     {
         let mut workers = state.workers.lock().expect("server worker map lock");
@@ -725,7 +733,9 @@ pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<()
         }
         workers.shift_remove(&session_id);
     }
-    forget_owned_session(&owned_sessions_path()?, &session_id)?;
+    if !project_worker {
+        forget_owned_session(&owned_sessions_path()?, &session_id)?;
+    }
     worker.lock().expect("worker state lock").stdin.take();
     if let Some(process) = process {
         let _ = process.wait_exit().await;

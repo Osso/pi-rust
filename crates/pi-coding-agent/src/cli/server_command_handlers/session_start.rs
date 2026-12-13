@@ -145,6 +145,29 @@ pub(super) fn remote_parent_ref(parent: Option<&JsValue>) -> Result<Option<JsStr
     Ok(Some(js_format!("pi-host://{}/{}/{}", host_id, session_id, agent_id)))
 }
 
+pub(super) fn project_relative(state: &ServerState, cwd: &JsString) -> Option<std::path::PathBuf> {
+    if !state.file_manager_pilot {
+        return None;
+    }
+    let path = std::path::PathBuf::from(encode_node_utf8(cwd));
+    let relative = path.strip_prefix("/home/osso/file-manager").ok()?;
+    Some(if relative.as_os_str().is_empty() {
+        ".".into()
+    } else {
+        relative.to_owned()
+    })
+}
+
+fn fresh_main_start(frame: &JsObject) -> bool {
+    frame
+        .get("type")
+        .and_then(JsValue::as_string)
+        .is_some_and(|kind| kind == "start_session")
+        && !frame.contains_key("resumeSessionId")
+        && !frame.contains_key("parent")
+        && frame.get("toolSession") != Some(&JsValue::Bool(true))
+}
+
 pub(super) fn validate_session_cwd(context: &CommandContext<'_>) -> Result<Option<JsString>, JsString> {
     let Some(JsValue::String(cwd)) = context.frame.get("cwd") else {
         context.fail("invalid_request", "cwd must be a non-empty path");
@@ -159,6 +182,23 @@ pub(super) fn validate_session_cwd(context: &CommandContext<'_>) -> Result<Optio
     } else {
         cwd.clone()
     };
+    if let Some(relative) = project_relative(context.state, &cwd) {
+        if relative
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+        {
+            context.fail("invalid_cwd", "cwd escapes File Manager project");
+            return Ok(None);
+        }
+        if !fresh_main_start(context.frame) {
+            context.fail(
+                "invalid_request",
+                "File Manager pilot supports fresh main sessions only",
+            );
+            return Ok(None);
+        }
+        return Ok(Some(cwd));
+    }
     if !is_directory(&cwd) {
         context.fail(
             "invalid_cwd",
@@ -285,6 +325,9 @@ pub(super) async fn start_requested_worker(
     tool_session: bool,
 ) -> Result<SharedWorker, JsString> {
     let name = context.frame.get("name").and_then(JsValue::as_string).cloned();
+    if let Some(relative) = project_relative(context.state, &request.cwd) {
+        return crate::cli::server_worker::start_project_worker(request.cwd.clone(), &relative, name);
+    }
     let executable = request
         .resume_session_id
         .as_ref()

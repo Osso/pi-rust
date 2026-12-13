@@ -94,6 +94,7 @@ pub struct ServerState {
     pub hub: Arc<Mutex<Option<ServerHub>>>,
     /// `server.allowRemoteExecution`; false requires a grant for hub-link tool or sub-agent starts.
     pub allow_remote_execution: bool,
+    pub file_manager_pilot: bool,
     /// Executable path resolved at daemon startup, before the binary can be replaced.
     pub default_worker_executable: std::path::PathBuf,
     pub worker_executables: IndexMap<JsString, std::path::PathBuf>,
@@ -256,6 +257,8 @@ pub struct Worker {
     pub stderr: JsString,
     /// Remote tool worker, excluded from ordinary session listings and restart ownership.
     pub tool_session: bool,
+    /// The launcher owns this worker's private session state, not the hub database.
+    pub project_worker: bool,
     /// Originating process, when the tool caller reports its identity.
     pub tool_owner: Option<ToolOwner>,
     /// In-memory digest of the issued grant used to admit this remote tool worker, if required.

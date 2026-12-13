@@ -1,0 +1,138 @@
+use super::*;
+use serde_json::{Value, json};
+
+const ROOT: &str = "/home/osso/file-manager";
+const LAUNCHER: &str = "/usr/local/libexec/pi-project-launch";
+type Client = tokio::io::BufReader<UnixStream>;
+
+async fn start(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
+    let settings = fixture.path("agent/settings.json");
+    let mut config: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    config["server"] = json!({"fileManagerPilot":true});
+    std::fs::write(settings, config.to_string()).unwrap();
+    let sudo = fixture.path("sudo");
+    std::fs::write(
+        &sudo,
+        r#"#!/usr/bin/python3
+import json, pathlib, sys
+with pathlib.Path(__file__).with_name('calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+if sys.argv[4] == 'missing':
+    print('pi-project-launch: cwd missing', file=sys.stderr)
+    sys.exit(65)
+for line in sys.stdin:
+    req = json.loads(line)
+    data = {'sessionId':'pilot','sessionFile':'/home/osso/file-manager/.pi/pilot.jsonl'}
+    print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=data)),flush=True)
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(sudo, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut server = fixture
+        .server_command()
+        .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
+        .spawn()
+        .unwrap();
+    let stream = connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await;
+    (server, tokio::io::BufReader::new(stream))
+}
+
+async fn listed(client: &mut Client) -> Vec<Value> {
+    daemon_data(daemon_request(client, json!({"id":"list","type":"list_sessions"})).await)["sessions"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+async fn stop(client: &mut Client, session: &Value) {
+    let reply=daemon_request(client,json!({"id":"stop","type":"stop_session","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"]})).await;
+    assert_eq!(daemon_data(reply)["session"]["status"], "ended");
+}
+
+#[tokio::test]
+async fn file_manager_pilot_shares_the_server_with_ordinary_sessions() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let ordinary = start_daemon_session(&fixture, &mut client).await;
+    assert_eq!(ordinary["cwd"], json!(fixture.path("work")));
+    for cwd in [ROOT, "/home/osso/file-manager/reports/2026"] {
+        let reply = daemon_request(
+            &mut client,
+            json!({"id":"start","type":"start_session","cwd":cwd,"name":"test"}),
+        )
+        .await;
+        let session = &daemon_data(reply)["session"];
+        assert_eq!(session["sessionId"], "pilot");
+        assert_eq!(session["sessionPath"], format!("{ROOT}/.pi/pilot.jsonl"));
+        assert_eq!(session["cwd"], cwd);
+        assert_eq!(session["owner"], "server");
+        assert_eq!(session["eligibleToReceive"], false);
+        let manifest = std::fs::read_to_string(fixture.path("agent/server-sessions.json")).unwrap();
+        assert!(!manifest.contains("\"pilot\""));
+        let attach = daemon_request(
+            &mut client,
+            json!({"id":"attach","type":"attach_session","sessionId":"pilot","mode":"control"}),
+        )
+        .await;
+        assert_eq!(daemon_data(attach)["session"]["cwd"], cwd);
+        let sessions = listed(&mut client).await;
+        assert!(sessions.iter().any(|s| s["sessionId"] == "pilot"));
+        assert!(sessions.iter().any(|s| s["sessionId"] == ordinary["sessionId"]));
+        let restart=daemon_request(&mut client,json!({"id":"restart","type":"restart_session","sessionId":"pilot","runtimeInstanceId":session["runtimeInstanceId"]})).await;
+        assert_eq!(restart["success"], false);
+        stop(&mut client, session).await;
+        assert!(!listed(&mut client).await.iter().any(|s| s["sessionId"] == "pilot"));
+    }
+    let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
+    let actual: Vec<Value> = calls.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let expected = [".", "reports/2026"].map(|rel| {
+        json!([
+            "-n",
+            LAUNCHER,
+            "file-manager",
+            rel,
+            "--",
+            "--mode",
+            "rpc",
+            "--name",
+            "test"
+        ])
+    });
+    assert_eq!(actual, expected);
+    stop(&mut client, &ordinary).await;
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn file_manager_pilot_rejects_unsupported_requests_and_launch_failure() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    for (mut frame, code) in [
+        (json!({"cwd":format!("{ROOT}/a/../b")}), "invalid_cwd"),
+        (json!({"cwd":format!("{ROOT}-other")}), "invalid_cwd"),
+        (json!({"cwd":ROOT,"resumeSessionId":"other"}), "invalid_request"),
+        (json!({"cwd":ROOT,"toolSession":true}), "invalid_request"),
+        (
+            json!({"cwd":ROOT,"parent":{"hostId":"h","sessionId":"s","agentId":"a"}}),
+            "invalid_request",
+        ),
+    ] {
+        frame["type"] = json!("start_session");
+        frame["id"] = json!("reject");
+        let reply = daemon_request(&mut client, frame).await;
+        assert_eq!(reply["error"]["code"], code, "{reply}");
+    }
+    assert!(!fixture.path("calls").exists());
+    let failure = daemon_request(
+        &mut client,
+        json!({"type":"start_session","id":"bad","cwd":format!("{ROOT}/missing")}),
+    )
+    .await;
+    assert_eq!(failure["success"], false);
+    assert_eq!(
+        std::fs::read_to_string(fixture.path("calls")).unwrap().lines().count(),
+        1
+    );
+    assert!(listed(&mut client).await.is_empty());
+    fixture.stop(&mut server).await;
+}

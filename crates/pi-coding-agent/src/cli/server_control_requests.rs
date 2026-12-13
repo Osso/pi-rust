@@ -58,6 +58,10 @@ pub async fn handle_restart_session(context: &CommandContext<'_>) -> Result<(), 
     let Some((session_id, worker)) = owned_session_worker(context) else {
         return Ok(());
     };
+    if worker.lock().expect("worker state lock").project_worker {
+        context.fail("invalid_request", "File Manager pilot sessions cannot restart");
+        return Ok(());
+    }
     let cwd = worker.lock().expect("worker state lock").cwd.clone();
     end_worker(&worker, context.state).await?;
     if let Err(error) = reopen_owned_session(context.state, &session_id, &cwd).await {

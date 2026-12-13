@@ -45,6 +45,10 @@ pub(super) fn authorize_attached_rpc(
     mode: AttachmentMode,
     command_type: &JsString,
 ) -> bool {
+    if command_type == "set_cwd" && worker.lock().expect("worker state lock").project_worker {
+        context.fail("invalid_request", "File Manager pilot workers keep their launch cwd");
+        return false;
+    }
     if is_identity_change(command_type) {
         context.fail(
             "identity_change_rejected",

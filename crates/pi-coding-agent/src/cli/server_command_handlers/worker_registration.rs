@@ -37,11 +37,21 @@ pub(super) async fn register_ready_worker(
     identity: ServerSessionIdentity<'_>,
 ) -> Result<JsString, JsString> {
     let session_id = verify_worker_start(worker, resume_session_id).await?;
-    let (path, tool_session) = {
+    let (path, tool_session, project) = {
         let worker = worker.lock().expect("worker state lock");
-        (worker.session_path.clone(), worker.tool_session)
+        (worker.session_path.clone(), worker.tool_session, worker.project_worker)
     };
-    if let Some(path) = path {
+    if project {
+        let relative = path
+            .as_ref()
+            .and_then(|path| super::session_start::project_relative(state, path));
+        if !relative.is_some_and(|path| {
+            path.components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        }) {
+            return Err("Project worker did not report a project-local session file".into());
+        }
+    } else if let Some(path) = path {
         let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
         crate::core::session_control_db::register_server_session(
             &db,
@@ -107,13 +117,13 @@ pub(super) fn install_started_worker(
         return Err("Session is already managed by this server".into());
     }
     workers.shift_remove(reservation);
-    let (cwd, tool_session) = {
+    let (cwd, persistent) = {
         let mut worker = worker.lock().expect("worker state lock");
         worker.session_id = session_id.clone();
-        (worker.cwd.clone(), worker.tool_session)
+        (worker.cwd.clone(), !worker.tool_session && !worker.project_worker)
     };
     workers.insert(session_id.clone(), Arc::clone(&worker));
-    if !tool_session {
+    if persistent {
         remember_owned_session(&owned_sessions_path()?, session_id, &cwd)?;
     }
     spawn_worker_ownership_cleanup(state, session_id.clone(), worker);

@@ -26,6 +26,10 @@ pub(super) async fn handle_branch_session(context: &CommandContext<'_>, fork: bo
         .get("cwd")
         .and_then(JsValue::as_string)
         .ok_or("Source session has no cwd")?;
+    if super::session_start::project_relative(context.state, cwd).is_some() {
+        context.fail("invalid_request", "File Manager pilot sessions cannot branch");
+        return Ok(());
+    }
     let Some((manager, text)) = write_session_branch(context, path, cwd, entry_id.as_ref())? else {
         return Ok(());
     };
@@ -65,6 +69,10 @@ pub(super) fn import_cwd(
 ) -> Result<Option<JsString>, JsString> {
     if context.frame.contains_key("cwd") {
         return validate_session_cwd(context);
+    }
+    if header_cwd.is_some_and(|cwd| super::session_start::project_relative(context.state, cwd).is_some()) {
+        context.fail("invalid_request", "File Manager pilot sessions cannot import");
+        return Ok(None);
     }
     let Some(cwd) = header_cwd.filter(|cwd| is_directory(cwd)) else {
         context.fail("invalid_cwd", "Session header cwd is not a directory on this machine");
