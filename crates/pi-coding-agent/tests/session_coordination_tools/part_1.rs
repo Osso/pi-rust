@@ -562,7 +562,6 @@ fn gap_ask_supervisor_durable_advisory() {
 fn gap_ask_supervisor_render_text_and_component_errors() {
     use pi_coding_agent::core::extensions::types::{ToolRenderContext, ToolRenderResultOptions, ToolRenderState};
     use pi_coding_agent::core::tools::ask_supervisor::{render_call, render_result};
-    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path};
     use pi_coding_agent::utils::ansi::strip_ansi;
     use pi_tui::{
         Text,
@@ -575,8 +574,7 @@ fn gap_ask_supervisor_render_text_and_component_errors() {
             vec!["foreign".into()]
         }
     }
-    let theme_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
-    let theme = load_theme_from_path(&theme_path.to_str().unwrap().into(), Some(ColorMode::Truecolor)).unwrap();
+    let theme = crate::render_theme::dark_theme();
     let mut context = ToolRenderContext {
         args: json!({"question":"Check?"}),
         tool_call_id: "fixture".into(),

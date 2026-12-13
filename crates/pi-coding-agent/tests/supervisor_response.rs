@@ -4,7 +4,7 @@ use pi_coding_agent::core::extensions::types::{ToolRenderContext, ToolRenderResu
 use pi_coding_agent::core::runtime_message_markers::{
     RuntimeMessageMarker, is_duplicate_turn_assistant_message, is_duplicate_turn_guard_message,
 };
-use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme, load_theme_from_path, set_theme_instance};
+use pi_coding_agent::modes::interactive::theme::{Theme, set_theme_instance};
 use pi_coding_agent::supervisor::response_tool::{create_supervisor_response_tool, format_supervisor_response};
 use pi_coding_agent::utils::ansi::strip_ansi;
 use pi_js_compat::js_json as json;
@@ -43,14 +43,7 @@ fn stored_markers_are_honored_like_the_source_weak_map_lookup() {
 }
 
 fn dark_theme() -> Arc<Theme> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
-    let theme = Arc::new(
-        load_theme_from_path(
-            &JsString::from(path.to_str().expect("theme path is UTF-8")),
-            Some(ColorMode::Truecolor),
-        )
-        .expect("built-in dark theme"),
-    );
+    let theme = crate::render_theme::dark_theme();
     set_theme_instance(Arc::clone(&theme));
     theme
 }

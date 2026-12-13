@@ -13,7 +13,7 @@ use pi_coding_agent::core::tools::edit::{
 use pi_coding_agent::modes::interactive::components::tool_execution::{
     ToolExecutionComponent, ToolExecutionOptions, ToolExecutionResult, ToolExecutionStartOptions,
 };
-use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme, ThemeBg, load_theme_from_path, set_theme_instance};
+use pi_coding_agent::modes::interactive::theme::{Theme, ThemeBg, set_theme_instance};
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
 use pi_tui::Component;
@@ -25,14 +25,7 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 fn theme() -> Arc<Theme> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
-    let theme = Arc::new(
-        load_theme_from_path(
-            &JsString::from(path.to_str().expect("utf-8 theme path")),
-            Some(ColorMode::Truecolor),
-        )
-        .expect("built-in dark theme"),
-    );
+    let theme = crate::render_theme::dark_theme();
     set_theme_instance(Arc::clone(&theme));
     theme
 }

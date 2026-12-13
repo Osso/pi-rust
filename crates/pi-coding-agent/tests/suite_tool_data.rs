@@ -27,6 +27,8 @@ pub mod format_size;
 #[path = "truncation_constants.rs"]
 pub mod truncation_constants;
 
+#[path = "support/render_theme.rs"]
+mod render_theme;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
 #[path = "support/render_owner.rs"]

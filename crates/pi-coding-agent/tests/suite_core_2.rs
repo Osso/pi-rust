@@ -31,6 +31,8 @@ pub mod supervisor_service;
 pub mod question_custom_rejections;
 
 // Shared support is compiled once per integration target.
+#[path = "support/render_theme.rs"]
+mod render_theme;
 #[path = "support/bundled.rs"]
 pub mod shared_bundled;
 #[path = "support/executable_script.rs"]

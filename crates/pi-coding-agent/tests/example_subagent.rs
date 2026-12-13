@@ -103,14 +103,12 @@ async fn runner(
 
 #[tokio::test]
 async fn subagent_preview_preserves_split_surrogate_and_text_padding() {
-    use pi_coding_agent::modes::interactive::theme::{ColorMode, load_theme_from_path};
     use pi_coding_agent::utils::ansi::strip_ansi;
     let temp = tempfile::tempdir().unwrap();
     let (agent, script) = fixture(temp.path());
     let runner = runner(temp.path(), agent, script, vec![], Arc::new(Ui::default())).await;
     let tool = runner.get_tool_definition("subagent").unwrap();
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
-    let theme = load_theme_from_path(&path.to_str().unwrap().into(), Some(ColorMode::Truecolor)).unwrap();
+    let theme = crate::render_theme::dark_theme();
     let task = format!("{}🚀Z", "x".repeat(59));
     let args = pi_js_compat::js_json!({"agent":"scout","task":task});
     let render_context = ToolRenderContext {
@@ -260,5 +258,7 @@ async fn abort_escalates_to_sigkill_for_child_ignoring_sigterm() {
 }
 
 // Shared support is compiled once per integration target.
+#[path = "support/render_theme.rs"]
+mod render_theme;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
