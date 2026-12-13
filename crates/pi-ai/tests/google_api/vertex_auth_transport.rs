@@ -4,7 +4,7 @@ use super::*;
 
 #[tokio::test]
 async fn service_account_tokens_are_signed_rs256_with_the_google_claims() {
-    let credentials = format!("{FIXTURES}/service-account.json");
+    let credentials = fixture_path("service-account.json");
     let fetch = RecordingFetch::new(vec![token_response(), text_stream()]);
     let options = vertex_options(
         json!({"GOOGLE_APPLICATION_CREDENTIALS": credentials}),
@@ -37,7 +37,7 @@ async fn service_account_tokens_are_signed_rs256_with_the_google_claims() {
     assert_eq!(claims["aud"], "https://oauth2.googleapis.com/token");
     assert_eq!(claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap(), 3600);
 
-    let private_key = std::fs::read_to_string(format!("{FIXTURES}/service-account-key.pem")).expect("key");
+    let private_key = std::fs::read_to_string(fixture_path("service-account-key.pem")).expect("key");
     let key = rsa::RsaPrivateKey::from_pkcs8_pem(&private_key).expect("private key");
     let verifying_key = VerifyingKey::<rsa::sha2::Sha256>::new(key.to_public_key());
     let signing_input = assertion.rsplit_once('.').expect("signature").0;
@@ -57,7 +57,7 @@ async fn service_account_tokens_are_signed_rs256_with_the_google_claims() {
 
 #[tokio::test]
 async fn authorized_user_tokens_use_the_refresh_token_grant() {
-    let credentials = format!("{FIXTURES}/authorized-user-form-encoding.json");
+    let credentials = fixture_path("authorized-user-form-encoding.json");
     let fetch = RecordingFetch::new(vec![token_response(), text_stream()]);
     let options = vertex_options(
         json!({"GOOGLE_APPLICATION_CREDENTIALS": credentials}),
@@ -105,7 +105,7 @@ async fn sdk_error_text_vertex_refresh_uses_the_oauth_error_unless_reauth_is_req
             "invalid_request",
         ),
     ];
-    let credentials = format!("{FIXTURES}/authorized-user.json");
+    let credentials = fixture_path("authorized-user.json");
     for (body, expected) in cases {
         let (base_url, server) =
             sdk_error_http::serve_error_once("400 Bad Request", &[("content-type", "application/json")], body).await;
@@ -128,7 +128,7 @@ async fn sdk_error_text_vertex_refresh_uses_the_oauth_error_unless_reauth_is_req
 
 #[tokio::test]
 async fn vertex_does_not_add_provider_retries_after_token_authentication() {
-    let credentials = format!("{FIXTURES}/service-account.json");
+    let credentials = fixture_path("service-account.json");
     let fetch = RecordingFetch::new(vec![
         token_response(),
         ScriptedResponse::json(500, r#"{"error":{"message":"boom"}}"#).with_header("retry-after", "0.001"),

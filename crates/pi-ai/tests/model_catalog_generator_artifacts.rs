@@ -7,7 +7,8 @@ use std::path::PathBuf;
 
 #[test]
 fn native_include_move_preserves_every_embedded_catalog_value() {
-    let data = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/providers");
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory");
+    let data = PathBuf::from(manifest).join("data/providers");
     let mut expected_ids = Vec::new();
     for entry in std::fs::read_dir(data).unwrap() {
         let path = entry.unwrap().path();

@@ -27,7 +27,10 @@ use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::Verifier;
 use serde_json::{Value, json};
 
-const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
+fn fixture_path(name: &str) -> std::path::PathBuf {
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory");
+    std::path::PathBuf::from(manifest).join("tests/fixtures").join(name)
+}
 
 fn gemini_model(id: &str) -> Model {
     serde_json::from_value(json!({
@@ -677,7 +680,7 @@ async fn mapped_thinking_level(mut model: Model, map: Value) -> Value {
 }
 
 fn write_quota_credentials(fixture: &str, destination: &std::path::Path, quota: &str) {
-    let mut value: Value = serde_json::from_slice(&std::fs::read(format!("{FIXTURES}/{fixture}")).unwrap()).unwrap();
+    let mut value: Value = serde_json::from_slice(&std::fs::read(fixture_path(fixture)).unwrap()).unwrap();
     value["quota_project_id"] = json!(quota);
     std::fs::write(destination, serde_json::to_vec(&value).unwrap()).unwrap();
 }
