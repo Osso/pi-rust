@@ -189,20 +189,13 @@ async fn keeps_output_below_the_truncation_threshold_untouched() {
     assert_eq!(result.full_output_path, None);
 }
 
+#[path = "support/native_fixture.rs"]
+mod native_fixture;
+
 #[test]
 fn bash_gap_executor_spill_faults_return_exact_tail_without_path() {
     let temp = tempfile::tempdir().unwrap();
-    let library = temp.path().join("bash-spill-fault.so");
-    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/bash_spill_fault.c");
-    let compile = std::process::Command::new("cc")
-        .args(["-shared", "-fPIC"])
-        .arg(source)
-        .args(["-o"])
-        .arg(&library)
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(compile.status.success(), "{}", String::from_utf8_lossy(&compile.stderr));
+    let library = native_fixture::compile(temp.path(), "bash_spill_fault.c", "bash-spill-fault.so");
     for mode in ["open", "write", "close"] {
         let spill_dir = temp.path().join(mode);
         if mode != "open" {

@@ -83,22 +83,13 @@ fn run_atomic_case(root: &Path, library: &Path, mode: &str) -> JsValue {
     js_json::parse_lossless(line.replace(directory.to_str().unwrap(), "<ROOT>")).unwrap()
 }
 
+#[path = "support/native_fixture.rs"]
+mod native_fixture;
+
 #[test]
 fn atomic_writer_preserves_exact_bytes_modes_and_fault_boundaries() {
     let root = tempfile::tempdir().unwrap();
-    let library = root.path().join("atomic-failure.so");
-    let compiled = std::process::Command::new("cc")
-        .args(["-shared", "-fPIC", "-o"])
-        .arg(&library)
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/bash_spill_failure.c"))
-        .arg("-ldl")
-        .output()
-        .unwrap();
-    assert!(
-        compiled.status.success(),
-        "{}",
-        String::from_utf8_lossy(&compiled.stderr)
-    );
+    let library = native_fixture::compile(root.path(), "bash_spill_failure.c", "atomic-failure.so");
     let full = json!({"bytes": ACTIVATION_BYTES, "mode": 0o600});
     let empty = json!({"bytes": "", "mode": 0o600});
     for mode in ["success", "truncated"] {
