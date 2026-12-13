@@ -1,0 +1,157 @@
+//! Project mains may send ordinary text to a live main on the owning daemon.
+use super::{
+    ServerState,
+    project_models::{Relay, bind_relay},
+    project_supervisor::authenticate,
+};
+use crate::cli::server_worker::{control_db_path, supervisor_session_id};
+use crate::core::session_control_db::{
+    EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
+    enqueue_stored_runtime_mailbox_message, read_live_runtime_mailbox_session_agent_ids,
+};
+use pi_js_compat::js_json::{self, JsString};
+use std::{io, path::Path, sync::Arc, time::Duration};
+use tokio::{
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    net::UnixStream,
+};
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Mail {
+    sender_session_id: JsString,
+    recipient_session_id: JsString,
+    body: JsString,
+    thread_id: Option<JsString>,
+}
+
+pub(super) fn start(path: &Path, state: &Arc<ServerState>) -> io::Result<Option<Relay>> {
+    if !state.file_manager_pilot {
+        return Ok(None);
+    }
+    let state = state.clone();
+    bind_relay(&path.with_file_name("project-models"), "mailbox.sock", |listener| {
+        tokio::spawn(async move {
+            loop {
+                let (socket, _) = match listener.accept().await {
+                    Ok(pair) => pair,
+                    Err(error) => {
+                        eprintln!("Project mailbox listener: {error}");
+                        return;
+                    }
+                };
+                let state = state.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = connection(socket, &state).await {
+                        eprintln!("Project mailbox: {error}");
+                    }
+                });
+            }
+        })
+    })
+    .map(Some)
+}
+
+async fn connection(mut socket: UnixStream, state: &ServerState) -> io::Result<()> {
+    let mut frame = String::new();
+    let mut reader = BufReader::new((&mut socket).take(1024 * 1024));
+    tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut frame)).await??;
+    let reply = match accept(state, socket.peer_cred()?.uid(), &frame) {
+        Ok(()) => pi_js_compat::js_json!({"ok":true}),
+        Err(e) => pi_js_compat::js_json!({"ok":false,"error":e.to_string()}),
+    };
+    let mut line = js_json::stringify_lossless(&reply);
+    line.push('\n');
+    socket.write_all(line.as_bytes()).await
+}
+
+fn accept(state: &ServerState, uid: u32, frame: &str) -> io::Result<()> {
+    if !frame.ends_with('\n') {
+        return Err(io::Error::other("Incomplete project message"));
+    }
+    let value = js_json::parse_lossless(frame).map_err(io::Error::other)?;
+    let mail: Mail = js_json::from_value(&value).map_err(io::Error::other)?;
+    let project = authenticate(state, uid, &mail.sender_session_id, "mailbox")?;
+    let id = &mail.recipient_session_id;
+    let db = control_db_path().map_err(io::Error::other)?;
+    if !host_main(state, id)
+        || supervisor_session_id().map_err(io::Error::other)?.as_ref() == Some(id)
+        || !read_live_runtime_mailbox_session_agent_ids(&db, id)
+            .map_err(io::Error::other)?
+            .contains(&None)
+    {
+        return Err(io::Error::other("Host main is not running"));
+    }
+    enqueue(db, &project, mail)
+}
+
+fn host_main(state: &ServerState, id: &JsString) -> bool {
+    let workers = state.workers.lock().expect("workers lock");
+    workers.get(id).is_some_and(|worker| {
+        let worker = worker.lock().expect("worker lock");
+        !worker.project_worker && !worker.tool_session && worker.session_id == *id && !id.is_empty()
+    })
+}
+
+fn enqueue(db: JsString, project: &str, mail: Mail) -> io::Result<()> {
+    if mail.body.trim().is_empty() {
+        return Err(io::Error::other("Empty project message"));
+    }
+    let id = pi_ai::utils::random_uuid::random_uuid().map_err(|e| io::Error::other(e.to_string()))?;
+    let message = pi_js_compat::js_json!({
+        "id":id.clone(), "kind":"message", "status":"pending",
+        "fromAgentId":"main", "toAgentId":"main", "body":mail.body, "threadId":mail.thread_id
+    });
+    let input = EnqueueStoredRuntimeMailboxMessageInput {
+        recipient_host: None,
+        sender: RuntimeMailboxAddress {
+            session_id: mail.sender_session_id,
+            agent_id: None,
+        },
+        recipient: RuntimeMailboxAddress {
+            session_id: mail.recipient_session_id,
+            agent_id: None,
+        },
+        kind: RuntimeMailboxMessageKind::Message,
+        store_ref: RuntimeMailboxStoreRef {
+            session_path: format!("project-mail:{project}").into(),
+            message_id: id.into(),
+        },
+        message,
+        updated_at: None,
+    };
+    enqueue_stored_runtime_mailbox_message(db, &input).map_err(io::Error::other)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::session_control_db::{
+        register_temporary_runtime_mailbox_waiter, take_runtime_mailbox_messages_for_delivery,
+    };
+
+    #[test]
+    fn host_main_receives_ordinary_project_mail_with_sender_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let db: JsString = dir.path().join("control.sqlite").to_str().unwrap().into();
+        let recipient = RuntimeMailboxAddress {
+            session_id: "host".into(),
+            agent_id: None,
+        };
+        let unregister = register_temporary_runtime_mailbox_waiter(&db, &recipient).unwrap();
+        let mail = Mail {
+            sender_session_id: "original".into(),
+            recipient_session_id: recipient.session_id.clone(),
+            body: "ready\nnow".into(),
+            thread_id: None,
+        };
+        enqueue(db.clone(), "world-of-osso", mail).unwrap();
+        let messages = take_runtime_mailbox_messages_for_delivery(&db, &recipient, |_| Ok(true), 2).unwrap();
+        unregister().unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].sender.session_id, "original");
+        assert_eq!(messages[0].kind, RuntimeMailboxMessageKind::Message);
+        assert_eq!(messages[0].body, "ready\nnow");
+    }
+}

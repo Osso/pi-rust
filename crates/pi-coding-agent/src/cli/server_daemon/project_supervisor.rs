@@ -89,13 +89,18 @@ fn authorized(mapping: &str, project: &str, uid: u32) -> bool {
     owner == Some(uid)
 }
 
-fn prepare(state: &ServerState, uid: u32, request: Decision) -> io::Result<RequestSupervisorDecisionInput> {
-    let denied = || io::Error::other("Unregistered project Supervisor sender");
-    let project = registered_project(state, &request.sender_session_id).ok_or_else(denied)?;
+pub(super) fn authenticate(state: &ServerState, uid: u32, sender: &JsString, service: &str) -> io::Result<String> {
+    let denied = || io::Error::other(format!("Unregistered project {service} sender"));
+    let project = registered_project(state, sender).ok_or_else(denied)?;
     let mapping = std::fs::read_to_string("/etc/pi-projects/projects")?;
     if !authorized(&mapping, &project, uid) {
         return Err(denied());
     }
+    Ok(project)
+}
+
+fn prepare(state: &ServerState, uid: u32, request: Decision) -> io::Result<RequestSupervisorDecisionInput> {
+    let project = authenticate(state, uid, &request.sender_session_id, "Supervisor")?;
     if request.kind == SupervisorRequestKind::ApprovalReview
         || !(0.0 < request.timeout_ms && request.timeout_ms <= MAX_TIMEOUT_MS)
     {

@@ -97,6 +97,11 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 - [x] `project_move` requires the same inputs and `planId` from preview. Recheck eligibility and affected runtimes. Return `stale_plan` if the plan changed. Stage full histories including descendants outside the checkout. Transfer the directory without merging, transfer histories under the project account, archive host main sessions, then reopen previously running sessions only. Report partial failures without replaying writes.
 
+### Managed project messages
+
+- A managed main can use `send_agent_message` with `toAgentId: "main"`, a local host `toSessionId` and no `toHost` to contact a running ordinary main on the owning daemon. A successful send confirms host mailbox enqueue, not that the recipient has acted.
+- The host validates the registered project sender and peer UID. The project cannot request another sender account, a tool worker, Supervisor, child, remote delivery, file attachment or privileged message type through `mailbox.sock`. Keep host settings and the control database private.
+
 ### Managed project Supervisor relay
 
 - [ ] On Linux, when the managed project pilot is enabled, the host daemon exposes `supervisor.sock` in the existing read-only `project-models` mount. The relay is available independently of proxy configuration.

@@ -75,6 +75,8 @@ use snapshot_text::{UpdateSnapshot, snapshot_entries};
 
 mod connections;
 #[cfg(target_os = "linux")]
+mod project_mailbox;
+#[cfg(target_os = "linux")]
 mod project_models;
 #[cfg(target_os = "linux")]
 mod project_supervisor;
@@ -167,6 +169,9 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     #[cfg(target_os = "linux")]
     let _project_supervisor =
         project_supervisor::start(&path, &state).map_err(|e| JsString::from(format!("Project Supervisor: {e}")))?;
+    #[cfg(target_os = "linux")]
+    let _project_mailbox =
+        project_mailbox::start(&path, &state).map_err(|e| JsString::from(format!("Project mailbox: {e}")))?;
     let clients = Arc::clone(&daemon.clients);
     let (shutdown_sender, tasks) = daemon
         .start_tasks(

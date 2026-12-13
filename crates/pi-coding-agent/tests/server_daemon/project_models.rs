@@ -20,6 +20,28 @@ async fn project_supervisor_refuses_unregistered_senders_without_a_model_catalog
     fixture.stop(&mut server).await;
 }
 
+#[tokio::test]
+async fn project_mailbox_rejects_an_unregistered_sender() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let (mut server, _client) = fixture.start().await;
+    let mut socket = UnixStream::connect(fixture.path("runtime/pi/project-models/mailbox.sock"))
+        .await
+        .unwrap();
+    let frame = json!({"senderSessionId":"unknown","recipientSessionId":"host","body":"hello"});
+    socket.write_all(format!("{frame}\n").as_bytes()).await.unwrap();
+    let mut result = String::new();
+    tokio::time::timeout(Duration::from_secs(3), socket.read_to_string(&mut result))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&result).unwrap(),
+        json!({"ok":false,"error":"Unregistered project mailbox sender"})
+    );
+    fixture.stop(&mut server).await;
+}
+
 async fn post(fixture: &RealDaemonFixture, path: &str) -> String {
     let mut socket = UnixStream::connect(fixture.path("runtime/pi/project-models/proxy.sock"))
         .await

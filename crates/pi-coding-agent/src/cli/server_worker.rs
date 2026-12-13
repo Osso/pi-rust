@@ -239,7 +239,7 @@ fn collect_owned_workers(workers: &IndexMap<JsString, SharedWorker>) -> IndexMap
         .collect()
 }
 
-fn supervisor_session_id() -> Result<Option<JsString>, ControlDbError> {
+pub(super) fn supervisor_session_id() -> Result<Option<JsString>, ControlDbError> {
     Ok(super::server_question_utils::supervisor_settings()?
         .and_then(|supervisor| supervisor.get("sessionId").and_then(JsValue::as_string).cloned()))
 }
