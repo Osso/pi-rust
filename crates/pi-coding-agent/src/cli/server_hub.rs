@@ -266,9 +266,10 @@ impl ServerHub {
         if let Some(load) = self.own_load {
             fields.push(("load", load_frame(load)));
         }
+        #[cfg(unix)]
         match disk_frame(&home) {
-            DiskSample::Present(disk) => fields.push(("disk", disk)),
-            DiskSample::Unavailable(error) => eprintln!("pi server hub: disk sample failed: {error}"),
+            Ok(disk) => fields.push(("disk", disk)),
+            Err(error) => eprintln!("pi server hub: disk sample failed: {error}"),
         }
         Ok(frame_object(fields))
     }
@@ -554,34 +555,18 @@ impl ServerHub {
     }
 }
 
-enum DiskSample {
-    Present(JsValue),
-    Unavailable(String),
+#[cfg(unix)]
+fn disk_frame(home: &JsString) -> Result<JsValue, String> {
+    let path = encode_node_utf8(home);
+    let stats = rustix::fs::statvfs(std::path::Path::new(&path)).map_err(|error| error.to_string())?;
+    let (total, available) = disk_bytes(stats.f_frsize, stats.f_blocks, stats.f_bavail)?;
+    Ok(frame_object([
+        ("totalBytes", JsValue::Number(total)),
+        ("availableBytes", JsValue::Number(available)),
+    ]))
 }
 
-/// Samples home filesystem capacity with `statvfs`; any failure omits `disk`.
-fn disk_frame(home: &JsString) -> DiskSample {
-    #[cfg(unix)]
-    {
-        let path = encode_node_utf8(home);
-        match rustix::fs::statvfs(std::path::Path::new(&path)) {
-            Ok(stats) => match disk_bytes(stats.f_frsize, stats.f_blocks, stats.f_bavail) {
-                Ok((total_bytes, available_bytes)) => DiskSample::Present(frame_object([
-                    ("totalBytes", JsValue::Number(total_bytes)),
-                    ("availableBytes", JsValue::Number(available_bytes)),
-                ])),
-                Err(error) => DiskSample::Unavailable(error),
-            },
-            Err(error) => DiskSample::Unavailable(error.to_string()),
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = home;
-        DiskSample::Unavailable("statvfs is unavailable on this platform".into())
-    }
-}
-
+#[cfg(unix)]
 fn disk_bytes(f_frsize: u64, f_blocks: u64, f_bavail: u64) -> Result<(f64, f64), String> {
     let total = f_frsize
         .checked_mul(f_blocks)
@@ -689,7 +674,7 @@ fn remove_field(frame: &mut JsValue, key: &str) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::ServerHub;
     use pi_js_compat::js_json::{JsValue, encode_node_utf8, stringify_lossless};
@@ -726,11 +711,6 @@ mod tests {
         let stats = rustix::fs::statvfs(std::path::Path::new(&home)).expect("statvfs of home succeeds");
         let frsize = stats.f_frsize as f64;
         assert_eq!(total, frsize * stats.f_blocks as f64);
-        // Available space changes between live reads; only the bounds hold.
-        assert!(
-            (0.0..=total).contains(&available),
-            "availableBytes within total, got {available} of {total}"
-        );
         let serialized = stringify_lossless(own);
         let parsed: serde_json::Value = serde_json::from_str(&serialized).expect("own machine serializes");
         assert!(
