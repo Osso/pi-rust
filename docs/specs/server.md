@@ -88,7 +88,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 ### Project quotas
 
 - [x] On a Linux server with the managed pilot enabled, accept `list_project_quotas` and `set_project_quota` over the local server connection without attaching a session. Reject hub-link clients and foreign host targets before forwarding or invoking the helper.
-- [x] `set_project_quota` takes a mapped `projectId`, positive integer `diskMaxBytes`, and `memoryHighBytes` and `memoryMaxBytes` as positive integers or explicit `null` for unlimited. The host validates the requested limits. Never accept a caller-supplied UID, directory or executable.
+- [x] `set_project_quota` takes a mapped `projectId` (lowercase ASCII letters, digits and non-leading hyphens), `diskMaxBytes`, `memoryHighBytes` and `memoryMaxBytes`. Byte counts must be integers from 1 through 9,007,199,254,740,991. RAM limits also accept explicit `null` for unlimited. The host validates the requested limits. Ignore extra fields; the caller cannot select the UID, directory or executable.
 - [x] Both commands return the host helper's current `projects` list, not the requested limits. Rows contain `projectId`, `uid`, `diskUsedBytes`, `diskMaxBytes`, `memoryCurrentBytes`, `memoryWorkingBytes`, `memoryHighBytes` and `memoryMaxBytes`. Unlimited limits read as `null`. Working memory is an estimate; current memory includes cache. Report refusals and read-back failures without retrying writes.
 
 ### File Manager pilot
