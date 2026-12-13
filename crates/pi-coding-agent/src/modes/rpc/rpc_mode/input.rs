@@ -282,6 +282,15 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
         return Ok(Some(response));
     }
     match tag.as_str() {
+        #[cfg(target_os = "linux")]
+        "receive_project_mail"
+            if std::env::current_exe().is_ok_and(|p| p == std::path::Path::new("/opt/pi-project/pi-rust")) =>
+        {
+            crate::cli::server_daemon::project_mailbox::receive(&session.session_id(), &command["mail"])
+                .map_err(|e| CallbackError::from(e.to_string()))?;
+            session.wake_runtime_mailbox();
+            command_response(command, true, None).map(Some)
+        }
         "list_sessions" => super::sessions::dispatch_list_sessions(state, &session, command).map(Some),
         tag @ ("get_agents" | "get_agent_messages" | "steer_agent" | "detach_agent_tool") => {
             dispatch_rpc_agent_command(state, &session, command, tag).await

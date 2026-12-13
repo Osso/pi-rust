@@ -75,7 +75,7 @@ use snapshot_text::{UpdateSnapshot, snapshot_entries};
 
 mod connections;
 #[cfg(target_os = "linux")]
-mod project_mailbox;
+pub(crate) mod project_mailbox;
 #[cfg(target_os = "linux")]
 mod project_models;
 #[cfg(target_os = "linux")]

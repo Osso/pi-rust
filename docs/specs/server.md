@@ -104,6 +104,8 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 ### Managed project messages
 
+- A host main can send local main-to-main text to a running project by session ID. Authenticate the sender against its registered worker PID and local UID. The managed worker must acknowledge enqueue in its private mailbox. Do not convert the message to a user prompt or require a controller. Reject direct client calls to the internal delivery command.
+
 - A managed main can use `send_agent_message` with `toAgentId: "main"`, a local host `toSessionId` and no `toHost` to contact a running ordinary main on the owning daemon. A successful send confirms host mailbox enqueue, not that the recipient has acted.
 - The host validates the registered project sender and peer UID. The project cannot request another sender account, a tool worker, Supervisor, child, remote delivery, file attachment or privileged message type through `mailbox.sock`. Keep host settings and the control database private.
 
@@ -126,7 +128,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 - [x] Enable the pilot on one Linux server only when its trusted global settings set `server.fileManagerPilot` to `true`. The pilot is off by default. Project settings and request fields cannot enable it. Leave existing sessions and sessions outside the managed directory unchanged.
 - [x] For a fresh `start_session` with cwd `/home/osso/file-manager` or a descendant, launch `sudo -n /usr/local/libexec/pi-project-launch file-manager <relative-path> -- --mode rpc [--name <name>]`. Pass `.` for the root and a path relative to the root for a descendant. Pass arguments separately. Do not change to the requested cwd on the host. The launcher resolves and validates symlinks.
-- [x] Support `list_sessions`, `attach_session`, and `stop_session` for pilot RPC sessions. Do not create a host control DB row or make a pilot session eligible for mailbox delivery.
+- [x] Support `list_sessions`, `attach_session`, and `stop_session` for pilot RPC sessions. Do not create a host control DB session row. The host tool directory lists running managed mains as eligible via the daemon, independently of archived pre-move records. Stopped project records are not routable.
 - [x] Persist pilot restore records outside the host control DB. On hub restart or pilot worker crash, automatically reopen the same session ID and transcript in the same project directory through the fixed File Manager launcher. Verify that the worker reports the original session ID. Only the hub can initiate automatic restore. Do not use the ordinary worker launcher as a fallback.
 - [x] Apply the ordinary owned-worker crash policy: retry after 1 s for the first crash and 4 s for the second, and give up on the third crash within 10 minutes.
 - [x] A successful `stop_session` marks the project record stopped. List it as ended and do not launch it on hub restart. Resume by the saved session ID and matching cwd, never by a caller-supplied file. `restart_session` preserves the same file and ID.

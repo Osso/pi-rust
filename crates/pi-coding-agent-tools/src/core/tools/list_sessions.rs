@@ -64,6 +64,9 @@ pub fn parameters() -> &'static Value {
     })
 }
 
+#[cfg(target_os = "linux")]
+pub mod project;
+
 fn labelled_field(label: &str, value: Option<&JsString>) -> JsString {
     value.map(|value| JsString::from(label) + value).unwrap_or_default()
 }
@@ -141,6 +144,8 @@ impl ContextTool<Option<ExtensionContext>> for ListSessionsTool {
                 },
             )
             .map_err(|error| ToolError::new(error.to_string()))?;
+            #[cfg(target_os = "linux")]
+            let sessions = project::merge(sessions).map_err(ToolError::new)?;
             let lines: Vec<JsString> = if sessions.is_empty() {
                 vec!["No sessions found.".into()]
             } else {

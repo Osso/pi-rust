@@ -45,6 +45,10 @@ pub(super) fn authorize_attached_rpc(
     mode: AttachmentMode,
     command_type: &JsString,
 ) -> bool {
+    if command_type == "receive_project_mail" {
+        context.fail("not_allowed", "Project mail requires a registered host sender");
+        return false;
+    }
     if command_type == "set_cwd" && worker.lock().expect("worker state lock").project_worker {
         context.fail("invalid_request", "File Manager pilot workers keep their launch cwd");
         return false;

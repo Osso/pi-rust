@@ -1,0 +1,68 @@
+//! The host control DB retains pre-move archives. Only the daemon owns live managed workers.
+use super::{JsString, JsValue, SessionDirectoryEntry, js_json};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const FRAME_CAP: usize = 1024 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+fn exchange(socket: &Path, frame: &str) -> std::io::Result<String> {
+    let mut stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(TIMEOUT))?;
+    stream.set_write_timeout(Some(TIMEOUT))?;
+    stream.write_all(frame.as_bytes())?;
+    let mut reply = String::new();
+    BufReader::new(stream.take(FRAME_CAP as u64)).read_line(&mut reply)?;
+    if !reply.ends_with('\n') {
+        return Err(std::io::Error::other("Incomplete mailbox reply"));
+    }
+    Ok(reply)
+}
+
+pub fn request(socket: &Path, value: &JsValue) -> Result<JsValue, JsString> {
+    let mut frame = js_json::stringify_lossless(value);
+    frame.push('\n');
+    if frame.len() > FRAME_CAP {
+        return Err("Project message exceeds 1 MiB".into());
+    }
+    let line = exchange(socket, &frame).map_err(|e| JsString::from(e.to_string()))?;
+    let reply = js_json::parse_lossless(&line).map_err(|e| JsString::from(e.to_string()))?;
+    if reply.get("ok") != Some(&JsValue::Bool(true)) {
+        return Err(reply
+            .get("error")
+            .and_then(JsValue::as_string)
+            .cloned()
+            .unwrap_or_else(|| "Project message refused".into()));
+    }
+    Ok(reply)
+}
+
+pub fn host_socket() -> Option<PathBuf> {
+    pi_coding_agent_base::server_wire::socket_path()
+        .ok()
+        .map(|p| p.with_file_name("project-models").join("mailbox.sock"))
+}
+
+pub fn running() -> Result<Vec<SessionDirectoryEntry>, JsString> {
+    let Some(path) = host_socket() else {
+        return Ok(Vec::new());
+    };
+    if !path.try_exists().map_err(|e| JsString::from(e.to_string()))? {
+        return Ok(Vec::new());
+    }
+    let reply = request(&path, &pi_js_compat::js_json!({"action":"list"}))?;
+    let entries = reply
+        .get("sessions")
+        .ok_or_else(|| JsString::from("Missing project sessions"))?;
+    js_json::from_value(entries).map_err(|e| JsString::from(e.to_string()))
+}
+
+pub(super) fn merge(mut local: Vec<SessionDirectoryEntry>) -> Result<Vec<SessionDirectoryEntry>, JsString> {
+    let projects = running()?;
+    let ids: std::collections::HashSet<_> = projects.iter().map(|p| &p.session_id).collect();
+    local.retain(|row| !ids.contains(&row.session_id));
+    local.extend(projects);
+    Ok(local)
+}

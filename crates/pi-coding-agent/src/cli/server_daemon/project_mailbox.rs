@@ -9,14 +9,15 @@ use crate::core::session_control_db::{
     EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
     enqueue_stored_runtime_mailbox_message, read_live_runtime_mailbox_session_agent_ids,
 };
-use pi_js_compat::js_json::{self, JsString};
+use pi_js_compat::js_json::{self, JsString, JsValue};
+mod host;
 use std::{io, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::UnixStream,
 };
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Mail {
     sender_session_id: JsString,
@@ -56,8 +57,8 @@ async fn connection(mut socket: UnixStream, state: &ServerState) -> io::Result<(
     let mut frame = String::new();
     let mut reader = BufReader::new((&mut socket).take(1024 * 1024));
     tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut frame)).await??;
-    let reply = match accept(state, socket.peer_cred()?.uid(), &frame) {
-        Ok(()) => pi_js_compat::js_json!({"ok":true}),
+    let reply = match dispatch(state, socket.peer_cred()?, &frame).await {
+        Ok(reply) => reply,
         Err(e) => pi_js_compat::js_json!({"ok":false,"error":e.to_string()}),
     };
     let mut line = js_json::stringify_lossless(&reply);
@@ -65,13 +66,16 @@ async fn connection(mut socket: UnixStream, state: &ServerState) -> io::Result<(
     socket.write_all(line.as_bytes()).await
 }
 
-fn accept(state: &ServerState, uid: u32, frame: &str) -> io::Result<()> {
+async fn dispatch(state: &ServerState, peer: tokio::net::unix::UCred, frame: &str) -> io::Result<JsValue> {
     if !frame.ends_with('\n') {
         return Err(io::Error::other("Incomplete project message"));
     }
     let value = js_json::parse_lossless(frame).map_err(io::Error::other)?;
+    if value.get("action").is_some() {
+        return host::request(state, peer, value).await;
+    }
     let mail: Mail = js_json::from_value(&value).map_err(io::Error::other)?;
-    let project = authenticate(state, uid, &mail.sender_session_id, "mailbox")?;
+    let project = authenticate(state, peer.uid(), &mail.sender_session_id, "mailbox")?;
     let id = &mail.recipient_session_id;
     let db = control_db_path().map_err(io::Error::other)?;
     if !host_main(state, id)
@@ -82,7 +86,16 @@ fn accept(state: &ServerState, uid: u32, frame: &str) -> io::Result<()> {
     {
         return Err(io::Error::other("Host main is not running"));
     }
-    enqueue(db, &project, mail)
+    enqueue(db, &project, mail)?;
+    Ok(pi_js_compat::js_json!({"ok":true}))
+}
+
+pub(crate) fn receive(recipient: &JsString, value: &JsValue) -> io::Result<()> {
+    let mail: Mail = js_json::from_value(value).map_err(io::Error::other)?;
+    if mail.recipient_session_id != *recipient || mail.sender_session_id.is_empty() {
+        return Err(io::Error::other("Wrong project mailbox address"));
+    }
+    enqueue(control_db_path().map_err(io::Error::other)?, "host", mail)
 }
 
 fn host_main(state: &ServerState, id: &JsString) -> bool {

@@ -33,6 +33,8 @@ if sys.argv[4] == 'missing':
     sys.exit(65)
 for line in sys.stdin:
     req = json.loads(line)
+    if req['type'] == 'receive_project_mail':
+        pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
     data = {'sessionId':'pilot','sessionFile':f'/home/osso/{sys.argv[3]}/.pi/pilot.jsonl'}
     print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=data)),flush=True)
 "#,
@@ -140,6 +142,55 @@ async fn stop(client: &mut Client, session: &Value) {
     });
     let reply = daemon_request(client, request).await;
     assert_eq!(daemon_data(reply)["session"]["status"], "ended");
+}
+
+#[tokio::test]
+async fn host_tools_list_and_message_a_running_project_main() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let host = start_daemon_session(&fixture, &mut client).await;
+    let project = daemon_data(
+        daemon_request(&mut client, json!({"id":"managed","type":"start_session","cwd":ROOT})).await,
+    )["session"]
+        .clone();
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"attach","type":"attach_session","sessionId":host["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+    let call = |tool: &str, params: Value| json!({"type":"session_rpc","id":tool,"sessionId":host["sessionId"],"runtimeInstanceId":host["runtimeInstanceId"],"command":{"type":"call_tool","toolName":tool,"params":params}});
+    let list = call("list_sessions", json!({"include_ended":false}));
+    let result = daemon_data(daemon_request(&mut client, list.clone()).await);
+    let entries = &result["response"]["data"]["result"]["details"]["sessions"];
+    let pilot = entries
+        .as_array()
+        .expect("sessions")
+        .iter()
+        .find(|s| s["sessionId"] == "pilot")
+        .expect("managed main missing");
+    assert_eq!(pilot["eligibleToReceive"], true);
+    assert!(pilot["pid"].is_number());
+    let send = call(
+        "send_agent_message",
+        json!({"toAgentId":"main","toSessionId":"pilot","body":"hello\nfrom host"}),
+    );
+    let result = daemon_data(daemon_request(&mut client, send).await);
+    assert_eq!(result["response"]["success"], true, "{result}");
+    let mail: Value = serde_json::from_slice(&std::fs::read(fixture.path("received")).unwrap()).unwrap();
+    assert_eq!(mail["senderSessionId"], host["sessionId"]);
+    assert_eq!(mail["body"], "hello\nfrom host");
+    stop(&mut client, &project).await;
+    let after = daemon_data(daemon_request(&mut client, list).await);
+    assert!(
+        !after["response"]["data"]["result"]["details"]["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["sessionId"] == "pilot")
+    );
+    fixture.stop(&mut server).await;
 }
 
 #[tokio::test]

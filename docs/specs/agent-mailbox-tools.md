@@ -7,6 +7,7 @@ These model tools send messages to local or remote agents and their parent sessi
 - [x] Register the mailbox tools in the specified order.
 - [x] Send body verbatim; do not accept retired model-tool message arguments as a fallback.
 - [x] Reject blank toHost and remote host without target session. Reject unknown local sessions before producing mailbox rows except for the [managed main route](server.md#managed-project-messages).
+- A Linux host main can address a running managed main by session ID, with no `toHost` or file attachments. Check the daemon's live project directory before rejecting a pre-move host archive. Acknowledge only after the project worker accepts the message in its own mailbox. Stopped project sessions are not published.
 - A Linux managed main can address a running host main missing from its private directory. Use the session ID without `toHost`. Do not retry a failed host send. Known project sessions retain their local routing rules.
 - [x] Reject messages to archived local sessions with resume guidance and no mailbox writes; stopped non-archived sessions still queue messages for reopen. `session_coordination_tools::send_agent_message_rejects_archived_local_session_and_queues_stopped_session` (user-approved 2026-12-09, QA r89).
 - [x] Persist remote messages locally with recipientHost and explicit recipient session/agent; report queued-for-relay.
