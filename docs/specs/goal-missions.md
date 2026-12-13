@@ -44,6 +44,7 @@ The goal mission feature keeps a user-owned continuous objective active across c
 
 ## Proof limits (current cycle)
 
+- After a continuation, an empty `wait_agent` result with no other work except `end_turn` schedules the usual wait instead of another immediate Supervisor call. An empty internal wait leaves the deadline in place without polling. A real wake or new input can still resume work.
 - The generic 55-minute wait-review deadline is tested under paused Tokio time. The mission-specific completion-wait handoff and resident Supervisor's 15-minute timeout are source-audited but have no dedicated deadline-advance integration tests.
 
 ## Out of scope

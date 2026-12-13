@@ -239,6 +239,52 @@ async fn goal_reviews_include_active_agents_and_report_listing_errors() {
 }
 
 #[tokio::test]
+async fn empty_wait_after_continuation_schedules_review_without_another_supervisor_call() {
+    let harness = harness(
+        "empty-wait",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "unfinished".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship it").await;
+    *harness.active_agents.lock().unwrap() = 0.0;
+    harness.run_agent_end(vec![assistant_message("working", "stop")]).await;
+    let reviews = harness.review_payloads.lock().unwrap().len();
+    let tool = |name: &str, content: Value| {
+        pi_js_compat::js_json::from_value(&json!({
+            "role":"toolResult", "toolCallId": name, "toolName": name, "content": content,
+            "details": {}, "isError": false, "timestamp": 2
+        }))
+        .unwrap()
+    };
+    let prompt = pi_js_compat::js_json::from_value(
+        &json!({"role":"custom","customType":"supervisor","content":"continue","timestamp":1}),
+    )
+    .unwrap();
+    harness
+        .run_agent_end(vec![
+            prompt,
+            tool("wait_agent", json!([])),
+            assistant_message("waiting", "stop"),
+            tool("end_turn", json!([])),
+        ])
+        .await;
+    assert_eq!(harness.review_payloads.lock().unwrap().len(), reviews);
+    assert_eq!(harness.stored_goal().unwrap().continuation_turns, Some(1.0));
+    assert!(harness.records.lock().unwrap().entries.iter().any(|(kind,data)| kind == "supervisor-status" && data.as_ref().is_some_and(|v| v["reviewAt"].is_string())));
+    harness
+        .run_agent_end(vec![
+            tool("wait_agent", json!([{"type":"text","text":"message"}])),
+            assistant_message("received", "stop"),
+        ])
+        .await;
+    assert_eq!(harness.stored_goal().unwrap().continuation_turns, Some(2.0));
+}
+
+#[tokio::test]
 async fn idle_review_with_wait_schedules_a_fifty_five_minute_review_status() {
     let harness = harness(
         "wait",

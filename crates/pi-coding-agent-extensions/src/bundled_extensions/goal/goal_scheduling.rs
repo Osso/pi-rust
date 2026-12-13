@@ -187,11 +187,11 @@ fn wait_wake_evidence(result: &AgentToolResult) -> Result<Value, HandlerError> {
 
 /// A `wait_agent` result with no content and no wake details (`{}` or absent);
 /// nothing woke the goal, so it is not a genuine wake.
-fn is_empty_wait_result(result: &AgentToolResult) -> bool {
-    if !result.content.is_empty() {
+pub(super) fn is_empty_wait(content_empty: bool, details: Option<&Value>) -> bool {
+    if !content_empty {
         return false;
     }
-    match &result.details {
+    match details {
         None => true,
         Some(Value::Object(details)) => details.is_empty(),
         Some(_) => false,
@@ -681,7 +681,7 @@ where
                 &result.details,
                 Some(Value::Object(details)) if details.get("timedOut") == Some(&Value::Bool(true))
             );
-            if is_empty_wait_result(&result) {
+            if is_empty_wait(result.content.is_empty(), result.details.as_ref()) {
                 return Ok(());
             }
             if !timed_out {

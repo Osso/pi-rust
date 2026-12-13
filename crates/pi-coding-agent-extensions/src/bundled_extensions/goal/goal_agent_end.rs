@@ -34,6 +34,35 @@ fn review_still_applies(options: &GoalAgentEndOptions, goal: &Goal) -> Result<bo
     Ok((options.is_review_current)()? && (options.is_same_goal)(options.ctx.clone(), goal)?)
 }
 
+fn only_empty_waits(event: &AgentEndEvent) -> bool {
+    use pi_agent_core::agent::AgentMessage;
+    let mut waited = false;
+    for message in &event.messages {
+        match message {
+            AgentMessage::Assistant(_) => continue,
+            AgentMessage::Custom(message)
+                if message
+                    .get("customType")
+                    .and_then(|v| v.as_string())
+                    .is_some_and(|kind| kind == "supervisor") =>
+            {
+                continue;
+            }
+            AgentMessage::ToolResult(result) if !result.is_error => match result.tool_name.as_str() {
+                "end_turn" => continue,
+                "wait_agent"
+                    if super::goal_scheduling::is_empty_wait(result.content.is_empty(), result.details.as_ref()) =>
+                {
+                    waited = true
+                }
+                _ => return false,
+            },
+            _ => return false,
+        }
+    }
+    waited
+}
+
 /// `handleGoalAgentEnd`.
 pub async fn handle_goal_agent_end(options: GoalAgentEndOptions) -> Result<(), HandlerError> {
     let Some(goal) = (options.select_goal)()? else {
@@ -42,6 +71,16 @@ pub async fn handle_goal_agent_end(options: GoalAgentEndOptions) -> Result<(), H
     if options.ctx.has_pending_messages()? {
         (options.defer_review)(goal, options.ctx.clone(), options.event.messages.clone())?;
         return Ok(());
+    }
+    if goal.continuation_turns.unwrap_or_default() > 0.0 && only_empty_waits(&options.event) {
+        let wait = ReviewedGoalResponse {
+            decision: super::goal_types::GoalSupervisorResponse::Wait {
+                display_id: None,
+                reason: "No agent wake".into(),
+            },
+            evidence_count: 0,
+        };
+        return (options.apply_decision)(wait, goal, options.ctx, options.event.messages).await;
     }
     let mut payload = pi_js_compat::js_json::JsObject::new();
     payload.insert(
