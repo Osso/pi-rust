@@ -277,6 +277,29 @@ where
     });
 }
 
+/// Removes a worker from server ownership, forgets its restart record, and waits for its stdin-closed exit.
+pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<(), JsString> {
+    let (session_id, process, project_worker) = {
+        let worker = worker.lock().expect("worker state lock");
+        (worker.session_id.clone(), worker.child.clone(), worker.project_worker)
+    };
+    {
+        let mut workers = state.workers.lock().expect("server worker map lock");
+        if workers.get(&session_id).is_none_or(|owned| !Arc::ptr_eq(owned, worker)) {
+            return Ok(());
+        }
+        workers.shift_remove(&session_id);
+    }
+    if !project_worker {
+        forget_owned_session(&owned_sessions_path()?, &session_id)?;
+    }
+    worker.lock().expect("worker state lock").stdin.take();
+    if let Some(process) = process {
+        let _ = process.wait_exit().await;
+    }
+    Ok(())
+}
+
 /// Waits for the worker to exit, sending SIGTERM first when termination is requested.
 pub(super) async fn wait_for_worker_exit(
     mut child: Child,

@@ -183,21 +183,7 @@ pub(super) fn validate_session_cwd(context: &CommandContext<'_>) -> Result<Optio
         cwd.clone()
     };
     if let Some(relative) = project_relative(context.state, &cwd) {
-        if relative
-            .components()
-            .any(|part| part == std::path::Component::ParentDir)
-        {
-            context.fail("invalid_cwd", "cwd escapes File Manager project");
-            return Ok(None);
-        }
-        if !fresh_main_start(context.frame) {
-            context.fail(
-                "invalid_request",
-                "File Manager pilot supports fresh main sessions only",
-            );
-            return Ok(None);
-        }
-        return Ok(Some(cwd));
+        return Ok(accept_project_start(context, &relative).then_some(cwd));
     }
     if !is_directory(&cwd) {
         context.fail(
@@ -207,6 +193,24 @@ pub(super) fn validate_session_cwd(context: &CommandContext<'_>) -> Result<Optio
         return Ok(None);
     }
     Ok(Some(cwd))
+}
+
+fn accept_project_start(context: &CommandContext<'_>, relative: &std::path::Path) -> bool {
+    if relative
+        .components()
+        .any(|part| part == std::path::Component::ParentDir)
+    {
+        context.fail("invalid_cwd", "cwd escapes File Manager project");
+        return false;
+    }
+    if !fresh_main_start(context.frame) {
+        context.fail(
+            "invalid_request",
+            "File Manager pilot supports fresh main sessions only",
+        );
+        return false;
+    }
+    true
 }
 
 pub(super) fn requested_resume_session_id(context: &CommandContext<'_>) -> Result<Option<JsString>, ()> {

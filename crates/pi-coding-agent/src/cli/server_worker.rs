@@ -29,7 +29,7 @@ mod process;
 mod project;
 pub(crate) use process::start_project_worker;
 use process::worker_exit_response;
-pub use process::{MappedLaunch, start_worker};
+pub use process::{MappedLaunch, end_worker, start_worker};
 use project::{append_project_workers, project_summary_for};
 
 const WORKER_STDERR_LIMIT: usize = 16_384;
@@ -718,29 +718,6 @@ fn session_event_packet(worker: &Worker, event: JsValue) -> JsValue {
 
 pub(super) fn now_iso() -> JsString {
     JsString::from(format_iso_millis(pi_js_compat::date::js_now_millis() as i64))
-}
-
-/// Removes a worker from server ownership, forgets its restart record, and waits for its stdin-closed exit.
-pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<(), JsString> {
-    let (session_id, process, project_worker) = {
-        let worker = worker.lock().expect("worker state lock");
-        (worker.session_id.clone(), worker.child.clone(), worker.project_worker)
-    };
-    {
-        let mut workers = state.workers.lock().expect("server worker map lock");
-        if workers.get(&session_id).is_none_or(|owned| !Arc::ptr_eq(owned, worker)) {
-            return Ok(());
-        }
-        workers.shift_remove(&session_id);
-    }
-    if !project_worker {
-        forget_owned_session(&owned_sessions_path()?, &session_id)?;
-    }
-    worker.lock().expect("worker state lock").stdin.take();
-    if let Some(process) = process {
-        let _ = process.wait_exit().await;
-    }
-    Ok(())
 }
 
 pub(crate) fn control_db_path() -> Result<JsString, ControlDbError> {

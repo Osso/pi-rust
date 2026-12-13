@@ -45,7 +45,11 @@ async fn listed(client: &mut Client) -> Vec<Value> {
 }
 
 async fn stop(client: &mut Client, session: &Value) {
-    let reply=daemon_request(client,json!({"id":"stop","type":"stop_session","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"]})).await;
+    let request = json!({
+        "id":"stop", "type":"stop_session", "sessionId":session["sessionId"],
+        "runtimeInstanceId":session["runtimeInstanceId"]
+    });
+    let reply = daemon_request(client, request).await;
     assert_eq!(daemon_data(reply)["session"]["status"], "ended");
 }
 
@@ -78,8 +82,12 @@ async fn file_manager_pilot_shares_the_server_with_ordinary_sessions() {
         let sessions = listed(&mut client).await;
         assert!(sessions.iter().any(|s| s["sessionId"] == "pilot"));
         assert!(sessions.iter().any(|s| s["sessionId"] == ordinary["sessionId"]));
-        let restart=daemon_request(&mut client,json!({"id":"restart","type":"restart_session","sessionId":"pilot","runtimeInstanceId":session["runtimeInstanceId"]})).await;
-        assert_eq!(restart["success"], false);
+        for kind in ["restart_session", "clone_session", "fork_session"] {
+            let request = json!({"id":"blocked", "type":kind, "sessionId":"pilot", "entryId":"entry",
+                "runtimeInstanceId":session["runtimeInstanceId"]});
+            let reply = daemon_request(&mut client, request).await;
+            assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
+        }
         stop(&mut client, session).await;
         assert!(!listed(&mut client).await.iter().any(|s| s["sessionId"] == "pilot"));
     }
@@ -100,6 +108,22 @@ async fn file_manager_pilot_shares_the_server_with_ordinary_sessions() {
     });
     assert_eq!(actual, expected);
     stop(&mut client, &ordinary).await;
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn file_manager_pilot_cannot_be_enabled_by_project_or_client() {
+    let fixture = RealDaemonFixture::new();
+    std::fs::create_dir_all(fixture.path("work/.pi")).unwrap();
+    std::fs::write(
+        fixture.path("work/.pi/settings.json"),
+        r#"{"server":{"fileManagerPilot":true}}"#,
+    )
+    .unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let request = json!({"type":"start_session","id":"off","cwd":ROOT,"fileManagerPilot":true});
+    let reply = daemon_request(&mut client, request).await;
+    assert_eq!(reply["error"]["code"], "invalid_cwd", "{reply}");
     fixture.stop(&mut server).await;
 }
 

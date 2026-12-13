@@ -317,15 +317,20 @@ fn open_server_settings() -> Result<SettingsManager, JsString> {
     Ok(settings)
 }
 
+fn file_manager_pilot_enabled(setting: Option<&JsValue>) -> Result<bool, JsString> {
+    match setting {
+        None | Some(JsValue::Bool(false)) => Ok(false),
+        Some(JsValue::Bool(true)) if cfg!(target_os = "linux") => Ok(true),
+        Some(JsValue::Bool(true)) => Err("server.fileManagerPilot requires Linux".into()),
+        Some(_) => Err("server.fileManagerPilot must be a boolean".into()),
+    }
+}
+
 fn load_server_settings() -> Result<ServerSettings, JsString> {
     let settings = open_server_settings()?;
     let global = settings.get_global_settings();
-    let file_manager_pilot = match global.get("server").and_then(|server| server.get("fileManagerPilot")) {
-        None | Some(JsValue::Bool(false)) => false,
-        Some(JsValue::Bool(true)) if cfg!(target_os = "linux") => true,
-        Some(JsValue::Bool(true)) => return Err("server.fileManagerPilot requires Linux".into()),
-        Some(_) => return Err("server.fileManagerPilot must be a boolean".into()),
-    };
+    let file_manager_pilot =
+        file_manager_pilot_enabled(global.get("server").and_then(|server| server.get("fileManagerPilot")))?;
     let worker_executables = load_worker_executables(global.get("server").and_then(|s| s.get("workerExecutables")))?;
     let device_listener = DeviceListenerSettings::read(global.get("server").and_then(|s| s.get("deviceListener")))?;
     let push = ServiceAccount::read_setting(global.get("server").and_then(|s| s.get("push")))?;

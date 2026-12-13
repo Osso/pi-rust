@@ -42,15 +42,7 @@ pub(super) async fn register_ready_worker(
         (worker.session_path.clone(), worker.tool_session, worker.project_worker)
     };
     if project {
-        let relative = path
-            .as_ref()
-            .and_then(|path| super::session_start::project_relative(state, path));
-        if !relative.is_some_and(|path| {
-            path.components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)))
-        }) {
-            return Err("Project worker did not report a project-local session file".into());
-        }
+        validate_project_file(state, path.as_ref())?;
     } else if let Some(path) = path {
         let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
         crate::core::session_control_db::register_server_session(
@@ -66,6 +58,18 @@ pub(super) async fn register_ready_worker(
     }
     install_started_worker(state, reservation, &session_id, Arc::clone(worker))?;
     Ok(session_id)
+}
+
+fn validate_project_file(state: &ServerState, path: Option<&JsString>) -> Result<(), JsString> {
+    let relative = path.and_then(|path| super::session_start::project_relative(state, path));
+    if relative.is_some_and(|path| {
+        path.components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+    }) {
+        Ok(())
+    } else {
+        Err("Project worker did not report a project-local session file".into())
+    }
 }
 
 pub(super) fn reserve_starting_worker(
