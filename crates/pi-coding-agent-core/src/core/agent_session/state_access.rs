@@ -364,8 +364,10 @@ impl AgentSession {
     // =========================================================================
 
     pub fn get_session_stats(&self) -> SessionStats {
-        let messages = self.messages();
-        let totals = messages.iter().fold(SessionStatsTotals::default(), add_session_message);
+        let totals = self
+            .inner
+            .agent
+            .read_messages(|messages| messages.iter().fold(SessionStatsTotals::default(), add_session_message));
         let usage = totals.usage;
         SessionStats {
             session_file: self.session_file(),

@@ -2,7 +2,7 @@
 
 Session statistics report the current Agent messages, not all persisted history.
 
-- [x] Count user, assistant, and tool-result messages, assistant tool calls, and all current messages.
+- [x] Count user, assistant, and tool-result messages, assistant tool calls, and all current messages without copying message payloads.
 - [x] Report token totals and cost for the tested empty and one-assistant sessions.
 - [x] Sum input, output, cache reads, cache writes, and cost from assistant usage only.
 - [x] After tree navigation, report statistics for the selected branch immediately and keep the
@@ -13,6 +13,9 @@ Session statistics report the current Agent messages, not all persisted history.
 [Traceability](../porting/traceability/agent-session.md).
 
 ## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/agent_session/part_4.rs::context_usage_reads_the_anchor_without_copying_history`
+  — Linux peak memory for statistics and context usage with eight large user messages.
 
 - `crates/pi-coding-agent/tests/agent_session.rs::session_stats_count_messages_tools_and_usage`
   — message and tool-call counts; omission of the in-memory session file.

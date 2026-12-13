@@ -18,6 +18,13 @@ async fn context_usage_reads_the_anchor_without_copying_history() {
     };
     fixture.session.agent().set_messages(messages);
     let measure = crate::peak_memory::measure_growth_kib();
+    let stats = fixture.session.get_session_stats();
+    let growth = measure();
+    assert_eq!(stats.total_messages, 10);
+    assert_eq!(stats.context_usage.unwrap().tokens, 25_001.0);
+    eprintln!("session statistics peak growth: {growth} KiB");
+    assert!(growth < 8192, "session statistics copied history: {growth} KiB");
+    let measure = crate::peak_memory::measure_growth_kib();
     let usage = fixture.session.get_context_usage().unwrap();
     let growth = measure();
     assert_eq!(usage.tokens, 25_001.0);
