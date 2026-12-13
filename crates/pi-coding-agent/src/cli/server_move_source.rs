@@ -523,19 +523,6 @@ fn folder_completion_frame(folder: &FolderPlan, message: JsString) -> JsValue {
             ("repoPath", JsValue::String(repo_path.clone())),
             ("message", JsValue::String(message)),
         ]),
-        FolderPlan::Worktree {
-            origin,
-            branch,
-            repo_path,
-            worktree_path,
-        } => JsValue::object([
-            ("action", JsValue::String("worktree".into())),
-            ("origin", JsValue::String(origin.clone())),
-            ("branch", JsValue::String(branch.clone())),
-            ("repoPath", JsValue::String(repo_path.clone())),
-            ("worktreePath", JsValue::String(worktree_path.clone())),
-            ("message", JsValue::String(message)),
-        ]),
     }
 }
 

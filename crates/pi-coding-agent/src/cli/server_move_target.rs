@@ -266,9 +266,7 @@ async fn prepare_cwd(context: &CommandContext<'_>) -> ReceiveResult {
     let Some(cwd) = required_string(context.frame, "cwd") else {
         return Err(MoveError::new("invalid_request", "cwd and a folder plan are required").into());
     };
-    let Some(plan) = folder_plan_from_frame(context.frame.get("plan")) else {
-        return Err(MoveError::new("invalid_request", "cwd and a folder plan are required").into());
-    };
+    let plan = folder_plan_from_frame(context.frame.get("plan"))?;
     let message = prepare_folder(&cwd, &plan).await?;
     context.respond(JsValue::object([("message", JsValue::String(message))]));
     Ok(())

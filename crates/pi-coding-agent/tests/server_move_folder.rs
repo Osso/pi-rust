@@ -108,7 +108,7 @@ async fn missing_folder_and_unpublished_git_work_follow_the_move_plan() {
 }
 
 #[tokio::test]
-async fn clean_repository_and_worktree_are_cloned_to_the_target_root() {
+async fn clean_repository_is_cloned_but_linked_worktree_is_refused() {
     let target_root_parent = tempfile::tempdir().expect("target root parent");
     let target_root = target_root_parent.path().join("target");
     pi_js_compat::process_env::set("PI_SERVER_MOVE_TARGET_ROOT", &path_text(&target_root));
@@ -152,32 +152,8 @@ async fn clean_repository_and_worktree_are_cloned_to_the_target_root() {
     git(&worktree, &["add", "feature.txt"]).await;
     git(&worktree, &["commit", "-m", "Feature branch"]).await;
     git(&worktree, &["push", "-u", "origin", "feature"]).await;
-    let worktree_plan = plan_missing_folder(&js_path(&worktree)).await.expect("plan worktree");
-    assert_eq!(
-        worktree_plan,
-        FolderPlan::Worktree {
-            origin: js_path(&bare),
-            branch: "feature".into(),
-            repo_path: js_path(&project),
-            worktree_path: js_path(&worktree),
-        }
-    );
-    prepare_folder(&js_path(&worktree), &worktree_plan)
-        .await
-        .expect("clone repository and add feature worktree");
-    let target_worktree = target_path(&target_root, &worktree);
-    assert_eq!(
-        git(&target_worktree, &["rev-parse", "--abbrev-ref", "HEAD"]).await,
-        "feature"
-    );
-    assert_eq!(
-        std::fs::read_to_string(target_worktree.join("feature.txt")).expect("read worktree file"),
-        "feature\n"
-    );
-    assert!(
-        git(&target_project, &["worktree", "list"])
-            .await
-            .contains(&target_worktree.display().to_string())
-    );
+    let error = plan_missing_folder(&js_path(&worktree)).await.unwrap_err();
+    assert_eq!(error.code, "unsupported_worktree");
+    assert!(!target_path(&target_root, &worktree).exists());
     std::fs::remove_dir_all(&target_root).expect("remove target root");
 }

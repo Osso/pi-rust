@@ -31,7 +31,9 @@
 - [x] Use an existing target folder without changing it when both machines share the folder path.
 - [x] Create a missing non-repository folder and report that it is empty.
 - [x] Refuse dirty repositories and local commits that are not on `origin/<branch>` with `unpublished_changes`.
-- [x] Clone a clean repository or its worktree at the same path and branch on the target.
+- [x] Clone a clean, published ordinary checkout at the same path and branch on the target.
+- [ ] If the target folder is missing, refuse to recreate a linked worktree with `unsupported_worktree`.
+- [ ] Reject a legacy `worktree` plan with `unsupported_worktree` before creating either folder.
 - [x] With `dryRun: true`, perform the checks and return the plan without changing files or stopping the worker.
 
 ## How it works
@@ -54,7 +56,8 @@
 
 - `crates/pi-coding-agent/tests/server_remote/move_eligibility.rs` — `a_running_turn_is_not_moved`, `a_compacting_session_is_not_moved` and `sub_agents_background_jobs_and_external_writers_block_a_move` exercise real hub and spoke daemons, verify `not_idle` reasons, and check the source transcript remains and the target has no session.
 - `crates/pi-coding-agent/tests/server_command/move_session.rs` — `move_streams_one_mebibyte_chunks_one_acknowledgement_at_a_time` records the source frames (chunks of 1 048 576, 1 048 576 and 12 346 bytes at contiguous offsets, never two target requests in flight); `move_receive_discards_partial_files_on_incomplete_commit_and_abort` asserts native protocol results and partial-file contents and cleanup.
-- `crates/pi-coding-agent/tests/server_move_folder.rs`
+- `crates/pi-coding-agent/tests/server_command/move_session.rs` — `move_refuses_legacy_worktree_plan_without_creating_a_folder` checks the error and verifies that neither target folder exists.
+- `crates/pi-coding-agent/tests/server_move_folder.rs` — `clean_repository_is_cloned_but_linked_worktree_is_refused` checks the cloned branch and contents and the refusal to recreate a linked worktree.
 - `crates/pi-coding-agent/tests/server_move_tail.rs`
 
 ## Frozen behaviour kept

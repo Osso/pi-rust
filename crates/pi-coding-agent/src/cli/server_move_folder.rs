@@ -8,7 +8,7 @@ use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8};
 use pi_js_compat::node_fs::node_fs_error;
 use tokio::process::Command;
 
-use crate::utils::paths::{node_basename, node_dirname, node_join};
+use crate::utils::paths::{node_dirname, node_join};
 
 const LISTED_ITEMS: usize = 20;
 
@@ -20,12 +20,6 @@ pub enum FolderPlan {
         origin: JsString,
         branch: JsString,
         repo_path: JsString,
-    },
-    Worktree {
-        origin: JsString,
-        branch: JsString,
-        repo_path: JsString,
-        worktree_path: JsString,
     },
 }
 
@@ -190,7 +184,13 @@ pub async fn plan_missing_folder(cwd: &JsString) -> Result<FolderPlan, MoveError
     plan_repo_folder(repo_top, origin, branch).await
 }
 
-/// A clone for an ordinary checkout, or a worktree of a non-bare repository.
+fn unsupported_worktree() -> MoveError {
+    MoveError::new(
+        "unsupported_worktree",
+        "Automatic worktree creation is no longer supported.",
+    )
+}
+
 async fn plan_repo_folder(repo_top: JsString, origin: JsString, branch: JsString) -> Result<FolderPlan, MoveError> {
     let git_dir = git(&in_repo(&repo_top, &["rev-parse", "--absolute-git-dir"])).await;
     let common_dir = git(&in_repo(
@@ -204,24 +204,13 @@ async fn plan_repo_folder(repo_top: JsString, origin: JsString, branch: JsString
             js_format!("Cannot read the git directory of {}", repo_top),
         ));
     }
-    if git_dir.stdout == common_dir.stdout {
-        return Ok(FolderPlan::Clone {
-            origin,
-            branch,
-            repo_path: repo_top,
-        });
+    if git_dir.stdout != common_dir.stdout {
+        return Err(unsupported_worktree());
     }
-    if node_basename(&common_dir.stdout) != ".git" {
-        return Err(MoveError::new(
-            "bare_repository",
-            js_format!("The worktree {} belongs to a bare repository.", repo_top),
-        ));
-    }
-    Ok(FolderPlan::Worktree {
+    Ok(FolderPlan::Clone {
         origin,
         branch,
-        repo_path: node_dirname(&common_dir.stdout),
-        worktree_path: repo_top,
+        repo_path: repo_top,
     })
 }
 
@@ -247,17 +236,6 @@ fn create_directory(path: &JsString) -> Result<(), MoveError> {
         .map_err(|error| MoveError::new("server_error", node_fs_error(&error, "mkdir", path)))
 }
 
-/// Fails when the prepared clone or worktree does not contain the session folder.
-fn expect_folder(cwd: &JsString, source: &str) -> Result<(), MoveError> {
-    if is_directory(&target_folder(cwd)) {
-        return Ok(());
-    }
-    Err(MoveError::new(
-        "folder_failed",
-        js_format!("{} is not in the {}.", cwd, source),
-    ))
-}
-
 async fn clone_target(
     cwd: &JsString,
     origin: &JsString,
@@ -275,31 +253,13 @@ async fn clone_target(
         repo,
     ])
     .await?;
-    expect_folder(cwd, "clone")?;
-    Ok(js_format!("Cloned {} to {} on branch {}.", origin, repo_path, branch))
-}
-
-/// Fetches the target's existing repository, or clones it for a new worktree.
-async fn ensure_worktree_repo(repo: &JsString, origin: &JsString) -> Result<(), MoveError> {
-    if Path::new(&encode_node_utf8(repo)).exists() {
-        return run_git(&["-C".into(), repo.clone(), "fetch".into(), "origin".into()]).await;
+    if !is_directory(&target_folder(cwd)) {
+        return Err(MoveError::new(
+            "folder_failed",
+            js_format!("{} is not in the clone.", cwd),
+        ));
     }
-    create_directory(&node_dirname(repo))?;
-    run_git(&["clone".into(), "--".into(), origin.clone(), repo.clone()]).await
-}
-
-async fn add_worktree(repo: &JsString, worktree_path: &JsString, branch: &JsString) -> Result<(), MoveError> {
-    let worktree = target_folder(worktree_path);
-    create_directory(&node_dirname(&worktree))?;
-    run_git(&[
-        "-C".into(),
-        repo.clone(),
-        "worktree".into(),
-        "add".into(),
-        worktree,
-        branch.clone(),
-    ])
-    .await
+    Ok(js_format!("Cloned {} to {} on branch {}.", origin, repo_path, branch))
 }
 
 /// Carries out a folder plan on the target and returns the user-facing summary.
@@ -315,23 +275,6 @@ pub async fn prepare_folder(cwd: &JsString, plan: &FolderPlan) -> Result<JsStrin
             branch,
             repo_path,
         } => clone_target(cwd, origin, branch, repo_path).await,
-        FolderPlan::Worktree {
-            origin,
-            branch,
-            repo_path,
-            worktree_path,
-        } => {
-            let repo = target_folder(repo_path);
-            ensure_worktree_repo(&repo, origin).await?;
-            add_worktree(&repo, worktree_path, branch).await?;
-            expect_folder(cwd, "worktree")?;
-            Ok(js_format!(
-                "Added the worktree {} on branch {} to {}.",
-                worktree_path,
-                branch,
-                repo_path
-            ))
-        }
     }
 }
 
@@ -354,46 +297,31 @@ pub fn folder_plan_to_frame(plan: &FolderPlan) -> JsValue {
             object.insert("branch".into(), JsValue::String(branch.clone()));
             object.insert("repoPath".into(), JsValue::String(repo_path.clone()));
         }
-        FolderPlan::Worktree {
-            origin,
-            branch,
-            repo_path,
-            worktree_path,
-        } => {
-            object.insert("action".into(), JsValue::String("worktree".into()));
-            object.insert("origin".into(), JsValue::String(origin.clone()));
-            object.insert("branch".into(), JsValue::String(branch.clone()));
-            object.insert("repoPath".into(), JsValue::String(repo_path.clone()));
-            object.insert("worktreePath".into(), JsValue::String(worktree_path.clone()));
-        }
     }
     JsValue::Object(object)
 }
 
-pub fn folder_plan_from_frame(value: Option<&JsValue>) -> Option<FolderPlan> {
-    let object = value?.as_object()?;
-    let action = object.get("action")?.as_string()?;
+pub fn folder_plan_from_frame(value: Option<&JsValue>) -> Result<FolderPlan, MoveError> {
+    let invalid = || MoveError::new("invalid_request", "cwd and a folder plan are required");
+    let object = value.and_then(JsValue::as_object).ok_or_else(invalid)?;
+    let action = object.get("action").and_then(JsValue::as_string).ok_or_else(invalid)?;
     let text = |key: &str| {
         object
             .get(key)
             .and_then(JsValue::as_string)
             .filter(|value| !value.starts_with("-"))
             .cloned()
+            .ok_or_else(invalid)
     };
     match action.to_utf8_lossy().as_str() {
-        "existing" => Some(FolderPlan::Existing),
-        "create" => Some(FolderPlan::Create),
-        "clone" => Some(FolderPlan::Clone {
+        "existing" => Ok(FolderPlan::Existing),
+        "create" => Ok(FolderPlan::Create),
+        "clone" => Ok(FolderPlan::Clone {
             origin: text("origin")?,
             branch: text("branch")?,
             repo_path: text("repoPath")?,
         }),
-        "worktree" => Some(FolderPlan::Worktree {
-            origin: text("origin")?,
-            branch: text("branch")?,
-            repo_path: text("repoPath")?,
-            worktree_path: text("worktreePath")?,
-        }),
-        _ => None,
+        "worktree" => Err(unsupported_worktree()),
+        _ => Err(invalid()),
     }
 }

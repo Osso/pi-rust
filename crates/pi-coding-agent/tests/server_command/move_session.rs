@@ -26,23 +26,12 @@ async fn move_folder_mkdir_failure_reports_node_server_error() {
 }
 
 #[tokio::test]
-async fn move_worktree_fetches_when_main_repo_path_is_a_file() {
+async fn move_refuses_legacy_worktree_plan_without_creating_a_folder() {
     let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
     let target = tempfile::tempdir().unwrap();
-    let _environment = EnvironmentGuard::new(&[
-        ("PI_SERVER_MOVE_TARGET_ROOT".into(), target.path().display().to_string()),
-        ("LC_ALL".into(), "C".into()),
-    ]);
-    let repo = target.path().join("project");
-    std::fs::write(&repo, "not a repository").unwrap();
+    let _environment =
+        EnvironmentGuard::new(&[("PI_SERVER_MOVE_TARGET_ROOT".into(), target.path().display().to_string())]);
     let origin = target.path().join("origin.git");
-    let initialized = Command::new("git")
-        .args(["init", "--bare", "-b", "main"])
-        .arg(&origin)
-        .output()
-        .await
-        .unwrap();
-    assert!(initialized.status.success());
 
     let response = run_refused_move(
         json!({"id":"move-test","type":"move_session_receive","step":"prepare_cwd","cwd":"/project-feature","plan":{
@@ -54,13 +43,10 @@ async fn move_worktree_fetches_when_main_repo_path_is_a_file() {
     assert_move_error(
         response,
         "move_session_receive",
-        "folder_failed",
-        &format!(
-            "git -C {repo} fetch origin failed: fatal: cannot change to '{repo}': Not a directory",
-            repo = repo.display()
-        ),
+        "unsupported_worktree",
+        "Automatic worktree creation is no longer supported.",
     );
-    assert_eq!(std::fs::read_to_string(repo).unwrap(), "not a repository");
+    assert!(!target.path().join("project").exists());
     assert!(!target.path().join("project-feature").exists());
 }
 
