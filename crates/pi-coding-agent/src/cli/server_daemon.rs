@@ -139,6 +139,19 @@ pub async fn handle_server_command(
     }
 }
 
+#[cfg(target_os = "linux")]
+fn start_project_relays(
+    path: &std::path::Path,
+    state: &Arc<ServerState>,
+) -> Result<[Option<project_models::Relay>; 3], JsString> {
+    Ok([
+        project_models::start(path, state.file_manager_pilot)
+            .map_err(|e| JsString::from(format!("Project models: {e}")))?,
+        project_supervisor::start(path, state).map_err(|e| JsString::from(format!("Project Supervisor: {e}")))?,
+        project_mailbox::start(path, state).map_err(|e| JsString::from(format!("Project mailbox: {e}")))?,
+    ])
+}
+
 async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> Result<(), JsString> {
     let default_worker_executable = std::env::current_exe().map_err(|error| JsString::from(error.to_string()))?;
     let path = socket_path().map_err(|error| JsString::from(error.to_string()))?;
@@ -162,16 +175,9 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
         drop(find_bind_worker);
         LocalListener::bind(&path).map_err(|error| JsString::from(format!("bind local pipe: {error}")))?
     };
-    #[cfg(target_os = "linux")]
-    let _project_models = project_models::start(&path, daemon.state.file_manager_pilot)
-        .map_err(|e| JsString::from(format!("Project models: {e}")))?;
     let state = Arc::clone(&daemon.state);
     #[cfg(target_os = "linux")]
-    let _project_supervisor =
-        project_supervisor::start(&path, &state).map_err(|e| JsString::from(format!("Project Supervisor: {e}")))?;
-    #[cfg(target_os = "linux")]
-    let _project_mailbox =
-        project_mailbox::start(&path, &state).map_err(|e| JsString::from(format!("Project mailbox: {e}")))?;
+    let _project_relays = start_project_relays(&path, &state)?;
     let clients = Arc::clone(&daemon.clients);
     let (shutdown_sender, tasks) = daemon
         .start_tasks(
