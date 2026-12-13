@@ -101,7 +101,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 - [ ] On Linux, when the managed project pilot is enabled, the host daemon exposes `supervisor.sock` in the existing read-only `project-models` mount. The relay is available independently of proxy configuration.
 - [ ] Use kernel peer credentials to match the caller's UID to the project in `/etc/pi-projects/projects`. Accept a request only if its session is registered with the daemon as a managed session for that same project.
-- [ ] Route only goal reviews, advisory requests and questions through the host's Supervisor settings and control DB. Do not forward approval requests or mount the host settings or control DB in the project.
+- [x] Route only goal reviews, advisory requests and questions through the host's Supervisor settings and control DB. Register a temporary host mailbox for each request before submission. Preserve the project session ID, return the decision to the requesting connection and retire the listener after the wait. Do not forward approval requests or mount the host settings or control DB in the project.
 - [ ] If the project client disconnects while a request is pending, cancel that request on the host. See [Supervisor client](supervisor-client.md#linux-managed-projects) for client routing.
 
 ### Project quotas
