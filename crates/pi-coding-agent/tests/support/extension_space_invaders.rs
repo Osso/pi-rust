@@ -103,7 +103,7 @@ struct Ui {
 }
 impl ExtensionUiContext for Ui {
     fn theme(&self) -> Result<Arc<pi_coding_agent::modes::interactive::theme::Theme>, pi_ai::request::CallbackError> {
-        Ok(Arc::new(dark_truecolor_theme()))
+        Ok(render_theme::dark_theme())
     }
 
     fn notify(
@@ -161,18 +161,9 @@ impl ExtensionUiContext for Ui {
         })
     }
 }
-fn dark_truecolor_theme() -> pi_coding_agent::modes::interactive::theme::Theme {
-    pi_coding_agent::modes::interactive::theme::load_theme_from_path(
-        &JsString::from(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("theme/dark.json")
-                .to_str()
-                .expect("fixture path must be UTF-8"),
-        ),
-        Some(pi_coding_agent::modes::interactive::theme::ColorMode::Truecolor),
-    )
-    .unwrap()
-}
+
+#[path = "render_theme.rs"]
+mod render_theme;
 
 fn mount_game(component: &std::rc::Rc<dyn ExtensionUiComponent>) -> GameHost {
     use pi_tui::tui::TuiExt;

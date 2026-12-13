@@ -44,21 +44,13 @@ impl ExtensionUiTuiBackend for Backend {
         80
     }
 }
+#[path = "support/render_theme.rs"]
+mod render_theme;
+
 struct Ui(Trace);
 impl ExtensionUiContext for Ui {
     fn theme(&self) -> Result<Arc<pi_coding_agent::modes::interactive::theme::Theme>, pi_ai::request::CallbackError> {
-        Ok(Arc::new(
-            pi_coding_agent::modes::interactive::theme::load_theme_from_path(
-                &JsString::from(
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("theme/dark.json")
-                        .to_str()
-                        .expect("fixture path must be UTF-8"),
-                ),
-                Some(pi_coding_agent::modes::interactive::theme::ColorMode::Truecolor),
-            )
-            .unwrap(),
-        ))
+        Ok(render_theme::dark_theme())
     }
     fn custom<'a>(
         &'a self,
