@@ -116,7 +116,10 @@ fn run_picker_probe(scenario: &str) -> std::process::Output {
         .env("PI_PICKER_PROBE", scenario)
         .env("HOME", temp.path())
         .env("PI_CODING_AGENT_DIR", temp.path().join("agent"))
-        .env("PI_PACKAGE_DIR", env!("CARGO_MANIFEST_DIR"))
+        .env(
+            "PI_PACKAGE_DIR",
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"),
+        )
         .current_dir(temp.path())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())

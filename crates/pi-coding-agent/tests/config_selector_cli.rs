@@ -179,7 +179,7 @@ fn run_probe_with_agent_dir(key: &str, agent_dir: &std::path::Path) -> serde_jso
         (PROBE_OUT_ENV, out.as_os_str().to_owned()),
         (
             "PI_PACKAGE_DIR",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).into_os_string(),
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"),
         ),
     ];
     let output = env_probe::run_probe("config_selector_probe_child", &env_pairs);
@@ -209,7 +209,7 @@ fn run_adapter_probe_with(reads: &[&str], with_resource: bool) -> serde_json::Va
         (PROBE_OUT_ENV, out.as_os_str().to_owned()),
         (
             "PI_PACKAGE_DIR",
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).into_os_string(),
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"),
         ),
     ];
     if with_resource {
