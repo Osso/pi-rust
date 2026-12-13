@@ -80,8 +80,7 @@ async fn secret_fsync_failure_prevents_rename_and_preserves_existing_file() {
     }
     let root = tempfile::tempdir().unwrap();
     let library = root.path().join("fsync-failure.so");
-    let fixture =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../pi-coding-agent/tests/support/bash_spill_failure.c");
+    let fixture = crate::fixture_package().join("tests/support/bash_spill_failure.c");
     let output = std::process::Command::new("cc")
         .args(["-shared", "-fPIC", "-o"])
         .arg(&library)

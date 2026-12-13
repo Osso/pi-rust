@@ -8,4 +8,12 @@ pub mod tps;
 #[cfg(test)]
 #[path = "../../pi-coding-agent/tests/support/executable_script.rs"]
 pub(crate) mod executable_script;
+
+#[cfg(test)]
+fn fixture_package() -> std::path::PathBuf {
+    // A shared Cargo target can reuse a test binary compiled in a different checkout.
+    std::path::PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"))
+        .join("../pi-coding-agent")
+}
+
 pub use pi_coding_agent_core::{config, core, internal_runner, modes, supervisor, utils};

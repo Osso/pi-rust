@@ -582,10 +582,9 @@ mod lossless_tests {
     use super::*;
     #[test]
     fn result_renderer_strips_executed_units_without_repairing_remaining_output() {
-        let theme_path =
-            JsString::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent")) + "/theme/dark.json";
+        let theme_path = crate::fixture_package().join("theme/dark.json");
         let theme = crate::modes::interactive::theme::load_theme_from_path(
-            &theme_path,
+            &JsString::from(theme_path.to_str().expect("UTF-8 fixture path")),
             Some(crate::modes::interactive::theme::ColorMode::Truecolor),
         )
         .unwrap();
