@@ -13,8 +13,17 @@ use pi_js_compat::js_json::JsValue;
 use pi_js_compat::js_json::encode_node_utf8;
 use std::path::PathBuf;
 
+// A shared target can reuse a test binary built in another checkout.
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"))
+}
+
+fn templates_dir() -> PathBuf {
+    manifest_dir().join("../pi-coding-agent-tools/src/core/export_html/templates")
+}
+
 fn fixture_path() -> String {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    manifest_dir()
         .join("tests/fixtures/export-session.jsonl")
         .display()
         .to_string()

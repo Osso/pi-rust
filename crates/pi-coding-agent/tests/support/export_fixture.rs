@@ -10,7 +10,7 @@ use super::env_probe;
 
 pub(crate) fn fixture_package_dir() -> TempDir {
     let directory = tempfile::tempdir().expect("package fixture dir");
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let manifest = super::manifest_dir();
     fs::create_dir(directory.path().join("theme")).expect("theme dir");
     let ts_theme_dir = directory.path().join("src/modes/interactive/theme");
     fs::create_dir_all(&ts_theme_dir).expect("ts theme dir");
@@ -22,7 +22,7 @@ pub(crate) fn fixture_package_dir() -> TempDir {
         .expect("copy built-in theme");
         fs::copy(manifest.join("theme").join(name), ts_theme_dir.join(name)).expect("copy ts built-in theme");
     }
-    let templates = manifest.join("../pi-coding-agent-tools/src/core/export_html/templates");
+    let templates = super::templates_dir();
     let ts_export_dir = directory.path().join("src/core/export-html");
     let native_export_dir = directory.path().join("export-html");
     fs::create_dir_all(ts_export_dir.join("vendor")).expect("ts export dir");
@@ -47,10 +47,11 @@ pub(crate) fn fixture_package_dir() -> TempDir {
 }
 
 pub(crate) fn run_export_probe(test_name: &str, package_dir: &Path) -> std::process::Output {
-    let agent_dir = tempfile::tempdir().expect("agent dir").keep();
+    let agent_dir = tempfile::tempdir().expect("agent dir");
     let environment = [
+        ("CARGO_MANIFEST_DIR", super::manifest_dir().into_os_string()),
         ("PI_PACKAGE_DIR", package_dir.as_os_str().to_owned()),
-        ("PI_CODING_AGENT_DIR", agent_dir.as_os_str().to_owned()),
+        ("PI_CODING_AGENT_DIR", agent_dir.path().as_os_str().to_owned()),
     ];
     let environment: Vec<(&str, OsString)> = environment.iter().map(|(name, value)| (*name, value.clone())).collect();
     env_probe::run_probe(test_name, &environment)

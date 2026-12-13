@@ -88,18 +88,13 @@ process.stdout.write(JSON.stringify({
 }));
 ";
 
-fn template_path() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../pi-coding-agent-tools/src/core/export_html/templates/template.js")
-}
-
 fn run_template(script: &str, session_data: &Value) -> String {
     let json = serde_json::to_vec(session_data).expect("serialize session data");
     let encoded = btoa(&json);
     let mut child = Command::new("node")
         .arg("-e")
         .arg(script)
-        .arg(template_path())
+        .arg(super::templates_dir().join("template.js"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
