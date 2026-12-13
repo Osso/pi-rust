@@ -47,12 +47,7 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
     };
     let (catalog, authority) = project_catalog(provider)?;
     let dir = path.with_file_name("project-models");
-    fs::create_dir_all(&dir)?;
-    fs::set_permissions(&dir, Permissions::from_mode(0o755))?;
-    let tmp = dir.join("models.tmp");
-    fs::write(&tmp, serde_json::to_vec(&catalog)?)?;
-    fs::set_permissions(&tmp, Permissions::from_mode(0o644))?;
-    fs::rename(tmp, dir.join("models.json"))?;
+    publish_catalog(&dir, &catalog)?;
     let socket = dir.join("proxy.sock");
     if socket.try_exists()? {
         fs::remove_file(&socket)?;
@@ -64,42 +59,26 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
     Ok(Some(Relay { task, socket }))
 }
 
+fn publish_catalog(dir: &Path, catalog: &Value) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    fs::set_permissions(dir, Permissions::from_mode(0o755))?;
+    let tmp = dir.join("models.tmp");
+    fs::write(&tmp, serde_json::to_vec(catalog)?)?;
+    fs::set_permissions(&tmp, Permissions::from_mode(0o644))?;
+    fs::rename(tmp, dir.join("models.json"))
+}
+
 fn project_catalog(provider: &Value) -> io::Result<(Value, String)> {
     let base = url::Url::parse(provider["baseUrl"].as_str().unwrap_or_default()).map_err(io::Error::other)?;
     if base.scheme() != "http" || !base.username().is_empty() || base.password().is_some() {
         return Err(io::Error::other("Expected a private HTTP proxy origin"));
     }
-    let mut models = Vec::new();
-    for entry in provider["models"]
+    let models = provider["models"]
         .as_array()
         .ok_or_else(|| io::Error::other("Missing proxy models"))?
-    {
-        let mut model = json!({});
-        for key in [
-            "id",
-            "name",
-            "api",
-            "reasoning",
-            "thinkingLevelMap",
-            "input",
-            "contextWindow",
-            "maxTokens",
-            "cost",
-            "compat",
-        ] {
-            if let Some(v) = entry.get(key) {
-                model[key] = v.clone();
-            }
-        }
-        if let Some(url) = entry.get("baseUrl").and_then(Value::as_str) {
-            let endpoint = url::Url::parse(url).map_err(io::Error::other)?;
-            if endpoint.origin() != base.origin() {
-                return Err(io::Error::other("Proxy model origin differs from provider"));
-            }
-            model["baseUrl"] = json!(format!("{LOCAL}{}", endpoint.path().trim_end_matches('/')));
-        }
-        models.push(model);
-    }
+        .iter()
+        .map(|entry| project_model(entry, &base))
+        .collect::<io::Result<Vec<_>>>()?;
     let mut proxy = json!({"api":provider["api"],"apiKey":"project-socket","baseUrl":format!("{LOCAL}{}",base.path().trim_end_matches('/')),"models":models});
     for key in ["name", "disabledModels", "disabled"] {
         if let Some(v) = provider.get(key) {
@@ -110,6 +89,34 @@ fn project_catalog(provider: &Value) -> io::Result<(Value, String)> {
         json!({"providers":{"proxy":proxy}}),
         base[url::Position::BeforeHost..url::Position::AfterPort].to_owned(),
     ))
+}
+
+fn project_model(entry: &Value, base: &url::Url) -> io::Result<Value> {
+    let mut model = json!({});
+    for key in [
+        "id",
+        "name",
+        "api",
+        "reasoning",
+        "thinkingLevelMap",
+        "input",
+        "contextWindow",
+        "maxTokens",
+        "cost",
+        "compat",
+    ] {
+        if let Some(v) = entry.get(key) {
+            model[key] = v.clone();
+        }
+    }
+    if let Some(url) = entry.get("baseUrl").and_then(Value::as_str) {
+        let endpoint = url::Url::parse(url).map_err(io::Error::other)?;
+        if endpoint.origin() != base.origin() {
+            return Err(io::Error::other("Proxy model origin differs from provider"));
+        }
+        model["baseUrl"] = json!(format!("{LOCAL}{}", endpoint.path().trim_end_matches('/')));
+    }
+    Ok(model)
 }
 
 async fn serve(listener: UnixListener, authority: Arc<str>) {
@@ -182,6 +189,13 @@ async fn forward(
         }
     }
     let request = outgoing.body(request.into_body())?;
+    send_upstream(request, authority).await
+}
+
+async fn send_upstream(
+    request: Request<Incoming>,
+    authority: &str,
+) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
     let stream = TcpStream::connect(authority).await?;
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
     tokio::spawn(async move {
