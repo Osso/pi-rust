@@ -30,6 +30,9 @@ use super::tool_results::{error_tool_result, tool_result};
 mod lifecycle_mirror;
 mod runtime_enqueue;
 mod schemas;
+
+#[cfg(target_os = "linux")]
+mod managed_mailbox_client;
 use runtime_enqueue::{
     enqueue_lifecycle_runtime_mailbox_message, enqueue_runtime_mailbox_store_message, enqueue_runtime_session_message,
     mark_failed_mailbox_transport_message,
@@ -87,6 +90,12 @@ pub fn send_agent_message(
     };
     let params = &params;
     let db = ctx.map(ExtensionContext::control_db_path).transpose()?.flatten();
+    #[cfg(target_os = "linux")]
+    if let (Some(ctx), Some(recipient)) = (ctx, params.to_session_id.as_ref())
+        && managed_mailbox_client::route(params, sender.as_ref(), db.as_ref())?
+    {
+        return managed_mailbox_client::deliver(store, params, ctx, recipient);
+    }
     if sender.is_some()
         && let Some(reason) = session_message_route_error(db.as_ref(), params)?
     {
@@ -642,7 +651,7 @@ fn register_send_agent_message_tool(
     pi.register_tool(tool_definition(
         "send_agent_message",
         "Send Agent Message",
-        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. Unknown local sessions are rejected. Supply the complete message in body; assistant narration and reasoning are never read.",
+        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. From a managed project, contact a running host main by session ID without toHost or file references. Supply the complete message in body; assistant narration and reasoning are never read.",
         Some(vec![
             OUTGOING_BODY_GUIDELINE.into(),
             "For a cross-host reply, use the sender's hostname as toHost plus its session ID as toSessionId. Never infer host ownership from a session ID.".into(),
