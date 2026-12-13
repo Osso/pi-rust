@@ -1,9 +1,4 @@
-//! Process differentials for the `pi` binary against the pinned `cli.ts`.
-//!
-//! Startup paths that do not depend on unported bundled extensions or network
-//! providers are compared byte-for-byte. `--help`, `tools`, and `extensions`
-//! are covered by behavioral assertions because their output includes port-
-//! specific extension support and approved gaps.
+//! Process-level tests for the `pi` binary.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -13,6 +8,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+
+#[path = "support/package_themes.rs"]
+mod package_themes;
 
 #[path = "main_process/support_1.rs"]
 mod support_1;

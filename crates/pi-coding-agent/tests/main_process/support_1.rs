@@ -26,15 +26,7 @@ pub(super) fn fixture() -> Fixture {
         std::fs::create_dir_all(directory).expect("fixture directory");
     }
     std::fs::write(package_dir.join("package.json"), include_bytes!("../../package.json")).expect("package.json");
-    copy_directory(
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("theme"),
-        &package_dir.join("theme"),
-    );
-    // The TypeScript source resolves built-in themes from `src/modes/interactive/theme`.
-    copy_directory(
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("theme"),
-        &package_dir.join("src/modes/interactive/theme"),
-    );
+    package_themes::install(&package_dir);
     Fixture {
         _temp: temp,
         work,
@@ -52,14 +44,6 @@ pub(super) fn copy_directory_files(source: &Path, target: &Path) {
         if entry.file_type().expect("asset type").is_file() {
             std::fs::copy(entry.path(), target.join(entry.file_name())).expect("asset copy");
         }
-    }
-}
-
-pub(super) fn copy_directory(source: &Path, target: &Path) {
-    std::fs::create_dir_all(target).expect("theme directory");
-    for entry in std::fs::read_dir(source).expect("theme entries") {
-        let entry = entry.expect("theme entry");
-        std::fs::copy(entry.path(), target.join(entry.file_name())).expect("theme file copy");
     }
 }
 

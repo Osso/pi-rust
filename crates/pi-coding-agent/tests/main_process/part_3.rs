@@ -163,8 +163,8 @@ fn export_refuses_to_overwrite_its_source_transcript() {
     std::fs::write(&source, &transcript).unwrap();
     std::fs::hard_link(&source, fixture.work.join("linked.html")).unwrap();
     // Supply the HTML assets so an unguarded export would reach the write and overwrite the source.
-    let templates =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pi-coding-agent-tools/src/core/export_html/templates");
+    let manifest = std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory");
+    let templates = PathBuf::from(manifest).join("../pi-coding-agent-tools/src/core/export_html/templates");
     copy_directory_files(&templates, &fixture.package_dir.join("export-html"));
     copy_directory_files(
         &templates.join("vendor"),
