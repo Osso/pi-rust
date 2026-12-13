@@ -16,7 +16,12 @@ pub(super) fn validate_session_start(
     context: &CommandContext<'_>,
     tool_session: bool,
 ) -> Result<Option<SessionStartRequest>, JsString> {
-    let Some(cwd) = validate_session_cwd(context)? else {
+    let cwd = if let Some(value) = context.frame.get("projectId") {
+        selected_project_cwd(context, value)
+    } else {
+        validate_session_cwd(context)?
+    };
+    let Some(cwd) = cwd else {
         return Ok(None);
     };
     let subagent_of = match requested_subagent_parent(context) {
@@ -156,6 +161,28 @@ pub(super) fn project_relative(state: &ServerState, cwd: &JsString) -> Option<st
     } else {
         relative.to_owned()
     })
+}
+
+fn selected_project_cwd(context: &CommandContext<'_>, value: &JsValue) -> Option<JsString> {
+    if !context.state.file_manager_pilot
+        || targets_spoke(context)
+        || context.client.lock().expect("client lock").via_hub_link
+    {
+        context.fail("not_allowed", "Managed projects require a local project server");
+        return None;
+    }
+    let project = value
+        .as_string()
+        .and_then(|s| s.to_utf8().ok())
+        .filter(|s| crate::cli::server_worker::valid_project_id(s));
+    if let Some(project) = project
+        && fresh_main_start(context.frame)
+        && !context.frame.contains_key("cwd")
+    {
+        return Some(format!("/home/osso/{project}/src").into());
+    }
+    context.fail("invalid_request", "projectId requires a fresh main session without cwd");
+    None
 }
 
 fn fresh_main_start(frame: &JsObject) -> bool {
@@ -329,8 +356,8 @@ pub(super) async fn start_requested_worker(
     tool_session: bool,
 ) -> Result<SharedWorker, JsString> {
     let name = context.frame.get("name").and_then(JsValue::as_string).cloned();
-    if let Some(relative) = project_relative(context.state, &request.cwd) {
-        return crate::cli::server_worker::start_project_worker(request.cwd.clone(), &relative, name, None);
+    if context.frame.contains_key("projectId") || project_relative(context.state, &request.cwd).is_some() {
+        return crate::cli::server_worker::start_project_worker(request.cwd.clone(), name, None);
     }
     let executable = request
         .resume_session_id

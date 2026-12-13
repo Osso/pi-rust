@@ -250,10 +250,11 @@ async fn restore_worker(
     let Some(file) = project_file else {
         return reopen_owned_session(state, session_id, cwd).await;
     };
-    let relative = super::session_start::project_relative(state, cwd)
-        .ok_or_else(|| JsString::from("File Manager pilot unavailable"))?;
-    super::worker_registration::validate_project_file(state, Some(file))?;
-    let worker = crate::cli::server_worker::start_project_worker(cwd.clone(), &relative, None, Some(file))?;
+    if !state.file_manager_pilot {
+        return Err("Managed projects are disabled".into());
+    }
+    super::worker_registration::validate_project_file(cwd, Some(file))?;
+    let worker = crate::cli::server_worker::start_project_worker(cwd.clone(), None, Some(file))?;
     register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;
     Ok(())
 }

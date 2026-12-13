@@ -36,12 +36,7 @@ fn set_arguments(frame: &JsObject) -> Result<Vec<String>, &'static str> {
         .and_then(JsValue::as_string)
         .and_then(|id| id.to_utf8().ok())
         .ok_or("Missing projectId")?;
-    if project.is_empty()
-        || project.starts_with('-')
-        || !project
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
+    if !crate::cli::server_worker::valid_project_id(&project) {
         return Err("Invalid projectId");
     }
     let mut args = vec!["set".to_owned(), project];

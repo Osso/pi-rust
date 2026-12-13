@@ -31,6 +31,7 @@ pub(crate) use process::start_project_worker;
 use process::worker_exit_response;
 pub use process::{MappedLaunch, end_worker, start_worker};
 use project::{append_project_workers, project_summary_for};
+pub(crate) use project::{project_location, valid_project_id};
 
 const WORKER_STDERR_LIMIT: usize = 16_384;
 const RPC_WORKER_TIMEOUT: Duration = Duration::from_secs(30);

@@ -42,7 +42,7 @@ pub(super) async fn register_ready_worker(
         (worker.session_path.clone(), worker.tool_session, worker.project_worker)
     };
     if project {
-        validate_project_file(state, path.as_ref())?;
+        validate_project_file(&worker.lock().expect("worker state lock").cwd, path.as_ref())?;
     } else if let Some(path) = path {
         let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
         crate::core::session_control_db::register_server_session(
@@ -60,12 +60,13 @@ pub(super) async fn register_ready_worker(
     Ok(session_id)
 }
 
-pub(super) fn validate_project_file(state: &ServerState, path: Option<&JsString>) -> Result<(), JsString> {
-    let relative = path.and_then(|path| super::session_start::project_relative(state, path));
-    if relative.is_some_and(|path| {
-        path.components()
-            .all(|part| matches!(part, std::path::Component::Normal(_)))
-    }) {
+pub(super) fn validate_project_file(cwd: &JsString, path: Option<&JsString>) -> Result<(), JsString> {
+    use crate::cli::server_worker::project_location;
+    if let Some((project, _)) = project_location(cwd)
+        && let Some((owner, relative)) = path.and_then(project_location)
+        && owner == project
+        && relative.file_name().is_some()
+    {
         Ok(())
     } else {
         Err("Project worker did not report a project-local session file".into())

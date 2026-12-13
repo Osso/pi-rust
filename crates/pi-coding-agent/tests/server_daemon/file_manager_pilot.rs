@@ -33,7 +33,7 @@ if sys.argv[4] == 'missing':
     sys.exit(65)
 for line in sys.stdin:
     req = json.loads(line)
-    data = {'sessionId':'pilot','sessionFile':'/home/osso/file-manager/.pi/pilot.jsonl'}
+    data = {'sessionId':'pilot','sessionFile':f'/home/osso/{sys.argv[3]}/.pi/pilot.jsonl'}
     print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=data)),flush=True)
 "#,
     )
@@ -198,6 +198,55 @@ async fn file_manager_pilot_shares_the_server_with_ordinary_sessions() {
     assert_eq!(actual, expected);
     stop(&mut client, &ordinary).await;
     fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn project_selection_launches_in_the_registered_checkout_and_survives_restart() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    for frame in [
+        json!({"projectId":"../other"}),
+        json!({"projectId":"demo","cwd":ROOT}),
+        json!({"projectId":"demo","resumeSessionId":"other"}),
+    ] {
+        let mut request = frame;
+        request["type"] = json!("start_session");
+        request["id"] = json!("bad");
+        assert_eq!(daemon_request(&mut client, request).await["success"], false);
+    }
+    assert!(!fixture.path("calls").exists());
+    let request = json!({"type":"start_session","id":"project","projectId":"demo"});
+    let session = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    assert_eq!(session["projectId"], "demo");
+    assert_eq!(session["cwd"], "/home/osso/demo/src");
+    drop(client);
+    fixture.stop(&mut server).await;
+    let (mut server, mut client) = start(&fixture).await;
+    let attach = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":"pilot"});
+    let restored = daemon_data(daemon_request(&mut client, attach).await)["session"].clone();
+    assert_eq!(restored["projectId"], "demo");
+    assert_ne!(restored["runtimeInstanceId"], session["runtimeInstanceId"]);
+    stop(&mut client, &restored).await;
+    fixture.stop(&mut server).await;
+    let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
+    let actual: Vec<Value> = calls.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(
+        actual,
+        [
+            json!(["-n", LAUNCHER, "demo", "src", "--", "--mode", "rpc"]),
+            json!([
+                "-n",
+                LAUNCHER,
+                "demo",
+                "src",
+                "--",
+                "--mode",
+                "rpc",
+                "--session",
+                "/home/osso/demo/.pi/pilot.jsonl"
+            ])
+        ]
+    );
 }
 
 #[tokio::test]

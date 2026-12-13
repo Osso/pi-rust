@@ -85,6 +85,10 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 - [x] Repeated polls must not reread completed, failed or aborted agent payloads on live session paths. Preserve creation order, omit invalid JSON and records without a lifecycle, and drop an agent from the next poll when it finishes. Existing v15 databases must gain the same behavior on open (2026-12-12, `server_daemon::slow_update_poll::active_agent_polls_do_not_reread_terminal_history`).
 
+### Managed project selection
+
+- [x] On an enabled hub, a local fresh main `start_session` can select a registered `projectId` instead of `cwd`. Launch in `/home/osso/<projectId>/src` through the project launcher. Only the launcher resolves the registered account. Return `projectId` on managed session summaries and preserve it on automatic restore. Reject session files outside the selected project. Do not infer membership from ordinary host paths.
+
 ### Project quotas
 
 - [x] On a Linux server with the managed pilot enabled, accept `list_project_quotas` and `set_project_quota` over the local server connection without attaching a session. Reject hub-link clients and foreign host targets before forwarding or invoking the helper.

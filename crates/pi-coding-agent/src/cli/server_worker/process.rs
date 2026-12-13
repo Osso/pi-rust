@@ -53,13 +53,13 @@ pub async fn start_worker(
 /// The project cwd exists only after the launcher enters its mount namespace.
 pub(crate) fn start_project_worker(
     cwd: JsString,
-    relative: &std::path::Path,
     name: Option<JsString>,
     resume: Option<&JsString>,
 ) -> Result<SharedWorker, JsString> {
+    let (project, relative) = project_location(&cwd).ok_or_else(|| JsString::from("Invalid project directory"))?;
     let mut command = Command::new("sudo");
     command
-        .args(["-n", "/usr/local/libexec/pi-project-launch", "file-manager"])
+        .args(["-n", "/usr/local/libexec/pi-project-launch", &project])
         .arg(relative)
         .args(["--", "--mode", "rpc"]);
     if let Some(path) = resume {
