@@ -19,6 +19,35 @@ fn insert_escalated_question(fixture: &RealDaemonFixture, tool_call: &str, quest
     db.last_insert_rowid()
 }
 
+#[tokio::test]
+async fn inbox_answer_persists_images_and_rejects_a_different_retry() {
+    let fixture = RealDaemonFixture::new();
+    let settings = fixture.path("agent/settings.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    config["supervisor"] = json!({"sessionId":"fixture-supervisor"});
+    std::fs::write(settings, config.to_string()).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    daemon_data(daemon_request(&mut client, json!({"id":"subscribe","type":"list_questions"})).await);
+    let id = insert_escalated_question(&fixture, "image", "Screenshot?");
+    let mut frame = json!({"type":"answer_question","id":"answer","questionId":format!("a{id}"),"answers":{"Screenshot?":"[image 1]"},"images":[{"question":"Screenshot?","mimeType":"image/png","data":"YWJj"}]});
+    daemon_data(daemon_request(&mut client, frame.clone()).await);
+    let stored = pi_coding_agent::core::session_control_db::read_supervisor_request(fixture.db(), id)
+        .unwrap()
+        .unwrap();
+    let response = serde_json::from_str::<serde_json::Value>(&pi_js_compat::js_json::stringify_lossless(
+        &stored.response.unwrap(),
+    ))
+    .unwrap();
+    assert_eq!(response["answers"]["Screenshot?"]["images"], frame["images"]);
+    daemon_data(daemon_request(&mut client, frame.clone()).await);
+    frame["images"][0]["data"] = json!("ZGVm");
+    assert_eq!(
+        daemon_request(&mut client, frame).await["error"]["code"],
+        "already_resolved"
+    );
+    fixture.stop(&mut server).await;
+}
+
 async fn next_state(
     client: &mut tokio::io::BufReader<tokio::net::UnixStream>,
     question_id: &str,
