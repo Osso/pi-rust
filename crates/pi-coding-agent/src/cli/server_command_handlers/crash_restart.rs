@@ -254,9 +254,22 @@ pub(super) async fn restore_worker(
         return Err("Managed projects are disabled".into());
     }
     super::worker_registration::validate_project_file(cwd, Some(file))?;
-    let worker = crate::cli::server_worker::start_project_worker(cwd.clone(), None, Some(file))?;
+    let name = crate::cli::server_restore::project_name(session_id)?;
+    let worker = crate::cli::server_worker::start_project_worker(cwd.clone(), name, Some(file))?;
     register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;
     Ok(())
+}
+
+pub(super) async fn resume_project(state: &ServerState, id: &JsString, record: &JsObject) -> Result<(), JsString> {
+    let cwd = record
+        .get("cwd")
+        .and_then(JsValue::as_string)
+        .ok_or("Missing project directory")?;
+    let path = record
+        .get("sessionPath")
+        .and_then(JsValue::as_string)
+        .ok_or("Missing project file")?;
+    Box::pin(restore_worker(state, id, cwd, Some(path))).await
 }
 
 pub(in crate::cli) async fn reopen_owned_session(
@@ -264,6 +277,9 @@ pub(in crate::cli) async fn reopen_owned_session(
     session_id: &JsString,
     cwd: &JsString,
 ) -> Result<(), JsString> {
+    if let Some(record) = crate::cli::server_worker::stopped_project(session_id).map_err(|e| e.message().clone())? {
+        return resume_project(state, session_id, &record).await;
+    }
     if super::session_start::project_relative(state, cwd).is_some() {
         return Err("File Manager pilot sessions cannot resume".into());
     }

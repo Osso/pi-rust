@@ -62,6 +62,45 @@ pub(super) fn project_summary_for(workers: &IndexMap<JsString, SharedWorker>, id
     ]))
 }
 
-pub(super) fn append_project_workers(workers: &IndexMap<JsString, SharedWorker>, summaries: &mut Vec<JsObject>) {
+pub(crate) fn stopped_project(id: &JsString) -> Result<Option<JsObject>, ControlDbError> {
+    Ok(stopped_summaries()?
+        .into_iter()
+        .find(|s| s.get("sessionId").and_then(JsValue::as_string) == Some(id)))
+}
+
+fn stopped_summaries() -> Result<Vec<JsObject>, ControlDbError> {
+    let records = crate::cli::server_restore::stopped_projects().map_err(ControlDbError::new)?;
+    Ok(records
+        .into_iter()
+        .filter_map(|mut row| {
+            let (project, _) = project_location(row.get("cwd")?.as_string()?)?;
+            let file = row.shift_remove("projectFile")?;
+            row.shift_remove("stopped");
+            row.insert("sessionPath".into(), file);
+            row.insert("projectId".into(), JsValue::String(project.into()));
+            for (key, value) in [
+                ("status", "ended"),
+                ("owner", "external"),
+                ("attachment", "none"),
+                ("checkStatus", "dead"),
+            ] {
+                row.insert(key.into(), JsValue::String(value.into()));
+            }
+            row.insert("eligibleToReceive".into(), JsValue::Bool(false));
+            Some(row)
+        })
+        .collect())
+}
+
+pub(super) fn append_project_workers(
+    workers: &IndexMap<JsString, SharedWorker>,
+    summaries: &mut Vec<JsObject>,
+) -> Result<(), ControlDbError> {
     summaries.extend(workers.keys().filter_map(|id| project_summary_for(workers, id)));
+    summaries.extend(stopped_summaries()?.into_iter().filter(|s| {
+        s.get("sessionId")
+            .and_then(JsValue::as_string)
+            .is_some_and(|id| !workers.contains_key(id))
+    }));
+    Ok(())
 }

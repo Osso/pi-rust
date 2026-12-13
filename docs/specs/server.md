@@ -108,8 +108,8 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Support `list_sessions`, `attach_session`, and `stop_session` for pilot RPC sessions. Do not create a host control DB row or make a pilot session eligible for mailbox delivery.
 - [x] Persist pilot restore records outside the host control DB. On hub restart or pilot worker crash, automatically reopen the same session ID and transcript in the same project directory through the fixed File Manager launcher. Verify that the worker reports the original session ID. Only the hub can initiate automatic restore. Do not use the ordinary worker launcher as a fallback.
 - [x] Apply the ordinary owned-worker crash policy: retry after 1 s for the first crash and 4 s for the second, and give up on the third crash within 10 minutes.
-- [x] A successful `stop_session` removes the restore record. The session stays stopped after a hub restart.
-- [x] Reject external resume requests, explicit restart, fork, clone, tool-session starts and child-session starts for the pilot.
+- [x] A successful `stop_session` marks the project record stopped. List it as ended and do not launch it on hub restart. Resume by the saved session ID and matching cwd, never by a caller-supplied file. `restart_session` preserves the same file and ID.
+- [x] Reject unknown resume IDs, fork, clone, tool-session starts and child-session starts for the pilot.
 - [x] Reject imports into the pilot root, whether the cwd comes from the request or the session header. Ordinary persisted sessions still restore.
 
 ### Questions and hub

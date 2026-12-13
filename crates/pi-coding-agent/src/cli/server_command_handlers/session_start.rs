@@ -321,6 +321,21 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
         refuse_remote_execution(context);
         return Ok(());
     };
+    if let Some(id) = context.frame.get("resumeSessionId").and_then(JsValue::as_string)
+        && let Some(saved) = crate::cli::server_worker::stopped_project(id).map_err(|e| e.message().clone())?
+    {
+        if tool_session
+            || context.frame.contains_key("parent")
+            || context.frame.contains_key("projectId")
+            || context.frame.get("cwd") != saved.get("cwd")
+            || context.client.lock().expect("client lock").via_hub_link
+        {
+            context.fail("invalid_request", "Resume with the saved project directory");
+            return Ok(());
+        }
+        super::crash_restart::resume_project(context.state, id, &saved).await?;
+        return respond_started_session(context, id);
+    }
     let Some(request) = validate_session_start(context, tool_session)? else {
         return Ok(());
     };

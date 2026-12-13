@@ -171,14 +171,19 @@ async fn file_manager_pilot_shares_the_server_with_ordinary_sessions() {
         let sessions = listed(&mut client).await;
         assert!(sessions.iter().any(|s| s["sessionId"] == "pilot"));
         assert!(sessions.iter().any(|s| s["sessionId"] == ordinary["sessionId"]));
-        for kind in ["restart_session", "clone_session", "fork_session"] {
+        for kind in ["clone_session", "fork_session"] {
             let request = json!({"id":"blocked", "type":kind, "sessionId":"pilot", "entryId":"entry",
                 "runtimeInstanceId":session["runtimeInstanceId"]});
             let reply = daemon_request(&mut client, request).await;
             assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
         }
         stop(&mut client, session).await;
-        assert!(!listed(&mut client).await.iter().any(|s| s["sessionId"] == "pilot"));
+        assert!(
+            listed(&mut client)
+                .await
+                .iter()
+                .any(|s| s["sessionId"] == "pilot" && s["status"] == "ended")
+        );
     }
     let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
     let actual: Vec<Value> = calls.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
@@ -320,7 +325,12 @@ async fn file_manager_pilot_resumes_after_crash_and_daemon_restart_until_stopped
     drop(client);
     fixture.stop(&mut server).await;
     let (mut server, mut client) = start(&fixture).await;
-    assert!(!listed(&mut client).await.iter().any(|s| s["sessionId"] == "pilot"));
+    assert!(
+        listed(&mut client)
+            .await
+            .iter()
+            .any(|s| s["sessionId"] == "pilot" && s["status"] == "ended")
+    );
     let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
     let expected = json!([
         "-n",
@@ -337,6 +347,26 @@ async fn file_manager_pilot_resumes_after_crash_and_daemon_restart_until_stopped
     for call in calls.lines().skip(1) {
         assert_eq!(serde_json::from_str::<Value>(call).unwrap(), expected);
     }
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn project_session_restarts_and_resumes_by_existing_id_only() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let cwd = format!("{ROOT}/src");
+    let start = json!({"id":"start","type":"start_session","cwd":cwd,"name":"File Manager"});
+    let first = daemon_data(daemon_request(&mut client, start).await)["session"].clone();
+    let restart = json!({"id":"restart","type":"restart_session","sessionId":"pilot","runtimeInstanceId":first["runtimeInstanceId"]});
+    let next = daemon_data(daemon_request(&mut client, restart).await)["session"].clone();
+    assert_eq!(next["sessionId"], first["sessionId"]);
+    assert_ne!(next["runtimeInstanceId"], first["runtimeInstanceId"]);
+    stop(&mut client, &next).await;
+    let resume = json!({"id":"resume","type":"start_session","cwd":cwd,"resumeSessionId":"pilot"});
+    let resumed = daemon_data(daemon_request(&mut client, resume).await)["session"].clone();
+    assert_eq!(resumed["sessionPath"], first["sessionPath"]);
+    assert_eq!(resumed["name"], first["name"]);
+    stop(&mut client, &resumed).await;
     fixture.stop(&mut server).await;
 }
 

@@ -18,6 +18,28 @@ pub fn owned_sessions_path() -> Result<JsString, JsString> {
 }
 
 pub fn read_owned_sessions(path: &JsString) -> Result<Vec<JsObject>, JsString> {
+    Ok(read_records(path)?.into_iter().filter(|r| !is_stopped(r)).collect())
+}
+
+fn is_stopped(record: &JsObject) -> bool {
+    record.contains_key("projectFile") && record.get("stopped") == Some(&JsValue::Bool(true))
+}
+
+pub(crate) fn stopped_projects() -> Result<Vec<JsObject>, JsString> {
+    Ok(read_records(&owned_sessions_path()?)?
+        .into_iter()
+        .filter(is_stopped)
+        .collect())
+}
+
+pub(crate) fn project_name(id: &JsString) -> Result<Option<JsString>, JsString> {
+    Ok(read_records(&owned_sessions_path()?)?
+        .into_iter()
+        .find(|r| is_session_id(r, id))
+        .and_then(|r| r.get("name").and_then(JsValue::as_string).cloned()))
+}
+
+fn read_records(path: &JsString) -> Result<Vec<JsObject>, JsString> {
     let bytes = match fs::read(encode_node_utf8(path)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -55,12 +77,12 @@ pub(crate) fn remember_worker(
     path: &JsString,
     session_id: &JsString,
     cwd: &JsString,
-    project_file: Option<JsString>,
+    project_file: Option<(JsString, Option<JsString>)>,
 ) -> Result<(), JsString> {
     let _write = OWNED_SESSIONS_WRITE
         .lock()
         .map_err(|error| JsString::from(error.to_string()))?;
-    let mut sessions = read_owned_sessions(path)?;
+    let mut sessions = read_records(path)?;
     if sessions
         .iter()
         .any(|record| is_session_id(record, session_id) && record.contains_key("projectFile") != project_file.is_some())
@@ -71,7 +93,10 @@ pub(crate) fn remember_worker(
     let mut record = JsObject::new();
     record.insert("sessionId".into(), JsValue::String(session_id.clone()));
     record.insert("cwd".into(), JsValue::String(cwd.clone()));
-    if let Some(file) = project_file {
+    if let Some((file, name)) = project_file {
+        if let Some(name) = name {
+            record.insert("name".into(), JsValue::String(name));
+        }
         record.insert("projectFile".into(), JsValue::String(file));
     }
     sessions.push(record);
@@ -82,7 +107,14 @@ pub fn forget_owned_session(path: &JsString, session_id: &JsString) -> Result<()
     let _write = OWNED_SESSIONS_WRITE
         .lock()
         .map_err(|error| JsString::from(error.to_string()))?;
-    let mut sessions = read_owned_sessions(path)?;
+    let mut sessions = read_records(path)?;
+    if let Some(record) = sessions
+        .iter_mut()
+        .find(|r| is_session_id(r, session_id) && r.contains_key("projectFile"))
+    {
+        record.insert("stopped".into(), JsValue::Bool(true));
+        return write_owned_sessions(path, sessions);
+    }
     let count = sessions.len();
     sessions.retain(|record| !is_session_id(record, session_id));
     if sessions.len() == count {

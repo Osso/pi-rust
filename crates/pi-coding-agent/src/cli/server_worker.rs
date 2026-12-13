@@ -31,7 +31,7 @@ pub(crate) use process::start_project_worker;
 use process::worker_exit_response;
 pub use process::{MappedLaunch, end_worker, start_worker};
 use project::{append_project_workers, project_summary_for};
-pub(crate) use project::{project_location, valid_project_id};
+pub(crate) use project::{project_location, stopped_project, valid_project_id};
 
 const WORKER_STDERR_LIMIT: usize = 16_384;
 const RPC_WORKER_TIMEOUT: Duration = Duration::from_secs(30);
@@ -83,7 +83,7 @@ pub fn session_summaries(workers: &IndexMap<JsString, SharedWorker>) -> Result<V
         &resumable,
         supervisor_id.as_ref(),
     )?;
-    append_project_workers(workers, &mut summaries);
+    append_project_workers(workers, &mut summaries)?;
     Ok(summaries)
 }
 
@@ -136,6 +136,9 @@ pub fn session_summary_for_id(
     session_id: &JsString,
 ) -> Result<Option<JsObject>, ControlDbError> {
     if let Some(summary) = project_summary_for(workers, session_id) {
+        return Ok(Some(summary));
+    }
+    if let Some(summary) = stopped_project(session_id)? {
         return Ok(Some(summary));
     }
     let control_db_path = control_db_path()?;

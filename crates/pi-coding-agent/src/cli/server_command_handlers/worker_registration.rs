@@ -129,7 +129,7 @@ pub(super) fn install_started_worker(
                 &owned_sessions_path()?,
                 session_id,
                 &worker.cwd,
-                worker.session_path.clone(),
+                worker.session_path.clone().map(|path| (path, worker.name.clone())),
             )?;
         } else if !worker.tool_session {
             remember_owned_session(&owned_sessions_path()?, session_id, &worker.cwd)?;
