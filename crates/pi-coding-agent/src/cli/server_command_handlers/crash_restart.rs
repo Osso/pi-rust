@@ -250,6 +250,15 @@ pub(super) async fn restore_worker(
     let Some(file) = project_file else {
         return reopen_owned_session(state, session_id, cwd).await;
     };
+    reopen_project_file(state, session_id, cwd, file).await
+}
+
+async fn reopen_project_file(
+    state: &ServerState,
+    session_id: &JsString,
+    cwd: &JsString,
+    file: &JsString,
+) -> Result<(), JsString> {
     if !state.file_manager_pilot {
         return Err("Managed projects are disabled".into());
     }
@@ -269,7 +278,7 @@ pub(super) async fn resume_project(state: &ServerState, id: &JsString, record: &
         .get("sessionPath")
         .and_then(JsValue::as_string)
         .ok_or("Missing project file")?;
-    Box::pin(restore_worker(state, id, cwd, Some(path))).await
+    reopen_project_file(state, id, cwd, path).await
 }
 
 pub(in crate::cli) async fn reopen_owned_session(
