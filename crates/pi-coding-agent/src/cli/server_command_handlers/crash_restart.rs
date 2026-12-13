@@ -241,7 +241,7 @@ fn forget_failed_restore(
     Ok(())
 }
 
-async fn restore_worker(
+pub(super) async fn restore_worker(
     state: &ServerState,
     session_id: &JsString,
     cwd: &JsString,

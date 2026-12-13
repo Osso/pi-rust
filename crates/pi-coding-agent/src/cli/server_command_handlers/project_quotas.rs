@@ -26,7 +26,10 @@ pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
             write_arguments(context.frame, action)
         };
         match args {
-            Ok(args) => run_helper(context, args).await,
+            Ok(args) => match run_helper(args).await {
+                Ok(data) => context.respond(data),
+                Err((code, message)) => context.fail(code, message),
+            },
             Err(message) => context.fail("invalid_request", message),
         }
     }
@@ -58,11 +61,11 @@ pub(super) fn write_arguments(frame: &JsObject, action: &str) -> Result<Vec<Stri
     Ok(args)
 }
 
-async fn run_helper(context: &CommandContext<'_>, args: Vec<String>) {
+pub(super) async fn run_helper(args: Vec<String>) -> Result<JsValue, (&'static str, String)> {
     let output = Command::new("sudo").args(["-n", HELPER]).args(args).output().await;
     let output = match output {
         Ok(output) => output,
-        Err(error) => return context.fail("server_error", format!("Cannot run project quota helper: {error}")),
+        Err(error) => return Err(("server_error", format!("Cannot run project quota helper: {error}"))),
     };
     if !output.status.success() {
         let reason = String::from_utf8_lossy(&output.stderr);
@@ -71,16 +74,16 @@ async fn run_helper(context: &CommandContext<'_>, args: Vec<String>) {
         } else {
             "server_error"
         };
-        return context.fail(code, reason.trim());
+        return Err((code, reason.trim().to_owned()));
     }
     let data = std::str::from_utf8(&output.stdout)
         .ok()
         .and_then(|text| parse_lossless(text).ok());
     match data {
-        Some(data) if data.get("projects").and_then(JsValue::as_array).is_some() => context.respond(data),
-        _ => context.fail(
+        Some(data) if data.get("projects").and_then(JsValue::as_array).is_some() => Ok(data),
+        _ => Err((
             "server_error",
-            "Invalid project quota read-back; refresh before retrying",
-        ),
+            "Invalid project quota read-back; refresh before retrying".to_owned(),
+        )),
     }
 }

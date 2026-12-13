@@ -21,7 +21,8 @@ struct Plan {
 
 pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
     let kind = context.frame.get("type").and_then(JsValue::as_string);
-    if !kind.is_some_and(|k| k == "preview_project_move") {
+    let confirm = kind.is_some_and(|k| k == "project_move");
+    if !confirm && !kind.is_some_and(|k| k == "preview_project_move") {
         return false;
     }
     if !cfg!(target_os = "linux")
@@ -31,7 +32,10 @@ pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
     {
         context.fail("not_allowed", "Project moves require a local managed server");
     } else {
+        static MOVES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _guard = MOVES.lock().await;
         match plan(context).await {
+            Ok(plan) if confirm => execute::confirm(context, plan).await,
             Ok(plan) => context.respond(plan.preview(&context.state.server_instance_id)),
             Err(message) => context.fail("invalid_request", message),
         }
@@ -185,3 +189,6 @@ impl Plan {
         JsValue::Object(result)
     }
 }
+
+mod execute;
+mod history;

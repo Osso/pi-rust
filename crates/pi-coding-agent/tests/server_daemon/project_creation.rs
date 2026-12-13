@@ -27,9 +27,68 @@ async fn project_move_preview_includes_shared_sessions_and_rejects_stale_selecti
         );
     }
     assert!(data["planId"].is_string());
+    let mut confirm = preview.clone();
+    confirm["type"] = json!("project_move");
+    confirm["planId"] = json!("stale");
+    assert_eq!(
+        daemon_request(&mut client, confirm).await["error"]["code"],
+        "stale_plan"
+    );
     preview["runtimeInstanceId"] = json!("stale");
     assert_eq!(daemon_request(&mut client, preview).await["success"], false);
     assert!(dir.is_dir());
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn confirmed_move_transfers_checkout_and_reopens_history() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let dir = fixture.path("home/Projects/demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("untracked"), "keep").unwrap();
+    let sudo = fixture.path("sudo");
+    std::fs::write(&sudo,r#"#!/usr/bin/python3
+import json,pathlib,sys
+root=pathlib.Path(__file__).parent/'books'
+a=sys.argv[3:]
+if a[0]=='adopt':
+    root.mkdir(exist_ok=True)
+    pathlib.Path(a[2]).rename(root/a[3])
+    print(json.dumps({'projects':[{'projectId':'books'}]}))
+    sys.exit()
+assert a[:5]==['books','demo','--','--mode','rpc']
+file=pathlib.Path(a[6]); local=root/file.relative_to('/home/osso/books')
+header=json.loads(local.read_text().splitlines()[0]); assert header['cwd']=='/home/osso/books/demo'
+for line in sys.stdin:
+    req=json.loads(line)
+    print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=dict(sessionId=header['id'],sessionFile=str(file)))),flush=True)
+"#).unwrap();
+    std::fs::set_permissions(sudo, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut server = fixture
+        .server_command()
+        .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
+        .spawn()
+        .unwrap();
+    let mut client = tokio::io::BufReader::new(
+        connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await,
+    );
+    let request = json!({"type":"start_session","id":"start","cwd":dir,"name":"Test"});
+    let session = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    let mut req = json!({"id":"preview","type":"preview_project_move","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"create":false,"projectId":"books"});
+    let data = daemon_data(daemon_request(&mut client, req.clone()).await);
+    req["type"] = json!("project_move");
+    req["planId"] = data["planId"].clone();
+    let result = daemon_data(daemon_request(&mut client, req).await);
+    let moved = &result["sessions"][0];
+    assert_eq!(moved["sessionId"], session["sessionId"]);
+    assert_eq!(moved["projectId"], "books");
+    assert_ne!(moved["runtimeInstanceId"], session["runtimeInstanceId"]);
+    assert!(!dir.exists());
+    assert_eq!(
+        std::fs::read_to_string(fixture.path("books/demo/untracked")).unwrap(),
+        "keep"
+    );
     fixture.stop(&mut server).await;
 }
 

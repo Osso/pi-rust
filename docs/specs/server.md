@@ -91,6 +91,8 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 - [x] `preview_project_move` identifies the selected live main by session and runtime ID. Show the directory, destination and affected sessions before moving anything. Only local managed servers may preview. Exclude Syncthing, busy sessions and active children. A new project uses `src`; an existing project uses a separate directory named after the source.
 
+- [x] `project_move` requires the same inputs and `planId` from preview. Recheck eligibility and affected runtimes. Stage full histories including descendants outside the checkout. Transfer the directory without merging, transfer histories under the project account, archive host originals, then reopen previously running sessions only. Report partial failures without replaying writes.
+
 ### Project quotas
 
 - [x] `create_project` uses the same local hub restrictions, limit fields and effective read-back as `set_project_quota`. The host allocates the account and creates an empty `src` directory. Never retry creation automatically.
