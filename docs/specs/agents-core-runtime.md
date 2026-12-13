@@ -6,6 +6,8 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 ### Session construction
 
+- [ ] Read legacy agent records with `worktree` metadata. Omit that field from new records and snapshots without dropping unrelated metadata.
+
 - [x] Child and attached factories forward the parent model registry and configured model, effort, context and extension factories. Goal extensions are excluded.
 - [x] Local sub-agent tools follow their main session's computer use flag. See [Computer use](computer-use.md).
 - [x] Restricted child profiles retain `ask_questions`, `contact_parent`, `send_agent_message`, and `end_turn`. Child sessions exclude `rename_agent`, `set_session_name`, `change_working_directory`, and supervisor-only tools.

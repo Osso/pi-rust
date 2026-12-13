@@ -32,7 +32,7 @@
 - [x] Create a missing non-repository folder and report that it is empty.
 - [x] Refuse dirty repositories and local commits that are not on `origin/<branch>` with `unpublished_changes`.
 - [x] Clone a clean, published ordinary checkout at the same path and branch on the target.
-- [ ] If the target folder is missing, refuse to recreate a linked worktree with `unsupported_worktree`.
+- [ ] If the target folder is missing and the linked checkout passes the origin, branch and publication checks, refuse reconstruction with `unsupported_worktree`.
 - [ ] Reject a legacy `worktree` plan with `unsupported_worktree` before creating either folder.
 - [x] With `dryRun: true`, perform the checks and return the plan without changing files or stopping the worker.
 
