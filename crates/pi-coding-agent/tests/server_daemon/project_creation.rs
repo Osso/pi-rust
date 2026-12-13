@@ -3,6 +3,36 @@ use serde_json::{Value, json};
 
 type Client = tokio::io::BufReader<UnixStream>;
 
+#[tokio::test]
+async fn project_move_preview_includes_shared_sessions_and_rejects_stale_selection() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let dir = fixture.path("home/Projects/demo");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let request = json!({"id":"start","type":"start_session","cwd":dir});
+    let first = daemon_data(daemon_request(&mut client, request.clone()).await)["session"].clone();
+    let second = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    let mut preview = json!({"id":"preview","type":"preview_project_move","sessionId":first["sessionId"],"runtimeInstanceId":first["runtimeInstanceId"],"create":false,"projectId":"books"});
+    let data = daemon_data(daemon_request(&mut client, preview.clone()).await);
+    assert_eq!(data["source"], json!(dir));
+    assert_eq!(data["destination"], "/home/osso/books/demo");
+    let rows = data["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in [first, second] {
+        assert!(
+            rows.iter().any(|s| s["sessionId"] == row["sessionId"]
+                && s["running"] == true
+                && s["newCwd"] == data["destination"])
+        );
+    }
+    assert!(data["planId"].is_string());
+    preview["runtimeInstanceId"] = json!("stale");
+    assert_eq!(daemon_request(&mut client, preview).await["success"], false);
+    assert!(dir.is_dir());
+    fixture.stop(&mut server).await;
+}
+
 async fn start(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
     fixture.set_server_settings(json!({"fileManagerPilot": true}));
     let sudo = fixture.path("sudo");

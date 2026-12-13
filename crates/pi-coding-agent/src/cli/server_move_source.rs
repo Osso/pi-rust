@@ -133,6 +133,12 @@ fn agent_names(agents: &[JsValue]) -> Vec<JsString> {
         .collect()
 }
 
+pub(super) async fn check_project_move(context: &CommandContext<'_>, id: &JsString) -> Result<(), JsString> {
+    let session = find_session(context, id).map_err(|e| e.message)?;
+    let worker = crate::cli::server_command_handlers::find_worker(context.state, id);
+    assert_idle(&session, worker.as_ref()).await.map_err(|e| e.message)
+}
+
 async fn assert_idle(session: &MovingSession, worker: Option<&SharedWorker>) -> Result<(), MoveError> {
     let mut reasons = session_idle_reasons(session, worker).await?;
     reasons.extend(read_active_agent_reasons(session)?);

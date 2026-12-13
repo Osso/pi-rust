@@ -33,7 +33,7 @@ pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
     true
 }
 
-fn write_arguments(frame: &JsObject, action: &str) -> Result<Vec<String>, &'static str> {
+pub(super) fn write_arguments(frame: &JsObject, action: &str) -> Result<Vec<String>, &'static str> {
     let project = frame
         .get("projectId")
         .and_then(JsValue::as_string)
