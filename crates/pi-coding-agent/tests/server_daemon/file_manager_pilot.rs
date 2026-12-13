@@ -6,10 +6,7 @@ const LAUNCHER: &str = "/usr/local/libexec/pi-project-launch";
 type Client = tokio::io::BufReader<UnixStream>;
 
 async fn start(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
-    let settings = fixture.path("agent/settings.json");
-    let mut config: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
-    config["server"] = json!({"fileManagerPilot":true});
-    std::fs::write(settings, config.to_string()).unwrap();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
     let sudo = fixture.path("sudo");
     std::fs::write(
         &sudo,

@@ -102,6 +102,14 @@ impl RealDaemonFixture {
         .unwrap();
     }
 
+    /// Keep the fixture's offline provider and disabled memory helpers intact.
+    fn set_server_settings(&self, server: serde_json::Value) {
+        let path = self.path("agent/settings.json");
+        let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        config["server"] = server;
+        std::fs::write(path, config.to_string()).unwrap();
+    }
+
     fn seed_ended_session(&self, session_id: &str) -> std::path::PathBuf {
         use pi_coding_agent::core::session_control_db::{WritableSessionMetadata, write_session_metadata};
         use serde_json::json;

@@ -288,8 +288,7 @@ async fn daemon_selects_only_global_exact_worker_executables_on_resume_and_resto
     let alternate = fixture.path("worker alt;pi");
     std::os::unix::fs::symlink(&default, &alternate).unwrap();
     let missing = fixture.path("missing executable");
-    let settings = json!({"server":{"workerExecutables":{(mapped):alternate}}});
-    std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
+    fixture.set_server_settings(json!({"workerExecutables":{(mapped):alternate}}));
     std::fs::create_dir_all(fixture.path("work/.pi")).unwrap();
     let project = json!({"server":{"workerExecutables":{(mapped):missing,(unmapped):missing}}});
     std::fs::write(fixture.path("work/.pi/settings.json"), project.to_string()).unwrap();
@@ -393,8 +392,7 @@ async fn daemon_restore_rejects_a_worker_reporting_a_different_session_id() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let path = fixture.seed_ended_session("requested-session");
-    let settings = json!({"server":{"workerExecutables":{"requested-session":env!("CARGO_BIN_EXE_pi")}}});
-    std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
+    fixture.set_server_settings(json!({"workerExecutables":{"requested-session":env!("CARGO_BIN_EXE_pi")}}));
     let (mut server, mut client) = fixture.start().await;
     daemon_data(
         daemon_request(
