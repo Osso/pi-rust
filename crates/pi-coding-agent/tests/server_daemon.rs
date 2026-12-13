@@ -34,6 +34,9 @@ mod owned_restore;
 #[cfg(target_os = "linux")]
 #[path = "server_daemon/project_creation.rs"]
 mod project_creation;
+#[cfg(target_os = "linux")]
+#[path = "server_daemon/project_models.rs"]
+mod project_models;
 #[path = "server_daemon/questions.rs"]
 mod questions;
 #[path = "server_daemon/restore_attach.rs"]

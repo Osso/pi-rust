@@ -74,6 +74,8 @@ mod socket_tests;
 use snapshot_text::{UpdateSnapshot, snapshot_entries};
 
 mod connections;
+#[cfg(target_os = "linux")]
+mod project_models;
 #[cfg(unix)]
 mod socket_bind;
 mod stdio_connector;
@@ -156,6 +158,9 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
         drop(find_bind_worker);
         LocalListener::bind(&path).map_err(|error| JsString::from(format!("bind local pipe: {error}")))?
     };
+    #[cfg(target_os = "linux")]
+    let _project_models = project_models::start(&path, daemon.state.file_manager_pilot)
+        .map_err(|e| JsString::from(format!("Project models: {e}")))?;
     let state = Arc::clone(&daemon.state);
     let clients = Arc::clone(&daemon.clients);
     let (shutdown_sender, tasks) = daemon

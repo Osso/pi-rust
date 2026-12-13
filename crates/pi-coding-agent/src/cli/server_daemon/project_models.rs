@@ -1,0 +1,194 @@
+//! Project workers share inference through the host login, not the host's auth files.
+use crate::core::auth_storage::{AuthStorage, GetApiKeyOptions};
+use http_body_util::{BodyExt, Full, combinators::UnsyncBoxBody};
+use hyper::{
+    Method, Request, Response, StatusCode,
+    body::{Bytes, Incoming},
+    service::service_fn,
+};
+use hyper_util::rt::TokioIo;
+use serde_json::{Value, json};
+use std::convert::Infallible;
+use std::fs::{self, Permissions};
+use std::io;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use tokio::net::{TcpStream, UnixListener, UnixStream};
+
+const LOCAL: &str = "http://pi-project.invalid";
+type Reply = Response<UnsyncBoxBody<Bytes, hyper::Error>>;
+
+pub(super) struct Relay {
+    task: tokio::task::JoinHandle<()>,
+    socket: PathBuf,
+}
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.task.abort();
+        if let Err(e) = fs::remove_file(&self.socket) {
+            eprintln!("pi project socket cleanup: {e}");
+        }
+    }
+}
+
+pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
+    if !enabled {
+        return Ok(None);
+    }
+    let agent = crate::config::get_agent_dir().map_err(|e| io::Error::other(e.to_string()))?;
+    let config = Path::new(&agent.to_utf8_lossy()).join("models.json");
+    if !config.try_exists()? {
+        return Ok(None);
+    }
+    let config: Value = serde_json::from_slice(&fs::read(config)?)?;
+    let Some(provider) = config.get("providers").and_then(|p| p.get("proxy")) else {
+        return Ok(None);
+    };
+    let (catalog, authority) = project_catalog(provider)?;
+    let dir = path.with_file_name("project-models");
+    fs::create_dir_all(&dir)?;
+    fs::set_permissions(&dir, Permissions::from_mode(0o755))?;
+    let tmp = dir.join("models.tmp");
+    fs::write(&tmp, serde_json::to_vec(&catalog)?)?;
+    fs::set_permissions(&tmp, Permissions::from_mode(0o644))?;
+    fs::rename(tmp, dir.join("models.json"))?;
+    let socket = dir.join("proxy.sock");
+    if socket.try_exists()? {
+        fs::remove_file(&socket)?;
+    }
+    let listener = UnixListener::bind(&socket)?;
+    // The host parent is private (0700); the launcher binds only this directory.
+    fs::set_permissions(&socket, Permissions::from_mode(0o666))?;
+    let task = tokio::spawn(serve(listener, authority.into()));
+    Ok(Some(Relay { task, socket }))
+}
+
+fn project_catalog(provider: &Value) -> io::Result<(Value, String)> {
+    let base = url::Url::parse(provider["baseUrl"].as_str().unwrap_or_default()).map_err(io::Error::other)?;
+    if base.scheme() != "http" || !base.username().is_empty() || base.password().is_some() {
+        return Err(io::Error::other("Expected a private HTTP proxy origin"));
+    }
+    let mut models = Vec::new();
+    for entry in provider["models"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("Missing proxy models"))?
+    {
+        let mut model = json!({});
+        for key in [
+            "id",
+            "name",
+            "api",
+            "reasoning",
+            "thinkingLevelMap",
+            "input",
+            "contextWindow",
+            "maxTokens",
+            "cost",
+            "compat",
+        ] {
+            if let Some(v) = entry.get(key) {
+                model[key] = v.clone();
+            }
+        }
+        if let Some(url) = entry.get("baseUrl").and_then(Value::as_str) {
+            let endpoint = url::Url::parse(url).map_err(io::Error::other)?;
+            if endpoint.origin() != base.origin() {
+                return Err(io::Error::other("Proxy model origin differs from provider"));
+            }
+            model["baseUrl"] = json!(format!("{LOCAL}{}", endpoint.path().trim_end_matches('/')));
+        }
+        models.push(model);
+    }
+    let mut proxy = json!({"api":provider["api"],"apiKey":"project-socket","baseUrl":format!("{LOCAL}{}",base.path().trim_end_matches('/')),"models":models});
+    for key in ["name", "disabledModels", "disabled"] {
+        if let Some(v) = provider.get(key) {
+            proxy[key] = v.clone();
+        }
+    }
+    Ok((
+        json!({"providers":{"proxy":proxy}}),
+        base[url::Position::BeforeHost..url::Position::AfterPort].to_owned(),
+    ))
+}
+
+async fn serve(listener: UnixListener, authority: Arc<str>) {
+    loop {
+        match listener.accept().await {
+            Ok((socket, _)) => {
+                tokio::spawn(connection(socket, authority.clone()));
+            }
+            Err(error) => {
+                eprintln!("pi project model listener: {error}");
+                break;
+            }
+        }
+    }
+}
+async fn connection(socket: UnixStream, authority: Arc<str>) {
+    let service = service_fn(move |request| {
+        let authority = authority.clone();
+        async move {
+            Ok::<_, Infallible>(
+                forward(request, &authority)
+                    .await
+                    .unwrap_or_else(|_| failure(StatusCode::BAD_GATEWAY)),
+            )
+        }
+    });
+    if let Err(e) = hyper::server::conn::http1::Builder::new()
+        .serve_connection(TokioIo::new(socket), service)
+        .await
+    {
+        eprintln!("pi project inference connection: {e}");
+    }
+}
+fn failure(status: StatusCode) -> Reply {
+    let body = Full::new(Bytes::from_static(b"Project inference unavailable"))
+        .map_err(|never| match never {})
+        .boxed_unsync();
+    let mut response = Response::new(body);
+    *response.status_mut() = status;
+    response
+}
+async fn forward(
+    request: Request<Incoming>,
+    authority: &str,
+) -> Result<Reply, Box<dyn std::error::Error + Send + Sync>> {
+    let path = request.uri().path();
+    if request.method() != Method::POST || !matches!(path, "/v1/chat/completions" | "/v1/responses" | "/v1/messages") {
+        return Ok(failure(StatusCode::FORBIDDEN));
+    }
+    let storage = AuthStorage::create(None).map_err(|e| io::Error::other(e.to_string()))?;
+    let Some(key) = storage
+        .get_api_key("proxy", GetApiKeyOptions::default())
+        .await
+        .map_err(|e| io::Error::other(e.to_string()))?
+    else {
+        return Ok(failure(StatusCode::SERVICE_UNAVAILABLE));
+    };
+    let mut outgoing = Request::post(path)
+        .header("host", authority)
+        .header("authorization", format!("Bearer {}", key.to_utf8_lossy()));
+    for name in [
+        "content-type",
+        "accept",
+        "anthropic-version",
+        "anthropic-beta",
+        "openai-beta",
+    ] {
+        if let Some(header) = request.headers().get(name) {
+            outgoing = outgoing.header(name, header);
+        }
+    }
+    let request = outgoing.body(request.into_body())?;
+    let stream = TcpStream::connect(authority).await?;
+    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream)).await?;
+    tokio::spawn(async move {
+        if let Err(error) = connection.await {
+            eprintln!("pi project inference upstream: {error}");
+        }
+    });
+    let response = sender.send_request(request).await?;
+    Ok(response.map(BodyExt::boxed_unsync))
+}

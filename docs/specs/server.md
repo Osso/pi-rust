@@ -85,6 +85,10 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 - [x] Repeated polls must not reread completed, failed or aborted agent payloads on live session paths. Preserve creation order, omit invalid JSON and records without a lifecycle, and drop an agent from the next poll when it finishes. Existing v15 databases must gain the same behavior on open (2026-12-12, `server_daemon::slow_update_poll::active_agent_polls_do_not_reread_terminal_history`).
 
+### Shared project models
+
+- [x] All project workers use the same host `proxy` catalog and login. Publish model metadata and an inference socket in the private server runtime directory. Mount only this directory read-only for every project. Resolve the login on the host at request time, including after rotation. Never copy credentials, provider headers, other providers or host settings into a project. Only forward model inference POSTs to the configured proxy. Leave ordinary sessions unchanged.
+
 ### Managed project selection
 
 - [x] On a Linux server with the managed pilot enabled, a local fresh main `start_session` can select a registered `projectId` instead of `cwd`. Launch in `/home/osso/<projectId>/src` through the project launcher. Only the launcher resolves the registered account. Return `projectId` on managed session summaries and preserve it on automatic restore. Reject session files outside the selected project. Do not infer membership from ordinary host paths.

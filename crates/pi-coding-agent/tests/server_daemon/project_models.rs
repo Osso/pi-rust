@@ -1,0 +1,75 @@
+use super::*;
+use serde_json::json;
+
+async fn post(fixture: &RealDaemonFixture, path: &str) -> String {
+    let mut socket = UnixStream::connect(fixture.path("runtime/pi/project-models/proxy.sock"))
+        .await
+        .unwrap();
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: pi-project.invalid\r\nContent-Type: application/json\r\nConnection: close\r\nAuthorization: Bearer ignored\r\nContent-Length: 2\r\n\r\n{{}}"
+    );
+    socket.write_all(request.as_bytes()).await.unwrap();
+    let mut result = String::new();
+    socket.read_to_string(&mut result).await.unwrap();
+    result
+}
+
+#[tokio::test]
+async fn project_models_share_only_proxy_inference_and_follow_login_rotation() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1", upstream.local_addr().unwrap());
+    let config = json!({"providers":{"proxy":{"name":"test proxy","api":"openai-responses","baseUrl":url,"authHeader":true,"headers":{"x-private":"hidden"},"models":[{"id":"gpt-6.3-astra","name":"Astra"},{"id":"second","name":"Other","headers":{"x-private":"hidden"}}]},"unrelated":{"apiKey":"hidden"}}});
+    std::fs::write(fixture.path("agent/models.json"), config.to_string()).unwrap();
+    let (mut server, _client) = fixture.start().await;
+    let catalog = std::fs::read_to_string(fixture.path("runtime/pi/project-models/models.json")).unwrap();
+    assert!(!catalog.contains("hidden") && !catalog.contains("unrelated") && !catalog.contains("127.0.0.1"));
+    let config: serde_json::Value = serde_json::from_str(&catalog).unwrap();
+    assert_eq!(config["providers"]["proxy"]["models"].as_array().unwrap().len(), 2);
+    assert_eq!(config["providers"]["proxy"]["baseUrl"], "http://pi-project.invalid/v1");
+    assert!(
+        post(&fixture, "/v0/management/config")
+            .await
+            .starts_with("HTTP/1.1 403")
+    );
+    for key in ["fixture-a", "fixture-b"] {
+        std::fs::write(
+            fixture.path("agent/auth.json"),
+            json!({"proxy":{"type":"api_key","key":key}}).to_string(),
+        )
+        .unwrap();
+        let serve = async {
+            let (stream, _) = upstream.accept().await.unwrap();
+            let mut reader = tokio::io::BufReader::new(stream);
+            let mut headers = String::new();
+            while !headers.ends_with("\r\n\r\n") {
+                assert_ne!(reader.read_line(&mut headers).await.unwrap(), 0);
+            }
+            assert!(headers.starts_with("POST /v1/responses HTTP/1.1"));
+            assert!(
+                headers
+                    .to_lowercase()
+                    .contains(&format!("authorization: bearer {key}\r\n"))
+            );
+            assert!(!headers.contains("ignored"));
+            let mut body = [0; 2];
+            reader.read_exact(&mut body).await.unwrap();
+            assert_eq!(&body, b"{}");
+            reader
+                .get_mut()
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 10\r\n\r\ndata: ok\n\n",
+                )
+                .await
+                .unwrap();
+        };
+        let response = tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(post(&fixture, "/v1/responses"), serve).0
+        })
+        .await
+        .unwrap();
+        assert!(response.ends_with("data: ok\n\n") && !response.contains(key));
+    }
+    fixture.stop(&mut server).await;
+}
