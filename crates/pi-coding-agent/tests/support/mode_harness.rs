@@ -324,13 +324,22 @@ pub fn create_package_dir(length: usize) -> PathBuf {
     directory
 }
 
+// A shared target can reuse a binary compiled in a different checkout.
+fn manifest_dir() -> PathBuf {
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"))
+}
+
+pub fn mode_fixtures() -> PathBuf {
+    manifest_dir().join("tests/fixtures/modes")
+}
+
 /// Copies the theme and export assets a `PI_PACKAGE_DIR` must provide.
 pub fn install_package_assets(directory: &Path) {
-    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("theme");
+    let package = manifest_dir();
+    let source = package.join("theme");
     copy_directory(&source, &directory.join("theme"));
     copy_directory(&source, &directory.join("dist/modes/interactive/theme"));
-    let templates =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../pi-coding-agent-tools/src/core/export_html/templates");
+    let templates = package.join("../pi-coding-agent-tools/src/core/export_html/templates");
     copy_directory(&templates, &directory.join("export-html"));
 }
 
@@ -350,7 +359,7 @@ fn copy_directory(source: &Path, target: &Path) {
 /// Compare normalized lines with `tests/fixtures/modes/<name>.jsonl`.
 /// Set `PI_BLESS_MODE_GOLDENS=1` to rewrite the file from this run instead.
 pub fn assert_golden(name: &str, lines: &[String]) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/modes/{name}.jsonl"));
+    let path = mode_fixtures().join(format!("{name}.jsonl"));
     let actual = lines.iter().map(|line| format!("{line}\n")).collect::<String>();
     if std::env::var_os("PI_BLESS_MODE_GOLDENS").is_some() {
         std::fs::create_dir_all(path.parent().expect("golden directory")).expect("golden directory");

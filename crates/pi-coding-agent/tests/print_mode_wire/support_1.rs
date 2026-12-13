@@ -520,8 +520,7 @@ pub(super) fn check_wire<T: Serialize>(
 }
 
 pub(super) fn create_server_options(root: &Path) -> RpcClientOptions {
-    let proxy =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/modes/print_mode_wire/rpc_wire_proxy.py");
+    let proxy = mode_harness::mode_fixtures().join("print_mode_wire/rpc_wire_proxy.py");
     for name in ["cwd", "agent", "sessions", "state", "package"] {
         std::fs::create_dir(root.join(name)).unwrap();
     }
