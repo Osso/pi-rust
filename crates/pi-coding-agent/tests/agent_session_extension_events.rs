@@ -474,6 +474,15 @@ async fn duplicate_message_end_replacement_keeps_suppression_marker() {
                 message: AgentMessage::Assistant(assistant),
             } = &event.event
         {
+            let frame = serde_json::to_value(event).expect("serialize message end");
+            assert_eq!(frame["type"], "message_end");
+            assert_eq!(
+                frame.get("runtimeMessageMarker"),
+                event
+                    .runtime_message_marker
+                    .map(|marker| json!(marker.as_str()))
+                    .as_ref(),
+            );
             sink.lock().unwrap().push((
                 get_assistant_message_text(assistant),
                 assistant.response_id.clone(),
