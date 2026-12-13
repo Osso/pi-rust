@@ -31,6 +31,9 @@ mod hub_links;
 mod logins;
 #[path = "server_daemon/owned_restore.rs"]
 mod owned_restore;
+#[cfg(target_os = "linux")]
+#[path = "server_daemon/project_creation.rs"]
+mod project_creation;
 #[path = "server_daemon/questions.rs"]
 mod questions;
 #[path = "server_daemon/restore_attach.rs"]

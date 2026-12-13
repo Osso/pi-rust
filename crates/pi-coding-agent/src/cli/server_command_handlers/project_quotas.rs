@@ -9,18 +9,21 @@ pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
     let Some(kind) = context.frame.get("type").and_then(JsValue::as_string) else {
         return false;
     };
-    if kind != "list_project_quotas" && kind != "set_project_quota" {
-        return false;
-    }
+    let action = match kind.to_utf8().as_deref() {
+        Ok("list_project_quotas") => "list",
+        Ok("set_project_quota") => "set",
+        Ok("create_project") => "create",
+        _ => return false,
+    };
     if targets_spoke(context) || context.client.lock().expect("client lock").via_hub_link {
         context.fail("not_allowed", "Project quotas require a local connection");
     } else if !cfg!(target_os = "linux") || !context.state.file_manager_pilot {
         context.fail("unavailable", "Project quotas are not enabled on this server");
     } else {
-        let args = if kind == "list_project_quotas" {
+        let args = if action == "list" {
             Ok(vec!["list".to_owned()])
         } else {
-            set_arguments(context.frame)
+            write_arguments(context.frame, action)
         };
         match args {
             Ok(args) => run_helper(context, args).await,
@@ -30,7 +33,7 @@ pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
     true
 }
 
-fn set_arguments(frame: &JsObject) -> Result<Vec<String>, &'static str> {
+fn write_arguments(frame: &JsObject, action: &str) -> Result<Vec<String>, &'static str> {
     let project = frame
         .get("projectId")
         .and_then(JsValue::as_string)
@@ -39,7 +42,7 @@ fn set_arguments(frame: &JsObject) -> Result<Vec<String>, &'static str> {
     if !crate::cli::server_worker::valid_project_id(&project) {
         return Err("Invalid projectId");
     }
-    let mut args = vec!["set".to_owned(), project];
+    let mut args = vec![action.to_owned(), project];
     for field in ["diskMaxBytes", "memoryHighBytes", "memoryMaxBytes"] {
         let value = frame.get(field).ok_or(field)?;
         if field != "diskMaxBytes" && matches!(value, JsValue::Null) {
