@@ -232,10 +232,7 @@ fn external_editor_read_failure_is_reported_and_tui_continues() {
     let code = child.wait(Duration::from_secs(20));
     let text = child.output();
     assert_eq!(code, 0, "the TUI remains usable after the read error; output:\n{text}");
-    assert!(
-        text.contains("Error: ENOENT: no such file or directory, open '"),
-        "{text}"
-    );
+    assert!(text.contains(error) && text.contains(&draft), "{text}");
     assert!(!text.contains("pi exiting due to uncaughtException:"), "{text}");
 }
 
