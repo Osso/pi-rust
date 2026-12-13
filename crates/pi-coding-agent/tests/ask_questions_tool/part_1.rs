@@ -179,10 +179,9 @@ async fn nonblocking_answers_and_cancellation_arrive_via_correlated_inbox() {
     assert_eq!(read_queued_question_answers(&messages[1], &session), None);
 }
 
-#[tokio::test]
-async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
+// The sandbox temp directory can be inside the enclosing checkout.
+fn isolated_question_repository() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    // The sandbox temp directory can be inside the enclosing checkout.
     assert!(
         std::process::Command::new("git")
             .args(["init", "--quiet"])
@@ -191,6 +190,12 @@ async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
             .unwrap()
             .success()
     );
+    dir
+}
+
+#[tokio::test]
+async fn supervisor_answer_wins_the_open_panel_and_keeps_answer_metadata() {
+    let dir = isolated_question_repository();
     let root = dir.path().to_str().expect("utf-8 test path");
     let kb = dir.path().join("private-kb");
     std::fs::create_dir_all(&kb).unwrap();
