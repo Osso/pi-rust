@@ -157,7 +157,11 @@ async fn file_manager_pilot_never_reopens_after_crash_or_daemon_restart() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(listed(&mut client).await.is_empty());
     daemon_data(daemon_request(&mut client, request).await);
-    let ordinary = start_daemon_session(&fixture, &mut client).await;
+    // A fresh empty session is discarded on shutdown. Use a persisted positive control.
+    fixture.seed_ended_session("ordinary");
+    let resume = json!({"id":"resume", "type":"start_session", "cwd":fixture.path("work"),
+        "resumeSessionId":"ordinary"});
+    let ordinary = daemon_data(daemon_request(&mut client, resume).await)["session"].clone();
     drop(client);
     fixture.stop(&mut server).await;
     let (mut server, mut client) = start(&fixture).await;
