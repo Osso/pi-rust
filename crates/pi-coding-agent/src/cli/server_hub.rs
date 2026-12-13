@@ -261,10 +261,14 @@ impl ServerHub {
                 "lastSeenAt",
                 JsValue::String(crate::utils::iso_time::now_iso_string().into()),
             ),
-            ("home", JsValue::String(home)),
+            ("home", JsValue::String(home.clone())),
         ];
         if let Some(load) = self.own_load {
             fields.push(("load", load_frame(load)));
+        }
+        match disk_frame(&home) {
+            DiskSample::Present(disk) => fields.push(("disk", disk)),
+            DiskSample::Unavailable(error) => eprintln!("pi server hub: disk sample failed: {error}"),
         }
         Ok(frame_object(fields))
     }
@@ -550,6 +554,47 @@ impl ServerHub {
     }
 }
 
+enum DiskSample {
+    Present(JsValue),
+    Unavailable(String),
+}
+
+/// Samples home filesystem capacity with `statvfs`; any failure omits `disk`.
+fn disk_frame(home: &JsString) -> DiskSample {
+    #[cfg(unix)]
+    {
+        let path = encode_node_utf8(home);
+        match rustix::fs::statvfs(std::path::Path::new(&path)) {
+            Ok(stats) => match disk_bytes(stats.f_frsize, stats.f_blocks, stats.f_bavail) {
+                Ok((total_bytes, available_bytes)) => DiskSample::Present(frame_object([
+                    ("totalBytes", JsValue::Number(total_bytes)),
+                    ("availableBytes", JsValue::Number(available_bytes)),
+                ])),
+                Err(error) => DiskSample::Unavailable(error),
+            },
+            Err(error) => DiskSample::Unavailable(error.to_string()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = home;
+        DiskSample::Unavailable("statvfs is unavailable on this platform".into())
+    }
+}
+
+fn disk_bytes(f_frsize: u64, f_blocks: u64, f_bavail: u64) -> Result<(f64, f64), String> {
+    let total = f_frsize
+        .checked_mul(f_blocks)
+        .ok_or_else(|| "disk total overflows u64".to_string())?;
+    let available = f_frsize
+        .checked_mul(f_bavail)
+        .ok_or_else(|| "disk available overflows u64".to_string())?;
+    if total == 0 {
+        return Err("disk total is zero".into());
+    }
+    Ok((total as f64, available as f64))
+}
+
 fn track(link: &mut HubLink, pending: PendingRequest) -> String {
     link.next_id = link.next_id.wrapping_add(1);
     let id = format!("hub-{}", link.next_id);
@@ -641,5 +686,74 @@ fn clone_without(frame: &JsValue, keys: &[&str]) -> JsValue {
 fn remove_field(frame: &mut JsValue, key: &str) {
     if let Some(object) = frame.as_object_mut() {
         object.shift_remove(&JsString::from(key));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ServerHub;
+    use pi_js_compat::js_json::{JsValue, encode_node_utf8, stringify_lossless};
+    use std::sync::Arc;
+
+    #[test]
+    fn own_machine_disk_reports_home_usage_only_for_hub() {
+        let mut hub = ServerHub::new("hub-host".into());
+        hub.register(&"spoke-host".into(), "instance".into(), Arc::new(|_| {}), None)
+            .expect("spoke registers");
+        let machines = hub.machines().expect("machines list");
+        assert_eq!(machines.len(), 2);
+        let own = &machines[0];
+        assert_eq!(own.get("status"), Some(&JsValue::String("online".into())));
+        let disk = own.get("disk").expect("own machine reports disk");
+        let total = disk
+            .get("totalBytes")
+            .and_then(JsValue::as_f64)
+            .expect("totalBytes is a number");
+        let available = disk
+            .get("availableBytes")
+            .and_then(JsValue::as_f64)
+            .expect("availableBytes is a number");
+        assert!(total > 0.0, "totalBytes positive, got {total}");
+        assert!(
+            (0.0..=total).contains(&available),
+            "availableBytes within total, got {available} of {total}"
+        );
+        let home = own
+            .get("home")
+            .and_then(JsValue::as_string)
+            .map(encode_node_utf8)
+            .expect("own machine reports home");
+        let stats = rustix::fs::statvfs(std::path::Path::new(&home)).expect("statvfs of home succeeds");
+        let frsize = stats.f_frsize as f64;
+        assert_eq!(total, frsize * stats.f_blocks as f64);
+        // Available space changes between live reads; only the bounds hold.
+        assert!(
+            (0.0..=total).contains(&available),
+            "availableBytes within total, got {available} of {total}"
+        );
+        let serialized = stringify_lossless(own);
+        let parsed: serde_json::Value = serde_json::from_str(&serialized).expect("own machine serializes");
+        assert!(
+            parsed["disk"]["totalBytes"].as_u64().is_some(),
+            "totalBytes serializes as integer, got {}",
+            parsed["disk"]["totalBytes"]
+        );
+        assert!(
+            parsed["disk"]["availableBytes"].as_u64().is_some(),
+            "availableBytes serializes as integer, got {}",
+            parsed["disk"]["availableBytes"]
+        );
+        assert!(machines[1].get("disk").is_none(), "spoke machines carry no disk sample");
+    }
+
+    #[test]
+    fn disk_bytes_converts_fixed_sample_exactly() {
+        use super::disk_bytes;
+        let (total, available) = disk_bytes(4096, 1000, 250).expect("fixed sample converts");
+        assert_eq!(total, 4_096_000.0);
+        assert_eq!(available, 1_024_000.0);
+        assert!(disk_bytes(0, 1000, 1).is_err(), "zero fragment size is rejected");
+        assert!(disk_bytes(4096, 0, 0).is_err(), "zero total is rejected");
+        assert!(disk_bytes(u64::MAX, 2, 0).is_err(), "overflowing total is rejected");
     }
 }
