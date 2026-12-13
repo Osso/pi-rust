@@ -97,6 +97,13 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 - [x] `project_move` requires the same inputs and `planId` from preview. Recheck eligibility and affected runtimes. Return `stale_plan` if the plan changed. Stage full histories including descendants outside the checkout. Transfer the directory without merging, transfer histories under the project account, archive host main sessions, then reopen previously running sessions only. Report partial failures without replaying writes.
 
+### Managed project Supervisor relay
+
+- [ ] On Linux, when the managed project pilot is enabled, the host daemon exposes `supervisor.sock` in the existing read-only `project-models` mount. The relay is available independently of proxy configuration.
+- [ ] Use kernel peer credentials to match the caller's UID to the project in `/etc/pi-projects/projects`. Accept a request only if its session is registered with the daemon as a managed session for that same project.
+- [ ] Route only goal reviews, advisory requests and questions through the host's Supervisor settings and control DB. Do not forward approval requests or mount the host settings or control DB in the project.
+- [ ] If the project client disconnects while a request is pending, cancel that request on the host. See [Supervisor client](supervisor-client.md#linux-managed-projects) for client routing.
+
 ### Project quotas
 
 - [x] `create_project` uses the same local hub restrictions, limit fields and effective read-back as `set_project_quota`. The host allocates the account and creates an empty `src` directory. Never retry creation automatically.

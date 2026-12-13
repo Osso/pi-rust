@@ -1,6 +1,25 @@
 use super::*;
 use serde_json::json;
 
+#[tokio::test]
+async fn project_supervisor_refuses_unregistered_senders_without_a_model_catalog() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let (mut server, _client) = fixture.start().await;
+    let mut socket = UnixStream::connect(fixture.path("runtime/pi/project-models/supervisor.sock"))
+        .await
+        .unwrap();
+    let frame = json!({"kind":"goal_idle_review","payload":{},"senderSessionId":"unknown","senderAgentId":null,"timeoutMs":3000});
+    socket.write_all(format!("{frame}\n").as_bytes()).await.unwrap();
+    let mut result = String::new();
+    socket.read_to_string(&mut result).await.unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&result).unwrap(),
+        json!({"kind":"error","reason":"Unregistered project Supervisor sender"})
+    );
+    fixture.stop(&mut server).await;
+}
+
 async fn post(fixture: &RealDaemonFixture, path: &str) -> String {
     let mut socket = UnixStream::connect(fixture.path("runtime/pi/project-models/proxy.sock"))
         .await

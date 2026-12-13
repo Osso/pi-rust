@@ -48,15 +48,28 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
     let (catalog, authority) = project_catalog(provider)?;
     let dir = path.with_file_name("project-models");
     publish_catalog(&dir, &catalog)?;
-    let socket = dir.join("proxy.sock");
+    bind_relay(&dir, "proxy.sock", |listener| {
+        tokio::spawn(serve(listener, authority.into()))
+    })
+    .map(Some)
+}
+
+pub(super) fn bind_relay(
+    dir: &Path,
+    name: &str,
+    serve: impl FnOnce(UnixListener) -> tokio::task::JoinHandle<()>,
+) -> io::Result<Relay> {
+    fs::create_dir_all(dir)?;
+    fs::set_permissions(dir, Permissions::from_mode(0o755))?;
+    let socket = dir.join(name);
     if socket.try_exists()? {
         fs::remove_file(&socket)?;
     }
     let listener = UnixListener::bind(&socket)?;
     // The host parent is private (0700); the launcher binds only this directory.
     fs::set_permissions(&socket, Permissions::from_mode(0o666))?;
-    let task = tokio::spawn(serve(listener, authority.into()));
-    Ok(Some(Relay { task, socket }))
+    let task = serve(listener);
+    Ok(Relay { task, socket })
 }
 
 fn publish_catalog(dir: &Path, catalog: &Value) -> io::Result<()> {

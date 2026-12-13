@@ -76,6 +76,8 @@ use snapshot_text::{UpdateSnapshot, snapshot_entries};
 mod connections;
 #[cfg(target_os = "linux")]
 mod project_models;
+#[cfg(target_os = "linux")]
+mod project_supervisor;
 #[cfg(unix)]
 mod socket_bind;
 mod stdio_connector;
@@ -162,6 +164,9 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let _project_models = project_models::start(&path, daemon.state.file_manager_pilot)
         .map_err(|e| JsString::from(format!("Project models: {e}")))?;
     let state = Arc::clone(&daemon.state);
+    #[cfg(target_os = "linux")]
+    let _project_supervisor =
+        project_supervisor::start(&path, &state).map_err(|e| JsString::from(format!("Project Supervisor: {e}")))?;
     let clients = Arc::clone(&daemon.clients);
     let (shutdown_sender, tasks) = daemon
         .start_tasks(
