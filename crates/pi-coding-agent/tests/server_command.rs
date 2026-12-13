@@ -39,6 +39,27 @@ mod computer_use_command_native;
 mod move_session;
 
 #[tokio::test]
+async fn project_quotas_require_local_enabled_administration() {
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().await;
+    for command in ["list_project_quotas", "set_project_quota"] {
+        for (linked, host) in [(true, None), (false, Some("other-machine")), (false, None)] {
+            let fixture = grant_command_native::Fixture::new(linked, None);
+            let mut request = json!({"type":command});
+            if let Some(host) = host {
+                request["hostId"] = json!(host);
+            }
+            let reply = fixture.request(request).await;
+            let code = if linked || host.is_some() {
+                "not_allowed"
+            } else {
+                "unavailable"
+            };
+            assert_eq!(reply["error"]["code"], code, "{reply}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn restore_keeps_a_session_already_reserved_by_a_client() {
     use pi_coding_agent::cli::server_command_handlers::restore_owned_sessions;
     use pi_coding_agent::cli::server_restore::{owned_sessions_path, read_owned_sessions, remember_owned_session};

@@ -14,6 +14,14 @@ async fn start(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
 import json, pathlib, sys
 with pathlib.Path(__file__).with_name('calls').open('a') as log:
     print(json.dumps(sys.argv[1:]), file=log)
+if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
+    if sys.argv[3:5] == ['set','unknown']:
+        print('unknown project', file=sys.stderr)
+        sys.exit(65)
+    print(json.dumps({'projects':[dict(projectId='file-manager',uid=42001,diskUsedBytes=100,
+        diskMaxBytes=130000000000,memoryCurrentBytes=200,memoryWorkingBytes=150,
+        memoryHighBytes=None,memoryMaxBytes=None if sys.argv[3]=='list' else int(sys.argv[7]))]}))
+    sys.exit(0)
 if sys.argv[4] == 'missing':
     print('pi-project-launch: cwd missing', file=sys.stderr)
     sys.exit(65)
@@ -32,6 +40,57 @@ for line in sys.stdin:
         .unwrap();
     let stream = connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await;
     (server, tokio::io::BufReader::new(stream))
+}
+
+#[tokio::test]
+async fn project_quotas_read_back_effective_limits_without_a_session() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let list = json!({"type":"list_project_quotas","id":"list"});
+    let data = daemon_data(daemon_request(&mut client, list).await);
+    assert_eq!(data["projects"][0]["uid"], 42001);
+    assert_eq!(data["projects"][0]["memoryHighBytes"], Value::Null);
+    let mut set = json!({"type":"set_project_quota","id":"set","projectId":"file-manager",
+        "diskMaxBytes":129999999999_u64,"memoryHighBytes":8589934592_u64,"memoryMaxBytes":17179869184_u64});
+    for (field, value) in [
+        ("projectId", json!("../foo")),
+        ("diskMaxBytes", json!(0)),
+        ("memoryHighBytes", json!(1.5)),
+        ("memoryMaxBytes", json!("max")),
+    ] {
+        let mut invalid = set.clone();
+        invalid[field] = value;
+        let reply = daemon_request(&mut client, invalid).await;
+        assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
+    }
+    let data = daemon_data(daemon_request(&mut client, set.clone()).await);
+    assert_eq!(data["projects"][0]["diskMaxBytes"], 130000000000_u64);
+    assert_eq!(data["projects"][0]["memoryMaxBytes"], 17179869184_u64);
+    set["projectId"] = json!("unknown");
+    set["memoryHighBytes"] = Value::Null;
+    set["memoryMaxBytes"] = Value::Null;
+    let reply = daemon_request(&mut client, set).await;
+    assert_eq!(reply["error"]["message"], "unknown project");
+    let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
+    let actual: Vec<Value> = calls.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let helper = "/usr/local/libexec/pi-project-quota";
+    assert_eq!(
+        actual,
+        [
+            json!(["-n", helper, "list"]),
+            json!([
+                "-n",
+                helper,
+                "set",
+                "file-manager",
+                "129999999999",
+                "8589934592",
+                "17179869184"
+            ]),
+            json!(["-n", helper, "set", "unknown", "129999999999", "max", "max"])
+        ]
+    );
+    fixture.stop(&mut server).await;
 }
 
 async fn listed(client: &mut Client) -> Vec<Value> {

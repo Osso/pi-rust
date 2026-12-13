@@ -38,6 +38,7 @@ use pi_coding_agent_base::server_wire::server_host_id;
 
 mod attachments;
 mod crash_restart;
+mod project_quotas;
 mod session_branch;
 mod session_rpc;
 mod session_start;
@@ -74,7 +75,7 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     if dispatch_local_grant_admin(&context).await {
         return;
     }
-    if dispatch_local_computer_use_admin(&context) {
+    if dispatch_local_computer_use_admin(&context) || project_quotas::dispatch(&context).await {
         return;
     }
     let remote = targets_spoke(&context);

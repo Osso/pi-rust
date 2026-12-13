@@ -85,6 +85,12 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 - [x] Repeated polls must not reread completed, failed or aborted agent payloads on live session paths. Preserve creation order, omit invalid JSON and records without a lifecycle, and drop an agent from the next poll when it finishes. Existing v15 databases must gain the same behavior on open (2026-12-12, `server_daemon::slow_update_poll::active_agent_polls_do_not_reread_terminal_history`).
 
+### Project quotas
+
+- [x] On a Linux server with the managed pilot enabled, accept `list_project_quotas` and `set_project_quota` over the local server connection without attaching a session. Reject hub-link clients and foreign host targets before forwarding or invoking the helper.
+- [x] `set_project_quota` takes a mapped `projectId`, positive integer `diskMaxBytes`, and `memoryHighBytes` and `memoryMaxBytes` as positive integers or explicit `null` for unlimited. The host validates the requested limits. Never accept a caller-supplied UID, directory or executable.
+- [x] Both commands return the host helper's current `projects` list, not the requested limits. Rows contain `projectId`, `uid`, `diskUsedBytes`, `diskMaxBytes`, `memoryCurrentBytes`, `memoryWorkingBytes`, `memoryHighBytes` and `memoryMaxBytes`. Unlimited limits read as `null`. Working memory is an estimate; current memory includes cache. Report refusals and read-back failures without retrying writes.
+
 ### File Manager pilot
 
 - [x] Enable the pilot on one Linux server only when its trusted global settings set `server.fileManagerPilot` to `true`. The pilot is off by default. Project settings and request fields cannot enable it. Leave existing sessions and sessions outside the managed directory unchanged.

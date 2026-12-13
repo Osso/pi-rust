@@ -1,0 +1,88 @@
+//! Host administration for managed project users, never a worker RPC.
+use super::{CommandContext, JsObject, JsValue, targets_spoke};
+use pi_js_compat::js_json::parse_lossless;
+use tokio::process::Command;
+
+const HELPER: &str = "/usr/local/libexec/pi-project-quota";
+
+pub(super) async fn dispatch(context: &CommandContext<'_>) -> bool {
+    let Some(kind) = context.frame.get("type").and_then(JsValue::as_string) else {
+        return false;
+    };
+    if kind != "list_project_quotas" && kind != "set_project_quota" {
+        return false;
+    }
+    if targets_spoke(context) || context.client.lock().expect("client lock").via_hub_link {
+        context.fail("not_allowed", "Project quotas require a local connection");
+    } else if !cfg!(target_os = "linux") || !context.state.file_manager_pilot {
+        context.fail("unavailable", "Project quotas are not enabled on this server");
+    } else {
+        let args = if kind == "list_project_quotas" {
+            Ok(vec!["list".to_owned()])
+        } else {
+            set_arguments(context.frame)
+        };
+        match args {
+            Ok(args) => run_helper(context, args).await,
+            Err(message) => context.fail("invalid_request", message),
+        }
+    }
+    true
+}
+
+fn set_arguments(frame: &JsObject) -> Result<Vec<String>, &'static str> {
+    let project = frame
+        .get("projectId")
+        .and_then(JsValue::as_string)
+        .and_then(|id| id.to_utf8().ok())
+        .ok_or("Missing projectId")?;
+    if project.is_empty()
+        || project.starts_with('-')
+        || !project
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err("Invalid projectId");
+    }
+    let mut args = vec!["set".to_owned(), project];
+    for field in ["diskMaxBytes", "memoryHighBytes", "memoryMaxBytes"] {
+        let value = frame.get(field).ok_or(field)?;
+        if field != "diskMaxBytes" && matches!(value, JsValue::Null) {
+            args.push("max".to_owned());
+        } else {
+            let bytes = value
+                .as_u64()
+                .filter(|n| (1..=9_007_199_254_740_991).contains(n))
+                .ok_or("Expected a positive integer byte count")?;
+            args.push(bytes.to_string());
+        }
+    }
+    Ok(args)
+}
+
+async fn run_helper(context: &CommandContext<'_>, args: Vec<String>) {
+    let output = Command::new("sudo").args(["-n", HELPER]).args(args).output().await;
+    let output = match output {
+        Ok(output) => output,
+        Err(error) => return context.fail("server_error", format!("Cannot run project quota helper: {error}")),
+    };
+    if !output.status.success() {
+        let reason = String::from_utf8_lossy(&output.stderr);
+        let code = if output.status.code() == Some(65) {
+            "invalid_request"
+        } else {
+            "server_error"
+        };
+        return context.fail(code, reason.trim());
+    }
+    let data = std::str::from_utf8(&output.stdout)
+        .ok()
+        .and_then(|text| parse_lossless(text).ok());
+    match data {
+        Some(data) if data.get("projects").and_then(JsValue::as_array).is_some() => context.respond(data),
+        _ => context.fail(
+            "server_error",
+            "Invalid project quota read-back; refresh before retrying",
+        ),
+    }
+}
