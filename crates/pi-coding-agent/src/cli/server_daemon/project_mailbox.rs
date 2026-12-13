@@ -98,10 +98,13 @@ fn enqueue(db: JsString, project: &str, mail: Mail) -> io::Result<()> {
         return Err(io::Error::other("Empty project message"));
     }
     let id = pi_ai::utils::random_uuid::random_uuid().map_err(|e| io::Error::other(e.to_string()))?;
-    let message = pi_js_compat::js_json!({
+    let mut message = pi_js_compat::js_json!({
         "id":id.clone(), "kind":"message", "status":"pending",
-        "fromAgentId":"main", "toAgentId":"main", "body":mail.body, "threadId":mail.thread_id
+        "fromAgentId":"main", "toAgentId":"main", "body":mail.body
     });
+    if let Some(thread) = mail.thread_id {
+        message["threadId"] = js_json::JsValue::String(thread);
+    }
     let input = EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: None,
         sender: RuntimeMailboxAddress {
