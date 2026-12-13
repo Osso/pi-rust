@@ -69,34 +69,30 @@ async fn redraws_command_reports_live_renderer_after_resize() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn mounted_default_footer_uses_new_theme_colors() {
-    use crate::core::extensions::{
-        ExtensionFactory, LoadExtensionsResult, create_extension_runtime, load_extension_from_factory,
-    };
+    use crate::core::extensions::ExtensionFactory;
     use pi_coding_agent_extensions::bundled_extensions::default_footer::default_footer_extension;
 
     tokio::task::LocalSet::new()
         .run_until(async {
-            let runtime = create_extension_runtime();
+            let footer_cwd = tempfile::tempdir().expect("footer cwd");
+            std::fs::create_dir(footer_cwd.path().join(".git")).expect("empty .git directory");
             let factory: ExtensionFactory =
                 Arc::new(|api| Box::pin(std::future::ready(default_footer_extension(api, &Default::default()))));
-            let extension = load_extension_from_factory(
-                factory,
-                &"/tmp".into(),
-                Arc::new(crate::core::event_bus::EventBusController::new()),
-                runtime.clone(),
-                &"<first-party:default-footer>".into(),
-            )
-            .await
-            .unwrap();
-            let loader = Arc::new(StaticResourceLoader {
-                extensions: Some(LoadExtensionsResult {
-                    extensions: vec![extension],
-                    errors: Vec::new(),
-                    runtime,
-                }),
+            let loader = single_extension_loader(factory, "<first-party:default-footer>").await;
+            let setup = TestModeSetup {
+                cwd: Some(footer_cwd.path().display().to_string()),
                 ..Default::default()
-            });
-            let (mode, _terminal, _faux, _temp) = build_mode_with_loader(loader, None).await;
+            };
+            let (mode, _terminal, _faux, _temp) = build_mode_with_extra_providers(
+                loader,
+                None,
+                SettingsManager::in_memory(Default::default(), SettingsManagerCreateOptions::default()),
+                Vec::new(),
+                serde_json::Map::new(),
+                false,
+                setup,
+            )
+            .await;
             let _events = start_ui(&mode).await;
             mode.handle_ui_requests().await;
             let footer = mode.default_extension_footer.borrow().clone().expect("default footer");

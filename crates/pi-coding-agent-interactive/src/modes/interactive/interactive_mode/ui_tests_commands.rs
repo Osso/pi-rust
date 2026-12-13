@@ -447,7 +447,7 @@ fn share_commands_upload_or_cancel_and_cleanup() {
 }
 
 fn write_help_package(root: &Path) {
-    let package = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"));
+    let package = fixture_package();
     let mut manifest: Value =
         serde_json::from_str(&std::fs::read_to_string(package.join("package.json")).unwrap()).unwrap();
     manifest["version"] = json!("9.8.7");

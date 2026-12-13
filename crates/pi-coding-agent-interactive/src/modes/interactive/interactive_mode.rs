@@ -585,6 +585,13 @@ pub use tui_handle::{
 };
 
 #[cfg(test)]
+fn fixture_package() -> PathBuf {
+    // A shared Cargo target can reuse a test binary compiled in a different checkout.
+    PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"))
+        .join("../pi-coding-agent")
+}
+
+#[cfg(test)]
 mod ui_tests;
 
 #[cfg(test)]

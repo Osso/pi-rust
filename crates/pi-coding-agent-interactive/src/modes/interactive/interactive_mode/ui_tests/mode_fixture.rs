@@ -405,8 +405,8 @@ pub(super) fn js_path(path: &Path) -> JsString {
     JsString::from(path.to_str().expect("utf-8 test path"))
 }
 
-pub(super) fn init_dark_theme() {
-    let theme_dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent")).join("theme");
+pub(in super::super) fn init_dark_theme() {
+    let theme_dir = fixture_package().join("theme");
     let dark = crate::modes::interactive::theme::load_theme_from_path(&js_path(&theme_dir.join("dark.json")), None)
         .expect("dark theme");
     let light = crate::modes::interactive::theme::load_theme_from_path(&js_path(&theme_dir.join("light.json")), None)

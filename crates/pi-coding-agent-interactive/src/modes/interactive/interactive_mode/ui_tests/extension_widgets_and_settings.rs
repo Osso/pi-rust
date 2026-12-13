@@ -274,11 +274,7 @@ async fn set_theme_object_installs_the_instance() {
             let (mode, _terminal, _faux, _temp) = build_mode().await;
             let theme = std::sync::Arc::new(
                 crate::modes::interactive::theme::load_theme_from_path(
-                    &js_path(
-                        &Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent"))
-                            .join("theme")
-                            .join("light.json"),
-                    ),
+                    &js_path(&fixture_package().join("theme/light.json")),
                     None,
                 )
                 .expect("light theme"),

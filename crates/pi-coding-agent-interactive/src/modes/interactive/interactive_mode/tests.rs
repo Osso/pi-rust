@@ -5,23 +5,7 @@ use crate::modes::interactive::loaded_resources_format::{
 };
 use crate::utils::paths::relative_path;
 
-fn js_path(path: &Path) -> JsString {
-    JsString::from(path.to_str().expect("utf-8 test path"))
-}
-
-fn init_dark_theme() {
-    let theme_dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../pi-coding-agent")).join("theme");
-    let dark = crate::modes::interactive::theme::load_theme_from_path(&js_path(&theme_dir.join("dark.json")), None)
-        .expect("dark theme");
-    let light = crate::modes::interactive::theme::load_theme_from_path(&js_path(&theme_dir.join("light.json")), None)
-        .expect("light theme");
-    crate::modes::interactive::theme::set_registered_themes(vec![
-        std::sync::Arc::new(dark),
-        std::sync::Arc::new(light),
-    ])
-    .expect("register fixture themes");
-    crate::modes::interactive::theme::init_theme(Some(&JsString::from("dark")), false).expect("dark theme");
-}
+use super::ui_tests::init_dark_theme;
 
 fn source_info(path: &str, source: &str, scope: SourceScope, base_dir: Option<&str>) -> SourceInfo {
     SourceInfo {
