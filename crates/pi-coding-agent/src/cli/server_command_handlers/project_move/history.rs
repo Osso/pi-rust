@@ -357,6 +357,11 @@ mod tests {
         let main_path = root.path().join("sessions/main.jsonl");
         write_transcript(&main_path, "other-id", "/old", None);
         let db = js_string_of(&root.path().join("control.db"));
+        crate::core::session_control_db::write_session_metadata(
+            db.clone(),
+            &metadata(&main_path, "main-id", "/old", None, false),
+        )
+        .unwrap();
         let before: HashSet<_> = fs::read_dir(root.path())
             .unwrap()
             .map(|e| e.unwrap().file_name())
