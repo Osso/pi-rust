@@ -89,9 +89,9 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 - [x] On a Linux server with the managed pilot enabled, a local fresh main `start_session` can select a registered `projectId` instead of `cwd`. Launch in `/home/osso/<projectId>/src` through the project launcher. Only the launcher resolves the registered account. Return `projectId` on managed session summaries and preserve it on automatic restore. Reject session files outside the selected project. Do not infer membership from ordinary host paths.
 
-- [x] `preview_project_move` identifies the selected live main by session and runtime ID. Show the directory, destination and affected sessions before moving anything. Only local managed servers may preview. Exclude Syncthing, busy sessions and active children. A new project uses `src`; an existing project uses a separate directory named after the source.
+- [x] `preview_project_move` identifies the selected live main by session and runtime ID. Show the directory, destination and affected sessions before moving anything. Only local managed Linux servers may preview. Select an ordinary running main in a real directory below `~/Projects` or `~/.worktrees`. Include listed sessions in nested directories and preserve their relative paths. Exclude Syncthing, external writers, busy sessions, compaction, background jobs and active children. A new project uses `src`; an existing project uses a separate directory named after the source.
 
-- [x] `project_move` requires the same inputs and `planId` from preview. Recheck eligibility and affected runtimes. Stage full histories including descendants outside the checkout. Transfer the directory without merging, transfer histories under the project account, archive host originals, then reopen previously running sessions only. Report partial failures without replaying writes.
+- [x] `project_move` requires the same inputs and `planId` from preview. Recheck eligibility and affected runtimes. Return `stale_plan` if the plan changed. Stage full histories including descendants outside the checkout. Transfer the directory without merging, transfer histories under the project account, archive host main sessions, then reopen previously running sessions only. Report partial failures without replaying writes.
 
 ### Project quotas
 
@@ -113,6 +113,8 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Reject imports into the pilot root, whether the cwd comes from the request or the session header. Ordinary persisted sessions still restore.
 
 ### Questions and hub
+
+- [x] `answer_question` accepts [answer images](ask-questions.md) for live and inbox questions. Require each image to match both a question and an answer key. Reject invalid attachments with `invalid_answer` and conflicting retries with `already_resolved`.
 - [x] List each server-session `ask_questions` call only by its dialog ID while its worker shows the dialog. Update its review from `supervisor` to `escalated` when the Supervisor escalates it. List every stored question past Supervisor review (TUI requests marked `inbox: true` and RPC requests alike) unless a running worker on any connected machine still shows it as a dialog with the same session and tool call ID. When the dialog disappears or its spoke inventory becomes stale, restore the stored question to the list and publish the update. After a worker restart, the stored question stays answerable, and its answer reaches the session through the reply route. `server_question_utils::escalated_rpc_questions_reach_the_inbox_once_their_dialog_is_gone`; `server_daemon::hub_links::hub_lists_escalated_question_once_while_spoke_dialog_is_live` (user report 2026-12-09).
 - [x] A question posted to the Supervisor has `review:"supervisor"` in the originating session's direct entry. Only `none` and `escalated` are user inbox entries; answering through `session_rpc` removes the direct entry and publishes the change.
 - [x] Accept safe retries of identical direct answers and reject conflicting answers.

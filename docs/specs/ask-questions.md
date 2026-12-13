@@ -81,7 +81,7 @@ Paths above are relative to `crates/pi-coding-agent/`.
 
 ## Out of scope
 
-- RPC dialog clients (including `pi server` attached RPC clients) and `pi control questions` remain text-only. Clipboard image reads occur only on the machine running a native TUI.
+- `pi control questions` remains text-only. Clients read their own clipboard; the server receives image data, not clipboard paths.
 
 - Generic session labeling for non-question desktop notifications is owned by core-modes; this contract covers the explicit ask-questions session context. Live desktop/control state; every test runs through the mandatory Cargo isolation runner.
 - Whole agents runtime parity is not implied by exact registration metadata.
