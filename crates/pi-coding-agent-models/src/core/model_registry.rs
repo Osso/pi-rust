@@ -42,6 +42,13 @@ use crate::core::config_value::{
     resolve_config_value_uncached, resolve_headers_or_throw,
 };
 
+/// Linux project-worker binary (read-only bind mount of the deployed binary).
+#[cfg(any(test, target_os = "linux"))]
+const PROJECT_WORKER_BINARY: &str = "/opt/pi-project/pi-rust";
+/// Sanitized read-only catalog mounted into every project worker.
+#[cfg(any(test, target_os = "linux"))]
+const PROJECT_MODELS_PATH: &str = "/opt/pi-project/models/models.json";
+
 pub use model_pool::PoolMemberStream;
 
 pub use crate::core::config_value::clear_config_value_cache as clear_api_key_cache;
@@ -198,18 +205,71 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().expect("model registry lock poisoned")
 }
 
+#[cfg(test)]
+#[path = "model_registry/project_catalog_tests.rs"]
+mod project_catalog_tests;
+
 impl ModelRegistry {
     pub fn create(auth_storage: AuthStorage, models_path: Option<JsString>) -> Result<Self, CallbackError> {
-        let path = match models_path {
+        let requested = match models_path {
             Some(path) => path,
             None => crate::utils::paths::node_join(crate::config::get_agent_dir()?, "models.json"),
         };
-        let path = if path.is_empty() {
-            None
-        } else {
-            Some(crate::utils::paths::normalize_path(path, &Default::default())?)
+        Self::create_with_catalog(
+            auth_storage,
+            Some(requested),
+            Self::detected_project_catalog().as_deref(),
+        )
+    }
+    /// Creates a registry against an explicitly injected project catalog.
+    pub(super) fn create_with_catalog(
+        auth_storage: AuthStorage,
+        requested: Option<JsString>,
+        project_catalog: Option<&std::path::Path>,
+    ) -> Result<Self, CallbackError> {
+        let path = Self::select_models_path(requested, project_catalog);
+        let path = match path {
+            Some(path) => Some(crate::utils::paths::normalize_path(path, &Default::default())?),
+            None => None,
         };
         Self::with_path(auth_storage, path)
+    }
+    /// Picks the catalog path: a present project catalog replaces any
+    /// non-empty requested (private) path; an explicit empty path keeps
+    /// loading disabled; otherwise the requested path is kept.
+    pub(super) fn select_models_path(
+        requested: Option<JsString>,
+        project_catalog: Option<&std::path::Path>,
+    ) -> Option<JsString> {
+        let requested = requested?;
+        if requested.is_empty() {
+            return None;
+        }
+        match project_catalog {
+            Some(catalog) => Some(JsString::from(catalog.to_str()?)),
+            None => Some(requested),
+        }
+    }
+    /// True only for the sandboxed Linux project worker with its catalog present.
+    #[cfg(any(test, target_os = "linux"))]
+    pub(super) fn is_linux_project_worker(
+        exe: &std::path::Path,
+        catalog: &std::path::Path,
+        catalog_exists: bool,
+    ) -> bool {
+        exe == std::path::Path::new(PROJECT_WORKER_BINARY)
+            && catalog == std::path::Path::new(PROJECT_MODELS_PATH)
+            && catalog_exists
+    }
+    #[cfg(target_os = "linux")]
+    fn detected_project_catalog() -> Option<std::path::PathBuf> {
+        let exe = std::env::current_exe().ok()?;
+        let catalog = std::path::PathBuf::from(PROJECT_MODELS_PATH);
+        Self::is_linux_project_worker(&exe, &catalog, catalog.is_file()).then_some(catalog)
+    }
+    #[cfg(not(target_os = "linux"))]
+    fn detected_project_catalog() -> Option<std::path::PathBuf> {
+        None
     }
     pub fn in_memory(auth_storage: AuthStorage) -> Result<Self, CallbackError> {
         Self::with_path(auth_storage, None)
