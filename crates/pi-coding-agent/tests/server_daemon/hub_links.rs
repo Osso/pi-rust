@@ -583,6 +583,48 @@ async fn native_gap_remote_execution_defaults_to_allow_and_requires_issued_grant
 }
 
 #[tokio::test]
+async fn remote_tool_input_requires_both_grants_on_each_call() {
+    use pi_coding_agent::cli::server_remote_grants::{Grantee, RemoteGrantStore};
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let (mut server, _local, mut hub) = start_grant_test_spoke(&fixture, Some(false)).await;
+    let store = RemoteGrantStore::new(fixture.path("agent"));
+    let grantee = Grantee {
+        host_id: "fake-hub".into(),
+        session_id: "parent".into(),
+    };
+    let token = store.issue_remote_grant(&grantee).unwrap();
+    let fields = json!({"client":"operator","toolSession":true,"grant":token,"caller":{"hostId":"fake-hub","sessionId":"parent","agentId":"main"}});
+    let session = daemon_data(grant_test_start(&mut hub, &fixture.path("work"), fields).await)["session"].clone();
+    daemon_data(daemon_request(&mut hub,json!({"client":"operator","id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"})).await);
+    let rpc = json!({"client":"operator","id":"rpc","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","remoteComputerUse":true,"toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
+    for enabled in [false, true, false] {
+        hub.get_mut().write_all(format!("{rpc}\n").as_bytes()).await.unwrap();
+        let frame = daemon_event(&mut hub, |f| f["type"] == "link_request" || f["id"] == "rpc").await;
+        assert_eq!(frame["frame"]["type"], "check_remote_computer_use");
+        assert_eq!(frame["frame"]["sessionId"], "parent");
+        let reply =
+            json!({"type":"link_reply","frame":{"id":frame["frame"]["id"],"success":true,"data":{"enabled":enabled}}});
+        hub.get_mut().write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        let data = daemon_data(daemon_response(&mut hub, &json!("rpc")).await);
+        let expected = if enabled { "permission=1" } else { "permission=off" };
+        assert!(
+            data["response"]["data"]["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{data}"
+        );
+    }
+    store.revoke_remote_grants(&grantee).unwrap();
+    assert_eq!(
+        daemon_request(&mut hub, rpc).await["error"]["code"],
+        "remote_execution_refused"
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn native_gap_remote_tool_revocation_denies_new_writes_not_dispatched_work() {
     use pi_coding_agent::cli::server_remote_grants::{Grantee, RemoteGrantStore};
     use serde_json::json;

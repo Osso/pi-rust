@@ -70,7 +70,7 @@ pub(super) fn authorize_attached_rpc(
 
 pub(super) fn cached_tool_grant_allows_write(context: &CommandContext<'_>, worker: &SharedWorker) -> bool {
     let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
-    if !via_hub_link {
+    if !via_hub_link || context.state.allow_remote_execution {
         return true;
     }
     let hash = worker.lock().expect("worker state lock").remote_tool_grant_hash.clone();
@@ -151,8 +151,39 @@ pub(super) fn is_read_only_rpc(command_type: &JsString) -> bool {
     .contains(&command_type.to_utf8_lossy().as_str())
 }
 
+async fn remote_input_allowed(context: &CommandContext<'_>, worker: &SharedWorker) -> Result<bool, JsString> {
+    if !context.client.lock().expect("client lock").via_hub_link {
+        return Ok(false);
+    }
+    let Some(hash) = worker.lock().expect("worker state lock").remote_tool_grant_hash.clone() else {
+        return Ok(false);
+    };
+    let Some(store) = read_configured_grant_store() else {
+        return Ok(false);
+    };
+    let Some(grantee) = store.issued_grantee(&hash).map_err(|e| e.to_string())? else {
+        return Ok(false);
+    };
+    let Some(hub) = context.state.hub_request.lock().expect("hub request lock").clone() else {
+        return Ok(false);
+    };
+    let frame = JsObject::from([
+        ("type".into(), JsValue::String("check_remote_computer_use".into())),
+        ("hostId".into(), JsValue::String(grantee.host_id)),
+        ("sessionId".into(), JsValue::String(grantee.session_id)),
+        ("grantorHostId".into(), JsValue::String(server_host_id())),
+        ("grantHash".into(), JsValue::String(hash.clone().into())),
+    ]);
+    let reply = tokio::time::timeout(std::time::Duration::from_secs(5), hub.request(frame))
+        .await
+        .map_err(|_| JsString::from("Computer use permission check timed out"))?;
+    Ok(reply.get("success") == Some(&JsValue::Bool(true))
+        && reply.get("data").and_then(|d| d.get("enabled")) == Some(&JsValue::Bool(true))
+        && store.is_issued_remote_grant_hash(&hash))
+}
+
 pub(super) async fn execute_session_rpc(
-    request: SessionRpcRequest,
+    mut request: SessionRpcRequest,
     context: &CommandContext<'_>,
 ) -> Result<JsObject, JsString> {
     if request.command_type == "extension_ui_response" {
@@ -162,6 +193,15 @@ pub(super) async fn execute_session_rpc(
             context.publish_updates();
         }
         return Ok(synthetic_extension_response(&request.command));
+    }
+    if request.command_type == "call_tool" {
+        request.command.shift_remove("remoteComputerUse");
+        if remote_input_allowed(context, &request.worker).await? {
+            request.command.insert("remoteComputerUse".into(), JsValue::Bool(true));
+        }
+        if !cached_tool_grant_allows_write(context, &request.worker) {
+            return Err("Remote tool grant revoked".into());
+        }
     }
     let response = rpc_command(&request.worker, request.command.clone()).await?;
     rpc_response_with_original_id(response, &request.command)

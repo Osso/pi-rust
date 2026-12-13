@@ -8,6 +8,47 @@ use crate::cli::server_session_admin::find_admin_session;
 use crate::cli::server_worker::control_db_path;
 use crate::core::session_control_db::{list_session_computer_use, write_session_computer_use};
 
+/// The grantee must still own both the running session and the matching grant.
+pub(super) fn check_remote(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let field = |key: &str| {
+        context
+            .frame
+            .get(key)
+            .and_then(JsValue::as_string)
+            .ok_or_else(|| JsString::from("Missing grant identity"))
+    };
+    let id = field("sessionId")?;
+    let host = field("grantorHostId")?;
+    let hash = field("grantHash")?;
+    let store = crate::cli::server_remote_grants::RemoteGrantStore::new(
+        crate::config::get_agent_dir()
+            .map_err(|e| e.message().clone())?
+            .to_utf8_lossy(),
+    );
+    let held = store
+        .holds_grant(&id.to_utf8_lossy(), host, &hash.to_utf8_lossy())
+        .map_err(|e| e.to_string())?;
+    let path = crate::cli::server_command_handlers::find_worker(context.state, id).and_then(|worker| {
+        let worker = worker.lock().expect("worker state lock");
+        if worker.tool_session || worker.project_worker {
+            None
+        } else {
+            worker.session_path.clone()
+        }
+    });
+    let enabled = if let Some(path) = path.filter(|_| held) {
+        crate::core::session_control_db::read_session_computer_use(
+            control_db_path().map_err(|e| e.message().clone())?,
+            path,
+        )
+        .map_err(|e| e.message().clone())?
+    } else {
+        false
+    };
+    context.respond(js_json!({"enabled":enabled}));
+    Ok(())
+}
+
 enum ComputerUseCommand {
     Set,
     List,

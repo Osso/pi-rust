@@ -192,6 +192,7 @@ async fn dispatch_session_admin_command(command: &str, context: &mut CommandCont
         "move_session" => handle_move_session(context).await,
         "move_session_receive" => handle_move_session_receive(context).await,
         "store_remote_grant" => store_remote_grant(context),
+        "check_remote_computer_use" => super::server_computer_use_commands::check_remote(context),
         _ => dispatch_session_and_device_command(command, context).await,
     }
 }

@@ -272,7 +272,8 @@ impl LinkRequestHandler {
             return true;
         }
         let grantor = frame.get("grantorHostId").and_then(JsValue::as_string);
-        command == "store_remote_grant" && grantor == Some(&self.spoke_host_id)
+        (command == "store_remote_grant" || command == "check_remote_computer_use")
+            && grantor == Some(&self.spoke_host_id)
     }
 
     fn deny(&self, frame: &JsObject) {

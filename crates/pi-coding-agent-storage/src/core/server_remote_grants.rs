@@ -98,6 +98,26 @@ impl RemoteGrantStore {
         self.is_issued_remote_grant_hash(&hash).then_some(hash)
     }
 
+    /// Resolve the grant from its local issuance record, never from the caller's label.
+    pub fn issued_grantee(&self, hash: &str) -> io::Result<Option<Grantee>> {
+        if !self.is_issued_remote_grant_hash(hash) {
+            return Ok(None);
+        }
+        let Some(record) = missing_as_none(read_grant_json(&self.issued_path(hash)))? else {
+            return Ok(None);
+        };
+        Ok(Some(Grantee {
+            host_id: read_issued_field(&record, "hostId")?,
+            session_id: read_issued_field(&record, "sessionId")?,
+        }))
+    }
+
+    pub fn holds_grant(&self, session: &str, host: &JsString, hash: &str) -> io::Result<bool> {
+        Ok(self
+            .read_held_remote_grant(session, host)?
+            .is_some_and(|token| hash_token(&token) == hash))
+    }
+
     /// True only for a canonical hash with a record in the issued directory.
     pub fn is_issued_remote_grant_hash(&self, hash: &str) -> bool {
         if hash.len() != HASH_HEX_LEN {

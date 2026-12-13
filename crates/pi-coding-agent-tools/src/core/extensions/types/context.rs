@@ -2,6 +2,12 @@
 
 use super::*;
 
+tokio::task_local! {static REMOTE_INPUT: ();}
+
+pub async fn with_remote_input<T>(call: impl Future<Output = T>) -> T {
+    REMOTE_INPUT.scope((), call).await
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextUsage {
@@ -394,6 +400,9 @@ impl ExtensionContext {
 
     /// Whether this session's tool processes get `PI_COMPUTER_USE=1`, read now from the control DB.
     pub fn is_computer_use_enabled(&self) -> Result<bool, HandlerError> {
+        if REMOTE_INPUT.try_with(|_| ()).is_ok() {
+            return Ok(true);
+        }
         let enabled = self
             .session_manager()?
             .is_computer_use_enabled()

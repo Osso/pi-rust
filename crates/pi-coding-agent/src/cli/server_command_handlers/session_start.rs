@@ -299,15 +299,16 @@ pub(super) fn read_start_grant_hash(context: &CommandContext<'_>, tool_session: 
     let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
     let remote_execution = tool_session || context.frame.contains_key("parent");
     let requires_grant = via_hub_link && !context.state.allow_remote_execution && remote_execution;
-    if !requires_grant {
+    if !requires_grant && !(via_hub_link && tool_session) {
         return Ok(None);
     }
     // The start frame carries a bearer token, not a verified grantee identity.
     let token = context.frame.get("grant").and_then(JsValue::as_string);
-    read_configured_grant_store()
-        .and_then(|store| store.find_issued_remote_grant_hash(token))
-        .map(Some)
-        .ok_or(())
+    let hash = read_configured_grant_store().and_then(|store| store.find_issued_remote_grant_hash(token));
+    if requires_grant && hash.is_none() {
+        return Err(());
+    }
+    Ok(hash)
 }
 
 pub(super) fn read_tool_owner(frame: &JsObject) -> Option<ToolOwner> {
@@ -346,7 +347,7 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remote_tool_grant_hash = grant_hash;
     }
-    // Computer use is local only (user decision 2026-12-11): a session started here for a remote caller gets no session_computer_use row.
+    // A remote tool may receive per-call authorization, never a permanent local permission.
     let identity = ServerSessionIdentity {
         root_ref: request.root_ref.as_deref(),
         tool_caller: request.tool_caller.as_deref(),

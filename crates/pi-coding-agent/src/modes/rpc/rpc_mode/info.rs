@@ -85,10 +85,13 @@ async fn call_tool_response(
     let call_id = call_id
         .to_utf8()
         .map_err(|error| CallbackError::from(error.to_string()))?;
-    let result = session
-        .call_active_tool(&tool_name, params, Some(signal), Some(call_id.to_owned()))
-        .await
-        .map_err(|error| CallbackError::from(error.message))?;
+    let call = session.call_active_tool(&tool_name, params, Some(signal), Some(call_id.to_owned()));
+    let result = if command.get("remoteComputerUse") == Some(&JsValue::Bool(true)) {
+        crate::core::extensions::types::with_remote_input(call).await
+    } else {
+        call.await
+    }
+    .map_err(|error| CallbackError::from(error.message))?;
     Ok(success_response(command, pi_js_compat::js_json!({"result": result})))
 }
 
