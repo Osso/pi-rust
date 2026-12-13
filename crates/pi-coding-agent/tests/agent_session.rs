@@ -1,5 +1,38 @@
 //! Behavioral tests for `core/agent-session.ts`.
 
+#[cfg(target_os = "linux")]
+#[test]
+fn streamed_update_serializes_without_an_intermediate_message_tree() {
+    use pi_agent_core::agent::types::AgentEvent;
+    use pi_ai::types::AssistantMessageEvent;
+    use pi_coding_agent::core::agent_session::AgentMessageEvent;
+
+    if peak_memory::run_isolated() {
+        return;
+    }
+    let text = "x".repeat(4 * 1024 * 1024);
+    let partial = faux_assistant_message(text.as_str(), Default::default());
+    let event = AgentSessionEvent::Message(AgentMessageEvent {
+        event: AgentEvent::MessageUpdate {
+            message: AgentMessage::Assistant(Box::new(partial.clone())),
+            assistant_message_event: Box::new(AssistantMessageEvent::TextDelta {
+                content_index: 0,
+                delta: JsString::from_utf16(vec![0xd800]),
+                partial,
+            }),
+        },
+        runtime_message_marker: None,
+    });
+    let measure = peak_memory::measure_growth_kib();
+    let line = serde_json::to_string(&event).unwrap();
+    let growth = measure();
+    eprintln!("streamed update peak growth: {growth} KiB");
+    assert_eq!(line.matches(&text).count(), 2);
+    assert!(line.contains("\"partial\":"));
+    assert!(line.contains(r"\ud800"));
+    assert!(growth < 24 * 1024, "streamed update copied payloads: {growth} KiB");
+}
+
 #[path = "agent_session_bash_parity.rs"]
 mod bash_parity;
 #[path = "agent_session_before_agent_start.rs"]

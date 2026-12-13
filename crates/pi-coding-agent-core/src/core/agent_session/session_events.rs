@@ -31,8 +31,11 @@ pub struct AgentMessageEvent {
 
 impl Serialize for AgentMessageEvent {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some(marker) = self.runtime_message_marker else {
+            return self.event.serialize(serializer);
+        };
         let mut value = pi_js_compat::js_json::to_value(&self.event).map_err(serde::ser::Error::custom)?;
-        if let (Some(marker), JsValue::Object(object)) = (self.runtime_message_marker, &mut value) {
+        if let JsValue::Object(object) = &mut value {
             object.insert(
                 "runtimeMessageMarker".into(),
                 pi_js_compat::js_json::to_value(&marker).map_err(serde::ser::Error::custom)?,

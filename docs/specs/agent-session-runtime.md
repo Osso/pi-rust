@@ -4,6 +4,8 @@ Manage session lifecycle and replacement. [Runtime traceability](../porting/trac
 
 ## What it must do
 
+- [x] Serialize unmarked message events without an intermediate message tree. Streamed updates retain the full message, `assistantMessageEvent.partial`, and lossless UTF-16 deltas. Marked events retain `runtimeMessageMarker`.
+
 - [x] The factory DTO carries `Option<SessionStartEvent>`, not flattened reason/previous fields. Initial creation preserves absent or explicit events unchanged; replacement operations supply their frozen event. Main, examples and the convenience factory forward it to SDK binding. Do not synthesize an initial event at the runtime factory boundary.
 - [x] A prepared tool-result cwd relocation prevents a later session replacement from starting until activation releases the lifecycle transition.
 - [x] When an extension cancels a before-fork of a user message, return that message's selected text and keep the current session.
