@@ -1,6 +1,46 @@
 use super::*;
 
 #[tokio::test]
+async fn above_threshold_prompt_survives_two_truncated_summaries() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let (session, faux, _directory) = create_session_with_compaction_settings(
+        serde_json::json!({"enabled":true,"keepRecentMessages":1,"thresholdTokens":70000}),
+        false,
+        4096.0,
+        Some(Arc::clone(&requests)),
+    )
+    .await;
+    seed_background_retry_trigger(&session, 71000.0);
+    let mut partial = faux_assistant_message("partial summary", Default::default());
+    partial.stop_reason = pi_ai::types::StopReason::Length;
+    faux.set_responses(vec![
+        partial.clone().into(),
+        partial.into(),
+        faux_assistant_message("still available", Default::default()).into(),
+    ]);
+    session
+        .prompt("new question", Default::default())
+        .await
+        .expect("prompt continues");
+    let trace = requests.lock().expect("provider trace").clone();
+    assert_eq!(trace.len(), 3, "{trace:?}");
+    let prompt = trace[2].to_string();
+    assert!(
+        prompt.contains("older question") && prompt.contains("new question"),
+        "{prompt}"
+    );
+    assert!(!prompt.contains("partial summary"));
+    assert!(
+        !session
+            .session_manager()
+            .get_entries()
+            .iter()
+            .any(|entry| entry.entry_type() == "compaction")
+    );
+    session.dispose();
+}
+
+#[tokio::test]
 async fn threshold_direct_plus_trailing_and_absent_fallbacks() {
     let (session, _faux, _directory) =
         create_session_with_compaction_settings(serde_json::json!({"enabled": false}), false, 4096.0, None).await;
