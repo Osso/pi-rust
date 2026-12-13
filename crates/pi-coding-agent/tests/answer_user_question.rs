@@ -10,7 +10,7 @@ use pi_coding_agent::core::session_control_db::{
 };
 use pi_coding_agent::core::settings_manager::{Settings, SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent::core::tools::answer_user_question::{AnswerUserQuestionTool, NAME};
-use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme, ThemeColor, load_theme_from_path};
+use pi_coding_agent::modes::interactive::theme::ThemeColor;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use pi_js_compat::number::js_number_to_string;
@@ -231,17 +231,6 @@ fn supervisor_settings(host: JsString, session_id: Option<JsString>) -> Arc<Mute
     )))
 }
 
-fn render_theme() -> Arc<Theme> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
-    Arc::new(
-        load_theme_from_path(
-            &JsString::from(path.to_str().expect("theme path is UTF-8")),
-            Some(ColorMode::Truecolor),
-        )
-        .expect("built-in dark theme"),
-    )
-}
-
 fn render_context() -> ToolRenderContext {
     ToolRenderContext {
         args: pi_js_compat::js_json!({}),
@@ -262,7 +251,7 @@ fn render_context() -> ToolRenderContext {
 
 #[test]
 fn renderers_show_question_id_and_answer_and_reuse_the_text_component() {
-    let theme = render_theme();
+    let theme = crate::render_theme::dark_theme();
     let call = pi_coding_agent::core::tools::answer_user_question::render_call(
         &pi_js_compat::js_json!({"id":42}),
         &theme,

@@ -52,6 +52,8 @@ pub mod ls_tool;
 pub mod read_model_note;
 #[path = "read_tool.rs"]
 pub mod read_tool;
+#[path = "support/render_theme.rs"]
+mod render_theme;
 #[path = "rpc_jsonl_reader.rs"]
 pub mod rpc_jsonl_reader;
 #[path = "tool_definition_wrapper.rs"]

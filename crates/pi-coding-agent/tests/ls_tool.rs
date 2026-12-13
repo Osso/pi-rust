@@ -9,7 +9,7 @@ use pi_coding_agent::core::extensions::types::{ToolRenderContext, ToolRenderResu
 use pi_coding_agent::core::tools::ls::{
     LocalLsOperations, LsOperations, LsTool, LsToolOptions, render_call, render_result,
 };
-use pi_coding_agent::modes::interactive::theme::{ColorMode, Theme, load_theme_from_path, set_theme_instance};
+use pi_coding_agent::modes::interactive::theme::{Theme, set_theme_instance};
 use pi_js_compat::abort::AbortController;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue};
@@ -370,8 +370,7 @@ fn ls_skips_unstatable_names_and_marks_symlinks_to_directories() {
 }
 
 fn renderer_fixture() -> (Arc<Theme>, ToolRenderContext) {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/theme/dark.json");
-    let theme = Arc::new(load_theme_from_path(&path.into(), Some(ColorMode::Truecolor)).unwrap());
+    let theme = crate::render_theme::dark_theme();
     set_theme_instance(theme.clone());
     let context = ToolRenderContext {
         args: json!({}),
