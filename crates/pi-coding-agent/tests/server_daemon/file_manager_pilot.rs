@@ -109,6 +109,72 @@ async fn file_manager_pilot_shares_the_server_with_ordinary_sessions() {
 }
 
 #[tokio::test]
+async fn file_manager_pilot_rejects_import_by_header_or_explicit_cwd() {
+    let fixture = RealDaemonFixture::new();
+    let source = fixture.path("incoming.jsonl");
+    let (mut server, mut client) = start(&fixture).await;
+    for (header, override_cwd) in [(ROOT, None), ("/tmp", Some(ROOT))] {
+        let body =
+            json!({"type":"session","version":3,"id":"incoming","cwd":header,"timestamp":"2026-01-01T00:00:00.000Z"})
+                .to_string()
+                + "\n";
+        std::fs::write(&source, &body).unwrap();
+        let mut request = json!({"type":"import_session","id":"import","path":source});
+        if let Some(cwd) = override_cwd {
+            request["cwd"] = json!(cwd);
+        }
+        let reply = daemon_request(&mut client, request).await;
+        assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("File Manager pilot")
+        );
+        assert_eq!(std::fs::read_to_string(&source).unwrap(), body);
+    }
+    assert!(listed(&mut client).await.is_empty());
+    assert!(!fixture.path("calls").exists());
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn file_manager_pilot_never_reopens_after_crash_or_daemon_restart() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let request = json!({"id":"fresh","type":"start_session","cwd":ROOT});
+    daemon_data(daemon_request(&mut client, request.clone()).await);
+    let worker = rustix::process::Pid::from_raw(worker_child_pid(&server)).unwrap();
+    rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !listed(&mut client).await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("crashed project worker removed");
+    // Wait past the ordinary worker's first restart delay.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(listed(&mut client).await.is_empty());
+    daemon_data(daemon_request(&mut client, request).await);
+    let ordinary = start_daemon_session(&fixture, &mut client).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    let (mut server, mut client) = start(&fixture).await;
+    let attach = json!({"id":"restored","type":"attach_session","mode":"control","sessionId":ordinary["sessionId"]});
+    let restored = daemon_data(daemon_request(&mut client, attach).await);
+    assert_ne!(restored["runtimeInstanceId"], ordinary["runtimeInstanceId"]);
+    assert!(!listed(&mut client).await.iter().any(|s| s["sessionId"] == "pilot"));
+    let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
+    let expected = json!(["-n", LAUNCHER, "file-manager", ".", "--", "--mode", "rpc"]);
+    assert_eq!(calls.lines().count(), 2);
+    for call in calls.lines() {
+        assert_eq!(serde_json::from_str::<Value>(call).unwrap(), expected);
+    }
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn file_manager_pilot_cannot_be_enabled_by_project_or_client() {
     let fixture = RealDaemonFixture::new();
     std::fs::create_dir_all(fixture.path("work/.pi")).unwrap();
