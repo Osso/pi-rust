@@ -1,7 +1,9 @@
 //! Question answering handlers mapped from `server-question-handlers.ts`.
 
+use crate::core::session_control_db::{QuestionAnswerImage, validate_question_answer_images};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use sha2::{Digest, Sha256};
 
 use crate::cli::server_command::{AnsweredDirectQuestion, CommandContext, DirectQuestion, SharedWorker};
 use crate::cli::server_question_utils::{
@@ -89,10 +91,48 @@ pub async fn handle_answer_question(context: &mut CommandContext<'_>) -> Result<
     let Some(answers) = validated_answers(context.frame.get("answers"), context) else {
         return Ok(());
     };
-    if answer_direct_question(context, &question_id, &answers).await? {
+    let images = match answer_images(context.frame, &answers) {
+        Ok(images) => images,
+        Err(error) => {
+            context.fail("invalid_answer", error);
+            return Ok(());
+        }
+    };
+    if answer_direct_question(context, &question_id, &answers, &images).await? {
         return Ok(());
     }
-    answer_escalated_question(context, &question_id, &answers)
+    answer_escalated_question(context, &question_id, &answers, &images)
+}
+
+fn answer_images(frame: &JsObject, answers: &JsObject) -> Result<Vec<QuestionAnswerImage>, JsString> {
+    let Some(raw) = frame.get("images") else {
+        return Ok(Vec::new());
+    };
+    let images: Vec<QuestionAnswerImage> =
+        pi_js_compat::js_json::from_value(raw).map_err(|_| JsString::from("Invalid answer images"))?;
+    validate_question_answer_images(&images)?;
+    if images.iter().any(|image| !answers.contains_key(&image.question)) {
+        return Err("Image requires a matching answer".into());
+    }
+    Ok(images)
+}
+
+fn image_digest(frame: &JsObject) -> Option<[u8; 32]> {
+    let images = frame.get("images")?;
+    if images.as_array()?.is_empty() {
+        return None;
+    }
+    Some(Sha256::digest(pi_js_compat::js_json::stringify_lossless(images)).into())
+}
+
+fn matches_questions(images: &[QuestionAnswerImage], questions: Option<&JsValue>) -> bool {
+    images.iter().all(|image| {
+        questions.and_then(JsValue::as_array).is_some_and(|items| {
+            items
+                .iter()
+                .any(|item| item.get("question").and_then(JsValue::as_string) == Some(&image.question))
+        })
+    })
 }
 
 fn validated_answers(value: Option<&JsValue>, context: &CommandContext<'_>) -> Option<JsObject> {
@@ -119,13 +159,16 @@ async fn answer_direct_question(
     context: &CommandContext<'_>,
     question_id: &JsString,
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
 ) -> Result<bool, JsString> {
     let workers = context.state.workers.lock().expect("server worker map lock").clone();
     for worker in workers.values() {
         match prepare_direct_answer(worker, question_id, answers) {
             DirectAnswerClaim::NotPending => continue,
             DirectAnswerClaim::AlreadyAnswered(previous) => {
-                if !same_answers(Some(&previous.answers), answers) {
+                if !same_answers(Some(&previous.answers), answers)
+                    || previous.image_digest != image_digest(context.frame)
+                {
                     context.fail("already_resolved", "Question was answered with different values");
                 } else {
                     context.respond(direct_answer_response(previous.question));
@@ -138,8 +181,17 @@ async fn answer_direct_question(
                 context.fail("stale_runtime", "Question runtime is not available");
             }
             DirectAnswerClaim::Ready(direct, question) => {
-                write_worker_line(worker, direct_answer_frame(&direct, answers)).await?;
-                record_direct_answer(worker, question_id, answers, question.clone());
+                if !matches_questions(images, Some(&direct.questions)) {
+                    context.fail("invalid_answer", "Unknown image question");
+                    return Ok(true);
+                }
+                write_worker_line(worker, direct_answer_frame(&direct, answers, context.frame)).await?;
+                let record = AnsweredDirectQuestion {
+                    answers: answers.clone(),
+                    question: question.clone(),
+                    image_digest: image_digest(context.frame),
+                };
+                record_direct_answer(worker, question_id, record);
                 context.respond(direct_answer_response(question));
             }
         }
@@ -166,7 +218,7 @@ fn prepare_direct_answer(worker: &SharedWorker, question_id: &JsString, answers:
     DirectAnswerClaim::Ready(direct, question)
 }
 
-fn record_direct_answer(worker: &SharedWorker, question_id: &JsString, answers: &JsObject, question: JsObject) {
+fn record_direct_answer(worker: &SharedWorker, question_id: &JsString, record: AnsweredDirectQuestion) {
     let mut worker = worker.lock().expect("worker state lock");
     if let Some(dialog_id) = worker
         .direct_questions
@@ -176,13 +228,7 @@ fn record_direct_answer(worker: &SharedWorker, question_id: &JsString, answers: 
         super::server_worker::dismiss_answered_dialog(&mut worker, &dialog_id);
     }
     worker.direct_questions.shift_remove(question_id);
-    worker.answered_direct_questions.insert(
-        question_id.clone(),
-        AnsweredDirectQuestion {
-            answers: answers.clone(),
-            question,
-        },
-    );
+    worker.answered_direct_questions.insert(question_id.clone(), record);
 }
 
 fn has_all_direct_answers(question: &DirectQuestion, answers: &JsObject) -> bool {
@@ -200,12 +246,19 @@ fn has_all_direct_answers(question: &DirectQuestion, answers: &JsObject) -> bool
     })
 }
 
-fn direct_answer_frame(question: &DirectQuestion, answers: &JsObject) -> JsValue {
-    JsValue::object([
+fn direct_answer_frame(question: &DirectQuestion, answers: &JsObject, frame: &JsObject) -> JsValue {
+    let mut reply = JsValue::object([
         ("type", JsValue::String("extension_ui_response".into())),
         ("id", JsValue::String(question.dialog_id.clone())),
         ("answers", JsValue::Object(answers.clone())),
-    ])
+    ]);
+    if let Some(images) = frame.get("images") {
+        reply
+            .as_object_mut()
+            .expect("answer object")
+            .insert("images".into(), images.clone());
+    }
+    reply
 }
 
 pub(super) fn direct_answered_summary(
@@ -234,6 +287,7 @@ fn answer_escalated_question(
     context: &CommandContext<'_>,
     question_id: &JsString,
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
 ) -> Result<(), JsString> {
     let Some(center) = question_center_for_local_host(context)? else {
         return Ok(());
@@ -245,10 +299,14 @@ fn answer_escalated_question(
         context.fail("not_found", "Question not found");
         return Ok(());
     };
-    if respond_to_existing_answer(context, &entry, answers) {
+    if !matches_questions(images, entry.questions.as_ref()) {
+        context.fail("invalid_answer", "Unknown image question");
         return Ok(());
     }
-    let question = answer_open_question(&center, &entry, question_id, answers)?;
+    if respond_to_existing_answer(context, &entry, answers, images) {
+        return Ok(());
+    }
+    let question = answer_open_question(&center, &entry, answers, images)?;
     context.respond(escalated_answer_response(question));
     Ok(())
 }
@@ -286,8 +344,16 @@ fn find_stored_agent_question(
     Ok(find_agent_question(&entries, question_id).cloned())
 }
 
-fn respond_to_existing_answer(context: &CommandContext<'_>, entry: &AgentQuestionEntry, answers: &JsObject) -> bool {
-    if entry.state == AgentQuestionState::Answered && same_answers(entry.answers.as_ref(), answers) {
+fn respond_to_existing_answer(
+    context: &CommandContext<'_>,
+    entry: &AgentQuestionEntry,
+    answers: &JsObject,
+    images: &[QuestionAnswerImage],
+) -> bool {
+    if entry.state == AgentQuestionState::Answered
+        && same_answers(entry.answers.as_ref(), answers)
+        && images == entry.images
+    {
         context.respond(escalated_answer_response(make_question_summary(entry)));
         return true;
     }
@@ -301,10 +367,11 @@ fn respond_to_existing_answer(context: &CommandContext<'_>, entry: &AgentQuestio
 fn answer_open_question(
     center: &QuestionCenter,
     entry: &AgentQuestionEntry,
-    question_id: &JsString,
     answers: &JsObject,
+    images: &[QuestionAnswerImage],
 ) -> Result<JsObject, JsString> {
-    answer_agent_question(center, entry, answers, &[]).map_err(|error| error.message().clone())?;
+    let question_id = &entry.ref_id;
+    answer_agent_question(center, entry, answers, images).map_err(|error| error.message().clone())?;
     let updated = list_question_entries(center).map_err(|error| error.message().clone())?;
     Ok(find_agent_question(&updated, question_id)
         .map_or_else(|| answered_question_fallback(entry, answers), make_question_summary))

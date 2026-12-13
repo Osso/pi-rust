@@ -228,6 +228,126 @@ impl QuestionAnswerImage {
     }
 }
 
+/// Maximum images attached to one question dialog.
+pub const MAX_QUESTION_ANSWER_IMAGES: usize = 4;
+/// Maximum decoded image bytes attached to one question dialog.
+pub const MAX_QUESTION_ANSWER_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Validate images a client attached to a question dialog.
+///
+/// Rejects the whole dialog when any image is unsupported or malformed: at most
+/// [`MAX_QUESTION_ANSWER_IMAGES`] images, MIME type exactly PNG, JPEG, WebP or GIF,
+/// canonical padded base64 `data`, and at most [`MAX_QUESTION_ANSWER_IMAGE_BYTES`]
+/// decoded bytes in total.
+pub fn validate_question_answer_images(images: &[QuestionAnswerImage]) -> Result<(), JsString> {
+    if images.len() > MAX_QUESTION_ANSWER_IMAGES {
+        return Err(js_format!(
+            "question answer images exceed the maximum of {} images",
+            MAX_QUESTION_ANSWER_IMAGES
+        ));
+    }
+    let mut decoded_total: u64 = 0;
+    for image in images {
+        if !matches!(
+            image.mime_type.as_str(),
+            "image/png" | "image/jpeg" | "image/webp" | "image/gif"
+        ) {
+            return Err(js_format!(
+                "unsupported question answer image mimeType `{}`",
+                image.mime_type
+            ));
+        }
+        decoded_total += decoded_question_image_len(&image.data)?;
+        if decoded_total > MAX_QUESTION_ANSWER_IMAGE_BYTES {
+            return Err(js_format!(
+                "question answer images exceed {} decoded bytes",
+                MAX_QUESTION_ANSWER_IMAGE_BYTES
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Decoded length of canonical padded base64, or an error naming the failure.
+fn decoded_question_image_len(data: &str) -> Result<u64, JsString> {
+    let bytes = data.as_bytes();
+    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
+        return Err("question answer image data must be canonical padded base64".into());
+    }
+    let padding = bytes.iter().rev().take_while(|byte| **byte == b'=').count();
+    if padding > 2 {
+        return Err("question answer image data must be canonical padded base64".into());
+    }
+    let decoded_len = (bytes.len() / 4 * 3) as u64 - padding as u64;
+    if decoded_len > MAX_QUESTION_ANSWER_IMAGE_BYTES {
+        return Err(js_format!(
+            "question answer images exceed {} decoded bytes",
+            MAX_QUESTION_ANSWER_IMAGE_BYTES
+        ));
+    }
+    let decoded = pi_js_compat::base64::atob(&JsString::from(data))
+        .map_err(|_| JsString::from("question answer image data must be canonical padded base64"))?;
+    if decoded.len() as u64 != decoded_len || pi_js_compat::base64::buffer_to_base64(&decoded) != data {
+        return Err("question answer image data must be canonical padded base64".into());
+    }
+    Ok(decoded_len)
+}
+
+#[cfg(test)]
+mod question_answer_image_tests {
+    use super::*;
+
+    fn image(mime_type: &str, data: String) -> QuestionAnswerImage {
+        QuestionAnswerImage {
+            question: "Describe?".into(),
+            mime_type: mime_type.into(),
+            data,
+        }
+    }
+
+    #[test]
+    fn accepts_supported_canonical_images() {
+        for mime_type in ["image/png", "image/jpeg", "image/webp", "image/gif"] {
+            validate_question_answer_images(&[image(mime_type, "iVBORw==".into())]).unwrap();
+        }
+        validate_question_answer_images(&[]).unwrap();
+        validate_question_answer_images(&vec![image("image/png", "iVBORw==".into()); 4]).unwrap();
+    }
+
+    #[test]
+    fn rejects_unsupported_mime_and_malformed_data() {
+        for rejected in [
+            image("image/bmp", "iVBORw==".into()),
+            image("image/png; charset=binary", "iVBORw==".into()),
+            image("image/png", String::new()),
+            image("image/png", "iVBORw".into()),
+            image("image/png", "iVBORw===".into()),
+            image("image/png", "iVBORx==".into()),
+            image("image/png", "iVBO Rw==".into()),
+            image("image/png", "iVBORw==\n".into()),
+        ] {
+            assert!(validate_question_answer_images(&[rejected]).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_too_many_and_too_large_dialogs() {
+        let five = vec![image("image/png", "iVBORw==".into()); 5];
+        assert!(validate_question_answer_images(&five).is_err());
+
+        let oversized = "A".repeat(5_592_408);
+        assert!(validate_question_answer_images(&[image("image/png", oversized)]).is_err());
+
+        // Exactly 4 MiB decoded: encoded length 5,592,408 with two padding chars
+        // decodes to 4,194,304 bytes and must pass.
+        let exact = format!("{}==", "A".repeat(5_592_406));
+        validate_question_answer_images(&[image("image/png", exact)]).unwrap();
+        // One more decoded byte (unpadded 5,592,408 chars) must fail.
+        let one_over = "A".repeat(5_592_408);
+        assert!(validate_question_answer_images(&[image("image/png", one_over)]).is_err());
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeMailboxMessage {

@@ -4,6 +4,8 @@ The question tools support local user questions and child-parent question relay.
 
 ## What it must do
 
+- [x] Accept optional `images: [{question, mimeType, data}]` with text answers in `answer_question` and `extension_ui_response`. Route live and inbox images to the asking agent without local file paths. Use exact question text and canonical standard base64. Accept up to four PNG, JPEG, GIF or WebP images totaling 4 MiB decoded per dialog. Keep text-only payloads unchanged.
+
 - [x] Emit queued result details in this order: `blocking`, `queued`, `requestId`, `questions`, `answers`, `cancelled`, then `metadata` when present.
 - [x] Reject omitted/nonboolean blocking before UI availability and question validation; options are optional for free text.
 - [x] Register child-aware ask_questions and answer_question in tool order.

@@ -6,9 +6,10 @@ use pi_coding_agent::core::extensions::types::{
     ExtensionUiQuestionsResult,
 };
 use pi_coding_agent::core::session_control_db::{
-    RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxRegistrationOptions, SupervisorReplyRoute,
-    SupervisorRequest, SupervisorRequestStatus, claim_next_supervisor_request, complete_supervisor_request,
-    list_runtime_mailbox_messages, read_supervisor_request, register_runtime_mailbox_listener,
+    QuestionAnswerImage, RuntimeMailboxAddress, RuntimeMailboxMessage, RuntimeMailboxRegistrationOptions,
+    SupervisorReplyRoute, SupervisorRequest, SupervisorRequestStatus, claim_next_supervisor_request,
+    complete_supervisor_request, list_runtime_mailbox_messages, read_supervisor_request,
+    register_runtime_mailbox_listener,
 };
 use pi_coding_agent::core::session_manager::SessionManager;
 use pi_coding_agent::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
@@ -71,6 +72,7 @@ impl ExtensionUiContext for RpcQuestionUi {
                 return Ok(ExtensionUiQuestionsResult {
                     answers: JsObject::new(),
                     cancelled: true,
+                    images: Vec::new(),
                 });
             };
             tokio::select! {
@@ -80,6 +82,7 @@ impl ExtensionUiContext for RpcQuestionUi {
                     Ok(ExtensionUiQuestionsResult {
                         answers: JsObject::new(),
                         cancelled: true,
+                        images: Vec::new(),
                     })
                 }
                 result = response => result,
@@ -94,6 +97,7 @@ fn rpc_answers(question: &str, answer: &str) -> ExtensionUiQuestionsResult {
     ExtensionUiQuestionsResult {
         answers,
         cancelled: false,
+        images: Vec::new(),
     }
 }
 
@@ -186,6 +190,7 @@ async fn rpc_ask_questions_uses_questions_ui_with_tool_options_and_preserves_pre
         .send(ExtensionUiQuestionsResult {
             answers,
             cancelled: false,
+            images: Vec::new(),
         })
         .unwrap();
     let result = tool.await.unwrap().unwrap();
@@ -655,3 +660,65 @@ async fn wait_messages(db: &JsString, count: usize) -> Vec<RuntimeMailboxMessage
 pub mod shared_extensions;
 #[path = "support/tool_context.rs"]
 pub mod shared_tool_context;
+
+#[tokio::test]
+async fn rpc_other_answer_image_reaches_tool_result() {
+    let root = tempfile::tempdir().unwrap();
+    let session_path = write_queue_session(root.path(), "rpc-image.jsonl", "rpc-image-session");
+    let manager = Arc::new(Mutex::new(
+        SessionManager::open(&session_path, None, Some(&JsString::from("/repo"))).unwrap(),
+    ));
+    let (sender, mut requests) = mpsc::unbounded_channel();
+    let ui = Arc::new(RpcQuestionUi {
+        requests: sender,
+        aborted_dialogs: AtomicUsize::new(0),
+    });
+    let context = rpc_context(ui.clone(), manager).await;
+    let tool = tokio::spawn(async move {
+        AskQuestionsTool::new()
+            .execute(
+                "rpc-other-image".into(),
+                json!({"blocking":true,"questions":[{"question":"Describe the issue?","options":[{"label":"Crash"},{"label":"Slow"}]}]}),
+                None,
+                None,
+                Some(context),
+                None,
+            )
+            .await
+    });
+    let request = tokio::time::timeout(Duration::from_secs(1), requests.recv())
+        .await
+        .expect("RPC question request")
+        .expect("RPC UI channel remains open");
+    // Desktop answers with Other plus a pasted screenshot.
+    let mut answers = JsObject::new();
+    answers.insert("Describe the issue?".into(), JsValue::String("crash [image 1]".into()));
+    let image = QuestionAnswerImage {
+        question: "Describe the issue?".into(),
+        mime_type: "image/png".into(),
+        data: "iVBORw==".into(),
+    };
+    let expected = image.content();
+    request
+        .result
+        .send(ExtensionUiQuestionsResult {
+            answers,
+            cancelled: false,
+            images: vec![image],
+        })
+        .unwrap();
+    let result = tool.await.unwrap().unwrap();
+    assert_eq!(result.is_error, None);
+    // Blocking results carry images as content blocks; details keep answers/cancelled
+    // (panel_result_to_value shape) and must not gain an images field.
+    assert!(
+        result.details.as_ref().unwrap().get("images").is_none(),
+        "blocking details must not carry images: {result:?}"
+    );
+    assert!(
+        result
+            .content
+            .contains(&pi_ai::types::TextOrImageContent::Image(expected)),
+        "image must be forwarded as image content: {result:?}"
+    );
+}

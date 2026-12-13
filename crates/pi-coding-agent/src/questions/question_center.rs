@@ -53,6 +53,7 @@ pub struct AgentQuestionEntry {
     pub questions: Option<JsValue>,
     pub state: AgentQuestionState,
     pub answers: Option<JsObject>,
+    pub images: Vec<crate::core::session_control_db::QuestionAnswerImage>,
     pub answered_by: Option<JsValue>,
     pub revised_at: Option<JsValue>,
 }
@@ -556,9 +557,26 @@ fn to_agent_entry(request: &SupervisorRequest) -> Result<QuestionEntry, ControlD
         inbox: request.payload.get("inbox").and_then(JsValue::as_bool) == Some(true),
         state: agent_question_state(request.status, answered),
         answers,
+        images: read_response_images(response)?,
         answered_by: response_field(response, answered, "answeredBy"),
         revised_at: response_field(response, answered, "revisedAt"),
     })))
+}
+
+fn read_response_images(
+    response: Option<&JsObject>,
+) -> Result<Vec<crate::core::session_control_db::QuestionAnswerImage>, ControlDbError> {
+    let mut images = Vec::new();
+    if let Some(answers) = response.and_then(|r| r.get("answers")).and_then(JsValue::as_object) {
+        for item in answers.values() {
+            if let Some(raw @ JsValue::Array(_)) = item.get("images") {
+                let mut group: Vec<_> =
+                    js_json::from_value(raw).map_err(|error| ControlDbError::new(error.to_string()))?;
+                images.append(&mut group);
+            }
+        }
+    }
+    Ok(images)
 }
 
 fn response_is_answer(response: Option<&JsObject>) -> bool {

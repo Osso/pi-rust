@@ -267,6 +267,7 @@ impl ExtensionUiContext for RpcUiContext {
         let default = ExtensionUiQuestionsResult {
             answers: JsObject::new(),
             cancelled: true,
+            images: Vec::new(),
         };
         Box::pin(async move {
             let Some(state) = state else {
@@ -359,13 +360,24 @@ pub(super) fn parse_dialog_confirm(response: &JsValue) -> Result<bool, JsString>
 
 fn parse_dialog_questions(response: &JsValue) -> Result<ExtensionUiQuestionsResult, JsString> {
     match response.get("answers").and_then(JsValue::as_object) {
-        Some(answers) => Ok(ExtensionUiQuestionsResult {
-            answers: answers.clone(),
-            cancelled: false,
-        }),
+        Some(answers) => {
+            let images: Vec<crate::core::session_control_db::QuestionAnswerImage> = match response.get("images") {
+                None | Some(JsValue::Null) => Vec::new(),
+                Some(raw) => {
+                    pi_js_compat::js_json::from_value(raw).map_err(|error| JsString::from(error.to_string()))?
+                }
+            };
+            crate::core::session_control_db::validate_question_answer_images(&images)?;
+            Ok(ExtensionUiQuestionsResult {
+                answers: answers.clone(),
+                cancelled: false,
+                images,
+            })
+        }
         None => Ok(ExtensionUiQuestionsResult {
             answers: JsObject::new(),
             cancelled: true,
+            images: Vec::new(),
         }),
     }
 }

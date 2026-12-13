@@ -137,15 +137,21 @@ async fn answer_question_dismisses_the_dialog_in_attached_clients() {
         event["question"]["toolCallId"] == "remote-answer" && event["question"]["state"] == "pending"
     })
     .await;
-    let answered = daemon_data(
-        daemon_request(
-            &mut inbox,
-            json!({"id":"answer","type":"answer_question","questionId":pending["question"]["questionId"],"answers":{"Answered elsewhere?":"Yes"}}),
-        )
-        .await,
+    let mut frame = json!({"id":"answer","type":"answer_question","questionId":pending["question"]["questionId"],"answers":{"Answered elsewhere?":"[image 1]"},"images":[{"question":"Wrong question","mimeType":"image/png","data":"YWJj"}]});
+    assert_eq!(
+        daemon_request(&mut inbox, frame.clone()).await["error"]["code"],
+        "invalid_answer"
     );
+    frame["images"][0]["question"] = json!("Answered elsewhere?");
+    let answered = daemon_data(daemon_request(&mut inbox, frame.clone()).await);
     assert_eq!(answered["delivery"], "accepted");
+    frame["images"][0]["data"] = json!("ZGVm");
+    assert_eq!(
+        daemon_request(&mut inbox, frame).await["error"]["code"],
+        "already_resolved"
+    );
     let (request, _) = provider.request().await;
+
     reply_with_tool(
         request,
         "finish",
@@ -163,6 +169,11 @@ async fn answer_question_dismisses_the_dialog_in_attached_clients() {
         json!({"type":"extension_ui_dismiss","id":dialog["id"]}),
         "the controller must receive the dismissal before the turn ends"
     );
+    let event = daemon_event(&mut client, |event| {
+        event["event"]["type"] == "tool_execution_end" && event["event"]["toolCallId"] == "remote-answer"
+    })
+    .await;
+    assert_eq!(event["event"]["result"]["content"][1]["data"], "YWJj");
     fixture.stop(&mut server).await;
 }
 

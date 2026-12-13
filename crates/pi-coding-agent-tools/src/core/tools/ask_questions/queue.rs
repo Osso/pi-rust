@@ -75,7 +75,7 @@ impl QuestionJob {
             answers: Value::Object(result.answers),
             cancelled: result.cancelled,
             answered_by: None,
-            images: Vec::new(),
+            images: result.images,
         })
     }
 

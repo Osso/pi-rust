@@ -277,6 +277,51 @@ async fn dialog_settlement_follows_response_and_abort_notification_order() {
 }
 
 #[test]
+fn question_dialog_rejects_invalid_answer_images() {
+    fn response(images: JsValue) -> JsValue {
+        pi_js_compat::js_json!({"type":"extension_ui_response","id":"ui-1","answers":{"Describe?":"crash [image 1]"},"images":images})
+    }
+    let image = |mime_type: &str, data: &str| pi_js_compat::js_json!([{"question":"Describe?","mimeType":mime_type,"data":data}]);
+    let accepted = parse_dialog_questions(&response(image("image/png", "iVBORw=="))).expect("valid image must parse");
+    assert!(!accepted.cancelled);
+    assert_eq!(accepted.images.len(), 1);
+    assert_eq!(accepted.images[0].mime_type, "image/png");
+
+    for (label, images) in [
+        ("unsupported mime", image("image/bmp", "iVBORw==")),
+        ("unpadded base64", image("image/png", "iVBORw")),
+        ("excess padding", image("image/png", "iVBORw===")),
+        ("non-canonical base64", image("image/png", "iVBORx==")),
+        ("whitespace base64", image("image/png", "iVBO Rw==")),
+        ("empty data", image("image/png", "")),
+    ] {
+        let error = parse_dialog_questions(&response(images)).expect_err(label);
+        assert!(
+            error.to_utf8().unwrap().contains("image"),
+            "{label}: error must name the image failure, got {error}"
+        );
+    }
+
+    let five = pi_js_compat::js_json!([
+        {"question":"Describe?","mimeType":"image/png","data":"iVBORw=="},
+        {"question":"Describe?","mimeType":"image/png","data":"iVBORw=="},
+        {"question":"Describe?","mimeType":"image/png","data":"iVBORw=="},
+        {"question":"Describe?","mimeType":"image/png","data":"iVBORw=="},
+        {"question":"Describe?","mimeType":"image/png","data":"iVBORw=="}
+    ]);
+    assert!(
+        parse_dialog_questions(&response(five)).is_err(),
+        "five images must be rejected"
+    );
+
+    let oversized = "A".repeat(5_592_408);
+    assert!(
+        parse_dialog_questions(&response(image("image/png", &oversized))).is_err(),
+        "more than 4 MiB decoded must be rejected"
+    );
+}
+
+#[test]
 fn raw_dialog_return_boundaries_reject_unrepresentable_values_explicitly() {
     for method in ["select", "input", "editor"] {
         for value in [JsValue::Null, JsValue::Bool(false), pi_js_compat::js_json!({"x":1})] {

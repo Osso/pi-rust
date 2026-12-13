@@ -183,6 +183,7 @@ fn agent_entry(state: AgentQuestionState) -> Box<AgentQuestionEntry> {
         questions: Some(JsValue::Array(Vec::new())),
         state,
         answers: None,
+        images: Vec::new(),
         answered_by: None,
         revised_at: None,
     })

@@ -31,6 +31,7 @@ pub struct DirectQuestion {
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnsweredDirectQuestion {
     pub answers: JsObject,
+    pub image_digest: Option<[u8; 32]>,
     pub question: JsObject,
 }
 

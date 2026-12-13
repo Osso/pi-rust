@@ -261,11 +261,44 @@ fn parses_new_rpc_commands_and_serializes_questions_ui_frames() {
     let response = RpcExtensionUiResponse {
         kind: ExtensionUiResponseTag::ExtensionUiResponse,
         id: "dialog-1".into(),
-        payload: RpcExtensionUiResponsePayload::Answers { answers },
+        payload: RpcExtensionUiResponsePayload::Answers {
+            answers,
+            images: Vec::new(),
+        },
     };
     assert_eq!(
         serde_json::to_string(&response).expect("question response must serialize"),
         r#"{"type":"extension_ui_response","id":"dialog-1","answers":{"Pick one?":"yes"}}"#
+    );
+}
+
+#[test]
+fn question_response_with_other_image_round_trips() {
+    let wire = r#"{"type":"extension_ui_response","id":"dialog-9","answers":{"Describe the issue?":"crash [image 1]"},"images":[{"question":"Describe the issue?","mimeType":"image/png","data":"iVBORw=="}]}"#;
+    let response: RpcExtensionUiResponse = serde_json::from_str(wire).expect("question response with image must parse");
+    match &response.payload {
+        RpcExtensionUiResponsePayload::Answers { answers, images } => {
+            assert_eq!(
+                answers["Describe the issue?"],
+                JsValue::String("crash [image 1]".into())
+            );
+            assert_eq!(images.len(), 1);
+            assert_eq!(images[0].question, JsString::from("Describe the issue?"));
+            assert_eq!(images[0].mime_type, "image/png");
+            assert_eq!(images[0].data, "iVBORw==");
+        }
+        payload => panic!("expected Answers payload, got {payload:?}"),
+    }
+    assert_eq!(
+        serde_json::to_string(&response).expect("question response with image must serialize"),
+        wire
+    );
+    // Ordinary flow without images stays byte-identical.
+    let plain = r#"{"type":"extension_ui_response","id":"dialog-9","answers":{"Describe the issue?":"crash"}}"#;
+    let response: RpcExtensionUiResponse = serde_json::from_str(plain).expect("plain question response must parse");
+    assert_eq!(
+        serde_json::to_string(&response).expect("plain question response must serialize"),
+        plain
     );
 }
 

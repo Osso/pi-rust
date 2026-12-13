@@ -199,6 +199,8 @@ pub enum RpcExtensionUiResponsePayload {
     Answers {
         #[serde(serialize_with = "pi_js_compat::js_json::serialize_object")]
         answers: JsObject,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        images: Vec<crate::core::session_control_db::QuestionAnswerImage>,
     },
     Cancelled {
         #[serde(serialize_with = "serialize_cancelled")]
@@ -240,7 +242,8 @@ fn decode_ui_response(value: &JsValue) -> Result<RpcExtensionUiResponse, String>
     } else if let Ok(confirmed) = command_field::<bool>(value, "confirmed") {
         Payload::Confirmed { confirmed }
     } else if let Ok(answers) = command_field::<JsObject>(value, "answers") {
-        Payload::Answers { answers }
+        let images = optional_command_field(value, "images")?.unwrap_or_default();
+        Payload::Answers { answers, images }
     } else if command_field::<bool>(value, "cancelled") == Ok(true) {
         Payload::Cancelled { cancelled: true }
     } else {

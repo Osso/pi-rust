@@ -30,6 +30,8 @@ pub type ExtensionUiQuestion = JsValue;
 pub struct ExtensionUiQuestionsResult {
     pub answers: JsObject,
     pub cancelled: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<crate::core::session_control_db::QuestionAnswerImage>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -544,6 +546,7 @@ pub trait ExtensionUiContext: Send + Sync {
             Ok(ExtensionUiQuestionsResult {
                 answers: JsObject::new(),
                 cancelled: true,
+                images: Vec::new(),
             })
         })
     }
