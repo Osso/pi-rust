@@ -44,6 +44,29 @@ async fn project_mailbox_rejects_an_unregistered_sender() {
     fixture.stop(&mut server).await;
 }
 
+#[tokio::test]
+async fn project_preferences_supply_host_agent_profiles_without_private_settings() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true,"federation":{"allow":[]}}));
+    let path = fixture.path("agent/settings.json");
+    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    settings["agents"] = json!({"explore":{"model":"proxy/muse-ember-1.1","thinkingLevel":"high","apiKey":"private"}});
+    settings["defaultProvider"] = json!("proxy");
+    settings["secret"] = json!("private");
+    std::fs::write(path, settings.to_string()).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    daemon_data(daemon_request(&mut client, json!({"id":"hello","type":"hello","version":1})).await);
+    let file = fixture.path("runtime/pi/project-models/preferences.json");
+    let prefs: serde_json::Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+    assert_eq!(
+        prefs["agents"],
+        json!({"explore":{"model":"proxy/muse-ember-1.1","thinkingLevel":"high"}})
+    );
+    assert_eq!(prefs["defaultProvider"], "proxy");
+    assert!(prefs.get("server").is_none() && prefs.get("secret").is_none() && prefs.get("approvalPreset").is_none());
+    fixture.stop(&mut server).await;
+}
+
 async fn post(fixture: &RealDaemonFixture, path: &str) -> String {
     let mut socket = UnixStream::connect(fixture.path("runtime/pi/project-models/proxy.sock"))
         .await

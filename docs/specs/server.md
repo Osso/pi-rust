@@ -87,7 +87,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 ### Shared project models
 
-- [x] All project workers use the same host `proxy` catalog and login. Publish model metadata and an inference socket in the private server runtime directory. Mount only this directory read-only for every project. Resolve the login on the host at request time, including after rotation. Never copy credentials, provider headers, other providers or host settings into a project. Only forward model inference POSTs to the configured proxy. Leave ordinary sessions unchanged.
+- [x] All project workers use the same host `proxy` catalog and login. Publish model metadata and an inference socket in the private server runtime directory. Mount only this directory read-only for every project. Resolve the login on the host at request time, including after rotation. Never copy credentials, provider headers, other providers or the host settings file into a project. Only forward model inference POSTs to the configured proxy. Leave ordinary sessions unchanged.
 
 ### Managed project selection
 
@@ -96,6 +96,11 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] `preview_project_move` identifies the selected live main by session and runtime ID. Show the directory, destination and affected sessions before moving anything. Only local managed Linux servers may preview. Select an ordinary running main in a real directory below `~/Projects` or `~/.worktrees`. Include listed sessions in nested directories and preserve their relative paths. Exclude Syncthing, external writers, busy sessions, compaction, background jobs and active children. A new project uses `src`; an existing project uses a separate directory named after the source.
 
 - [x] `project_move` requires the same inputs and `planId` from preview. Recheck eligibility and affected runtimes. Return `stale_plan` if the plan changed. Stage full histories including descendants outside the checkout. Transfer the directory without merging, transfer histories under the project account, archive host main sessions, then reopen previously running sessions only. Report partial failures without replaying writes.
+
+### Managed project preferences
+
+- At daemon start, publish selected model, display, queue and transport preferences and typed child-agent profiles in read-only `preferences.json`. Managed workers apply these at startup without writing them into private settings. Never publish host grants, server configuration, authentication, approval policy or the control database.
+- The launcher mounts the shared skills, prompts and rules read-only at the normal agent paths and their canonical paths. Preserve normal main and child rule scopes.
 
 ### Managed project messages
 

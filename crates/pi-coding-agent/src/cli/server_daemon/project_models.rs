@@ -37,7 +37,10 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
         return Ok(None);
     }
     let agent = crate::config::get_agent_dir().map_err(|e| io::Error::other(e.to_string()))?;
-    let config = Path::new(&agent.to_utf8_lossy()).join("models.json");
+    let agent = Path::new(&agent.to_utf8_lossy()).to_path_buf();
+    let dir = path.with_file_name("project-models");
+    publish(&dir, "preferences", &project_preferences(&agent.join("settings.json"))?)?;
+    let config = agent.join("models.json");
     if !config.try_exists()? {
         return Ok(None);
     }
@@ -46,8 +49,7 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
         return Ok(None);
     };
     let (catalog, authority) = project_catalog(provider)?;
-    let dir = path.with_file_name("project-models");
-    publish_catalog(&dir, &catalog)?;
+    publish(&dir, "models", &catalog)?;
     bind_relay(&dir, "proxy.sock", |listener| {
         tokio::spawn(serve(listener, authority.into()))
     })
@@ -72,13 +74,76 @@ pub(super) fn bind_relay(
     Ok(Relay { task, socket })
 }
 
-fn publish_catalog(dir: &Path, catalog: &Value) -> io::Result<()> {
+fn project_preferences(path: &Path) -> io::Result<Value> {
+    use crate::core::settings_manager::AgentProfileSettings;
+    let mut prefs = json!({});
+    if !path.try_exists()? {
+        return Ok(prefs);
+    }
+    let settings: Value = serde_json::from_slice(&fs::read(path)?)?;
+    copy_preferences(&settings, &mut prefs);
+    for key in ["enabledModels", "disabledExtensions"] {
+        if let Some(values) = settings.get(key) {
+            prefs[key] = json!(serde_json::from_value::<Vec<String>>(values.clone())?);
+        }
+    }
+    if let Some(profiles) = settings.get("agents").and_then(Value::as_object) {
+        for (name, profile) in profiles {
+            let profile: AgentProfileSettings = serde_json::from_value(profile.clone())?;
+            prefs["agents"][name] = serde_json::to_value(profile)?;
+        }
+    }
+    Ok(prefs)
+}
+
+fn copy_preferences(settings: &Value, prefs: &mut Value) {
+    for key in [
+        "defaultProvider",
+        "defaultModel",
+        "defaultThinkingLevel",
+        "defaultCodexFastMode",
+        "theme",
+        "transport",
+        "httpIdleTimeoutMs",
+        "enableInstallTelemetry",
+        "steeringMode",
+        "followUpMode",
+        "hideThinkingBlock",
+        "treeFilterMode",
+        "hideToolOutput",
+        "hideCoordinationMessages",
+    ] {
+        if let Some(value) = settings
+            .get(key)
+            .filter(|v| v.is_string() || v.is_number() || v.is_boolean())
+        {
+            prefs[key] = value.clone();
+        }
+    }
+    for (section, fields) in [
+        (
+            "compaction",
+            &["thresholdTokens", "backgroundStartTokens", "enabled"][..],
+        ),
+        ("retry", &["maxRetries", "baseDelayMs", "maxBackoffMs", "enabled"][..]),
+        ("terminal", &["showTerminalProgress"][..]),
+    ] {
+        for &field in fields {
+            let value = &settings[section][field];
+            if value.is_number() || value.is_boolean() {
+                prefs[section][field] = value.clone();
+            }
+        }
+    }
+}
+
+fn publish(dir: &Path, name: &str, catalog: &Value) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     fs::set_permissions(dir, Permissions::from_mode(0o755))?;
-    let tmp = dir.join("models.tmp");
+    let tmp = dir.join(format!("{name}.tmp"));
     fs::write(&tmp, serde_json::to_vec(catalog)?)?;
     fs::set_permissions(&tmp, Permissions::from_mode(0o644))?;
-    fs::rename(tmp, dir.join("models.json"))
+    fs::rename(tmp, dir.join(format!("{name}.json")))
 }
 
 fn project_catalog(provider: &Value) -> io::Result<(Value, String)> {

@@ -251,7 +251,24 @@ impl SettingsManager {
             None => get_agent_dir()?,
         };
         let storage = FileSettingsStorage::new(cwd, &agent_dir)?;
-        Ok(Self::from_storage(Box::new(storage), options))
+        let manager = Self::from_storage(Box::new(storage), options);
+        #[cfg(target_os = "linux")]
+        if std::env::current_exe().is_ok_and(|exe| exe == Path::new("/opt/pi-project/pi-rust")) {
+            return manager.with_host_preferences(Path::new("/opt/pi-project/models/preferences.json"));
+        }
+        Ok(manager)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn with_host_preferences(self, path: &Path) -> Result<Self, SettingsFailure> {
+        let text = fs::read_to_string(path).map_err(|e| SettingsFailure::new(format!("{}: {e}", path.display())))?;
+        self.with_project_preferences(&text)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn with_project_preferences(mut self, text: &str) -> Result<Self, SettingsFailure> {
+        self.apply_overrides(&parse_migrated_settings(Some(text))?);
+        Ok(self)
     }
 
     /// Creates a manager from an arbitrary storage backend.
@@ -567,4 +584,20 @@ impl SettingsManager {
         self.project_settings_load_error = project_load.error;
         self.settings = merge_settings_layers(&self.global_settings, &self.project_settings, &self.overrides);
     }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn managed_agent_profiles_survive_reload_without_changing_private_settings() {
+    let manager = SettingsManager::in_memory(Settings::new(), Default::default());
+    let mut managed = manager
+        .with_project_preferences(r#"{"agents":{"explore":{"model":"proxy/muse-ember-1.1"}}}"#)
+        .unwrap();
+    managed.reload();
+    let profile = managed.get_agent_profile(&"explore".into()).unwrap();
+    assert_eq!(
+        profile.get("model").and_then(Value::as_string),
+        Some(&JsString::from("proxy/muse-ember-1.1"))
+    );
+    assert!(!managed.get_global_settings().contains_key("agents"));
 }
