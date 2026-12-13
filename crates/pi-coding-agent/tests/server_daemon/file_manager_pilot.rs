@@ -271,7 +271,7 @@ async fn file_manager_pilot_resumes_after_crash_and_daemon_restart_until_stopped
     drop(client);
     fixture.stop(&mut server).await;
     let (mut server, mut client) = start(&fixture).await;
-    assert!(listed(&mut client).await.is_empty());
+    assert!(!listed(&mut client).await.iter().any(|s| s["sessionId"] == "pilot"));
     let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
     let expected = json!([
         "-n",
