@@ -32,6 +32,11 @@ struct Fixture {
     package_dir: PathBuf,
 }
 
+fn write_settings(agent_dir: &Path, mut settings: serde_json::Value) {
+    settings["disabledExtensions"] = serde_json::json!(["claude-memory-enrich", "claude-memory-session-end"]);
+    std::fs::write(agent_dir.join("settings.json"), settings.to_string()).expect("fixture settings");
+}
+
 fn fixture() -> Fixture {
     let temp = tempfile::tempdir().expect("temp dir");
     let work = temp.path().join("work");
@@ -42,11 +47,7 @@ fn fixture() -> Fixture {
     for directory in [&work, &agent_dir, &state_dir, &home, &package_dir] {
         std::fs::create_dir_all(directory).expect("fixture directory");
     }
-    std::fs::write(
-        agent_dir.join("settings.json"),
-        r#"{"disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#,
-    )
-    .expect("disable external memory hooks");
+    write_settings(&agent_dir, serde_json::json!({}));
     std::fs::write(
         package_dir.join("package.json"),
         r#"{"name":"@earendil-works/pi-coding-agent","version":"0.84.1"}"#,
@@ -104,13 +105,29 @@ fn dead_terminal_errors_are_eio_epipe_and_enotconn() {
     )));
 }
 
-fn write_external_editor_setting(fixture: &Fixture, editor: &std::path::Path) {
-    let settings = serde_json::json!({ "externalEditor": editor.display().to_string() });
-    std::fs::write(
-        fixture.agent_dir.join("settings.json"),
-        serde_json::to_string(&settings).expect("settings json"),
-    )
-    .expect("settings.json");
+#[test]
+fn custom_settings_keep_memory_hooks_disabled() {
+    let read = |fixture: &Fixture| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(fixture.agent_dir.join("settings.json")).unwrap()).unwrap()
+    };
+    let disabled = serde_json::json!(["claude-memory-enrich", "claude-memory-session-end"]);
+    let editor = fixture();
+    write_external_editor_setting(&editor, Path::new("fixture-editor"));
+    let settings = read(&editor);
+    assert_eq!(settings["externalEditor"], "fixture-editor");
+    assert_eq!(settings["disabledExtensions"], disabled);
+    let provider = fixture();
+    write_bash_provider_config(&provider, "127.0.0.1:12345".parse().unwrap());
+    let settings = read(&provider);
+    assert_eq!(settings["quietStartup"], true);
+    assert_eq!(settings["disabledExtensions"], disabled);
+}
+
+fn write_external_editor_setting(fixture: &Fixture, editor: &Path) {
+    write_settings(
+        &fixture.agent_dir,
+        serde_json::json!({"externalEditor": editor.display().to_string()}),
+    );
 }
 
 /// Types a draft, opens the external editor, and returns the output written after the launch.
@@ -183,12 +200,7 @@ fn external_editor_read_failure_is_reported_and_tui_continues() {
     std::fs::create_dir_all(&bin).expect("bin directory");
     let editor = bin.join("editor");
     write_executable_script(&editor, "#!/bin/sh\nrm -f \"$1\"\nexit 0\n");
-    let settings = serde_json::json!({ "externalEditor": editor.display().to_string() });
-    std::fs::write(
-        fixture.agent_dir.join("settings.json"),
-        serde_json::to_string(&settings).expect("settings json"),
-    )
-    .expect("settings.json");
+    write_external_editor_setting(&fixture, &editor);
 
     let mut child = spawn_interactive(&fixture, &agent_environment(&fixture));
     child.wait_for(
@@ -322,11 +334,10 @@ fn serve_one_bash_tool_call(command: String) -> std::net::SocketAddr {
 }
 
 fn write_bash_provider_config(fixture: &Fixture, provider: std::net::SocketAddr) {
-    std::fs::write(
-        fixture.agent_dir.join("settings.json"),
-        r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve","quietStartup":true}"#,
-    )
-    .expect("settings.json");
+    write_settings(
+        &fixture.agent_dir,
+        serde_json::json!({"approvalPreset":"auto-approve","approvalPolicy":"auto-approve","quietStartup":true}),
+    );
     let models = serde_json::json!({"providers": {"bash-fixture": {
         "api": "openai-completions", "apiKey": "fixture-only", "baseUrl": format!("http://{provider}/v1"),
         "models": [{"id": "fixture-model", "name": "Bash fixture", "reasoning": false, "input": ["text"],
