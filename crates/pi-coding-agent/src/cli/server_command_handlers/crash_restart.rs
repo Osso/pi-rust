@@ -25,7 +25,11 @@ pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: Js
             .is_some_and(|owned| Arc::ptr_eq(owned, &worker));
         remove_owned_worker(&mut workers, &session_id, &worker);
         drop(workers);
-        if worker.lock().expect("worker state lock").project_worker {
+        let project_file = {
+            let worker = worker.lock().expect("worker state lock");
+            worker.project_worker.then(|| worker.session_path.clone()).flatten()
+        };
+        if project_file.is_some() && crashed_sessions.as_ref().is_none_or(|sender| sender.is_closed()) {
             return;
         }
         if status.is_some_and(|status| status.code() == Some(0)) {
@@ -38,7 +42,11 @@ pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: Js
         if owned && let Some(crashed_sessions) = crashed_sessions.filter(|sender| !sender.is_closed()) {
             let (cwd, tool_session) = report_worker_crash(&session_id, &worker, status);
             if !tool_session {
-                let _ = crashed_sessions.send(CrashedSession { session_id, cwd });
+                let _ = crashed_sessions.send(CrashedSession {
+                    session_id,
+                    cwd,
+                    project_file,
+                });
             }
         }
     });
@@ -116,7 +124,7 @@ pub(super) async fn restart_crashed_session(state: &ServerState, crashed: &Crash
         return;
     }
     let session_id = encode_node_utf8(&crashed.session_id);
-    match reopen_owned_session(state, &crashed.session_id, &crashed.cwd).await {
+    match restore_worker(state, &crashed.session_id, &crashed.cwd, crashed.project_file.as_ref()).await {
         Ok(()) => {
             eprintln!("pi server: restarted crashed session {session_id}");
             (state.publish_updates)();
@@ -200,7 +208,8 @@ pub(super) async fn restore_owned_record(
     if find_worker(state, session_id).is_some() {
         return Ok(());
     }
-    match reopen_owned_session(state, session_id, cwd).await {
+    let project_file = record.get("projectFile").and_then(JsValue::as_string);
+    match restore_worker(state, session_id, cwd, project_file).await {
         Ok(()) => Ok(()),
         // systemd's stop also signals the restoring worker; the next start must restore the session.
         Err(error) if *shutdown.borrow() => {
@@ -229,6 +238,23 @@ fn forget_failed_restore(
     }
     let warning = js_format!("pi server: not reopening session {}: {}", session_id, error);
     eprintln!("{}", encode_node_utf8(&warning));
+    Ok(())
+}
+
+async fn restore_worker(
+    state: &ServerState,
+    session_id: &JsString,
+    cwd: &JsString,
+    project_file: Option<&JsString>,
+) -> Result<(), JsString> {
+    let Some(file) = project_file else {
+        return reopen_owned_session(state, session_id, cwd).await;
+    };
+    let relative = super::session_start::project_relative(state, cwd)
+        .ok_or_else(|| JsString::from("File Manager pilot unavailable"))?;
+    super::worker_registration::validate_project_file(state, Some(file))?;
+    let worker = crate::cli::server_worker::start_project_worker(cwd.clone(), &relative, None, Some(file))?;
+    register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;
     Ok(())
 }
 

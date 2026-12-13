@@ -48,14 +48,32 @@ fn validate_owned_session(value: JsValue) -> Option<JsObject> {
 }
 
 pub fn remember_owned_session(path: &JsString, session_id: &JsString, cwd: &JsString) -> Result<(), JsString> {
+    remember_worker(path, session_id, cwd, None)
+}
+
+pub(crate) fn remember_worker(
+    path: &JsString,
+    session_id: &JsString,
+    cwd: &JsString,
+    project_file: Option<JsString>,
+) -> Result<(), JsString> {
     let _write = OWNED_SESSIONS_WRITE
         .lock()
         .map_err(|error| JsString::from(error.to_string()))?;
     let mut sessions = read_owned_sessions(path)?;
+    if sessions
+        .iter()
+        .any(|record| is_session_id(record, session_id) && record.contains_key("projectFile") != project_file.is_some())
+    {
+        return Err("Session already belongs to a different account".into());
+    }
     sessions.retain(|record| !is_session_id(record, session_id));
     let mut record = JsObject::new();
     record.insert("sessionId".into(), JsValue::String(session_id.clone()));
     record.insert("cwd".into(), JsValue::String(cwd.clone()));
+    if let Some(file) = project_file {
+        record.insert("projectFile".into(), JsValue::String(file));
+    }
     sessions.push(record);
     write_owned_sessions(path, sessions)
 }

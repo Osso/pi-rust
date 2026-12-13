@@ -55,12 +55,16 @@ pub(crate) fn start_project_worker(
     cwd: JsString,
     relative: &std::path::Path,
     name: Option<JsString>,
+    resume: Option<&JsString>,
 ) -> Result<SharedWorker, JsString> {
     let mut command = Command::new("sudo");
     command
         .args(["-n", "/usr/local/libexec/pi-project-launch", "file-manager"])
         .arg(relative)
         .args(["--", "--mode", "rpc"]);
+    if let Some(path) = resume {
+        command.arg("--session").arg(encode_node_utf8(path));
+    }
     if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
         command.arg("--name").arg(encode_node_utf8(name));
     }
@@ -279,9 +283,9 @@ where
 
 /// Removes a worker from server ownership, forgets its restart record, and waits for its stdin-closed exit.
 pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<(), JsString> {
-    let (session_id, process, project_worker) = {
+    let (session_id, process) = {
         let worker = worker.lock().expect("worker state lock");
-        (worker.session_id.clone(), worker.child.clone(), worker.project_worker)
+        (worker.session_id.clone(), worker.child.clone())
     };
     {
         let mut workers = state.workers.lock().expect("server worker map lock");
@@ -290,9 +294,7 @@ pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<()
         }
         workers.shift_remove(&session_id);
     }
-    if !project_worker {
-        forget_owned_session(&owned_sessions_path()?, &session_id)?;
-    }
+    forget_owned_session(&owned_sessions_path()?, &session_id)?;
     worker.lock().expect("worker state lock").stdin.take();
     if let Some(process) = process {
         let _ = process.wait_exit().await;

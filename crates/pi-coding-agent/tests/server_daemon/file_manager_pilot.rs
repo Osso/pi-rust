@@ -161,7 +161,7 @@ async fn file_manager_pilot_shares_the_server_with_ordinary_sessions() {
         assert_eq!(session["owner"], "server");
         assert_eq!(session["eligibleToReceive"], false);
         let manifest = std::fs::read_to_string(fixture.path("agent/server-sessions.json")).unwrap();
-        assert!(!manifest.contains("\"pilot\""));
+        assert!(manifest.contains("\"pilot\""));
         let attach = daemon_request(
             &mut client,
             json!({"id":"attach","type":"attach_session","sessionId":"pilot","mode":"control"}),
@@ -231,24 +231,27 @@ async fn file_manager_pilot_rejects_import_by_header_or_explicit_cwd() {
 }
 
 #[tokio::test]
-async fn file_manager_pilot_never_reopens_after_crash_or_daemon_restart() {
+async fn file_manager_pilot_resumes_after_crash_and_daemon_restart_until_stopped() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = start(&fixture).await;
     let request = json!({"id":"fresh","type":"start_session","cwd":ROOT});
-    daemon_data(daemon_request(&mut client, request.clone()).await);
+    let original = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
     let worker = rustix::process::Pid::from_raw(worker_child_pid(&server)).unwrap();
     rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
     tokio::time::timeout(Duration::from_secs(5), async {
-        while !listed(&mut client).await.is_empty() {
+        loop {
+            if let Some(session) = listed(&mut client).await.first()
+                && session["sessionId"] == original["sessionId"]
+                && session["runtimeInstanceId"] != original["runtimeInstanceId"]
+            {
+                assert_eq!(session["sessionPath"], original["sessionPath"]);
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .expect("crashed project worker removed");
-    // Wait past the ordinary worker's first restart delay.
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(listed(&mut client).await.is_empty());
-    daemon_data(daemon_request(&mut client, request).await);
+    .expect("crashed project worker restored");
     // A fresh empty session is discarded on shutdown. Use a persisted positive control.
     fixture.seed_ended_session("ordinary");
     let resume = json!({"id":"resume", "type":"start_session", "cwd":fixture.path("work"),
@@ -260,11 +263,29 @@ async fn file_manager_pilot_never_reopens_after_crash_or_daemon_restart() {
     let attach = json!({"id":"restored","type":"attach_session","mode":"control","sessionId":ordinary["sessionId"]});
     let restored = daemon_data(daemon_request(&mut client, attach).await);
     assert_ne!(restored["runtimeInstanceId"], ordinary["runtimeInstanceId"]);
-    assert!(!listed(&mut client).await.iter().any(|s| s["sessionId"] == "pilot"));
+    let attach = json!({"id":"pilot","type":"attach_session","mode":"control","sessionId":"pilot"});
+    let pilot = daemon_data(daemon_request(&mut client, attach).await)["session"].clone();
+    assert_eq!(pilot["sessionPath"], original["sessionPath"]);
+    stop(&mut client, &pilot).await;
+    stop(&mut client, &restored["session"]).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    let (mut server, mut client) = start(&fixture).await;
+    assert!(listed(&mut client).await.is_empty());
     let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
-    let expected = json!(["-n", LAUNCHER, "file-manager", ".", "--", "--mode", "rpc"]);
-    assert_eq!(calls.lines().count(), 2);
-    for call in calls.lines() {
+    let expected = json!([
+        "-n",
+        LAUNCHER,
+        "file-manager",
+        ".",
+        "--",
+        "--mode",
+        "rpc",
+        "--session",
+        format!("{ROOT}/.pi/pilot.jsonl")
+    ]);
+    assert_eq!(calls.lines().count(), 3);
+    for call in calls.lines().skip(1) {
         assert_eq!(serde_json::from_str::<Value>(call).unwrap(), expected);
     }
     fixture.stop(&mut server).await;

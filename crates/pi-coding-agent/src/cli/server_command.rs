@@ -112,6 +112,7 @@ pub struct ServerState {
 #[derive(Debug, Clone)]
 pub struct CrashedSession {
     pub session_id: JsString,
+    pub project_file: Option<JsString>,
     pub cwd: JsString,
 }
 

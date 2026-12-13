@@ -60,7 +60,7 @@ pub(super) async fn register_ready_worker(
     Ok(session_id)
 }
 
-fn validate_project_file(state: &ServerState, path: Option<&JsString>) -> Result<(), JsString> {
+pub(super) fn validate_project_file(state: &ServerState, path: Option<&JsString>) -> Result<(), JsString> {
     let relative = path.and_then(|path| super::session_start::project_relative(state, path));
     if relative.is_some_and(|path| {
         path.components()
@@ -120,16 +120,22 @@ pub(super) fn install_started_worker(
     {
         return Err("Session is already managed by this server".into());
     }
-    workers.shift_remove(reservation);
-    let (cwd, persistent) = {
+    {
         let mut worker = worker.lock().expect("worker state lock");
         worker.session_id = session_id.clone();
-        (worker.cwd.clone(), !worker.tool_session && !worker.project_worker)
-    };
-    workers.insert(session_id.clone(), Arc::clone(&worker));
-    if persistent {
-        remember_owned_session(&owned_sessions_path()?, session_id, &cwd)?;
+        if worker.project_worker {
+            crate::cli::server_restore::remember_worker(
+                &owned_sessions_path()?,
+                session_id,
+                &worker.cwd,
+                worker.session_path.clone(),
+            )?;
+        } else if !worker.tool_session {
+            remember_owned_session(&owned_sessions_path()?, session_id, &worker.cwd)?;
+        }
     }
+    workers.shift_remove(reservation);
+    workers.insert(session_id.clone(), Arc::clone(&worker));
     spawn_worker_ownership_cleanup(state, session_id.clone(), worker);
     Ok(())
 }
