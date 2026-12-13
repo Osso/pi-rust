@@ -35,5 +35,6 @@ The summarization retry helper retries transient provider error responses while 
 
 ## Out of scope
 
+- The shorter regeneration after `Length` is a [rolling compaction summary rule](coding-agent-compaction.md#what-it-must-do), not a transient provider retry.
 - Rate-limit cooldown parsing and automatic-compaction cooldown state; see [compaction retry](compaction-retry.md).
 - Approved gap: OS entropy failure shape is unreachable/untestable; do not add a fallback.

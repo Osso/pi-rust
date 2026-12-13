@@ -463,11 +463,64 @@ async fn reports_summarization_failures_with_provider_detail() {
 }
 
 #[tokio::test]
-async fn rejects_a_summary_stopped_at_the_token_cap() {
+async fn regenerates_a_shorter_summary_once_when_the_first_response_hits_the_token_cap() {
     let log = Arc::new(Mutex::new(Vec::new()));
     let stream_fn = scripted_stream(
         Arc::clone(&log),
-        vec![response(StopReason::Length, "partial summary", None)],
+        vec![
+            response(StopReason::Length, "partial summary", None),
+            response(StopReason::Stop, "Concise summary", None),
+        ],
+    );
+    let model = model();
+    let messages = vec![user("Summarize this.")];
+
+    let result = generate_summary(&GenerateSummaryOptions {
+        current_messages: &messages,
+        model: &model,
+        reserve_tokens: 2000.0,
+        api_key: None,
+        headers: None,
+        signal: None,
+        custom_instructions: Some(&JsString::from("focus on blockers")),
+        previous_summary: Some(&JsString::from("previous")),
+        thinking_level: None,
+        stream_fn: Some(&stream_fn),
+        env: None,
+        session_id: None,
+    })
+    .await
+    .expect("the shorter regeneration succeeds");
+
+    assert_eq!(result, "Concise summary");
+    let calls = log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].max_tokens, Some(1600.0));
+    assert!(calls[0].prompt.contains("800 tokens"));
+    assert_eq!(calls[1].max_tokens, Some(1600.0));
+    assert!(calls[1].prompt.contains("400 tokens"));
+    assert!(calls[1].prompt.contains("shorter"));
+    for call in &calls {
+        assert!(
+            call.prompt
+                .contains("<previous-summary>\nprevious\n</previous-summary>")
+        );
+        assert!(
+            call.prompt
+                .contains("\n\nAdditional compaction focus requested by the user:\nfocus on blockers")
+        );
+    }
+}
+
+#[tokio::test]
+async fn fails_after_one_shorter_regeneration_when_the_token_cap_is_hit_again() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![
+            response(StopReason::Length, "partial summary", None),
+            response(StopReason::Length, "still partial summary", None),
+        ],
     );
     let model = model();
     let messages = vec![user("Summarize this.")];
@@ -487,12 +540,52 @@ async fn rejects_a_summary_stopped_at_the_token_cap() {
         session_id: None,
     })
     .await
-    .expect_err("truncated summary must fail");
+    .expect_err("a second truncated summary must fail without partial text");
 
     assert_eq!(
         error.message(),
         "Summarization failed: generation hit the token cap and the summary is incomplete"
     );
+    assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 2);
+}
+
+#[tokio::test]
+async fn does_not_regenerate_a_summary_when_aborted_after_the_token_cap() {
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let stream_fn = scripted_stream(
+        Arc::clone(&log),
+        vec![
+            response(StopReason::Length, "partial summary", None),
+            response(StopReason::Stop, "Concise summary", None),
+        ],
+    );
+    let model = model();
+    let messages = vec![user("Summarize this.")];
+    let controller = AbortController::new();
+    controller.abort(None);
+
+    let error = generate_summary(&GenerateSummaryOptions {
+        current_messages: &messages,
+        model: &model,
+        reserve_tokens: 2000.0,
+        api_key: None,
+        headers: None,
+        signal: Some(controller.signal()),
+        custom_instructions: None,
+        previous_summary: None,
+        thinking_level: None,
+        stream_fn: Some(&stream_fn),
+        env: None,
+        session_id: None,
+    })
+    .await
+    .expect_err("aborted regeneration must not run");
+
+    assert_eq!(
+        error.message(),
+        "Summarization failed: generation hit the token cap and the summary is incomplete"
+    );
+    assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1);
 }
 
 #[tokio::test]

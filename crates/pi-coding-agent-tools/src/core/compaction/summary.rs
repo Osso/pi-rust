@@ -315,7 +315,16 @@ fn build_compaction_instructions(base_prompt: &str, custom_instructions: Option<
     instructions
 }
 
-fn build_summary_prompt(options: &GenerateSummaryOptions<'_>) -> Result<JsString, CompactionError> {
+fn build_summary_prompt(
+    options: &GenerateSummaryOptions<'_>,
+    max_tokens: f64,
+    shorter: bool,
+) -> Result<JsString, CompactionError> {
+    let (style, fraction) = if shorter { ("shorter", 0.25) } else { ("concise", 0.5) };
+    let target = (max_tokens * fraction).floor().max(1.0);
+    let budget = format!(
+        "Write a {style} summary of at most {target} tokens. Compress old details to preserve current facts and unresolved work."
+    );
     let previous_summary = options.previous_summary.filter(|summary| !summary.is_empty());
     let summary_prompt = if previous_summary.is_some() {
         UPDATE_SUMMARIZATION_PROMPT
@@ -334,17 +343,20 @@ fn build_summary_prompt(options: &GenerateSummaryOptions<'_>) -> Result<JsString
         + conversation_text
         + "\n</conversation>\n\n"
         + previous_summary_text
+        + budget.as_str()
+        + "\n\n"
         + focused_prompt)
 }
 
 fn build_summary_request(
     options: &GenerateSummaryOptions<'_>,
+    shorter: bool,
 ) -> Result<(Context, SimpleStreamOptions), CompactionError> {
     let max_tokens = get_summarization_max_tokens(options.model, options.reserve_tokens);
     let message = Message::User(UserMessage {
         role: UserRole::Tag,
         content: UserContent::Blocks(vec![TextOrImageContent::Text(TextContent::new(build_summary_prompt(
-            options,
+            options, max_tokens, shorter,
         )?))]),
         input_source: None,
         provider_native: None,
@@ -391,12 +403,22 @@ fn read_summarization_text(
     Ok(summary)
 }
 
+async fn request_summary(
+    options: &GenerateSummaryOptions<'_>,
+    shorter: bool,
+) -> Result<AssistantMessage, CompactionError> {
+    let (context, completion_options) = build_summary_request(options, shorter)?;
+    complete_summarization(options.model, context, completion_options, options.stream_fn)
+        .await
+        .map_err(|error| CompactionError::new(error.message()))
+}
+
 /// Generate a summary of the conversation using the LLM.
 pub async fn generate_summary(options: &GenerateSummaryOptions<'_>) -> Result<JsString, CompactionError> {
-    let (context, completion_options) = build_summary_request(options)?;
-    let response = complete_summarization(options.model, context, completion_options, options.stream_fn)
-        .await
-        .map_err(|error| CompactionError::new(error.message()))?;
+    let mut response = request_summary(options, false).await?;
+    if response.stop_reason == StopReason::Length && !options.signal.as_ref().is_some_and(AbortSignal::aborted) {
+        response = request_summary(options, true).await?;
+    }
     read_summarization_text(
         &response,
         "Summarization failed",
