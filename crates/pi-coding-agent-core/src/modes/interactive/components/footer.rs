@@ -15,8 +15,6 @@ use pi_tui::utils::{truncate_to_width_with, visible_width};
 use crate::core::agent_session::AgentSession;
 use crate::core::experimental::are_experimental_features_enabled;
 use crate::core::footer_data_provider::{FooterDataProvider, FooterSessionOverride};
-use crate::core::session_manager::KnownSessionEntry;
-use crate::core::usage_totals::{add_usage_to_totals, create_usage_totals};
 use crate::modes::interactive::theme::{ThemeColor, with_theme};
 use crate::utils::footer_status::format_extension_status_text_lines;
 
@@ -91,23 +89,22 @@ impl FooterComponent {
 
         let context_usage = self.read_context_usage();
         let session_manager = self.footer_session_manager();
-        let mut data = SessionFooterData {
-            input: 0.0,
-            output: 0.0,
-            cache_read: 0.0,
-            cache_write: 0.0,
-            cost: 0.0,
-            latest_cache_hit_rate: None,
+        let (usage, latest_cache_hit_rate) = session_manager
+            .as_ref()
+            .map(|manager| manager.loaded_assistant_usage())
+            .unwrap_or_default();
+        let data = SessionFooterData {
+            input: usage.input,
+            output: usage.output,
+            cache_read: usage.cache_read,
+            cache_write: usage.cache_write,
+            cost: usage.cost,
+            latest_cache_hit_rate,
             context_usage,
             session_name: session_manager.as_ref().and_then(
                 pi_coding_agent_tools::core::readonly_session_manager::ReadonlySessionManager::get_session_name,
             ),
         };
-        let entries = session_manager
-            .as_ref()
-            .map(pi_coding_agent_tools::core::readonly_session_manager::ReadonlySessionManager::get_entries)
-            .unwrap_or_default();
-        accumulate_footer_usage(&mut data, entries);
         self.cached_session_data = Some(data.clone());
         data
     }
@@ -230,25 +227,6 @@ fn context_stat_part(context: &FooterContextDisplay, auto_compact_enabled: bool)
     } else {
         context_percent_display.into()
     }
-}
-
-fn accumulate_footer_usage(data: &mut SessionFooterData, entries: Vec<crate::core::session_manager::SessionEntry>) {
-    let mut usage_totals = create_usage_totals();
-    for entry in entries {
-        if let Some(KnownSessionEntry::Message(message)) = entry.known().as_deref()
-            && let pi_agent_core::agent::AgentMessage::Assistant(assistant) = message.message.as_ref()
-        {
-            add_usage_to_totals(&mut usage_totals, &assistant.usage);
-            let latest_prompt_tokens = assistant.usage.input + assistant.usage.cache_read + assistant.usage.cache_write;
-            data.latest_cache_hit_rate =
-                (latest_prompt_tokens > 0.0).then(|| assistant.usage.cache_read / latest_prompt_tokens * 100.0);
-        }
-    }
-    data.input = usage_totals.input;
-    data.output = usage_totals.output;
-    data.cache_read = usage_totals.cache_read;
-    data.cache_write = usage_totals.cache_write;
-    data.cost = usage_totals.cost;
 }
 
 impl FooterComponent {

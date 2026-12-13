@@ -118,6 +118,26 @@ impl ReadonlySessionManager {
     pub fn get_entries(&self) -> Vec<SessionEntry> {
         self.lock_session().get_entries()
     }
+    pub fn loaded_assistant_usage(&self) -> (super::usage_totals::UsageTotals, Option<f64>) {
+        let mut usage_totals = super::usage_totals::create_usage_totals();
+        let mut latest_cache_hit_rate = None;
+        let session = self.lock_session();
+        for entry in session.loaded_entries() {
+            if entry.entry_type() != "message" {
+                continue;
+            }
+            if let Some(KnownSessionEntry::Message(message)) = entry.known().as_deref()
+                && let pi_agent_core::agent::AgentMessage::Assistant(assistant) = message.message.as_ref()
+            {
+                super::usage_totals::add_usage_to_totals(&mut usage_totals, &assistant.usage);
+                let latest_prompt_tokens =
+                    assistant.usage.input + assistant.usage.cache_read + assistant.usage.cache_write;
+                latest_cache_hit_rate =
+                    (latest_prompt_tokens > 0.0).then(|| assistant.usage.cache_read / latest_prompt_tokens * 100.0);
+            }
+        }
+        (usage_totals, latest_cache_hit_rate)
+    }
     pub fn get_tree(&self) -> Vec<SessionTreeNode> {
         self.lock_session().get_tree()
     }

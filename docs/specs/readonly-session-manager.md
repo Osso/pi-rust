@@ -6,6 +6,7 @@
 
 - [x] Reads observe current underlying session state, not a constructor-time copy.
 - [x] Entries, headers, branches, context entries and tree nodes are owned snapshots; edits to returned data cannot mutate session storage.
+- [x] `loaded_assistant_usage()` returns usage totals for all currently loaded assistant messages and the latest cache hit percentage, based on file order. It does not load older entries or clone the full list of loaded entries.
 - [x] `contains_history_entry(id)` checks entry IDs even outside a compacted session's loaded context without expanding it. This distinguishes copied parent turns during [child recovery](agents-core-runtime.md#admission-and-recovery).
 - [x] Allow explicit set/clear goal operations without exposing the backing mutex or structural session mutators.
 - [x] `search_history()` returns an owned search snapshot and its context IDs from the same session state. It returns `None` if the session has no nonempty file path. See [history search](search-current-session-history.md).

@@ -127,8 +127,11 @@ async fn viewed_child_footer_skips_non_context_payloads() {
             });
             let growth = peak_memory::measure_growth_kib();
             let footer = mode.build_selected_agent_footer_override().unwrap().unwrap();
+            assert_eq!(footer.context_usage.as_ref().unwrap().tokens, Some(0.0));
+            mode.footer.borrow_mut().set_session_override(footer);
+            let rows = mode.footer.borrow_mut().render_checked(200).unwrap();
             let peak = growth();
-            assert_eq!(footer.context_usage.unwrap().tokens, Some(0.0));
+            assert!(!rows.is_empty());
             mode.stop().unwrap();
             eprintln!("child footer peak growth: {peak} KiB");
             assert!(peak < 8192);
