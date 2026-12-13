@@ -84,7 +84,8 @@ impl Fixture {
     fn write_settings(&self) {
         std::fs::write(
             self.agent_dir.join("settings.json"),
-            r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve","quietStartup":true}"#,
+            r#"{"approvalPreset":"auto-approve","approvalPolicy":"auto-approve","quietStartup":true,
+                "disabledExtensions":["claude-memory-enrich","claude-memory-session-end"]}"#,
         )
         .expect("write settings.json");
     }
