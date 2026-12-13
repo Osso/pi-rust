@@ -70,6 +70,27 @@ impl Fetch for GlobalFetch {
     }
 }
 
+/// The scoped project-proxy client for `raw_url`, or `None` when the URL is not
+/// plain HTTP to `pi-project.invalid`. Per-request client; no cache.
+#[cfg(target_os = "linux")]
+fn client_for_project(raw_url: &str, socket_path: &std::path::Path) -> Option<Result<reqwest::Client, reqwest::Error>> {
+    let parsed = Url::parse(raw_url).ok()?;
+    if parsed.scheme() != "http"
+        || !parsed
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case("pi-project.invalid"))
+    {
+        return None;
+    }
+    Some(
+        reqwest::Client::builder()
+            .no_proxy()
+            .unix_socket(socket_path)
+            .redirect(reqwest::redirect::Policy::none())
+            .build(),
+    )
+}
+
 /// Send a request through reqwest, optionally through `proxy`.
 pub(crate) async fn send_reqwest(
     request: HttpRequest,
@@ -89,6 +110,19 @@ pub(crate) async fn send_reqwest(
 }
 
 async fn send_with_client(
+    client: &reqwest::Client,
+    request: HttpRequest,
+    signal: Option<AbortSignal>,
+) -> Result<HttpResponse, CallbackError> {
+    #[cfg(target_os = "linux")]
+    if let Some(scoped) = client_for_project(&request.url, std::path::Path::new("/opt/pi-project/models/proxy.sock")) {
+        let scoped = scoped.map_err(to_callback_error)?;
+        return send_with_client_inner(&scoped, request, signal).await;
+    }
+    send_with_client_inner(client, request, signal).await
+}
+
+async fn send_with_client_inner(
     client: &reqwest::Client,
     request: HttpRequest,
     signal: Option<AbortSignal>,
@@ -262,6 +296,116 @@ fn to_body_error(error: reqwest::Error) -> CallbackError {
         native_fetch_error(error, "terminated")
     } else {
         to_callback_error(error)
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod project_proxy_tests {
+    use super::*;
+    use std::path::PathBuf;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::UnixListener;
+
+    async fn serve_unix(path: &std::path::Path, response: &'static [u8]) -> tokio::task::JoinHandle<Vec<u8>> {
+        let listener = UnixListener::bind(path).expect("bind fixture unix socket");
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept fixture connection");
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 1024];
+            while !request.windows(4).any(|w| w == b"\r\n\r\n") && request.len() < 64 * 1024 {
+                let n = socket.read(&mut buf).await.expect("read fixture request");
+                if n == 0 {
+                    break;
+                }
+                request.extend_from_slice(&buf[..n]);
+            }
+            socket.write_all(response).await.expect("write fixture response");
+            let _ = socket.shutdown().await;
+            request
+        })
+    }
+
+    fn fixture_socket(name: &str) -> PathBuf {
+        let mut dir = match std::env::var_os("PI_TEST_SANDBOX_DIR") {
+            Some(v) if !v.is_empty() => PathBuf::from(v),
+            _ => std::env::temp_dir(),
+        };
+        dir.push(format!("pi-project-proxy-{name}-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&dir);
+        dir
+    }
+
+    #[tokio::test]
+    async fn scoped_host_routes_via_unix_socket_without_redirect_or_proxy() {
+        let sock = fixture_socket("ok");
+        let server = serve_unix(&sock, b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok").await;
+        let client = client_for_project("http://pi-project.invalid/v1/models", &sock)
+            .expect("scoped client")
+            .unwrap();
+        let request = HttpRequest {
+            method: "GET".to_owned(),
+            url: "http://pi-project.invalid/v1/models".to_owned(),
+            headers: vec![("x-fixture".to_owned(), "secret".to_owned())],
+            body: None,
+        };
+        let mut response = tokio::time::timeout(Duration::from_secs(5), send_with_client_inner(&client, request, None))
+            .await
+            .expect("scoped fetch must finish")
+            .expect("scoped fetch via fixture unix socket");
+        assert_eq!(response.status, 200);
+        let mut body = Vec::new();
+        while let Some(chunk) = response.body.next_chunk().await {
+            body.extend(chunk.expect("chunk"));
+        }
+        assert_eq!(body, b"ok");
+        let raw = String::from_utf8(server.await.expect("fixture server")).expect("utf8");
+        assert!(raw.starts_with("GET /v1/models HTTP/1.1\r\n"), "{raw:?}");
+        assert!(raw.to_ascii_lowercase().contains("host: pi-project.invalid"), "{raw:?}");
+        let _ = std::fs::remove_file(&sock);
+
+        let sock2 = fixture_socket("redir");
+        let server2 = serve_unix(
+            &sock2,
+            b"HTTP/1.1 302 Found\r\nLocation: http://pi-project.invalid/elsewhere\r\nContent-Length: 0\r\n\r\n",
+        )
+        .await;
+        let client2 = client_for_project("http://pi-project.invalid/v1/models", &sock2)
+            .expect("scoped client")
+            .unwrap();
+        let request = HttpRequest {
+            method: "GET".to_owned(),
+            url: "http://pi-project.invalid/v1/models".to_owned(),
+            headers: Vec::new(),
+            body: None,
+        };
+        let response = tokio::time::timeout(Duration::from_secs(5), send_with_client_inner(&client2, request, None))
+            .await
+            .expect("scoped redirect fetch must finish")
+            .expect("scoped redirect response");
+        assert_eq!(response.status, 302);
+        let _ = server2.await.expect("redirect fixture server");
+        let _ = std::fs::remove_file(&sock2);
+    }
+
+    #[test]
+    fn client_for_project_matches_only_plain_http_project_host() {
+        let sock = std::path::Path::new("/opt/pi-project/models/proxy.sock");
+        for url in [
+            "http://pi-project.invalid/v1/models",
+            "http://pi-project.invalid",
+            "HTTP://PI-PROJECT.INVALID/v1",
+        ] {
+            assert!(client_for_project(url, sock).is_some(), "{url}");
+        }
+        for url in [
+            "https://pi-project.invalid/v1",
+            "http://api.pi-project.invalid/v1",
+            "http://pi-project.invalid.evil.example/v1",
+            "http://127.0.0.1/v1",
+            "not a url",
+        ] {
+            assert!(client_for_project(url, sock).is_none(), "{url}");
+        }
     }
 }
 
