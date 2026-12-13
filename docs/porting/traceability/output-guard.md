@@ -2,7 +2,7 @@
 
 Pinned source: `packages/coding-agent/src/core/output-guard.ts` at `258073c32c31095f6c887f64585f3820893aa130`.
 
-Proof: five splitter unit tests in `crates/pi-coding-agent-data/src/core/output_guard.rs`; two process tests in `crates/pi-coding-agent/tests/output_guard.rs` verify ordered raw stdout, takeover-state transitions, and intact UTF-8 bytes at a surrogate boundary (one isolated probe child is ignored).
+Proof: five splitter unit tests in `crates/pi-coding-agent-data/src/core/output_guard.rs`; three process tests in `crates/pi-coding-agent/tests/output_guard.rs` verify ordered raw stdout, takeover-state transitions, and intact UTF-8 bytes at a surrogate boundary (one isolated probe child is ignored). On Linux, `large_stdout_line_avoids_a_full_utf16_copy` measures peak RSS growth for an 8 MiB line. The splitter counts UTF-16 units while slicing the original UTF-8 text.
 
 | TypeScript source | Observable contract | Rust mapping and proof |
 |---|---|---|

@@ -10,7 +10,6 @@ use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
-use pi_js_compat::unicode::is_high_surrogate;
 use tokio::sync::{oneshot, watch};
 
 const RAW_STDOUT_RETRY_DELAY: Duration = Duration::from_millis(10);
@@ -93,21 +92,19 @@ pub async fn flush_raw_stdout() {
 
 /// Split on newlines, capping each chunk at 1024 UTF-16 code units like the source.
 fn split_raw_stdout_text(text: &str) -> Vec<String> {
-    let units: Vec<u16> = text.encode_utf16().collect();
-    let newline = u16::from(b'\n');
     let mut chunks = Vec::new();
-    let mut offset = 0;
-    while offset < units.len() {
-        let max_end = (offset + RAW_STDOUT_MAX_CHUNK_LENGTH).min(units.len());
-        let mut end = units[offset..max_end]
-            .iter()
-            .position(|unit| *unit == newline)
-            .map_or(max_end, |position| offset + position + 1);
-        if end < units.len() && is_high_surrogate(units[end - 1]) {
-            end -= 1;
+    for line in text.split_inclusive('\n') {
+        let mut start = 0;
+        let mut units = 0;
+        for (offset, ch) in line.char_indices() {
+            if units + ch.len_utf16() > RAW_STDOUT_MAX_CHUNK_LENGTH {
+                chunks.push(line[start..offset].to_owned());
+                start = offset;
+                units = 0;
+            }
+            units += ch.len_utf16();
         }
-        chunks.push(String::from_utf16_lossy(&units[offset..end]));
-        offset = end;
+        chunks.push(line[start..].to_owned());
     }
     chunks
 }
