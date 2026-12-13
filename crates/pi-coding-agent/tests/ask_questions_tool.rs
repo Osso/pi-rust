@@ -79,18 +79,7 @@ impl Ui {
 }
 impl ExtensionUiContext for Ui {
     fn theme(&self) -> Result<Arc<pi_coding_agent::modes::interactive::theme::Theme>, pi_ai::request::CallbackError> {
-        Ok(Arc::new(
-            pi_coding_agent::modes::interactive::theme::load_theme_from_path(
-                &JsString::from(
-                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                        .join("theme/dark.json")
-                        .to_str()
-                        .expect("utf-8 test path"),
-                ),
-                Some(pi_coding_agent::modes::interactive::theme::ColorMode::Truecolor),
-            )
-            .unwrap(),
-        ))
+        Ok(crate::render_theme::dark_theme())
     }
     fn custom<'a>(
         &'a self,

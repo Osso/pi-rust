@@ -245,7 +245,8 @@ fn ensure_theme() {
     if current_theme_if_initialized().is_some() {
         return;
     }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
+    let path = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"))
+        .join("theme/dark.json");
     let theme = load_theme_from_path(&JsString::from(path.to_str().expect("utf-8 manifest path")), None)
         .expect("dark theme fixture");
     set_theme_instance(Arc::new(theme));

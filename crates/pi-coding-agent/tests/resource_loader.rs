@@ -76,7 +76,8 @@ fn write_skill(dir: &Path, name: &str, description: &str) {
 }
 
 fn theme_json(name: &str) -> String {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("theme/dark.json");
+    let path = Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"))
+        .join("theme/dark.json");
     let mut value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     value["name"] = json!(name);
     serde_json::to_string_pretty(&value).unwrap()

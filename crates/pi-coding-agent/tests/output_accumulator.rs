@@ -340,7 +340,8 @@ fn accumulator_spill_reads_tmpdir_at_first_spill_and_keeps_path_after_close() {
     fs::create_dir(&before).unwrap();
     fs::create_dir(root.path().join("after")).unwrap();
     let library = root.path().join("accumulator-entropy.so");
-    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/support/output_accumulator_entropy.c");
+    let fixture = std::path::Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"))
+        .join("tests/support/output_accumulator_entropy.c");
     let compiled = std::process::Command::new("cc")
         .args(["-shared", "-fPIC", "-o"])
         .arg(&library)
