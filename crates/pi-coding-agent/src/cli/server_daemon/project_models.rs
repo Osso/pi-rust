@@ -96,23 +96,25 @@ fn project_preferences(path: &Path) -> io::Result<Value> {
     Ok(prefs)
 }
 
+const SHARED_SCALARS: &[&str] = &[
+    "defaultProvider",
+    "defaultModel",
+    "defaultThinkingLevel",
+    "defaultCodexFastMode",
+    "theme",
+    "transport",
+    "httpIdleTimeoutMs",
+    "enableInstallTelemetry",
+    "steeringMode",
+    "followUpMode",
+    "hideThinkingBlock",
+    "treeFilterMode",
+    "hideToolOutput",
+    "hideCoordinationMessages",
+];
+
 fn copy_preferences(settings: &Value, prefs: &mut Value) {
-    for key in [
-        "defaultProvider",
-        "defaultModel",
-        "defaultThinkingLevel",
-        "defaultCodexFastMode",
-        "theme",
-        "transport",
-        "httpIdleTimeoutMs",
-        "enableInstallTelemetry",
-        "steeringMode",
-        "followUpMode",
-        "hideThinkingBlock",
-        "treeFilterMode",
-        "hideToolOutput",
-        "hideCoordinationMessages",
-    ] {
+    for &key in SHARED_SCALARS {
         if let Some(value) = settings
             .get(key)
             .filter(|v| v.is_string() || v.is_number() || v.is_boolean())

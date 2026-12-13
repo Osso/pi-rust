@@ -87,7 +87,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 ### Shared project models
 
-- [x] All project workers use the same host `proxy` catalog and login. Publish model metadata and an inference socket in the private server runtime directory. Mount only this directory read-only for every project. Resolve the login on the host at request time, including after rotation. Never copy credentials, provider headers, other providers or the host settings file into a project. Only forward model inference POSTs to the configured proxy. Leave ordinary sessions unchanged.
+- [x] All project workers use the same host `proxy` catalog and login. Publish model metadata and an inference socket in the private server runtime directory. Mount the model runtime directory read-only for every project. Resolve the login on the host at request time, including after rotation. Never copy credentials, provider headers, other providers or the host settings file into a project. Only forward model inference POSTs to the configured proxy. Leave ordinary sessions unchanged.
 
 ### Managed project selection
 
@@ -99,7 +99,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 ### Managed project preferences
 
-- At daemon start, publish selected model, display, queue and transport preferences and typed child-agent profiles in read-only `preferences.json`. Managed workers apply these at startup without writing them into private settings. Never publish host grants, server configuration, authentication, approval policy or the control database.
+- On Linux with the managed pilot enabled, publish selected model, display, queue and transport preferences and typed child-agent profiles at daemon start. The launcher mounts `preferences.json` read-only. Managed workers require it at startup and apply it over private settings without changing the private file. Never publish host grants, server configuration, authentication, approval policy or the control database.
 - The launcher mounts the shared skills, prompts and rules read-only at the normal agent paths and their canonical paths. Preserve normal main and child rule scopes.
 
 ### Managed project messages
