@@ -5,6 +5,76 @@
 use super::*;
 use serde_json::json;
 
+#[tokio::test]
+async fn remote_input_tracks_origin_and_explicit_grant_across_two_daemons() {
+    let hub = RealDaemonFixture::new();
+    let target = RealDaemonFixture::new();
+    hub.set_server_settings(json!({"hub":"origin"}));
+    target.set_server_settings(json!({"hub":"origin","allowRemoteExecution":true,"hubCommand":["env",format!("XDG_RUNTIME_DIR={}",hub.path("runtime").display()),env!("CARGO_BIN_EXE_pi"),"server","--link"]}));
+    let mut server = hub.server_command().env("PI_SERVER_HOST_ID", "origin").spawn().unwrap();
+    let mut client =
+        tokio::io::BufReader::new(connect_to_starting_daemon(&mut server, &hub.path("runtime/pi/server.sock")).await);
+    let origin = start_daemon_session(&hub, &mut client).await;
+    let id = origin["sessionId"].as_str().unwrap();
+    let mut spoke = target
+        .server_command()
+        .env("PI_SERVER_HOST_ID", "target")
+        .spawn()
+        .unwrap();
+    let mut local =
+        tokio::io::BufReader::new(connect_to_starting_daemon(&mut spoke, &target.path("runtime/pi/server.sock")).await);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let reply = daemon_request(
+                &mut client,
+                json!({"id":"probe","type":"hello","version":1,"hostId":"target"}),
+            )
+            .await;
+            if reply["data"]["hostId"] == "target" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let grant = json!({"type":"grant_remote_execution","hostId":"origin","sessionId":id,"id":"grant"});
+    daemon_data(daemon_request(&mut local, grant).await);
+    let held = pi_coding_agent::cli::server_remote_grants::RemoteGrantStore::new(hub.path("agent"));
+    let token = held.read_held_remote_grant(id, &"target".into()).unwrap().unwrap();
+    let start = json!({"id":"tool","type":"start_session","hostId":"target","cwd":target.path("work"),"toolSession":true,"grant":token,"caller":{"hostId":"origin","sessionId":id,"agentId":"main"}});
+    let tool = daemon_data(daemon_request(&mut client, start).await)["session"].clone();
+    daemon_data(daemon_request(&mut client,json!({"id":"attach","type":"attach_session","hostId":"target","sessionId":tool["sessionId"],"mode":"control"})).await);
+    let rpc = json!({"type":"session_rpc","id":"rpc","hostId":"target","sessionId":tool["sessionId"],"runtimeInstanceId":tool["runtimeInstanceId"],"command":{"type":"call_tool","toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
+    for (enabled, revoke, expected) in [
+        (false, false, "off"),
+        (true, false, "1"),
+        (false, false, "off"),
+        (true, true, "off"),
+    ] {
+        daemon_data(daemon_request(&mut client, set_computer_use(id, enabled)).await);
+        if revoke {
+            daemon_data(
+                daemon_request(
+                    &mut local,
+                    json!({"id":"revoke","type":"revoke_remote_execution","hostId":"origin","sessionId":id}),
+                )
+                .await,
+            );
+        }
+        let data = daemon_data(daemon_request(&mut client, rpc.clone()).await);
+        let text = data["response"]["data"]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.lines().any(|line| line == format!("permission={expected}")),
+            "{text}"
+        );
+    }
+    target.stop(&mut spoke).await;
+    hub.stop(&mut server).await;
+}
+
 fn computer_use_of(sessions: &serde_json::Value, session_id: &str) -> Option<serde_json::Value> {
     let session = sessions["sessions"]
         .as_array()
