@@ -80,6 +80,10 @@ fn ask_questions_notification_uses_explicit_sdk_session() {
     executable_script::write_executable_script(&bin.join("busctl"), "#!/bin/sh\nexit 0\n");
     let log = directory.path().join("notify.log");
     let env = [
+        (
+            "CARGO_MANIFEST_DIR",
+            std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"),
+        ),
         ("PATH", std::ffi::OsString::from(bin.to_string_lossy().into_owned())),
         (
             "PI_ASK_NOTIFY_LOG",
