@@ -226,7 +226,7 @@ async fn generates_a_summary_with_the_exact_request_shape() {
     );
     assert_eq!(
         calls[0].prompt,
-        "<conversation>\n[User]: Summarize this.\n</conversation>\n\nThe messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.\n\nUse this EXACT format:\n\n## Goal\n[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]\n\n## Constraints & Preferences\n- [Any constraints, preferences, or requirements mentioned by user]\n- [Or \"(none)\" if none were mentioned]\n\n## Progress\n### Done\n- [x] [Completed tasks/changes]\n\n### In Progress\n- [ ] [Current work]\n\n### Blocked\n- [Issues preventing progress, if any]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale]\n\n## Next Steps\n1. [Ordered list of what should happen next]\n\n## Critical Context\n- [Any data, examples, or references needed to continue]\n- [Or \"(none)\" if not applicable]\n\nKeep each section concise. Preserve exact file paths, function names, and error messages.\n\nContinuation rules:\n- Deduplicate repeated or semantically equivalent content. Represent each fact, message, and tool result once.\n- Derive ongoing work from the actual conversation, including research and discussion; do not invent a fixed session purpose.\n- Preserve pending user questions and requests, user decisions and corrections, relevant context, and unfinished work.\n- Distinguish completed historical work from ongoing work; do not revive it as a current task.\n- Do not infer the current task or authority from the working directory or messages addressed to another session.\n- Represent ambiguity or missing intent explicitly rather than inventing a goal, assignment, or authorization.\n- Preserve user-stated goals and constraints, reasons for decisions, current status, unresolved blockers, next steps, and exact artifacts needed to continue.\n- Prefer the latest confirmed state over superseded state. Record unresolved contradictions explicitly.\n- Do not invent completion, evidence, file changes, commands, test results, or deployment state.\n- Prioritize the current task, then parked tasks, then only earlier history needed to continue."
+        "<conversation>\n[User]: Summarize this.\n</conversation>\n\nWrite a concise summary of at most 800 tokens. Compress old details to preserve current facts and unresolved work.\n\nThe messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.\n\nUse this EXACT format:\n\n## Goal\n[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]\n\n## Constraints & Preferences\n- [Any constraints, preferences, or requirements mentioned by user]\n- [Or \"(none)\" if none were mentioned]\n\n## Progress\n### Done\n- [x] [Completed tasks/changes]\n\n### In Progress\n- [ ] [Current work]\n\n### Blocked\n- [Issues preventing progress, if any]\n\n## Key Decisions\n- **[Decision]**: [Brief rationale]\n\n## Next Steps\n1. [Ordered list of what should happen next]\n\n## Critical Context\n- [Any data, examples, or references needed to continue]\n- [Or \"(none)\" if not applicable]\n\nKeep each section concise. Preserve exact file paths, function names, and error messages.\n\nContinuation rules:\n- Deduplicate repeated or semantically equivalent content. Represent each fact, message, and tool result once.\n- Derive ongoing work from the actual conversation, including research and discussion; do not invent a fixed session purpose.\n- Preserve pending user questions and requests, user decisions and corrections, relevant context, and unfinished work.\n- Distinguish completed historical work from ongoing work; do not revive it as a current task.\n- Do not infer the current task or authority from the working directory or messages addressed to another session.\n- Represent ambiguity or missing intent explicitly rather than inventing a goal, assignment, or authorization.\n- Preserve user-stated goals and constraints, reasons for decisions, current status, unresolved blockers, next steps, and exact artifacts needed to continue.\n- Prefer the latest confirmed state over superseded state. Record unresolved contradictions explicitly.\n- Do not invent completion, evidence, file changes, commands, test results, or deployment state.\n- Prioritize the current task, then parked tasks, then only earlier history needed to continue."
     );
 }
 
@@ -513,79 +513,49 @@ async fn regenerates_a_shorter_summary_once_when_the_first_response_hits_the_tok
 }
 
 #[tokio::test]
-async fn fails_after_one_shorter_regeneration_when_the_token_cap_is_hit_again() {
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let stream_fn = scripted_stream(
-        Arc::clone(&log),
-        vec![
-            response(StopReason::Length, "partial summary", None),
-            response(StopReason::Length, "still partial summary", None),
-        ],
-    );
-    let model = model();
-    let messages = vec![user("Summarize this.")];
+async fn rejects_partial_summaries_after_a_second_cap_or_cancellation() {
+    for (aborted, expected_calls) in [(false, 2), (true, 1)] {
+        let controller = AbortController::new();
+        if aborted {
+            controller.abort(None);
+        }
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let stream_fn = scripted_stream(
+            Arc::clone(&log),
+            vec![
+                response(StopReason::Length, "partial summary", None),
+                response(StopReason::Length, "still partial summary", None),
+            ],
+        );
+        let model = model();
+        let messages = vec![user("Summarize this.")];
 
-    let error = generate_summary(&GenerateSummaryOptions {
-        current_messages: &messages,
-        model: &model,
-        reserve_tokens: 2000.0,
-        api_key: None,
-        headers: None,
-        signal: None,
-        custom_instructions: None,
-        previous_summary: None,
-        thinking_level: None,
-        stream_fn: Some(&stream_fn),
-        env: None,
-        session_id: None,
-    })
-    .await
-    .expect_err("a second truncated summary must fail without partial text");
+        let error = generate_summary(&GenerateSummaryOptions {
+            current_messages: &messages,
+            model: &model,
+            reserve_tokens: 2000.0,
+            api_key: None,
+            headers: None,
+            signal: Some(controller.signal()),
+            custom_instructions: None,
+            previous_summary: None,
+            thinking_level: None,
+            stream_fn: Some(&stream_fn),
+            env: None,
+            session_id: None,
+        })
+        .await
+        .expect_err("partial summaries must not be used");
 
-    assert_eq!(
-        error.message(),
-        "Summarization failed: generation hit the token cap and the summary is incomplete"
-    );
-    assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 2);
-}
-
-#[tokio::test]
-async fn does_not_regenerate_a_summary_when_aborted_after_the_token_cap() {
-    let log = Arc::new(Mutex::new(Vec::new()));
-    let stream_fn = scripted_stream(
-        Arc::clone(&log),
-        vec![
-            response(StopReason::Length, "partial summary", None),
-            response(StopReason::Stop, "Concise summary", None),
-        ],
-    );
-    let model = model();
-    let messages = vec![user("Summarize this.")];
-    let controller = AbortController::new();
-    controller.abort(None);
-
-    let error = generate_summary(&GenerateSummaryOptions {
-        current_messages: &messages,
-        model: &model,
-        reserve_tokens: 2000.0,
-        api_key: None,
-        headers: None,
-        signal: Some(controller.signal()),
-        custom_instructions: None,
-        previous_summary: None,
-        thinking_level: None,
-        stream_fn: Some(&stream_fn),
-        env: None,
-        session_id: None,
-    })
-    .await
-    .expect_err("aborted regeneration must not run");
-
-    assert_eq!(
-        error.message(),
-        "Summarization failed: generation hit the token cap and the summary is incomplete"
-    );
-    assert_eq!(log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(), 1);
+        assert_eq!(
+            error.message(),
+            "Summarization failed: generation hit the token cap and the summary is incomplete"
+        );
+        assert_eq!(
+            log.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len(),
+            expected_calls
+        );
+    }
 }
 
 #[tokio::test]

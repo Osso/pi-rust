@@ -8,7 +8,7 @@ This spec covers `packages/coding-agent/src/core/compaction/compaction.ts` at pi
 - [x] Ignore usage recorded before the latest compaction when calculating `tokensBefore`; estimate the rebuilt context until a new assistant usage record exists.
 - [x] Carry file operations in chronological use order from prior compaction details, branch summaries, and messages. Remove the previous file-list suffix before reusing its summary.
 - [x] Forward the session ID to history, split-turn, and materialization summary requests. Retry only transient returned provider failures; do not retry acquisition or result rejections.
-- [ ] For an ordinary rolling history summary, ask for text that fits within half of the existing output cap (80% of the reserved tokens, rounded down and limited by any positive model output limit). If generation stops with `Length`, discard the partial text. Unless the request has been aborted, make one new attempt from the same input, with the same focus, but ask for a shorter summary that fits within one quarter of the original cap. Do not raise the output cap. If the second attempt also stops with `Length`, report the incomplete-summary error. Never use partial text. Do not apply this policy to branch summaries, checkpoint materialization, or split-turn prefix summaries.
+- [x] For an ordinary rolling history summary, ask for text that fits within half of the existing output cap (80% of the reserved tokens, rounded down and limited by any positive model output limit). If generation stops with `Length`, discard the partial text. Unless the request has been aborted, make one new attempt from the same input, with the same focus, but ask for a shorter summary that fits within one quarter of the original cap. Do not raise the output cap. If the second attempt also stops with `Length`, report the incomplete-summary error. Never use partial text. Do not apply this policy to branch summaries, checkpoint materialization, or split-turn prefix summaries.
 - [x] Reject a checkpoint materialization response stopped at the token cap.
 - [x] If a split turn has no new history, carry its previous summary forward without the old file-list suffix. Do not use the removed OpenAI remote-compaction endpoint path.
 - [x] Exclude legacy objective reminders and the generic active-goal continuation from compaction input. Keep ordinary extension messages.
@@ -35,7 +35,7 @@ This spec covers `packages/coding-agent/src/core/compaction/compaction.ts` at pi
 
 ## Known gaps (current cycle)
 
-- [ ] Verify the rolling-summary length targets and shorter regeneration against the scripted cases above.
+- [x] Verify the rolling-summary length targets and shorter regeneration against the scripted cases above.
 
 ## Out of scope
 
