@@ -104,7 +104,8 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 ### Managed project messages
 
-- A host main can send local main-to-main text to a running project by session ID. Authenticate the sender against its registered worker PID and local UID. The managed worker must acknowledge enqueue in its private mailbox. Do not convert the message to a user prompt or require a controller. Reject direct client calls to the internal delivery command.
+- A registered host main can send local main-to-main text to a running managed main by session ID. Authenticate the sender against its registered worker PID and the host UID. Check the daemon's live managed directory before applying host archive rules. The managed worker must acknowledge enqueue in its private mailbox. Do not convert the message to a user prompt or require a controller. Reject direct client calls to the internal delivery command.
+- The host `list_sessions` tool reports running managed mains as eligible to receive, even if the host has an archived pre-move record with the same ID. Do not list stopped managed sessions as live or route to them through the managed route.
 
 - A managed main can use `send_agent_message` with `toAgentId: "main"`, a local host `toSessionId` and no `toHost` to contact a running ordinary main on the owning daemon. A successful send confirms host mailbox enqueue, not that the recipient has acted.
 - The host validates the registered project sender and peer UID. The project cannot request another sender account, a tool worker, Supervisor, child, remote delivery, file attachment or privileged message type through `mailbox.sock`. Keep host settings and the control database private.
@@ -128,7 +129,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 
 - [x] Enable the pilot on one Linux server only when its trusted global settings set `server.fileManagerPilot` to `true`. The pilot is off by default. Project settings and request fields cannot enable it. Leave existing sessions and sessions outside the managed directory unchanged.
 - [x] For a fresh `start_session` with cwd `/home/osso/file-manager` or a descendant, launch `sudo -n /usr/local/libexec/pi-project-launch file-manager <relative-path> -- --mode rpc [--name <name>]`. Pass `.` for the root and a path relative to the root for a descendant. Pass arguments separately. Do not change to the requested cwd on the host. The launcher resolves and validates symlinks.
-- [x] Support `list_sessions`, `attach_session`, and `stop_session` for pilot RPC sessions. Do not create a host control DB session row. The host tool directory lists running managed mains as eligible via the daemon, independently of archived pre-move records. Stopped project records are not routable.
+- [x] Support `list_sessions`, `attach_session`, and `stop_session` for pilot RPC sessions. Do not create a host control DB session row. See [managed project messages](#managed-project-messages) for the host tool directory and delivery rules.
 - [x] Persist pilot restore records outside the host control DB. On hub restart or pilot worker crash, automatically reopen the same session ID and transcript in the same project directory through the fixed File Manager launcher. Verify that the worker reports the original session ID. Only the hub can initiate automatic restore. Do not use the ordinary worker launcher as a fallback.
 - [x] Apply the ordinary owned-worker crash policy: retry after 1 s for the first crash and 4 s for the second, and give up on the third crash within 10 minutes.
 - [x] A successful `stop_session` marks the project record stopped. List it as ended and do not launch it on hub restart. Resume by the saved session ID and matching cwd, never by a caller-supplied file. `restart_session` preserves the same file and ID.
@@ -230,7 +231,7 @@ All five commands accept optional `hostId` and use the ordinary hub routing and 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
 - `crates/pi-coding-agent/tests/server_daemon.rs`
-- `crates/pi-coding-agent/tests/server_daemon/file_manager_pilot.rs` — File Manager pilot launch and session lifecycle contract.
+- `crates/pi-coding-agent/tests/server_daemon/file_manager_pilot.rs` — File Manager pilot launch and session lifecycle; `host_tools_list_and_message_a_running_project_main` checks eligible listing, unchanged mail text at the fixture worker, and removal from the live list after stop.
 - `crates/pi-coding-agent/src/cli/server_daemon/socket_tests.rs` — Linux process checks of socket creation metadata, listen readiness before handoff, and an unchanged daemon umask during and after successful and failed binds, without a client connection.
 - `crates/pi-coding-agent/tests/server_command.rs`
 - `crates/pi-coding-agent/tests/server_worker.rs`

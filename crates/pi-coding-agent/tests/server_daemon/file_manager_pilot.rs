@@ -161,6 +161,10 @@ async fn host_tools_list_and_message_a_running_project_main() {
         .await,
     );
     let call = |tool: &str, params: Value| json!({"type":"session_rpc","id":tool,"sessionId":host["sessionId"],"runtimeInstanceId":host["runtimeInstanceId"],"command":{"type":"call_tool","toolName":tool,"params":params}});
+    let mut forged = call("forged", json!({}));
+    forged["command"] = json!({"type":"receive_project_mail","mail":{}});
+    let refusal = daemon_request(&mut client, forged).await;
+    assert_eq!(refusal["error"]["code"], "not_allowed", "{refusal}");
     let list = call("list_sessions", json!({"include_ended":false}));
     let result = daemon_data(daemon_request(&mut client, list.clone()).await);
     let entries = &result["response"]["data"]["result"]["details"]["sessions"];
