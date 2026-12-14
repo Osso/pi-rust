@@ -147,6 +147,9 @@ pub(super) async fn verify_worker_start(
 ) -> Result<JsString, JsString> {
     let response = rpc_command_until_exit(worker, rpc_command_frame("get_state")).await?;
     let (session_id, session_path) = read_worker_start_state(&response, resume_session_id)?;
+    if worker.lock().expect("worker state lock").project_worker {
+        rpc_command(worker, rpc_command_frame("get_agents")).await?;
+    }
     worker.lock().expect("worker state lock").session_path = session_path;
     Ok(session_id)
 }

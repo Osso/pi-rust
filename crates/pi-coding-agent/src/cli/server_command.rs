@@ -262,6 +262,8 @@ pub struct Worker {
     pub tool_session: bool,
     /// The launcher owns this worker's private session state, not the hub database.
     pub project_worker: bool,
+    pub project_model: Option<JsString>,
+    pub project_agents: IndexMap<JsString, JsValue>,
     /// Originating process, when the tool caller reports its identity.
     pub tool_owner: Option<ToolOwner>,
     /// In-memory digest of the issued grant used to admit this remote tool worker, if required.

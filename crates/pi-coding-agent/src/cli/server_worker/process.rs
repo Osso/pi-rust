@@ -218,6 +218,8 @@ pub(super) fn build_worker_state(
         stderr,
         tool_session: false,
         project_worker: false,
+        project_model: None,
+        project_agents: Default::default(),
         tool_owner: None,
         remote_tool_grant_hash: None,
         spawn_error: false,

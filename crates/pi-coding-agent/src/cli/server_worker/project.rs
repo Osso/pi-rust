@@ -34,7 +34,7 @@ pub(super) fn project_summary_for(workers: &IndexMap<JsString, SharedWorker>, id
         return None;
     }
     let (project, _) = project_location(&worker.cwd)?;
-    Some(JsObject::from([
+    let mut summary = JsObject::from([
         ("projectId".into(), JsValue::String(project.into())),
         ("sessionId".into(), JsValue::String(id.clone())),
         ("sessionPath".into(), JsValue::String(worker.session_path.clone()?)),
@@ -59,7 +59,59 @@ pub(super) fn project_summary_for(workers: &IndexMap<JsString, SharedWorker>, id
         ),
         ("checkStatus".into(), JsValue::String("ok".into())),
         ("eligibleToReceive".into(), JsValue::Bool(false)),
-    ]))
+    ]);
+    if let Some(model) = &worker.project_model {
+        summary.insert("model".into(), JsValue::String(model.clone()));
+    }
+    summary.insert(
+        "agents".into(),
+        JsValue::Array(worker.project_agents.values().cloned().collect()),
+    );
+    Some(summary)
+}
+
+// Apply snapshots and events in wire order, before waking the caller awaiting a reply.
+pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValue) {
+    if kind == "agent_updated" {
+        update_agent(worker, &frame["agent"]);
+        return;
+    }
+    if kind != "response" || frame["success"].as_bool() != Some(true) {
+        return;
+    }
+    let Some(command) = frame["command"].as_string() else {
+        return;
+    };
+    let data = &frame["data"];
+    match command.to_utf8_lossy().as_str() {
+        "get_state" => worker.project_model = model_name(&data["model"]),
+        "set_model" => worker.project_model = model_name(data),
+        "cycle_model" if !data.is_null() => worker.project_model = model_name(&data["model"]),
+        "get_agents" => {
+            if let JsValue::Array(agents) = &data["agents"] {
+                worker.project_agents.clear();
+                for agent in agents {
+                    update_agent(worker, agent);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn model_name(model: &JsValue) -> Option<JsString> {
+    let provider = model["provider"].as_string()?;
+    let id = model["id"].as_string()?;
+    Some(pi_js_compat::js_format!("{}/{}", provider, id))
+}
+
+fn update_agent(worker: &mut Worker, agent: &JsValue) {
+    let Some(id) = agent["id"].as_string() else { return };
+    if let Some(summary) = crate::cli::server_session_agents::rpc_agent_summary(agent) {
+        worker.project_agents.insert(id.clone(), summary);
+    } else {
+        worker.project_agents.shift_remove(id);
+    }
 }
 
 pub(crate) fn stopped_project(id: &JsString) -> Result<Option<JsObject>, ControlDbError> {
