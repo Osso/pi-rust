@@ -210,8 +210,6 @@ def launch(command):
         "--tmpfs",
         "/home",
         "--tmpfs",
-        "/root",
-        "--tmpfs",
         "/run",
         "--tmpfs",
         "/tmp",
@@ -243,6 +241,9 @@ def launch(command):
         "--proc",
         "/proc",
     ]
+    # Managed project sandboxes have no /root mount point and a read-only /.
+    if Path("/root").exists():
+        arguments += ["--tmpfs", "/root"]
     node_inputs = [node_directory] if node_directory else []
     # An absolute CARGO_TARGET_DIR may sit outside the checkout (for example a
     # verifier worktree sharing the main checkout's target/verify) and holds the
