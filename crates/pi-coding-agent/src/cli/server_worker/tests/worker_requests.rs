@@ -21,14 +21,14 @@ fn project_pipe_fixture() {
                 JsValue::Null
             }
             "probe" => {
-                println!("\n{}", stringify_lossless(&command["request"]));
+                writeln!(std::io::stdout(), "\n{}", stringify_lossless(&command["request"])).unwrap();
                 std::io::stdout().flush().unwrap();
                 parse_lossless(lines.next().unwrap().unwrap()).unwrap()
             }
             _ => panic!("Unexpected command"),
         };
         let response = js_json!({"type":"response","id":command["id"],"success":true,"data":data});
-        println!("\n{}", stringify_lossless(&response));
+        writeln!(std::io::stdout(), "\n{}", stringify_lossless(&response)).unwrap();
         std::io::stdout().flush().unwrap();
     }
 }

@@ -37,7 +37,7 @@ fn hub_pipe_fixture() {
         let data = match command["type"].as_string().unwrap().to_utf8_lossy().as_ref() {
             "probe" => {
                 let request = stringify_lossless(&command["request"]);
-                println!("\n{request}");
+                writeln!(std::io::stdout(), "\n{request}").unwrap();
                 std::io::stdout().flush().unwrap();
                 match lines.next() {
                     Some(Ok(next)) => {
@@ -55,7 +55,7 @@ fn hub_pipe_fixture() {
             _ => JsValue::Null,
         };
         let response = js_json!({"type":"response","id":command["id"],"success":true,"data":data});
-        println!("\n{}", stringify_lossless(&response));
+        writeln!(std::io::stdout(), "\n{}", stringify_lossless(&response)).unwrap();
         std::io::stdout().flush().unwrap();
     }
 }
@@ -200,9 +200,7 @@ impl Drop for AgentDirGuard {
     fn drop(&mut self) {
         match &self.0 {
             Some(value) => pi_js_compat::process_env::set("PI_CODING_AGENT_DIR", value.as_str()),
-            None => {
-                let _ = pi_js_compat::process_env::remove("PI_CODING_AGENT_DIR");
-            }
+            None => pi_js_compat::process_env::remove("PI_CODING_AGENT_DIR"),
         }
     }
 }
