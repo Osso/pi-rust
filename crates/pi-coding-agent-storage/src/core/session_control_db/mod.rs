@@ -125,7 +125,6 @@ pub use lifecycle::{
     DetachedJobOutcome, DetachedJobOwnershipIdentity, DetachedJobTerminalInput, DetachedJobTerminalOutput,
     FinalizeDetachedJobInput, FinalizeDetachedJobResult, finalize_detached_job, prepare_control_db_for_self_restart,
 };
-pub(crate) use mailbox::enqueue_lossless_stored_runtime_mailbox_message_in_transaction;
 pub use mailbox::{
     RuntimeMailboxDeliveryRead, RuntimeMailboxListenerRecord, assert_main_session_runtime_available,
     claim_runtime_mailbox_messages, consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message,
@@ -135,12 +134,13 @@ pub use mailbox::{
     list_runtime_mailbox_listeners, list_runtime_mailbox_listeners_for_main_session, list_runtime_mailbox_messages,
     list_runtime_mailbox_messages_for_session, mark_runtime_mailbox_message_delivered,
     mark_runtime_mailbox_signal_keepalive_installed, notify_runtime_mailbox_recipient,
-    read_live_runtime_mailbox_session_agent_ids, read_runtime_mailbox_listener, read_runtime_mailbox_message,
-    read_runtime_mailbox_message_for_delivery, recover_dead_runtime_mailbox_claims, register_runtime_mailbox_listener,
-    register_temporary_runtime_mailbox_waiter, release_runtime_mailbox_message_claim,
-    resolve_own_main_runtime_coordination_recipient, retire_runtime_mailbox_listener,
-    take_runtime_mailbox_messages_for_delivery,
+    read_live_runtime_mailbox_session_agent_ids, read_pending_relay_text, read_runtime_mailbox_listener,
+    read_runtime_mailbox_message, read_runtime_mailbox_message_for_delivery, recover_dead_runtime_mailbox_claims,
+    register_runtime_mailbox_listener, register_temporary_runtime_mailbox_waiter,
+    release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
+    retire_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
 };
+pub(crate) use mailbox::{enqueue_lossless_stored_runtime_mailbox_message_in_transaction, is_relay_main_text};
 pub use open_questions::{OpenQuestion, delete_open_question, insert_open_question, list_open_questions};
 pub use question_changes::{question_list_cutoff, read_question_change_version};
 pub use requests::{

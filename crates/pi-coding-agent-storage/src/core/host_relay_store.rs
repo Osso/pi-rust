@@ -295,6 +295,17 @@ pub fn import_relay_mailbox_for_link(
     host: &JsString,
     link: MailboxLinkKind,
 ) -> Result<(), ControlDbError> {
+    import_mailbox(path, peer, message, host, link, &|_| false)
+}
+
+pub(super) fn import_mailbox(
+    path: &JsString,
+    peer: &JsString,
+    message: &RelayMailbox,
+    host: &JsString,
+    link: MailboxLinkKind,
+    wake_main: &dyn Fn(&JsString) -> bool,
+) -> Result<(), ControlDbError> {
     let mut data = message
         .data
         .as_object()
@@ -322,6 +333,12 @@ pub fn import_relay_mailbox_for_link(
     }
     if inbound.inspection {
         answer_inspection_mail(path, &sender_host, &inbound)?;
+        return Ok(());
+    }
+    if link == MailboxLinkKind::Host
+        && control::is_relay_main_text(&inbound.data)
+        && wake_main(&inbound.recipient.session_id)
+    {
         return Ok(());
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;

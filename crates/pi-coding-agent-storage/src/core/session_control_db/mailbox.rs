@@ -27,10 +27,12 @@ use session_health::upsert_session_health_for_listener;
 
 pub(super) use claims::{RuntimeMailboxCandidate, candidate_authority_is_current};
 pub use claims::{
-    claim_runtime_mailbox_messages, has_pending_runtime_mailbox_message, recover_dead_runtime_mailbox_claims,
-    take_runtime_mailbox_messages_for_delivery,
+    claim_runtime_mailbox_messages, has_pending_runtime_mailbox_message, read_pending_relay_text,
+    recover_dead_runtime_mailbox_claims, take_runtime_mailbox_messages_for_delivery,
 };
-pub(crate) use claims::{has_deliverable_runtime_mailbox_message, is_lifecycle_notification_payload};
+pub(crate) use claims::{
+    has_deliverable_runtime_mailbox_message, is_lifecycle_notification_payload, is_relay_main_text,
+};
 pub use delivery::{
     RuntimeMailboxDeliveryRead, consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message,
     fail_runtime_mailbox_message, list_runtime_mailbox_messages, list_runtime_mailbox_messages_for_session,

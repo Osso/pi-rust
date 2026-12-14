@@ -91,8 +91,12 @@ pub(super) async fn forward(state: &ServerState, mail: Mail) -> io::Result<()> {
             return Err(recipient_missing());
         }
     }
+    deliver(&target, js_json::to_value(&mail).map_err(io::Error::other)?).await
+}
+
+pub(super) async fn deliver(target: &crate::cli::server_command::SharedWorker, mail: JsValue) -> io::Result<()> {
     let command = pi_js_compat::js_json!({"type":"receive_project_mail","mail":mail});
-    let reply = rpc_command(&target, command.into_object().expect("mail command"))
+    let reply = rpc_command(target, command.into_object().expect("mail command"))
         .await
         .map_err(|e| io::Error::other(e.to_utf8_lossy()))?;
     if reply.get("success") != Some(&JsValue::Bool(true)) {

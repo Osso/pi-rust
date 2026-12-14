@@ -1,4 +1,4 @@
-//! Project mains may send ordinary text to a live main on the owning daemon.
+//! Project mains send ordinary text through their owning daemon.
 use super::{
     ServerState,
     project_models::{Relay, bind_relay},
@@ -10,6 +10,8 @@ use crate::core::session_control_db::{
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
 mod host;
+mod relay;
+pub(crate) use relay::{start_inbox, wake_inbox};
 use std::{io, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -87,7 +89,24 @@ pub(super) async fn send(
         .into_object()
         .ok_or_else(|| io::Error::other("Expected a message"))?;
     fields.insert("senderSessionId".into(), JsValue::String(sender));
+    let destination = fields.shift_remove("toHost");
     let mail: Mail = js_json::from_value(&JsValue::Object(fields)).map_err(io::Error::other)?;
+    if let Some(host) = destination {
+        let host = host
+            .as_string()
+            .filter(|h| !h.trim().is_empty())
+            .ok_or_else(|| io::Error::other("toHost must be non-empty."))?;
+        if host.units().contains(&u16::from(b'@')) || *host == pi_coding_agent_base::server_wire::server_host_id() {
+            return Err(io::Error::other("Expected a remote host on this hub"));
+        }
+        enqueue(
+            control_db_path().map_err(io::Error::other)?,
+            project,
+            mail,
+            Some(host.clone()),
+        )?;
+        return Ok(JsValue::Null);
+    }
     let id = &mail.recipient_session_id;
     if id == &mail.sender_session_id || supervisor_session_id().map_err(io::Error::other)?.as_ref() == Some(id) {
         return Err(recipient_missing());
@@ -98,7 +117,7 @@ pub(super) async fn send(
         if !listeners.contains(&None) {
             return Err(recipient_missing());
         }
-        enqueue(db, project, mail)?;
+        enqueue(db, project, mail, None)?;
     } else {
         host::forward(state, mail).await?;
     }
@@ -110,11 +129,14 @@ fn recipient_missing() -> io::Error {
 }
 
 pub(crate) fn receive(recipient: &JsString, value: &JsValue) -> io::Result<()> {
+    if let Some(relayed) = value.get("relayed") {
+        return relay::receive(recipient, relayed);
+    }
     let mail: Mail = js_json::from_value(value).map_err(io::Error::other)?;
     if mail.recipient_session_id != *recipient || mail.sender_session_id.is_empty() {
         return Err(io::Error::other("Wrong project mailbox address"));
     }
-    enqueue(control_db_path().map_err(io::Error::other)?, "host", mail)
+    enqueue(control_db_path().map_err(io::Error::other)?, "host", mail, None)
 }
 
 fn host_main(state: &ServerState, id: &JsString) -> bool {
@@ -131,7 +153,7 @@ fn live_main(worker: &crate::cli::server_command::Worker, id: &JsString) -> bool
     registered && running && !worker.tool_session
 }
 
-fn enqueue(db: JsString, project: &str, mail: Mail) -> io::Result<()> {
+fn enqueue(db: JsString, project: &str, mail: Mail, recipient_host: Option<JsString>) -> io::Result<()> {
     if mail.body.trim().is_empty() {
         return Err(io::Error::other("Empty project message"));
     }
@@ -144,7 +166,7 @@ fn enqueue(db: JsString, project: &str, mail: Mail) -> io::Result<()> {
         message["threadId"] = js_json::JsValue::String(thread);
     }
     let input = EnqueueStoredRuntimeMailboxMessageInput {
-        recipient_host: None,
+        recipient_host,
         sender: RuntimeMailboxAddress {
             session_id: mail.sender_session_id,
             agent_id: None,
@@ -198,7 +220,7 @@ mod tests {
             body: "ready\nnow".into(),
             thread_id: None,
         };
-        enqueue(db.clone(), "world-of-osso", mail).unwrap();
+        enqueue(db.clone(), "world-of-osso", mail, None).unwrap();
         let messages = take_runtime_mailbox_messages_for_delivery(&db, &recipient, |_| Ok(true), 2).unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0].sender.session_id, "original");

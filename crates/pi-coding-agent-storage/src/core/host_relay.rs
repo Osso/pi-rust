@@ -200,7 +200,7 @@ impl RelayState {
         Ok(())
     }
 
-    fn receive(&mut self, value: &JsValue) {
+    fn receive(&mut self, value: &JsValue, wake_main: &dyn Fn(&JsString) -> bool) {
         if self.paused() {
             return;
         }
@@ -209,7 +209,7 @@ impl RelayState {
             Err(error) => return self.report_frame_failure("frame parse", error),
         };
         let step = frame.step();
-        if let Err(error) = self.receive_frame(frame) {
+        if let Err(error) = self.receive_frame(frame, wake_main) {
             self.report_frame_failure(step, error);
         }
     }
@@ -221,7 +221,11 @@ impl RelayState {
         self.report_failure(step, &error);
     }
 
-    fn receive_frame(&mut self, frame: RelayFrame) -> Result<(), ControlDbError> {
+    fn receive_frame(
+        &mut self,
+        frame: RelayFrame,
+        wake_main: &dyn Fn(&JsString) -> bool,
+    ) -> Result<(), ControlDbError> {
         let options = &self.options;
         let RelayRoute::Host(role) = options.route else {
             return self.receive_federation_frame(frame);
@@ -229,7 +233,14 @@ impl RelayState {
         match frame {
             RelayFrame::Mailbox(message) => {
                 check_mailbox_route(&message, options, role)?;
-                import_relay_mailbox(&options.control_db_path, &options.peer, &message, &options.host)?;
+                import_mailbox(
+                    &options.control_db_path,
+                    &options.peer,
+                    &message,
+                    &options.host,
+                    MailboxLinkKind::Host,
+                    wake_main,
+                )?;
                 (options.send)(RelayFrame::Ack {
                     kind: "mailbox".into(),
                     id: message.seq,
@@ -445,7 +456,11 @@ pub struct HostRelay {
 
 impl HostRelay {
     pub fn receive(&self, value: &JsValue) {
-        self.state.lock().receive(value);
+        self.receive_with_main_wake(value, &|_| false);
+    }
+
+    pub fn receive_with_main_wake(&self, value: &JsValue, wake_main: &dyn Fn(&JsString) -> bool) {
+        self.state.lock().receive(value, wake_main);
     }
 
     pub fn stop(&self) {

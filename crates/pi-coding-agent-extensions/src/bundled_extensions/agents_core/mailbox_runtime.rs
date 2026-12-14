@@ -649,7 +649,7 @@ fn register_send_agent_message_tool(
     pi.register_tool(tool_definition(
         "send_agent_message",
         "Send Agent Message",
-        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. From a managed project, contact a running project or host main by session ID without toHost or file references. Supply the complete message in body; assistant narration and reasoning are never read.",
+        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. For managed main-to-main mail, omit toHost only on the same host. Do not attach files. Supply the complete message in body; assistant narration and reasoning are never read.",
         Some(vec![
             OUTGOING_BODY_GUIDELINE.into(),
             "For a cross-host reply, use the sender's hostname as toHost plus its session ID as toSessionId. Never infer host ownership from a session ID.".into(),

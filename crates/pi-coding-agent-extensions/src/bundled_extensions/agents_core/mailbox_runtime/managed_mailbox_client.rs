@@ -1,4 +1,4 @@
-//! Local main-to-main text routed by the daemon that owns the project workers.
+//! Main-to-main text routed by the daemon that owns the project workers.
 use super::*;
 use crate::core::extensions::types::WorkerRpc;
 use crate::core::tools::list_sessions::project;
@@ -11,15 +11,17 @@ pub(super) async fn route(
     let Some(id) = params.to_session_id.as_ref() else {
         return Ok(false);
     };
-    if params.to_host.is_some() || params.to_agent_id != MAIN_THREAD_AGENT_ID {
+    if params.to_agent_id != MAIN_THREAD_AGENT_ID {
         return Ok(false);
     }
     if sender.is_none_or(|s| s != MAIN_THREAD_AGENT_ID) || ctx.control_db_path()?.is_none() {
         return Ok(false);
     }
-    let live = project::running(ctx.worker_rpc()?.as_ref())
-        .await
-        .map_err(HandlerError::new)?;
+    let rpc = ctx.worker_rpc()?;
+    if params.to_host.is_some() {
+        return Ok(rpc.is_some() && super::super::session_message_route::is_remote_session_message(params));
+    }
+    let live = project::running(rpc.as_ref()).await.map_err(HandlerError::new)?;
     Ok(live.iter().any(|entry| entry.session_id == *id))
 }
 
@@ -39,6 +41,9 @@ pub(super) async fn deliver(
     let sender = current_message_sender_agent(store, Some(ctx))?;
     let rpc = ctx.worker_rpc()?;
     let mut payload = json!({"recipientSessionId":recipient,"body":params.message});
+    if let Some(host) = &params.to_host {
+        payload["toHost"] = Value::String(host.clone());
+    }
     if let Some(thread) = &params.thread_id {
         payload["threadId"] = Value::String(thread.clone());
     }
@@ -52,7 +57,7 @@ pub(super) async fn deliver(
         ));
     }
     Ok(tool_result(
-        session_message_sent_text(params, recipient, false),
+        session_message_sent_text(params, recipient, params.to_host.is_some()),
         json!({"agent":sender,"message":record}),
     ))
 }

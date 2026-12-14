@@ -438,6 +438,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         tool_session: false,
         tool_owner: None,
         project_worker: false,
+        project_inbox: None,
         request_queue: None,
         project_model: None,
         project_agents: Default::default(),

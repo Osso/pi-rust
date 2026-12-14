@@ -251,7 +251,7 @@ fn dispatch_hub_object(
     let kind = body.get("type").and_then(JsValue::as_string).map(encode_node_utf8);
     match (kind.as_deref(), client_id) {
         (Some("link_hello_ack"), _) => acknowledge_hub_link(&body, link, writer, attempt),
-        (Some("relay"), _) => receive_hub_relay(body, link),
+        (Some("relay"), _) => receive_hub_relay(body, link, state),
         (Some("link_reply"), _) => {
             link.requester.receive(&JsValue::Object(body));
             ControlFlow::Continue(())
@@ -281,9 +281,9 @@ fn acknowledge_hub_link(
     ControlFlow::Continue(())
 }
 
-fn receive_hub_relay(body: JsObject, link: &SpokeLinkState) -> ControlFlow<()> {
+fn receive_hub_relay(body: JsObject, link: &SpokeLinkState, state: &ServerState) -> ControlFlow<()> {
     if let Some(relay) = &link.relay {
-        relay.receive(&JsValue::Object(body));
+        relay.receive(&JsValue::Object(body), state);
     }
     ControlFlow::Continue(())
 }

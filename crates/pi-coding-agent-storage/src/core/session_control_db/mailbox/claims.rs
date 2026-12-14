@@ -416,6 +416,51 @@ fn persisted_process_identity_is_current(value: Option<&str>) -> bool {
     current.same_process(&persisted)
 }
 
+pub(crate) fn is_relay_main_text(data: &JsValue) -> bool {
+    data["kind"].as_string().is_some_and(|kind| kind == "message")
+        && data["senderHost"]
+            .as_string()
+            .is_some_and(|host| !host.units().contains(&u16::from(b'@')))
+        && data["senderAgentId"].is_null()
+        && data["recipientAgentId"].is_null()
+        && data["fromUser"].is_null()
+        && data["images"].as_array().is_none_or(|a| a.is_empty())
+        && data["fileRefs"].as_array().is_none_or(|a| a.is_empty())
+}
+
+/// The owning daemon transfers these rows to a registered main's private mailbox.
+pub fn read_pending_relay_text(
+    path: &JsString,
+    id: &JsString,
+) -> Result<Vec<super::super::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
+    let recipient = RuntimeMailboxAddress {
+        session_id: id.clone(),
+        agent_id: None,
+    };
+    with_control_db(path, |db| {
+        let rows =
+            read_canonical_mailbox_rows_for_recipient(db, &recipient, RuntimeMailboxMessageStatus::Pending, i64::MAX)?;
+        let mut pending = Vec::new();
+        for row in rows {
+            let data = JsValue::Object(parse_canonical_mailbox_payload(&row)?);
+            if !is_relay_main_text(&data) {
+                continue;
+            }
+            let mail = runtime_mailbox_message_from_canonical_row(&row, data.as_object().expect("mail object"))?;
+            pending.push(super::super::EnqueueStoredRuntimeMailboxMessageInput {
+                recipient_host: None,
+                recipient: mail.recipient,
+                sender: mail.sender,
+                kind: mail.kind,
+                store_ref: mail.store_ref,
+                message: data,
+                updated_at: None,
+            });
+        }
+        Ok(pending)
+    })
+}
+
 fn read_canonical_mailbox_rows_for_recipient(
     db: &Connection,
     recipient: &RuntimeMailboxAddress,

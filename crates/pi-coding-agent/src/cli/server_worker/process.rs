@@ -254,6 +254,7 @@ pub(super) fn build_worker_state(
         stderr,
         tool_session: false,
         project_worker: false,
+        project_inbox: None,
         request_queue: None,
         project_model: None,
         project_agents: Default::default(),

@@ -202,7 +202,7 @@ pub(super) fn dispatch_link_frame(
     match frame.get("type").and_then(JsValue::as_string) {
         Some(kind) if kind == "relay" => {
             if let Some(relay) = relay {
-                relay.receive(frame);
+                relay.receive(frame, state);
             }
         }
         Some(kind) if kind == "link_load" => receive_link_load(frame, state, token),

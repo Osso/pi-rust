@@ -290,6 +290,7 @@ pub struct Worker {
     pub tool_session: bool,
     /// The launcher owns this worker's private session state, not the hub database.
     pub project_worker: bool,
+    pub project_inbox: Option<tokio::sync::mpsc::Sender<()>>,
     pub request_queue: Option<WorkerRequestQueue>,
     pub project_model: Option<JsString>,
     pub project_agents: IndexMap<JsString, JsValue>,

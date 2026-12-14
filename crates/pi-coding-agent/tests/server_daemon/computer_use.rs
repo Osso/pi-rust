@@ -41,7 +41,10 @@ async fn check_permissions(project: bool) {
     hub.stop(&mut server).await;
 }
 
-async fn start_origin(hub: &RealDaemonFixture, project: bool) -> (tokio::process::Child, Client, serde_json::Value) {
+pub(super) async fn start_origin(
+    hub: &RealDaemonFixture,
+    project: bool,
+) -> (tokio::process::Child, Client, serde_json::Value) {
     hub.set_server_settings(json!({"hub":"origin","fileManagerPilot":project}));
     let mut cmd = hub.server_command();
     if project {
@@ -67,7 +70,7 @@ async fn start_origin(hub: &RealDaemonFixture, project: bool) -> (tokio::process
     (server, client, origin)
 }
 
-async fn start_target(
+pub(super) async fn start_target(
     hub: &RealDaemonFixture,
     target: &RealDaemonFixture,
     client: &mut Client,

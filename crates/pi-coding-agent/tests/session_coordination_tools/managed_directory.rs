@@ -66,6 +66,16 @@ async fn live_sibling_overrides_private_dead_row_for_list_and_send() {
         rx.try_recv().unwrap(),
         json!({"recipientSessionId":"sibling","body":"hello\nthere"})
     );
+    let remote = SendAgentMessageParams {
+        to_host: Some("aso".into()),
+        ..params
+    };
+    let result = send_agent_message(&store, &remote, Some(&ctx), None).await.unwrap();
+    assert_eq!(result.is_error, None);
+    assert_eq!(
+        rx.try_recv().unwrap(),
+        json!({"recipientSessionId":"sibling","body":"hello\nthere","toHost":"aso"})
+    );
     assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
 }
 

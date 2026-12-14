@@ -135,6 +135,8 @@ pub(super) fn install_started_worker(
             remember_owned_session(&owned_sessions_path()?, session_id, &worker.cwd)?;
         }
     }
+    #[cfg(target_os = "linux")]
+    crate::cli::server_daemon::project_mailbox::start_inbox(&worker, session_id);
     workers.shift_remove(reservation);
     workers.insert(session_id.clone(), Arc::clone(&worker));
     spawn_worker_ownership_cleanup(state, session_id.clone(), worker);
