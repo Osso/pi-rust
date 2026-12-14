@@ -79,7 +79,9 @@ def selected_node_directory():
 def private_environment(state, test_tools, node_directory=None):
     tool_directories = [str(tool.parent) for tool in test_tools]
     node_entries = [str(node_directory / "bin")] if node_directory else []
-    path_entries = [*node_entries, *tool_directories, "/usr/bin", "/bin", "/home/osso/.local/bin"]
+    path_entries = [*node_entries, *tool_directories, "/usr/bin", "/bin"]
+    if runner := shutil.which("pyrun-jsonl"):
+        path_entries.append(str(Path(runner).absolute().parent))
     environment = {
         "PATH": os.pathsep.join(path_entries),
         "HOME": str(state / "home"),
