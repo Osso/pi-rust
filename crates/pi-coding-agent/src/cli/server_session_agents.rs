@@ -100,6 +100,42 @@ impl ActiveAgentRow {
     }
 }
 
+/// Active-agent summary for a full `get_agents`/`agent_updated` record.
+///
+/// Only allowlisted fields cross this boundary; missing `id`/`lifecycle` and
+/// terminal (`completed`/`failed`/`aborted`) agents return `None`. Model is
+/// the summary string (`"<provider>/<modelId>"`), omitted when absent/empty.
+pub(crate) fn rpc_agent_summary(agent: &JsValue) -> Option<JsValue> {
+    fn string(owner: &JsValue, key: &str) -> Option<JsString> {
+        owner.get(key).and_then(JsValue::as_string).cloned()
+    }
+    let id = string(agent, "id")?;
+    let lifecycle = string(agent, "lifecycle")?;
+    if matches!(lifecycle.to_utf8_lossy().as_str(), "completed" | "failed" | "aborted") {
+        return None;
+    }
+    let current = agent.get("currentActivity").cloned().unwrap_or(JsValue::Null);
+    let last = agent.get("lastActivity").cloned().unwrap_or(JsValue::Null);
+    let model = agent.get("model").cloned().unwrap_or(JsValue::Null);
+    Some(
+        ActiveAgentRow {
+            session_path: JsString::default(),
+            id,
+            parent_id: string(agent, "parentId"),
+            display_name: string(agent, "displayName"),
+            agent_type: string(agent, "agentType"),
+            lifecycle,
+            phase: string(&current, "phase"),
+            tool_name: string(&current, "toolName"),
+            detail: string(&current, "detail"),
+            last_description: string(&last, "description"),
+            provider_id: string(&model, "providerId"),
+            model_id: string(&model, "modelId"),
+        }
+        .summary(),
+    )
+}
+
 /// Non-terminal agents for the given session paths, in creation order; empty sessions are absent.
 pub fn read_active_session_agents(
     control_db_path: &JsString,
