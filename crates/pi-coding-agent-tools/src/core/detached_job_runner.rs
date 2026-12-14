@@ -454,7 +454,7 @@ fn launch_detached_bash_job(
     let computer_use = input
         .env
         .iter()
-        .any(|(key, value)| key == "PI_COMPUTER_USE" && value == "1");
+        .any(|(key, value)| key == crate::utils::shell::COMPUTER_USE_ENV && value == "1");
     let process_identity = crate::core::detached_bash_runner::launch_detached_bash_runner(
         &manifest_path,
         &options.owner_session_id,

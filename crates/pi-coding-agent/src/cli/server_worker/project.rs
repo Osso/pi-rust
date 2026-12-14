@@ -163,13 +163,21 @@ fn stopped_summaries() -> Result<Vec<JsObject>, ControlDbError> {
         .collect())
 }
 
-pub(super) fn mark_project_permission(summary: &mut JsObject) -> Result<(), ControlDbError> {
-    if let (Some(id), Some(path)) = (
-        summary.get("sessionId").and_then(JsValue::as_string),
-        summary.get("sessionPath").and_then(JsValue::as_string),
-    ) && crate::cli::server_computer_use_commands::project_permission(&control_db_path()?, id, path)?
-    {
-        summary.insert("computerUse".into(), JsValue::Bool(true));
+pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(), ControlDbError> {
+    if summaries.is_empty() {
+        return Ok(());
+    }
+    let enabled = list_session_computer_use(control_db_path()?)?
+        .into_iter()
+        .map(|s| (s.session_path, s.session_id))
+        .collect::<IndexMap<_, _>>();
+    for summary in summaries {
+        if let Some(path) = summary.get("sessionPath").and_then(JsValue::as_string)
+            && let Some(id) = enabled.get(path)
+            && summary.get("sessionId").and_then(JsValue::as_string) == Some(id)
+        {
+            summary.insert("computerUse".into(), JsValue::Bool(true));
+        }
     }
     Ok(())
 }
@@ -185,8 +193,5 @@ pub(super) fn append_project_workers(
             .and_then(JsValue::as_string)
             .is_some_and(|id| !workers.contains_key(id))
     }));
-    for summary in &mut summaries[start..] {
-        mark_project_permission(summary)?;
-    }
-    Ok(())
+    mark_project_permissions(&mut summaries[start..])
 }

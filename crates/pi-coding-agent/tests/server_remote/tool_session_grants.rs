@@ -21,14 +21,21 @@ const TOOL: &str = "inert_fixture";
 /// Both tests serve the one `server.sock` of this process; `cargo test` runs them on parallel threads.
 static SERVER_SOCKET: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+#[path = "../support/extensions.rs"]
+mod support;
+
 fn caller() -> (ExtensionContext, String) {
+    make_caller(false)
+}
+
+fn make_caller(child: bool) -> (ExtensionContext, String) {
     let manager = SessionManager::in_memory(Some(&CWD.into()), None).unwrap();
     let id = manager.get_session_id().to_utf8().unwrap();
     let settings = pi_js_compat::js_json!({"server":{"hub":server_host_id(), "hubCommand":[]}});
     let settings = SettingsManager::in_memory(settings.as_object().unwrap().clone(), Default::default());
     let auth = pi_coding_agent::core::auth_storage::AuthStorage::in_memory(JsObject::new());
     let models = pi_coding_agent::core::model_registry::ModelRegistry::in_memory(auth).unwrap();
-    let runner = ExtensionRunner::new(
+    let mut runner = ExtensionRunner::new(
         vec![],
         create_extension_runtime(),
         CWD,
@@ -36,6 +43,12 @@ fn caller() -> (ExtensionContext, String) {
         Arc::new(models),
         Some(Arc::new(Mutex::new(settings))),
     );
+    if child {
+        let mut actions = support::context_actions();
+        actions.get_multi_agent_agent_id = Some(Arc::new(|| Some("agent_7".into())));
+        actions.get_multi_agent_parent_session_id = Some(Arc::new(|| Some("origin-main".into())));
+        runner.bind_core(support::actions(), actions, None).unwrap();
+    }
     (runner.create_context(), id)
 }
 
@@ -143,6 +156,29 @@ async fn native_gap_remote_tool_sender_grant_only_on_fresh_start() {
     assert_connection(&fresh, &id, Some("synthetic-held"), &["fresh", "cached"]);
     assert_connection(&reopened, &id, None, &["no held grant"]);
     std::fs::remove_file(socket).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_child_identifies_the_running_grantee_on_remote_tool_start() {
+    let _socket = SERVER_SOCKET.lock().await;
+    let socket = socket_path().unwrap();
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    let listener = UnixListener::bind(&socket).unwrap();
+    let peer = tokio::spawn(async move { serve_connection(listener.accept().await.unwrap().0).await });
+    let (child, id) = make_caller(true);
+    let dir = std::env::var_os("PI_CODING_AGENT_DIR").unwrap();
+    let store = RemoteGrantStore::new(&dir);
+    store
+        .store_held_remote_grant("origin-main", &HOST.into(), &"child-test".into())
+        .unwrap();
+    store.copy_held_remote_grants("origin-main", &id).unwrap();
+    call_inert_tool(&child, "child").await;
+    stop_remote_tool_sessions().await;
+    let frames = tokio::time::timeout(TIMEOUT, peer).await.unwrap().unwrap();
+    std::fs::remove_file(socket).unwrap();
+    assert_eq!(frames[1]["caller"]["agentId"], "agent_7");
+    assert_eq!(frames[1]["caller"]["sessionId"], "origin-main");
+    assert_eq!(frames[1]["grant"], "child-test");
 }
 
 /// A host that restarted keeps answering the hub but has lost the cached tool worker.

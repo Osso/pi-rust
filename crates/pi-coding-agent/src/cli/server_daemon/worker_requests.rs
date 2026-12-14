@@ -58,24 +58,28 @@ fn registered_sender(state: &ServerState, source: &SharedWorker) -> io::Result<(
     Ok((id.clone(), project))
 }
 
+async fn check_worker_permission(state: &ServerState, source: &SharedWorker) -> io::Result<JsValue> {
+    let id = source.lock().expect("worker lock").session_id.clone();
+    let registered = crate::cli::server_command_handlers::find_worker(state, &id);
+    if id.is_empty() || !registered.is_some_and(|w| Arc::ptr_eq(&w, source)) {
+        return Ok(JsValue::Bool(false));
+    }
+    let project = source.lock().expect("worker lock").project_worker;
+    let allowed = if project {
+        crate::cli::server_computer_use_commands::running_permission(state, &id)
+    } else {
+        crate::cli::server_command_handlers::check_remote_input(state, source).await
+    }
+    .map_err(|e| io::Error::other(e.to_utf8_lossy().to_string()))?;
+    Ok(JsValue::Bool(allowed))
+}
+
 async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValue) -> io::Result<JsValue> {
     let method = frame["method"]
         .as_string()
         .ok_or_else(|| io::Error::other("Missing worker method"))?;
     if method == "computer_use" {
-        let id = source.lock().expect("worker lock").session_id.clone();
-        let registered = crate::cli::server_command_handlers::find_worker(state, &id);
-        if id.is_empty() || !registered.is_some_and(|w| Arc::ptr_eq(&w, source)) {
-            return Ok(JsValue::Bool(false));
-        }
-        let project = source.lock().expect("worker lock").project_worker;
-        let allowed = if project {
-            crate::cli::server_computer_use_commands::running_permission(state, &id)
-        } else {
-            crate::cli::server_command_handlers::check_remote_input(state, source).await
-        }
-        .map_err(|e| io::Error::other(e.to_utf8_lossy().to_string()))?;
-        return Ok(JsValue::Bool(allowed));
+        return check_worker_permission(state, source).await;
     }
     let (sender, project) = registered_sender(state, source)?;
     match method.to_utf8_lossy().as_str() {

@@ -80,7 +80,13 @@ pub(super) fn cached_tool_grant_allows_write(context: &CommandContext<'_>, worke
     if !via_hub_link || context.state.allow_remote_execution {
         return true;
     }
-    let hash = worker.lock().expect("worker state lock").remote_tool_grant_hash.clone();
+    let hash = {
+        let worker = worker.lock().expect("worker state lock");
+        if !worker.tool_session {
+            return true;
+        }
+        worker.remote_tool_grant_hash.clone()
+    };
     let Some(hash) = hash else {
         return true;
     };
@@ -178,22 +184,7 @@ pub(in crate::cli) async fn check_remote_input(state: &ServerState, worker: &Sha
     let Some(grantee) = store.issued_grantee(&hash).map_err(|e| e.to_string())? else {
         return Ok(false);
     };
-    let path = worker
-        .lock()
-        .expect("worker state lock")
-        .session_path
-        .clone()
-        .ok_or("Missing tool session path")?;
-    let db = control_db_path().map_err(|e| e.message().clone())?;
-    let caller = if worker.lock().expect("worker state lock").tool_session {
-        crate::core::session_control_db::tool_session_caller(&db, &path).map_err(|e| e.message().clone())?
-    } else {
-        crate::core::session_control_db::read_session_metadata(&db, &path)
-            .map_err(|e| e.message().clone())?
-            .filter(|row| row.is_subagent == Some(true))
-            .and_then(|row| row.parent_session_path)
-            .map(|p| encode_node_utf8(&p))
-    };
+    let caller = read_remote_caller(worker)?;
     let prefix = format!(
         "pi-host://{}/{}/",
         encode_node_utf8(&grantee.host_id),
@@ -202,6 +193,33 @@ pub(in crate::cli) async fn check_remote_input(state: &ServerState, worker: &Sha
     if !caller.is_some_and(|caller| caller.starts_with(&prefix)) {
         return Ok(false);
     }
+    Ok(query_origin(state, grantee, &hash).await? && store.is_issued_remote_grant_hash(&hash))
+}
+
+fn read_remote_caller(worker: &SharedWorker) -> Result<Option<String>, JsString> {
+    let (path, tool) = {
+        let worker = worker.lock().expect("worker state lock");
+        (
+            worker.session_path.clone().ok_or("Missing worker session path")?,
+            worker.tool_session,
+        )
+    };
+    let db = control_db_path().map_err(|e| e.message().clone())?;
+    if tool {
+        return crate::core::session_control_db::tool_session_caller(&db, &path).map_err(|e| e.message().clone());
+    }
+    let row = crate::core::session_control_db::read_session_metadata(&db, &path).map_err(|e| e.message().clone())?;
+    Ok(row
+        .filter(|row| row.is_subagent == Some(true))
+        .and_then(|row| row.parent_session_path)
+        .map(|p| encode_node_utf8(&p)))
+}
+
+async fn query_origin(
+    state: &ServerState,
+    grantee: crate::cli::server_remote_grants::Grantee,
+    hash: &str,
+) -> Result<bool, JsString> {
     let Some(hub) = state.hub_request.lock().expect("hub request lock").clone() else {
         return Ok(false);
     };
@@ -210,14 +228,13 @@ pub(in crate::cli) async fn check_remote_input(state: &ServerState, worker: &Sha
         ("hostId".into(), JsValue::String(grantee.host_id)),
         ("sessionId".into(), JsValue::String(grantee.session_id)),
         ("grantorHostId".into(), JsValue::String(server_host_id())),
-        ("grantHash".into(), JsValue::String(hash.clone().into())),
+        ("grantHash".into(), JsValue::String(hash.into())),
     ]);
     let reply = tokio::time::timeout(std::time::Duration::from_secs(5), hub.request(frame))
         .await
         .map_err(|_| JsString::from("Computer use permission check timed out"))?;
     Ok(reply.get("success") == Some(&JsValue::Bool(true))
-        && reply.get("data").and_then(|d| d.get("enabled")) == Some(&JsValue::Bool(true))
-        && store.is_issued_remote_grant_hash(&hash))
+        && reply.get("data").and_then(|d| d.get("enabled")) == Some(&JsValue::Bool(true)))
 }
 
 pub(super) async fn execute_session_rpc(

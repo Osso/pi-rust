@@ -298,14 +298,13 @@ pub(in crate::cli) fn read_configured_grant_store() -> Option<RemoteGrantStore> 
 pub(super) fn read_start_grant_hash(context: &CommandContext<'_>, tool_session: bool) -> Result<Option<String>, ()> {
     let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
     let remote_execution = tool_session || context.frame.contains_key("parent");
-    let requires_grant = via_hub_link && !context.state.allow_remote_execution && remote_execution;
     if !via_hub_link || !remote_execution {
         return Ok(None);
     }
     // The start frame carries a bearer token, not a verified grantee identity.
     let token = context.frame.get("grant").and_then(JsValue::as_string);
     let hash = read_configured_grant_store().and_then(|store| store.find_issued_remote_grant_hash(token));
-    if requires_grant && hash.is_none() {
+    if !context.state.allow_remote_execution && hash.is_none() {
         return Err(());
     }
     Ok(hash)
@@ -341,22 +340,7 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
         return Ok(());
     };
     let worker = start_requested_worker(context, &request, tool_session).await?;
-    {
-        let mut row = worker.lock().expect("worker state lock");
-        row.remote_tool_grant_hash = grant_hash;
-        if request.subagent_of.is_some() && !tool_session && !row.project_worker {
-            row.request_queue =
-                context
-                    .state
-                    .worker_requests
-                    .clone()
-                    .map(|sender| crate::cli::server_command::WorkerRequestQueue {
-                        source: Arc::downgrade(&worker),
-                        sender,
-                        hub_cleanup: None,
-                    });
-        }
-    }
+    bind_remote_grant(context.state, &worker, request.subagent_of.is_some(), grant_hash);
     // A remote tool may receive per-call authorization, never a permanent local permission.
     let identity = ServerSessionIdentity {
         root_ref: request.root_ref.as_deref(),
@@ -373,6 +357,19 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
         worker.lock().expect("worker state lock").tool_owner = read_tool_owner(context.frame);
     }
     respond_started_session(context, &session_id)
+}
+
+fn bind_remote_grant(state: &ServerState, worker: &SharedWorker, child: bool, hash: Option<String>) {
+    use crate::cli::server_command::WorkerRequestQueue;
+    let mut row = worker.lock().expect("worker state lock");
+    row.remote_tool_grant_hash = hash;
+    if child && !row.tool_session && !row.project_worker {
+        row.request_queue = state.worker_requests.clone().map(|sender| WorkerRequestQueue {
+            source: Arc::downgrade(worker),
+            sender,
+            hub_cleanup: None,
+        });
+    }
 }
 
 /// Launches the worker for a validated start, with the executable a resumed session last ran.

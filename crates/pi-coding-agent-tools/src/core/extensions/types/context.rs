@@ -408,11 +408,10 @@ impl ExtensionContext {
         if let Some(enabled) = worker_computer_use().await? {
             return Ok(enabled);
         }
-        let enabled = self
+        Ok(self
             .session_manager()?
             .is_computer_use_enabled()
-            .map_err(pi_ai::request::CallbackError::from)?;
-        Ok(enabled)
+            .map_err(pi_ai::request::CallbackError::from)?)
     }
 
     pub fn worker_rpc(&self) -> Result<Option<WorkerRpc>, HandlerError> {

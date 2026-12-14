@@ -135,7 +135,12 @@ async fn check_matrix(
 }
 
 fn permission_rpc(session: &serde_json::Value, host_id: Option<&str>) -> serde_json::Value {
-    let mut rpc = json!({"type":"session_rpc","id":"rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
+    let probe = "print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))";
+    let mut rpc = json!({
+        "type":"session_rpc", "id":"rpc", "sessionId":session["sessionId"],
+        "runtimeInstanceId":session["runtimeInstanceId"],
+        "command":{"type":"call_tool","toolName":"pyrun_eval","params":{"code":probe}}
+    });
     if let Some(host) = host_id {
         rpc["hostId"] = json!(host);
     }

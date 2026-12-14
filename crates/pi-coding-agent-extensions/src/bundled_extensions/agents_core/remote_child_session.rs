@@ -509,7 +509,11 @@ async fn start_remote_child(
     input: &ChildAgentDispatchInput,
 ) -> Result<JsString, JsString> {
     let session = input.ctx.session_manager().map_err(|error| error.message)?;
-    let parent_session_id = session.get_session_id();
+    let parent_session_id = input
+        .ctx
+        .multi_agent_parent_session_id()
+        .map_err(|e| e.message)?
+        .unwrap_or_else(|| session.get_session_id());
     let root_ref = session
         .get_session_root_ref()
         .map_err(|error| error.message().clone())?;

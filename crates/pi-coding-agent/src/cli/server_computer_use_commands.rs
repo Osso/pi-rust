@@ -55,7 +55,7 @@ pub(super) fn running_permission(
     crate::core::session_control_db::read_session_computer_use(db, path).map_err(|e| e.message().clone())
 }
 
-pub(super) fn project_permission(
+fn project_permission(
     db: &JsString,
     id: &JsString,
     path: &JsString,

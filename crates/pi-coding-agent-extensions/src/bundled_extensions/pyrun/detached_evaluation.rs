@@ -197,7 +197,7 @@ fn launch_foreground_pyrun_runner(
         .runner_options
         .env
         .as_ref()
-        .is_some_and(|env| env.iter().any(|(key, value)| key == "PI_COMPUTER_USE" && value == "1"));
+        .is_some_and(|env| env.contains_key(crate::utils::shell::COMPUTER_USE_ENV));
     let process_identity = launch_detached_pyrun_runner(&manifest_path, &session_id, computer_use, None)?;
     let launched = LaunchedRunner {
         manifest_path,

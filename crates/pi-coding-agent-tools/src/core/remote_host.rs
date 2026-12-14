@@ -410,8 +410,10 @@ fn nonempty_session_field<'a>(session: Option<&'a JsValue>, key: &str) -> Option
 }
 
 /// The calling agent, so the remote host can mail it when a detached job finishes.
-fn tool_session_caller(key: &CacheKey) -> JsValue {
-    pi_js_compat::js_json!({"hostId":server_host_id(),"sessionId":key.session_id,"agentId":key.agent_id})
+fn tool_session_caller(ctx: &ExtensionContext, key: &CacheKey) -> Result<JsValue, JsString> {
+    let parent = ctx.multi_agent_parent_session_id().map_err(|e| e.message)?;
+    let session_id = parent.as_ref().unwrap_or(&key.session_id);
+    Ok(pi_js_compat::js_json!({"hostId":server_host_id(),"sessionId":session_id,"agentId":key.agent_id}))
 }
 
 fn is_worker_hub(ctx: &ExtensionContext) -> Result<bool, JsString> {
@@ -430,7 +432,7 @@ async fn start_remote_tool_session(
         .get_session_root_ref()
         .map_err(|error| error.message().clone())?;
     let mut fields = pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true,"rootRef":root_ref});
-    fields["caller"] = tool_session_caller(key);
+    fields["caller"] = tool_session_caller(ctx, key)?;
     if cfg!(target_os = "linux") && !is_worker_hub(ctx)? {
         fields["toolOwner"] = current_tool_owner()?;
     }
