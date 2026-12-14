@@ -71,6 +71,9 @@ fn invalid_attach_params_error(params: &AttachSessionAgentParams) -> Option<Agen
     {
         return Some(attach_error(error.message().clone(), None));
     }
+    if params.agent_type.as_ref().is_some_and(is_foreman) {
+        return Some(attach_error(FOREMAN_ATTACH_ERROR, None));
+    }
     None
 }
 

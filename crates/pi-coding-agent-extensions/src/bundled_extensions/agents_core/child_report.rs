@@ -19,6 +19,10 @@ pub fn has_current_child_report<'a>(messages: impl IntoIterator<Item = &'a Agent
     if has_public_assistant_text(messages.iter().copied()) {
         return true;
     }
+    has_parent_report(messages)
+}
+
+fn has_parent_report<'a>(messages: impl IntoIterator<Item = &'a AgentMessage>) -> bool {
     let mut parent_report_calls = HashSet::new();
     for message in messages {
         match message {
@@ -73,10 +77,36 @@ fn is_successful_parent_report(details: Option<&JsValue>) -> bool {
     )
 }
 
-pub fn create_child_end_turn_tool_definition() -> ToolDefinition {
-    let mut definition = crate::core::tools::end_turn::create_end_turn_tool_definition_for_scope(
-        crate::core::tools::end_turn::EndTurnScope::Child,
+const FOREMAN_GUIDELINE: &str = "You are a foreman. The parent's spawn prompt is your goal, including its scope, completion criteria and verification. Within that scope you may push, merge, deploy and restart services. You may spawn any type except foreman. Keep working while you can. Use end_turn to wait for child results or mail. When complete or blocked, send evidence or the blocker via contact_parent before end_turn. Only the parent can finish your assignment with close_agent.";
+
+pub fn create_foreman_end_turn_tool_definition() -> ToolDefinition {
+    let mut definition = checked_end_turn(
+        can_wait_for_foreman_work,
+        "Continue the goal or send completion evidence or a blocker with contact_parent before end_turn.",
     );
+    definition.prompt_guidelines = Some(vec![FOREMAN_GUIDELINE.into()]);
+    definition
+}
+
+fn can_wait_for_foreman_work(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
+    if let (Some(store), Some(id)) = (ctx.multi_agent_store()?, ctx.multi_agent_agent_id()?)
+        && store
+            .list_active_agents()
+            .iter()
+            .any(|agent| agent.parent_id.as_ref() == Some(&id))
+    {
+        return Ok(true);
+    }
+    let branch = ctx.session_manager()?.get_branch(None);
+    let messages = find_messages_after_latest_user_prompt(&branch).unwrap_or_default();
+    let start = messages.iter().rposition(|message| {
+        matches!(message, AgentMessage::ToolResult(result) if result.tool_name == "end_turn" && !result.is_error)
+    }).map_or(0, |index| index + 1);
+    Ok(has_parent_report(&messages[start..]))
+}
+
+pub fn create_child_end_turn_tool_definition() -> ToolDefinition {
+    let mut definition = checked_end_turn(has_current_task_report, MISSING_CHILD_REPORT_ERROR);
     definition.description = JsString::join(
         [
             definition.description.clone(),
@@ -89,13 +119,20 @@ pub fn create_child_end_turn_tool_definition() -> ToolDefinition {
     guidelines.push(CHILD_REPORT_GUIDELINE.into());
     definition.prompt_guidelines = Some(guidelines);
 
-    let execute = Arc::clone(&definition.execute);
+    definition
+}
+
+fn checked_end_turn(ready: fn(&ExtensionContext) -> Result<bool, HandlerError>, error: &'static str) -> ToolDefinition {
+    let mut definition = crate::core::tools::end_turn::create_end_turn_tool_definition_for_scope(
+        crate::core::tools::end_turn::EndTurnScope::Child,
+    );
+    let execute = definition.execute;
     definition.execute = Arc::new(move |tool_call_id, params, signal, on_update, context| {
         let execute = Arc::clone(&execute);
         Box::pin(async move {
             let context = context.ok_or_else(|| HandlerError::new("end_turn requires an extension context"))?;
-            if !has_current_task_report(&context)? {
-                return Err(HandlerError::new(MISSING_CHILD_REPORT_ERROR));
+            if !ready(&context)? {
+                return Err(HandlerError::new(error));
             }
             execute(tool_call_id, params, signal, on_update, Some(context)).await
         })

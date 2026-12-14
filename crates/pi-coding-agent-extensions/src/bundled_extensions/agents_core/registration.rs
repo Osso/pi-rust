@@ -376,12 +376,13 @@ fn register_spawn_agent_tool(
     pi.register_tool(tool_definition(
         "spawn_agent",
         "Spawn Agent",
-        "Create a child agent record and optionally dispatch it through the multi-agent runtime on a pi server host.",
+        "Spawn a child agent locally or on a Pi server host. A local foreman owns the goal in its prompt until its parent calls close_agent.",
         Some(vec![
             "For read-only codebase research or exploration, prefer spawn_agent with agentType \"explore\".".into(),
-            "Child agents can only request one read-only \"explore\" consultation at a time. Omit parentId; the tool waits for the consultation to finish and the result arrives through the mailbox.".into(),
+            "Except for foremen, child agents can only request one read-only \"explore\" consultation at a time. Omit parentId; the tool waits for the consultation to finish and the result arrives through the mailbox.".into(),
             "In main sessions, context defaults to \"inherit\"; choose \"fresh\" explicitly for isolated work, verification, or falsification. Reviewer profiles default to fresh context. Set host to run the child on another pi server machine.".into(),
             "In main sessions, use agentType \"implement\" for scoped code changes, \"verifier\" for proof commands before completion, and \"reviewer\" for final code review or second opinions.".into(),
+            "A main session can spawn a local agentType \"foreman\". Within its goal, a foreman may push, merge, deploy, restart services and spawn any agent type except foreman. It reports to its parent and waits for mail after end_turn.".into(),
         ]),
         spawn_agent_schema(),
         Arc::new(move |tool_call_id, params, signal, _on_update, ctx| {

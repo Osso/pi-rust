@@ -21,7 +21,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 ### Admission and recovery
 
-- [x] The `spawn_agent` tool exposes the four prompt guidelines in order, with child-consultation limits and main-session-specific context/type defaults.
+- [x] The `spawn_agent` tool describes [foremen](foreman.md), ordinary child consultation limits and main-session context and type defaults.
 - [x] The `attach_session_agent` schema includes the specified descriptions for its `name`, `path`, and `sessionId` parameters.
 - [x] Explicit unknown profiles fail with frozen guidance before persistence admission. Child model metadata uses the configured or parent model and model-clamped configured effort, defaulting to medium independently of parent effort.
 - [x] A local `spawn_agent` whose profile names a model that the registry does not have fails with `spawn_agent: model <reference> from agent profile <type> was not found` (an error result) and creates no agent or session. It does not use the parent model (QA r145 EEC O1, user decision 2026-12-11; `agents_core_runtime::profile_model::spawn_agent_fails_when_the_profile_model_is_not_registered`).
@@ -54,7 +54,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 - [x] 2026-12-12 (user decision): Keep the read-only tool limit specific to child consultations. At spawn and reopen, a main session's `explore` child uses the configured profile. The built-in `explore` profile does not set a tool allowlist.
 
-- [x] Only an active, non-consultation child may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
+- [x] A [foreman](foreman.md) spawns ordinary children instead of consultations. Only an active, non-consultation child other than a foreman may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
 - [x] Each requester may have one starting or active consultation. Its `spawn_agent` call waits until the consultation dispatch settles; a later call is allowed after the consultation is terminal.
 - [x] A consultation defaults to fresh context, applies the pinned read-only tool allowlist, rejects forced write/process/delegation calls without side effects, and does not expand prompt templates.
 - [x] Persisted consultation markers survive restart. Completion coordination reaches the exact requester, while main `wait_agent` excludes consultation activity and terminal notices.

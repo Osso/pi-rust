@@ -16,10 +16,7 @@ pub(super) fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<
     if params.network_access.is_some() && params.host.is_some() {
         return Err(HandlerError::new(NETWORK_DISABLED_HOST_ERROR));
     }
-    let ConsultationAdmission {
-        parent_id: consultation_parent,
-        reservation: consultation_reservation,
-    } = reserve_consultation_admission(&input.store, &input.ctx, &params)?;
+    let consultation_reservation = admit_spawn(&input.store, &input.ctx, &mut params)?;
     if let Some(unavailable) = validate_spawn_availability(&input, &params) {
         return Ok(SpawnValidation::Error(Box::new(unavailable)));
     }
@@ -45,7 +42,6 @@ pub(super) fn validate_spawn_input(input: SpawnAgentRuntimeInput<'_>) -> Result<
         handles: input.handles,
         ownerships: input.ownerships,
         params,
-        consultation_parent,
         consultation_reservation,
         store: input.store,
         waiting_desktop_notifications: input.waiting_desktop_notifications,
@@ -113,47 +109,73 @@ fn validate_grant_host_access(grant: Option<&Value>, remote: bool) -> Result<(),
     Ok(())
 }
 
-fn reserve_consultation_admission(
+fn admit_spawn(
     store: &Arc<MultiAgentStore>,
     ctx: &ExtensionContext,
-    params: &SpawnAgentParams,
-) -> Result<ConsultationAdmission, HandlerError> {
-    let Some(parent_id) = require_consultation_parent(store, ctx, params)? else {
-        return Ok(ConsultationAdmission {
-            parent_id: None,
-            reservation: None,
-        });
+    params: &mut SpawnAgentParams,
+) -> Result<Option<ExploreConsultationReservation>, HandlerError> {
+    let Some(requester) = require_active_child_requester(store, ctx)? else {
+        validate_foreman_target(params)?;
+        return Ok(None);
     };
+    let reservation = if requester.agent_type == "foreman" {
+        validate_foreman_spawn(params, &requester)?;
+        None
+    } else {
+        validate_consultation_request(params, &requester)?;
+        Some(reserve_consultation(store, &requester.id)?)
+    };
+    params.parent_id = Some(requester.id);
+    Ok(reservation)
+}
+
+fn reserve_consultation(
+    store: &Arc<MultiAgentStore>,
+    parent_id: &JsString,
+) -> Result<ExploreConsultationReservation, HandlerError> {
     let active = store
         .list_active_agents()
         .into_iter()
-        .any(|agent| agent.parent_id.as_ref() == Some(&parent_id) && is_explore_consultation(&agent));
+        .any(|agent| agent.parent_id.as_ref() == Some(parent_id) && is_explore_consultation(&agent));
     if active {
         return Err(HandlerError::new(ACTIVE_EXPLORE_CONSULTATION_ERROR));
     }
-    let reservation = store
-        .reserve_explore_consultation(&parent_id)
+    store
+        .reserve_explore_consultation(parent_id)
         .map_err(|error| HandlerError::new(error.message))?
-        .ok_or_else(|| HandlerError::new(ACTIVE_EXPLORE_CONSULTATION_ERROR))?;
-    Ok(ConsultationAdmission {
-        parent_id: Some(parent_id),
-        reservation: Some(reservation),
-    })
+        .ok_or_else(|| HandlerError::new(ACTIVE_EXPLORE_CONSULTATION_ERROR))
 }
 
-fn require_consultation_parent(
-    store: &MultiAgentStore,
-    ctx: &ExtensionContext,
-    params: &SpawnAgentParams,
-) -> Result<Option<JsString>, HandlerError> {
-    let Some(parent) = require_active_consultation_parent(store, ctx)? else {
-        return Ok(None);
-    };
-    validate_consultation_request(params, &parent)?;
-    Ok(Some(parent.id))
+fn validate_foreman_spawn(params: &SpawnAgentParams, foreman: &AgentSnapshot) -> Result<(), HandlerError> {
+    if params.agent_type.as_ref().is_some_and(is_foreman) {
+        return Err(HandlerError::new(FOREMAN_SPAWN_TYPE_ERROR));
+    }
+    if params
+        .parent_id
+        .as_ref()
+        .is_some_and(|requested| requested != &foreman.id)
+    {
+        return Err(HandlerError::new(FOREMAN_PARENT_ERROR));
+    }
+    Ok(())
 }
 
-fn require_active_consultation_parent(
+/// A remote worker cannot act as an authoritative foreman, so a remote `foreman`
+/// spawn fails before anything launches; same-host `host` stays on the local path.
+fn validate_foreman_target(params: &SpawnAgentParams) -> Result<(), HandlerError> {
+    if !params.agent_type.as_ref().is_some_and(is_foreman) {
+        return Ok(());
+    }
+    if params.parent_id.as_ref().is_some_and(|id| id != "main") {
+        return Err(HandlerError::new("Only main sessions can own a foreman."));
+    }
+    if let Some(host) = &params.host {
+        return Err(HandlerError::new(JsString::from(FOREMAN_HOST_ERROR) + host));
+    }
+    Ok(())
+}
+
+fn require_active_child_requester(
     store: &MultiAgentStore,
     ctx: &ExtensionContext,
 ) -> Result<Option<AgentSnapshot>, HandlerError> {

@@ -268,6 +268,37 @@ async fn end_design_reports_the_exact_missing_api_key_error() {
 }
 
 #[tokio::test]
+async fn foreman_receives_goal_and_parent_reporting_guidance_and_can_answer_its_children() {
+    let env = test_env().await;
+    let captured = Arc::new(Captured::default());
+    let factory = create_production_child_agent_session_factory(child_options(&env, Arc::clone(&captured), None, None));
+    let mut agent = child_agent(&env, "agent_lead", "Lead");
+    agent.agent_type = "foreman".into();
+    factory
+        .call(child_input(&env, agent, SpawnContext::Fresh, "Build and verify"))
+        .await
+        .unwrap();
+    let options = captured.options.lock().unwrap();
+    let options = options.as_ref().unwrap();
+    let excluded = options.exclude_tools.as_ref().unwrap();
+    assert!(!excluded.iter().any(|name| name == "answer_question"));
+    for name in ["answer_user_question", "attach_session_agent", "manage_goal"] {
+        assert!(excluded.iter().any(|tool| tool == name));
+    }
+    let end = options
+        .custom_tool_definitions
+        .iter()
+        .find(|tool| tool.name == "end_turn")
+        .unwrap();
+    let guidance = end.prompt_guidelines.as_ref().unwrap();
+    assert!(
+        guidance
+            .iter()
+            .any(|line| line.contains("foreman") && line.contains("contact_parent") && line.contains("close_agent"))
+    );
+}
+
+#[tokio::test]
 async fn child_agent_tools_append_control_tools_in_order() {
     let env = test_env_with_settings(Some(json!({
         "agents": {

@@ -25,6 +25,13 @@ pub(super) fn default_agent_profile(name: &str) -> Option<AgentProfileSettings> 
             tools: None,
             implement_as: None,
         },
+        "foreman" => AgentProfileSettings {
+            context: Some(AgentProfileContext::Fresh),
+            model: None,
+            thinking_level: Some(AgentProfileThinkingLevel::Medium),
+            tools: None,
+            implement_as: None,
+        },
         "verifier" => AgentProfileSettings {
             context: None,
             model: Some("openai/gpt-5-mini".into()),

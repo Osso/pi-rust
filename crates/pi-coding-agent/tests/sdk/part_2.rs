@@ -400,7 +400,7 @@ async fn session_role_controls_spawn_agent_delegation_prompt() {
         assert_eq!(result.session.get_active_tool_names(), ["spawn_agent", "end_turn"]);
         let prompt = result.session.system_prompt();
         assert!(prompt.contains("agentType \"explore\""));
-        for agent in ["implement", "verifier", "documentation-update", "reviewer"] {
+        for agent in ["implement", "foreman", "verifier", "documentation-update", "reviewer"] {
             assert_eq!(prompt.contains(format!("agentType \"{agent}\"")), !child);
         }
         assert_eq!(prompt.contains("still use a verifier"), !child);

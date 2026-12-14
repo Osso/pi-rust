@@ -200,6 +200,10 @@ pub fn mark_explore_consultation(agent: &mut AgentSnapshot) {
     agent.extra.insert("exploreConsultation".into(), JsValue::Bool(true));
 }
 
+pub(super) fn is_foreman(agent_type: &JsString) -> bool {
+    agent_type.trim() == "foreman"
+}
+
 pub fn is_in_flight_lifecycle(lifecycle: AgentLifecycle) -> bool {
     is_active_lifecycle(lifecycle) && lifecycle != AgentLifecycle::WaitingForInput
 }

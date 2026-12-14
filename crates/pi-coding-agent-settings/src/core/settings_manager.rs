@@ -601,3 +601,19 @@ fn managed_agent_profiles_survive_reload_without_changing_private_settings() {
     );
     assert!(!managed.get_global_settings().contains_key("agents"));
 }
+
+#[cfg(test)]
+#[test]
+fn foreman_profile_uses_defaults_or_configured_settings() {
+    let manager = SettingsManager::in_memory(Settings::new(), Default::default());
+    let profile = manager
+        .get_agent_profile(&"foreman".into())
+        .expect("foreman default profile");
+    assert_eq!(profile["context"], pi_js_compat::js_json!("fresh"));
+    assert_eq!(profile["thinkingLevel"], pi_js_compat::js_json!("medium"));
+    assert!(profile.get("model").is_none());
+    let custom = pi_js_compat::js_json!({"model":"test/model", "thinkingLevel":"high", "context":"inherit"});
+    let settings = pi_js_compat::js_json!({"agents":{"foreman":custom}});
+    let manager = SettingsManager::in_memory(settings.as_object().unwrap().clone(), Default::default());
+    assert_eq!(manager.get_agent_profile(&"foreman".into()), Some(custom));
+}

@@ -526,9 +526,15 @@ async fn prompt_child_and_wait_for_descendants(
             return Err("Child recovery aborted".into());
         }
     }
-    active_session
-        .prompt(input.prompt.clone(), !is_explore_consultation(&input.running_agent))
-        .await?;
+    let foreman = input.running_agent.agent_type == "foreman";
+    let expand_templates = !foreman && !is_explore_consultation(&input.running_agent);
+    active_session.prompt(input.prompt.clone(), expand_templates).await?;
+    if foreman {
+        // The live session's mailbox starts subsequent turns, including child notifications.
+        // Only close or runtime shutdown releases this dispatch.
+        signal.wait().await;
+        return Ok(());
+    }
     settle_descendants_before_terminalization(&input.store, &input.running_agent.id, Some(&signal)).await?;
     Ok(())
 }
@@ -546,6 +552,13 @@ async fn complete_prompted_child_session(
         Some(restore_generation),
     )? {
         return Ok(cancelled);
+    }
+    if input.running_agent.agent_type == "foreman" {
+        // Shutdown without cancellation leaves the assignment available for recovery.
+        return Ok(input
+            .store
+            .get_agent(&input.running_agent.id)
+            .unwrap_or_else(|| input.running_agent.clone()));
     }
     drain_explore_consultation_results(&input.store, &input.running_agent.id, active_session).await?;
     loop {

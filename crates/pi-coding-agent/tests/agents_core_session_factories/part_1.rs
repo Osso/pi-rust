@@ -239,8 +239,19 @@ async fn child_end_turn_requires_a_current_task_report_then_uses_the_core_tool()
 #[tokio::test]
 async fn child_end_turn_accepts_successful_parent_delivery_without_assistant_text() {
     let env = test_env().await;
-    let definition = create_child_end_turn_tool_definition();
+    let foreman =
+        pi_coding_agent::bundled_extensions::agents_core::child_report::create_foreman_end_turn_tool_definition();
     append_user(&env.session_manager, "Current task");
+    let rejected = (foreman.execute)(
+        "idle".into(),
+        json!({"reason":"Done"}),
+        None,
+        None,
+        Some(env.session.extension_runner().create_context()),
+    )
+    .await
+    .unwrap_err();
+    assert!(rejected.message.contains("contact_parent"));
 
     let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux-1", "faux", 2.0);
     let arguments = json!({"body":"Current child report"})
@@ -272,16 +283,18 @@ async fn child_end_turn_accepts_successful_parent_delivery_without_assistant_tex
         .append_message(result)
         .expect("append parent delivery result");
 
-    let completed = (definition.execute)(
-        "end-after-parent-report".to_owned(),
-        json!({"reason":"Done"}),
-        None,
-        None,
-        Some(env.session.extension_runner().create_context()),
-    )
-    .await
-    .expect("a successful contact_parent report is sufficient for a child");
-    assert_eq!(completed.terminate, Some(true));
+    for definition in [create_child_end_turn_tool_definition(), foreman] {
+        let completed = (definition.execute)(
+            "end-after-parent-report".to_owned(),
+            json!({"reason":"Done"}),
+            None,
+            None,
+            Some(env.session.extension_runner().create_context()),
+        )
+        .await
+        .expect("a successful contact_parent report is sufficient for a child");
+        assert_eq!(completed.terminate, Some(true));
+    }
 }
 
 #[tokio::test]

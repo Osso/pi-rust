@@ -329,11 +329,19 @@ impl MultiAgentPiRequestHandler {
         if !is_child_runtime {
             self.mirror.bind(ctx)?;
         }
-        if is_child_runtime && is_supervisor_only_agent_request(&method) {
+        if is_child_runtime && is_supervisor_only_agent_request(&method) && !self.is_foreman_spawn(&method, ctx)? {
             return Err(HandlerError::new(CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE));
         }
         let params = request.get("params").cloned().unwrap_or(Value::Null);
         self.dispatch(&method, params, ctx, signal, active_tool_call_id).await
+    }
+
+    fn is_foreman_spawn(&self, method: &JsString, ctx: &ExtensionContext) -> Result<bool, HandlerError> {
+        Ok(method == "agents.spawn"
+            && ctx
+                .multi_agent_agent_id()?
+                .and_then(|id| self.runtime.store.get_agent(&id))
+                .is_some_and(|agent| agent.agent_type == "foreman"))
     }
 
     async fn dispatch(

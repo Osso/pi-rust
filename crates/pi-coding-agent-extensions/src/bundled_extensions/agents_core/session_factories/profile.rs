@@ -164,6 +164,7 @@ pub(super) fn resolve_child_agent_tools(agent: &AgentSnapshot, tools: Option<Vec
         tools
             .into_iter()
             .chain(CHILD_AGENT_CONTROL_TOOL_NAMES.iter().map(|name| (*name).to_owned()))
+            .chain((agent_type == "foreman").then(|| "answer_question".to_owned()))
             .chain((agent_type == "browser").then(|| "read".to_owned()))
             .collect::<indexmap::IndexSet<_>>()
             .into_iter()
@@ -175,8 +176,13 @@ fn create_child_tools(
     agent: &AgentSnapshot,
     options: &SharedProductionSessionOptions,
 ) -> Result<Vec<crate::core::extensions::types::ToolDefinition>, JsString> {
+    let end_turn = if agent.agent_type == "foreman" {
+        super::super::child_report::create_foreman_end_turn_tool_definition()
+    } else {
+        super::super::child_report::create_child_end_turn_tool_definition()
+    };
     let mut tools = vec![
-        super::super::child_report::create_child_end_turn_tool_definition(),
+        end_turn,
         crate::core::tools::search_current_session_history::create_search_parent_session_history_tool_definition(),
     ];
     if agent.agent_type == "browser" {

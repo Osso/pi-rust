@@ -1,0 +1,114 @@
+use super::*;
+use pi_coding_agent::bundled_extensions::agents_core::shared::is_explore_consultation;
+
+const TYPES: [&str; 6] = [
+    "browser",
+    "explore",
+    "implement",
+    "verifier",
+    "documentation-update",
+    "reviewer",
+];
+
+#[tokio::test]
+async fn foreman_spawns_all_profiles_as_ordinary_children_and_cannot_nest() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let handles = create_multi_agent_runtime_handles();
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let id = super::foreman_lifecycle::start_foreman(&store, &handles, &ctx).await;
+    let (_lead, lead) = test_context_with_store(&test, Some(store.clone()), Some(id.to_utf8().unwrap()), true).await;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let gate = release.clone();
+    let factory = ChildAgentSessionFactory::new(move |input| {
+        let mut session = FakeSession::new("done", Some(&input.agent.id.to_utf8().unwrap()));
+        session.prompt_gate = Some(gate.clone());
+        Box::pin(async move { Ok(Arc::new(session) as Arc<dyn ChildAgentSession>) })
+    });
+    let spawn = |params| {
+        spawn_agent(spawn_runtime_input(
+            store.clone(),
+            lead.clone(),
+            &handles,
+            factory.clone(),
+            params,
+        ))
+    };
+    for name in TYPES {
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            spawn(json!({"agentType":name, "prompt":"work"})),
+        )
+        .await
+        .expect("spawn must not wait for the child")
+        .unwrap();
+        let details = result.details.unwrap();
+        assert_eq!(details["dispatched"], json!(true));
+        let child_id = details["agent"]["id"].as_string().unwrap();
+        let child = store.get_agent(child_id).unwrap();
+        assert_eq!(child.agent_type, name);
+        assert_eq!(child.parent_id.as_ref(), Some(&id));
+        assert!(!is_explore_consultation(&child));
+        assert_ordinary_child_limits(&test, &store, child_id).await;
+    }
+    let nested = spawn(json!({"agentType":" foreman ", "prompt":"nest"}))
+        .await
+        .unwrap_err();
+    assert_eq!(nested.message, "Foreman agents cannot spawn another foreman.");
+    let spoof = spawn(json!({"agentType":"implement", "parentId":"main", "prompt":"work"}))
+        .await
+        .unwrap_err();
+    assert_eq!(spoof.message, "Spawned children must belong to the requesting agent.");
+    assert_eq!(store.list_descendants(&id).len(), TYPES.len());
+    tokio::task::yield_now().await;
+    release.notify_waiters();
+    tokio::task::yield_now().await;
+    cancel_agent(
+        &store,
+        &handles,
+        &CancelAgentParams {
+            agent_id: id,
+            reason: None,
+        },
+        &test.session_id,
+    )
+    .await
+    .unwrap();
+}
+
+async fn assert_ordinary_child_limits(test: &TestDir, store: &Arc<MultiAgentStore>, id: &JsString) {
+    let (_runner, ctx) = test_context_with_store(test, Some(store.clone()), Some(id.to_utf8().unwrap()), true).await;
+    for name in ["implement", "foreman"] {
+        let input = spawn_runtime_input(
+            store.clone(),
+            ctx.clone(),
+            &create_multi_agent_runtime_handles(),
+            fake_factory("unused", true),
+            json!({"agentType":name,"prompt":"work"}),
+        );
+        let error = spawn_agent(input).await.unwrap_err();
+        assert_eq!(error.message, "Child agents can only spawn explore consultations.");
+    }
+}
+
+#[tokio::test]
+async fn main_cannot_create_a_nested_or_remote_foreman() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let parent = seed_child(&store, &test, "worker", "worker-session");
+    for params in [
+        json!({"agentType":"foreman", "parentId":parent.id, "prompt":"nested"}),
+        json!({"agentType":"foreman", "host":"another-server", "prompt":"remote"}),
+    ] {
+        let input = spawn_runtime_input(
+            store.clone(),
+            ctx.clone(),
+            &create_multi_agent_runtime_handles(),
+            fake_factory("unused", true),
+            params,
+        );
+        assert!(spawn_agent(input).await.unwrap_err().message.contains("foreman"));
+    }
+    assert!(store.list_descendants(&parent.id).is_empty());
+}

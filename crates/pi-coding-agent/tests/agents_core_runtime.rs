@@ -209,6 +209,9 @@ mod network_access;
 #[path = "agents_core_runtime/tool_errors.rs"]
 mod tool_errors;
 
+#[path = "agents_core_runtime/foreman_lifecycle.rs"]
+mod foreman_lifecycle;
+
 #[path = "agents_core_runtime/profile_model.rs"]
 mod profile_model;
 
@@ -217,6 +220,9 @@ mod question_reopen;
 
 #[path = "agents_core_runtime/relocation_recovery.rs"]
 mod relocation_recovery;
+
+#[path = "agents_core_runtime/foreman_spawn.rs"]
+mod foreman_spawn;
 
 use support_1::*;
 use support_2::*;

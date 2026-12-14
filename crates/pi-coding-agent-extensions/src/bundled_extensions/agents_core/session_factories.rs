@@ -265,7 +265,7 @@ fn create_child_agent_session_options(
     Ok(CreateAgentSessionOptions {
         agent_dir: input.options.agent_dir.clone(),
         cwd: Some(input.agent.cwd.clone()),
-        exclude_tools: Some(child_excluded_tool_names()),
+        exclude_tools: Some(child_excluded_tool_names(&input.agent)),
         extension_factories,
         model: resolve_child_model(profile.model, &input.ctx)?,
         model_registry: Some((*input.ctx.model_registry().map_err(|error| error.message)?).clone()),
@@ -302,9 +302,10 @@ fn resolve_child_model(
     }
 }
 
-fn child_excluded_tool_names() -> Vec<String> {
+fn child_excluded_tool_names(agent: &AgentSnapshot) -> Vec<String> {
     CHILD_DISABLED_AGENT_TOOL_NAMES
         .iter()
+        .filter(|name| agent.agent_type != "foreman" || **name != "answer_question")
         .chain(SUPERVISOR_ONLY_TOOL_NAMES.iter())
         .chain([
             &"change_working_directory",

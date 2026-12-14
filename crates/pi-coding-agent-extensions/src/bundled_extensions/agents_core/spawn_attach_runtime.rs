@@ -36,7 +36,7 @@ use super::remote_child_session::{create_remote_attached_session_factory, create
 use super::session_factories::{spawn_prompt_validation_message, validate_goal_objective};
 use super::shared::{
     AttachedSessionFactory, CHILD_ORCHESTRATION_UNAVAILABLE_MESSAGE, ChildAgentDispatchInput, ChildAgentSession,
-    ChildAgentSessionFactory, SpawnContext, empty_agent, is_explore_consultation, is_in_flight_lifecycle,
+    ChildAgentSessionFactory, SpawnContext, empty_agent, is_explore_consultation, is_foreman, is_in_flight_lifecycle,
     mark_explore_consultation, trimmed_nonblank,
 };
 use super::tool_results::{error_tool_result, tool_result};
@@ -52,6 +52,10 @@ pub(super) const CRASH_RECOVERY_PROMPT: &str = "Continue the conversation from w
 const ACTIVE_EXPLORE_CONSULTATION_ERROR: &str = "This child already has an active explore consultation.";
 const EXPLORE_CONSULTATION_TYPE_ERROR: &str = "Child agents can only spawn explore consultations.";
 const EXPLORE_CONSULTATION_PARENT_ERROR: &str = "Explore consultations must belong to the requesting child.";
+const FOREMAN_SPAWN_TYPE_ERROR: &str = "Foreman agents cannot spawn another foreman.";
+const FOREMAN_PARENT_ERROR: &str = "Spawned children must belong to the requesting agent.";
+const FOREMAN_HOST_ERROR: &str = "spawn_agent agentType \"foreman\" is not supported with host=";
+const FOREMAN_ATTACH_ERROR: &str = "Use spawn_agent to give a foreman its goal.";
 const CLAUDE_BRIDGE_API: &str = "claude-bridge";
 const CLAUDE_BRIDGE_NETWORK_DISABLED_ERROR: &str =
     "spawn_agent networkAccess \"disabled\" is not supported with the claude-bridge model provider";
@@ -140,11 +144,6 @@ pub struct SpawnAgentRuntimeInput<'a> {
     pub _marker: std::marker::PhantomData<&'a ()>,
 }
 
-struct ConsultationAdmission {
-    parent_id: Option<JsString>,
-    reservation: Option<ExploreConsultationReservation>,
-}
-
 struct ValidSpawnInput {
     active_tool_call_id: Option<String>,
     signal: Option<AbortSignal>,
@@ -155,7 +154,6 @@ struct ValidSpawnInput {
     handles: Option<BackgroundSessionHandles>,
     ownerships: Arc<Mutex<HashMap<JsString, Arc<OwnedAgentRuntime>>>>,
     params: SpawnAgentParams,
-    consultation_parent: Option<JsString>,
     consultation_reservation: Option<ExploreConsultationReservation>,
     store: Arc<MultiAgentStore>,
     waiting_desktop_notifications: WaitingDesktopNotificationHandles,
@@ -210,15 +208,13 @@ pub async fn spawn_agent(input: SpawnAgentRuntimeInput<'_>) -> Result<AgentToolR
     };
     record_runtime_ownership(&valid, &committed);
     let (result, dispatched_agent_id) = dispatch_spawned_agent(&valid, committed);
-    drop(valid.consultation_reservation.take());
-    wait_for_consultation_dispatch(&valid, &dispatched_agent_id).await?;
+    if valid.consultation_reservation.take().is_some() {
+        wait_for_consultation_dispatch(&valid, &dispatched_agent_id).await?;
+    }
     Ok(result)
 }
 
 async fn wait_for_consultation_dispatch(input: &ValidSpawnInput, agent_id: &JsString) -> Result<(), HandlerError> {
-    if input.consultation_parent.is_none() {
-        return Ok(());
-    }
     let dispatch = input
         .dispatches
         .lock()
@@ -259,7 +255,7 @@ fn prepare_spawn(input: &ValidSpawnInput) -> Result<PrepareResult, HandlerError>
     let mut prepared = coordinator
         .prepare_child(&command)
         .map_err(|error| HandlerError::new(error.message()))?;
-    if input.consultation_parent.is_some() {
+    if input.consultation_reservation.is_some() {
         mark_explore_consultation(&mut prepared);
     }
     let context = resolve_spawn_context(input, &profile);
@@ -320,10 +316,7 @@ fn build_prepare_spawn_command(
     };
     Ok(PrepareChildCommandInput {
         spawn: SpawnAgent {
-            parent_id: input
-                .consultation_parent
-                .clone()
-                .or_else(|| input.params.parent_id.clone()),
+            parent_id: input.params.parent_id.clone(),
             display_name,
             agent_type,
             origin: None,
@@ -351,7 +344,7 @@ fn resolve_spawn_context(input: &ValidSpawnInput, profile: &ResolvedAgentProfile
         Some("fresh") => SpawnContext::Fresh,
         Some("inherit") => SpawnContext::Inherit,
         _ => profile.context.unwrap_or_else(|| {
-            if input.consultation_parent.is_some() {
+            if input.consultation_reservation.is_some() {
                 SpawnContext::Fresh
             } else {
                 SpawnContext::Inherit

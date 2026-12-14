@@ -105,6 +105,7 @@ fn delegation_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> 
     }
     if has_spawn_agent && !options.child_agent {
         guidelines.push("For scoped code changes, use spawn_agent with agentType \"implement\" unless the change is trivial or the user explicitly asks you not to delegate.".into());
+        guidelines.push("For a larger assignment, use spawn_agent with agentType \"foreman\". State the goal, scope, completion criteria, and verification in the prompt. Review its report and use close_agent to finish the assignment.".into());
         guidelines.push("Before claiming work is fixed, tested, passing, or complete, you must use spawn_agent with agentType \"verifier\" to run proof commands, unless the user explicitly asks you not to delegate.".into());
         guidelines.push("For code changes that affect user-facing behavior, public APIs, CLI output, configuration, specs, or changelog-worthy behavior, use spawn_agent with agentType \"documentation-update\" to audit and update relevant docs, specs, or changelogs before final completion.".into());
         guidelines.push("Documentation updates do not replace verification; still use a verifier before claiming work is fixed, tested, passing, or complete.".into());
