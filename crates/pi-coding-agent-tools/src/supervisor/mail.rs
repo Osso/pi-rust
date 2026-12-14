@@ -263,17 +263,41 @@ fn ingest_supervisor_request_message(
     control_db_path: &JsString,
     message: &RuntimeMailboxMessage,
 ) -> Result<bool, ControlDbError> {
-    let input = parse_supervisor_request_mail(message)?;
+    let message_id = &message.store_ref.message_id;
+    let body = parse_mail_body(message)?;
+    let (reply_to, route) = routed_reply_address(message, &body)?;
+    let kind = body.get("kind").ok_or_else(|| malformed_mail(message_id))?;
+    let payload = body
+        .get("payload")
+        .and_then(JsValue::as_object)
+        .ok_or_else(|| malformed_mail(message_id))?;
+    let project_id = required_string(&body, "projectId").map_err(|_| malformed_mail(message_id))?;
+    let deadline_at = required_string(&body, "deadlineAt")
+        .and_then(|value| value.to_utf8().map_err(|error| ControlDbError::new(error.to_string())))
+        .map_err(|_| malformed_mail(message_id))?;
+    if kind.as_string().is_some_and(|name| name == "goal_set_review") {
+        let reply = legacy_goal_set_reply(payload, &deadline_at, message_id)?;
+        send_supervisor_reply(control_db_path, &message.recipient.session_id, &route, &reply)?;
+        return Ok(true);
+    }
+    let input = PostSupervisorRequestInput {
+        sender_session_id: route.session_id,
+        project_id,
+        kind: js_json::from_value(kind).map_err(|_| malformed_mail(message_id))?,
+        payload: payload.clone(),
+        reply_to: Some(JsValue::Object(reply_to)),
+        deadline_at,
+    };
     post_supervisor_request(control_db_path, &input)?;
     notify_supervisor_request(control_db_path);
     Ok(true)
 }
 
-fn parse_supervisor_request_mail(
+fn routed_reply_address(
     message: &RuntimeMailboxMessage,
-) -> Result<PostSupervisorRequestInput, ControlDbError> {
+    body: &JsObject,
+) -> Result<(JsObject, SupervisorReplyRoute), ControlDbError> {
     let message_id = &message.store_ref.message_id;
-    let body = parse_mail_body(message)?;
     let mut reply_to = read_route_object(body.get("replyTo"), message_id)?;
     if let Some(host) = &message.sender_host {
         reply_to.insert("host".into(), JsValue::String(host.clone()));
@@ -281,25 +305,25 @@ fn parse_supervisor_request_mail(
         reply_to.shift_remove(&JsString::from("host"));
     }
     let route = parse_reply_route(&reply_to, message_id)?;
-    let kind_value = body.get("kind").ok_or_else(|| malformed_mail(message_id))?;
-    let kind: SupervisorRequestKind = js_json::from_value(kind_value).map_err(|_| malformed_mail(message_id))?;
-    let payload = body
-        .get("payload")
-        .and_then(JsValue::as_object)
-        .cloned()
-        .ok_or_else(|| malformed_mail(message_id))?;
-    let project_id = required_string(&body, "projectId").map_err(|_| malformed_mail(message_id))?;
-    let deadline_at = required_string(&body, "deadlineAt")
-        .and_then(|value| value.to_utf8().map_err(|error| ControlDbError::new(error.to_string())))
-        .map_err(|_| malformed_mail(message_id))?;
-    Ok(PostSupervisorRequestInput {
-        sender_session_id: route.session_id,
-        project_id,
-        kind,
-        payload,
-        reply_to: Some(JsValue::Object(reply_to)),
-        deadline_at,
-    })
+    Ok((reply_to, route))
+}
+
+/// Older peers wait for a `set` reply. Echo their proposal without submitting it for review.
+fn legacy_goal_set_reply(
+    payload: &JsObject,
+    deadline: &str,
+    message_id: &JsString,
+) -> Result<JsObject, ControlDbError> {
+    let objective = required_string(payload, "proposedObjective").map_err(|_| malformed_mail(message_id))?;
+    let response = if deadline <= crate::utils::iso_time::now_iso_string().as_str() {
+        pi_js_compat::js_json!({"kind": "error", "reason": "Supervisor request deadline expired"})
+    } else {
+        pi_js_compat::js_json!({"kind": "set", "objective": objective, "reason": "Goal-set review retired"})
+    };
+    Ok(JsObject::from([
+        ("requestKind".into(), JsValue::String("goal_set_review".into())),
+        ("response".into(), response),
+    ]))
 }
 
 fn read_local_answers(body: &JsObject, message_id: &JsString) -> Result<Option<JsObject>, ControlDbError> {

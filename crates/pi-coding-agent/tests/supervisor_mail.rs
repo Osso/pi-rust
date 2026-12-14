@@ -112,6 +112,109 @@ fn gap_supervisor_mail_cancellation_is_route_and_status_scoped() {
 }
 
 #[test]
+fn remote_legacy_goal_set_preserves_objective_and_leaves_question_claimable() {
+    assert_legacy_goal_set_reply(
+        "9999-12-31T23:59:59.999Z",
+        serde_json::json!({"kind":"set", "objective": LEGACY_OBJECTIVE, "reason":"Goal-set review retired"}),
+    );
+}
+
+#[test]
+fn expired_remote_legacy_goal_set_returns_deadline_error() {
+    assert_legacy_goal_set_reply(
+        "2000-01-01T00:00:00.000Z",
+        serde_json::json!({"kind":"error", "reason":"Supervisor request deadline expired"}),
+    );
+}
+
+const LEGACY_OBJECTIVE: &str = "  Preserve this objective.\nKeep  spacing.  ";
+
+fn assert_legacy_goal_set_reply(deadline: &str, expected: serde_json::Value) {
+    use pi_coding_agent::core::session_control_db::{SupervisorRequestKind, claim_next_supervisor_request};
+    use pi_coding_agent::supervisor::mail::ingest_supervisor_request_mail;
+
+    let directory = tempfile::tempdir().unwrap();
+    let sender = JsString::from(database(&directory, "sender.sqlite"));
+    let receiver = JsString::from(database(&directory, "receiver.sqlite"));
+    let sender_host = JsString::from("asker-host");
+    queue_legacy_then_question(&sender, deadline);
+    let mut mail = list_runtime_mailbox_messages(&sender).unwrap();
+    let [legacy, question] = mail.as_mut_slice() else {
+        panic!("expected a legacy request followed by a question");
+    };
+    legacy.sender_host = Some(sender_host.clone());
+    question.sender_host = Some(sender_host.clone());
+    assert!(ingest_supervisor_request_mail(&receiver, legacy).unwrap());
+    let review = claim_next_supervisor_request(&receiver, &"review".into()).unwrap();
+    assert!(review.is_none(), "legacy mail must not post a review");
+    assert_routed_legacy_reply(&receiver, &sender_host, &legacy.sender, expected);
+
+    assert!(ingest_supervisor_request_mail(&receiver, question).unwrap());
+    let claimed = claim_next_supervisor_request(&receiver, &"next".into())
+        .unwrap()
+        .unwrap();
+    assert_eq!(claimed.kind, SupervisorRequestKind::Question);
+    let route = claimed.reply_to.unwrap();
+    assert_eq!(route.get("requestId"), Some(&JsValue::String("question-8".into())));
+}
+
+fn queue_legacy_then_question(sender: &JsString, deadline: &str) {
+    use pi_coding_agent::core::supervisor_mail::queue_remote_supervisor_request;
+    use serde_json::json;
+
+    let queue = |id: &str, kind: &str, payload: serde_json::Value, deadline: &str| {
+        let request = JsValue::from(json!({
+            "senderSessionId":"asker", "projectId":"project", "kind":kind, "payload":payload,
+            "deadlineAt":deadline, "replyTo":{"sessionId":"asker", "agentId":"worker", "requestId":id}
+        }));
+        queue_remote_supervisor_request(
+            sender,
+            &"supervisor".into(),
+            &"peer-host".into(),
+            request.as_object().unwrap(),
+        )
+        .unwrap();
+    };
+    queue(
+        "legacy-7",
+        "goal_set_review",
+        json!({"proposedObjective":LEGACY_OBJECTIVE}),
+        deadline,
+    );
+    queue(
+        "question-8",
+        "question",
+        json!({"questions":[{"question":"Which format?"}]}),
+        "9999-12-31T23:59:59.999Z",
+    );
+}
+
+fn assert_routed_legacy_reply(
+    receiver: &JsString,
+    sender_host: &JsString,
+    sender: &RuntimeMailboxAddress,
+    expected: serde_json::Value,
+) {
+    use pi_coding_agent::core::host_relay_store::next_relay_mailbox;
+
+    let relay = next_relay_mailbox(receiver, sender_host, None)
+        .unwrap()
+        .expect("reply to remote asker");
+    let replies = list_runtime_mailbox_messages(receiver).unwrap();
+    assert_eq!(replies.len(), 1);
+    let reply = &replies[0];
+    assert_eq!(relay.message_id, reply.store_ref.message_id);
+    assert_eq!(&reply.recipient, sender);
+    let body = js_json::parse_lossless(&reply.body).unwrap();
+    assert_eq!(body.get("requestId"), Some(&JsValue::String("legacy-7".into())));
+    assert_eq!(
+        body.get("requestKind"),
+        Some(&JsValue::String("goal_set_review".into()))
+    );
+    assert_eq!(body.get("response"), Some(&JsValue::from(expected)));
+}
+
+#[test]
 fn gap_supervisor_mail_remote_cancel_preserves_local_answers() {
     use pi_coding_agent::core::session_control_db::{SupervisorRequestStatus, read_supervisor_request};
     use pi_coding_agent::supervisor::mail::{
