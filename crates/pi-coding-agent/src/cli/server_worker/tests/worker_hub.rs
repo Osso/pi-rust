@@ -227,137 +227,41 @@ async fn worker_hub_relay_injects_identity_grant_and_owner_and_refuses_unsafe_fr
 
     // The daemon resolves the held-grant store through the agent dir env.
     let _guard = AgentDirGuard::set(&agent_dir);
-    run_hub_scenario(&state, &spoke, root.path(), &agent_dir).await.unwrap();
+    run_hub_scenario(&state, &spoke, root.path(), &agent_dir).await;
 }
 
-async fn run_hub_scenario(
-    state: &Arc<ServerState>,
-    spoke: &FakeSpoke,
-    root: &Path,
-    agent_dir: &Path,
-) -> Result<(), String> {
+async fn run_hub_scenario(state: &Arc<ServerState>, spoke: &FakeSpoke, root: &Path, agent_dir: &Path) {
     let worker = launch(state, root, WORKER_SESSION);
 
     let opened = probe(&worker, "hub_open", js_json!({})).await;
-    assert_eq!(
-        opened["type"],
-        js_json!("worker_response"),
-        "{}",
-        stringify_lossless(&opened)
-    );
+    assert_eq!(opened["type"], js_json!("worker_response"));
     assert_eq!(opened["success"], js_json!(true), "{}", stringify_lossless(&opened));
     let channel = opened["data"]["channel"].as_string().unwrap().clone();
 
-    // No held grant: the spoke sees injected identity/owner but no grant, and refuses.
-    probe(
-        &worker,
-        "hub_frame",
-        hub_payload(channel.to_utf8_lossy().to_owned().as_str(), start_frame()),
-    )
-    .await;
-    let first_start = wait_for_spoke_frame(spoke, "start_session", 1).await;
-    assert!(
-        first_start.get("grant").is_none_or(|v| v.is_null()),
-        "{}",
-        stringify_lossless(&first_start)
-    );
-    assert_eq!(first_start["caller"]["hostId"], js_json!(local_host()));
-    assert_eq!(first_start["caller"]["sessionId"], js_json!(WORKER_SESSION));
-    assert_eq!(first_start["caller"]["agentId"], js_json!("main"));
-    assert_eq!(first_start["toolOwner"]["hostId"], js_json!(local_host()));
-    assert_eq!(first_start["toolOwner"]["process"]["pid"], js_json!(std::process::id()));
-    spoke_reply(
-        state,
-        spoke,
-        &first_start,
-        js_json!({"error":{"code":"remote_execution_refused","message":"refused"}}),
-        false,
-    );
-    let refused_event = hub_log_event(root, "start_session").await;
-    assert_eq!(
-        refused_event["frame"]["success"],
-        js_json!(false),
-        "{}",
-        stringify_lossless(&refused_event)
-    );
-
-    // Held grant: injected daemon-side on the next start; a forged caller still loses.
-    seed_held_grant(agent_dir, WORKER_SESSION, SPOKE, "held-token-for-worker");
-    probe(
-        &worker,
-        "hub_frame",
-        hub_payload(channel.to_utf8_lossy().to_owned().as_str(), start_frame()),
-    )
-    .await;
-    let second_start = wait_for_spoke_frame(spoke, "start_session", 2).await;
-    assert_eq!(second_start["grant"], js_json!("held-token-for-worker"));
-    assert_eq!(second_start["caller"]["sessionId"], js_json!(WORKER_SESSION));
-    spoke_reply(
-        state,
-        spoke,
-        &second_start,
-        js_json!({"session":{"sessionId":"remote-1","runtimeInstanceId":"rt-1"}}),
-        true,
-    );
-    let started_event = hub_log_event_nth(root, "start_session", 1).await;
-    assert_eq!(started_event["frame"]["success"], js_json!(true));
-
-    // attach + session_rpc to the recorded session flow through.
-    let attach =
-        js_json!({"type":"attach_session","id":"hub-2","hostId":SPOKE,"sessionId":"remote-1","mode":"control"});
-    probe(
-        &worker,
-        "hub_frame",
-        hub_payload(channel.to_utf8_lossy().to_owned().as_str(), attach),
-    )
-    .await;
-    let attach_frame = wait_for_spoke_frame(spoke, "attach_session", 1).await;
-    spoke_reply(
-        state,
-        spoke,
-        &attach_frame,
-        js_json!({"runtimeInstanceId":"rt-1"}),
-        true,
-    );
-
-    let rpc = js_json!({"type":"session_rpc","id":"hub-3","hostId":SPOKE,"sessionId":"remote-1","runtimeInstanceId":"rt-1",
-        "command":{"type":"call_tool","toolName":"pyrun_eval","params":{}}});
-    probe(
-        &worker,
-        "hub_frame",
-        hub_payload(channel.to_utf8_lossy().to_owned().as_str(), rpc),
-    )
-    .await;
-    let rpc_frame = wait_for_spoke_frame(spoke, "session_rpc", 1).await;
-    assert_eq!(rpc_frame["command"]["type"], js_json!("call_tool"));
-    spoke_reply(
-        state,
-        spoke,
-        &rpc_frame,
-        js_json!({"response":{"success":true,"data":{"result":"ok"}}}),
-        true,
-    );
-
-    let child = ChildRelay {
+    let relay = WorkerRelay {
         worker: &worker,
         channel: channel.to_utf8_lossy().to_owned(),
         state,
         spoke,
         root,
     };
-    child.start().await;
-    child.attach().await;
-    child.prompt_and_read_reply().await;
+    relay.refuse_ungranted_tool().await;
+    seed_held_grant(agent_dir, WORKER_SESSION, SPOKE, "held-token-for-worker");
+    relay.start_tool().await;
+    relay.attach_tool().await;
+    relay.call_tool().await;
+    relay.start_child().await;
+    relay.attach_child().await;
+    relay.prompt_and_read_reply().await;
     assert_refusals(&worker, &channel).await;
     assert_child_refusals(&worker, &channel).await;
 
     let closed = probe(&worker, "hub_close", js_json!({"channel": channel})).await;
     assert_eq!(closed["success"], js_json!(true), "{}", stringify_lossless(&closed));
-    stop_worker(worker).await;
-    Ok(())
+    stop_worker(worker).await
 }
 
-struct ChildRelay<'a> {
+struct WorkerRelay<'a> {
     worker: &'a SharedWorker,
     channel: String,
     state: &'a Arc<ServerState>,
@@ -365,7 +269,82 @@ struct ChildRelay<'a> {
     root: &'a Path,
 }
 
-impl ChildRelay<'_> {
+impl WorkerRelay<'_> {
+    async fn refuse_ungranted_tool(&self) {
+        // No held grant: the spoke sees injected identity/owner but no grant, and refuses.
+        probe(self.worker, "hub_frame", hub_payload(&self.channel, start_frame())).await;
+        let first_start = wait_for_spoke_frame(self.spoke, "start_session", 1).await;
+        assert!(
+            first_start.get("grant").is_none_or(|v| v.is_null()),
+            "{}",
+            stringify_lossless(&first_start)
+        );
+        assert_eq!(first_start["caller"]["hostId"], js_json!(local_host()));
+        assert_eq!(first_start["caller"]["sessionId"], js_json!(WORKER_SESSION));
+        assert_eq!(first_start["caller"]["agentId"], js_json!("main"));
+        assert_eq!(first_start["toolOwner"]["hostId"], js_json!(local_host()));
+        assert_eq!(first_start["toolOwner"]["process"]["pid"], js_json!(std::process::id()));
+        spoke_reply(
+            self.state,
+            self.spoke,
+            &first_start,
+            js_json!({"error":{"code":"remote_execution_refused","message":"refused"}}),
+            false,
+        );
+        let refused_event = hub_log_event(self.root, "start_session").await;
+        assert_eq!(
+            refused_event["frame"]["success"],
+            js_json!(false),
+            "{}",
+            stringify_lossless(&refused_event)
+        );
+    }
+
+    async fn start_tool(&self) {
+        probe(self.worker, "hub_frame", hub_payload(&self.channel, start_frame())).await;
+        let second_start = wait_for_spoke_frame(self.spoke, "start_session", 2).await;
+        assert_eq!(second_start["grant"], js_json!("held-token-for-worker"));
+        assert_eq!(second_start["caller"]["sessionId"], js_json!(WORKER_SESSION));
+        spoke_reply(
+            self.state,
+            self.spoke,
+            &second_start,
+            js_json!({"session":{"sessionId":"remote-1","runtimeInstanceId":"rt-1"}}),
+            true,
+        );
+        let started_event = hub_log_event_nth(self.root, "start_session", 1).await;
+        assert_eq!(started_event["frame"]["success"], js_json!(true));
+    }
+
+    async fn attach_tool(&self) {
+        let attach =
+            js_json!({"type":"attach_session","id":"hub-2","hostId":SPOKE,"sessionId":"remote-1","mode":"control"});
+        probe(self.worker, "hub_frame", hub_payload(&self.channel, attach)).await;
+        let attach_frame = wait_for_spoke_frame(self.spoke, "attach_session", 1).await;
+        spoke_reply(
+            self.state,
+            self.spoke,
+            &attach_frame,
+            js_json!({"runtimeInstanceId":"rt-1"}),
+            true,
+        );
+    }
+
+    async fn call_tool(&self) {
+        let rpc = js_json!({"type":"session_rpc","id":"hub-3","hostId":SPOKE,"sessionId":"remote-1","runtimeInstanceId":"rt-1",
+        "command":{"type":"call_tool","toolName":"pyrun_eval","params":{}}});
+        probe(self.worker, "hub_frame", hub_payload(&self.channel, rpc)).await;
+        let rpc_frame = wait_for_spoke_frame(self.spoke, "session_rpc", 1).await;
+        assert_eq!(rpc_frame["command"]["type"], js_json!("call_tool"));
+        spoke_reply(
+            self.state,
+            self.spoke,
+            &rpc_frame,
+            js_json!({"response":{"success":true,"data":{"result":"ok"}}}),
+            true,
+        );
+    }
+
     async fn send(&self, frame: JsValue) {
         let reply = probe(self.worker, "hub_frame", hub_payload(&self.channel, frame)).await;
         assert_ne!(
@@ -376,7 +355,7 @@ impl ChildRelay<'_> {
         );
     }
 
-    async fn start(&self) {
+    async fn start_child(&self) {
         let request = child_start_frame("child-start");
         self.send(request.clone()).await;
         let start = wait_for_spoke_frame(self.spoke, "start_session", 3).await;
@@ -392,7 +371,7 @@ impl ChildRelay<'_> {
         assert_eq!(event["frame"]["data"]["session"]["sessionId"], js_json!("child"));
     }
 
-    async fn attach(&self) {
+    async fn attach_child(&self) {
         self.send(
             js_json!({"type":"attach_session","id":"child-attach","hostId":SPOKE,"sessionId":"child","mode":"control"}),
         )
