@@ -72,6 +72,7 @@ async fn federation_tool_rejects_unlisted_and_malformed_addresses_without_queuei
             Some(&ctx),
             None,
         )
+        .await
         .unwrap();
         assert_eq!(result.is_error, Some(true), "{host}: {:?}", text(&result));
         assert!(store.list_mailbox_messages().unwrap().is_empty());
@@ -136,6 +137,7 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
         Some(&ctx),
         None,
     )
+    .await
     .unwrap();
     assert_eq!(empty.is_error, Some(true));
     assert!(list_runtime_mailbox_messages(&path).unwrap().is_empty());
@@ -161,6 +163,7 @@ async fn federation_tool_queues_allowlisted_address_and_normalizes_own_user() {
             Some(&ctx),
             None,
         )
+        .await
         .unwrap();
         assert_eq!(result.is_error, None);
         let link = if expected == "own-remote" {
@@ -197,6 +200,7 @@ async fn mailbox_delivers_to_child_session_and_records_outbound_message() {
         Some(&ctx),
         None,
     )
+    .await
     .expect("send");
     assert_eq!(text(&result), "Sent message to child in session child-session.");
     let details = result.details.expect("details");
@@ -253,6 +257,7 @@ async fn send_agent_message_rejects_completed_direct_child_without_queueing() {
             Some(&ctx),
             None,
         )
+        .await
         .expect("send result");
 
         assert_eq!(
@@ -302,6 +307,7 @@ async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delive
         Some(&ctx),
         None,
     )
+    .await
     .expect("offline main message");
     assert_eq!(text(&offline_result), "Sent message to session saved-session.");
     assert_eq!(offline_result.is_error, None);
@@ -324,7 +330,7 @@ async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delive
     )
     .unwrap();
 
-    assert_attached_child_rejects_main_routes(&store, &test, &ctx);
+    assert_attached_child_rejects_main_routes(&store, &test, &ctx).await;
 
     let child_body = JsString::from("Approval delivered through child ID");
     let child_result = send_agent_message(
@@ -340,6 +346,7 @@ async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delive
         Some(&ctx),
         None,
     )
+    .await
     .expect("child-addressed message");
     assert_eq!(text(&child_result), "Sent message to child.");
     assert_eq!(child_result.is_error, None);

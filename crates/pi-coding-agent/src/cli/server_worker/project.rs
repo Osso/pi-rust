@@ -70,6 +70,28 @@ pub(super) fn project_summary_for(workers: &IndexMap<JsString, SharedWorker>, id
     Some(summary)
 }
 
+pub(super) fn enqueue_request(worker: &Worker, frame: JsValue, bytes: usize) {
+    use crate::cli::server_command::WorkerRequest;
+    use crate::core::extensions::types::WORKER_REQUEST_CAP;
+    if !worker.project_worker {
+        return;
+    }
+    let Some(queue) = &worker.request_queue else { return };
+    let Some(source) = queue.source.upgrade() else { return };
+    let Some(id) = frame["id"].as_string().cloned() else {
+        return;
+    };
+    // Include the LF removed by the stdout reader. Never queue an oversized payload.
+    let request = WorkerRequest {
+        source,
+        id,
+        frame: (bytes < WORKER_REQUEST_CAP).then_some(frame),
+    };
+    if queue.sender.send(request).is_err() {
+        eprintln!("Worker request dispatcher closed");
+    }
+}
+
 // Apply snapshots and events in wire order, before waking the caller awaiting a reply.
 pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValue) {
     if kind == "agent_updated" {

@@ -282,7 +282,7 @@ pub(super) fn detached_child_parent_factory(
     })
 }
 
-pub(super) fn assert_attached_child_rejects_main_routes(
+pub(super) async fn assert_attached_child_rejects_main_routes(
     store: &Arc<MultiAgentStore>,
     test: &TestDir,
     ctx: &ExtensionContext,
@@ -301,6 +301,7 @@ pub(super) fn assert_attached_child_rejects_main_routes(
             Some(ctx),
             None,
         )
+        .await
         .expect("route error");
         assert_eq!(
             text(&result),

@@ -228,6 +228,7 @@ struct Inner {
     extension_footer_data: Mutex<Option<Arc<FooterDataProvider>>>,
     extension_mode: Mutex<ExtensionMode>,
     extension_control_db_path: Mutex<Option<JsString>>,
+    worker_rpc: Mutex<Option<WorkerRpc>>,
     extension_command_context_actions: Mutex<Option<ExtensionCommandContextActions>>,
     extension_abort_handler: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     extension_shutdown_handler: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
@@ -305,7 +306,7 @@ use crate::core::extensions::types::{
     SessionBeforeCompactEvent, SessionShutdownEvent, SessionStartEvent, SetThinkingLevelHandler,
     StreamingBehavior as ExtensionStreamingBehavior, ThinkingLevelSelectEvent, ToolExecutionEndEvent,
     ToolExecutionStartEvent, ToolExecutionUpdateEvent, ToolInfo as ExtensionToolInfo, TurnEndEvent, TurnStartEvent,
-    UserMessageContent, UserMessageDelivery,
+    UserMessageContent, UserMessageDelivery, WorkerRpc,
 };
 use crate::core::extensions::types::{ApprovalReviewerResult, ToolCallEvent, ToolCallEventResult};
 use crate::core::extensions::wrapper::{wrap_definition_tool, wrap_registered_tool};

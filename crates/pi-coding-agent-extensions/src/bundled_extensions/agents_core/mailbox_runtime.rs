@@ -76,7 +76,7 @@ fn mailbox_kind(kind: MailboxMessageKindValue) -> RuntimeMailboxMessageKind {
     }
 }
 
-pub fn send_agent_message(
+pub async fn send_agent_message(
     store: &Arc<MultiAgentStore>,
     params: &SendAgentMessageParams,
     ctx: Option<&ExtensionContext>,
@@ -89,13 +89,13 @@ pub fn send_agent_message(
         Err(reason) => return route_error_result(store, params, ctx, sender, reason),
     };
     let params = &params;
-    let db = ctx.map(ExtensionContext::control_db_path).transpose()?.flatten();
     #[cfg(target_os = "linux")]
     if let (Some(ctx), Some(recipient)) = (ctx, params.to_session_id.as_ref())
-        && managed_mailbox_client::route(params, sender.as_ref(), db.as_ref())?
+        && managed_mailbox_client::route(params, sender.as_ref(), ctx).await?
     {
-        return managed_mailbox_client::deliver(store, params, ctx, recipient);
+        return managed_mailbox_client::deliver(store, params, ctx, recipient).await;
     }
+    let db = ctx.map(ExtensionContext::control_db_path).transpose()?.flatten();
     if sender.is_some()
         && let Some(reason) = session_message_route_error(db.as_ref(), params)?
     {
@@ -105,14 +105,6 @@ pub fn send_agent_message(
         || (params.to_session_id.is_some() && is_main_runtime_target(&params.to_agent_id))
     {
         return send_main_runtime_session_message(store, params, ctx, on_session_message_sent);
-    }
-    if let Some(target_error) = validate_explicit_runtime_target(store, params, ctx)? {
-        return Ok(target_error);
-    }
-    if let Some(sender_id) = sender.as_ref()
-        && let Some(closed_child_error) = closed_direct_child_message_result(store, sender_id, params)
-    {
-        return Ok(closed_child_error);
     }
     send_agent_message_from_current_sender(store, params, ctx, on_session_message_sent)
 }
@@ -184,6 +176,9 @@ fn send_agent_message_from_current_sender(
     ctx: Option<&ExtensionContext>,
     on_session_message_sent: Option<&OnSessionMessageSent>,
 ) -> Result<AgentToolResult, HandlerError> {
+    if let Some(target_error) = validate_explicit_runtime_target(store, params, ctx)? {
+        return Ok(target_error);
+    }
     let Some(sender_id) = current_message_sender_id(ctx)? else {
         return Ok(error_tool_result(
             JsString::from("Could not send agent message to ")
@@ -195,6 +190,9 @@ fn send_agent_message_from_current_sender(
             }),
         ));
     };
+    if let Some(error) = closed_direct_child_message_result(store, &sender_id, params) {
+        return Ok(error);
+    }
     match send_mailbox_message_as(store, &sender_id, params)? {
         crate::core::multi_agent_store::MailboxMessageCommandResult::Ok { agent, message } => {
             deliver_sent_agent_message(store, &agent, &message, params, ctx, on_session_message_sent)
@@ -651,7 +649,7 @@ fn register_send_agent_message_tool(
     pi.register_tool(tool_definition(
         "send_agent_message",
         "Send Agent Message",
-        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. From a managed project, contact a running host main by session ID without toHost or file references. Supply the complete message in body; assistant narration and reasoning are never read.",
+        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. From a managed project, contact a running project or host main by session ID without toHost or file references. Supply the complete message in body; assistant narration and reasoning are never read.",
         Some(vec![
             OUTGOING_BODY_GUIDELINE.into(),
             "For a cross-host reply, use the sender's hostname as toHost plus its session ID as toSessionId. Never infer host ownership from a session ID.".into(),
@@ -663,7 +661,7 @@ fn register_send_agent_message_tool(
             Box::pin(async move {
                 let params: SendAgentMessageParams = js_json::from_value(&model_mailbox_params(params)?)
                     .map_err(|error| HandlerError::new(error.to_string()))?;
-                send_agent_message(&store, &params, ctx.as_ref(), callback.as_ref())
+                send_agent_message(&store, &params, ctx.as_ref(), callback.as_ref()).await
             })
         }),
     ))

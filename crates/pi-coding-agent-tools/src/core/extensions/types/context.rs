@@ -124,6 +124,7 @@ pub struct ExtensionContextState {
     pub(in crate::core::extensions) has_pending_messages_fn: Arc<dyn Fn() -> bool + Send + Sync>,
     pub(in crate::core::extensions) shutdown_handler: Arc<dyn Fn() + Send + Sync>,
     pub(in crate::core::extensions) restart_fn: RestartHandler,
+    pub(in crate::core::extensions) worker_rpc: Option<WorkerRpc>,
     pub(in crate::core::extensions) get_control_db_path_fn: Arc<dyn Fn() -> Option<JsString> + Send + Sync>,
     pub(in crate::core::extensions) get_context_usage_fn: Arc<dyn Fn() -> Option<ContextUsage> + Send + Sync>,
     pub(in crate::core::extensions) get_multi_agent_agent_id_fn: Arc<dyn Fn() -> Option<JsString> + Send + Sync>,
@@ -206,6 +207,7 @@ impl ExtensionContextState {
             has_pending_messages_fn: Arc::new(returns_false),
             shutdown_handler: Arc::new(do_nothing),
             restart_fn: Arc::new(|_| Box::pin(async { Ok(()) })),
+            worker_rpc: None,
             get_control_db_path_fn: Arc::new(returns_none),
             get_context_usage_fn: Arc::new(returns_none),
             get_multi_agent_agent_id_fn: Arc::new(returns_none),
@@ -408,6 +410,10 @@ impl ExtensionContext {
             .is_computer_use_enabled()
             .map_err(pi_ai::request::CallbackError::from)?;
         Ok(enabled)
+    }
+
+    pub fn worker_rpc(&self) -> Result<Option<WorkerRpc>, HandlerError> {
+        self.read(|state| state.worker_rpc.clone())
     }
 
     pub fn control_db_path(&self) -> Result<Option<JsString>, HandlerError> {
@@ -738,21 +744,5 @@ impl ExtensionCommandContext {
                 ..BuildSystemPromptOptions::default()
             },
         })
-    }
-}
-
-/// Fresh command-capable context bound to the replacement session.
-#[derive(Clone)]
-pub struct ReplacedSessionContext {
-    pub command: ExtensionCommandContext,
-    pub send_message: ReplacedSendMessageCallback,
-    pub send_user_message: ReplacedSendUserMessageCallback,
-}
-
-impl std::ops::Deref for ReplacedSessionContext {
-    type Target = ExtensionCommandContext;
-
-    fn deref(&self) -> &Self::Target {
-        &self.command
     }
 }

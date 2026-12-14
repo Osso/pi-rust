@@ -18,23 +18,26 @@ pub(super) async fn request(state: &ServerState, peer: UCred, value: JsValue) ->
         .map(JsString::to_utf8_lossy)
         .as_deref()
     {
-        Some("list") => Ok(pi_js_compat::js_json!({"ok":true,"sessions":directory(state)})),
+        Some("list") => Ok(pi_js_compat::js_json!({"ok":true,"sessions":directory(state, false)?})),
         Some("send") => {
             let mail: Mail = js_json::from_value(&JsValue::Object(fields)).map_err(io::Error::other)?;
-            forward(state, peer, mail).await?;
+            authenticate_sender(state, peer, &mail.sender_session_id)?;
+            forward(state, mail).await?;
             Ok(pi_js_compat::js_json!({"ok":true}))
         }
         _ => Err(io::Error::other("Unknown project mailbox request")),
     }
 }
 
-fn directory(state: &ServerState) -> Vec<SessionDirectoryEntry> {
+pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<Vec<SessionDirectoryEntry>> {
+    let supervisor = supervisor_session_id().map_err(io::Error::other)?;
     let workers = state.workers.lock().expect("workers lock");
-    workers
+    Ok(workers
         .iter()
         .filter_map(|(id, worker)| {
             let worker = worker.lock().expect("worker lock");
-            if !worker.project_worker || worker.tool_session || worker.session_id != *id || id.is_empty() {
+            let visible = include_hosts || worker.project_worker;
+            if !visible || !live_main(&worker, id) || supervisor.as_ref() == Some(id) {
                 return None;
             }
             Some(SessionDirectoryEntry {
@@ -55,32 +58,37 @@ fn directory(state: &ServerState) -> Vec<SessionDirectoryEntry> {
                 eligible_to_receive: true,
             })
         })
-        .collect()
+        .collect())
 }
 
-async fn forward(state: &ServerState, peer: UCred, mail: Mail) -> io::Result<()> {
+fn authenticate_sender(state: &ServerState, peer: UCred, id: &JsString) -> io::Result<()> {
     let pid = peer
         .pid()
         .and_then(|pid| u32::try_from(pid).ok())
         .ok_or_else(|| io::Error::other("Missing sender PID"))?;
-    let target = {
-        let workers = state.workers.lock().expect("workers lock");
-        let sender = workers.get(&mail.sender_session_id).is_some_and(|s| {
-            let s = s.lock().expect("worker lock");
-            !s.project_worker && !s.tool_session && s.pid == Some(pid) && s.session_id == mail.sender_session_id
-        });
-        if !sender {
-            return Err(io::Error::other("Unregistered host sender"));
-        }
-        workers
-            .get(&mail.recipient_session_id)
-            .cloned()
-            .ok_or_else(|| io::Error::other("Project session not running"))?
-    };
+    let workers = state.workers.lock().expect("workers lock");
+    let sender = workers.get(id).is_some_and(|worker| {
+        let worker = worker.lock().expect("worker lock");
+        !worker.project_worker && live_main(&worker, id) && worker.pid == Some(pid)
+    });
+    if !sender {
+        return Err(io::Error::other("Unregistered host sender"));
+    }
+    Ok(())
+}
+
+pub(super) async fn forward(state: &ServerState, mail: Mail) -> io::Result<()> {
+    let target = state
+        .workers
+        .lock()
+        .expect("workers lock")
+        .get(&mail.recipient_session_id)
+        .cloned()
+        .ok_or_else(recipient_missing)?;
     {
         let worker = target.lock().expect("worker lock");
-        if !worker.project_worker || worker.tool_session || worker.session_id != mail.recipient_session_id {
-            return Err(io::Error::other("Invalid project recipient"));
+        if !worker.project_worker || !live_main(&worker, &mail.recipient_session_id) {
+            return Err(recipient_missing());
         }
     }
     let command = pi_js_compat::js_json!({"type":"receive_project_mail","mail":mail});

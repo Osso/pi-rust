@@ -1,5 +1,6 @@
 //! The host control DB retains pre-move archives. Only the daemon owns live managed workers.
 use super::{JsString, JsValue, SessionDirectoryEntry, js_json};
+use crate::core::extensions::types::WorkerRpc;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -45,7 +46,14 @@ pub fn host_socket() -> Option<PathBuf> {
         .map(|p| p.with_file_name("project-models").join("mailbox.sock"))
 }
 
-pub fn running() -> Result<Vec<SessionDirectoryEntry>, JsString> {
+pub async fn running(rpc: Option<&WorkerRpc>) -> Result<Vec<SessionDirectoryEntry>, JsString> {
+    if let Some(rpc) = rpc {
+        let rows = rpc.request("mailbox_list", pi_js_compat::js_json!({})).await?;
+        return js_json::from_value(&rows).map_err(|e| JsString::from(e.to_string()));
+    }
+    if crate::config::is_project_worker() {
+        return Err("Project worker RPC is unavailable".into());
+    }
     let Some(path) = host_socket() else {
         return Ok(Vec::new());
     };
@@ -59,10 +67,12 @@ pub fn running() -> Result<Vec<SessionDirectoryEntry>, JsString> {
     js_json::from_value(entries).map_err(|e| JsString::from(e.to_string()))
 }
 
-pub(super) fn merge(mut local: Vec<SessionDirectoryEntry>) -> Result<Vec<SessionDirectoryEntry>, JsString> {
-    let projects = running()?;
-    let ids: std::collections::HashSet<_> = projects.iter().map(|p| &p.session_id).collect();
+pub(super) fn merge(
+    mut local: Vec<SessionDirectoryEntry>,
+    live: Vec<SessionDirectoryEntry>,
+) -> Vec<SessionDirectoryEntry> {
+    let ids: std::collections::HashSet<_> = live.iter().map(|row| &row.session_id).collect();
     local.retain(|row| !ids.contains(&row.session_id));
-    local.extend(projects);
-    Ok(local)
+    local.extend(live);
+    local
 }

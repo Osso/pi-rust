@@ -9,6 +9,7 @@ mod prompt;
 mod selectors;
 mod sessions;
 mod ui;
+mod worker;
 use prompt::start_prompt;
 use ui::*;
 
@@ -39,7 +40,7 @@ use crate::core::agent_session_runtime::{
 use crate::core::compaction::CompactionResult;
 use crate::core::extensions::types::{
     ExtensionError, ExtensionMode, ExtensionUiContext, ExtensionUiDialogOptions, ExtensionUiQuestion,
-    ExtensionUiQuestionsResult, ExtensionWidgetOptions, NotifyType, SwitchSessionCallback, ThemeSetResult,
+    ExtensionUiQuestionsResult, ExtensionWidgetOptions, NotifyType, SwitchSessionCallback, ThemeSetResult, WorkerRpc,
     WorkingIndicatorOptions,
 };
 use crate::core::footer_data_provider::ExtensionStatus;
@@ -89,6 +90,7 @@ struct RpcState {
     agent_subscription: Mutex<Option<AgentSubscription>>,
     extension_statuses: Mutex<JsObject>,
     dialogs: DialogBroker,
+    worker: Option<Arc<worker::WorkerBroker>>,
     shutdown_requested: AtomicBool,
     shutting_down: AtomicBool,
     shutdown_signal_seen: AtomicBool,
@@ -142,25 +144,20 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
 
     set_rebind_session(&state);
 
-    let (startup_input, mut receiver) = attach_stdin_reader(&state);
+    let (startup_input, mut receiver) = input::attach_stdin_reader(&state);
 
     rebind_session(&state).await?;
     forward_agent_updates(&state);
     let signal_tasks = register_signal_handlers(&state)?;
     startup_input.start()?;
 
-    let local = LocalSet::new();
-    local
+    LocalSet::new()
         .run_until(async {
             start_opened_session(&state.runtime);
             loop {
                 tokio::select! {
-                    line = receiver.recv() => {
-                        receive_rpc_line(&state, line).await;
-                    },
-                    _ = state.shutdown_wake.notified() => {
-                        check_shutdown_requested(&state).await;
-                    }
+                    line = receiver.recv() => receive_rpc_line(&state, line).await,
+                    _ = state.shutdown_wake.notified() => check_shutdown_requested(&state).await,
                 }
             }
         })
@@ -170,23 +167,6 @@ pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentC
         task.abort();
     }
     Ok(())
-}
-
-/// Reads stdin JSONL lines into the returned channel; startup input buffers them until it starts.
-fn attach_stdin_reader(
-    state: &Arc<RpcState>,
-) -> (Arc<input::StartupInput>, tokio::sync::mpsc::UnboundedReceiver<String>) {
-    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let startup_input = Arc::new(input::StartupInput::new(state.dialogs.clone(), sender));
-    let reader_input = Arc::clone(&startup_input);
-    let reader_end = Arc::clone(&startup_input);
-    let reader = attach_jsonl_line_reader_with_end(
-        tokio::io::stdin(),
-        move |line| reader_input.receive_line(line),
-        move || reader_end.end(),
-    );
-    *lock(&state.input) = Some(reader);
-    (startup_input, receiver)
 }
 
 fn create_rpc_state(runtime: AgentSessionRuntime, agents: Option<RpcAgentControls>) -> Arc<RpcState> {
@@ -202,6 +182,7 @@ fn create_rpc_state(runtime: AgentSessionRuntime, agents: Option<RpcAgentControl
         extension_statuses: Mutex::new(JsObject::new()),
         runtime,
         dialogs: DialogBroker::default(),
+        worker: worker::WorkerBroker::for_project(),
         shutdown_requested: AtomicBool::new(false),
         shutting_down: AtomicBool::new(false),
         shutdown_signal_seen: AtomicBool::new(false),
@@ -277,7 +258,10 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
         return;
     };
     if parsed.get("type").and_then(JsValue::as_string) == Some(&"extension_ui_response".into()) {
-        route_extension_ui_response(state, parsed);
+        state.dialogs.resolve(parsed);
+        return;
+    }
+    if state.worker.as_ref().is_some_and(|rpc| rpc.intercept(&parsed)) {
         return;
     }
 
@@ -358,10 +342,6 @@ fn enrich_login_required_event(event: &AgentSessionEvent, frame: &mut JsValue) {
     if let (Some(provider), JsValue::Object(object)) = (provider, frame) {
         object.insert("loginRequired".into(), pi_js_compat::js_json!({"provider": provider}));
     }
-}
-
-fn route_extension_ui_response(state: &RpcState, parsed: JsValue) {
-    state.dialogs.resolve(parsed);
 }
 
 fn to_session_streaming_behavior(behavior: crate::core::extensions::types::StreamingBehavior) -> StreamingBehavior {
@@ -488,6 +468,7 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
             })),
             mode: Some(ExtensionMode::Rpc),
             control_db_path: read_rpc_control_db_path(state)?,
+            worker_rpc: state.worker.clone().map(|broker| broker as WorkerRpc),
             command_context_actions: Some(rpc_command_context_actions(session.clone(), state.runtime.clone())),
             shutdown_handler: Some(request_shutdown_handler(state)),
             on_error: Some(write_extension_error_listener(state)),

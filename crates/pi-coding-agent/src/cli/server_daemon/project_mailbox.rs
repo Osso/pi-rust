@@ -2,7 +2,6 @@
 use super::{
     ServerState,
     project_models::{Relay, bind_relay},
-    project_supervisor::authenticate,
 };
 use crate::cli::server_worker::{control_db_path, supervisor_session_id};
 use crate::core::session_control_db::{
@@ -71,23 +70,43 @@ async fn dispatch(state: &ServerState, peer: tokio::net::unix::UCred, frame: &st
         return Err(io::Error::other("Incomplete project message"));
     }
     let value = js_json::parse_lossless(frame).map_err(io::Error::other)?;
-    if value.get("action").is_some() {
-        return host::request(state, peer, value).await;
-    }
-    let mail: Mail = js_json::from_value(&value).map_err(io::Error::other)?;
-    let project = authenticate(state, peer.uid(), &mail.sender_session_id, "mailbox")?;
+    host::request(state, peer, value).await
+}
+
+pub(super) fn list(state: &ServerState) -> io::Result<JsValue> {
+    js_json::to_value(&host::directory(state, true)?).map_err(io::Error::other)
+}
+
+pub(super) async fn send(
+    state: &ServerState,
+    sender: JsString,
+    project: &str,
+    payload: JsValue,
+) -> io::Result<JsValue> {
+    let mut fields = payload
+        .into_object()
+        .ok_or_else(|| io::Error::other("Expected a message"))?;
+    fields.insert("senderSessionId".into(), JsValue::String(sender));
+    let mail: Mail = js_json::from_value(&JsValue::Object(fields)).map_err(io::Error::other)?;
     let id = &mail.recipient_session_id;
-    let db = control_db_path().map_err(io::Error::other)?;
-    if !host_main(state, id)
-        || supervisor_session_id().map_err(io::Error::other)?.as_ref() == Some(id)
-        || !read_live_runtime_mailbox_session_agent_ids(&db, id)
-            .map_err(io::Error::other)?
-            .contains(&None)
-    {
-        return Err(io::Error::other("Host main is not running"));
+    if id == &mail.sender_session_id || supervisor_session_id().map_err(io::Error::other)?.as_ref() == Some(id) {
+        return Err(recipient_missing());
     }
-    enqueue(db, &project, mail)?;
-    Ok(pi_js_compat::js_json!({"ok":true}))
+    if host_main(state, id) {
+        let db = control_db_path().map_err(io::Error::other)?;
+        let listeners = read_live_runtime_mailbox_session_agent_ids(&db, id).map_err(io::Error::other)?;
+        if !listeners.contains(&None) {
+            return Err(recipient_missing());
+        }
+        enqueue(db, project, mail)?;
+    } else {
+        host::forward(state, mail).await?;
+    }
+    Ok(JsValue::Null)
+}
+
+fn recipient_missing() -> io::Error {
+    io::Error::other("Recipient main is not running")
 }
 
 pub(crate) fn receive(recipient: &JsString, value: &JsValue) -> io::Result<()> {
@@ -102,8 +121,14 @@ fn host_main(state: &ServerState, id: &JsString) -> bool {
     let workers = state.workers.lock().expect("workers lock");
     workers.get(id).is_some_and(|worker| {
         let worker = worker.lock().expect("worker lock");
-        !worker.project_worker && !worker.tool_session && worker.session_id == *id && !id.is_empty()
+        !worker.project_worker && live_main(&worker, id)
     })
+}
+
+fn live_main(worker: &crate::cli::server_command::Worker, id: &JsString) -> bool {
+    let registered = !id.is_empty() && worker.session_id == *id;
+    let running = worker.pid.is_some() && worker.stdin.is_some();
+    registered && running && !worker.tool_session
 }
 
 fn enqueue(db: JsString, project: &str, mail: Mail) -> io::Result<()> {
@@ -146,6 +171,17 @@ mod tests {
     use crate::core::session_control_db::{
         register_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
     };
+
+    #[tokio::test]
+    async fn mailbox_socket_rejects_legacy_project_send_without_action() {
+        let state = super::super::test_mailbox_state();
+        let (socket, _peer) = UnixStream::pair().unwrap();
+        let request = "{\"senderSessionId\":\"a\",\"recipientSessionId\":\"b\",\"body\":\"old\"}\n";
+        let error = dispatch(&state, socket.peer_cred().unwrap(), request)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Unknown project mailbox request");
+    }
 
     #[test]
     fn host_main_receives_ordinary_project_mail_with_sender_identity() {

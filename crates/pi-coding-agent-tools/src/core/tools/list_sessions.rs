@@ -145,20 +145,29 @@ impl ContextTool<Option<ExtensionContext>> for ListSessionsTool {
             )
             .map_err(|error| ToolError::new(error.to_string()))?;
             #[cfg(target_os = "linux")]
-            let sessions = project::merge(sessions).map_err(ToolError::new)?;
-            let lines: Vec<JsString> = if sessions.is_empty() {
-                vec!["No sessions found.".into()]
-            } else {
-                sessions
-                    .iter()
-                    .enumerate()
-                    .map(|(index, session)| js_format!("{}. {}", index + 1, format_session_line(session)))
-                    .collect()
+            let sessions = {
+                let live = project::running(context.worker_rpc()?.as_ref())
+                    .await
+                    .map_err(ToolError::new)?;
+                project::merge(sessions, live)
             };
-            let details = pi_js_compat::js_json!({ "sessions": sessions });
-            Ok(text_result(JsString::join(lines, "\n"), details))
+            Ok(session_result(sessions))
         })
     }
+}
+
+fn session_result(sessions: Vec<SessionDirectoryEntry>) -> AgentToolResult {
+    let lines: Vec<JsString> = if sessions.is_empty() {
+        vec!["No sessions found.".into()]
+    } else {
+        sessions
+            .iter()
+            .enumerate()
+            .map(|(index, session)| js_format!("{}. {}", index + 1, format_session_line(session)))
+            .collect()
+    };
+    let details = pi_js_compat::js_json!({ "sessions": sessions });
+    text_result(JsString::join(lines, "\n"), details)
 }
 
 fn format_call(theme: &Theme) -> JsString {

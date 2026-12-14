@@ -129,6 +129,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         extension_footer_data: Mutex::new(None),
         extension_mode: Mutex::new(ExtensionMode::Print),
         extension_control_db_path: Mutex::new(None),
+        worker_rpc: Mutex::new(None),
         extension_command_context_actions: Mutex::new(None),
         extension_abort_handler: Mutex::new(None),
         extension_shutdown_handler: Mutex::new(None),

@@ -115,6 +115,7 @@ async fn send_agent_message_rejects_archived_local_session_and_queues_stopped_se
             Some(&ctx),
             None,
         )
+        .await
         .unwrap();
         let rows = list_runtime_mailbox_messages(&db).unwrap();
         let messages = store.list_mailbox_messages().unwrap();

@@ -93,6 +93,7 @@ async fn restore_keeps_a_session_already_reserved_by_a_client() {
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
         crashed_sessions: None,
+        worker_requests: None,
         restoring: Default::default(),
         logins: Default::default(),
         devices: None,
@@ -217,6 +218,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
         crashed_sessions: None,
+        worker_requests: None,
         restoring: Default::default(),
         logins: Default::default(),
         devices: None,
@@ -334,6 +336,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
         allow_remote_execution: true,
         hub_request: Mutex::new(None),
         crashed_sessions: None,
+        worker_requests: None,
         restoring: Default::default(),
         logins: Default::default(),
         devices: None,
@@ -432,6 +435,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         tool_session: false,
         tool_owner: None,
         project_worker: false,
+        request_queue: None,
         project_model: None,
         project_agents: Default::default(),
         remote_tool_grant_hash: None,
@@ -444,15 +448,8 @@ fn worker_state(setup: WorkerSetup) -> Worker {
 
 /// One frame through the native handler on a hub-link client; returns its single response.
 async fn native_hub_link_response(frame: &Value) -> Value {
-    let responses = Arc::new(Mutex::new(Vec::<JsValue>::new()));
-    let sink = Arc::clone(&responses);
-    let client = Arc::new(Mutex::new(Client {
-        send: Arc::new(move |response| sink.lock().expect("response lock").push(response)),
-        attachments: Mutex::new(IndexMap::new()),
-        subscriptions: Mutex::new(IndexSet::new()),
-        hub_client: None,
-        via_hub_link: true,
-    }));
+    let (client, responses) = response_recording_client();
+    client.lock().unwrap().via_hub_link = true;
     let state = ServerState {
         workers: Arc::new(Mutex::new(IndexMap::new())),
         server_instance_id: "server-instance".into(),
@@ -466,6 +463,7 @@ async fn native_hub_link_response(frame: &Value) -> Value {
         allow_remote_execution: false,
         hub_request: Mutex::new(None),
         crashed_sessions: None,
+        worker_requests: None,
         restoring: Default::default(),
         logins: Default::default(),
         devices: None,

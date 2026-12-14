@@ -452,7 +452,7 @@ async fn mailbox_registration_includes_question_relay_tools() {
     );
     assert_eq!(
         send.description,
-        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. From a managed project, contact a running host main by session ID without toHost or file references. Supply the complete message in body; assistant narration and reasoning are never read."
+        "Send the required body verbatim across a direct parent-child edge, or to another session via toSessionId (with toAgentId 'main'). For another host, also pass toHost; the message queues locally until relay delivery. From a managed project, contact a running project or host main by session ID without toHost or file references. Supply the complete message in body; assistant narration and reasoning are never read."
     );
     assert_eq!(send.prompt_guidelines.as_deref().unwrap(), [common_guideline, "For a cross-host reply, use the sender's hostname as toHost plus its session ID as toSessionId. Never infer host ownership from a session ID.".into()]);
     let parent_schema = serde_json::json!({

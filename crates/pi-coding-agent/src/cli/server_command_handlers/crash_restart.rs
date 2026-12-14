@@ -264,7 +264,7 @@ async fn reopen_project_file(
     }
     super::worker_registration::validate_project_file(cwd, Some(file))?;
     let name = crate::cli::server_restore::project_name(session_id)?;
-    let worker = crate::cli::server_worker::start_project_worker(cwd.clone(), name, Some(file))?;
+    let worker = crate::cli::server_worker::start_project_worker(state, cwd.clone(), name, Some(file))?;
     register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;
     Ok(())
 }

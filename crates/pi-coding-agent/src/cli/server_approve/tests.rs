@@ -89,6 +89,7 @@ fn server_state_with_proof(authsudo_key: Option<&str>) -> ServerState {
         hub_request: Mutex::new(None),
         devices: None,
         crashed_sessions: None,
+        worker_requests: None,
         restoring: Default::default(),
         logins: Default::default(),
     }

@@ -45,13 +45,15 @@ pub async fn start_worker(
     if tool_session {
         command.arg("--tool-session");
     }
-    let worker = spawn_worker_command(&mut command, cwd, name, mapped.map(|(_, launch)| launch))?;
+    let launch = mapped.map(|(_, launch)| Launch::Mapped(launch));
+    let worker = spawn_worker_command(&mut command, cwd, name, launch)?;
     worker.lock().expect("worker state lock").tool_session = tool_session;
     Ok(worker)
 }
 
 /// The project cwd exists only after the launcher enters its mount namespace.
 pub(crate) fn start_project_worker(
+    state: &ServerState,
     cwd: JsString,
     name: Option<JsString>,
     resume: Option<&JsString>,
@@ -68,29 +70,45 @@ pub(crate) fn start_project_worker(
     if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
         command.arg("--name").arg(encode_node_utf8(name));
     }
-    let worker = spawn_worker_command(&mut command, cwd, name, None)?;
-    worker.lock().expect("worker state lock").project_worker = true;
-    Ok(worker)
+    spawn_worker_command(&mut command, cwd, name, Some(Launch::Project(state)))
+}
+
+pub(super) enum Launch<'a> {
+    Mapped(MappedLaunch),
+    Project(&'a ServerState),
 }
 
 pub(super) fn spawn_worker_command(
     command: &mut Command,
     cwd: JsString,
     name: Option<JsString>,
-    mapped: Option<MappedLaunch>,
+    launch: Option<Launch<'_>>,
 ) -> Result<SharedWorker, JsString> {
     command
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = match command.spawn() {
+    let child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
             let program = JsString::from(command.as_std().get_program().to_string_lossy().as_ref());
+            let mapped = match launch {
+                Some(Launch::Mapped(mapped)) => Some(mapped),
+                _ => None,
+            };
             let message = worker_spawn_diagnostic(&error, &program, mapped)?;
             return failed_worker(cwd, name, message);
         }
     };
+    start_worker_streams(child, cwd, name, launch)
+}
+
+fn start_worker_streams(
+    mut child: Child,
+    cwd: JsString,
+    name: Option<JsString>,
+    launch: Option<Launch<'_>>,
+) -> Result<SharedWorker, JsString> {
     let stdout = take_worker_stdout(&mut child)?;
     let stdin = child.stdin.take();
     let stderr = child.stderr.take();
@@ -109,8 +127,21 @@ pub(super) fn spawn_worker_command(
         JsString::default(),
     );
     record_worker_process(&worker, &child);
+    if let Some(Launch::Project(state)) = launch {
+        bind_project_requests(state, &worker);
+    }
     supervise_worker_process(child, stdout, stderr, termination, exited, &worker);
     Ok(worker)
+}
+
+fn bind_project_requests(state: &ServerState, worker: &SharedWorker) {
+    use crate::cli::server_command::WorkerRequestQueue;
+    let mut project = worker.lock().expect("worker state lock");
+    project.project_worker = true;
+    project.request_queue = state.worker_requests.clone().map(|sender| WorkerRequestQueue {
+        source: Arc::downgrade(worker),
+        sender,
+    });
 }
 
 pub(super) fn record_worker_process(worker: &SharedWorker, child: &Child) {
@@ -218,6 +249,7 @@ pub(super) fn build_worker_state(
         stderr,
         tool_session: false,
         project_worker: false,
+        request_queue: None,
         project_model: None,
         project_agents: Default::default(),
         tool_owner: None,

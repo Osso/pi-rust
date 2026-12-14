@@ -148,5 +148,9 @@ async fn gap_ask_supervisor_isolated_advisory_probe() {
     advisory_fixture::run_probe().await;
 }
 
+#[cfg(target_os = "linux")]
+#[path = "session_coordination_tools/managed_directory.rs"]
+mod managed_directory;
+
 #[path = "session_coordination_tools/part_1.rs"]
 mod part_1;

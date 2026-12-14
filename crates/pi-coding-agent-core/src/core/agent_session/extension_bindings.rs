@@ -15,6 +15,19 @@ impl AgentSession {
 
     /// Binds extension host callbacks and emits `session_start`.
     pub async fn bind_extensions(&self, bindings: ExtensionBindings) -> Result<(), AgentSessionError> {
+        self.install_extension_bindings(bindings)?;
+        self.inner.extensions_bound.store(true, Ordering::SeqCst);
+        let runner = self.extension_runner();
+        self.apply_extension_bindings(&runner);
+        wait_for_headless_session_start_release().await?;
+        let mut event = ExtensionEvent::SessionStart(self.inner.session_start_event.clone());
+        runner.emit(&mut event).await;
+        self.extend_resources_from_extensions().await?;
+        self.schedule_idle_compaction();
+        Ok(())
+    }
+
+    fn install_extension_bindings(&self, bindings: ExtensionBindings) -> Result<(), AgentSessionError> {
         if let Some(ui_context) = bindings.ui_context {
             *lock(&self.inner.extension_ui_context) = Some(ui_context);
         }
@@ -27,6 +40,7 @@ impl AgentSession {
         if let Some(control_db_path) = bindings.control_db_path {
             *lock(&self.inner.extension_control_db_path) = Some(control_db_path);
         }
+        *lock(&self.inner.worker_rpc) = bindings.worker_rpc;
         self.start_runtime_mailbox_signal_wake()?;
         self.start_runtime_mailbox_polling();
         if let Some(actions) = bindings.command_context_actions {
@@ -41,14 +55,6 @@ impl AgentSession {
         if let Some(listener) = bindings.on_error {
             *lock(&self.inner.extension_error_listener) = Some(listener);
         }
-        self.inner.extensions_bound.store(true, Ordering::SeqCst);
-        let runner = self.extension_runner();
-        self.apply_extension_bindings(&runner);
-        wait_for_headless_session_start_release().await?;
-        let mut event = ExtensionEvent::SessionStart(self.inner.session_start_event.clone());
-        runner.emit(&mut event).await;
-        self.extend_resources_from_extensions().await?;
-        self.schedule_idle_compaction();
         Ok(())
     }
 
@@ -111,6 +117,7 @@ impl AgentSession {
 
     pub(super) fn apply_extension_bindings(&self, runner: &ExtensionRunner) {
         let mut runner = runner.clone();
+        runner.set_worker_rpc(lock(&self.inner.worker_rpc).clone());
         runner.set_ui_context(
             lock(&self.inner.extension_ui_context).clone(),
             *lock(&self.inner.extension_mode),

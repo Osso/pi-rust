@@ -178,7 +178,7 @@ async fn dialog_after_stdin_eof_returns_default_without_emitting_request() {
 
     let broker = DialogBroker::default();
     let (input_sender, _input_receiver) = tokio::sync::mpsc::unbounded_channel();
-    let startup_input = input::StartupInput::new(broker.clone(), input_sender);
+    let startup_input = input::StartupInput::new(broker.clone(), None, input_sender);
     startup_input.end();
     startup_input.start().unwrap();
 

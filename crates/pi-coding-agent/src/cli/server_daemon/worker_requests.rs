@@ -1,0 +1,62 @@
+//! Private requests from a registered worker's stdout. Never wait under the reader's worker lock.
+use super::*;
+use crate::cli::server_command::WorkerRequest;
+use crate::cli::server_worker::write_worker_line;
+use std::sync::Weak;
+
+pub(super) async fn consume(state: Weak<ServerState>, mut requests: mpsc::UnboundedReceiver<WorkerRequest>) {
+    while let Some(request) = requests.recv().await {
+        let Some(state) = state.upgrade() else { break };
+        tokio::spawn(reply(state, request));
+    }
+}
+
+async fn reply(state: Arc<ServerState>, request: WorkerRequest) {
+    let WorkerRequest { source, id, frame } = request;
+    let result = match frame {
+        Some(frame) => dispatch(&state, &source, frame).await,
+        None => Err(io::Error::other("Worker request exceeds 1 MiB")),
+    };
+    let mut response = pi_js_compat::js_json!({"type":"worker_response","id":id,"success":result.is_ok()});
+    match result {
+        Ok(data) => response["data"] = data,
+        Err(error) => response["error"] = JsValue::String(error.to_string().into()),
+    }
+    if let Err(error) = write_worker_line(&source, response).await {
+        eprintln!("Worker response: {}", error.to_utf8_lossy());
+    }
+}
+
+fn registered_sender(state: &ServerState, source: &SharedWorker) -> io::Result<(JsString, String)> {
+    let denied = || io::Error::other("Unregistered project sender");
+    let workers = state.workers.lock().expect("workers lock");
+    let worker = source.lock().expect("worker lock");
+    let id = &worker.session_id;
+    let registered = workers.get(id).is_some_and(|entry| Arc::ptr_eq(entry, source));
+    if !registered || !worker.project_worker || worker.tool_session {
+        return Err(denied());
+    }
+    let ready = !id.is_empty() && worker.session_path.is_some();
+    if !ready || worker.pid.is_none() || worker.stdin.is_none() {
+        return Err(denied());
+    }
+    let (project, _) = crate::cli::server_worker::project_location(&worker.cwd).ok_or_else(denied)?;
+    Ok((id.clone(), project))
+}
+
+async fn dispatch(state: &ServerState, source: &SharedWorker, frame: JsValue) -> io::Result<JsValue> {
+    let (sender, project) = registered_sender(state, source)?;
+    let method = frame["method"]
+        .as_string()
+        .ok_or_else(|| io::Error::other("Missing worker method"))?;
+    match method.to_utf8_lossy().as_str() {
+        #[cfg(target_os = "linux")]
+        "mailbox_list" => project_mailbox::list(state),
+        #[cfg(target_os = "linux")]
+        "mailbox_send" => project_mailbox::send(state, sender, &project, frame["payload"].clone()).await,
+        _ => Err(io::Error::other(format!(
+            "Unknown worker method from {project}/{}",
+            sender.to_utf8_lossy()
+        ))),
+    }
+}

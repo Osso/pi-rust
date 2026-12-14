@@ -104,6 +104,7 @@ pub struct ServerState {
     pub devices: Option<DeviceRegistry>,
     /// Receives owned sessions whose worker crashed so the daemon can restart them; `None` disables restarts.
     pub crashed_sessions: Option<tokio::sync::mpsc::UnboundedSender<CrashedSession>>,
+    pub worker_requests: Option<tokio::sync::mpsc::UnboundedSender<WorkerRequest>>,
     /// Owned sessions not reopened yet after startup.
     pub restoring: super::server_restore::RestoringSessions,
     pub logins: super::server_logins::PendingLogins,
@@ -178,6 +179,11 @@ fn response_frame(frame: &JsObject, success: bool) -> JsObject {
     response
 }
 
+pub struct WorkerRequestQueue {
+    pub(crate) source: std::sync::Weak<Mutex<Worker>>,
+    pub(crate) sender: tokio::sync::mpsc::UnboundedSender<WorkerRequest>,
+}
+
 pub struct WorkerProcess {
     terminate: Mutex<Option<oneshot::Sender<oneshot::Sender<bool>>>>,
     exited: watch::Receiver<Option<ExitStatus>>,
@@ -236,6 +242,13 @@ pub struct WorkerReply {
     pub pending_dialogs: Vec<JsValue>,
 }
 
+/// Keep the pipe identity even if the same session ID restarts before dispatch.
+pub struct WorkerRequest {
+    pub(crate) source: SharedWorker,
+    pub(crate) id: JsString,
+    pub(crate) frame: Option<JsValue>,
+}
+
 pub struct Worker {
     pub child: Option<Arc<WorkerProcess>>,
     /// OS process id of the spawned worker; `None` when spawning failed.
@@ -262,6 +275,7 @@ pub struct Worker {
     pub tool_session: bool,
     /// The launcher owns this worker's private session state, not the hub database.
     pub project_worker: bool,
+    pub request_queue: Option<WorkerRequestQueue>,
     pub project_model: Option<JsString>,
     pub project_agents: IndexMap<JsString, JsValue>,
     /// Originating process, when the tool caller reports its identity.

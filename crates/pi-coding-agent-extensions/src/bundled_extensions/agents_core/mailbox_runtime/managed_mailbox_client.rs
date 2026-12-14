@@ -1,32 +1,29 @@
-//! Ordinary main-to-main text across the host/project boundary.
+//! Local main-to-main text routed by the daemon that owns the project workers.
 use super::*;
+use crate::core::extensions::types::WorkerRpc;
 use crate::core::tools::list_sessions::project;
-use std::path::Path;
 
-pub(super) fn route(
+pub(super) async fn route(
     params: &SendAgentMessageParams,
     sender: Option<&JsString>,
-    db: Option<&JsString>,
+    ctx: &ExtensionContext,
 ) -> Result<bool, HandlerError> {
-    let (Some(db), Some(id)) = (db, params.to_session_id.as_ref()) else {
+    let Some(id) = params.to_session_id.as_ref() else {
         return Ok(false);
     };
-    if params.to_host.is_some()
-        || params.to_agent_id != MAIN_THREAD_AGENT_ID
-        || !sender.is_some_and(|s| s == MAIN_THREAD_AGENT_ID)
-    {
+    if params.to_host.is_some() || params.to_agent_id != MAIN_THREAD_AGENT_ID {
         return Ok(false);
     }
-    if crate::config::is_project_worker() {
-        let known = crate::core::session_control_db::is_known_local_session(db, id)
-            .map_err(|e| HandlerError::new(e.to_string()))?;
-        return Ok(!known);
+    if sender.is_none_or(|s| s != MAIN_THREAD_AGENT_ID) || ctx.control_db_path()?.is_none() {
+        return Ok(false);
     }
-    let managed = project::running().map_err(HandlerError::new)?;
-    Ok(managed.iter().any(|entry| entry.session_id == *id))
+    let live = project::running(ctx.worker_rpc()?.as_ref())
+        .await
+        .map_err(HandlerError::new)?;
+    Ok(live.iter().any(|entry| entry.session_id == *id))
 }
 
-pub(super) fn deliver(
+pub(super) async fn deliver(
     store: &MultiAgentStore,
     params: &SendAgentMessageParams,
     ctx: &ExtensionContext,
@@ -37,19 +34,17 @@ pub(super) fn deliver(
         .as_ref()
         .is_some_and(|refs| !refs.as_array().is_some_and(|a| a.is_empty()))
     {
-        return Err(HandlerError::new(
-            "Messages between host and project cannot include files.",
-        ));
+        return Err(HandlerError::new("Project mailbox messages cannot include files."));
     }
     let sender = current_message_sender_agent(store, Some(ctx))?;
-    let message = ManagedMailboxMessage {
-        sender_session_id: ctx.session_manager()?.get_session_id(),
-        recipient_session_id: recipient.clone(),
-        body: params.message.clone(),
-        thread_id: params.thread_id.clone(),
-    };
+    let rpc = ctx.worker_rpc()?;
+    let mut payload = json!({"recipientSessionId":recipient,"body":params.message});
+    if let Some(thread) = &params.thread_id {
+        payload["threadId"] = Value::String(thread.clone());
+    }
+    let session = ctx.session_manager()?.get_session_id();
     let record = record_outbound_session_message(store, params, MAIN_THREAD_AGENT_ID.into())?;
-    if let Err(error) = send(&message) {
+    if let Err(error) = send(rpc.as_ref(), session, payload).await {
         let failed = mark_failed_mailbox_transport_message(store, &record)?;
         return Ok(error_tool_result(
             JsString::from("Project mailbox: ") + error,
@@ -62,28 +57,14 @@ pub(super) fn deliver(
     ))
 }
 
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ManagedMailboxMessage {
-    sender_session_id: JsString,
-    recipient_session_id: JsString,
-    body: JsString,
-    thread_id: Option<JsString>,
-}
-
-fn send(message: &ManagedMailboxMessage) -> Result<(), JsString> {
-    if crate::config::is_project_worker() {
-        return send_via_managed_mailbox(Path::new("/opt/pi-project/models/mailbox.sock"), message);
+async fn send(rpc: Option<&WorkerRpc>, session: JsString, mut payload: Value) -> Result<(), JsString> {
+    if let Some(rpc) = rpc {
+        return rpc.request("mailbox_send", payload).await.map(|_| ());
     }
     let socket = project::host_socket().ok_or_else(|| JsString::from("Missing host mailbox socket"))?;
-    let mut value = js_json::to_value(message).map_err(|e| JsString::from(e.to_string()))?;
-    value["action"] = Value::String("send".into());
-    project::request(&socket, &value).map(|_| ())
-}
-
-fn send_via_managed_mailbox(socket: &Path, message: &ManagedMailboxMessage) -> Result<(), JsString> {
-    let value = js_json::to_value(message).map_err(|e| JsString::from(e.to_string()))?;
-    project::request(socket, &value).map(|_| ())
+    payload["action"] = Value::String("send".into());
+    payload["senderSessionId"] = Value::String(session);
+    project::request(&socket, &payload).map(|_| ())
 }
 
 #[cfg(test)]

@@ -406,6 +406,7 @@ impl InteractiveMode {
                 footer_data: Some(footer_data),
                 mode: Some(crate::core::extensions::types::ExtensionMode::Tui),
                 control_db_path: self.options.control_db_path.clone(),
+                worker_rpc: None,
                 command_context_actions: Some(actions),
                 abort_handler: Some(Arc::new(move || {
                     let _ = abort_sender.send(UiRequest::AbortAndRestoreQueued);

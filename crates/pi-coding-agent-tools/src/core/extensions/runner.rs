@@ -518,6 +518,10 @@ impl ExtensionRunner {
         self.live().cwd = cwd.into();
     }
 
+    pub fn set_worker_rpc(&mut self, rpc: Option<WorkerRpc>) {
+        self.live().worker_rpc = rpc;
+    }
+
     pub fn set_ui_context(&mut self, ui_context: Option<Arc<dyn ExtensionUiContext>>, mode: ExtensionMode) {
         let mut state = self.live();
         if let Some(ui_context) = ui_context {

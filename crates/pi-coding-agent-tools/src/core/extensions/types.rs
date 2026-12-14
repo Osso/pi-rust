@@ -70,6 +70,33 @@ pub type CloseTranscriptHandler = Arc<dyn Fn() -> BoxFuture<'static, ()> + Send 
 
 pub use pi_coding_agent_tool_support::core::extensions::types::HandlerError;
 
+pub const WORKER_REQUEST_CAP: usize = 1024 * 1024;
+
+/// Private stdio connection to the daemon that owns this project worker.
+pub type WorkerRpc = Arc<dyn WorkerTransport>;
+
+pub trait WorkerTransport: Send + Sync {
+    fn request<'a>(&'a self, method: &'a str, payload: JsValue) -> BoxFuture<'a, Result<JsValue, JsString>>;
+    fn subscribe(&self, channel: JsString) -> tokio::sync::mpsc::UnboundedReceiver<JsValue>;
+    fn unregister(&self, channel: &JsString);
+}
+
+/// Fresh command-capable context bound to the replacement session.
+#[derive(Clone)]
+pub struct ReplacedSessionContext {
+    pub command: ExtensionCommandContext,
+    pub send_message: ReplacedSendMessageCallback,
+    pub send_user_message: ReplacedSendUserMessageCallback,
+}
+
+impl std::ops::Deref for ReplacedSessionContext {
+    type Target = ExtensionCommandContext;
+
+    fn deref(&self) -> &Self::Target {
+        &self.command
+    }
+}
+
 /// Typed handler for one event/result pair.
 ///
 /// Events are passed by value (a cheap `Clone` snapshot); contexts are cheap

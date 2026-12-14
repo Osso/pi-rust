@@ -1,0 +1,146 @@
+//! Real daemon pipe readers, private worker databases and an attached client.
+use super::*;
+use crate::cli::server_command::ServerState;
+use crate::cli::server_daemon::{project_mailbox, test_mailbox_state};
+use crate::cli::server_worker::process::Launch;
+use crate::core::session_control_db::{get_control_db_path, list_runtime_mailbox_messages};
+use pi_js_compat::{js_json, js_json::parse_lossless};
+use std::path::Path;
+
+const CHILD: &str = "PI_TEST_MAILBOX_WORKER";
+
+#[test]
+fn project_pipe_fixture() {
+    let Ok(id) = std::env::var(CHILD) else { return };
+    let mut lines = std::io::stdin().lock().lines();
+    while let Some(line) = lines.next() {
+        let command = parse_lossless(line.unwrap()).unwrap();
+        let data = match command["type"].as_string().unwrap().to_utf8_lossy().as_str() {
+            "receive_project_mail" => {
+                project_mailbox::receive(&id.as_str().into(), &command["mail"]).unwrap();
+                JsValue::Null
+            }
+            "probe" => {
+                println!("\n{}", stringify_lossless(&command["request"]));
+                std::io::stdout().flush().unwrap();
+                parse_lossless(lines.next().unwrap().unwrap()).unwrap()
+            }
+            _ => panic!("Unexpected command"),
+        };
+        let response = js_json!({"type":"response","id":command["id"],"success":true,"data":data});
+        println!("\n{}", stringify_lossless(&response));
+        std::io::stdout().flush().unwrap();
+    }
+}
+
+fn launch(state: &ServerState, root: &Path, project: &str, id: &str) -> SharedWorker {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args([
+            "--exact",
+            "cli::server_worker::tests::worker_requests::project_pipe_fixture",
+            "--nocapture",
+        ])
+        .env(CHILD, id)
+        .env(crate::config::env_state_dir(), root.join(project));
+    let cwd = format!("/home/osso/{project}");
+    let worker = spawn_worker_command(&mut command, cwd.clone().into(), None, Some(Launch::Project(state))).unwrap();
+    {
+        let mut row = worker.lock().unwrap();
+        row.session_id = id.into();
+        row.session_path = Some(format!("{cwd}/{id}.jsonl").into());
+        // Deliberately not a PID that the sender can probe.
+        row.pid = Some(4_000_000_000);
+    }
+    state.workers.lock().unwrap().insert(id.into(), worker.clone());
+    worker
+}
+
+async fn request(source: &SharedWorker, method: &str, payload: JsValue) -> JsValue {
+    let mut command = rpc_frame("probe");
+    let frame = js_json!({"type":"worker_request","id":"probe-id","method":method,"payload":payload});
+    command.insert("request".into(), frame);
+    let reply = rpc_command(source, command).await.unwrap();
+    let response = &reply["data"];
+    assert_eq!(
+        response["type"],
+        js_json!("worker_response"),
+        "{}",
+        stringify_lossless(&reply)
+    );
+    assert_eq!(response["id"], js_json!("probe-id"));
+    response.clone()
+}
+
+async fn assert_delivery(source: &SharedWorker, root: &Path, project: &str, id: &str) {
+    let payload = js_json!({"senderSessionId":"forged","recipientSessionId":id,"body":"a\nb","threadId":"thread"});
+    let reply = request(source, "mailbox_send", payload).await;
+    assert_eq!(reply["success"], js_json!(true), "{}", stringify_lossless(&reply));
+    let db = get_control_db_path(root.join(project).to_str().unwrap());
+    let rows = list_runtime_mailbox_messages(&db).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sender.session_id, "fixture-session");
+    assert_eq!(rows[0].recipient.session_id, id);
+    assert_eq!(rows[0].body, "a\nb");
+    assert_eq!(rows[0].thread_id, Some("thread".into()));
+}
+
+async fn assert_refusals(source: &SharedWorker) {
+    let missing = js_json!({"recipientSessionId":"missing","body":"text"});
+    let reply = request(source, "mailbox_send", missing).await;
+    assert_eq!(reply["error"], js_json!("Recipient main is not running"));
+    let oversized = js_json!({"recipientSessionId":"sibling","body":"x".repeat(1024 * 1024)});
+    let reply = request(source, "mailbox_send", oversized).await;
+    assert_eq!(reply["error"], js_json!("Worker request exceeds 1 MiB"));
+}
+
+#[tokio::test]
+async fn worker_requests_refuse_a_replaced_pipe_and_exclude_tool_workers() {
+    let root = tempfile::tempdir().unwrap();
+    let state = test_mailbox_state();
+    let original = launch(&state, root.path(), "one", "sender");
+    let replacement = launch(&state, root.path(), "one", "sender");
+    let tool = launch(&state, root.path(), "one", "tool");
+    tool.lock().unwrap().tool_session = true;
+    let refused = request(&original, "mailbox_list", js_json!({})).await;
+    assert_eq!(refused["error"], js_json!("Unregistered project sender"));
+    let listed = request(&replacement, "mailbox_list", js_json!({})).await;
+    assert_eq!(listed["data"].as_array().unwrap().len(), 1);
+    let payload = js_json!({"recipientSessionId":"tool","body":"text"});
+    let reply = request(&replacement, "mailbox_send", payload).await;
+    assert_eq!(reply["error"], js_json!("Recipient main is not running"));
+    stop_workers([original, replacement, tool]).await;
+}
+
+#[tokio::test]
+async fn worker_requests_list_and_deliver_to_sibling_and_other_project_without_client_events() {
+    let root = tempfile::tempdir().unwrap();
+    let state = test_mailbox_state();
+    let source = launch(&state, root.path(), "one", "fixture-session");
+    let sibling = launch(&state, root.path(), "one", "sibling");
+    let other = launch(&state, root.path(), "two", "other");
+    let mut client = attach_event_client(&source).await;
+    let reply = request(&source, "mailbox_list", js_json!({})).await;
+    let rows = reply["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    for (row, id) in rows.iter().zip(["fixture-session", "sibling", "other"]) {
+        assert_eq!(row["sessionId"], js_json!(id));
+        assert_eq!(row["status"], js_json!("running"));
+        assert_eq!(row["checkStatus"], js_json!("ok"));
+        assert_eq!(row["eligibleToReceive"], js_json!(true));
+        assert_eq!(row["pid"], js_json!(4_000_000_000_u32));
+    }
+    assert_delivery(&source, root.path(), "one", "sibling").await;
+    assert_delivery(&source, root.path(), "two", "other").await;
+    assert_refusals(&source).await;
+    assert!(matches!(client.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+    stop_workers([source, sibling, other]).await;
+}
+
+async fn stop_workers(workers: [SharedWorker; 3]) {
+    for worker in workers {
+        worker.lock().unwrap().stdin.take();
+        let child = worker.lock().unwrap().child.clone().unwrap();
+        assert!(child.wait_exit().await.unwrap().success());
+    }
+}

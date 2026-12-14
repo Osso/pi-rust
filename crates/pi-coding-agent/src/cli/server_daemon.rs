@@ -86,6 +86,7 @@ mod stdio_connector;
 mod tasks;
 mod tool_owners;
 mod updates;
+mod worker_requests;
 use connections::serve_connection;
 pub(in crate::cli) use connections::{create_client, release_protocol_client};
 #[cfg(unix)]
@@ -225,6 +226,7 @@ fn initialize_server_state(
         Arc::clone(&hub),
         push,
     );
+    let (requests, receiver) = mpsc::unbounded_channel();
     let state = Arc::new(ServerState {
         workers,
         server_instance_id,
@@ -238,13 +240,33 @@ fn initialize_server_state(
         allow_remote_execution: settings.allow_remote_execution,
         hub_request: Mutex::new(None),
         crashed_sessions: Some(crashed_sessions),
+        worker_requests: Some(requests),
         restoring: Default::default(),
         logins: Default::default(),
         devices: load_device_registry(settings, clients)?,
     });
+    tokio::spawn(worker_requests::consume(Arc::downgrade(&state), receiver));
     let local_request = create_local_hub_request(&state);
     *state.hub_request.lock().expect("hub request lock") = local_request;
     Ok(state)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+pub(super) fn test_mailbox_state() -> Arc<ServerState> {
+    let settings = ServerSettings {
+        authsudo_proof: None,
+        file_manager_pilot: true,
+        worker_executables: Default::default(),
+        hub: None,
+        hub_command: None,
+        allow_remote_execution: false,
+        federation: None,
+        device_listener: None,
+        push: None,
+    };
+    prepare_daemon(settings, "local".into(), std::env::current_exe().unwrap())
+        .unwrap()
+        .state
 }
 
 /// The hub this server runs when `server.hub` names this host, relaying hub events to clients.

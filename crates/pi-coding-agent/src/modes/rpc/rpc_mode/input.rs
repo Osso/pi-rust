@@ -12,6 +12,23 @@ fn type_error(message: impl Into<JsString>) -> CallbackError {
     NativeNodeError::from_constructor(NativeErrorClass::TypeError, message.into()).into()
 }
 
+/// Reads stdin JSONL lines into the returned channel; startup input buffers them until it starts.
+pub(super) fn attach_stdin_reader(
+    state: &Arc<RpcState>,
+) -> (Arc<StartupInput>, tokio::sync::mpsc::UnboundedReceiver<String>) {
+    let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let startup_input = Arc::new(StartupInput::new(state.dialogs.clone(), state.worker.clone(), sender));
+    let reader_input = Arc::clone(&startup_input);
+    let reader_end = Arc::clone(&startup_input);
+    let reader = attach_jsonl_line_reader_with_end(
+        tokio::io::stdin(),
+        move |line| reader_input.receive_line(line),
+        move || reader_end.end(),
+    );
+    *lock(&state.input) = Some(reader);
+    (startup_input, receiver)
+}
+
 enum StartupInputPhase {
     Starting {
         queued_lines: Vec<String>,
@@ -23,13 +40,19 @@ enum StartupInputPhase {
 
 pub(super) struct StartupInput {
     dialogs: DialogBroker,
+    worker: Option<Arc<worker::WorkerBroker>>,
     phase: Mutex<StartupInputPhase>,
 }
 
 impl StartupInput {
-    pub(super) fn new(dialogs: DialogBroker, sender: tokio::sync::mpsc::UnboundedSender<String>) -> Self {
+    pub(super) fn new(
+        dialogs: DialogBroker,
+        worker: Option<Arc<worker::WorkerBroker>>,
+        sender: tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> Self {
         Self {
             dialogs,
+            worker,
             phase: Mutex::new(StartupInputPhase::Starting {
                 queued_lines: Vec::new(),
                 sender,
@@ -38,11 +61,14 @@ impl StartupInput {
     }
 
     pub(super) fn receive_line(&self, line: String) -> Result<(), CallbackError> {
-        if let Ok(response) = js_json::parse_lossless(&line)
-            && response.get("type").and_then(JsValue::as_string) == Some(&"extension_ui_response".into())
-        {
-            self.dialogs.resolve(response);
-            return Ok(());
+        if let Ok(response) = js_json::parse_lossless(&line) {
+            if self.worker.as_ref().is_some_and(|rpc| rpc.intercept(&response)) {
+                return Ok(());
+            }
+            if response.get("type").and_then(JsValue::as_string) == Some(&"extension_ui_response".into()) {
+                self.dialogs.resolve(response);
+                return Ok(());
+            }
         }
 
         match &mut *lock(&self.phase) {
@@ -56,6 +82,9 @@ impl StartupInput {
     }
 
     pub(super) fn end(&self) {
+        if let Some(worker) = &self.worker {
+            worker.close();
+        }
         let cancel_dialogs = {
             let mut phase = lock(&self.phase);
             let already_ended = self.dialogs.mark_input_closed();
@@ -670,7 +699,7 @@ mod tests {
     #[test]
     fn startup_input_reports_eof_before_and_after_binding() {
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
-        let before_binding = StartupInput::new(DialogBroker::default(), sender);
+        let before_binding = StartupInput::new(DialogBroker::default(), None, sender);
         assert!(!before_binding.is_closed());
         before_binding.end();
         assert!(before_binding.is_closed());
@@ -678,7 +707,7 @@ mod tests {
         assert!(before_binding.is_closed());
 
         let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
-        let after_binding = StartupInput::new(DialogBroker::default(), sender);
+        let after_binding = StartupInput::new(DialogBroker::default(), None, sender);
         after_binding.start().unwrap();
         assert!(!after_binding.is_closed());
         after_binding.end();

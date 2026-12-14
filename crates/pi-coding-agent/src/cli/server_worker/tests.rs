@@ -12,6 +12,9 @@ use crate::cli::server_command::{Attachment, AttachmentMode, Client, SharedWorke
 use super::process::spawn_worker_command;
 use super::rpc_command;
 
+#[cfg(target_os = "linux")]
+mod worker_requests;
+
 fn rpc_frame(kind: &str) -> JsObject {
     let mut frame = JsObject::new();
     frame.insert("type".into(), JsValue::String(kind.into()));
@@ -111,6 +114,16 @@ fn streaming_worker() -> (tokio::io::DuplexStream, tokio::sync::mpsc::UnboundedR
     let (stdout, reader) = tokio::io::duplex(64 * 1024);
     super::process::spawn_stdout_reader(reader, worker);
     (stdout, frames)
+}
+
+#[tokio::test]
+async fn non_project_worker_request_is_ignored_and_never_reaches_clients() {
+    let (mut stdout, mut frames) = streaming_worker();
+    let request = pi_js_compat::js_json!({"type":"worker_request","id":"private","method":"mailbox_list","payload":{}});
+    write_worker_event(&mut stdout, &request).await;
+    let visible = pi_js_compat::js_json!({"type":"agent_start"});
+    write_worker_event(&mut stdout, &visible).await;
+    assert_eq!(receive_event(&mut frames).await, visible);
 }
 
 fn streamed_text(text: &str) -> JsValue {

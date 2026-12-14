@@ -482,6 +482,10 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
     let Some(frame_type) = frame.get("type").and_then(JsValue::as_string).cloned() else {
         return;
     };
+    if frame_type == "worker_request" {
+        project::enqueue_request(worker, frame, line.len());
+        return;
+    }
     if worker.project_worker {
         project::observe_frame(worker, &frame_type, &frame);
     }

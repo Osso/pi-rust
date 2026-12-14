@@ -373,7 +373,7 @@ pub(super) async fn start_requested_worker(
 ) -> Result<SharedWorker, JsString> {
     let name = context.frame.get("name").and_then(JsValue::as_string).cloned();
     if context.frame.contains_key("projectId") || project_relative(context.state, &request.cwd).is_some() {
-        return crate::cli::server_worker::start_project_worker(request.cwd.clone(), name, None);
+        return crate::cli::server_worker::start_project_worker(context.state, request.cwd.clone(), name, None);
     }
     let executable = request
         .resume_session_id

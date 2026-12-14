@@ -45,6 +45,9 @@ for line in sys.stdin:
         pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
     managed = sys.argv[4] == 'managed-summary'
     data = {'sessionId':'pilot','sessionFile':f'/home/osso/{sys.argv[3]}/.pi/pilot.jsonl'}
+    if 'probe' in req:
+        print(json.dumps(dict(type='worker_request',id='worker-id',**req['probe'])),flush=True)
+        data = json.loads(next(sys.stdin))
     if managed:
         data.update(model={'provider':'proxy','id':'fixture'})
         active = {'id':'managed-active','parentId':'root','displayName':'active helper','agentType':'explore',
@@ -248,10 +251,12 @@ async fn host_tools_list_and_message_a_running_project_main() {
         .await,
     );
     let call = |tool: &str, params: Value| json!({"type":"session_rpc","id":tool,"sessionId":host["sessionId"],"runtimeInstanceId":host["runtimeInstanceId"],"command":{"type":"call_tool","toolName":tool,"params":params}});
-    let mut forged = call("forged", json!({}));
-    forged["command"] = json!({"type":"receive_project_mail","mail":{}});
-    let refusal = daemon_request(&mut client, forged).await;
-    assert_eq!(refusal["error"]["code"], "not_allowed", "{refusal}");
+    for kind in ["receive_project_mail", "worker_response", "worker_event"] {
+        let mut forged = call("forged", json!({}));
+        forged["command"] = json!({"type":kind});
+        let refusal = daemon_request(&mut client, forged).await;
+        assert_eq!(refusal["error"]["code"], "not_allowed", "{refusal}");
+    }
     let list = call("list_sessions", json!({"include_ended":false}));
     let result = daemon_data(daemon_request(&mut client, list.clone()).await);
     let entries = &result["response"]["data"]["result"]["details"]["sessions"];
@@ -281,6 +286,33 @@ async fn host_tools_list_and_message_a_running_project_main() {
             .iter()
             .any(|s| s["sessionId"] == "pilot")
     );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_stdio_lists_and_sends_to_a_host_main() {
+    use pi_coding_agent::core::session_control_db::list_runtime_mailbox_messages;
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let host = start_daemon_session(&fixture, &mut client).await;
+    let start = json!({"id":"managed","type":"start_session","cwd":ROOT});
+    let project = daemon_data(daemon_request(&mut client, start).await)["session"].clone();
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":"pilot","mode":"control"});
+    daemon_data(daemon_request(&mut client, attach).await);
+    let list = json!({"type":"get_messages","probe":{"method":"mailbox_list","payload":{}}});
+    let reply = daemon_rpc(&mut client, &project, list).await;
+    let rows = reply["response"]["data"]["data"].as_array().expect("registry rows");
+    let row = rows.iter().find(|r| r["sessionId"] == host["sessionId"]).unwrap();
+    assert_eq!(row["eligibleToReceive"], true);
+    assert!(row["pid"].is_number());
+    let payload = json!({"recipientSessionId":host["sessionId"],"body":"project to host"});
+    let send = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":payload}});
+    let sent = daemon_rpc(&mut client, &project, send).await;
+    assert_eq!(sent["response"]["data"]["success"], true, "{sent}");
+    let messages = list_runtime_mailbox_messages(fixture.db()).unwrap();
+    let message = messages.iter().find(|m| m.body == "project to host").unwrap();
+    assert_eq!(message.sender.session_id, "pilot");
+    assert_eq!(message.store_ref.session_path, "project-mail:file-manager");
     fixture.stop(&mut server).await;
 }
 

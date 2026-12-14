@@ -43,6 +43,7 @@ pub struct ExtensionBindings {
     pub footer_data: Option<Arc<FooterDataProvider>>,
     pub mode: Option<ExtensionMode>,
     pub control_db_path: Option<JsString>,
+    pub worker_rpc: Option<WorkerRpc>,
     pub command_context_actions: Option<ExtensionCommandContextActions>,
     pub abort_handler: Option<Arc<dyn Fn() + Send + Sync>>,
     pub shutdown_handler: Option<Arc<dyn Fn() + Send + Sync>>,
