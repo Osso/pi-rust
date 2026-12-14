@@ -136,7 +136,10 @@ pub(super) fn install_started_worker(
         }
     }
     #[cfg(target_os = "linux")]
-    crate::cli::server_daemon::project_mailbox::start_inbox(&worker, session_id);
+    if worker.lock().expect("worker lock").project_worker {
+        let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+        crate::cli::server_daemon::project_mailbox::start_inbox_at(&worker, session_id, db);
+    }
     workers.shift_remove(reservation);
     workers.insert(session_id.clone(), Arc::clone(&worker));
     spawn_worker_ownership_cleanup(state, session_id.clone(), worker);

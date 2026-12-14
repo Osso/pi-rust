@@ -11,7 +11,7 @@ use crate::core::session_control_db::{
 use pi_js_compat::js_json::{self, JsString, JsValue};
 mod host;
 mod relay;
-pub(crate) use relay::{start_inbox, wake_inbox};
+pub(crate) use relay::{start_inbox_at, wake_inbox};
 use std::{io, path::Path, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
@@ -92,19 +92,8 @@ pub(super) async fn send(
     let destination = fields.shift_remove("toHost");
     let mail: Mail = js_json::from_value(&JsValue::Object(fields)).map_err(io::Error::other)?;
     if let Some(host) = destination {
-        let host = host
-            .as_string()
-            .filter(|h| !h.trim().is_empty())
-            .ok_or_else(|| io::Error::other("toHost must be non-empty."))?;
-        if host.units().contains(&u16::from(b'@')) || *host == pi_coding_agent_base::server_wire::server_host_id() {
-            return Err(io::Error::other("Expected a remote host on this hub"));
-        }
-        enqueue(
-            control_db_path().map_err(io::Error::other)?,
-            project,
-            mail,
-            Some(host.clone()),
-        )?;
+        let db = control_db_path().map_err(io::Error::other)?;
+        enqueue(db, project, mail, Some(remote_host(&host)?))?;
         return Ok(JsValue::Null);
     }
     let id = &mail.recipient_session_id;
@@ -122,6 +111,17 @@ pub(super) async fn send(
         host::forward(state, mail).await?;
     }
     Ok(JsValue::Null)
+}
+
+fn remote_host(value: &JsValue) -> io::Result<JsString> {
+    let host = value
+        .as_string()
+        .filter(|h| !h.trim().is_empty())
+        .ok_or_else(|| io::Error::other("toHost must be non-empty."))?;
+    if host.units().contains(&u16::from(b'@')) || *host == pi_coding_agent_base::server_wire::server_host_id() {
+        return Err(io::Error::other("Expected a remote host on this hub"));
+    }
+    Ok(host.clone())
 }
 
 fn recipient_missing() -> io::Error {

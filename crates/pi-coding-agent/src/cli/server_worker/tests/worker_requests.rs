@@ -137,7 +137,45 @@ async fn worker_requests_list_and_deliver_to_sibling_and_other_project_without_c
     stop_workers([source, sibling, other]).await;
 }
 
-async fn stop_workers(workers: [SharedWorker; 3]) {
+#[tokio::test]
+async fn project_registration_transfers_queued_relay_text_to_private_db() {
+    use crate::core::host_relay_store::{RelayMailbox, import_relay_mailbox};
+    let root = tempfile::tempdir().unwrap();
+    let state = test_mailbox_state();
+    let host = get_control_db_path(root.path().to_str().unwrap());
+    let private = get_control_db_path(root.path().join("one").to_str().unwrap());
+    let message = RelayMailbox {
+        seq: 1,
+        session_path: "remote.jsonl".into(),
+        message_id: "message_1".into(),
+        data: js_json!({"id":"message_1","kind":"message","status":"pending","recipientHost":"hub",
+            "recipientSessionId":"pilot","recipientAgentId":null,"senderSessionId":"browser-cli","senderAgentId":null,
+            "fromAgentId":"main","toAgentId":"main","body":"hello\nthere","threadId":"demo"}),
+    };
+    import_relay_mailbox(&host, &"aso".into(), &message, &"hub".into()).unwrap();
+    let worker = launch(&state, root.path(), "one", "pilot");
+    project_mailbox::start_inbox_at(&worker, &"pilot".into(), host.clone());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while list_runtime_mailbox_messages(&host)
+            .unwrap()
+            .iter()
+            .any(|row| row.body == "hello\nthere")
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let rows = list_runtime_mailbox_messages(private).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sender_host, Some("aso".into()));
+    assert_eq!(rows[0].sender.session_id, "browser-cli");
+    assert_eq!(rows[0].thread_id, Some("demo".into()));
+    assert_eq!(rows[0].store_ref.message_id, "message_1");
+    stop_workers([worker]).await;
+}
+
+async fn stop_workers<const N: usize>(workers: [SharedWorker; N]) {
     for worker in workers {
         worker.lock().unwrap().stdin.take();
         let child = worker.lock().unwrap().child.clone().unwrap();
