@@ -35,7 +35,7 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
         memoryHighBytes=None,memoryMaxBytes=None if sys.argv[3]=='list' else int(sys.argv[7]))],
         'accountQuotas':[dict(user='allison',uid=1001,diskUsedBytes=12345,diskMaxBytes=200000000000)]}))
     sys.exit(0)
-if sys.argv[4] == 'missing':
+if sys.argv[4] == 'missing' or pathlib.Path(__file__).with_name('fail-launch').exists():
     print('pi-project-launch: cwd missing', file=sys.stderr)
     sys.exit(65)
 finished = False
@@ -474,6 +474,26 @@ async fn file_manager_pilot_rejects_import_by_header_or_explicit_cwd() {
     }
     assert!(listed(&mut client).await.is_empty());
     assert!(!fixture.path("calls").exists());
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn failed_managed_crash_restart_keeps_the_session_resumable() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let request = json!({"id":"fresh","type":"start_session","cwd":ROOT});
+    let original = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    let worker = rustix::process::Pid::from_raw(worker_child_pid(&server)).unwrap();
+    std::fs::write(fixture.path("fail-launch"), "").unwrap();
+    rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
+    wait_for_daemon_log(&fixture, "pi server: restarting crashed session pilot failed:", 1).await;
+    std::fs::remove_file(fixture.path("fail-launch")).unwrap();
+    let request = json!({"id":"resume","type":"start_session","cwd":ROOT,"resumeSessionId":"pilot"});
+    let resumed = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    assert_eq!(resumed["sessionId"], original["sessionId"]);
+    assert_eq!(resumed["sessionPath"], original["sessionPath"]);
+    assert_ne!(resumed["runtimeInstanceId"], original["runtimeInstanceId"]);
+    stop(&mut client, &resumed).await;
     fixture.stop(&mut server).await;
 }
 

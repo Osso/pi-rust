@@ -129,10 +129,23 @@ pub(super) async fn restart_crashed_session(state: &ServerState, crashed: &Crash
             eprintln!("pi server: restarted crashed session {session_id}");
             (state.publish_updates)();
         }
-        Err(error) => eprintln!(
-            "pi server: restarting crashed session {session_id} failed: {}",
-            encode_node_utf8(&error)
-        ),
+        Err(error) => {
+            // A managed session whose reopen failed leaves automatic restore, like a failed
+            // startup restore; an unstopped record would block start_session resume.
+            if crashed.project_file.is_some()
+                && let Err(forget_error) =
+                    owned_sessions_path().and_then(|path| forget_owned_session(&path, &crashed.session_id))
+            {
+                eprintln!(
+                    "pi server: marking crashed session {session_id} stopped failed: {}",
+                    encode_node_utf8(&forget_error)
+                );
+            }
+            eprintln!(
+                "pi server: restarting crashed session {session_id} failed: {}",
+                encode_node_utf8(&error)
+            );
+        }
     }
 }
 
