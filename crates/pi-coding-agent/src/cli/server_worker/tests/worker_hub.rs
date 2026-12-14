@@ -180,6 +180,17 @@ fn start_frame() -> JsValue {
     })
 }
 
+fn child_start_frame(id: &str) -> JsValue {
+    // The real remote-child shape: a parent ref, no caller and no toolSession.
+    js_json!({
+        "type":"start_session","id":id,"hostId":SPOKE,"cwd":"/work","name":"child",
+        "parent":{"hostId":local_host(),"sessionId":WORKER_SESSION,"agentId":"child-agent"},
+        "rootRef":"remote-root/remote-root-session",
+        "grant":"worker-forged-grant",
+        "toolOwner":{"hostId":"forged-host","process":{"pid":1,"startTimeTicks":1}}
+    })
+}
+
 fn seed_held_grant(agent_dir: &Path, session: &str, host: &str, token: &str) {
     RemoteGrantStore::new(agent_dir)
         .store_held_remote_grant(session, &host.into(), &token.into())
@@ -327,12 +338,110 @@ async fn run_hub_scenario(
         true,
     );
 
+    let child = ChildRelay {
+        worker: &worker,
+        channel: channel.to_utf8_lossy().to_owned(),
+        state,
+        spoke,
+        root,
+    };
+    child.start().await;
+    child.attach().await;
+    child.prompt_and_read_reply().await;
     assert_refusals(&worker, &channel).await;
+    assert_child_refusals(&worker, &channel).await;
 
     let closed = probe(&worker, "hub_close", js_json!({"channel": channel})).await;
     assert_eq!(closed["success"], js_json!(true), "{}", stringify_lossless(&closed));
     stop_worker(worker).await;
     Ok(())
+}
+
+struct ChildRelay<'a> {
+    worker: &'a SharedWorker,
+    channel: String,
+    state: &'a Arc<ServerState>,
+    spoke: &'a FakeSpoke,
+    root: &'a Path,
+}
+
+impl ChildRelay<'_> {
+    async fn send(&self, frame: JsValue) {
+        let reply = probe(self.worker, "hub_frame", hub_payload(&self.channel, frame)).await;
+        assert_ne!(
+            reply.get("success"),
+            Some(&js_json!(false)),
+            "{}",
+            stringify_lossless(&reply)
+        );
+    }
+
+    async fn start(&self) {
+        let request = child_start_frame("child-start");
+        self.send(request.clone()).await;
+        let start = wait_for_spoke_frame(self.spoke, "start_session", 3).await;
+        assert_eq!(start["parent"], request["parent"]);
+        assert!(start.get("caller").is_none());
+        assert!(start.get("toolSession").is_none());
+        assert_eq!(start["grant"], js_json!("held-token-for-worker"));
+        assert_eq!(start["toolOwner"]["hostId"], js_json!(local_host()));
+        assert_eq!(start["toolOwner"]["process"]["pid"], js_json!(std::process::id()));
+        let data = js_json!({"session":{"sessionId":"child","runtimeInstanceId":"rt"}});
+        spoke_reply(self.state, self.spoke, &start, data, true);
+        let event = hub_log_event_nth(self.root, "start_session", 2).await;
+        assert_eq!(event["frame"]["data"]["session"]["sessionId"], js_json!("child"));
+    }
+
+    async fn attach(&self) {
+        self.send(
+            js_json!({"type":"attach_session","id":"child-attach","hostId":SPOKE,"sessionId":"child","mode":"control"}),
+        )
+        .await;
+        let attach = wait_for_spoke_frame(self.spoke, "attach_session", 2).await;
+        spoke_reply(
+            self.state,
+            self.spoke,
+            &attach,
+            js_json!({"runtimeInstanceId":"rt"}),
+            true,
+        );
+        self.send(js_json!({"type":"list_machines","id":"machines"})).await;
+        let event = hub_log_event(self.root, "list_machines").await;
+        let machines = event["frame"]["data"]["machines"].as_array().unwrap();
+        assert!(machines.iter().any(|machine| machine["hostId"] == js_json!(SPOKE)));
+    }
+
+    async fn rpc(&self, command: JsValue, n: usize, data: JsValue) -> JsValue {
+        self.send(js_json!({"type":"session_rpc","id":command["type"],"hostId":SPOKE,
+            "sessionId":"child","runtimeInstanceId":"rt","command":command}))
+            .await;
+        let frame = wait_for_spoke_frame(self.spoke, "session_rpc", n).await;
+        assert_eq!(frame["command"], command);
+        let response = js_json!({"response":{"success":true,"data":data}});
+        spoke_reply(self.state, self.spoke, &frame, response, true);
+        frame
+    }
+
+    async fn prompt_and_read_reply(&self) {
+        let prompt = self
+            .rpc(js_json!({"type":"prompt","message":"do the work"}), 2, js_json!({}))
+            .await;
+        let event = js_json!({"type":"session_event","client":prompt["client"],"sessionId":"child",
+            "runtimeInstanceId":"rt","sequence":7,"event":{"type":"agent_settled"}});
+        self.state
+            .hub
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .accept(&self.spoke.token, &event);
+        let settled = hub_log_frame(self.root, "type", "session_event", 0).await;
+        assert_eq!(settled["frame"]["event"]["type"], js_json!("agent_settled"));
+        let data = js_json!({"messages":[{"role":"assistant","content":[{"type":"text","text":"done"}]}]});
+        self.rpc(js_json!({"type":"get_messages"}), 3, data.clone()).await;
+        let reply = hub_log_event_nth(self.root, "session_rpc", 2).await;
+        assert_eq!(reply["frame"]["data"]["response"]["data"], data);
+    }
 }
 
 async fn refusal_probe(worker: &SharedWorker, payload: JsValue) -> JsValue {
@@ -397,12 +506,43 @@ async fn assert_refusals(worker: &SharedWorker, channel: &JsString) {
     assert_eq!(reply["success"], js_json!(false), "{}", stringify_lossless(&reply));
 }
 
+async fn assert_child_refusals(worker: &SharedWorker, channel: &JsString) {
+    let channel_text = channel.to_utf8_lossy().to_owned();
+    for (field, value) in [
+        ("hostId", "forged-host"),
+        ("sessionId", "forged-session"),
+        ("agentId", "bad/id"),
+    ] {
+        let mut start = child_start_frame("bad-parent");
+        start["parent"][field] = js_json!(value);
+        let reply = refusal_probe(worker, hub_payload(&channel_text, start)).await;
+        assert_eq!(reply["success"], js_json!(false), "{field}");
+    }
+    for (field, value) in [
+        ("caller", start_frame()["caller"].clone()),
+        ("toolSession", js_json!(true)),
+        ("resumeSessionId", js_json!("other")),
+    ] {
+        let mut start = child_start_frame("bad-child");
+        start[field] = value;
+        let reply = refusal_probe(worker, hub_payload(&channel_text, start)).await;
+        assert_eq!(reply["success"], js_json!(false), "{field}");
+    }
+    let plain = js_json!({"type":"start_session","id":"r-plain","hostId":SPOKE,"cwd":"/work"});
+    let reply = refusal_probe(worker, hub_payload(&channel_text, plain)).await;
+    assert_eq!(reply["success"], js_json!(false));
+}
+
 /// Finds a `worker_event` frame in the fake worker's stdin log for one hub command.
 async fn hub_log_event(root: &Path, command: &str) -> JsValue {
     hub_log_event_nth(root, command, 0).await
 }
 
 async fn hub_log_event_nth(root: &Path, command: &str, nth: usize) -> JsValue {
+    hub_log_frame(root, "command", command, nth).await
+}
+
+async fn hub_log_frame(root: &Path, key: &str, command: &str, nth: usize) -> JsValue {
     let log = root.join("hub-log.txt");
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     loop {
@@ -410,9 +550,7 @@ async fn hub_log_event_nth(root: &Path, command: &str, nth: usize) -> JsValue {
             let matches: Vec<JsValue> = text
                 .lines()
                 .filter_map(|line| parse_lossless(line).ok())
-                .filter(|frame| {
-                    frame["type"] == js_json!("worker_event") && frame["frame"]["command"] == js_json!(command)
-                })
+                .filter(|frame| frame["type"] == js_json!("worker_event") && frame["frame"][key] == js_json!(command))
                 .collect();
             if let Some(frame) = matches.get(nth) {
                 return frame.clone();

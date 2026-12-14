@@ -127,7 +127,7 @@ pub(super) fn requested_subagent_parent(context: &CommandContext<'_>) -> Result<
     Ok(parent)
 }
 
-pub(super) fn remote_parent_ref(parent: Option<&JsValue>) -> Result<Option<JsString>, ()> {
+pub(in crate::cli) fn remote_parent_ref(parent: Option<&JsValue>) -> Result<Option<JsString>, ()> {
     let Some(parent) = parent else {
         return Ok(None);
     };

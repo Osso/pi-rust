@@ -6,7 +6,9 @@
 
 use super::*;
 use crate::cli::server_command::{Client, SharedClient, SharedWorker, Worker};
-use crate::cli::server_command_handlers::{handle_command, read_configured_grant_store, release_client};
+use crate::cli::server_command_handlers::{
+    handle_command, read_configured_grant_store, release_client, remote_parent_ref,
+};
 use crate::cli::server_hub::HubClient;
 use crate::cli::server_worker::write_worker_line;
 use crate::core::remote_host::ToolOwner;
@@ -278,14 +280,14 @@ async fn run_hub_frame(
     Ok(())
 }
 
-/// Validates and rewrites one worker hub frame. Only remote tool sessions are allowed.
+/// Keep discovery local and restrict remote operations to this worker's tools and children.
 fn prepare_hub_frame(frame: &mut JsObject, worker: &WorkerIdentity, channel: &WorkerHubChannel) -> io::Result<()> {
     let kind = frame
         .get("type")
         .and_then(JsValue::as_string)
         .ok_or_else(|| io::Error::other("Missing hub frame type"))?;
     match kind.to_utf8_lossy().as_str() {
-        "hello" => {
+        "hello" | "list_machines" => {
             frame.shift_remove("hostId");
             Ok(())
         }
@@ -338,12 +340,35 @@ fn require_remote_host(frame: &JsObject) -> io::Result<JsString> {
 
 fn inject_start_session(frame: &mut JsObject, worker: &WorkerIdentity) -> io::Result<()> {
     let host_id = require_remote_host(frame)?;
-    if frame.get("toolSession") != Some(&JsValue::Bool(true)) || frame.contains_key("parent") {
-        return Err(io::Error::other("Worker hub start_session requires toolSession"));
+    if let Some(parent) = frame.get("parent") {
+        require_worker_parent(frame, parent, worker)?;
+    } else if frame.get("toolSession") == Some(&JsValue::Bool(true)) {
+        overwrite_caller(frame, worker);
+    } else {
+        return Err(io::Error::other(
+            "Worker hub start_session requires toolSession or parent",
+        ));
     }
-    overwrite_caller(frame, worker);
     inject_tool_owner(frame, worker);
     inject_held_grant(frame, worker, &host_id);
+    Ok(())
+}
+
+fn require_worker_parent(frame: &JsObject, parent: &JsValue, worker: &WorkerIdentity) -> io::Result<()> {
+    if ["caller", "toolSession", "resumeSessionId"]
+        .iter()
+        .any(|key| frame.contains_key(*key))
+    {
+        return Err(io::Error::other("Worker hub child must be a fresh non-tool session"));
+    }
+    if remote_parent_ref(Some(parent)).is_err()
+        || parent.get("hostId").and_then(JsValue::as_string) != Some(&server_host_id())
+        || parent.get("sessionId").and_then(JsValue::as_string) != Some(&worker.session_id)
+    {
+        return Err(io::Error::other(
+            "Worker hub child parent must identify the requesting worker",
+        ));
+    }
     Ok(())
 }
 
