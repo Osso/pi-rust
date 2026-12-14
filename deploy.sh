@@ -10,8 +10,40 @@ if [ "$#" -eq 1 ] && [ "$windows" = true ]; then
         [A-Za-z]:/*) set -- "$(cygpath -u "$1")" ;;
     esac
 fi
+# Inside the managed pi-rust project the host install is owned by the osso deploy broker:
+# stage the binary, write the request last, then read the broker's result.
+if [ "$#" -eq 0 ] && [ -e /opt/pi-project/pi-rust ]; then
+    set -- --broker
+fi
+if [ "$#" -eq 1 ] && [ "$1" = --broker ]; then
+    cd "$(dirname "$0")"
+    cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
+    deploy=$HOME/.deploy
+    mkdir -p "$deploy"
+    install -m 755 target/release/pi "$deploy/.pi.tmp"
+    mv -fT "$deploy/.pi.tmp" "$deploy/pi"
+    rev=$(git rev-parse HEAD)
+    sha=$(sha256sum "$deploy/pi" | cut -d' ' -f1)
+    rm -f "$deploy/result.json"
+    printf '{"rev":"%s","sha256":"%s"}\n' "$rev" "$sha" >"$deploy/.request.tmp"
+    mv -fT "$deploy/.request.tmp" "$deploy/request.json"
+    echo "Requested deploy of $rev ($sha). The pi-server restart may end this process; the outcome is in $deploy/result.json."
+    waited=0
+    while [ ! -e "$deploy/result.json" ]; do
+        if [ "$waited" -ge 1500 ]; then
+            echo "No broker result after ${waited}s" >&2
+            exit 1
+        fi
+        sleep 2
+        waited=$((waited + 2))
+    done
+    cat "$deploy/result.json"
+    python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if r.get("status")=="deployed" and r.get("rev")==sys.argv[2] else 1)' \
+        "$deploy/result.json" "$rev"
+    exit
+fi
 if [ "$#" -ne 1 ] || [ "${1#/}" = "$1" ]; then
-    echo 'usage: ./deploy.sh /absolute/install/prefix' >&2
+    echo 'usage: ./deploy.sh /absolute/install/prefix | --broker' >&2
     exit 2
 fi
 bindir=$1/bin
