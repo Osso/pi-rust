@@ -8,13 +8,14 @@ use pi_js_compat::js_json::JsString;
 
 use crate::core::runtime_process::is_pi_runtime_process_alive;
 use crate::core::session_control_db::{
-    ControlDbError, RuntimeMailboxAddress, SessionMetadata, list_active_main_session_metadata,
+    ControlDbError, RuntimeMailboxListener, SessionMetadata, list_active_main_session_metadata,
     list_active_session_metadata, list_runtime_mailbox_listeners, list_runtime_mailbox_listeners_for_main_session,
-    list_session_health, read_session_health, retire_runtime_mailbox_listener, write_listed_session_health,
+    list_session_health, read_session_health, retire_listed_main_listener, write_listed_session_health,
 };
 use crate::core::session_health::{
     SESSION_CHECK_STALE_MS, SessionCheckStatus, SessionDirectoryEntry, SessionHealthRecord, SessionLiveStatus,
-    derive_live_status, empty_session_health, end_session_health, is_session_eligible_to_receive, parse_goal_objective,
+    binding_heartbeat_is_fresh, derive_live_status, empty_session_health, end_session_health,
+    is_session_eligible_to_receive, now_millis, parse_goal_objective,
 };
 use crate::utils::iso_time::format_iso_millis;
 
@@ -32,6 +33,7 @@ pub struct SessionDirectoryOptions {
 
 #[derive(Debug, Clone)]
 struct CurrentMainSessionBinding {
+    foreign_namespace: Option<u64>,
     pid: u32,
     updated_at: String,
     heartbeat_fresh: bool,
@@ -39,14 +41,6 @@ struct CurrentMainSessionBinding {
 
 fn resolve_now_ms(options: &SessionDirectoryOptions) -> i64 {
     options.now_ms.unwrap_or_else(now_millis)
-}
-
-fn now_millis() -> i64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock is after the Unix epoch");
-    i64::try_from(elapsed.as_millis()).expect("timestamp fits in i64")
 }
 
 fn runtime_probe(options: &SessionDirectoryOptions) -> RuntimeProcessProbe {
@@ -92,16 +86,21 @@ pub fn find_other_session_writer(
     let own_pid = std::process::id();
     if let Some(pid) = bindings
         .get(session_id)
+        .filter(|binding| binding.foreign_namespace.is_some() || binding.pid != own_pid)
         .map(|binding| binding.pid)
-        .filter(|pid| *pid != own_pid)
     {
         return Ok(Some(pid));
     }
-    Ok(list_runtime_mailbox_listeners(control_db_path)?
+    let listeners = list_runtime_mailbox_listeners(control_db_path)?;
+    let now = resolve_now_ms(options);
+    Ok(listeners
         .into_iter()
         .filter(|listener| &listener.session_id == session_id && listener.agent_id.is_some())
-        .map(|listener| listener.pid)
-        .find(|pid| *pid != own_pid && probe(*pid)))
+        .find(|listener| match listener.foreign_namespace {
+            Some(_) => binding_heartbeat_is_fresh(&listener.updated_at, now),
+            None => listener.pid != own_pid && probe(listener.pid),
+        })
+        .map(|listener| listener.pid))
 }
 
 /// Returns the live main-session bindings and the time they were judged at. The time is read
@@ -117,31 +116,41 @@ fn reconcile_current_main_session_bindings(
         None => list_runtime_mailbox_listeners(control_db_path)?,
     };
     let now_ms = resolve_now_ms(options);
-    let is_runtime_process_alive = runtime_probe(options);
+    let probe = runtime_probe(options);
     listeners.retain(|listener| listener.agent_id.is_none());
     listeners.sort_by(compare_listeners_newest_first);
-
     let mut seen_pids = HashSet::new();
     let mut bindings = HashMap::new();
     for listener in listeners {
-        let heartbeat_fresh = binding_heartbeat_is_fresh(&listener.updated_at, now_ms);
-        let is_superseded = seen_pids.contains(&listener.pid);
-        let process_unavailable = !is_runtime_process_alive(listener.pid);
-        if is_superseded || process_unavailable {
-            retire_main_session_listener(control_db_path, listener)?;
-            continue;
+        let key = (listener.foreign_namespace, listener.pid);
+        let binding = probe_main_binding(&listener, now_ms, &probe);
+        if let Some(binding) = binding
+            && seen_pids.insert(key)
+        {
+            bindings.insert(listener.session_id, binding);
+        } else {
+            retire_listed_main_listener(control_db_path, &listener)?;
         }
-        seen_pids.insert(listener.pid);
-        bindings.insert(
-            listener.session_id,
-            CurrentMainSessionBinding {
-                pid: listener.pid,
-                updated_at: listener.updated_at,
-                heartbeat_fresh,
-            },
-        );
     }
     Ok((bindings, now_ms))
+}
+
+fn probe_main_binding(
+    listener: &RuntimeMailboxListener,
+    now: i64,
+    probe: &RuntimeProcessProbe,
+) -> Option<CurrentMainSessionBinding> {
+    let heartbeat_fresh = binding_heartbeat_is_fresh(&listener.updated_at, now);
+    let alive = match listener.foreign_namespace {
+        Some(_) => heartbeat_fresh,
+        None => probe(listener.pid),
+    };
+    alive.then(|| CurrentMainSessionBinding {
+        pid: listener.pid,
+        foreign_namespace: listener.foreign_namespace,
+        updated_at: listener.updated_at.clone(),
+        heartbeat_fresh,
+    })
 }
 
 /// Newest `updated_at` first; ties ordered by session ID.
@@ -151,24 +160,6 @@ fn compare_listeners_newest_first(
 ) -> std::cmp::Ordering {
     locale_compare(&right.updated_at, &left.updated_at)
         .then_with(|| locale_compare_utf16(left.session_id.units(), right.session_id.units()))
-}
-
-fn retire_main_session_listener(
-    control_db_path: &JsString,
-    listener: crate::core::session_control_db::RuntimeMailboxListener,
-) -> Result<(), ControlDbError> {
-    let address = RuntimeMailboxAddress {
-        agent_id: None,
-        session_id: listener.session_id,
-    };
-    retire_runtime_mailbox_listener(control_db_path, &address, listener.pid)?;
-    Ok(())
-}
-
-fn binding_heartbeat_is_fresh(updated_at: &str, now_ms: i64) -> bool {
-    let heartbeat_ms = pi_js_compat::date::date_parse(updated_at);
-    let heartbeat_age_ms = now_ms as f64 - heartbeat_ms;
-    heartbeat_age_ms.is_finite() && heartbeat_age_ms >= 0.0 && heartbeat_age_ms <= SESSION_CHECK_STALE_MS as f64
 }
 
 fn synchronized_bound_session_health(

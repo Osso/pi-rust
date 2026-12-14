@@ -1,6 +1,8 @@
 //! Runtime mailbox listener registration, replacement, retirement and lookup.
 
+use super::super::runtime_identity::foreign_listener_namespace;
 use super::*;
+use crate::core::session_health::{binding_heartbeat_is_fresh, now_millis};
 
 struct RuntimeMailboxRegistration {
     options: RuntimeMailboxRegistrationOptions,
@@ -206,7 +208,7 @@ fn register_runtime_mailbox_listener_in_transaction(
         ..
     } = registration;
     if recipient.agent_id.is_none() {
-        retire_superseded_main_runtime_mailbox_listeners(db, &recipient.session_id, *pid, now_iso)?;
+        retire_superseded_main_runtime_mailbox_listeners(db, registration, now_iso)?;
     }
     db.execute(
         UPSERT_RUNTIME_MAILBOX_LISTENER_SQL,
@@ -249,16 +251,7 @@ fn assert_runtime_replacement_allowed(
     {
         return Ok(());
     }
-    if let Some(runtime_instance_id) = existing_listener.and_then(|listener| listener.runtime_instance_id.as_deref())
-        && runtime_identity_allows_replacement(runtime_instance_id, existing_owner_pid, registration.pid)
-    {
-        return Ok(());
-    }
-    let owner_alive = match &registration.options.is_runtime_process_alive {
-        Some(probe) => probe(existing_owner_pid)?,
-        None => super::super::is_process_alive(existing_owner_pid),
-    };
-    if !owner_alive {
+    if !probe_existing_owner(registration, existing_listener, existing_owner_pid)? {
         return Ok(());
     }
     Err(session_open_elsewhere_error(
@@ -290,10 +283,26 @@ fn session_open_elsewhere_error(
     )))
 }
 
-fn runtime_identity_allows_replacement(runtime_instance_id: &str, existing_pid: u32, new_pid: u32) -> bool {
-    match parse_process_identity(runtime_instance_id) {
-        Ok(identity) => !process_identity_is_alive(&identity),
-        Err(_) => existing_pid == new_pid,
+fn probe_existing_owner(
+    registration: &RuntimeMailboxRegistration,
+    listener: Option<&RuntimeMailboxListenerRow>,
+    pid: u32,
+) -> Result<bool, ControlDbError> {
+    if let Some(listener) = listener
+        && let Some(instance) = listener.runtime_instance_id.as_deref()
+    {
+        match parse_process_identity(instance) {
+            Ok(identity) if crate::core::runtime_process::foreign_pid_namespace(identity.pid_namespace).is_some() => {
+                return Ok(binding_heartbeat_is_fresh(&listener.updated_at, now_millis()));
+            }
+            Ok(identity) if !crate::core::runtime_process::is_process_identity_alive(&identity) => return Ok(false),
+            Err(_) if pid == registration.pid => return Ok(false),
+            _ => {}
+        }
+    }
+    match &registration.options.is_runtime_process_alive {
+        Some(probe) => Ok(probe(pid)?),
+        None => Ok(super::super::is_process_alive(pid)),
     }
 }
 
@@ -324,7 +333,34 @@ pub fn retire_runtime_mailbox_listener(
     let now_iso = crate::utils::iso_time::now_iso_string();
     with_control_db(&control_db_path, |db| {
         with_immediate_transaction(db, |db| {
+            let row = read_runtime_mailbox_listener_row(db, recipient)?;
+            if foreign_listener_namespace(row.as_ref().and_then(|row| row.runtime_instance_id.as_deref())).is_some() {
+                return Ok(false);
+            }
             retire_runtime_mailbox_listener_row(db, recipient, pid, &now_iso)
+        })
+    })
+}
+
+pub(crate) fn retire_listed_main_listener(
+    path: &JsString,
+    listener: &RuntimeMailboxListener,
+) -> Result<(), ControlDbError> {
+    let recipient = RuntimeMailboxAddress {
+        session_id: listener.session_id.clone(),
+        agent_id: None,
+    };
+    with_control_db(path, |db| {
+        with_immediate_transaction(db, |db| {
+            let Some(current) = read_runtime_mailbox_listener_row(db, &recipient)? else {
+                return Ok(());
+            };
+            let namespace = foreign_listener_namespace(current.runtime_instance_id.as_deref());
+            if namespace == listener.foreign_namespace && current.updated_at == listener.updated_at {
+                let now = crate::utils::iso_time::now_iso_string();
+                retire_runtime_mailbox_listener_row(db, &recipient, listener.pid, &now)?;
+            }
+            Ok(())
         })
     })
 }
@@ -356,25 +392,27 @@ fn retire_runtime_mailbox_listener_row(
 
 fn retire_superseded_main_runtime_mailbox_listeners(
     db: &Connection,
-    current_session_id: &JsString,
-    pid: u32,
+    registration: &RuntimeMailboxRegistration,
     now_iso: &str,
 ) -> Result<(), ControlDbError> {
+    let namespace = foreign_listener_namespace(Some(&registration.runtime_instance_id));
     let mut statement = db.prepare(
-        "
-			DELETE FROM runtime_mailbox_listeners
-			WHERE recipient_agent_id_key = ''
-				AND pid = ?
-				AND recipient_session_id <> ?
-			RETURNING recipient_session_id
-			",
+        "SELECT recipient_session_id, runtime_instance_id FROM runtime_mailbox_listeners
+         WHERE recipient_agent_id_key = '' AND pid = ? AND recipient_session_id <> ?",
     )?;
-    let superseded: Vec<JsString> = statement
-        .query_map(params![pid, current_session_id], |row| row.get(0))?
+    let candidates = statement
+        .query_map(params![registration.pid, registration.recipient.session_id], |row| {
+            Ok((row.get::<_, JsString>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
         .collect::<Result<Vec<_>, _>>()?;
-    drop(statement);
-    for session_id in superseded {
-        retire_session_health_for_listener(db, &session_id, pid, now_iso)?;
+    for (session_id, instance) in candidates {
+        if foreign_listener_namespace(instance.as_deref()) == namespace {
+            let recipient = RuntimeMailboxAddress {
+                session_id,
+                agent_id: None,
+            };
+            retire_runtime_mailbox_listener_row(db, &recipient, registration.pid, now_iso)?;
+        }
     }
     Ok(())
 }
@@ -405,6 +443,7 @@ pub fn read_runtime_mailbox_listener(
             return Ok(None);
         };
         Ok(Some(RuntimeMailboxListenerRecord {
+            foreign_namespace: foreign_listener_namespace(row.runtime_instance_id.as_deref()),
             pid: row.pid,
             session_path: trusted_runtime_mailbox_session_path(&row),
             updated_at: row.updated_at,
@@ -415,6 +454,8 @@ pub fn read_runtime_mailbox_listener(
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeMailboxListenerRecord {
+    #[serde(skip)]
+    pub foreign_namespace: Option<u64>,
     pub pid: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_path: Option<String>,
@@ -429,17 +470,20 @@ pub fn read_live_runtime_mailbox_session_agent_ids(
     let control_db_path = control_db_path.into();
     let session_id = encode_node_utf8(&session_id.into());
     with_control_db(&control_db_path, |db| {
-        let mut statement=db.prepare("SELECT recipient_agent_id_key,runtime_instance_id FROM runtime_mailbox_listeners WHERE recipient_session_id = ?")?;
-        let rows = statement
-            .query_map(params![session_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut statement = db.prepare(
+            "SELECT recipient_agent_id_key, runtime_instance_id, updated_at FROM runtime_mailbox_listeners
+             WHERE recipient_session_id = ? AND runtime_instance_id <> ''",
+        )?;
+        let mut rows = statement.query([session_id])?;
         let mut agents = Vec::new();
-        for (key, identity) in rows {
-            if let Some(identity) = identity.filter(|identity| !identity.is_empty())
-                && runtime_mailbox_claimant_is_live(&JsString::from(identity))?
-            {
+        while let Some(row) = rows.next()? {
+            let instance: String = row.get(1)?;
+            let live = match foreign_listener_namespace(Some(&instance)) {
+                Some(_) => binding_heartbeat_is_fresh(&row.get::<_, String>(2)?, now_millis()),
+                None => runtime_mailbox_claimant_is_live(db, &JsString::from(instance))?,
+            };
+            if live {
+                let key: String = row.get(0)?;
                 agents.push((!key.is_empty()).then_some(key));
             }
         }
@@ -549,11 +593,9 @@ fn decode_listed_runtime_mailbox_listener(
     let session_id = row.get(0)?;
     let agent_id_key = row.get(1)?;
     let pid = row.get(2)?;
-    // The list projection does not expose the runtime instance ID.
-    let _: Option<String> = row.get(3)?;
     let listener_row = RuntimeMailboxListenerRow {
         pid,
-        runtime_instance_id: None,
+        runtime_instance_id: row.get(3)?,
         session_path: row.get(4)?,
         session_path_asserted_at: row.get(5)?,
         updated_at: row.get(6)?,
@@ -572,6 +614,7 @@ fn project_runtime_mailbox_listener(
         },
         session_id,
         pid: listener_row.pid,
+        foreign_namespace: foreign_listener_namespace(listener_row.runtime_instance_id.as_deref()),
         session_path: trusted_runtime_mailbox_session_path(&listener_row),
         updated_at: listener_row.updated_at,
     }
@@ -592,7 +635,9 @@ pub(in crate::core::session_control_db) fn notify_runtime_mailbox_listener(
     let Some(listener) = listener else {
         return;
     };
-    if !is_verified_pi_runtime_process(listener.pid) {
+    if foreign_listener_namespace(listener.runtime_instance_id.as_deref()).is_some()
+        || !is_verified_pi_runtime_process(listener.pid)
+    {
         return;
     }
     signal_runtime_mailbox_listener(listener.pid);

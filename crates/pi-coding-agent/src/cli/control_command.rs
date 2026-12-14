@@ -13,10 +13,9 @@ use rustix::process::{Pid, Signal, kill_process};
 use crate::config::get_user_state_root;
 use crate::core::runtime_process::is_verified_pi_runtime_process;
 use crate::core::session_control_db::{
-    enqueue_incoming_message, get_control_db_path, read_last_message, read_running_session_id_by_pid,
-    read_session_health,
+    enqueue_incoming_message, get_control_db_path, read_last_message, read_local_running_pid,
+    read_running_session_id_by_pid,
 };
-use crate::core::session_health::SessionCheckStatus;
 
 /// Result of handling one CLI invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -214,10 +213,7 @@ fn restart(
     if let Some(outcome) = request_through_server(&request, &session, &restarted, dependencies)? {
         return Ok(outcome);
     }
-    let health = read_session_health(dependencies.control_db_path()?, &session).map_err(CallbackError::from)?;
-    let pid = health
-        .filter(|health| health.check_status == SessionCheckStatus::Ok)
-        .and_then(|health| health.pid);
+    let pid = read_local_running_pid(&dependencies.control_db_path()?, &session).map_err(CallbackError::from)?;
     let Some(pid) = pid else {
         dependencies.stderr(&format!("Session {session_id} is not running.\n"));
         return Ok(ControlCommandOutcome::failed());

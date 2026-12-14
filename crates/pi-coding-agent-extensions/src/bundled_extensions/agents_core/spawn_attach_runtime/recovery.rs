@@ -161,12 +161,13 @@ fn has_live_agent_owner(input: &RecoverAgentsInput, agent: &AgentSnapshot) -> Re
     let ownership =
         read_multi_agent_runtime_ownership(&persistence.control_db_path, &persistence.session_path, &agent.id)
             .map_err(|error| HandlerError::new(error.message()))?;
-    Ok(ownership
-        .and_then(|ownership| ownership.process_identity)
-        .is_some_and(|identity| {
-            !crate::core::runtime_process::is_superseded_runtime_identity(
-                &identity,
-                super::super::lifecycle_runtime::runtime_process_identity(),
-            ) && is_process_identity_alive(&identity)
-        }))
+    let Some(identity) = ownership.and_then(|ownership| ownership.process_identity) else {
+        return Ok(false);
+    };
+    let current = super::super::lifecycle_runtime::runtime_process_identity();
+    if crate::core::runtime_process::is_superseded_runtime_identity(&identity, current) {
+        return Ok(false);
+    }
+    read_runtime_identity_liveness(&persistence.control_db_path, &identity)
+        .map_err(|error| HandlerError::new(error.message()))
 }

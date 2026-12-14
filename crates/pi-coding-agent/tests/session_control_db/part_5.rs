@@ -213,12 +213,118 @@ fn lifecycle_and_terminal_mutations_write_the_outbox() {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn register_foreign_sibling(db: &str) -> ProcessIdentity {
+    use std::os::unix::fs::MetadataExt;
+    let namespace = std::fs::metadata("/proc/self/ns/pid").unwrap().ino();
+    let pid = std::process::id();
+    let identity = serde_json::json!({"pid": pid, "startTimeTicks": 1, "pidNamespace": namespace + 1});
+    let sibling = RuntimeMailboxAddress {
+        session_id: "sibling".into(),
+        agent_id: None,
+    };
+    let options = dbops::RuntimeMailboxRegistrationOptions {
+        runtime_instance_id: Some(identity.to_string()),
+        ..Default::default()
+    };
+    register_runtime_mailbox_listener(db, &sibling, pid, None, options).unwrap();
+    serde_json::from_value(identity).unwrap()
+}
+
+#[cfg(target_os = "linux")]
 #[test]
-fn steering_mutations_require_registered_authority() {
+fn foreign_listener_blocks_local_replacement_without_probing_its_pid() {
     let (_dir, db) = temp_db();
-    let process_identity =
-        pi_coding_agent::core::runtime_process::read_process_identity(std::process::id()).expect("identity");
-    let session_path = "/sessions/main.jsonl";
+    let foreign = register_foreign_sibling(&db);
+    let address = RuntimeMailboxAddress {
+        session_id: "sibling".into(),
+        agent_id: None,
+    };
+    let options = dbops::RuntimeMailboxRegistrationOptions {
+        is_runtime_process_alive: Some(std::sync::Arc::new(|_| panic!("foreign PID probe"))),
+        ..Default::default()
+    };
+    assert!(register_runtime_mailbox_listener(&db, &address, foreign.pid, None, options).is_err());
+    assert!(!retire_runtime_mailbox_listener(&db, &address, foreign.pid).unwrap());
+    assert_eq!(dbops::read_running_session_id_by_pid(&db, foreign.pid).unwrap(), None);
+    assert_eq!(
+        dbops::read_local_running_pid(&db.as_str().into(), &address.session_id).unwrap(),
+        None
+    );
+    assert!(dbops::read_session_process_liveness(&db.as_str().into(), &address.session_id, |_| false).unwrap());
+    assert_eq!(
+        dbops::read_live_runtime_mailbox_session_agent_ids(&db, "sibling").unwrap(),
+        [None]
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn foreign_owner_blocks_recovery_until_its_listener_expires() {
+    let (_dir, db) = temp_db();
+    let path = "/sessions/root.jsonl";
+    let supervisor = register_gap_supervisor(&db, path);
+    let foreign = register_foreign_sibling(&db);
+    let input = CreateMultiAgentChildWithRuntimeOwnershipInput {
+        session_path: path.into(),
+        agent_id: "child".into(),
+        process_identity: foreign,
+        owner: owner("sibling"),
+        now_iso: pi_coding_agent::utils::iso_time::now_iso_string(),
+        agent: agent_node("child", Some("main"), AgentLifecycle::Running),
+    };
+    create_multi_agent_child_with_runtime_ownership(&db, &input).unwrap();
+    let recovery = recovery_input(input, supervisor);
+    let recover = || dbops::recover_dead_multi_agent_runtime(&db, &recovery).unwrap();
+    use dbops::{RecoverDeadMultiAgentRuntimeResult as Recovery, RecoverDeadRuntimeError::OwnerAlive};
+    assert!(matches!(recover(), Recovery::Err { error: OwnerAlive }));
+    rusqlite::Connection::open(&db).unwrap().execute(
+        "UPDATE runtime_mailbox_listeners SET updated_at='2000-01-01T00:00:00Z' WHERE recipient_session_id='sibling'", [],
+    ).unwrap();
+    assert!(matches!(recover(), Recovery::Ok { .. }));
+}
+
+#[cfg(target_os = "linux")]
+fn recovery_input(
+    input: CreateMultiAgentChildWithRuntimeOwnershipInput,
+    supervisor: dbops::SupervisorRuntimeOwnership,
+) -> dbops::RecoverDeadMultiAgentRuntimeInput {
+    dbops::RecoverDeadMultiAgentRuntimeInput {
+        expected_owner: dbops::MultiAgentRuntimeOwnershipIdentity {
+            session_path: input.session_path,
+            agent_id: input.agent_id,
+            process_identity: input.process_identity,
+            owner: input.owner,
+        },
+        now_iso: input.now_iso,
+        supervisor,
+    }
+}
+
+fn register_steering_sender(db: &str, session_path: &str) {
+    register_runtime_mailbox_listener(
+        db,
+        &RuntimeMailboxAddress {
+            session_id: "supervisor".into(),
+            agent_id: None,
+        },
+        std::process::id(),
+        Some(&JsString::from(session_path)),
+        Default::default(),
+    )
+    .expect("register supervisor listener");
+    #[cfg(target_os = "linux")]
+    {
+        register_foreign_sibling(db);
+        pi_coding_agent::core::session_directory::list_sessions(&JsString::from(db), &Default::default()).unwrap();
+    }
+}
+
+fn register_steering_recipient(
+    db: &str,
+    session_path: &str,
+    process_identity: &ProcessIdentity,
+) -> RuntimeMailboxAddress {
     let mut child = agent_node("child", Some("main"), AgentLifecycle::Running);
     child.transcript = Some(pi_coding_agent::core::multi_agent_store::AgentTranscriptMetadata {
         session_id: "child-session".into(),
@@ -226,7 +332,7 @@ fn steering_mutations_require_registered_authority() {
         host: None,
     });
     create_multi_agent_child_with_runtime_ownership(
-        &db,
+        db,
         &CreateMultiAgentChildWithRuntimeOwnershipInput {
             session_path: session_path.into(),
             agent_id: "child".into(),
@@ -241,21 +347,18 @@ fn steering_mutations_require_registered_authority() {
         session_id: "child-session".into(),
         agent_id: Some("child".into()),
     };
-    register_listener(&db, &recipient);
-    register_runtime_mailbox_listener(
-        &db,
-        &RuntimeMailboxAddress {
-            session_id: "supervisor".into(),
-            agent_id: None,
-        },
-        std::process::id(),
-        Some(&JsString::from(session_path)),
-        Default::default(),
-    )
-    .expect("register supervisor listener");
+    register_listener(db, &recipient);
+    recipient
+}
 
+fn assert_steering_accepted(
+    db: &str,
+    session_path: &str,
+    process_identity: &ProcessIdentity,
+    recipient: &RuntimeMailboxAddress,
+) {
     let result = commit_multi_agent_steering_mutation(
-        &db,
+        db,
         &CommitMultiAgentSteeringMutationInput {
             session_path: session_path.into(),
             agent_id: "child".into(),
@@ -273,16 +376,23 @@ fn steering_mutations_require_registered_authority() {
         },
     )
     .expect("steer");
-    let pi_coding_agent::core::session_control_db::CommitMultiAgentSteeringMutationResult::Ok { agent, message } =
-        result
-    else {
+    let dbops::CommitMultiAgentSteeringMutationResult::Ok { agent, message } = result else {
         panic!("expected steering ok");
     };
     assert_eq!(agent.lifecycle, AgentLifecycle::SteeringPending);
     assert_eq!(message.id, "message_1");
     assert_eq!(message.body.clone(), Some("steer".into()));
+}
 
-    let input = pi_coding_agent::core::session_control_db::CommitMultiAgentSteeringDeliveryInput {
+#[test]
+fn steering_mutations_require_registered_authority() {
+    let (_dir, db) = temp_db();
+    let process_identity = pi_coding_agent::core::runtime_process::read_process_identity(std::process::id()).unwrap();
+    let session_path = "/sessions/main.jsonl";
+    let recipient = register_steering_recipient(&db, session_path, &process_identity);
+    register_steering_sender(&db, session_path);
+    assert_steering_accepted(&db, session_path, &process_identity, &recipient);
+    let input = dbops::CommitMultiAgentSteeringDeliveryInput {
         session_path: session_path.into(),
         agent_id: "child".into(),
         process_identity: process_identity.clone(),
@@ -295,15 +405,10 @@ fn steering_mutations_require_registered_authority() {
     let delivery = commit_multi_agent_steering_delivery(&db, &input).expect("deliver");
     assert!(matches!(
         delivery,
-        pi_coding_agent::core::session_control_db::CommitMultiAgentSteeringDeliveryResult::Ok { .. }
+        dbops::CommitMultiAgentSteeringDeliveryResult::Ok { .. }
     ));
-    let message = pi_coding_agent::core::session_control_db::get_multi_agent_mailbox_message_status(
-        &db,
-        session_path,
-        &JsString::from("message_1"),
-    )
-    .expect("status");
-    // Direct steering delivery deletes the row.
+    let message =
+        dbops::get_multi_agent_mailbox_message_status(&db, session_path, &JsString::from("message_1")).expect("status");
     assert_eq!(message, None);
     assert_runtime_steering_claim(&db, session_path, process_identity, recipient);
 }

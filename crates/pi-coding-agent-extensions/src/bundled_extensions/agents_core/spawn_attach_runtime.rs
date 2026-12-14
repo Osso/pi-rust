@@ -21,7 +21,7 @@ use crate::core::multi_agent_store::{
     MultiAgentStore, NetworkAccess, SpawnAgent, is_active_lifecycle,
 };
 use crate::core::remote_host::remote_host_target;
-use crate::core::runtime_process::is_process_identity_alive;
+use crate::core::session_control_db::read_runtime_identity_liveness;
 use crate::core::session_control_db::{CreateMultiAgentAttachmentResult, read_multi_agent_runtime_ownership};
 use crate::core::session_manager::SessionManager;
 

@@ -33,6 +33,7 @@ fn test_process_identity(name: &str) -> ProcessIdentity {
         pid: 1_000_000_000 + (value % 1_000_000_000),
         start_time_ticks: u64::from(value) + 1,
         incarnation: None,
+        pid_namespace: None,
     }
 }
 

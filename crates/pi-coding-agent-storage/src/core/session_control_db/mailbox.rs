@@ -9,9 +9,9 @@ use super::{
     RUNTIME_MAILBOX_REGISTRATION_MAX_ATTEMPTS, RuntimeMailboxAddress, RuntimeMailboxListener,
     RuntimeMailboxListenerRow, RuntimeMailboxRegistrationOptions, RuntimeMailboxStoreRef, agents,
     compare_and_delete_canonical_mailbox_payload, get_runtime_process_instance_id, parse_json_object_lossless,
-    parse_process_identity, parse_stored_json_object_lossless, process_identity_is_alive, read_local_hostname,
-    read_runtime_mailbox_listener_row, retention, runtime_mailbox_agent_id_key, runtime_mailbox_listener_rows_equal,
-    schema, serialize_canonical_mailbox_mutation, session_health_rows_equal, trusted_runtime_mailbox_session_path,
+    parse_process_identity, parse_stored_json_object_lossless, read_local_hostname, read_runtime_mailbox_listener_row,
+    retention, runtime_mailbox_agent_id_key, runtime_mailbox_listener_rows_equal, schema,
+    serialize_canonical_mailbox_mutation, session_health_rows_equal, trusted_runtime_mailbox_session_path,
     with_control_db, with_immediate_transaction,
 };
 use crate::core::runtime_process::is_verified_pi_runtime_process;
@@ -46,6 +46,7 @@ pub use enqueue::{
     enqueue_stored_runtime_mailbox_message_in_transaction,
 };
 pub(super) use listeners::notify_runtime_mailbox_listener;
+pub(crate) use listeners::retire_listed_main_listener;
 pub use listeners::{
     RuntimeMailboxListenerRecord, assert_main_session_runtime_available, list_runtime_mailbox_listeners,
     list_runtime_mailbox_listeners_for_main_session, read_live_runtime_mailbox_session_agent_ids,

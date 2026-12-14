@@ -126,6 +126,35 @@ fn options(now_ms: i64) -> SessionDirectoryOptions {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn same_pid_in_another_namespace_lives_only_until_heartbeat_expires() {
+    use pi_coding_agent::core::session_directory::find_other_session_writer;
+    use std::os::unix::fs::MetadataExt;
+    let fixture = Fixture::new();
+    let db = JsString::from(&fixture.control_db_path);
+    let pid = std::process::id();
+    let namespace = std::fs::metadata("/proc/self/ns/pid").unwrap().ino();
+    for id in ["foreign", "local"] {
+        fixture.write_session(id, Default::default());
+    }
+    fixture.register_listener("foreign", pid, None);
+    rusqlite::Connection::open(&fixture.control_db_path).unwrap().execute(
+        "UPDATE runtime_mailbox_listeners SET runtime_instance_id = json_set(runtime_instance_id, '$.pidNamespace', ?)",
+        [namespace + 1],
+    ).unwrap();
+    fixture.register_listener("local", pid, None);
+    let live = list_sessions(&db, &options(fixed_now())).unwrap();
+    assert_eq!(live.len(), 2);
+    assert!(live.iter().all(|entry| entry.eligible_to_receive));
+    let writer = find_other_session_writer(&db, &"foreign".into(), &options(fixed_now())).unwrap();
+    assert_eq!(writer, Some(pid));
+    list_sessions(&db, &options(eleven_minutes_from_now())).unwrap();
+    let listeners = list_runtime_mailbox_listeners(&db).unwrap();
+    assert_eq!(listeners.len(), 1);
+    assert_eq!(listeners[0].session_id, "local");
+}
+
 #[test]
 fn lists_sessions_with_purpose_metadata_and_live_pid_health() {
     let fixture = Fixture::new();

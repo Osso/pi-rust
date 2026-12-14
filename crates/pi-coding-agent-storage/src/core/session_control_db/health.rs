@@ -5,9 +5,10 @@ use super::mailbox::{
     write_listed_session_health_row, write_session_health_row,
 };
 use super::{ControlDbError, with_control_db, with_immediate_transaction};
+use super::{RuntimeMailboxAddress, foreign_listener_namespace, read_runtime_mailbox_listener_row};
 use crate::core::session_health::SessionHealthRecord;
+use crate::core::session_health::probe_listener_pid;
 use pi_js_compat::js_json::JsString;
-use rusqlite::OptionalExtension;
 
 /// `readSessionHealth`.
 pub fn read_session_health(
@@ -25,13 +26,64 @@ pub fn read_running_session_id_by_pid(
 ) -> Result<Option<JsString>, ControlDbError> {
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
-        Ok(db
-            .query_row(
-                "SELECT session_id FROM session_health WHERE pid = ? AND check_status = 'ok' ORDER BY updated_at DESC LIMIT 1",
-                [pid],
-                |row| row.get(0),
-            )
-            .optional()?)
+        let mut statement = db.prepare(
+            "SELECT health.session_id, listener.runtime_instance_id FROM session_health AS health
+             LEFT JOIN runtime_mailbox_listeners AS listener ON listener.recipient_session_id = health.session_id
+             AND listener.recipient_agent_id_key = '' AND listener.pid = health.pid
+             WHERE health.pid = ? AND health.check_status = 'ok' ORDER BY health.updated_at DESC",
+        )?;
+        let mut rows = statement.query([pid])?;
+        while let Some(row) = rows.next()? {
+            let instance: Option<String> = row.get(1)?;
+            if foreign_listener_namespace(instance.as_deref()).is_none() {
+                return Ok(Some(row.get(0)?));
+            }
+        }
+        Ok(None)
+    })
+}
+
+/// Standalone controls can only signal or attach to a PID in this process's namespace.
+pub fn read_local_running_pid(path: &JsString, session_id: &JsString) -> Result<Option<u32>, ControlDbError> {
+    use crate::core::session_health::SessionCheckStatus;
+    with_control_db(path, |db| {
+        let health = read_session_health_row(db, session_id)?;
+        let pid = health
+            .filter(|row| row.check_status == SessionCheckStatus::Ok)
+            .and_then(|row| row.pid);
+        let Some(pid) = pid else { return Ok(None) };
+        let listener = read_health_listener(db, session_id, pid)?;
+        let instance = listener.as_ref().and_then(|row| row.runtime_instance_id.as_deref());
+        Ok(foreign_listener_namespace(instance).is_none().then_some(pid))
+    })
+}
+
+fn read_health_listener(
+    db: &rusqlite::Connection,
+    session_id: &JsString,
+    pid: u32,
+) -> Result<Option<super::RuntimeMailboxListenerRow>, ControlDbError> {
+    let address = RuntimeMailboxAddress {
+        session_id: session_id.clone(),
+        agent_id: None,
+    };
+    Ok(read_runtime_mailbox_listener_row(db, &address)?.filter(|row| row.pid == pid))
+}
+
+pub fn read_session_process_liveness(
+    path: &JsString,
+    session_id: &JsString,
+    probe: fn(u32) -> bool,
+) -> Result<bool, ControlDbError> {
+    with_control_db(path, |db| {
+        let Some(pid) = read_session_health_row(db, session_id)?.and_then(|health| health.pid) else {
+            return Ok(false);
+        };
+        let Some(listener) = read_health_listener(db, session_id, pid)? else {
+            return Ok(probe(pid));
+        };
+        let namespace = foreign_listener_namespace(listener.runtime_instance_id.as_deref());
+        Ok(probe_listener_pid(namespace, &listener.updated_at, pid, probe))
     })
 }
 

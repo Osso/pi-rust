@@ -119,20 +119,16 @@ impl AgentSession {
         let Some(control_db_path) = self.runtime_mailbox_control_db_path() else {
             return Ok(false);
         };
-        let drain_guard = self.inner.runtime_mailbox.drain_lock.lock().await;
-        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
-            return Ok(false);
-        }
+        self.deliver_ready_runtime_mailbox_messages(&control_db_path, options, can_steer_active_turn)
+            .await
+    }
+
+    async fn lock_mailbox_turn(
+        &self,
+        can_steer_active_turn: bool,
+    ) -> (MailboxDeliveryMode, Option<tokio::sync::MutexGuard<'_, ()>>) {
         if can_steer_active_turn {
-            return self
-                .deliver_ready_runtime_mailbox_messages(
-                    &control_db_path,
-                    options,
-                    MailboxDeliveryMode::Steer,
-                    None,
-                    drain_guard,
-                )
-                .await;
+            return (MailboxDeliveryMode::Steer, None);
         }
         let guard = self.inner.turn_start_lock.lock().await;
         let mode = if self.model_cooldown_blocks_wake() {
@@ -140,8 +136,7 @@ impl AgentSession {
         } else {
             MailboxDeliveryMode::Prompt
         };
-        self.deliver_ready_runtime_mailbox_messages(&control_db_path, options, mode, Some(guard), drain_guard)
-            .await
+        (mode, Some(guard))
     }
 
     pub(super) fn own_multi_agent_lifecycle(&self) -> Option<AgentLifecycle> {
@@ -149,31 +144,27 @@ impl AgentSession {
         Some(self.inner.multi_agent_store.as_ref()?.get_agent(agent_id)?.lifecycle)
     }
 
-    pub(super) async fn deliver_ready_runtime_mailbox_messages(
+    fn claim_local_mailbox_messages(
         &self,
         control_db_path: &JsString,
-        options: DrainCoordinationOptions,
         mode: MailboxDeliveryMode,
-        guard: Option<tokio::sync::MutexGuard<'_, ()>>,
-        drain_guard: tokio::sync::MutexGuard<'_, ()>,
-    ) -> Result<bool, AgentSessionError> {
+        options: DrainCoordinationOptions,
+    ) -> Result<Option<(JsString, Vec<RuntimeMailboxMessage>)>, AgentSessionError> {
         if mode != MailboxDeliveryMode::Steer {
             let model = self.inner.agent.model();
             if !self.inner.model_registry.has_configured_auth(&model)? {
-                return Ok(false);
+                return Ok(None);
             }
             // A closed child's aborted turn ends with messages still queued; they must not start another turn.
             if self.own_multi_agent_lifecycle() == Some(AgentLifecycle::Cancelling) {
-                return Ok(false);
+                return Ok(None);
             }
         }
         let recipient = self.runtime_mailbox_recipient();
         let listener = crate::core::session_control_db::read_runtime_mailbox_listener(control_db_path, &recipient)?;
-        if listener
-            .as_ref()
-            .is_none_or(|listener| listener.pid != std::process::id())
-        {
-            return Ok(false);
+        let local = listener.is_some_and(|row| row.foreign_namespace.is_none() && row.pid == std::process::id());
+        if !local {
+            return Ok(None);
         }
         let mut messages = crate::core::session_control_db::take_runtime_mailbox_messages_for_delivery(
             control_db_path,
@@ -186,12 +177,29 @@ impl AgentSession {
         if options.include_next_model_call {
             messages.sort_by_key(runtime_mailbox_checkpoint_priority);
         }
+        Ok(Some((recipient.session_id, messages)))
+    }
+
+    async fn deliver_ready_runtime_mailbox_messages(
+        &self,
+        control_db_path: &JsString,
+        options: DrainCoordinationOptions,
+        can_steer_active_turn: bool,
+    ) -> Result<bool, AgentSessionError> {
+        let drain_guard = self.inner.runtime_mailbox.drain_lock.lock().await;
+        if self.inner.disable_runtime_coordination_inbound.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        let (mode, guard) = self.lock_mailbox_turn(can_steer_active_turn).await;
+        let Some((session_id, messages)) = self.claim_local_mailbox_messages(control_db_path, mode, options)? else {
+            return Ok(false);
+        };
         let refs = messages
             .iter()
             .map(crate::core::runtime_mailbox_acceptance::RuntimeMailboxAcceptanceRef::from)
             .collect::<Vec<_>>();
         let result = self
-            .deliver_claimed_runtime_mailbox_messages(messages, &recipient.session_id, mode, guard, drain_guard)
+            .deliver_claimed_runtime_mailbox_messages(messages, &session_id, mode, guard, drain_guard)
             .await;
         crate::core::runtime_mailbox_acceptance::release_unaccepted_runtime_mailbox_messages(
             &lock(&self.inner.session_manager),

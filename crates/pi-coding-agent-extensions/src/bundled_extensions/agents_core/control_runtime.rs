@@ -16,7 +16,7 @@ use crate::core::lifecycle_coordinator::{
 use crate::core::multi_agent_store::{
     AgentLifecycle, AgentMailboxMessage, AgentSnapshot, MultiAgentStore, SteeringCheckpoint, is_active_lifecycle,
 };
-use crate::core::runtime_process::is_process_identity_alive;
+use crate::core::session_control_db::read_runtime_identity_liveness;
 use crate::core::session_control_db::{
     MultiAgentRuntimeOwnership, read_multi_agent_runtime_ownership, read_multi_agent_state,
 };
@@ -601,6 +601,14 @@ fn read_steering_authority(
     let Some(coordinator) = create_lifecycle_coordinator(store) else {
         return Ok(None);
     };
+    let Some(identity) = ownership.process_identity.as_ref() else {
+        return Ok(None);
+    };
+    if !read_runtime_identity_liveness(&binding.control_db_path, identity)
+        .map_err(|error| HandlerError::new(error.message()))?
+    {
+        return Ok(None);
+    }
     Ok(authorize_steering(agent, binding, coordinator, ownership))
 }
 
@@ -614,10 +622,6 @@ fn authorize_steering(
         return None;
     }
     if Some(&binding.session_id) != ownership.owner.session_id.as_ref() {
-        return None;
-    }
-    let process_identity = ownership.process_identity.as_ref()?;
-    if !is_process_identity_alive(process_identity) {
         return None;
     }
     let target_session_id = agent.transcript.as_ref()?.session_id.clone();

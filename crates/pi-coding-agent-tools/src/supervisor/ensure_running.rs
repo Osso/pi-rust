@@ -5,7 +5,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use pi_js_compat::node_error::NativeNodeError;
 
 use crate::core::runtime_process::is_verified_pi_runtime_process;
-use crate::core::session_control_db::read_session_health;
+use crate::core::session_control_db::read_session_process_liveness;
 use crate::supervisor::mail::{SupervisorAddress, is_remote_host};
 use crate::utils::paths::process_cwd;
 
@@ -71,10 +71,9 @@ fn ensure_local_process(
     control_db_path: &JsString,
     address: &SupervisorAddress,
 ) -> Result<(), EnsureSupervisorAvailabilityError> {
-    let pid = read_session_health(control_db_path.clone(), &address.session_id)
+    if read_session_process_liveness(control_db_path, &address.session_id, is_verified_pi_runtime_process)
         .map_err(database_error)?
-        .and_then(|health| health.pid);
-    if pid.is_some_and(is_verified_pi_runtime_process) {
+    {
         return Ok(());
     }
     Err(EnsureSupervisorAvailabilityError::NotRunning(address.clone()))

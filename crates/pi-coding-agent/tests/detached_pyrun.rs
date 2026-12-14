@@ -37,8 +37,21 @@ fn identity() -> DetachedJobOwnershipIdentity {
             pid: 42,
             start_time_ticks: 100,
             incarnation: None,
+            pid_namespace: None,
         },
         output_label: "Pyrun output".into(),
+    }
+}
+
+fn runner_options(dir: &str) -> PyrunRunnerOptions {
+    PyrunRunnerOptions {
+        command: Some("pyrun-jsonl".into()),
+        args: Some(Vec::new()),
+        cwd: Some(format!("{dir}/workspace").into()),
+        detached: Some(false),
+        env: Some([("PATH".into(), "/bin".into())].into()),
+        inherit_env: Some(false),
+        inherited_process_group_id: None,
     }
 }
 
@@ -64,28 +77,12 @@ fn manifest(dir: &str) -> DetachedPyrunLaunchManifestData {
             agent_id: Some("pyrun-1".into()),
             session_id: "session-1".into(),
         },
-        runner_options: PyrunRunnerOptions {
-            command: Some("pyrun-jsonl".into()),
-            args: Some(Vec::new()),
-            cwd: Some(format!("{dir}/workspace").into()),
-            detached: Some(false),
-            env: Some([("PATH".into(), "/bin".into())].into()),
-            inherit_env: Some(false),
-            inherited_process_group_id: None,
-        },
-        runner_process_identity: ProcessIdentity {
-            pid: 43,
-            start_time_ticks: 101,
-            incarnation: None,
-        },
+        runner_options: runner_options(dir),
+        runner_process_identity: serde_json::from_str(r#"{"pid":43,"startTimeTicks":101}"#).unwrap(),
         session_path: format!("{dir}/session.jsonl").into(),
         session_socket_path: Some(format!("{dir}/session.sock").into()),
         started_at: 1_700_000_000_000.0,
-        supervisor_process_identity: ProcessIdentity {
-            pid: 42,
-            start_time_ticks: 100,
-            incarnation: None,
-        },
+        supervisor_process_identity: identity().process_identity,
         tool_call_id: Some("call-1".into()),
     }
 }

@@ -170,7 +170,7 @@ fn attempt_attached_runtime_ownership(
         }
     };
     let ownership = read_multi_agent_runtime_ownership_row(db, &input.session_path, &input.agent_id)?;
-    match decide_ownership_acquisition(ownership.as_ref(), input)? {
+    match decide_ownership_acquisition(db, ownership.as_ref(), input)? {
         OwnershipAcquisition::AlreadyOwned(current) => Ok(Some(AcquireAttachedRuntimeOwnershipResult::Ok {
             agent: Box::new(agent),
             ownership: Box::new(current),
@@ -217,13 +217,21 @@ pub(super) enum OwnershipAcquisition {
 }
 
 pub(super) fn decide_ownership_acquisition(
+    db: &Connection,
     ownership: Option<&MultiAgentRuntimeOwnershipRow>,
     input: &AcquireAttachedRuntimeOwnershipInput,
 ) -> Result<OwnershipAcquisition, ControlDbError> {
     let current_identity = ownership
         .and_then(|ownership| ownership.process_identity.as_deref())
         .and_then(|value| parse_process_identity(value).ok());
-    let current_owner_alive = current_identity.as_ref().is_some_and(process_identity_is_alive);
+    let Some(current) = current_identity else {
+        return Ok(OwnershipAcquisition::Acquire);
+    };
+    if !process_identity_is_alive(db, &current)?
+        || crate::core::runtime_process::is_superseded_runtime_identity(&current, &input.process_identity)
+    {
+        return Ok(OwnershipAcquisition::Acquire);
+    }
     let identity = ownership_identity(
         &input.session_path,
         &input.agent_id,
@@ -231,20 +239,13 @@ pub(super) fn decide_ownership_acquisition(
         &input.owner,
     );
     if let Some(current_ownership) = ownership
-        && current_owner_alive
         && super::super::runtime_owner_matches(Some(current_ownership), &identity)
     {
         return Ok(OwnershipAcquisition::AlreadyOwned(
             super::super::multi_agent_runtime_ownership_from_row(current_ownership)?,
         ));
     }
-    let replaces_current_incarnation = current_identity.as_ref().is_some_and(|current| {
-        crate::core::runtime_process::is_superseded_runtime_identity(current, &input.process_identity)
-    });
-    if current_owner_alive && !replaces_current_incarnation {
-        return Ok(OwnershipAcquisition::Held);
-    }
-    Ok(OwnershipAcquisition::Acquire)
+    Ok(OwnershipAcquisition::Held)
 }
 
 pub(super) struct AcquiredOwnershipCommit<'a> {
@@ -337,7 +338,7 @@ pub(super) fn read_registered_supervisor_session_authority(
     session_path: &JsString,
     supervisor: &SupervisorRuntimeOwnership,
 ) -> Result<Option<SupervisorSessionAuthoritySnapshot>, ControlDbError> {
-    if !process_identity_is_alive(&supervisor.process_identity) {
+    if !process_identity_is_alive(db, &supervisor.process_identity)? {
         return Ok(None);
     }
     let Some(authority) = read_persisted_supervisor_session_authority(db, session_path, supervisor)? else {

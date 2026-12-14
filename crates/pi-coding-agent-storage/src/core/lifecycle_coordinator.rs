@@ -650,11 +650,7 @@ mod tests {
 
     fn persist_dead_detached_runtime(db: &JsString) {
         let now = iso_time::now_iso_string();
-        let identity = ProcessIdentity {
-            pid: 1_000_000_000,
-            start_time_ticks: 1,
-            incarnation: None,
-        };
+        let identity: ProcessIdentity = serde_json::from_str(r#"{"pid":1000000000,"startTimeTicks":1}"#).unwrap();
         let agent = js_json::from_value(&pi_js_compat::js_json!({
             "id": AGENT_ID, "parentId": "main", "displayName": "Explorer", "agentType": "explore",
             "cwd": "/tmp/worktree", "permission": {"policy": "on-request", "narrowed": true},
@@ -681,6 +677,38 @@ mod tests {
             result,
             CreateMultiAgentChildWithRuntimeOwnershipResult::Ok { .. }
         ));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn detached_runner_recovery_waits_for_its_foreign_supervisor_heartbeat_to_expire() {
+        use crate::core::session_control_db as store;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("control.sqlite");
+        let db = JsString::from(path.to_str().unwrap());
+        persist_dead_detached_runtime(&db);
+        let conn = rusqlite::Connection::open(path).unwrap();
+        let namespace = crate::core::runtime_process::current_pid_namespace().unwrap() + 1;
+        conn.execute(
+            "UPDATE multi_agent_runtime_owners SET process_identity=json_set(process_identity,'$.pidNamespace',?)",
+            [namespace],
+        )
+        .unwrap();
+        let supervisor = store::RuntimeMailboxAddress {
+            session_id: "supervisor-session".into(),
+            agent_id: None,
+        };
+        let instance = serde_json::json!({"pid":2,"startTimeTicks":41,"pidNamespace":namespace});
+        let options = store::RuntimeMailboxRegistrationOptions {
+            runtime_instance_id: Some(instance.to_string()),
+            ..Default::default()
+        };
+        store::register_runtime_mailbox_listener(&db, &supervisor, 2, None, options).unwrap();
+        let reconcile = || store::reconcile_dead_detached_agent_runtimes(&db, &iso_time::now_iso_string()).unwrap();
+        assert_eq!(reconcile(), 0);
+        conn.execute_batch("UPDATE runtime_mailbox_listeners SET updated_at='2000-01-01T00:00:00Z'")
+            .unwrap();
+        assert_eq!(reconcile(), 1);
     }
 
     #[test]

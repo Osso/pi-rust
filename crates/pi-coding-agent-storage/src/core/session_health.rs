@@ -5,6 +5,27 @@ use serde::{Deserialize, Serialize};
 
 pub const SESSION_CHECK_STALE_MS: i64 = 5 * 60 * 1000;
 
+pub(crate) fn probe_listener_pid(namespace: Option<u64>, updated_at: &str, pid: u32, probe: fn(u32) -> bool) -> bool {
+    match namespace {
+        Some(_) => binding_heartbeat_is_fresh(updated_at, now_millis()),
+        None => probe(pid),
+    }
+}
+
+pub(crate) fn now_millis() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("system clock is after the Unix epoch");
+    i64::try_from(elapsed.as_millis()).expect("timestamp fits in i64")
+}
+
+pub(crate) fn binding_heartbeat_is_fresh(updated_at: &str, now_ms: i64) -> bool {
+    let heartbeat_ms = pi_js_compat::date::date_parse(updated_at);
+    let heartbeat_age_ms = now_ms as f64 - heartbeat_ms;
+    (0.0..=SESSION_CHECK_STALE_MS as f64).contains(&heartbeat_age_ms)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SessionCheckStatus {

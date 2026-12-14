@@ -18,7 +18,8 @@ use crate::core::multi_agent_store::{
     AgentFileReference, AgentPermission, AgentResult, AgentSnapshot, AgentWorkerAdapter, AgentWorkerAdapterKind,
     MultiAgentStore, SpawnAgent, is_active_lifecycle,
 };
-use crate::core::runtime_process::{ProcessIdentity, is_process_identity_alive};
+use crate::core::runtime_process::ProcessIdentity;
+use crate::core::session_control_db::read_runtime_identity_liveness;
 use crate::core::session_control_db::{
     CreateMultiAgentChildWithRuntimeOwnershipResult, MultiAgentRuntimeOwnerIdentity, MultiAgentRuntimeOwnership,
     read_multi_agent_agent, read_multi_agent_runtime_ownership, read_multi_agent_state, read_session_computer_use,
@@ -547,7 +548,7 @@ fn observe_detached_job(
         return Ok(None);
     };
     let ownership = read_multi_agent_runtime_ownership(&options.control_db_path, &options.session_path, job_id)?;
-    if should_recover_dead_child(options, job_id, &agent, ownership.as_ref()) {
+    if should_recover_dead_child(options, job_id, &agent, ownership.as_ref())? {
         let ownership = ownership.expect("ownership checked by should_recover_dead_child");
         let recovered = options.coordinator.recover_dead_child(&RecoverDeadChildCommandInput {
             agent: agent.clone(),
@@ -568,21 +569,18 @@ fn should_recover_dead_child(
     job_id: &JsString,
     agent: &AgentSnapshot,
     ownership: Option<&MultiAgentRuntimeOwnership>,
-) -> bool {
-    if !is_active_lifecycle(agent.lifecycle) {
-        return false;
-    }
-    let Some(ownership) = ownership else {
-        return false;
-    };
+) -> Result<bool, DetachedJobError> {
+    let Some(ownership) = ownership else { return Ok(false) };
     let Some(process_identity) = ownership.process_identity.as_ref() else {
-        return false;
+        return Ok(false);
     };
-    ownership.session_path == options.session_path
+    let matches = ownership.session_path == options.session_path
         && &ownership.agent_id == job_id
         && ownership.owner.agent_id == options.owner_agent_id
-        && ownership.owner.session_id.as_ref() == Some(&options.owner_session_id)
-        && !is_process_identity_alive(process_identity)
+        && ownership.owner.session_id.as_ref() == Some(&options.owner_session_id);
+    Ok(matches
+        && is_active_lifecycle(agent.lifecycle)
+        && !read_runtime_identity_liveness(&options.control_db_path, process_identity)?)
 }
 
 fn register_detached_job(

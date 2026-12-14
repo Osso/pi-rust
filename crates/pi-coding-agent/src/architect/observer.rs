@@ -97,7 +97,7 @@ pub fn create_architect_observation(
     })
 }
 
-/// Bounded live main sessions, newest listener row per pid, excluding the Architect itself.
+/// Bounded live main sessions, newest listener per namespace and PID, excluding the Architect.
 const LIVE_MAIN_SESSIONS_SQL: &str = "WITH current_sessions AS (
 				SELECT
 					metadata.id,
@@ -106,7 +106,8 @@ const LIVE_MAIN_SESSIONS_SQL: &str = "WITH current_sessions AS (
 					metadata.goal_json,
 					metadata.is_subagent,
 					ROW_NUMBER() OVER (
-						PARTITION BY listener.pid
+						PARTITION BY listener.pid, COALESCE(CASE WHEN json_valid(listener.runtime_instance_id)
+                            THEN json_extract(listener.runtime_instance_id, '$.pidNamespace') END, ?2)
 						ORDER BY listener.updated_at DESC, metadata.modified_at DESC,
 							metadata.updated_at DESC, metadata.session_path DESC
 					) AS row_number
@@ -122,7 +123,7 @@ const LIVE_MAIN_SESSIONS_SQL: &str = "WITH current_sessions AS (
 					AND health.checked_generation = health.agent_generation
 					AND julianday(health.last_active_at) >= julianday('now', '-5 minutes')
 					AND metadata.is_subagent = 0
-					AND metadata.id <> ?
+					AND metadata.id <> ?1
 			)
 			SELECT id, cwd, name, goal_json, is_subagent
 			FROM current_sessions
@@ -145,8 +146,9 @@ pub fn read_architect_snapshot(control_db_path: &JsString) -> Result<ArchitectSn
 
 fn query_live_main_sessions(db: &rusqlite::Connection) -> Result<ArchitectSnapshot, ControlDbError> {
     let mut statement = db.prepare(LIVE_MAIN_SESSIONS_SQL)?;
+    let namespace = crate::core::runtime_process::current_pid_namespace();
     let sessions = statement
-        .query_map([ARCHITECT_SESSION_ID], |row| {
+        .query_map(rusqlite::params![ARCHITECT_SESSION_ID, namespace], |row| {
             Ok(ArchitectSessionSnapshot {
                 cwd: row.get(1)?,
                 goal_json: row.get(3)?,

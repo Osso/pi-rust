@@ -11,6 +11,7 @@ mod health;
 mod incoming;
 mod lifecycle;
 mod mailbox;
+pub(crate) use mailbox::retire_listed_main_listener;
 mod open_questions;
 mod question_changes;
 mod requests;
@@ -42,10 +43,10 @@ pub(crate) use payload_validation::{
     to_runtime_mailbox_message_kind, to_runtime_mailbox_message_status, validate_persisted_agent_payload,
 };
 pub(crate) use runtime_identity::{
-    is_process_alive, multi_agent_runtime_ownership_from_row, multi_agent_runtime_ownership_rows_equal,
-    parse_process_identity, process_identity_is_alive, read_multi_agent_runtime_ownership_row,
-    read_runtime_mailbox_listener_row, runtime_mailbox_listener_rows_equal, runtime_owner_matches,
-    session_health_rows_equal, trusted_runtime_mailbox_session_path,
+    foreign_listener_namespace, is_process_alive, multi_agent_runtime_ownership_from_row,
+    multi_agent_runtime_ownership_rows_equal, parse_process_identity, process_identity_is_alive,
+    read_multi_agent_runtime_ownership_row, read_runtime_mailbox_listener_row, runtime_mailbox_listener_rows_equal,
+    runtime_owner_matches, session_health_rows_equal, trusted_runtime_mailbox_session_path,
 };
 mod canonical_mailbox;
 mod connection;
@@ -55,7 +56,9 @@ mod runtime_identity;
 pub use connection::{
     RetainedControlDbGuard, retain_control_db_connection, with_control_db, with_immediate_transaction,
 };
-pub use runtime_identity::{get_runtime_process_instance_id, serialize_process_identity};
+pub use runtime_identity::{
+    get_runtime_process_instance_id, read_runtime_identity_liveness, serialize_process_identity,
+};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -109,8 +112,9 @@ pub use channel::{
     read_shared_channel_cursor, read_shared_channel_tail,
 };
 pub use health::{
-    list_session_health, list_session_health_without_metadata, read_running_session_id_by_pid, read_session_health,
-    remove_session_health_without_metadata, write_listed_session_health, write_session_health,
+    list_session_health, list_session_health_without_metadata, read_local_running_pid, read_running_session_id_by_pid,
+    read_session_health, read_session_process_liveness, remove_session_health_without_metadata,
+    write_listed_session_health, write_session_health,
 };
 
 pub use incoming::{
@@ -435,6 +439,8 @@ pub struct EnqueueStoredRuntimeMailboxMessageInput {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeMailboxListener {
+    #[serde(skip)]
+    pub(crate) foreign_namespace: Option<u64>,
     pub session_id: JsString,
     pub agent_id: Option<JsString>,
     pub pid: u32,
@@ -616,6 +622,7 @@ mod tests {
             pid: 4242,
             start_time_ticks: 9001,
             incarnation: None,
+            pid_namespace: None,
         }))
         .expect("identity serializes");
         let parsed = js_json::parse(&instance).expect("instance id is JSON");
@@ -631,10 +638,40 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
+    fn matching_pid_and_ticks_do_not_identify_a_foreign_process() {
+        use crate::core::runtime_process::{is_superseded_runtime_identity, read_process_identity_liveness};
+        let local = parse_process_identity(get_runtime_process_instance_id().unwrap()).unwrap();
+        let foreign = ProcessIdentity {
+            pid_namespace: Some(local.pid_namespace.unwrap() + 1),
+            incarnation: Some("other".into()),
+            ..local.clone()
+        };
+        assert_eq!(read_process_identity_liveness(&foreign), None);
+        assert!(!is_superseded_runtime_identity(&foreign, &local));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn legacy_process_identity_round_trips_and_uses_local_liveness() {
+        let live = read_process_identity(std::process::id()).unwrap();
+        let json = format!(r#"{{"pid":{},"startTimeTicks":{}}}"#, live.pid, live.start_time_ticks);
+        let mut legacy = parse_process_identity(&json).unwrap();
+        assert_eq!(serialize_process_identity(&legacy), json);
+        assert!(is_process_identity_alive(&legacy));
+        legacy.start_time_ticks += 1;
+        assert!(!is_process_identity_alive(&legacy));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
     fn runtime_process_instance_id_uses_the_live_process_identity() {
+        use std::os::unix::fs::MetadataExt;
+        let namespace = std::fs::metadata("/proc/self/ns/pid").unwrap().ino();
         let identity = read_process_identity(std::process::id()).expect("live process identity");
         let instance = get_runtime_process_instance_id().expect("runtime process instance id");
         let parsed = js_json::parse(instance).expect("instance id is JSON");
+        assert_eq!(parsed["pidNamespace"], namespace);
+        assert_eq!(serde_json::to_value(&identity).unwrap()["pidNamespace"], namespace);
         assert_eq!(parsed["pid"], serde_json::json!(identity.pid));
         assert_eq!(parsed["startTimeTicks"], serde_json::json!(identity.start_time_ticks));
         let incarnation = parsed["incarnation"].as_str().unwrap();

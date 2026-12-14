@@ -1,6 +1,8 @@
 //! Runtime process identity, liveness and ownership: instance ids, identity (de)serialization, row comparisons and listener/ownership row reads.
 
 use super::*;
+use crate::core::runtime_process::{foreign_pid_namespace, is_superseded_runtime_identity};
+use crate::core::session_health::{binding_heartbeat_is_fresh, now_millis};
 
 /// `getRuntimeProcessInstanceId`: throws when the process identity cannot be read.
 pub fn get_runtime_process_instance_id() -> Result<&'static str, ControlDbError> {
@@ -14,13 +16,9 @@ pub fn get_runtime_process_instance_id() -> Result<&'static str, ControlDbError>
 pub(super) fn process_instance_id_from(
     identity: Result<ProcessIdentity, crate::core::runtime_process::ProcessIdentityError>,
 ) -> Result<String, ControlDbError> {
-    let identity = identity.map_err(|error| ControlDbError::new(error.message))?;
-    let value = serde_json::json!({
-        "pid": identity.pid,
-        "startTimeTicks": identity.start_time_ticks,
-        "incarnation": pi_ai::utils::random_uuid::random_uuid()?,
-    });
-    Ok(js_json::stringify(&value))
+    let mut identity = identity.map_err(|error| ControlDbError::new(error.message))?;
+    identity.incarnation = Some(pi_ai::utils::random_uuid::random_uuid()?.into());
+    Ok(serialize_process_identity(&identity))
 }
 
 /// `JSON.stringify` of a process identity. Lone surrogates in the incarnation are written as
@@ -35,6 +33,9 @@ pub fn serialize_process_identity(identity: &ProcessIdentity) -> String {
     if let Some(incarnation) = &identity.incarnation {
         object.insert("incarnation".into(), JsValue::String(incarnation.clone()));
     }
+    if let Some(namespace) = identity.pid_namespace {
+        object.insert("pidNamespace".into(), JsValue::Number(namespace as f64));
+    }
     js_json::stringify_lossless(&JsValue::Object(object))
 }
 
@@ -43,14 +44,11 @@ pub(crate) fn parse_process_identity(value: impl Into<JsString>) -> Result<Proce
     let JsValueParts::Object(parsed) = parsed.into_parts() else {
         return Err(ControlDbError::new("Persisted process identity is invalid"));
     };
-    let safe_integer = |name: &str| match parsed.get(name) {
-        Some(JsValue::Number(value)) if value.fract() == 0.0 && *value >= 0.0 && *value <= 9_007_199_254_740_991.0 => {
-            Some(*value)
+    let integer = |name: &str| match parsed.get(name) {
+        Some(JsValue::Number(value)) if *value >= 0.0 && pi_js_compat::number::is_safe_integer(*value) => {
+            Ok(*value as u64)
         }
-        _ => None,
-    };
-    let (Some(pid), Some(start_time_ticks)) = (safe_integer("pid"), safe_integer("startTimeTicks")) else {
-        return Err(ControlDbError::new("Persisted process identity is invalid"));
+        _ => Err(ControlDbError::new("Persisted process identity is invalid")),
     };
     let incarnation = match parsed.get("incarnation") {
         None => None,
@@ -60,9 +58,13 @@ pub(crate) fn parse_process_identity(value: impl Into<JsString>) -> Result<Proce
         }
     };
     Ok(ProcessIdentity {
-        pid: pid as u32,
-        start_time_ticks: start_time_ticks as u64,
+        pid: integer("pid")? as u32,
+        start_time_ticks: integer("startTimeTicks")?,
         incarnation,
+        pid_namespace: parsed
+            .get("pidNamespace")
+            .map(|_| integer("pidNamespace"))
+            .transpose()?,
     })
 }
 
@@ -73,12 +75,56 @@ pub(crate) fn trusted_runtime_mailbox_session_path(row: &RuntimeMailboxListenerR
     }
 }
 
+impl RuntimeMailboxListenerRow {
+    pub(crate) fn probe_identity(&self, identity: &ProcessIdentity) -> bool {
+        match foreign_pid_namespace(identity.pid_namespace) {
+            Some(_) => binding_heartbeat_is_fresh(&self.updated_at, now_millis()),
+            None => is_process_identity_alive(identity),
+        }
+    }
+}
+
 pub(crate) fn is_process_alive(pid: u32) -> bool {
     is_pi_runtime_process_alive(pid)
 }
 
-pub(crate) fn process_identity_is_alive(identity: &ProcessIdentity) -> bool {
-    is_process_identity_alive(identity)
+pub(crate) fn foreign_listener_namespace(instance: Option<&str>) -> Option<u64> {
+    foreign_pid_namespace(parse_process_identity(instance?).ok()?.pid_namespace)
+}
+
+pub fn read_runtime_identity_liveness(path: &JsString, identity: &ProcessIdentity) -> Result<bool, ControlDbError> {
+    if foreign_pid_namespace(identity.pid_namespace).is_none() {
+        return Ok(is_process_identity_alive(identity));
+    }
+    with_control_db(path, |db| read_foreign_heartbeat(db, identity))
+}
+
+pub(crate) fn process_identity_is_alive(db: &Connection, identity: &ProcessIdentity) -> Result<bool, ControlDbError> {
+    if foreign_pid_namespace(identity.pid_namespace).is_some() {
+        return read_foreign_heartbeat(db, identity);
+    }
+    Ok(is_process_identity_alive(identity))
+}
+
+// Runtime owners and mailbox claims have no heartbeat of their own.
+fn read_foreign_heartbeat(db: &Connection, identity: &ProcessIdentity) -> Result<bool, ControlDbError> {
+    let mut statement = db.prepare(
+        "SELECT runtime_instance_id, updated_at FROM runtime_mailbox_listeners WHERE pid = ? AND runtime_instance_id IS NOT NULL",
+    )?;
+    let mut rows = statement.query([identity.pid])?;
+    while let Some(row) = rows.next()? {
+        let instance: String = row.get(0)?;
+        let Ok(listener) = parse_process_identity(instance) else {
+            continue;
+        };
+        if identity.same_process(&listener)
+            && !is_superseded_runtime_identity(identity, &listener)
+            && binding_heartbeat_is_fresh(&row.get::<_, String>(1)?, now_millis())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub(crate) fn runtime_owner_matches(

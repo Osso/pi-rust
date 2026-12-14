@@ -27,6 +27,7 @@ pub fn read_process_identity(pid: u32) -> Result<ProcessIdentity, ProcessIdentit
         pid,
         start_time_ticks,
         incarnation: None,
+        pid_namespace: None,
     })
 }
 

@@ -131,6 +131,7 @@ fn process_identity(pid: u32) -> ProcessIdentity {
         pid,
         start_time_ticks: 7,
         incarnation: None,
+        pid_namespace: None,
     }
 }
 

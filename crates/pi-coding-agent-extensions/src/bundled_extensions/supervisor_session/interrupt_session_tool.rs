@@ -5,7 +5,7 @@ use std::sync::Arc;
 use pi_agent_core::agent::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent_core::core::runtime_process::is_verified_pi_runtime_process;
-use pi_coding_agent_core::core::session_control_db::read_session_health;
+use pi_coding_agent_core::core::session_control_db::read_session_process_liveness;
 use pi_coding_agent_core::supervisor::interrupt::send_supervisor_interrupt;
 use pi_coding_agent_core::supervisor::mail::{SupervisorAddress, is_remote_host};
 use pi_js_compat::js_format;
@@ -98,10 +98,9 @@ fn validate_local_interrupt(
     if session_id == supervisor_session_id {
         return Err(HandlerError::new("The Supervisor cannot interrupt itself"));
     }
-    let pid = read_session_health(control_db_path.clone(), session_id)
+    if !read_session_process_liveness(control_db_path, session_id, is_verified_pi_runtime_process)
         .map_err(|error| HandlerError::new(error.to_string()))?
-        .and_then(|health| health.pid);
-    if !pid.is_some_and(is_verified_pi_runtime_process) {
+    {
         return Err(HandlerError::new(js_format!(
             "Session {} is not running here",
             session_id

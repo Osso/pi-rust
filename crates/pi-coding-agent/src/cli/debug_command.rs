@@ -17,8 +17,7 @@ use pi_js_compat::js_json::{JsValue, stringify_lossless};
 use pi_js_compat::node_fs::node_unix_connect_error;
 
 use crate::config::get_user_state_root;
-use crate::core::session_control_db::{get_control_db_path, read_session_health};
-use crate::core::session_health::SessionCheckStatus;
+use crate::core::session_control_db::{get_control_db_path, read_local_running_pid};
 use crate::utils::paths::node_join;
 
 const USAGE: &str = "Usage: pi debug attach <session-id>\n";
@@ -100,11 +99,14 @@ pub async fn handle_debug_command(
         return Ok(DebugCommandOutcome::handled(Some(1)));
     }
 
-    let session_id = JsString::from(args[2].as_str());
-    let health = read_session_health(dependencies.control_db_path()?, &session_id).map_err(CallbackError::from)?;
-    let pid = health
-        .filter(|health| health.check_status == SessionCheckStatus::Ok)
-        .and_then(|health| health.pid);
+    attach_to_local_session(JsString::from(args[2].as_str()), dependencies).await
+}
+
+async fn attach_to_local_session(
+    session_id: JsString,
+    dependencies: &dyn DebugCommandDependencies,
+) -> Result<DebugCommandOutcome, CallbackError> {
+    let pid = read_local_running_pid(&dependencies.control_db_path()?, &session_id).map_err(CallbackError::from)?;
     let Some(pid) = pid else {
         dependencies.stderr(&js_format!("Session {} is not running.\n", session_id));
         return Ok(DebugCommandOutcome::handled(Some(1)));

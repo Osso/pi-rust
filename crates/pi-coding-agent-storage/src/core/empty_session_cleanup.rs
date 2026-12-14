@@ -8,10 +8,9 @@ use pi_js_compat::node_fs::exists_sync;
 use super::runtime_process::is_pi_runtime_process_alive;
 use super::session_control_db::{
     EmptyMainSessionCandidate, list_empty_main_session_candidates, list_session_health_without_metadata,
-    read_session_health, remove_empty_sessions_control_data, remove_session_health_without_metadata,
+    read_session_process_liveness, remove_empty_sessions_control_data, remove_session_health_without_metadata,
     session_owns_running_detached_job,
 };
-use super::session_health::SessionHealthRecord;
 use super::session_manager::{KnownSessionEntry, SessionEntry, SessionManager};
 use crate::utils::paths::node_resolve;
 use pi_js_compat::js_json::JsValue;
@@ -88,26 +87,24 @@ fn read_candidate_is_abandoned(db: &JsString, session: &EmptyMainSessionCandidat
     {
         return Ok(false);
     }
-    let health = read_session_health(db, &session.id).map_err(CallbackError::from)?;
-    Ok(!health.as_ref().is_some_and(has_live_pi_pid))
+    Ok(!read_session_process_liveness(db, &session.id, has_live_pi_pid).map_err(CallbackError::from)?)
 }
 
-fn has_live_pi_pid(health: &SessionHealthRecord) -> bool {
-    health
-        .pid
-        .filter(|pid| *pid != 0)
-        .is_some_and(is_pi_runtime_process_alive)
+fn has_live_pi_pid(pid: u32) -> bool {
+    pid != 0 && is_pi_runtime_process_alive(pid)
 }
 
 /// Health rows of ended sessions that have no metadata row: nothing reads them, and nothing else
 /// removes them (QA r137 F6). A live session without metadata keeps its row.
 fn sweep_orphan_session_health(db: &JsString) -> Result<(), CallbackError> {
-    let orphans: Vec<_> = list_session_health_without_metadata(db)
-        .map_err(CallbackError::from)?
-        .into_iter()
-        .filter(|health| !has_live_pi_pid(health))
-        .collect();
-    remove_session_health_without_metadata(db, &orphans).map_err(CallbackError::from)
+    let orphans = list_session_health_without_metadata(db).map_err(CallbackError::from)?;
+    let mut ended = Vec::new();
+    for row in orphans {
+        if !read_session_process_liveness(db, &row.session_id, has_live_pi_pid).map_err(CallbackError::from)? {
+            ended.push(row);
+        }
+    }
+    remove_session_health_without_metadata(db, &ended).map_err(CallbackError::from)
 }
 
 pub fn sweep_abandoned_empty_sessions(db: &JsString) -> Result<usize, CallbackError> {

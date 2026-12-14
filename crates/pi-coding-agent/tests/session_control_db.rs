@@ -56,6 +56,7 @@ fn identity(pid: u32, start: u64) -> ProcessIdentity {
         pid,
         start_time_ticks: start,
         incarnation: None,
+        pid_namespace: None,
     }
 }
 

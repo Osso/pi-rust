@@ -477,16 +477,35 @@ pub use terminal_outbox::*;
 mod lossless_integration_tests {
     use super::*;
 
+    fn fixture_identity() -> crate::core::runtime_process::ProcessIdentity {
+        parse_process_identity(r#"{"pid":42,"startTimeTicks":100}"#).unwrap()
+    }
+
+    fn cancellation_input() -> CommitMultiAgentLifecycleMutationInput {
+        CommitMultiAgentLifecycleMutationInput {
+            session_path: "/fixture/s".into(),
+            agent_id: "bash_1".into(),
+            process_identity: fixture_identity(),
+            owner: MultiAgentRuntimeOwnerIdentity {
+                session_id: "s".into(),
+                agent_id: None,
+            },
+            requested_lifecycle: "cancelling".into(),
+            updated_at: crate::utils::iso_time::now_iso_string(),
+            detached_cancellation: Some(DetachedCancellation {
+                output_label: "Bash output".into(),
+                reason: Some(JsString::from_utf16(vec![0xdfff])),
+                suppress_terminal_notification: None,
+            }),
+        }
+    }
+
     #[test]
     fn terminal_replay_distinguishes_missing_payload_from_explicit_null() {
         let input = CommitMultiAgentTerminalMutationInput {
             session_path: "/fixture/s".into(),
             agent_id: "bash_1".into(),
-            process_identity: crate::core::runtime_process::ProcessIdentity {
-                pid: 42,
-                start_time_ticks: 100,
-                incarnation: None,
-            },
+            process_identity: fixture_identity(),
             owner: MultiAgentRuntimeOwnerIdentity {
                 session_id: "s".into(),
                 agent_id: None,
@@ -520,36 +539,13 @@ mod lossless_integration_tests {
         let database: JsString = directory.path().join("control.sqlite").display().to_string().into();
         let original = js_json::parse_lossless(r#"{"id":"bash_1","displayName":"name\ud800","agentType":"background","lifecycle":"running","revision":1,"createdAt":"","updatedAt":"","cwd":"/repo","permission":{"policy":"on-request","narrowed":true},"result":{"summary":"summary\udfff"},"error":{"message":"error\ud800"},"unrelated":{"\ud800":"raw","�":"replacement","null":null}}"#).unwrap();
         bootstrap_multi_agent_agent(&database, "/fixture/s", &"bash_1".into(), &original).unwrap();
-        let identity = crate::core::runtime_process::ProcessIdentity {
-            pid: 42,
-            start_time_ticks: 100,
-            incarnation: None,
-        };
+        let identity = fixture_identity();
         with_control_db(&database, |db| {
             db.execute("INSERT INTO multi_agent_runtime_owners (session_path, agent_id, process_identity, owner_session_id, owner_agent_id) VALUES (?, ?, ?, ?, NULL)",
                 params!["/fixture/s", "bash_1", serialize_process_identity(&identity), "s"])?;
             Ok(())
         }).unwrap();
-        let result = commit_multi_agent_lifecycle_mutation(
-            &database,
-            &CommitMultiAgentLifecycleMutationInput {
-                session_path: "/fixture/s".into(),
-                agent_id: "bash_1".into(),
-                process_identity: identity,
-                owner: MultiAgentRuntimeOwnerIdentity {
-                    session_id: "s".into(),
-                    agent_id: None,
-                },
-                requested_lifecycle: "cancelling".into(),
-                updated_at: crate::utils::iso_time::now_iso_string(),
-                detached_cancellation: Some(DetachedCancellation {
-                    output_label: "Bash output".into(),
-                    reason: Some(JsString::from_utf16(vec![0xdfff])),
-                    suppress_terminal_notification: None,
-                }),
-            },
-        )
-        .unwrap();
+        let result = commit_multi_agent_lifecycle_mutation(&database, &cancellation_input()).unwrap();
         let CommitMultiAgentLifecycleMutationResult::Ok { agent } = result else {
             panic!("cancellation should commit");
         };
@@ -569,20 +565,9 @@ mod lossless_integration_tests {
     fn cancellation_wire_preserves_reason_and_omits_absent_reason() {
         let reason = JsString::from_utf16(vec![0xd800, 120, 0xdfff]);
         let input = CommitMultiAgentLifecycleMutationInput {
-            session_path: "/fixture/s".into(),
-            agent_id: "bash_1".into(),
-            process_identity: crate::core::runtime_process::ProcessIdentity {
-                pid: 42,
-                start_time_ticks: 100,
-                incarnation: None,
-            },
-            owner: MultiAgentRuntimeOwnerIdentity {
-                session_id: "s".into(),
-                agent_id: None,
-            },
-            requested_lifecycle: "cancelling".into(),
             updated_at: "2026-10-21T00:00:00.000Z".into(),
             detached_cancellation: None,
+            ..cancellation_input()
         };
         for value in [None, Some(reason.clone())] {
             let cancellation = DetachedCancellation {

@@ -106,13 +106,7 @@ pub(super) fn read_bridge_request_state(
 ) -> Result<BridgeRequestState, JsString> {
     use crate::core::multi_agent_store::AgentLifecycle;
     let identity = &input.request.identity;
-    if !input
-        .message
-        .sender
-        .agent_id
-        .as_ref()
-        .is_some_and(|id| id == &identity.job_id)
-    {
+    if input.message.sender.agent_id.as_ref() != Some(&identity.job_id) {
         return Ok(BridgeRequestState::Invalid);
     }
     let agent = read_multi_agent_agent(input.control_db_path, input.session_path, &identity.job_id)
@@ -128,8 +122,7 @@ pub(super) fn read_bridge_request_state(
     let matches_owner = &identity.owner.session_id == input.supervisor_session_id
         && ownership.owner.session_id.as_ref() == Some(&identity.owner.session_id)
         && ownership.owner.agent_id == identity.owner.agent_id;
-    let matches_runner = process_identity.pid == identity.process_identity.pid
-        && process_identity.start_time_ticks == identity.process_identity.start_time_ticks;
+    let matches_runner = process_identity.same_process(&identity.process_identity);
     if !matches_owner || !matches_runner {
         return Ok(BridgeRequestState::Invalid);
     }

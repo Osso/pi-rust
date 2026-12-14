@@ -75,7 +75,7 @@ fn read_recoverable_runtime_mailbox_claims(
             "claimantProcessIdentity",
             &JsString::from("runtime_mailbox_claim"),
         )?;
-        if runtime_mailbox_claimant_is_live(claimant)? {
+        if runtime_mailbox_claimant_is_live(db, claimant)? {
             continue;
         }
         candidates.push(RuntimeMailboxCandidate { authority, data, row });
@@ -387,22 +387,20 @@ fn claim_runtime_mailbox_candidate(
     }
 }
 
-pub(super) fn runtime_mailbox_claimant_is_live(claimant_process_identity: &JsString) -> Result<bool, ControlDbError> {
+pub(super) fn runtime_mailbox_claimant_is_live(
+    db: &Connection,
+    claimant_process_identity: &JsString,
+) -> Result<bool, ControlDbError> {
     let current = get_runtime_process_instance_id()?;
     if claimant_process_identity == current {
         return Ok(true);
     }
     let claimant = parse_process_identity(claimant_process_identity)?;
     let current = parse_process_identity(current)?;
-    if claimant.pid == current.pid
-        && claimant.start_time_ticks == current.start_time_ticks
-        && claimant.incarnation.is_some()
-        && current.incarnation.is_some()
-        && claimant.incarnation != current.incarnation
-    {
+    if crate::core::runtime_process::is_superseded_runtime_identity(&claimant, &current) {
         return Ok(false);
     }
-    Ok(persisted_process_identity_is_live(claimant_process_identity))
+    process_identity_is_alive(db, &claimant)
 }
 
 fn persisted_process_identity_is_current(value: Option<&str>) -> bool {
@@ -415,11 +413,7 @@ fn persisted_process_identity_is_current(value: Option<&str>) -> bool {
     let Ok(persisted) = parse_process_identity(value) else {
         return false;
     };
-    current.pid == persisted.pid && current.start_time_ticks == persisted.start_time_ticks
-}
-
-fn persisted_process_identity_is_live(value: impl Into<JsString>) -> bool {
-    parse_process_identity(value).is_ok_and(|identity| process_identity_is_alive(&identity))
+    current.same_process(&persisted)
 }
 
 fn read_canonical_mailbox_rows_for_recipient(

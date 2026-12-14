@@ -227,7 +227,12 @@ fn read_live_paths(db: &JsString, agents_sql: &str, owners_sql: &str) -> Result<
     let mut paths = HashSet::new();
     for listener in list_runtime_mailbox_listeners(db).map_err(CallbackError::from)? {
         if let Some(path) = listener.session_path.filter(|path| !path.is_empty())
-            && is_process_present(listener.pid)
+            && super::super::session_health::probe_listener_pid(
+                listener.foreign_namespace,
+                &listener.updated_at,
+                listener.pid,
+                is_process_present,
+            )
         {
             paths.insert(node_resolve("", JsString::from(path)).map_err(CallbackError::from)?);
         }
@@ -243,15 +248,38 @@ fn read_live_paths(db: &JsString, agents_sql: &str, owners_sql: &str) -> Result<
     Ok(paths)
 }
 
+const HEALTH_PATHS_SQL: &str =
+    "SELECT metadata.session_path, health.pid, listener.runtime_instance_id, listener.updated_at
+         FROM session_metadata AS metadata JOIN session_health AS health ON health.session_id = metadata.id
+         LEFT JOIN runtime_mailbox_listeners AS listener ON listener.recipient_session_id = metadata.id
+           AND listener.recipient_agent_id_key = '' AND listener.pid = health.pid
+         WHERE health.pid IS NOT NULL";
+
 fn extend_live_health_paths(connection: &Connection, paths: &mut HashSet<JsString>) -> Result<(), CallbackError> {
-    let mut statement = connection.prepare("SELECT metadata.session_path AS path, health.pid FROM session_metadata AS metadata JOIN session_health AS health ON health.session_id = metadata.id WHERE health.pid IS NOT NULL").map_err(ControlDbError::from).map_err(CallbackError::from)?;
+    let mut statement = connection
+        .prepare(HEALTH_PATHS_SQL)
+        .map_err(ControlDbError::from)
+        .map_err(CallbackError::from)?;
     let rows = statement
-        .query_map([], |row| Ok((row.get::<_, JsString>(0)?, row.get::<_, u32>(1)?)))
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, JsString>(0)?,
+                row.get::<_, u32>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+            ))
+        })
         .map_err(ControlDbError::from)
         .map_err(CallbackError::from)?;
     for row in rows {
-        let (path, pid) = row.map_err(ControlDbError::from).map_err(CallbackError::from)?;
-        if is_process_present(pid) {
+        let (path, pid, instance, updated_at) = row.map_err(ControlDbError::from).map_err(CallbackError::from)?;
+        let namespace = crate::core::session_control_db::foreign_listener_namespace(instance.as_deref());
+        if super::super::session_health::probe_listener_pid(
+            namespace,
+            updated_at.as_deref().unwrap_or_default(),
+            pid,
+            is_process_present,
+        ) {
             paths.insert(node_resolve("", path).map_err(CallbackError::from)?);
         }
     }
@@ -267,7 +295,8 @@ fn read_live_runtime_owner_paths(connection: &Connection, sql: &str) -> Result<V
     for row in rows {
         let (path, identity) = row.map_err(ControlDbError::from)?;
         if !path.is_empty()
-            && parse_process_identity(identity).is_ok_and(|identity| process_identity_is_alive(&identity))
+            && let Ok(identity) = parse_process_identity(identity)
+            && process_identity_is_alive(connection, &identity).map_err(CallbackError::from)?
         {
             paths.push(node_resolve("", path).map_err(CallbackError::from)?);
         }

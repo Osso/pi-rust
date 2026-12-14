@@ -207,10 +207,23 @@ fn find_live_resident_session_path(
     let Some(path) = listener.session_path.filter(|path| !path.is_empty()) else {
         return Ok(None);
     };
-    if !is_pi_runtime_process_alive(listener.pid) {
+    let alive = super::session_health::probe_listener_pid(
+        listener.foreign_namespace,
+        &listener.updated_at,
+        listener.pid,
+        is_pi_runtime_process_alive,
+    );
+    if !alive {
         return Ok(None);
     }
-    let session_path = resolve_path(&JsString::from(path))?;
+    resolve_resident_listener_path(session_dir, &JsString::from(path))
+}
+
+fn resolve_resident_listener_path(
+    session_dir: &JsString,
+    path: &JsString,
+) -> Result<Option<JsString>, ResidentSessionError> {
+    let session_path = resolve_path(path)?;
     if !session_path.ends_with(".jsonl") {
         return Ok(None);
     }

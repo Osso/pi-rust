@@ -96,6 +96,7 @@ fn register_running_job(db: &JsString, session_path: &JsString, caller: Option<&
         pid: std::process::id(),
         start_time_ticks: 1,
         incarnation: None,
+        pid_namespace: None,
     };
     let job = CreateMultiAgentChildWithRuntimeOwnershipInput {
         session_path: session_path.clone(),

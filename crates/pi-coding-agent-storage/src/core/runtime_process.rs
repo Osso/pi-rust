@@ -33,6 +33,34 @@ pub struct ProcessIdentity {
     pub start_time_ticks: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incarnation: Option<JsString>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid_namespace: Option<u64>,
+}
+
+#[cfg(target_os = "linux")]
+pub fn current_pid_namespace() -> Option<u64> {
+    use std::os::unix::fs::MetadataExt;
+    static NAMESPACE: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *NAMESPACE.get_or_init(|| std::fs::metadata("/proc/self/ns/pid").ok().map(|stat| stat.ino()))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn current_pid_namespace() -> Option<u64> {
+    None
+}
+
+/// Legacy identities refer to the local PID space.
+pub fn foreign_pid_namespace(recorded: Option<u64>) -> Option<u64> {
+    let local = current_pid_namespace()?;
+    recorded.filter(|namespace| *namespace != local)
+}
+
+impl ProcessIdentity {
+    pub fn same_process(&self, other: &Self) -> bool {
+        self.pid == other.pid
+            && self.start_time_ticks == other.start_time_ticks
+            && foreign_pid_namespace(self.pid_namespace) == foreign_pid_namespace(other.pid_namespace)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +124,7 @@ fn read_process_stat(pid: u32) -> Result<ProcessStat, ProcessIdentityError> {
             pid,
             start_time_ticks,
             incarnation: None,
+            pid_namespace: current_pid_namespace(),
         },
         state,
         process_group_id,
@@ -255,7 +284,7 @@ pub fn is_process_identity_alive(identity: &ProcessIdentity) -> bool {
 /// A failed stat read is not proof of termination unless the process is absent.
 #[cfg(unix)]
 pub fn read_process_identity_liveness(identity: &ProcessIdentity) -> Option<bool> {
-    if !cfg!(target_os = "linux") {
+    if !cfg!(target_os = "linux") || foreign_pid_namespace(identity.pid_namespace).is_some() {
         return None;
     }
     let pid = i32::try_from(identity.pid).ok().and_then(Pid::from_raw)?;
@@ -269,12 +298,11 @@ pub fn read_process_identity_liveness(identity: &ProcessIdentity) -> Option<bool
 }
 
 pub fn is_superseded_runtime_identity(current: &ProcessIdentity, replacement: &ProcessIdentity) -> bool {
-    let same_process = current.pid == replacement.pid && current.start_time_ticks == replacement.start_time_ticks;
     let different_incarnations = match (&current.incarnation, &replacement.incarnation) {
         (Some(current), Some(replacement)) => current != replacement,
         _ => false,
     };
-    same_process && different_incarnations
+    current.same_process(replacement) && different_incarnations
 }
 
 pub fn is_pi_runtime_process_alive(pid: u32) -> bool {

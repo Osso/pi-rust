@@ -168,10 +168,10 @@ pub(super) fn runtime_listener_matches_process_identity(
     let Ok(process_identity) = parse_process_identity(serialized_identity) else {
         return false;
     };
-    listener.pid == process_identity.pid
-        && listener_identity.pid == process_identity.pid
-        && listener_identity.start_time_ticks == process_identity.start_time_ticks
-        && process_identity_is_alive(&process_identity)
+    if listener.pid != process_identity.pid || !listener_identity.same_process(&process_identity) {
+        return false;
+    }
+    listener.probe_identity(&listener_identity)
 }
 
 pub(super) fn persist_multi_agent_steering_mutation(

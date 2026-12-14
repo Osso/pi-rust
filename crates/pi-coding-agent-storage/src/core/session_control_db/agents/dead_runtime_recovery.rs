@@ -122,9 +122,34 @@ pub(super) fn read_supervisor_recovery_authority(
     session_path: &JsString,
     supervisor: &SupervisorRuntimeOwnership,
 ) -> Result<Option<SupervisorRecoveryAuthority>, ControlDbError> {
-    if !process_identity_is_alive(&supervisor.process_identity) {
+    let Some(listener) = read_live_supervisor_listener(db, supervisor)? else {
         return Ok(None);
-    }
+    };
+    let supervisor_agent_data = if let Some(id) = &supervisor.agent_id {
+        let Some(data) = read_active_supervisor_agent(db, session_path, id, &supervisor.session_id)? else {
+            return Ok(None);
+        };
+        Some(data)
+    } else {
+        if listener.session_path.as_ref().is_none_or(|path| *session_path != *path)
+            || listener.session_path_asserted_at.is_none()
+        {
+            return Ok(None);
+        }
+        None
+    };
+    Ok(Some(SupervisorRecoveryAuthority {
+        listener,
+        supervisor_session_id: supervisor.session_id.clone(),
+        supervisor_agent_id: supervisor.agent_id.clone(),
+        supervisor_agent_data,
+    }))
+}
+
+fn read_live_supervisor_listener(
+    db: &Connection,
+    supervisor: &SupervisorRuntimeOwnership,
+) -> Result<Option<RuntimeMailboxListenerRow>, ControlDbError> {
     let listener = read_runtime_mailbox_listener_row(
         db,
         &RuntimeMailboxAddress {
@@ -144,50 +169,34 @@ pub(super) fn read_supervisor_recovery_authority(
     let Ok(listener_identity) = parse_process_identity(runtime_instance_id) else {
         return Ok(None);
     };
-    if serialize_process_identity(&listener_identity) != serialize_process_identity(&supervisor.process_identity) {
+    if listener_identity != supervisor.process_identity || !listener.probe_identity(&listener_identity) {
         return Ok(None);
     }
-    if supervisor.agent_id.is_none() {
-        if !listener
-            .session_path
-            .as_ref()
-            .is_some_and(|path| *session_path == *path)
-            || listener.session_path_asserted_at.is_none()
-        {
-            return Ok(None);
-        }
-        return Ok(Some(SupervisorRecoveryAuthority {
-            listener,
-            supervisor_session_id: supervisor.session_id.clone(),
-            supervisor_agent_id: supervisor.agent_id.clone(),
-            supervisor_agent_data: None,
-        }));
-    }
-    let supervisor_row = read_agent_data_row(db, session_path, supervisor.agent_id.clone().unwrap_or_default())?;
+    Ok(Some(listener))
+}
+
+fn read_active_supervisor_agent(
+    db: &Connection,
+    session_path: &JsString,
+    id: &JsString,
+    session_id: &JsString,
+) -> Result<Option<String>, ControlDbError> {
+    let supervisor_row = read_agent_data_row(db, session_path, id)?;
     let Some(supervisor_agent_data) = supervisor_row else {
         return Ok(None);
     };
     let snapshot = parse_stored_json_object_lossless(
         &supervisor_agent_data,
-        &js_format!(
-            "multi_agent_agents:{}#{}",
-            session_path,
-            &supervisor.agent_id.clone().unwrap_or_default()
-        ),
+        &js_format!("multi_agent_agents:{}#{}", session_path, id),
     )?;
     let agent: AgentSnapshot =
         js_json::from_value(&Value::Object(snapshot)).map_err(|error| ControlDbError::new(error.to_string()))?;
-    if agent.transcript.as_ref().map(|transcript| &transcript.session_id) != Some(&supervisor.session_id)
+    if agent.transcript.as_ref().map(|transcript| &transcript.session_id) != Some(session_id)
         || !is_active_lifecycle(agent.lifecycle)
     {
         return Ok(None);
     }
-    Ok(Some(SupervisorRecoveryAuthority {
-        listener,
-        supervisor_session_id: supervisor.session_id.clone(),
-        supervisor_agent_id: supervisor.agent_id.clone(),
-        supervisor_agent_data: Some(supervisor_agent_data),
-    }))
+    Ok(Some(supervisor_agent_data))
 }
 
 pub(super) fn read_recoverable_multi_agent_runtime(
@@ -213,39 +222,68 @@ pub(super) fn read_recoverable_multi_agent_runtime(
         .get("lifecycle")
         .and_then(Value::as_string)
         .and_then(parse_lifecycle);
-    let Some(lifecycle) = lifecycle else {
-        return Ok(RecoverableMultiAgentRuntime::Err(
-            RecoverDeadRuntimeError::InvalidTransition,
-        ));
-    };
-    if !is_recoverable_runtime_lifecycle(&lifecycle) {
+    if !lifecycle.as_ref().is_some_and(is_recoverable_runtime_lifecycle) {
         return Ok(RecoverableMultiAgentRuntime::Err(
             RecoverDeadRuntimeError::InvalidTransition,
         ));
     }
-    let owner = read_multi_agent_runtime_ownership_row(db, &expected_owner.session_path, &expected_owner.agent_id)?;
-    if !super::super::runtime_owner_matches(owner.as_ref(), expected_owner) {
-        return Ok(RecoverableMultiAgentRuntime::Err(
-            RecoverDeadRuntimeError::MutationMismatch,
-        ));
-    }
-    if has_active_persisted_descendant(db, &expected_owner.session_path, &expected_owner.agent_id)? {
-        return Ok(RecoverableMultiAgentRuntime::Err(
-            RecoverDeadRuntimeError::InvalidTransition,
-        ));
-    }
-    if let Some(replacement) = replacement {
-        let owner_alive = process_identity_is_alive(&expected_owner.process_identity);
-        let owner_superseded =
-            crate::core::runtime_process::is_superseded_runtime_identity(&expected_owner.process_identity, replacement);
-        if owner_alive && !owner_superseded {
-            return Ok(RecoverableMultiAgentRuntime::Err(RecoverDeadRuntimeError::OwnerAlive));
-        }
+    if let Some(error) = read_recovery_blocker(db, expected_owner, replacement, &agent)? {
+        return Ok(RecoverableMultiAgentRuntime::Err(error));
     }
     Ok(RecoverableMultiAgentRuntime::Ok {
         agent,
         agent_data: data,
     })
+}
+
+fn read_recovery_blocker(
+    db: &Connection,
+    expected_owner: &MultiAgentRuntimeOwnershipIdentity,
+    replacement: Option<&crate::core::runtime_process::ProcessIdentity>,
+    agent: &Map,
+) -> Result<Option<RecoverDeadRuntimeError>, ControlDbError> {
+    use RecoverDeadRuntimeError::{InvalidTransition, MutationMismatch, OwnerAlive};
+    let owner = read_multi_agent_runtime_ownership_row(db, &expected_owner.session_path, &expected_owner.agent_id)?;
+    if !super::super::runtime_owner_matches(owner.as_ref(), expected_owner) {
+        return Ok(Some(MutationMismatch));
+    }
+    if has_active_persisted_descendant(db, &expected_owner.session_path, &expected_owner.agent_id)? {
+        return Ok(Some(InvalidTransition));
+    }
+    let identity = &expected_owner.process_identity;
+    if replacement.is_some_and(|next| crate::core::runtime_process::is_superseded_runtime_identity(identity, next)) {
+        return Ok(None);
+    }
+    if process_identity_is_alive(db, identity)? || read_live_foreign_runner_session(db, expected_owner, agent)? {
+        return Ok(Some(OwnerAlive));
+    }
+    Ok(None)
+}
+
+// Detached runners have a separate PID but no listener. While the owning session
+// heartbeats in that namespace, leave runner recovery to its local PID probe.
+fn read_live_foreign_runner_session(
+    db: &Connection,
+    owner: &MultiAgentRuntimeOwnershipIdentity,
+    agent: &Map,
+) -> Result<bool, ControlDbError> {
+    use crate::core::runtime_process::foreign_pid_namespace;
+    let Some(namespace) = foreign_pid_namespace(owner.process_identity.pid_namespace) else {
+        return Ok(false);
+    };
+    if !matches_runtime_worker(agent, owner.process_identity.pid) {
+        return Ok(false);
+    }
+    let address = RuntimeMailboxAddress {
+        session_id: owner.owner.session_id.clone(),
+        agent_id: owner.owner.agent_id.clone(),
+    };
+    let Some(listener) = read_runtime_mailbox_listener_row(db, &address)? else {
+        return Ok(false);
+    };
+    let recorded = super::super::foreign_listener_namespace(listener.runtime_instance_id.as_deref());
+    use crate::core::session_health::{binding_heartbeat_is_fresh, now_millis};
+    Ok(recorded == Some(namespace) && binding_heartbeat_is_fresh(&listener.updated_at, now_millis()))
 }
 
 pub(super) fn parse_lifecycle(value: &JsString) -> Option<AgentLifecycle> {
@@ -379,54 +417,81 @@ pub(super) fn persist_dead_runtime_recovery(
     plan: &DeadRuntimeRecoveryPlan,
     supervisor_authority: Option<&SupervisorRecoveryAuthority>,
 ) -> Result<Option<RecoverDeadMultiAgentRuntimeResult>, ControlDbError> {
-    stop_orphaned_payload(&plan.updated_agent)?;
+    let identity = &expected_owner.process_identity;
+    let foreign = crate::core::runtime_process::foreign_pid_namespace(identity.pid_namespace).is_some();
+    if !foreign {
+        stop_orphaned_payload(&plan.updated_agent)?;
+    }
     with_immediate_transaction(db, |db| {
+        if foreign && process_identity_is_alive(db, identity)? {
+            return Ok(Some(RecoverDeadMultiAgentRuntimeResult::Err {
+                error: RecoverDeadRuntimeError::OwnerAlive,
+            }));
+        }
         if !release_dead_runtime_ownership_if_current(db, expected_owner, plan, supervisor_authority)? {
             return Ok(None);
         }
-        let updated_at = plan
-            .updated_agent
-            .get("updatedAt")
-            .and_then(Value::as_string)
-            .cloned()
-            .unwrap_or_default();
-        let changed = db.execute(
-            "UPDATE multi_agent_agents SET data = ?, updated_at = ?
-				 WHERE session_path = ? AND agent_id = ? AND data = ?",
-            params![
-                plan.updated_agent_data,
-                updated_at,
-                expected_owner.session_path,
-                expected_owner.agent_id,
-                plan.agent_data
-            ],
-        )?;
-        if changed != 1 {
-            return Err(ControlDbError::new(js_format!(
-                "Recovered agent changed after ownership release {}#{}",
-                expected_owner.session_path,
-                expected_owner.agent_id
-            )));
-        }
-        db.execute(
-            "INSERT INTO multi_agent_terminal_outbox
-				(session_path, agent_id, terminal_revision, event_kind, status, attempt_count, updated_at)
-			 VALUES (?, ?, ?, 'lost_runtime', 'pending', 0, ?)",
-            params![
-                expected_owner.session_path,
-                expected_owner.agent_id,
-                plan.terminal_revision,
-                updated_at
-            ],
-        )?;
-        if let Some(transport) = &plan.terminal_transport {
-            persist_prepared_terminal_transport(db, transport)?;
-        }
+        persist_lost_runtime(db, expected_owner, plan)?;
         Ok(Some(RecoverDeadMultiAgentRuntimeResult::Ok {
             agent: plan.updated_agent.clone(),
             terminal_revision: plan.terminal_revision,
         }))
     })
+}
+
+fn persist_lost_runtime(
+    db: &Connection,
+    expected_owner: &MultiAgentRuntimeOwnershipIdentity,
+    plan: &DeadRuntimeRecoveryPlan,
+) -> Result<(), ControlDbError> {
+    let updated_at = plan
+        .updated_agent
+        .get("updatedAt")
+        .and_then(Value::as_string)
+        .cloned()
+        .unwrap_or_default();
+    let changed = db.execute(
+        "UPDATE multi_agent_agents SET data = ?, updated_at = ?
+				 WHERE session_path = ? AND agent_id = ? AND data = ?",
+        params![
+            plan.updated_agent_data,
+            updated_at,
+            expected_owner.session_path,
+            expected_owner.agent_id,
+            plan.agent_data
+        ],
+    )?;
+    if changed != 1 {
+        return Err(ControlDbError::new(js_format!(
+            "Recovered agent changed after ownership release {}#{}",
+            expected_owner.session_path,
+            expected_owner.agent_id
+        )));
+    }
+    write_lost_runtime_outbox(db, expected_owner, plan, &updated_at)
+}
+
+fn write_lost_runtime_outbox(
+    db: &Connection,
+    expected_owner: &MultiAgentRuntimeOwnershipIdentity,
+    plan: &DeadRuntimeRecoveryPlan,
+    updated_at: &JsString,
+) -> Result<(), ControlDbError> {
+    db.execute(
+        "INSERT INTO multi_agent_terminal_outbox
+				(session_path, agent_id, terminal_revision, event_kind, status, attempt_count, updated_at)
+			 VALUES (?, ?, ?, 'lost_runtime', 'pending', 0, ?)",
+        params![
+            expected_owner.session_path,
+            expected_owner.agent_id,
+            plan.terminal_revision,
+            updated_at
+        ],
+    )?;
+    if let Some(transport) = &plan.terminal_transport {
+        persist_prepared_terminal_transport(db, transport)?;
+    }
+    Ok(())
 }
 
 pub(super) fn release_dead_runtime_ownership_if_current(
@@ -608,28 +673,10 @@ pub(super) fn read_detached_owner_for_recovery(
     let agent = parse_stored_json_object_lossless(&candidate.data, &context)?;
     validate_persisted_agent_payload(&agent, &context)?;
     let process_identity = parse_process_identity(&process_identity)?;
-    let worker_adapter = agent
-        .get("worker")
-        .and_then(Value::as_object)
-        .and_then(|worker| worker.get("adapter"))
-        .and_then(Value::as_string);
-    let worker_handle = agent
-        .get("worker")
-        .and_then(Value::as_object)
-        .and_then(|worker| worker.get("handleId"))
-        .and_then(Value::as_string)
-        .cloned();
-    if worker_adapter.is_none_or(|adapter| adapter != "runtime")
-        || worker_handle
-            .as_ref()
-            .is_none_or(|handle| handle != &JsString::from(process_identity.pid.to_string()))
-    {
+    if !matches_runtime_worker(&agent, process_identity.pid) {
         return Ok(None);
     }
     if has_terminal_outbox_record(db, &JsString::from(&candidate.session_path), &candidate.agent_id)? {
-        return Ok(None);
-    }
-    if process_identity_is_alive(&process_identity) {
         return Ok(None);
     }
     Ok(Some(MultiAgentRuntimeOwnershipIdentity {
@@ -641,6 +688,17 @@ pub(super) fn read_detached_owner_for_recovery(
         process_identity,
         session_path: candidate.session_path.clone(),
     }))
+}
+
+fn matches_runtime_worker(agent: &Map, pid: u32) -> bool {
+    let Some(worker) = agent.get("worker").and_then(Value::as_object) else {
+        return false;
+    };
+    worker
+        .get("adapter")
+        .and_then(Value::as_string)
+        .is_some_and(|adapter| adapter == "runtime")
+        && worker.get("handleId").and_then(Value::as_string) == Some(&JsString::from(pid.to_string()))
 }
 
 pub(super) fn has_terminal_outbox_record(
