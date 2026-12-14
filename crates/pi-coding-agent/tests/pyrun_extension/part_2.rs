@@ -94,8 +94,12 @@ async fn registers_pyrun_eval_with_the_canonical_schema() {
             "Evaluate Python through the canonical Pyrun JSONL runtime adapter"
         ))
     );
-    assert_eq!(tool.prompt_guidelines.as_ref().unwrap().len(), 19);
-    assert!(tool.prompt_guidelines.as_ref().unwrap().iter().any(|line| {
+    let guidelines = tool.prompt_guidelines.as_ref().unwrap();
+    assert_eq!(guidelines.len(), 19);
+    assert!(guidelines.iter().any(|line| {
+        line == "Use Pyrun helpers directly: host, fs, cli, run, http, rg, fd, sqlite, kubectl, tools, text, seq, obj, and hr. json, Path, os, re, sys, time and collections are preloaded; do not import them."
+    }));
+    assert!(guidelines.iter().any(|line| {
         line == "Each pyrun_eval runs in a fresh Python with an empty ctx. To keep ctx across calls, pass the same session_id; only ctx persists, other globals start empty on each call. A call to a session that is still running fails at once. Omit session_id for one-off calls; never use it to label or describe a call, because each distinct name keeps a Python process alive for up to an hour."
     }));
     assert_eq!(

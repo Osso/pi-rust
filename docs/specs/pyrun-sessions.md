@@ -4,6 +4,7 @@ A named Pyrun evaluation keeps Python context for a Pi session, `session_id` and
 
 ## What it must do
 
+- [x] Tell agents not to import `json`, `Path`, `os`, `re`, `sys`, `time`, or `collections` because the Pyrun runner preloads them.
 - [x] Reject `pi.commands.run("grants", ...)` before opening the interactive grant selector. Leave the user’s `/grants` command available.
 
 ### Session identity and lifetime
