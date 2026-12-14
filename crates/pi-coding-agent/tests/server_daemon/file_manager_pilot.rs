@@ -7,6 +7,13 @@ type Client = tokio::io::BufReader<UnixStream>;
 
 async fn start(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
     fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    launch(fixture, &mut fixture.server_command()).await
+}
+
+pub(super) async fn launch(
+    fixture: &RealDaemonFixture,
+    command: &mut tokio::process::Command,
+) -> (tokio::process::Child, Client) {
     let sudo = fixture.path("sudo");
     std::fs::write(
         &sudo,
@@ -71,8 +78,7 @@ if sys.argv[3] == 'demo' and '--session' not in sys.argv:
     )
     .unwrap();
     std::fs::set_permissions(sudo, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let mut server = fixture
-        .server_command()
+    let mut server = command
         .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
         .spawn()
         .unwrap();
