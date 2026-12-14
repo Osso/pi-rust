@@ -410,6 +410,28 @@ async fn completed_user_goal_starts_the_mission_during_agent_end() {
 }
 
 #[tokio::test]
+async fn manage_goal_set_preserves_trimmed_objective_without_supervisor_review() {
+    let harness = harness(
+        "set-verbatim",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    harness.run_command("set Ship A").await;
+    let objective = "Ship A; Ship A;  Ship B\nDo not deploy.";
+    let result = harness
+        .run_tool(json!({"action": "set", "objective": format!("  {objective}  ")}))
+        .await;
+
+    assert!(harness.review_payloads.lock().unwrap().is_empty());
+    assert_eq!(text_of(&result), JsString::from(format!("Goal set: {objective}")));
+    assert_eq!(harness.stored_goal().unwrap().objective, objective);
+}
+
+#[tokio::test]
 async fn rejects_bare_and_reserved_objectives() {
     let harness = harness(
         "reject",

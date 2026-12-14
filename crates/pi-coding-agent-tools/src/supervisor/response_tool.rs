@@ -18,8 +18,8 @@ fn string_property(description: &str) -> Value {
     json!({"type": "string", "description": description})
 }
 
-const RESPONSE_KINDS: [&str; 11] = [
-    "approve", "reject", "complete", "continue", "pause", "wait", "set", "advisory", "answer", "escalate", "error",
+const RESPONSE_KINDS: [&str; 10] = [
+    "approve", "reject", "complete", "continue", "pause", "wait", "advisory", "answer", "escalate", "error",
 ];
 
 fn response_kind_schema() -> Value {
@@ -56,7 +56,6 @@ pub fn supervisor_response_parameters() -> Value {
             "instructions": string_property(
                 "Generic active-goal reminder, or the smallest evidence-backed corrective action."
             ),
-            "objective": string_property("Additive objective for goal set decisions."),
             "answer": string_property("Text answer for advisory decisions."),
             "answers": question_answers_schema()
         },
@@ -78,7 +77,7 @@ pub fn supervisor_response_text(params: &JsValue) -> JsString {
 }
 
 fn response_fields(params: &JsValue) -> Vec<JsString> {
-    ["answer", "reason", "instructions", "objective"]
+    ["answer", "reason", "instructions"]
         .into_iter()
         .filter_map(|field| params.get(field).and_then(JsValue::as_string).map(JsString::trim))
         .filter(|value| !value.is_empty())

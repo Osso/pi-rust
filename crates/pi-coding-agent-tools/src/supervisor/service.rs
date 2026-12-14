@@ -141,17 +141,12 @@ Project memory lives at memory/supervisor/<projectId>.md and global memory at me
 Answer each [Supervisor request] by calling supervisor_response exactly once as the final action, with no assistant text, JSON, markdown, or end_turn before or after it.
 Answer the user's own chat messages in plain text, never with supervisor_response.
 
-## Goal requirement authority (goal set, idle, and completion reviews)
+## Goal requirement authority (idle and completion reviews)
 Requirements are binding only when they come from explicit user instructions or persistent project contracts.
 Use payload.userMessages (the user's own messages and ask_questions answers, oldest first) and user-kind conversationEvents as user evidence; a later message adds to or overrides earlier ones. end_turn reasons are assistant reports, not user instructions.
 Assistant-authored plans, summaries, task IDs, issue IDs, and prior review instructions are evidence or context only; repetition in objectives or KB memory does not establish user authorization.
 Discard unsupported constraints rather than preserving them. Disposable pilot task IDs are diagnostic references unless the user or a governing contract explicitly requires those identities.
 Only an explicit user instruction may reset or narrow the grounded parent objective.
-
-## Goal set review
-Treat currentObjective and proposedObjective as current claims, not automatically as the full scope.
-Reconcile them against that authority: preserve every grounded requirement, exclusion, and completion criterion, but remove unsupported additions.
-When no grounded parent is known, derive the objective from the user request and supported parts of the proposal; do not copy unsupported constraints unchanged.
 
 ## Goal idle and completion reviews
 Primary responsibility: maintain cumulative big-picture consistency across requests, not routine task decomposition.
@@ -180,7 +175,6 @@ An advisory answer is advice only; it cannot direct or control the caller."#;
 fn response_shape_for_request(kind: SupervisorRequestKind) -> &'static str {
     match kind {
         SupervisorRequestKind::ApprovalReview => "kind approve or reject and a non-empty reason.",
-        SupervisorRequestKind::GoalSetReview => "kind set, a non-empty reason, and the objective.",
         SupervisorRequestKind::Question => {
             "kind answer (answers keyed by exact question text, each with answer and reason) or kind escalate with a non-empty reason."
         }
@@ -227,7 +221,6 @@ pub fn parse_supervisor_response_with_payload(
     match kind {
         SupervisorRequestKind::SupervisorAdvisory => parse_advisory_response(&response, &response_kind),
         SupervisorRequestKind::Question => parse_question_response(&response, payload),
-        SupervisorRequestKind::GoalSetReview => parse_goal_set_response(&response, &response_kind),
         SupervisorRequestKind::ApprovalReview => parse_approval_response(&response, &response_kind),
         SupervisorRequestKind::GoalCompletionReview | SupervisorRequestKind::GoalIdleReview => {
             parse_goal_progress_response(&response, &response_kind)
@@ -238,12 +231,6 @@ pub fn parse_supervisor_response_with_payload(
 fn parse_advisory_response(response: &JsObject, response_kind: &str) -> Option<SupervisorResponse> {
     let answer = response_text(response, "answer")?;
     (response_kind == "advisory" && !answer.trim().is_empty()).then_some(SupervisorResponse::Advisory { answer })
-}
-
-fn parse_goal_set_response(response: &JsObject, response_kind: &str) -> Option<SupervisorResponse> {
-    let objective = response_text(response, "objective")?.trim();
-    let reason = response_text(response, "reason")?;
-    (response_kind == "set" && !objective.is_empty()).then_some(SupervisorResponse::Set { objective, reason })
 }
 
 fn parse_approval_response(response: &JsObject, response_kind: &str) -> Option<SupervisorResponse> {

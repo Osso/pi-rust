@@ -36,7 +36,6 @@ fn review_result_message(result: &GoalSupervisorResponse) -> JsString {
     match result {
         GoalSupervisorResponse::Continue { instructions, .. } => instructions.clone(),
         GoalSupervisorResponse::Complete { reason, .. } => JsString::from("Goal complete: ") + reason,
-        GoalSupervisorResponse::Set { objective, .. } => JsString::from("Goal set: ") + objective,
         GoalSupervisorResponse::Pause { reason, .. } => JsString::from("Goal waiting: ") + reason,
         GoalSupervisorResponse::Wait { reason, .. } => JsString::from("Waiting: ") + reason,
         GoalSupervisorResponse::Error { reason, .. }
@@ -85,7 +84,6 @@ fn request_kind(kind: GoalReviewKind) -> SupervisorRequestKind {
     match kind {
         GoalReviewKind::GoalCompletionReview => SupervisorRequestKind::GoalCompletionReview,
         GoalReviewKind::GoalIdleReview => SupervisorRequestKind::GoalIdleReview,
-        GoalReviewKind::GoalSetReview => SupervisorRequestKind::GoalSetReview,
     }
 }
 
@@ -144,7 +142,6 @@ fn decode_goal_review_response(response: SupervisorResponseKind) -> Result<GoalS
         | SupervisorResponseKind::Continue { .. }
         | SupervisorResponseKind::Pause { .. }
         | SupervisorResponseKind::Wait { .. }
-        | SupervisorResponseKind::Set { .. }
         | SupervisorResponseKind::Error { .. } => {
             let value =
                 pi_js_compat::js_json::to_value(&response).map_err(|error| HandlerError::new(error.to_string()))?;

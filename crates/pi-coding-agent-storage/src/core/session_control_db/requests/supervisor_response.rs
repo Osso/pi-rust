@@ -23,10 +23,6 @@ pub enum SupervisorResponse {
     Wait {
         reason: JsString,
     },
-    Set {
-        objective: JsString,
-        reason: JsString,
-    },
     Advisory {
         answer: JsString,
     },
@@ -99,10 +95,6 @@ impl<'de> Deserialize<'de> for SupervisorResponse {
         Ok(match kind.as_str() {
             "continue" => Self::Continue {
                 instructions: text("instructions")?,
-                reason: text("reason")?,
-            },
-            "set" => Self::Set {
-                objective: text("objective")?,
                 reason: text("reason")?,
             },
             "advisory" => Self::Advisory {
@@ -214,11 +206,6 @@ impl Serialize for SupervisorResponse {
                 map.serialize_entry("kind", "continue")?;
                 map.serialize_entry("reason", reason)?;
             }
-            Self::Set { objective, reason } => {
-                map.serialize_entry("kind", "set")?;
-                map.serialize_entry("objective", objective)?;
-                map.serialize_entry("reason", reason)?;
-            }
             Self::Advisory { answer } => {
                 map.serialize_entry("answer", answer)?;
                 map.serialize_entry("kind", "advisory")?;
@@ -262,7 +249,6 @@ impl SupervisorResponse {
             Self::Continue { .. } => "continue",
             Self::Pause { .. } => "pause",
             Self::Wait { .. } => "wait",
-            Self::Set { .. } => "set",
             Self::Advisory { .. } => "advisory",
             Self::Answer { .. } => "answer",
             Self::Escalate { .. } => "escalate",

@@ -107,7 +107,7 @@ async fn veto_checks_only_nongeneric_goal_continuations() {
             assert!(outcome.feedback.is_empty());
         }
     }
-    for kind in [GoalSetReview, SupervisorAdvisory, Question, ApprovalReview] {
+    for kind in [SupervisorAdvisory, Question, ApprovalReview] {
         let raw = continuation(INSTRUCTION);
         let outcome = run_veto(
             kind,

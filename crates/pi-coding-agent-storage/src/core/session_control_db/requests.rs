@@ -59,7 +59,6 @@ pub enum SupervisorRequestKind {
     ApprovalReview,
     GoalCompletionReview,
     GoalIdleReview,
-    GoalSetReview,
     Question,
     SupervisorAdvisory,
 }
@@ -70,7 +69,6 @@ impl SupervisorRequestKind {
             Self::ApprovalReview => "approval_review",
             Self::GoalCompletionReview => "goal_completion_review",
             Self::GoalIdleReview => "goal_idle_review",
-            Self::GoalSetReview => "goal_set_review",
             Self::Question => "question",
             Self::SupervisorAdvisory => "supervisor_advisory",
         }
@@ -81,7 +79,6 @@ impl SupervisorRequestKind {
             "approval_review" => Self::ApprovalReview,
             "goal_completion_review" => Self::GoalCompletionReview,
             "goal_idle_review" => Self::GoalIdleReview,
-            "goal_set_review" => Self::GoalSetReview,
             "question" => Self::Question,
             _ => Self::SupervisorAdvisory,
         }
@@ -601,7 +598,6 @@ fn is_supervisor_response_valid_for_request(request_kind: SupervisorRequestKind,
     }
     match request_kind {
         SupervisorRequestKind::ApprovalReview => matches!(response_kind, "approve" | "reject"),
-        SupervisorRequestKind::GoalSetReview => response_kind == "set",
         SupervisorRequestKind::SupervisorAdvisory => response_kind == "advisory",
         SupervisorRequestKind::Question => matches!(response_kind, "answer" | "escalate"),
         SupervisorRequestKind::GoalCompletionReview | SupervisorRequestKind::GoalIdleReview => {

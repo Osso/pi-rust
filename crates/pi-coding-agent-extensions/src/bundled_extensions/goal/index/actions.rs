@@ -7,7 +7,6 @@ use crate::bundled_extensions::agents_core::session_factories::{
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SetGoalResult {
-    ok: bool,
     pub(super) message: JsString,
     pub(super) severity: NotifyType,
     goal: Option<Goal>,
@@ -19,7 +18,6 @@ fn validate_goal_objective(objective: &JsString) -> Option<SetGoalResult> {
         .any(|reserved| objective.to_lowercase() == *reserved)
     {
         return Some(SetGoalResult {
-            ok: false,
             message: (JsString::from("Objective cannot be a goal control command: ") + objective),
             severity: NotifyType::Error,
             goal: None,
@@ -27,7 +25,6 @@ fn validate_goal_objective(objective: &JsString) -> Option<SetGoalResult> {
     }
     if objective.len() > MAX_GOAL_OBJECTIVE_UTF16_UNITS {
         return Some(SetGoalResult {
-            ok: false,
             message: objective_too_long_message(objective.len()).into(),
             severity: NotifyType::Error,
             goal: None,
@@ -58,65 +55,10 @@ pub(super) fn set_goal(params: SetGoalParams<'_>) -> Result<SetGoalResult, Handl
     params.mission.update_footer_status(params.ctx)?;
     params.goal_work.start(params.ctx)?;
     Ok(SetGoalResult {
-        ok: true,
         message: "Goal set — starting work".into(),
         severity: NotifyType::Info,
         goal: Some(goal),
     })
-}
-
-async fn review_goal_set_objective(
-    ctx: &ExtensionContext,
-    proposed_objective: &JsString,
-    review_goal: &GoalEvidenceReview,
-) -> Result<Result<JsString, AgentToolResult>, HandlerError> {
-    let cwd = ctx.cwd()?;
-    let session = ctx.session_manager()?;
-    let active_goal = load_or_migrate_active_goal(&cwd, &session)?;
-    let reviewed = review_goal(GoalReviewInput {
-        kind: GoalReviewKind::GoalSetReview,
-        payload: goal_set_review_payload(active_goal.as_ref(), proposed_objective),
-        ctx: ctx.clone(),
-    })
-    .await?;
-    let current_goal = load_or_migrate_active_goal(&cwd, &session)?;
-    let review_still_applies = match &active_goal {
-        Some(active_goal) => goal_matches_review(current_goal.as_ref(), active_goal),
-        None => current_goal.is_none(),
-    };
-    if !review_still_applies {
-        return Ok(Err(text_result(
-            "Goal changed while Supervisor review was in progress; stale decision ignored.",
-            empty_details(),
-        )));
-    }
-    Ok(reviewed_set_objective(reviewed.decision, active_goal.as_ref()))
-}
-
-fn goal_set_review_payload(active_goal: Option<&Goal>, proposed_objective: &JsString) -> Map {
-    let mut payload = Map::new();
-    if let Some(active_goal) = active_goal {
-        payload.insert("currentObjective".into(), Value::String(active_goal.objective.clone()));
-    }
-    payload.insert("proposedObjective".into(), Value::String(proposed_objective.to_owned()));
-    payload
-}
-
-/// The approved objective (without scope repeated from the active goal), or the rejection result.
-fn reviewed_set_objective(
-    decision: GoalSupervisorResponse,
-    active_goal: Option<&Goal>,
-) -> Result<JsString, AgentToolResult> {
-    match decision {
-        GoalSupervisorResponse::Set { objective, .. } => Ok(match active_goal {
-            Some(active_goal) => deduplicate_current_goal_scope(&JsString::from(&objective), &active_goal.objective),
-            None => objective,
-        }),
-        decision => Err(text_result(
-            JsString::from("Goal not set: ") + &decision_reason(&decision),
-            empty_details(),
-        )),
-    }
 }
 
 fn objective_details(goal: Option<&Goal>) -> Value {
@@ -133,7 +75,6 @@ fn decision_reason(decision: &GoalSupervisorResponse) -> JsString {
         GoalSupervisorResponse::Complete { reason, .. }
         | GoalSupervisorResponse::Pause { reason, .. }
         | GoalSupervisorResponse::Wait { reason, .. }
-        | GoalSupervisorResponse::Set { reason, .. }
         | GoalSupervisorResponse::Error { reason, .. }
         | GoalSupervisorResponse::Continue { reason, .. } => reason.clone(),
     }
@@ -146,48 +87,31 @@ fn decision_instructions(decision: &GoalSupervisorResponse) -> JsString {
     }
 }
 
-struct SetGoalActionOptions<'a> {
-    ctx: &'a ExtensionContext,
-    params: &'a ManageGoalParams,
-    goal_work: &'a GoalWorkStarter,
-    mission: &'a MissionController,
-    review_goal: &'a GoalEvidenceReview,
-    before_goal_save: Option<&'a (dyn Fn() -> Result<(), HandlerError> + Send + Sync)>,
-}
-
-async fn run_set_goal_action(options: SetGoalActionOptions<'_>) -> Result<AgentToolResult, HandlerError> {
-    let proposed_objective = options
+fn run_set_goal_action(
+    context: &ManageGoalContext,
+    before_save: Option<&(dyn Fn() -> Result<(), HandlerError> + Send + Sync)>,
+) -> Result<AgentToolResult, HandlerError> {
+    let objective = context
         .params
         .objective
         .as_ref()
         .map(JsString::trim)
-        .unwrap_or_default()
-        .to_owned();
-    if proposed_objective.is_empty() {
+        .unwrap_or_default();
+    if objective.is_empty() {
         return Ok(text_result("Objective is required.", empty_details()));
     }
-    if let Some(invalid_result) = validate_goal_objective(&proposed_objective) {
-        return Ok(text_result(invalid_result.message, empty_details()));
-    }
-    let reviewed_objective =
-        match review_goal_set_objective(options.ctx, &proposed_objective, options.review_goal).await? {
-            Ok(objective) => objective,
-            Err(result) => return Ok(result),
-        };
     let result = set_goal(SetGoalParams {
-        objective: reviewed_objective.clone(),
-        ctx: options.ctx,
-        goal_work: options.goal_work,
-        mission: options.mission,
-        before_save: options.before_goal_save,
+        objective,
+        ctx: &context.ctx,
+        goal_work: &context.goal_work,
+        mission: &context.mission,
+        before_save,
     })?;
-    let details = objective_details(result.goal.as_ref());
-    let text = if result.ok {
-        JsString::from("Goal set: ") + &reviewed_objective
-    } else {
-        result.message
+    let Some(goal) = result.goal else {
+        return Ok(text_result(result.message, empty_details()));
     };
-    Ok(text_result(text, details))
+    let text = JsString::from("Goal set: ") + &goal.objective;
+    Ok(text_result(text, objective_details(Some(&goal))))
 }
 
 fn run_pause_goal_action(
@@ -460,7 +384,7 @@ async fn run_manage_goal_action(context: ManageGoalContext) -> Result<AgentToolR
         .map(|callback| callback as &(dyn Fn() -> Result<(), HandlerError> + Send + Sync));
     let action = context.params.action;
     match action {
-        Some(ManageGoalAction::Set) => run_set_goal_action(context.set_goal_options(before_goal_save)).await,
+        Some(ManageGoalAction::Set) => run_set_goal_action(&context, before_goal_save),
         Some(ManageGoalAction::Pause) => run_pause_goal_action(
             &context.ctx,
             &context.mission,
@@ -477,20 +401,6 @@ async fn run_manage_goal_action(context: ManageGoalContext) -> Result<AgentToolR
 }
 
 impl ManageGoalContext {
-    fn set_goal_options<'a>(
-        &'a self,
-        before_goal_save: Option<&'a (dyn Fn() -> Result<(), HandlerError> + Send + Sync)>,
-    ) -> SetGoalActionOptions<'a> {
-        SetGoalActionOptions {
-            ctx: &self.ctx,
-            params: &self.params,
-            goal_work: &self.goal_work,
-            mission: &self.mission,
-            review_goal: &self.review_goal,
-            before_goal_save,
-        }
-    }
-
     fn complete_goal_options(&self) -> CompleteGoalActionOptions<'_> {
         CompleteGoalActionOptions {
             ctx: &self.ctx,

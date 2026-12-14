@@ -20,7 +20,6 @@ use super::error_status_scheduling::{ErrorStatusScheduler, create_error_status_s
 use super::goal_agent_end_scheduling::{ApplyIdleDecision, ScheduledGoalAgentEndOptions, run_scheduled_goal_agent_end};
 use super::goal_args::{ParseGoalArgsResult, ParsedGoalArgs, parse_goal_args};
 use super::goal_idle_selection::{GoalIdleSelection, select_goal_for_idle_review};
-use super::goal_objective::deduplicate_current_goal_scope;
 use super::goal_parsing::parse_goal_json;
 use super::goal_presentation::{goal_startup_message, goal_system_block, goal_view_message};
 use super::goal_review_evidence::{

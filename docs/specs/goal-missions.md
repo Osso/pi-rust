@@ -15,6 +15,7 @@ The goal mission feature keeps a user-owned continuous objective active across c
 - [x] The footer `goal:`/`mission:` statuses, the startup goal notice and the `/goal` view show control characters in the objective or pause reason as spaces; the stored goal and the model's `<goal>` block keep the text unchanged (`goal_presentation::tests::displayed_goal_text_blanks_control_characters`, `mission::display_tests::mission_footer_status_blanks_control_characters`).
 - [x] A forked session takes the source session's unfinished goal, with its pause state, unless it already has a goal. This applies to `/fork` and to `pi --fork <session>` alike; `pi --fork` still starts as a startup runtime (QA r110; `main_process::cli_fork_keeps_the_unfinished_goal_of_the_source_session`).
 
+- [x] `manage_goal` with action `set` trims and validates the objective, stores the remaining text unchanged, and returns `Goal set: <objective>`. It does not request Supervisor review, even when replacing an active goal (`goal_extension::part_2::manage_goal_set_preserves_trimmed_objective_without_supervisor_review`).
 - [x] `/goal set <objective>` takes the rest of the line as plain text; words that start with `--` (for example `--verbose`) are part of the objective, and no word is parsed as a flag (user decision 2026-12-11, QA r141; `goal_extension::part_1::parses_goal_args_like_the_command_parser`).
 
 ### Follow-up coordination

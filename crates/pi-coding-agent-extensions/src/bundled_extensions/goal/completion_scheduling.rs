@@ -147,14 +147,6 @@ async fn apply_completion_decision(
                 display_id,
             );
         }
-        GoalSupervisorResponse::Set { reason, .. } => {
-            return (options.on_status)(
-                ctx,
-                &(JsString::from("Goal review failed: unexpected set decision: ") + reason),
-                None,
-                display_id,
-            );
-        }
     }
     (options.consume_review_evidence)(ctx, waiting.goal, reviewed.evidence_count)
 }

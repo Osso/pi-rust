@@ -70,15 +70,6 @@ async fn apply_goal_idle_decision(
             display_id,
             ..
         } => continue_goal_from_idle_decision(&goal, &instructions, ctx, &effects.pi, display_id.as_ref()),
-        GoalSupervisorResponse::Set { reason, .. } => {
-            (effects.append_status)(
-                ctx.clone(),
-                &(JsString::from("Goal review failed: unexpected set decision: ") + &reason),
-                None,
-                None,
-            )?;
-            Ok(())
-        }
     }
 }
 

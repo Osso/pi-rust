@@ -14,9 +14,8 @@ use crate::modes::interactive::theme::{Theme, ThemeBg, ThemeColor};
 
 const REQUEST_MARKER: &str = "\nRequest:\n";
 const DEFAULT_TITLE: &str = "Supervisor request";
-const KIND_LABELS: [(&str, &str); 6] = [
+const KIND_LABELS: [(&str, &str); 5] = [
     ("approval_review", "Approval review"),
-    ("goal_set_review", "Goal set review"),
     ("goal_idle_review", "Goal idle review"),
     ("goal_completion_review", "Goal completion review"),
     ("supervisor_advisory", "Advisory question"),

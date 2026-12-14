@@ -76,11 +76,6 @@ fn request_prompts_specify_each_response_shape_and_ordered_envelope() {
             "kind approve or reject and a non-empty reason.",
         ),
         (
-            GoalSetReview,
-            "goal_set_review",
-            "kind set, a non-empty reason, and the objective.",
-        ),
-        (
             Question,
             "question",
             "kind answer (answers keyed by exact question text, each with answer and reason) or kind escalate with a non-empty reason.",
@@ -249,16 +244,14 @@ fn nonadvisory_response_carriers_preserve_values() {
             json!({"kind":"error","reason":"service unavailable"}),
             json!({"kind":"error","reason":"service unavailable"}),
         ),
-        (
-            GoalSetReview,
-            json!({"kind":"set","reason":"additive","objective":"  add tests  "}),
-            json!({"kind":"set","reason":"additive","objective":"add tests"}),
-        ),
     ] {
         assert_eq!(parsed(kind, raw), Some(expected));
     }
+    for kind in [GoalCompletionReview, GoalIdleReview] {
+        let rewrite = json!({"kind":"set","reason":"rewrite","objective":"new goal"});
+        assert_eq!(parsed(kind, rewrite), None);
+    }
     for (kind, raw) in [
-        (GoalSetReview, json!({"kind":"continue","reason":"wrong kind"})),
         (ApprovalReview, json!({"kind":"complete","reason":"done"})),
         (
             ApprovalReview,
@@ -268,7 +261,6 @@ fn nonadvisory_response_carriers_preserve_values() {
             GoalIdleReview,
             json!({"kind":"continue","reason":"recovered","instructions":"  "}),
         ),
-        (GoalSetReview, json!({"kind":"set","reason":"x","objective":" "})),
         (GoalIdleReview, json!("not json")),
         (GoalIdleReview, json!(null)),
     ] {

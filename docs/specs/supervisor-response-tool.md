@@ -5,7 +5,7 @@ This contract covers the structured `supervisor_response` tool from the pinned `
 ## What it must do
 
 ### Schema and execution
-- [x] Expose the pinned kind union and optional reason, instructions, objective, advisory answer, and question-answer map.
+- [x] Expose the supported response kinds and optional reason, instructions, advisory answer, and question-answer map. Do not offer a `set` decision or an `objective` field.
 - [x] Return the untrimmed advisory answer only when it is nonblank; otherwise return the standard acknowledgement. Preserve the input as tool details and terminate the request turn.
 - [x] Tell the model to call the tool once as its final action for request messages, and to answer user chat in plain text.
 

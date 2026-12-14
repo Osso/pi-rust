@@ -69,12 +69,6 @@ pub enum GoalSupervisorResponse {
         #[serde(default, rename = "displayId", skip_serializing_if = "Option::is_none")]
         display_id: Option<JsString>,
     },
-    Set {
-        objective: JsString,
-        reason: JsString,
-        #[serde(default, rename = "displayId", skip_serializing_if = "Option::is_none")]
-        display_id: Option<JsString>,
-    },
     Error {
         reason: JsString,
         #[serde(default, rename = "displayId", skip_serializing_if = "Option::is_none")]
@@ -90,7 +84,6 @@ macro_rules! with_display_id {
             | GoalSupervisorResponse::Continue { display_id: $slot, .. }
             | GoalSupervisorResponse::Pause { display_id: $slot, .. }
             | GoalSupervisorResponse::Wait { display_id: $slot, .. }
-            | GoalSupervisorResponse::Set { display_id: $slot, .. }
             | GoalSupervisorResponse::Error { display_id: $slot, .. } => $body,
         }
     };
@@ -118,7 +111,6 @@ pub struct GoalReviewInput {
 pub enum GoalReviewKind {
     GoalCompletionReview,
     GoalIdleReview,
-    GoalSetReview,
 }
 
 impl GoalReviewKind {
@@ -126,7 +118,6 @@ impl GoalReviewKind {
         match self {
             Self::GoalCompletionReview => "goal_completion_review",
             Self::GoalIdleReview => "goal_idle_review",
-            Self::GoalSetReview => "goal_set_review",
         }
     }
 }

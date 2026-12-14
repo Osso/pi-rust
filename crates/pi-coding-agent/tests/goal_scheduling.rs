@@ -327,8 +327,7 @@ async fn goal_completion_scheduling_decision_matrix() {
         {"kind":"continue","reason":"more","instructions":"check logs","displayId":"group"},
         {"kind":"wait","reason":"workers","displayId":"group"},
         {"kind":"pause","reason":"blocked","displayId":"group"},
-        {"kind":"error","reason":"failed","displayId":"group"},
-        {"kind":"set","reason":"unexpected","objective":"new goal","displayId":"group"}
+        {"kind":"error","reason":"failed","displayId":"group"}
     ]);
     for decision in decisions.as_array().unwrap() {
         let directory = tempfile::tempdir().unwrap();
@@ -407,15 +406,6 @@ fn assert_completion_decision(decision: &json::JsValue, events: &[json::JsValue]
         ),
         "pause" => (json!(["status", "Goal waiting: blocked", false, "group"]), true),
         "error" => (json!(["status", "Goal review failed: failed", false, "group"]), false),
-        "set" => (
-            json!([
-                "status",
-                "Goal review failed: unexpected set decision: unexpected",
-                false,
-                "group"
-            ]),
-            false,
-        ),
         kind => panic!("unexpected decision {kind}"),
     };
     assert!(events.contains(&expected), "{decision:?}: {events:?}");

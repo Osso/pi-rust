@@ -10,6 +10,7 @@ This contract covers request policy, prompt construction, response parsing, and 
 - [x] Accept question answers only when they cover every retained distinct question once, with a nonblank answer and reason. A repeated question is answered once and cannot make room for an unrequested answer. Accept escalation and error only with a nonblank reason.
 
 ### Request policy and prompt
+- [x] Review goals only at idle and completion. The Supervisor cannot set or rewrite an objective.
 - [x] Expose the standing policy for injection into the configured Supervisor session's system prompt, including the active-child-agent evidence rule: claims about waiting agents must match `payload.activeAgents`.
 - [x] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in order as two-space JSON. Do not repeat the standing policy in each request message.
 
@@ -33,7 +34,7 @@ This contract covers request policy, prompt construction, response parsing, and 
 - `crates/pi-coding-agent/tests/supervisor_service.rs::response_serialization_is_stable` — native response serialization.
 - `crates/pi-coding-agent/tests/lossless_control_response_parsers.rs::supervisor_response_carriers_preserve_literal_unpaired_units` — advisory response parsing.
 - `crates/pi-coding-agent/tests/supervisor_service.rs::standing_policy_requires_active_agent_evidence` — standing policy includes the active-agent evidence rule.
-- `crates/pi-coding-agent/tests/supervisor_service.rs::request_prompts_specify_each_response_shape_and_ordered_envelope` — exact request prompt for all six kinds.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::request_prompts_specify_each_response_shape_and_ordered_envelope` — exact request prompt for all five kinds.
 - `crates/pi-coding-agent/tests/supervisor_service.rs::instruction_review_accepts_only_exact_uppercase_tokens` — valid and invalid classification inputs.
 - `crates/pi-coding-agent/tests/supervisor_service.rs::instruction_review_feedback_preserves_reason_order_and_text` — exact reasons and feedback.
 - `crates/pi-coding-agent/tests/supervisor_service.rs::stateless_review_context_preserves_raw_instruction_and_timestamp` — system prompt, tool-free single message, and unpaired UTF-16 units.

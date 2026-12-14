@@ -7,7 +7,6 @@ pub mod goal_agent_end;
 pub mod goal_agent_end_scheduling;
 pub mod goal_args;
 pub mod goal_idle_selection;
-pub mod goal_objective;
 pub mod goal_parsing;
 pub mod goal_presentation;
 pub mod goal_review_evidence;

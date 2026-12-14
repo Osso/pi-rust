@@ -5,7 +5,9 @@ use pi_coding_agent::core::runtime_message_markers::{
     RuntimeMessageMarker, is_duplicate_turn_assistant_message, is_duplicate_turn_guard_message,
 };
 use pi_coding_agent::modes::interactive::theme::{Theme, set_theme_instance};
-use pi_coding_agent::supervisor::response_tool::{create_supervisor_response_tool, format_supervisor_response};
+use pi_coding_agent::supervisor::response_tool::{
+    create_supervisor_response_tool, format_supervisor_response, supervisor_response_parameters,
+};
 use pi_coding_agent::utils::ansi::strip_ansi;
 use pi_js_compat::js_json as json;
 use pi_js_compat::js_json::{JsString, JsValue as Value};
@@ -74,6 +76,15 @@ fn visible_response(params: &Value, theme: &Theme) -> String {
 }
 
 #[test]
+fn supervisor_response_schema_excludes_goal_rewrites() {
+    let schema = supervisor_response_parameters();
+    let fields = schema["properties"].as_object().unwrap();
+    let kinds = fields["kind"]["anyOf"].as_array().unwrap();
+    assert!(!kinds.iter().any(|kind| kind["const"] == "set"));
+    assert!(!fields.contains_key("objective"));
+}
+
+#[test]
 fn supervisor_response_rendering_trims_text_fields_and_skips_an_empty_kind_like_frozen() {
     let theme = dark_theme();
     let advisory = json!({"kind":"advisory","answer":"\n  Use the existing API.\n","reason":" \t"});
@@ -81,7 +92,7 @@ fn supervisor_response_rendering_trims_text_fields_and_skips_an_empty_kind_like_
         visible_response(&advisory, &theme),
         "supervisor_response advisory\nUse the existing API."
     );
-    let no_kind = json!({"kind":"","objective":"  Ship it  "});
+    let no_kind = json!({"kind":"","instructions":"  Ship it  "});
     assert_eq!(visible_response(&no_kind, &theme), "supervisor_response\nShip it");
 }
 

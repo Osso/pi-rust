@@ -12,7 +12,6 @@ use crate::shared_extensions::{context_actions, model_registry};
 use pi_agent_core::AgentToolResult;
 use pi_ai::types::{TextContent, TextOrImageContent};
 use pi_coding_agent::bundled_extensions::goal::goal_args::{ParseGoalArgsResult, ParsedGoalArgs, parse_goal_args};
-use pi_coding_agent::bundled_extensions::goal::goal_objective::deduplicate_current_goal_scope;
 use pi_coding_agent::bundled_extensions::goal::goal_parsing::{parse_goal, parse_goal_json};
 use pi_coding_agent::bundled_extensions::goal::goal_presentation::{
     goal_footer_status, goal_startup_message, goal_system_block, goal_view_message,

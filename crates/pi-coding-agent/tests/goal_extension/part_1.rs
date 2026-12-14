@@ -108,37 +108,6 @@ fn presents_goal_status_and_system_block() {
 }
 
 #[test]
-fn deduplicates_restated_goal_scope() {
-    assert_eq!(
-        deduplicate_current_goal_scope(&JsString::from("Ship A; Ship B"), &JsString::from("Ship A")),
-        "Ship A; Ship B"
-    );
-    assert_eq!(
-        deduplicate_current_goal_scope(&JsString::from("Ship A; Ship A; Ship B"), &JsString::from("Ship A")),
-        "Ship A; Ship B"
-    );
-    assert_eq!(
-        deduplicate_current_goal_scope(&JsString::from("Ship A"), &JsString::from("Ship A")),
-        "Ship A"
-    );
-    assert_eq!(
-        deduplicate_current_goal_scope(
-            &JsString::from("Fix login; Fix login timeout in Firefox"),
-            &JsString::from("Fix login"),
-        ),
-        "Fix login; Fix login timeout in Firefox"
-    );
-    assert_eq!(
-        deduplicate_current_goal_scope(&JsString::from("  other  "), &JsString::from("Ship A")),
-        "other"
-    );
-    assert_eq!(
-        deduplicate_current_goal_scope(&JsString::from("other"), &JsString::from("Ship A")),
-        "other"
-    );
-}
-
-#[test]
 fn classifies_the_last_assistant_turn() {
     let event = AgentEndEvent {
         messages: vec![assistant_message("still working", "stop")],
