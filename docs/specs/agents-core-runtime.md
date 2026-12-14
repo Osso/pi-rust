@@ -10,7 +10,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 - [x] Child and attached factories forward the parent model registry and configured model, effort, context and extension factories. Goal extensions are excluded.
 - [x] Local sub-agent tools follow their main session's computer use flag. See [Computer use](computer-use.md).
-- [x] Restricted child profiles retain `ask_questions`, `contact_parent`, `send_agent_message`, and `end_turn`. Child sessions exclude `rename_agent`, `set_session_name`, `change_working_directory`, and supervisor-only tools.
+- [x] Restricted ordinary child profiles retain `ask_questions`, `contact_parent`, `send_agent_message`, `end_turn`, and `spawn_agent`; read-only consultations have their own tool limit. Child sessions exclude `rename_agent`, `set_session_name`, `change_working_directory`, and supervisor-only tools. The [foreman](foreman.md) also retains `answer_question`.
 - [x] Spawned and attached child sessions register `search_parent_session_history` for direct-parent history. It follows `end_turn`, precedes optional browser `read`, and precedes conditional `end_design`.
 - [x] A child profile with nonempty `implementAs` receives `end_design` after the other child tools. Its closed handoff schema and metadata match the source; success switches to the exact implementation model and configured effort from the next request, while a repeat call fails with the pinned message.
 - [x] Missing profile models, unresolved model references, and targets without configured API keys return the pinned error text.
@@ -21,7 +21,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 ### Admission and recovery
 
-- [x] The `spawn_agent` tool describes [foremen](foreman.md), ordinary child consultation limits and main-session context and type defaults.
+- [x] The `spawn_agent` tool describes [foremen](foreman.md), ordinary child consultation limits and main-session context and type defaults. The foreman is the only child profile allowed to call `agents.spawn` over the Pyrun bridge. The child restrictions on `agents.attachSession` and `agents.wait` still apply.
 - [x] The `attach_session_agent` schema includes the specified descriptions for its `name`, `path`, and `sessionId` parameters.
 - [x] Explicit unknown profiles fail with frozen guidance before persistence admission. Child model metadata uses the configured or parent model and model-clamped configured effort, defaulting to medium independently of parent effort.
 - [x] A local `spawn_agent` whose profile names a model that the registry does not have fails with `spawn_agent: model <reference> from agent profile <type> was not found` (an error result) and creates no agent or session. It does not use the parent model (QA r145 EEC O1, user decision 2026-12-11; `agents_core_runtime::profile_model::spawn_agent_fails_when_the_profile_model_is_not_registered`).
@@ -33,7 +33,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 - [x] Ignore indexed sessions whose transcript is missing. For path and ID attachment, prefer the nonempty current cwd from control metadata over the original transcript-header cwd.
 - [x] Attached agents use the session's stored model and thinking level when present. If a recorded model is unavailable, fail with `Recorded session model is unavailable: <provider>/<model>`; without recorded model metadata, use the profile model and parent model fallback.
 - [x] 2026-12-12 (Supervisor decision, `ba8f42482`): before prompting a recovered local child, reconnect only to [matching original foreground Pyrun durable launches](pyrun-sessions.md#detached-evaluation). An open blocking question still waits for the parent's answer first. Record each recovered tool result before the next model request. Keep the child reachable during recovery. A mailbox wake must not start a competing turn; deliver queued steering after the foreground calls settle. Do not rerun Pyrun or execute other unanswered calls to reconstruct the batch. Manual attachments and remote workers retain their existing behavior.
-- [x] 2026-12-12 (approved decision): Before a locally spawned child can run, persist its original assignment under that child's identity. This applies to both fresh and inherited context. Keep assignments separate for siblings and never use an assignment from another child or session. Keep the child's configured profile and the existing child consultation limits.
+- [x] 2026-12-12 (approved decision): Before a locally spawned child can run, persist its original assignment under that child's identity. This applies to both fresh and inherited context. Keep assignments separate for siblings and never use an assignment from another child or session. Keep the child's configured profile and the spawn limits for that profile.
 - [x] On recovery, if the child's own initial user task is not saved, restore the original assignment as that task once. If the task is already saved, do not add it again. Inherited user messages do not count as the child's initial task.
 - [x] If a legacy locally spawned child has neither a persisted assignment nor its own saved initial user task, fail only that child without a model request. Keep the existing behavior for open blocking questions, manual attachments, foreground Pyrun recovery, and remote workers. See the [assignment recovery trace](../porting/traceability/agents-core.md#2026-12-12--local-spawn-assignment-recovery).
 - [x] Runtime recovery does not depend on parent agent journal entries. Production spawn and completion write no legacy parent agent journal entries.
@@ -52,7 +52,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 
 ### Child explore consultations
 
-- [x] 2026-12-12 (user decision): Keep the read-only tool limit specific to child consultations. At spawn and reopen, a main session's `explore` child uses the configured profile. The built-in `explore` profile does not set a tool allowlist.
+- [x] 2026-12-12 (user decision): Keep the read-only tool limit specific to child consultations. At spawn and reopen, an ordinary `explore` child of a main session or a foreman uses the configured profile. The built-in `explore` profile does not set a tool allowlist.
 
 - [x] A [foreman](foreman.md) spawns ordinary children instead of consultations. Only an active, non-consultation child other than a foreman may spawn a consultation. The call must specify `agentType: "explore"`; an explicit `parentId` must match the requesting child.
 - [x] Each requester may have one starting or active consultation. Its `spawn_agent` call waits until the consultation dispatch settles; a later call is allowed after the consultation is terminal.
@@ -85,7 +85,7 @@ The agents-core runtime manages child-agent construction, admission, recovery, c
 - [x] Detached terminal notifications use the frozen suppression predicate rather than an extra transport scan. Cancellation respects its settlement timeout and does not cancel the dispatch on timeout.
 - [x] Closing an already-terminal agent reports its lifecycle, including an agent that was already aborted (`cancel_agent_reports_an_already_aborted_agent_without_a_new_cancellation`); closing an idle `waiting_for_input` agent without a local runtime acquires attached ownership and records it aborted.
 - [x] The agents runtime claims `agents:close-all` synchronously, cancels active transcript-backed agents and descendants, returns the remaining active agents, and removes the request listener at session shutdown.
-- [x] A child `end_turn` requires a current-task public narration or successful parent delivery. It does not accept inherited or earlier-task reports; terminal summary extraction preserves the earlier report across a tool-free continuation.
+- [x] An ordinary child's `end_turn` requires current-task public narration or successful parent delivery. It does not accept inherited or earlier-task reports; terminal summary extraction preserves the earlier report across a tool-free continuation. A [foreman](foreman.md#work-and-report) uses a different `end_turn` check and remains active after a normal turn ends.
 - [x] Each store uses its factory agentDir for terminal artifact delivery and dead-detached reconciliation. Descendant settlement and detached cleanup remain ordered before terminalization.
 - [x] Lifecycle mirror observer errors use the store's frozen diagnostic boundary. Background construction-failure notifications preserve exact UTF-16; terminal notification UI is resolved at completion and rejects through the existing uncaught boundary when stale.
 - [x] Deliver fresh shared-channel posts before advancing past a newer relay tail that expires before drain; advance the recipient cursor through that captured tail.

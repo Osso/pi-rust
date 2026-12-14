@@ -19,12 +19,7 @@ async fn foreman_spawns_all_profiles_as_ordinary_children_and_cannot_nest() {
     let id = super::foreman_lifecycle::start_foreman(&store, &handles, &ctx).await;
     let (_lead, lead) = test_context_with_store(&test, Some(store.clone()), Some(id.to_utf8().unwrap()), true).await;
     let release = Arc::new(tokio::sync::Notify::new());
-    let gate = release.clone();
-    let factory = ChildAgentSessionFactory::new(move |input| {
-        let mut session = FakeSession::new("done", Some(&input.agent.id.to_utf8().unwrap()));
-        session.prompt_gate = Some(gate.clone());
-        Box::pin(async move { Ok(Arc::new(session) as Arc<dyn ChildAgentSession>) })
-    });
+    let factory = gated_children(release.clone());
     let spawn = |params| {
         spawn_agent(spawn_runtime_input(
             store.clone(),
@@ -34,6 +29,44 @@ async fn foreman_spawns_all_profiles_as_ordinary_children_and_cannot_nest() {
             params,
         ))
     };
+    assert_profiles(&test, &store, &id, spawn).await;
+    let end = pi_coding_agent::bundled_extensions::agents_core::child_report::create_foreman_end_turn_tool_definition();
+    let waiting = (end.execute)(
+        "wait".into(),
+        json!({"reason":"Await results"}),
+        None,
+        None,
+        Some(lead.clone()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(waiting.terminate, Some(true));
+    assert_refusals(spawn).await;
+    assert_eq!(store.list_descendants(&id).len(), TYPES.len());
+    release.notify_waiters();
+    let params = CancelAgentParams {
+        agent_id: id,
+        reason: None,
+    };
+    cancel_agent(&store, &handles, &params, &test.session_id).await.unwrap();
+}
+
+fn gated_children(gate: Arc<tokio::sync::Notify>) -> ChildAgentSessionFactory {
+    ChildAgentSessionFactory::new(move |input| {
+        let mut session = FakeSession::new("done", Some(&input.agent.id.to_utf8().unwrap()));
+        session.prompt_gate = Some(gate.clone());
+        Box::pin(async move { Ok(Arc::new(session) as Arc<dyn ChildAgentSession>) })
+    })
+}
+
+type SpawnResult = Result<AgentToolResult, pi_coding_agent::core::extensions::types::HandlerError>;
+
+async fn assert_profiles<F: Future<Output = SpawnResult>>(
+    test: &TestDir,
+    store: &Arc<MultiAgentStore>,
+    id: &JsString,
+    spawn: impl Fn(Value) -> F,
+) {
     for name in TYPES {
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(2),
@@ -47,10 +80,13 @@ async fn foreman_spawns_all_profiles_as_ordinary_children_and_cannot_nest() {
         let child_id = details["agent"]["id"].as_string().unwrap();
         let child = store.get_agent(child_id).unwrap();
         assert_eq!(child.agent_type, name);
-        assert_eq!(child.parent_id.as_ref(), Some(&id));
+        assert_eq!(child.parent_id.as_ref(), Some(id));
         assert!(!is_explore_consultation(&child));
-        assert_ordinary_child_limits(&test, &store, child_id).await;
+        assert_ordinary_child_limits(test, store, child_id).await;
     }
+}
+
+async fn assert_refusals<F: Future<Output = SpawnResult>>(spawn: impl Fn(Value) -> F) {
     let nested = spawn(json!({"agentType":" foreman ", "prompt":"nest"}))
         .await
         .unwrap_err();
@@ -59,21 +95,6 @@ async fn foreman_spawns_all_profiles_as_ordinary_children_and_cannot_nest() {
         .await
         .unwrap_err();
     assert_eq!(spoof.message, "Spawned children must belong to the requesting agent.");
-    assert_eq!(store.list_descendants(&id).len(), TYPES.len());
-    tokio::task::yield_now().await;
-    release.notify_waiters();
-    tokio::task::yield_now().await;
-    cancel_agent(
-        &store,
-        &handles,
-        &CancelAgentParams {
-            agent_id: id,
-            reason: None,
-        },
-        &test.session_id,
-    )
-    .await
-    .unwrap();
 }
 
 async fn assert_ordinary_child_limits(test: &TestDir, store: &Arc<MultiAgentStore>, id: &JsString) {

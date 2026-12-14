@@ -4,6 +4,7 @@
 
 - [x] Export child-disabled names in source order: `agent_viewer`, `answer_question`, `answer_user_question`, `attach_session_agent`, `close_agent`, `set_agent_model`, `rename_agent`, `steer_agent`, `wait_agent`.
 - [x] Export supervisor-only names in order: `ask_supervisor`, `manage_goal`.
+- [x] Keep `answer_question` in the exported child-disabled names and in the standalone exclusions. The child factory makes an exception for [foremen](foreman.md#work-and-report), not for other child profiles.
 - Child sessions allow `list_agents` and `spawn_agent`; they remain unavailable to standalone workers. Child factory exclusions also include `change_working_directory`, `set_session_name`, `restart_self` and `resume_session`; the last two always fail in a child, so child sessions do not get them, while standalone workers keep `restart_self` (QA r145 EEC O2, user decision 2026-12-11; `agents_core_session_factories::child_session_active_tools_exclude_resume_session_and_restart_self`).
 
 The standalone-disabled set excludes `broadcast`.
@@ -22,7 +23,7 @@ The module has three data exports and no input functions. Rust arrays and an imm
 
 ## Tests asserting this spec
 
-`core_constants::exposes_tool_capability_constants` checks the two exported array orders; `agents_core_session_factories::child_agent_tools_append_control_tools_in_order` checks that child sessions receive the exclusion.
+`core_constants::exposes_tool_capability_constants` checks the two exported array orders; `agents_core_session_factories::child_agent_tools_append_control_tools_in_order` checks the ordinary child exclusions. `agents_core_session_factories::foreman_receives_goal_and_parent_reporting_guidance_and_can_answer_its_children` checks the foreman exception.
 - `crates/pi-coding-agent-data/src/core/tool_capabilities.rs::tests::standalone_disabled_tools_have_exact_order_and_membership`: exact ordered list and negative membership cases for case, whitespace, and prototype names.
 
 ## Out of scope

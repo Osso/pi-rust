@@ -1,14 +1,21 @@
 # Foreman
 
-A `foreman` is a local child agent that owns a goal until its parent closes it. The [agents-core runtime](agents-core-runtime.md) stores the spawn prompt as the child assignment.
+A `foreman` is a local child agent that keeps its assignment open between turns. The [agents-core runtime](agents-core-runtime.md) stores the spawn prompt as the child assignment.
 
 ## What it must do
 
-- [x] Use the parent's prompt as the goal. The parent specifies scope, completion criteria and verification. Within that scope the foreman may push, merge, deploy and restart services. Existing permissions still apply.
+### Start an assignment
+
+- [x] Only a main session can spawn a foreman. `parentId` can be omitted or set to `main`. Reject a different host. A `host` value that names this machine uses the local spawn path.
+- [x] Use the parent's prompt as the goal. The parent specifies scope, completion criteria and verification. Within that scope the foreman may push, merge, deploy and restart services. Existing permissions still apply. The runtime does not expand prompt templates in the assignment.
 - [x] Read `agents.foreman` in `settings.json` like other profiles. The default is fresh context, the parent's model and medium thinking. Example: `{"agents":{"foreman":{"model":"provider/model","thinkingLevel":"high","context":"fresh"}}}`.
-- [x] Allow a foreman to spawn any ordinary profile asynchronously under its own ID. Its `explore` children are ordinary agents. Do not allow nested foremen. Other children retain the single read-only consultation limit.
-- [x] Keep the foreman available after `end_turn`. It can wait for active children and answer their questions. Otherwise it must send evidence or a blocker with `contact_parent` before going idle. Child notifications and parent messages can start more work.
-- [x] The parent ends the assignment with `close_agent`. Reporting completion does not close it.
+
+### Work and report
+
+- [x] Allow an active foreman to spawn any configured non-foreman profile with `spawn_agent` or `pi.agents.spawn(...)`. Return without waiting for the child to finish. Own each child under the foreman's ID; reject a different explicit `parentId`. Its `explore` children are ordinary agents, not read-only consultations.
+- [x] Make [`answer_question`](agent-mailbox-tools.md) available to a foreman for questions from its active direct children, including when the foreman profile has a tool allowlist. Do not enable `wait_agent` or `pi.agents.wait()` for the foreman.
+- [x] Accept [`end_turn`](end-turn.md) when at least one direct child is active or when a nonblank `contact_parent` report was sent successfully after both the latest user prompt and any later successful `end_turn`. Public assistant text alone does not qualify. When complete or blocked, report evidence or the blocker through `contact_parent`.
+- [x] Keep the foreman active when a turn ends normally. Parent mail and child notifications can start another turn. Reporting completion does not close the assignment. The parent uses `close_agent` to close it; this cancels the active foreman and its active descendants. A startup or dispatch error can fail the agent without a close request. Runtime shutdown without cancellation leaves an unfinished assignment available for normal recovery.
 
 ## How it works
 
@@ -33,5 +40,5 @@ None recorded.
 
 ## Out of scope
 
-- Starting a foreman on a different host or by attaching a saved session. Remote workers run as main sessions, and manual attachment does not require a goal. Use local `spawn_agent` instead.
+- Cross-host foremen and manual foreman attachment are not supported. `attach_session_agent` rejects `agentType: "foreman"`; use local `spawn_agent` to start an assignment. Automatic recovery of an existing foreman is not manual attachment.
 - AgentConfig policy changes belong to Maintenance.

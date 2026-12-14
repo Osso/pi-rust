@@ -253,6 +253,23 @@ async fn child_end_turn_accepts_successful_parent_delivery_without_assistant_tex
     .unwrap_err();
     assert!(rejected.message.contains("contact_parent"));
 
+    append_parent_report(&env);
+    for definition in [create_child_end_turn_tool_definition(), foreman.clone()] {
+        let completed = (definition.execute)(
+            "end-after-parent-report".to_owned(),
+            json!({"reason":"Done"}),
+            None,
+            None,
+            Some(env.session.extension_runner().create_context()),
+        )
+        .await
+        .expect("a successful contact_parent report is sufficient for a child");
+        assert_eq!(completed.terminate, Some(true));
+    }
+    assert_previous_report_is_stale(&env, foreman).await;
+}
+
+fn append_parent_report(env: &TestEnv) {
     let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux-1", "faux", 2.0);
     let arguments = json!({"body":"Current child report"})
         .as_object()
@@ -282,19 +299,31 @@ async fn child_end_turn_accepts_successful_parent_delivery_without_assistant_tex
     lock_session_manager(&env.session_manager)
         .append_message(result)
         .expect("append parent delivery result");
+}
 
-    for definition in [create_child_end_turn_tool_definition(), foreman] {
-        let completed = (definition.execute)(
-            "end-after-parent-report".to_owned(),
-            json!({"reason":"Done"}),
-            None,
-            None,
-            Some(env.session.extension_runner().create_context()),
-        )
-        .await
-        .expect("a successful contact_parent report is sufficient for a child");
-        assert_eq!(completed.terminate, Some(true));
-    }
+async fn assert_previous_report_is_stale(
+    env: &TestEnv,
+    foreman: pi_coding_agent::core::extensions::types::ToolDefinition,
+) {
+    let result = json::from_value(&json!({
+        "role":"toolResult", "toolCallId":"end-after-parent-report", "toolName":"end_turn",
+        "content":[{"type":"text","text":"Turn ended"}], "isError":false, "timestamp":4
+    }))
+    .unwrap();
+    lock_session_manager(&env.session_manager)
+        .append_message(result)
+        .unwrap();
+    append_assistant(&env.session_manager, "Updated proof");
+    let error = (foreman.execute)(
+        "idle-again".into(),
+        json!({"reason":"Done"}),
+        None,
+        None,
+        Some(env.session.extension_runner().create_context()),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.message.contains("contact_parent"));
 }
 
 #[tokio::test]
