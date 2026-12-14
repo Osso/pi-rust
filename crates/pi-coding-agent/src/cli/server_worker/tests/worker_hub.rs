@@ -354,7 +354,7 @@ async fn assert_refusals(worker: &SharedWorker, channel: &JsString) {
     let reply = refusal_probe(worker, hub_payload(channel.to_utf8_lossy().to_owned().as_str(), local)).await;
     assert_eq!(reply["success"], js_json!(false), "{}", stringify_lossless(&reply));
     assert!(
-        stringify_lossless(&reply).contains("cannot start a session on this host"),
+        stringify_lossless(&reply).contains("cannot target this host"),
         "{}",
         stringify_lossless(&reply)
     );
@@ -369,6 +369,19 @@ async fn assert_refusals(worker: &SharedWorker, channel: &JsString) {
     assert_eq!(reply["success"], js_json!(false), "{}", stringify_lossless(&reply));
     assert!(
         stringify_lossless(&reply).contains("not started on this worker hub channel"),
+        "{}",
+        stringify_lossless(&reply)
+    );
+
+    // A started session without hostId would dispatch locally; it is refused.
+    let local_attach = js_json!({"type":"attach_session","id":"r3b","sessionId":"remote-1","mode":"control"});
+    let reply = refusal_probe(
+        worker,
+        hub_payload(channel.to_utf8_lossy().to_owned().as_str(), local_attach),
+    )
+    .await;
+    assert!(
+        stringify_lossless(&reply).contains("require hostId"),
         "{}",
         stringify_lossless(&reply)
     );

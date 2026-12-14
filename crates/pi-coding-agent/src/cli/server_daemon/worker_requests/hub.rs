@@ -303,6 +303,7 @@ fn prepare_hub_frame(frame: &mut JsObject, worker: &WorkerIdentity, channel: &Wo
 }
 
 fn require_channel_session(frame: &JsObject, channel: &WorkerHubChannel) -> io::Result<()> {
+    require_remote_host(frame)?;
     let session_id = frame
         .get("sessionId")
         .and_then(JsValue::as_string)
@@ -321,17 +322,22 @@ fn require_channel_session(frame: &JsObject, channel: &WorkerHubChannel) -> io::
     )))
 }
 
-fn inject_start_session(frame: &mut JsObject, worker: &WorkerIdentity) -> io::Result<()> {
+/// Worker hub frames always target another host, so they are forwarded and never dispatched locally.
+fn require_remote_host(frame: &JsObject) -> io::Result<JsString> {
     let host_id = frame
         .get("hostId")
         .and_then(JsValue::as_string)
+        .filter(|host| !host.is_empty())
         .cloned()
-        .ok_or_else(|| io::Error::other("start_session requires hostId"))?;
+        .ok_or_else(|| io::Error::other("Worker hub frames require hostId"))?;
     if encode_node_utf8(&host_id) == encode_node_utf8(&server_host_id()) {
-        return Err(io::Error::other(
-            "Worker hub frames cannot start a session on this host",
-        ));
+        return Err(io::Error::other("Worker hub frames cannot target this host"));
     }
+    Ok(host_id)
+}
+
+fn inject_start_session(frame: &mut JsObject, worker: &WorkerIdentity) -> io::Result<()> {
+    let host_id = require_remote_host(frame)?;
     if frame.get("toolSession") != Some(&JsValue::Bool(true)) || frame.contains_key("parent") {
         return Err(io::Error::other("Worker hub start_session requires toolSession"));
     }
