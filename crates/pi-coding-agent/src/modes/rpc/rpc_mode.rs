@@ -622,6 +622,13 @@ async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
     if state.shutting_down.swap(true, Ordering::SeqCst) {
         return;
     }
+    if signal.is_some() || state.worker.is_some() {
+        state
+            .current_session()
+            .detach_all_running_tools()
+            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+        kill_tracked_detached_children();
+    }
     state.clear_subscriptions();
     state.tool_calls.abort(None);
     state
@@ -654,11 +661,6 @@ fn spawn_signal_handler(
             if state.shutdown_signal_seen.swap(true, Ordering::SeqCst) {
                 std::process::exit(signal_exit_code(signal));
             }
-            state
-                .current_session()
-                .detach_all_running_tools()
-                .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-            kill_tracked_detached_children();
             let state = Arc::clone(&state);
             tokio::spawn(async move {
                 shutdown(&state, signal_exit_code(signal), Some(signal)).await;

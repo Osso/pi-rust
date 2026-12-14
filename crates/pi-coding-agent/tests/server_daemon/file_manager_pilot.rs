@@ -11,7 +11,7 @@ async fn start(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
     std::fs::write(
         &sudo,
         r#"#!/usr/bin/python3
-import json, pathlib, sys
+import json, os, pathlib, sys, time
 with pathlib.Path(__file__).with_name('calls').open('a') as log:
     print(json.dumps(sys.argv[1:]), file=log)
 if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
@@ -63,6 +63,10 @@ for line in sys.stdin:
             active['lifecycle'] = 'completed'
             print(json.dumps({'type':'agent_updated','agent':active}),flush=True)
     print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=data)),flush=True)
+if sys.argv[3] == 'demo' and '--session' not in sys.argv:
+    # Simulate listener retirement after stdin EOF, before a clean exit.
+    time.sleep(0.2)
+    pathlib.Path(__file__).with_name('listener.retired').write_text(str(os.getppid()))
 "#,
     )
     .unwrap();
@@ -398,8 +402,23 @@ async fn project_selection_launches_in_the_registered_checkout_and_survives_rest
     let session = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
     assert_eq!(session["projectId"], "demo");
     assert_eq!(session["cwd"], "/home/osso/demo/src");
+    let daemon_pid = server.id().unwrap();
+    let launcher_pid = worker_child_pid(&server);
+    let retired = fixture.path("listener.retired");
     drop(client);
+    assert!(!retired.exists());
     fixture.stop(&mut server).await;
+    let parent = std::fs::read_to_string(retired)
+        .expect("SIGTERM shutdown must wait for the project launcher to retire its listener after stdin EOF");
+    assert_eq!(
+        parent,
+        daemon_pid.to_string(),
+        "launcher was orphaned during retirement"
+    );
+    assert!(
+        !Path::new(&format!("/proc/{launcher_pid}")).exists(),
+        "project launcher must exit before the daemon finishes shutdown"
+    );
     let (mut server, mut client) = start(&fixture).await;
     let attach = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":"pilot"});
     let restored = daemon_data(daemon_request(&mut client, attach).await)["session"].clone();

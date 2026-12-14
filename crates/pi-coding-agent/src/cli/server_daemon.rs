@@ -549,12 +549,22 @@ async fn terminate_workers(workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>
         .lock()
         .expect("server worker map lock")
         .values()
-        .filter_map(|worker| worker.lock().expect("worker state lock").child.clone())
+        .filter_map(|worker| {
+            let mut worker = worker.lock().expect("worker state lock");
+            let process = worker.child.clone()?;
+            if worker.project_worker {
+                // SIGTERM would hit the launcher, not Pi. EOF lets Pi retire its listener.
+                worker.stdin.take();
+            }
+            Some((process, worker.project_worker))
+        })
         .collect::<Vec<_>>();
-    for process in &processes {
-        process.kill().await;
+    for (process, project) in &processes {
+        if !project {
+            process.kill().await;
+        }
     }
-    for process in processes {
+    for (process, _) in processes {
         let _ = process.wait_exit().await;
     }
 }
