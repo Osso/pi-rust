@@ -331,6 +331,8 @@ async fn recvhub(frames: &mut mpsc::UnboundedReceiver<Value>, kind: &str) -> Val
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn worker_hub_transport_runs_remote_tool_without_hub_settings() {
+    // The remote tool session cache and stop_remote_tool_sessions() are process-wide.
+    let _socket = SERVER_SOCKET.lock().await;
     let (daemon, mut frames) = FakeDaemon::new();
     let caller = worker_caller(daemon);
     let host = JsValue::String(HOST.into());
