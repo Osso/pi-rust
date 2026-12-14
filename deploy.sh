@@ -15,10 +15,10 @@ fi
 if [ "$#" -eq 0 ] && [ -e /opt/pi-project/pi-rust ]; then
     set -- --broker
 fi
-if [ "$#" -eq 1 ] && [ "$1" = --broker ]; then
+if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
     cd "$(dirname "$0")"
     cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
-    deploy=$HOME/.deploy
+    deploy=$HOME/.deploy${1#--broker}
     mkdir -p "$deploy"
     install -m 755 target/release/pi "$deploy/.pi.tmp"
     mv -fT "$deploy/.pi.tmp" "$deploy/pi"
@@ -43,7 +43,7 @@ if [ "$#" -eq 1 ] && [ "$1" = --broker ]; then
     exit
 fi
 if [ "$#" -ne 1 ] || [ "${1#/}" = "$1" ]; then
-    echo 'usage: ./deploy.sh /absolute/install/prefix | --broker' >&2
+    echo 'usage: ./deploy.sh /absolute/install/prefix | --broker | --broker-aso' >&2
     exit 2
 fi
 bindir=$1/bin
