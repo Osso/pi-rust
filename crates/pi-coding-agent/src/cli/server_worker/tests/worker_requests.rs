@@ -148,11 +148,17 @@ async fn project_registration_transfers_queued_relay_text_to_private_db() {
         seq: 1,
         session_path: "remote.jsonl".into(),
         message_id: "message_1".into(),
-        data: js_json!({"id":"message_1","kind":"message","status":"pending","recipientHost":"hub",
+        data: js_json!({"id":"message_1","kind":"message","status":"pending","recipientHost":"hub","createdAt":super::super::now_iso(),
             "recipientSessionId":"pilot","recipientAgentId":null,"senderSessionId":"browser-cli","senderAgentId":null,
             "fromAgentId":"main","toAgentId":"main","body":"hello\nthere","threadId":"demo"}),
     };
     import_relay_mailbox(&host, &"aso".into(), &message, &"hub".into()).unwrap();
+    assert!(
+        list_runtime_mailbox_messages(&host)
+            .unwrap()
+            .iter()
+            .any(|row| row.body == "hello\nthere")
+    );
     let worker = launch(&state, root.path(), "one", "pilot");
     project_mailbox::start_inbox_at(&worker, &"pilot".into(), host.clone());
     tokio::time::timeout(std::time::Duration::from_secs(5), async {

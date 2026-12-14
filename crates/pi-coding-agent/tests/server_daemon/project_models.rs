@@ -30,7 +30,7 @@ async fn project_mailbox_rejects_an_unregistered_sender() {
     let mut socket = UnixStream::connect(fixture.path("runtime/pi/project-models/mailbox.sock"))
         .await
         .unwrap();
-    let frame = json!({"senderSessionId":"unknown","recipientSessionId":"host","body":"hello"});
+    let frame = json!({"action":"send","senderSessionId":"unknown","recipientSessionId":"pilot","body":"hello"});
     socket.write_all(format!("{frame}\n").as_bytes()).await.unwrap();
     let mut result = String::new();
     tokio::time::timeout(Duration::from_secs(3), socket.read_to_string(&mut result))
@@ -39,7 +39,7 @@ async fn project_mailbox_rejects_an_unregistered_sender() {
         .unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&result).unwrap(),
-        json!({"ok":false,"error":"Unregistered project mailbox sender"})
+        json!({"ok":false,"error":"Unregistered host sender"})
     );
     fixture.stop(&mut server).await;
 }
