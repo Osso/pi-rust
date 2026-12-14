@@ -400,10 +400,13 @@ impl ExtensionContext {
         }))
     }
 
-    /// Whether this session's tool processes get `PI_COMPUTER_USE=1`, read now from the control DB.
-    pub fn is_computer_use_enabled(&self) -> Result<bool, HandlerError> {
+    /// Read the live permission for this tool process.
+    pub async fn is_computer_use_enabled(&self) -> Result<bool, HandlerError> {
         if REMOTE_INPUT.try_with(|_| ()).is_ok() {
             return Ok(true);
+        }
+        if let Some(enabled) = worker_computer_use().await? {
+            return Ok(enabled);
         }
         let enabled = self
             .session_manager()?
@@ -413,7 +416,7 @@ impl ExtensionContext {
     }
 
     pub fn worker_rpc(&self) -> Result<Option<WorkerRpc>, HandlerError> {
-        self.read(|state| state.worker_rpc.clone())
+        self.read(|state| state.worker_rpc.clone().or_else(project_worker_rpc))
     }
 
     pub fn control_db_path(&self) -> Result<Option<JsString>, HandlerError> {

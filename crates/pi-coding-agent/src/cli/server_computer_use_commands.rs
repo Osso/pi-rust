@@ -28,25 +28,41 @@ pub(super) fn check_remote(context: &CommandContext<'_>) -> Result<(), JsString>
     let held = store
         .holds_grant(&id.to_utf8_lossy(), host, &hash.to_utf8_lossy())
         .map_err(|e| e.to_string())?;
-    let path = crate::cli::server_command_handlers::find_worker(context.state, id).and_then(|worker| {
-        let worker = worker.lock().expect("worker state lock");
-        if worker.tool_session || worker.project_worker {
-            None
-        } else {
-            worker.session_path.clone()
-        }
-    });
-    let enabled = if let Some(path) = path.filter(|_| held) {
-        crate::core::session_control_db::read_session_computer_use(
-            control_db_path().map_err(|e| e.message().clone())?,
-            path,
-        )
-        .map_err(|e| e.message().clone())?
-    } else {
-        false
-    };
+    let enabled = held && running_permission(context.state, id)?;
     context.respond(js_json!({"enabled":enabled}));
     Ok(())
+}
+
+pub(super) fn running_permission(
+    state: &crate::cli::server_command::ServerState,
+    id: &JsString,
+) -> Result<bool, JsString> {
+    let Some(worker) = crate::cli::server_command_handlers::find_worker(state, id) else {
+        return Ok(false);
+    };
+    let (path, project) = {
+        let worker = worker.lock().expect("worker state lock");
+        if worker.tool_session || worker.session_id != *id {
+            return Ok(false);
+        }
+        (worker.session_path.clone(), worker.project_worker)
+    };
+    let Some(path) = path else { return Ok(false) };
+    let db = control_db_path().map_err(|e| e.message().clone())?;
+    if project {
+        return project_permission(&db, id, &path).map_err(|e| e.message().clone());
+    }
+    crate::core::session_control_db::read_session_computer_use(db, path).map_err(|e| e.message().clone())
+}
+
+pub(super) fn project_permission(
+    db: &JsString,
+    id: &JsString,
+    path: &JsString,
+) -> Result<bool, crate::core::session_control_db::ControlDbError> {
+    Ok(list_session_computer_use(db)?
+        .iter()
+        .any(|row| &row.session_id == id && &row.session_path == path))
 }
 
 enum ComputerUseCommand {
@@ -89,8 +105,12 @@ fn set_computer_use(context: &CommandContext<'_>) -> Result<(), JsString> {
     let session_id = session_string(&session, "sessionId")?;
     let session_path = session_string(&session, "sessionPath")?;
     let control_db = control_db_path().map_err(|error| error.message().clone())?;
-    write_session_computer_use(control_db, session_path, session_id, enabled)
-        .map_err(|error| error.message().clone())?;
+    if session.contains_key("projectId") {
+        crate::core::session_control_db::write_project_computer_use(&control_db, &session_path, &session_id, enabled)
+    } else {
+        write_session_computer_use(control_db, session_path, session_id, enabled)
+    }
+    .map_err(|error| error.message().clone())?;
     context.publish_updates();
     context.respond(js_json!({}));
     Ok(())

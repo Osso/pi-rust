@@ -75,6 +75,37 @@ pub const WORKER_REQUEST_CAP: usize = 1024 * 1024;
 /// Private stdio connection to the daemon that owns this project worker.
 pub type WorkerRpc = Arc<dyn WorkerTransport>;
 
+// One RPC process owns one server session, including its in-process sub-agents.
+// Share the pipe, never the permission result.
+static COMPUTER_USE_PIPE: std::sync::OnceLock<(WorkerRpc, bool)> = std::sync::OnceLock::new();
+
+pub fn bind_computer_use(pipe: WorkerRpc, project: bool) -> Result<(), CallbackError> {
+    COMPUTER_USE_PIPE
+        .set((pipe, project))
+        .map_err(|_| CallbackError::new("Computer use pipe already bound"))
+}
+
+fn project_worker_rpc() -> Option<WorkerRpc> {
+    COMPUTER_USE_PIPE
+        .get()
+        .filter(|(_, project)| *project)
+        .map(|(rpc, _)| rpc.clone())
+}
+
+pub async fn worker_computer_use() -> Result<Option<bool>, CallbackError> {
+    let Some((pipe, _)) = COMPUTER_USE_PIPE.get() else {
+        return Ok(None);
+    };
+    let reply = pipe
+        .request("computer_use", JsValue::Null)
+        .await
+        .map_err(CallbackError::from)?;
+    reply
+        .as_bool()
+        .map(Some)
+        .ok_or_else(|| CallbackError::new("Invalid computer use response"))
+}
+
 pub trait WorkerTransport: Send + Sync {
     fn request<'a>(&'a self, method: &'a str, payload: JsValue) -> BoxFuture<'a, Result<JsValue, JsString>>;
     fn subscribe(&self, channel: JsString) -> tokio::sync::mpsc::UnboundedReceiver<JsValue>;

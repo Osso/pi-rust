@@ -17,7 +17,11 @@ pub(super) fn attach_stdin_reader(
     state: &Arc<RpcState>,
 ) -> (Arc<StartupInput>, tokio::sync::mpsc::UnboundedReceiver<String>) {
     let (sender, receiver) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let startup_input = Arc::new(StartupInput::new(state.dialogs.clone(), state.worker.clone(), sender));
+    let startup_input = Arc::new(StartupInput::new(
+        state.dialogs.clone(),
+        Some(state.worker.clone()),
+        sender,
+    ));
     let reader_input = Arc::clone(&startup_input);
     let reader_end = Arc::clone(&startup_input);
     let reader = attach_jsonl_line_reader_with_end(
@@ -311,6 +315,13 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
         return Ok(Some(response));
     }
     match tag.as_str() {
+        "bind_computer_use" => {
+            crate::core::extensions::types::bind_computer_use(
+                state.worker.clone(),
+                state.worker.project_rpc().is_some(),
+            )?;
+            command_response(command, true, None).map(Some)
+        }
         #[cfg(target_os = "linux")]
         "receive_project_mail" if crate::config::is_project_worker() => {
             crate::cli::server_daemon::project_mailbox::receive(&session.session_id(), &command["mail"])

@@ -4,29 +4,88 @@
 
 use super::*;
 use serde_json::json;
+use std::os::unix::fs::PermissionsExt;
 
 #[tokio::test]
 async fn remote_input_tracks_origin_and_explicit_grant_across_two_daemons() {
+    check_permissions(false).await;
+}
+
+#[tokio::test]
+async fn managed_project_origin_needs_flag_and_grant_for_remote_input() {
+    check_permissions(true).await;
+}
+
+type Client = tokio::io::BufReader<UnixStream>;
+
+async fn check_permissions(project: bool) {
     let hub = RealDaemonFixture::new();
     let target = RealDaemonFixture::new();
-    hub.set_server_settings(json!({"hub":"origin"}));
-    target.set_server_settings(json!({"hub":"origin","allowRemoteExecution":true,"hubCommand":["env",format!("XDG_RUNTIME_DIR={}",hub.path("runtime").display()),env!("CARGO_BIN_EXE_pi"),"server","--link"]}));
-    let mut server = hub.server_command().env("PI_SERVER_HOST_ID", "origin").spawn().unwrap();
+    let (mut server, mut client, origin) = start_origin(&hub, project).await;
+    let (mut spoke, mut local) = start_target(&hub, &target, &mut client).await;
+    let id = origin["sessionId"].as_str().unwrap();
+    let grant = json!({"type":"grant_remote_execution","hostId":"origin","sessionId":id,"id":"grant"});
+    daemon_data(daemon_request(&mut local, grant).await);
+    let held = pi_coding_agent::cli::server_remote_grants::RemoteGrantStore::new(hub.path("agent"));
+    let token = held.read_held_remote_grant(id, &"target".into()).unwrap().unwrap();
+    let mut start =
+        json!({"id":"tool","type":"start_session","hostId":"target","cwd":target.path("work"),"grant":token});
+    let mut child = start.clone();
+    start["toolSession"] = json!(true);
+    start["caller"] = json!({"hostId":"origin","sessionId":id,"agentId":"main"});
+    child["parent"] = json!({"hostId":"origin","sessionId":id,"agentId":"agent_1"});
+    let tool = attach_remote(&mut client, start).await;
+    let agent = attach_remote(&mut client, child).await;
+    check_matrix(&mut client, &mut local, &origin, [tool, agent]).await;
+    target.stop(&mut spoke).await;
+    hub.stop(&mut server).await;
+}
+
+async fn start_origin(hub: &RealDaemonFixture, project: bool) -> (tokio::process::Child, Client, serde_json::Value) {
+    hub.set_server_settings(json!({"hub":"origin","fileManagerPilot":project}));
+    let mut cmd = hub.server_command();
+    if project {
+        write_project_worker_shim(hub);
+        cmd.env(
+            "PATH",
+            format!("{}:{}", hub.root.path().display(), std::env::var("PATH").unwrap()),
+        );
+    }
+    let mut server = cmd.env("PI_SERVER_HOST_ID", "origin").spawn().unwrap();
     let mut client =
         tokio::io::BufReader::new(connect_to_starting_daemon(&mut server, &hub.path("runtime/pi/server.sock")).await);
-    let origin = start_daemon_session(&hub, &mut client).await;
-    let id = origin["sessionId"].as_str().unwrap();
+    let origin = if project {
+        let request = json!({"id":"start","type":"start_session","projectId":"demo"});
+        let session = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+        assert_eq!(session["projectId"], "demo");
+        session
+    } else {
+        start_daemon_session(hub, &mut client).await
+    };
+    let attach = json!({"id":"attach-local","type":"attach_session","sessionId":origin["sessionId"],"mode":"control"});
+    daemon_data(daemon_request(&mut client, attach).await);
+    (server, client, origin)
+}
+
+async fn start_target(
+    hub: &RealDaemonFixture,
+    target: &RealDaemonFixture,
+    client: &mut Client,
+) -> (tokio::process::Child, Client) {
+    let runtime = format!("XDG_RUNTIME_DIR={}", hub.path("runtime").display());
+    let link = ["env", &runtime, env!("CARGO_BIN_EXE_pi"), "server", "--link"];
+    target.set_server_settings(json!({"hub":"origin","allowRemoteExecution":true,"hubCommand":link}));
     let mut spoke = target
         .server_command()
         .env("PI_SERVER_HOST_ID", "target")
         .spawn()
         .unwrap();
-    let mut local =
+    let local =
         tokio::io::BufReader::new(connect_to_starting_daemon(&mut spoke, &target.path("runtime/pi/server.sock")).await);
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let reply = daemon_request(
-                &mut client,
+                client,
                 json!({"id":"probe","type":"hello","version":1,"hostId":"target"}),
             )
             .await;
@@ -38,41 +97,101 @@ async fn remote_input_tracks_origin_and_explicit_grant_across_two_daemons() {
     })
     .await
     .unwrap();
-    let grant = json!({"type":"grant_remote_execution","hostId":"origin","sessionId":id,"id":"grant"});
-    daemon_data(daemon_request(&mut local, grant).await);
-    let held = pi_coding_agent::cli::server_remote_grants::RemoteGrantStore::new(hub.path("agent"));
-    let token = held.read_held_remote_grant(id, &"target".into()).unwrap().unwrap();
-    let start = json!({"id":"tool","type":"start_session","hostId":"target","cwd":target.path("work"),"toolSession":true,"grant":token,"caller":{"hostId":"origin","sessionId":id,"agentId":"main"}});
-    let tool = daemon_data(daemon_request(&mut client, start).await)["session"].clone();
-    daemon_data(daemon_request(&mut client,json!({"id":"attach","type":"attach_session","hostId":"target","sessionId":tool["sessionId"],"mode":"control"})).await);
-    let rpc = json!({"type":"session_rpc","id":"rpc","hostId":"target","sessionId":tool["sessionId"],"runtimeInstanceId":tool["runtimeInstanceId"],"command":{"type":"call_tool","toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
+    (spoke, local)
+}
+
+async fn attach_remote(client: &mut Client, start: serde_json::Value) -> serde_json::Value {
+    let session = daemon_data(daemon_request(client, start).await)["session"].clone();
+    let attach = json!({"id":"attach","type":"attach_session","hostId":"target","sessionId":session["sessionId"],"mode":"control"});
+    daemon_data(daemon_request(client, attach).await);
+    permission_rpc(&session, Some("target"))
+}
+
+async fn check_matrix(
+    client: &mut Client,
+    local: &mut Client,
+    origin: &serde_json::Value,
+    remote: [serde_json::Value; 2],
+) {
+    let id = origin["sessionId"].as_str().unwrap();
     for (enabled, revoke, expected) in [
         (false, false, "off"),
         (true, false, "1"),
         (false, false, "off"),
         (true, true, "off"),
     ] {
-        daemon_data(daemon_request(&mut client, set_computer_use(id, enabled)).await);
+        daemon_data(daemon_request(client, set_computer_use(id, enabled)).await);
         if revoke {
-            daemon_data(
-                daemon_request(
-                    &mut local,
-                    json!({"id":"revoke","type":"revoke_remote_execution","hostId":"origin","sessionId":id}),
-                )
-                .await,
-            );
+            let request = json!({"id":"revoke","type":"revoke_remote_execution","hostId":"origin","sessionId":id});
+            daemon_data(daemon_request(local, request).await);
         }
-        let data = daemon_data(daemon_request(&mut client, rpc.clone()).await);
-        let text = data["response"]["data"]["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap();
-        assert!(
-            text.lines().any(|line| line == format!("permission={expected}")),
-            "{text}"
-        );
+        let value = call_tool_permission(client, permission_rpc(origin, None)).await;
+        assert_eq!(value, if enabled { "1" } else { "off" }, "local");
+        for (kind, request) in ["tool", "child"].into_iter().zip(&remote) {
+            let value = call_tool_permission(client, request.clone()).await;
+            assert_eq!(value, expected, "{kind}: flag={enabled}, revoked={revoke}");
+        }
     }
-    target.stop(&mut spoke).await;
-    hub.stop(&mut server).await;
+}
+
+fn permission_rpc(session: &serde_json::Value, host_id: Option<&str>) -> serde_json::Value {
+    let mut rpc = json!({"type":"session_rpc","id":"rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","toolName":"pyrun_eval","params":{"code":"import os; print('permission=' + os.environ.get('PI_COMPUTER_USE','off'))"}}});
+    if let Some(host) = host_id {
+        rpc["hostId"] = json!(host);
+    }
+    rpc
+}
+
+async fn call_tool_permission(client: &mut tokio::io::BufReader<UnixStream>, rpc: serde_json::Value) -> String {
+    let data = daemon_data(daemon_request(client, rpc).await);
+    let text = data["response"]["data"]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap();
+    text.lines()
+        .find_map(|line| line.strip_prefix("permission="))
+        .unwrap_or_else(|| panic!("{text}"))
+        .to_owned()
+}
+
+/// Sudo shim for the project launcher: pure bidirectional passthrough to the real `pi` binary.
+/// Stdin is inherited by the real worker; stdout lines are forwarded unchanged except the
+/// sessionFile prefix, rewritten from the shim's isolated agent dir to the project-local path.
+fn write_project_worker_shim(fixture: &RealDaemonFixture) {
+    for directory in ["demo-src", "project-agent", "project-state", "project-runtime"] {
+        std::fs::create_dir_all(fixture.path(directory)).unwrap();
+    }
+    let shim = fixture.path("sudo");
+    let script = r#"#!/usr/bin/python3
+import os, subprocess, sys
+argv = sys.argv[1:]
+prefix = ['-n', '/usr/local/libexec/pi-project-launch', 'demo', 'src', '--']
+if argv[:5] != prefix:
+    print(f'unexpected launcher argv: {argv!r}', file=sys.stderr)
+    sys.exit(70)
+env = dict(os.environ)
+env['__AGENT_ENV__'] = '__AGENT__'
+env['__STATE_ENV__'] = '__STATE__'
+env['XDG_RUNTIME_DIR'] = '__RUNTIME__'
+env['HOME'] = '__HOME__'
+env['PI_OFFLINE'] = '1'
+env.pop('PI_COMPUTER_USE', None)
+proc = subprocess.Popen(['__PI__'] + argv[5:], stdin=sys.stdin, stdout=subprocess.PIPE,
+                        stderr=sys.stderr, cwd='__WORK__', env=env, text=True)
+for line in proc.stdout:
+    sys.stdout.write(line.replace('__AGENT__', '/home/osso/demo/.pi/agent'))
+    sys.stdout.flush()
+sys.exit(proc.wait())
+"#
+    .replace("__AGENT_ENV__", &pi_coding_agent::config::env_agent_dir())
+    .replace("__STATE_ENV__", &pi_coding_agent::config::env_state_dir())
+    .replace("__PI__", env!("CARGO_BIN_EXE_pi"))
+    .replace("__AGENT__", fixture.path("project-agent").to_str().unwrap())
+    .replace("__STATE__", fixture.path("project-state").to_str().unwrap())
+    .replace("__RUNTIME__", fixture.path("project-runtime").to_str().unwrap())
+    .replace("__HOME__", fixture.path("home").to_str().unwrap())
+    .replace("__WORK__", fixture.path("demo-src").to_str().unwrap());
+    std::fs::write(&shim, script).unwrap();
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 fn computer_use_of(sessions: &serde_json::Value, session_id: &str) -> Option<serde_json::Value> {

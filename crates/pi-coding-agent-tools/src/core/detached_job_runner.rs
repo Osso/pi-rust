@@ -22,7 +22,7 @@ use crate::core::runtime_process::ProcessIdentity;
 use crate::core::session_control_db::read_runtime_identity_liveness;
 use crate::core::session_control_db::{
     CreateMultiAgentChildWithRuntimeOwnershipResult, MultiAgentRuntimeOwnerIdentity, MultiAgentRuntimeOwnership,
-    read_multi_agent_agent, read_multi_agent_runtime_ownership, read_multi_agent_state, read_session_computer_use,
+    read_multi_agent_agent, read_multi_agent_runtime_ownership, read_multi_agent_state,
 };
 pub use crate::core::session_control_db::{
     DetachedJobOutcome, DetachedJobOwnershipIdentity, DetachedJobTerminalInput, DetachedJobTerminalOutput,
@@ -451,7 +451,10 @@ fn launch_detached_bash_job(
     let reserved = reserve_detached_job(options, DetachedJobAgentType::Bash)?;
     let artifacts = reserved.artifacts;
     let manifest_path = node_join(&artifacts.directory, "launch.json");
-    let computer_use = read_session_computer_use(&options.control_db_path, &options.session_path)?;
+    let computer_use = input
+        .env
+        .iter()
+        .any(|(key, value)| key == "PI_COMPUTER_USE" && value == "1");
     let process_identity = crate::core::detached_bash_runner::launch_detached_bash_runner(
         &manifest_path,
         &options.owner_session_id,

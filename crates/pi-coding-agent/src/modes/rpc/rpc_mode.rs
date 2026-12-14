@@ -90,7 +90,7 @@ struct RpcState {
     agent_subscription: Mutex<Option<AgentSubscription>>,
     extension_statuses: Mutex<JsObject>,
     dialogs: DialogBroker,
-    worker: Option<Arc<worker::WorkerBroker>>,
+    worker: Arc<worker::WorkerBroker>,
     shutdown_requested: AtomicBool,
     shutting_down: AtomicBool,
     shutdown_signal_seen: AtomicBool,
@@ -182,7 +182,7 @@ fn create_rpc_state(runtime: AgentSessionRuntime, agents: Option<RpcAgentControl
         extension_statuses: Mutex::new(JsObject::new()),
         runtime,
         dialogs: DialogBroker::default(),
-        worker: worker::WorkerBroker::for_project(),
+        worker: worker::WorkerBroker::new(write_json_line),
         shutdown_requested: AtomicBool::new(false),
         shutting_down: AtomicBool::new(false),
         shutdown_signal_seen: AtomicBool::new(false),
@@ -261,7 +261,7 @@ async fn handle_input_line(state: &Arc<RpcState>, line: String) {
         state.dialogs.resolve(parsed);
         return;
     }
-    if state.worker.as_ref().is_some_and(|rpc| rpc.intercept(&parsed)) {
+    if state.worker.intercept(&parsed) {
         return;
     }
 
@@ -468,7 +468,7 @@ async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
             })),
             mode: Some(ExtensionMode::Rpc),
             control_db_path: read_rpc_control_db_path(state)?,
-            worker_rpc: state.worker.clone().map(|broker| broker as WorkerRpc),
+            worker_rpc: state.worker.project_rpc(),
             command_context_actions: Some(rpc_command_context_actions(session.clone(), state.runtime.clone())),
             shutdown_handler: Some(request_shutdown_handler(state)),
             on_error: Some(write_extension_error_listener(state)),
@@ -622,7 +622,7 @@ async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
     if state.shutting_down.swap(true, Ordering::SeqCst) {
         return;
     }
-    if signal.is_some() || state.worker.is_some() {
+    if signal.is_some() || state.worker.project_rpc().is_some() {
         state
             .current_session()
             .detach_all_running_tools()

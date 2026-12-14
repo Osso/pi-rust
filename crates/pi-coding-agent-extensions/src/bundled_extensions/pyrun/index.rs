@@ -478,7 +478,7 @@ fn child_observer(dispatch: PyrunPiRequestDispatcher, options: PyrunExtensionOpt
                 let EvaluationOwner::Durable(owner) = evaluation_owner(&options, &call.ctx)? else {
                     return Ok(None);
                 };
-                let config = runner_config(&call.ctx, &resolve_bwrap_command(&options))?;
+                let config = runner_config(&call.ctx, &resolve_bwrap_command(&options)).await?;
                 super::detached_evaluation::resume_child_evaluation(durable_input(owner, dispatch, config, call)).await
             }) as BoxFuture<'static, Result<Option<AgentToolResult>, HandlerError>>
         },
@@ -497,7 +497,7 @@ async fn evaluate_pyrun(
     if let Some(remote) = evaluate_remote_pyrun(&call.params, &call.ctx, call.signal.as_ref(), remote_detach).await? {
         return Ok(remote);
     }
-    let config = runner_config(&call.ctx, bwrap_command)?;
+    let config = runner_config(&call.ctx, bwrap_command).await?;
     match evaluation_owner(options, &call.ctx)? {
         EvaluationOwner::Durable(owner) => {
             let input = durable_input(owner, dispatch, config, call);

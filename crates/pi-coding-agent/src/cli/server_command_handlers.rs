@@ -50,6 +50,7 @@ pub(in crate::cli) use crash_restart::reopen_owned_session;
 use crash_restart::{remove_owned_worker, spawn_worker_ownership_cleanup};
 pub use crash_restart::{restart_crashed_sessions, restore_owned_sessions};
 use session_branch::{handle_branch_session, handle_import_session};
+pub(in crate::cli) use session_rpc::check_remote_input;
 use session_rpc::handle_session_rpc;
 use session_start::{handle_start_session, read_tool_owner, refuse_remote_execution, validate_session_cwd};
 pub(in crate::cli) use session_start::{read_configured_grant_store, remote_parent_ref};

@@ -22,26 +22,58 @@ pub fn write_session_computer_use(
     let session_id = session_id.into();
     with_control_db(&control_db_path.into(), |db| {
         assert_session_metadata_identity(db, &session_path, &session_id)?;
-        if !enabled {
-            db.execute(
-                "DELETE FROM session_computer_use WHERE session_path = ?",
-                params![encode_node_utf8(&session_path)],
-            )?;
-            return Ok(());
-        }
+        store_flag(db, &session_path, &session_id, enabled)
+    })
+}
+
+/// Project metadata belongs to the worker. The daemon validates the pair against its directory.
+pub fn write_project_computer_use(
+    path: &JsString,
+    file: &JsString,
+    id: &JsString,
+    enabled: bool,
+) -> Result<(), ControlDbError> {
+    with_control_db(path, |db| store_flag(db, file, id, enabled))
+}
+
+/// Move an archived host flag only when reopening a daemon-owned project transfer.
+pub fn move_project_computer_use(path: &JsString, file: &JsString, id: &JsString) -> Result<(), ControlDbError> {
+    with_control_db(path, |db| {
         db.execute(
-            "INSERT INTO session_computer_use (session_path, session_id, updated_at) VALUES (?, ?, ?)
-			 ON CONFLICT(session_path) DO UPDATE SET
-				session_id = excluded.session_id,
-				updated_at = excluded.updated_at",
-            params![
-                encode_node_utf8(&session_path),
-                encode_node_utf8(&session_id),
-                crate::utils::iso_time::now_iso_string()
-            ],
+            "UPDATE session_computer_use SET session_path = ?1 WHERE session_id = ?2
+             AND session_path IN (SELECT session_path FROM session_metadata
+                 WHERE id = ?2 AND archived_at IS NOT NULL AND is_subagent = 0 AND tool_session = 0)",
+            params![encode_node_utf8(file), encode_node_utf8(id)],
         )?;
         Ok(())
     })
+}
+
+fn store_flag(
+    db: &Connection,
+    session_path: &JsString,
+    session_id: &JsString,
+    enabled: bool,
+) -> Result<(), ControlDbError> {
+    if !enabled {
+        db.execute(
+            "DELETE FROM session_computer_use WHERE session_path = ? AND session_id = ?",
+            params![encode_node_utf8(session_path), encode_node_utf8(session_id)],
+        )?;
+        return Ok(());
+    }
+    db.execute(
+        "INSERT INTO session_computer_use (session_path, session_id, updated_at) VALUES (?, ?, ?)
+			 ON CONFLICT(session_path) DO UPDATE SET
+				session_id = excluded.session_id,
+				updated_at = excluded.updated_at",
+        params![
+            encode_node_utf8(session_path),
+            encode_node_utf8(session_id),
+            crate::utils::iso_time::now_iso_string()
+        ],
+    )?;
+    Ok(())
 }
 
 /// Whether computer use is on for a session: its own flag or the flag of a session it is a

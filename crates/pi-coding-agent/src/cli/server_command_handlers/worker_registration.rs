@@ -145,6 +145,12 @@ pub(super) async fn verify_worker_start(
     worker: &SharedWorker,
     resume_session_id: Option<&JsString>,
 ) -> Result<JsString, JsString> {
+    if worker.lock().expect("worker state lock").request_queue.is_some() {
+        let bound = rpc_command_until_exit(worker, rpc_command_frame("bind_computer_use")).await?;
+        if bound["success"].as_bool() != Some(true) {
+            return Err(worker_startup_error(&bound));
+        }
+    }
     let response = rpc_command_until_exit(worker, rpc_command_frame("get_state")).await?;
     let (session_id, session_path) = read_worker_start_state(&response, resume_session_id)?;
     if worker.lock().expect("worker state lock").project_worker {

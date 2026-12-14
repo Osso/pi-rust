@@ -59,10 +59,25 @@ fn registered_sender(state: &ServerState, source: &SharedWorker) -> io::Result<(
 }
 
 async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValue) -> io::Result<JsValue> {
-    let (sender, project) = registered_sender(state, source)?;
     let method = frame["method"]
         .as_string()
         .ok_or_else(|| io::Error::other("Missing worker method"))?;
+    if method == "computer_use" {
+        let id = source.lock().expect("worker lock").session_id.clone();
+        let registered = crate::cli::server_command_handlers::find_worker(state, &id);
+        if id.is_empty() || !registered.is_some_and(|w| Arc::ptr_eq(&w, source)) {
+            return Ok(JsValue::Bool(false));
+        }
+        let project = source.lock().expect("worker lock").project_worker;
+        let allowed = if project {
+            crate::cli::server_computer_use_commands::running_permission(state, &id)
+        } else {
+            crate::cli::server_command_handlers::check_remote_input(state, source).await
+        }
+        .map_err(|e| io::Error::other(e.to_utf8_lossy().to_string()))?;
+        return Ok(JsValue::Bool(allowed));
+    }
+    let (sender, project) = registered_sender(state, source)?;
     match method.to_utf8_lossy().as_str() {
         #[cfg(target_os = "linux")]
         "mailbox_list" => project_mailbox::list(state),

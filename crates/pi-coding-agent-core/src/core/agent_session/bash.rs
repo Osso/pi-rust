@@ -25,7 +25,7 @@ impl AgentSession {
                 shell_path.as_ref(),
             ))
         });
-        let (cwd, session_id, computer_use) = self.read_session_tool_context()?;
+        let (cwd, session_id, computer_use) = self.read_session_tool_context().await?;
         let result = execute_user_bash_with_operations(
             &resolved_command,
             &cwd,
@@ -61,12 +61,16 @@ impl AgentSession {
     }
 
     /// The session's cwd, ID and computer use flag for a user shell command.
-    fn read_session_tool_context(&self) -> Result<(JsString, JsString, bool), AgentSessionError> {
+    async fn read_session_tool_context(&self) -> Result<(JsString, JsString, bool), AgentSessionError> {
+        let permission = crate::core::extensions::types::worker_computer_use().await?;
         let manager = lock(&self.inner.session_manager);
         Ok((
             manager.get_cwd().to_owned(),
             manager.get_session_id().to_owned(),
-            manager.is_computer_use_enabled()?,
+            match permission {
+                Some(value) => value,
+                None => manager.is_computer_use_enabled()?,
+            },
         ))
     }
 

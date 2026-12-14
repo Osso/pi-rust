@@ -263,6 +263,17 @@ async fn reopen_project_file(
         return Err("Managed projects are disabled".into());
     }
     super::worker_registration::validate_project_file(cwd, Some(file))?;
+    if let Some((_, relative)) = crate::cli::server_worker::project_location(file)
+        && relative
+            .parent()
+            .and_then(std::path::Path::to_str)
+            .is_some_and(|dir| dir.starts_with(".pi-move-") && !dir.contains('/'))
+        && relative.file_stem().and_then(|s| s.to_str()) == Some(encode_node_utf8(session_id).as_str())
+    {
+        let db = control_db_path().map_err(|e| e.message().clone())?;
+        crate::core::session_control_db::move_project_computer_use(&db, file, session_id)
+            .map_err(|e| e.message().clone())?;
+    }
     let name = crate::cli::server_restore::project_name(session_id)?;
     let worker = crate::cli::server_worker::start_project_worker(state, cwd.clone(), name, Some(file))?;
     register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;

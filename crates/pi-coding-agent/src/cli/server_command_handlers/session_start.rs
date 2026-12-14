@@ -299,7 +299,7 @@ pub(super) fn read_start_grant_hash(context: &CommandContext<'_>, tool_session: 
     let via_hub_link = context.client.lock().expect("client lock").via_hub_link;
     let remote_execution = tool_session || context.frame.contains_key("parent");
     let requires_grant = via_hub_link && !context.state.allow_remote_execution && remote_execution;
-    if !requires_grant && !(via_hub_link && tool_session) {
+    if !via_hub_link || !remote_execution {
         return Ok(None);
     }
     // The start frame carries a bearer token, not a verified grantee identity.
@@ -341,11 +341,21 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
         return Ok(());
     };
     let worker = start_requested_worker(context, &request, tool_session).await?;
-    if tool_session {
-        worker
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remote_tool_grant_hash = grant_hash;
+    {
+        let mut row = worker.lock().expect("worker state lock");
+        row.remote_tool_grant_hash = grant_hash;
+        if request.subagent_of.is_some() && !tool_session && !row.project_worker {
+            row.request_queue =
+                context
+                    .state
+                    .worker_requests
+                    .clone()
+                    .map(|sender| crate::cli::server_command::WorkerRequestQueue {
+                        source: Arc::downgrade(&worker),
+                        sender,
+                        hub_cleanup: None,
+                    });
+        }
     }
     // A remote tool may receive per-call authorization, never a permanent local permission.
     let identity = ServerSessionIdentity {

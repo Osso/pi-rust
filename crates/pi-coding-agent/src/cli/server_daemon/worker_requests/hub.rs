@@ -427,7 +427,7 @@ fn reject_private_rpc(frame: &JsObject) -> io::Result<()> {
         .map(|kind| kind.to_utf8_lossy().to_owned());
     if matches!(
         command_type.as_deref(),
-        Some("receive_project_mail" | "worker_response" | "worker_event")
+        Some("bind_computer_use" | "receive_project_mail" | "worker_response" | "worker_event")
     ) {
         return Err(io::Error::other(
             "Remote tool sessions cannot send private worker frames",

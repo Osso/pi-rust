@@ -15,18 +15,17 @@ pub(super) struct WorkerBroker {
 }
 
 impl WorkerBroker {
-    #[cfg(any(target_os = "linux", test))]
-    fn new(emit: impl Fn(&JsValue) + Send + Sync + 'static) -> Arc<Self> {
+    pub(super) fn new(emit: impl Fn(&JsValue) + Send + Sync + 'static) -> Arc<Self> {
         Arc::new(Self {
             routes: Mutex::new(Some(Routes::default())),
             emit: Box::new(emit),
         })
     }
 
-    pub(super) fn for_project() -> Option<Arc<Self>> {
+    pub(super) fn project_rpc(self: &Arc<Self>) -> Option<WorkerRpc> {
         #[cfg(target_os = "linux")]
         if crate::config::is_project_worker() {
-            return Some(Self::new(write_json_line));
+            return Some(self.clone());
         }
         None
     }

@@ -50,10 +50,13 @@ fn process_env() -> indexmap::IndexMap<JsString, JsString> {
         .collect()
 }
 
-pub(super) fn runner_config(ctx: &ExtensionContext, bwrap_command: &JsString) -> Result<RunnerConfig, HandlerError> {
+pub(super) async fn runner_config(
+    ctx: &ExtensionContext,
+    bwrap_command: &JsString,
+) -> Result<RunnerConfig, HandlerError> {
     let cwd = ctx.cwd()?;
     let session_id = ctx.session_manager()?.get_session_id();
-    let computer_use = ctx.is_computer_use_enabled()?;
+    let computer_use = ctx.is_computer_use_enabled().await?;
     // `None` entries need no removal: the runner never inherits `PI_COMPUTER_USE`.
     let tool_env: Vec<(JsString, JsString)> = crate::utils::shell::tool_context_env(session_id, "pyrun", computer_use)
         .into_iter()

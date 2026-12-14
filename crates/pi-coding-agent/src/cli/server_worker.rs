@@ -135,10 +135,12 @@ pub fn session_summary_for_id(
     workers: &IndexMap<JsString, SharedWorker>,
     session_id: &JsString,
 ) -> Result<Option<JsObject>, ControlDbError> {
-    if let Some(summary) = project_summary_for(workers, session_id) {
+    if let Some(mut summary) = project_summary_for(workers, session_id) {
+        project::mark_project_permission(&mut summary)?;
         return Ok(Some(summary));
     }
-    if let Some(summary) = stopped_project(session_id)? {
+    if let Some(mut summary) = stopped_project(session_id)? {
+        project::mark_project_permission(&mut summary)?;
         return Ok(Some(summary));
     }
     let control_db_path = control_db_path()?;

@@ -77,6 +77,8 @@ for line in sys.stdin:
     fixture.seed_session_in("persisted", &dir);
     let request = json!({"type":"start_session","id":"start","cwd":dir,"resumeSessionId":"persisted"});
     let session = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    let allow = json!({"id":"allow","type":"set_computer_use","sessionId":"persisted","enabled":true});
+    daemon_data(daemon_request(&mut client, allow).await);
     let mut req = json!({"id":"preview","type":"preview_project_move","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"create":false,"projectId":"books"});
     let data = daemon_data(daemon_request(&mut client, req.clone()).await);
     req["type"] = json!("project_move");
@@ -85,6 +87,11 @@ for line in sys.stdin:
     let moved = &result["sessions"][0];
     assert_eq!(moved["sessionId"], session["sessionId"]);
     assert_eq!(moved["projectId"], "books");
+    assert_eq!(moved["computerUse"], true);
+    let list = json!({"id":"flags","type":"list_computer_use"});
+    let flags = daemon_data(daemon_request(&mut client, list).await);
+    assert_eq!(flags["sessions"].as_array().unwrap().len(), 1);
+    assert_eq!(flags["sessions"][0]["sessionPath"], moved["sessionPath"]);
     assert_ne!(moved["runtimeInstanceId"], session["runtimeInstanceId"]);
     assert!(!dir.exists());
     assert_eq!(

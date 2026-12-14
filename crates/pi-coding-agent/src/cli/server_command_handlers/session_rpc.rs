@@ -47,7 +47,7 @@ pub(super) fn authorize_attached_rpc(
 ) -> bool {
     if matches!(
         command_type.to_utf8_lossy().as_str(),
-        "receive_project_mail" | "worker_response" | "worker_event"
+        "bind_computer_use" | "receive_project_mail" | "worker_response" | "worker_event"
     ) {
         context.fail("not_allowed", "Private worker frames require the owning daemon");
         return false;
@@ -162,6 +162,13 @@ async fn remote_input_allowed(context: &CommandContext<'_>, worker: &SharedWorke
     if !context.client.lock().expect("client lock").via_hub_link {
         return Ok(false);
     }
+    if !worker.lock().expect("worker state lock").tool_session {
+        return Ok(false);
+    }
+    check_remote_input(context.state, worker).await
+}
+
+pub(in crate::cli) async fn check_remote_input(state: &ServerState, worker: &SharedWorker) -> Result<bool, JsString> {
     let Some(hash) = worker.lock().expect("worker state lock").remote_tool_grant_hash.clone() else {
         return Ok(false);
     };
@@ -178,7 +185,15 @@ async fn remote_input_allowed(context: &CommandContext<'_>, worker: &SharedWorke
         .clone()
         .ok_or("Missing tool session path")?;
     let db = control_db_path().map_err(|e| e.message().clone())?;
-    let caller = crate::core::session_control_db::tool_session_caller(&db, &path).map_err(|e| e.message().clone())?;
+    let caller = if worker.lock().expect("worker state lock").tool_session {
+        crate::core::session_control_db::tool_session_caller(&db, &path).map_err(|e| e.message().clone())?
+    } else {
+        crate::core::session_control_db::read_session_metadata(&db, &path)
+            .map_err(|e| e.message().clone())?
+            .filter(|row| row.is_subagent == Some(true))
+            .and_then(|row| row.parent_session_path)
+            .map(|p| encode_node_utf8(&p))
+    };
     let prefix = format!(
         "pi-host://{}/{}/",
         encode_node_utf8(&grantee.host_id),
@@ -187,7 +202,7 @@ async fn remote_input_allowed(context: &CommandContext<'_>, worker: &SharedWorke
     if !caller.is_some_and(|caller| caller.starts_with(&prefix)) {
         return Ok(false);
     }
-    let Some(hub) = context.state.hub_request.lock().expect("hub request lock").clone() else {
+    let Some(hub) = state.hub_request.lock().expect("hub request lock").clone() else {
         return Ok(false);
     };
     let frame = JsObject::from([

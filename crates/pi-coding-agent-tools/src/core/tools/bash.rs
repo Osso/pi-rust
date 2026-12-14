@@ -636,7 +636,7 @@ pub fn create_bash_tool_definition(cwd: impl Into<JsString>, options: BashToolOp
                     arguments.shift_remove("host");
                 }
             }
-            let session = read_tool_session(ctx.as_ref())?;
+            let session = read_tool_session(ctx.as_ref()).await?;
             let on_update = on_update.unwrap_or_else(|| Arc::new(|_| Ok(())));
             tool.execute_with_session(tool_call_id, params, signal, on_update, session)
                 .await
@@ -659,13 +659,13 @@ fn remote_bash_detach(tool: &BashTool, tool_call_id: &str) -> Option<RemoteToolD
 }
 
 /// The calling session's ID and computer use flag, read now so a toggle applies to this call.
-fn read_tool_session(ctx: Option<&ExtensionContext>) -> Result<ToolSession, HandlerError> {
+async fn read_tool_session(ctx: Option<&ExtensionContext>) -> Result<ToolSession, HandlerError> {
     let Some(ctx) = ctx else {
         return Ok(ToolSession::default());
     };
     Ok(ToolSession {
         id: ctx.session_manager()?.get_session_id(),
-        computer_use: ctx.is_computer_use_enabled()?,
+        computer_use: ctx.is_computer_use_enabled().await?,
     })
 }
 
