@@ -9,9 +9,10 @@ These model tools send messages to local or remote agents and their parent sessi
 - [x] Reject blank toHost and remote host without target session. Reject unknown local sessions before producing mailbox rows except for the [managed main route](server.md#managed-project-messages).
 - A registered Linux host main can send text to a running managed main with `toAgentId: "main"` and its `toSessionId`. Omit `toHost` and do not attach files. Use the [live managed route](server.md#managed-project-messages) even if the host has an archived pre-move record for the same ID. Success confirms mailbox enqueue, not that the recipient has read the message.
 - On Linux, a managed main uses the [daemon over stdio](server.md#managed-project-messages), not `mailbox.sock`. `list_sessions` replaces private rows by session ID with live `mailbox_list` entries, including the caller, same-project siblings, other projects and host mains. Keep private rows absent from the registry unchanged.
-- For a live registry recipient, send ordinary text with `mailbox_send` even if its private row says dead. Use `toAgentId: "main"` and `toSessionId` without files. Omit `toHost` for local delivery. Set `toHost` for another host on the same hub; the daemon queues that message for relay even if the peer is offline. Do not retry a failed send. Success confirms enqueue, not that the recipient has read the message.
+- A managed main uses `mailbox_send` for ordinary text with `toAgentId: "main"` and an explicit `toSessionId`, without files. For local delivery, omit `toHost`. A live registry entry takes precedence over a private row that says the recipient is dead.
+- For another host on the same hub, set `toHost` to the host ID, not a federation address. This route does not require a live directory entry for the recipient or an online peer. The daemon queues the message for relay. Do not retry a failed `mailbox_send`. Success confirms enqueue, not that the recipient has read the message.
 - [x] Outside the live managed route, reject messages to archived local sessions with resume guidance and no mailbox writes; ordinary stopped non-archived sessions still queue messages for reopen. `session_coordination_tools::send_agent_message_rejects_archived_local_session_and_queues_stopped_session` (user-approved 2026-12-09, QA r89).
-- [x] Persist remote messages locally with recipientHost and explicit recipient session/agent; report queued-for-relay.
+- [x] Outside the managed route, persist remote messages locally with recipientHost and explicit recipient session/agent; report queued-for-relay.
 - [x] Allow a direct main-thread child to address `main`; persist its pending message and enqueue runtime IPC for the parent session, while rejecting nested-child sends to `main`.
 - [x] Let an attached agent with no `parentId` contact `main`. Preserve an explicit empty `parentId` as an empty target and validate the persisted parent-request target exactly.
 - [x] While a session streams without a delivery checkpoint, a pending steer whose target checkpoint is not `when_waiting` detaches running tools without delivering the steer. A `when_waiting` steer does not trigger detachment; the pending row remains until a valid checkpoint.
@@ -52,4 +53,4 @@ None.
 
 ## Out of scope
 
-- Actual cross-host transfer requires unported core host-relay modules; this slice proves the canonical outbound queue, not remote receipt.
+- See [Host relay](host-relay.md) for cross-host transfer and receipt.

@@ -13,7 +13,7 @@ pub struct LinkRelay(HostRelay);
 
 impl LinkRelay {
     pub fn receive(&self, frame: &JsValue, state: &crate::cli::server_command::ServerState) {
-        let frame = frame.get("frame").unwrap_or(&JsValue::Null);
+        let frame = &frame["frame"];
         #[cfg(target_os = "linux")]
         self.0.receive_with_main_wake(frame, &|id| {
             crate::cli::server_daemon::project_mailbox::wake_inbox(state, id)
