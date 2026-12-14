@@ -1,6 +1,24 @@
 use super::*;
 use pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntimeHandles;
 
+fn append_success(session: &FakeSession, tool: &str, arguments: Value, details: Value) {
+    let mut call = pi_ai::types::AssistantMessage::empty("faux", "faux-1", "faux", 2.0);
+    let id = format!("{tool}-call");
+    let invocation = pi_ai::types::ToolCall::new(id.clone(), tool, arguments.into_object().unwrap());
+    call.content.push(pi_ai::types::AssistantContent::ToolCall(invocation));
+    call.stop_reason = pi_ai::types::StopReason::ToolUse;
+    let result: AgentMessage = json::from_value(&json!({
+        "role":"toolResult", "toolCallId":id, "toolName":tool, "details":details,
+        "content":[{"type":"text","text":"ok"}], "isError":false, "timestamp":3
+    }))
+    .unwrap();
+    session
+        .messages
+        .lock()
+        .unwrap()
+        .extend([Arc::new(AgentMessage::Assistant(Box::new(call))), Arc::new(result)]);
+}
+
 #[tokio::test]
 async fn foreman_survives_turn_end_accepts_mail_and_stops_only_on_close() {
     let test = test_dir();
@@ -22,6 +40,44 @@ async fn foreman_survives_turn_end_accepts_mail_and_stops_only_on_close() {
     assert_eq!(result.is_error, None);
     assert_eq!(store.get_agent(&id).unwrap().lifecycle, AgentLifecycle::Aborted);
     assert!(!handles.sessions.lock().unwrap().contains_key(&id));
+}
+
+#[tokio::test]
+async fn foreman_close_after_report_preserves_last_report_and_completed_notice() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let handles = create_multi_agent_runtime_handles();
+    let report = "build green: cargo test exit 0";
+    let (id, session) = running_foreman(&store, &handles, &ctx).await;
+    append_success(
+        &session,
+        "contact_parent",
+        json!({"body":report}),
+        json!({"message":{"id":"message-1","body":report,"status":"pending"}}),
+    );
+    append_success(&session, "end_turn", json!({"reason":"Done"}), Value::Null);
+    assert_eq!(store.get_agent(&id).unwrap().lifecycle, AgentLifecycle::Running);
+    let params = CancelAgentParams {
+        agent_id: id.clone(),
+        reason: Some("accepted".into()),
+    };
+    let result = cancel_agent(&store, &handles, &params, &test.session_id).await.unwrap();
+    let agent = store.get_agent(&id).unwrap();
+    assert_eq!(agent.lifecycle, AgentLifecycle::Completed);
+    assert_eq!(agent.result.unwrap().summary, Some(report.into()));
+    assert!(text(&result).contains(report));
+    assert_eq!(result.details.unwrap()["agent"]["result"]["summary"], json!(report));
+    assert!(!handles.sessions.lock().unwrap().contains_key(&id));
+    let notifications = store.list_pending_lifecycle_notifications().unwrap();
+    assert!(
+        notifications.iter().any(|notice| {
+            notice.message.from_agent_id == id
+                && notice.lifecycle == LifecycleNotificationLifecycle::Completed
+                && notice.message.body.as_ref().is_some_and(|body| body.contains(report))
+        }),
+        "normal completed notice with last report expected: {notifications:?}"
+    );
 }
 
 #[tokio::test]
@@ -77,6 +133,14 @@ pub(super) async fn start_foreman(
     handles: &MultiAgentRuntimeHandles,
     ctx: &ExtensionContext,
 ) -> JsString {
+    running_foreman(store, handles, ctx).await.0
+}
+
+async fn running_foreman(
+    store: &Arc<MultiAgentStore>,
+    handles: &MultiAgentRuntimeHandles,
+    ctx: &ExtensionContext,
+) -> (JsString, Arc<FakeSession>) {
     let session = Arc::new(FakeSession::new("proof ready", Some("foreman-session")));
     let child = session.clone();
     let factory = ChildAgentSessionFactory::new(move |_| {
@@ -106,7 +170,7 @@ pub(super) async fn start_foreman(
         json::to_value(session.messages()[0].as_ref()).unwrap()["content"],
         json!(goal)
     );
-    id
+    (id, session)
 }
 
 async fn send_follow_up(store: &Arc<MultiAgentStore>, ctx: &ExtensionContext, id: &JsString) {

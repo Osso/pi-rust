@@ -1,6 +1,6 @@
 //! Current-task reports required before a child agent can complete its turn.
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use pi_agent_core::AgentMessage;
@@ -19,24 +19,50 @@ pub fn has_current_child_report<'a>(messages: impl IntoIterator<Item = &'a Agent
     if has_public_assistant_text(messages.iter().copied()) {
         return true;
     }
-    has_parent_report(messages)
+    last_parent_report(messages).is_some()
 }
 
-fn has_parent_report<'a>(messages: impl IntoIterator<Item = &'a AgentMessage>) -> bool {
-    let mut parent_report_calls = HashSet::new();
+fn ended_turn(message: &AgentMessage) -> bool {
+    matches!(message, AgentMessage::ToolResult(result) if result.tool_name == "end_turn" && !result.is_error)
+}
+
+pub(super) fn finished_foreman_report(messages: &[Arc<AgentMessage>]) -> Option<JsString> {
+    let (last, before) = messages.split_last()?;
+    if !ended_turn(last) {
+        return None;
+    }
+    let start = before
+        .iter()
+        .rposition(|m| matches!(m.as_ref(), AgentMessage::User(_)) || ended_turn(m))
+        .map_or(0, |i| i + 1);
+    last_parent_report(before[start..].iter().map(Arc::as_ref))
+}
+
+fn last_parent_report<'a>(messages: impl IntoIterator<Item = &'a AgentMessage>) -> Option<JsString> {
+    let mut parent_report_calls = HashMap::new();
+    let mut report = None;
     for message in messages {
         match message {
             AgentMessage::Assistant(assistant) => record_parent_report_calls(assistant, &mut parent_report_calls),
-            AgentMessage::ToolResult(result) if is_delivered_parent_report(result, &parent_report_calls) => {
-                return true;
+            AgentMessage::ToolResult(result)
+                if result.tool_name == "contact_parent"
+                    && !result.is_error
+                    && is_successful_parent_report(result.details.as_ref()) =>
+            {
+                if let Some(body) = parent_report_calls.remove(&result.tool_call_id) {
+                    report = Some(body);
+                }
             }
             _ => {}
         }
     }
-    false
+    report
 }
 
-fn record_parent_report_calls(assistant: &pi_ai::types::AssistantMessage, parent_report_calls: &mut HashSet<String>) {
+fn record_parent_report_calls(
+    assistant: &pi_ai::types::AssistantMessage,
+    parent_report_calls: &mut HashMap<String, JsString>,
+) {
     for part in &assistant.content {
         let AssistantContent::ToolCall(call) = part else {
             continue;
@@ -48,16 +74,9 @@ fn record_parent_report_calls(assistant: &pi_ai::types::AssistantMessage, parent
             continue;
         };
         if !body.trim().is_empty() {
-            parent_report_calls.insert(call.id.clone());
+            parent_report_calls.insert(call.id.clone(), body.clone());
         }
     }
-}
-
-fn is_delivered_parent_report(result: &pi_ai::types::ToolResultMessage, parent_report_calls: &HashSet<String>) -> bool {
-    result.tool_name == "contact_parent"
-        && !result.is_error
-        && parent_report_calls.contains(&result.tool_call_id)
-        && is_successful_parent_report(result.details.as_ref())
 }
 
 fn is_successful_parent_report(details: Option<&JsValue>) -> bool {
@@ -99,10 +118,8 @@ fn can_wait_for_foreman_work(ctx: &ExtensionContext) -> Result<bool, HandlerErro
     }
     let branch = ctx.session_manager()?.get_branch(None);
     let messages = find_messages_after_latest_user_prompt(&branch).unwrap_or_default();
-    let start = messages.iter().rposition(|message| {
-        matches!(message, AgentMessage::ToolResult(result) if result.tool_name == "end_turn" && !result.is_error)
-    }).map_or(0, |index| index + 1);
-    Ok(has_parent_report(&messages[start..]))
+    let start = messages.iter().rposition(ended_turn).map_or(0, |index| index + 1);
+    Ok(last_parent_report(&messages[start..]).is_some())
 }
 
 pub fn create_child_end_turn_tool_definition() -> ToolDefinition {

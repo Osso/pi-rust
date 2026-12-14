@@ -208,9 +208,21 @@ pub async fn cancel_agent(
     params: &CancelAgentParams,
     owner_session_id: &JsString,
 ) -> Result<AgentToolResult, HandlerError> {
-    let already_terminal = store
-        .get_agent(&params.agent_id)
-        .is_some_and(|agent| !is_active_lifecycle(agent.lifecycle));
+    let current = store.get_agent(&params.agent_id);
+    if let Some(agent) = current.as_ref()
+        && let Some(report) = reviewed_report(store, runtime_handles, agent)
+        && let Some(runtime) = find_reserved_runtime(runtime_handles, &agent.id)
+    {
+        let closed = super::dispatch_runtime::complete_foreman(store, agent, &runtime, report.clone())
+            .map_err(HandlerError::new)?;
+        runtime.abort_controller.abort(None);
+        wait_for_cancelled_dispatch(runtime_handles, &agent.id).await?;
+        return Ok(tool_result(
+            js_format!("Closed {}: {}", closed.display_name, report),
+            cancellation_details(pi_js_compat::js_json!({"agent":closed}), params.reason.as_ref()),
+        ));
+    }
+    let already_terminal = current.is_some_and(|agent| !is_active_lifecycle(agent.lifecycle));
     let cancelled = cancel_owned_agent_runtime(
         store,
         runtime_handles,
@@ -238,6 +250,25 @@ pub async fn cancel_agent(
             ))
         }
     }
+}
+
+fn reviewed_report(
+    store: &MultiAgentStore,
+    handles: &MultiAgentRuntimeHandles,
+    agent: &AgentSnapshot,
+) -> Option<JsString> {
+    if agent.agent_type != "foreman" || agent.lifecycle != AgentLifecycle::Running || agent.current_activity.is_some() {
+        return None;
+    }
+    if store
+        .list_active_agents()
+        .iter()
+        .any(|child| child.parent_id.as_ref() == Some(&agent.id))
+    {
+        return None;
+    }
+    let session = handles.sessions.lock().expect("sessions").get(&agent.id).cloned()?;
+    super::child_report::finished_foreman_report(&session.messages())
 }
 
 /// Omit an absent cancellation reason from the JSON details.

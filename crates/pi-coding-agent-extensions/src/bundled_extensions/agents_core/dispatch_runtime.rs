@@ -638,6 +638,32 @@ async fn fail_child_session(
     finalize_latest_child_snapshot(input, restore_generation, "failed", None, Some(error))
 }
 
+pub(super) fn complete_foreman(
+    store: &Arc<MultiAgentStore>,
+    agent: &AgentSnapshot,
+    runtime: &Arc<OwnedAgentRuntime>,
+    report: JsString,
+) -> Result<AgentSnapshot, JsString> {
+    let closed = finalize_reserved_runtime(FinalizeReservedRuntimeInput {
+        agent: agent.clone(),
+        expected_restore_generation: None,
+        error: None,
+        result: Some(AgentResult {
+            summary: Some(report),
+            duration_ms: None,
+            file_refs: None,
+            tool_call_id: None,
+        }),
+        reserved_runtime: Arc::clone(runtime),
+        store: Arc::clone(store),
+        terminal_lifecycle: "completed",
+    })?;
+    if closed.lifecycle != AgentLifecycle::Completed {
+        return Err("Foreman completion rejected".into());
+    }
+    Ok(closed)
+}
+
 fn finalize_latest_child_snapshot(
     input: &RunAgentSessionInput,
     restore_generation: u64,
