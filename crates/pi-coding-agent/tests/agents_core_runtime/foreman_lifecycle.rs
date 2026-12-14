@@ -3,7 +3,7 @@ use pi_coding_agent::bundled_extensions::agents_core::runtime::MultiAgentRuntime
 
 fn append_success(session: &FakeSession, tool: &str, arguments: Value, details: Value) {
     let mut call = pi_ai::types::AssistantMessage::empty("faux", "faux-1", "faux", 2.0);
-    let id = format!("{tool}-call");
+    let id = format!("{tool}-{}", session.messages().len());
     let invocation = pi_ai::types::ToolCall::new(id.clone(), tool, arguments.into_object().unwrap());
     call.content.push(pi_ai::types::AssistantContent::ToolCall(invocation));
     call.stop_reason = pi_ai::types::StopReason::ToolUse;
@@ -50,12 +50,14 @@ async fn foreman_close_after_report_preserves_last_report_and_completed_notice()
     let handles = create_multi_agent_runtime_handles();
     let report = "build green: cargo test exit 0";
     let (id, session) = running_foreman(&store, &handles, &ctx).await;
-    append_success(
-        &session,
-        "contact_parent",
-        json!({"body":report}),
-        json!({"message":{"id":"message-1","body":report,"status":"pending"}}),
-    );
+    for (id, body) in [("message-1", "checking"), ("message-2", report)] {
+        append_success(
+            &session,
+            "contact_parent",
+            json!({"body":body}),
+            json!({"message":{"id":id,"body":body,"status":"pending"}}),
+        );
+    }
     append_success(&session, "end_turn", json!({"reason":"Done"}), Value::Null);
     assert_eq!(store.get_agent(&id).unwrap().lifecycle, AgentLifecycle::Running);
     let params = CancelAgentParams {

@@ -47,11 +47,10 @@ fn last_parent_report<'a>(messages: impl IntoIterator<Item = &'a AgentMessage>) 
             AgentMessage::ToolResult(result)
                 if result.tool_name == "contact_parent"
                     && !result.is_error
-                    && is_successful_parent_report(result.details.as_ref()) =>
+                    && is_successful_parent_report(result.details.as_ref())
+                    && let Some(body) = parent_report_calls.remove(&result.tool_call_id) =>
             {
-                if let Some(body) = parent_report_calls.remove(&result.tool_call_id) {
-                    report = Some(body);
-                }
+                report = Some(body);
             }
             _ => {}
         }

@@ -16,7 +16,8 @@ A `foreman` is a local child agent that keeps its assignment open between turns.
 - [x] Make [`answer_question`](agent-mailbox-tools.md) available to a foreman for questions from its active direct children, including when the foreman profile has a tool allowlist. Do not enable `wait_agent` or `pi.agents.wait()` for the foreman.
 - [x] Accept [`end_turn`](end-turn.md) when at least one direct child is active or when a nonblank `contact_parent` report was sent successfully after both the latest user prompt and any later successful `end_turn`. Public assistant text alone does not qualify. When complete or blocked, report evidence or the blocker through `contact_parent`.
 - [x] Leave child results for the foreman. The main session's `wait_agent` must not consume them.
-- [x] Keep the foreman active when a turn ends normally. Parent mail and child notifications can start another turn. Reporting completion does not close the assignment. The parent uses `close_agent` to close it. Closing a finished foreman (last turn a successful `contact_parent` report followed by `end_turn`, no active children) finalizes it as completed with that report as its result and the normal completion notice to the parent; closing an active foreman cancels it and its active descendants as before. A startup or dispatch error can fail the agent without a close request. Runtime shutdown without cancellation leaves an unfinished assignment available for normal recovery.
+- [x] Keep the foreman active when a turn ends normally. Parent mail and child notifications can start another turn. Reporting completion does not close the assignment. The parent uses `close_agent` to close it. A startup or dispatch error can fail the agent without a close request. Runtime shutdown without cancellation leaves an unfinished assignment available for normal recovery.
+- [x] On `close_agent`, mark an idle, running foreman with no active children as completed if its latest message is a successful `end_turn` result and it successfully sent a nonblank `contact_parent` report in that turn. Use the last such report as the result summary and include it in the normal completion notice to the parent. Otherwise, closing a running foreman cancels it and its active descendants.
 
 ## How it works
 
@@ -31,6 +32,7 @@ A `foreman` is a local child agent that keeps its assignment open between turns.
 ## Tests asserting this spec
 
 - `crates/pi-coding-agent/tests/agents_core_runtime/{foreman_spawn,foreman_lifecycle,part_4}.rs`
+- `foreman_lifecycle.rs::foreman_close_after_report_preserves_last_report_and_completed_notice` checks that the completed result and parent notice use the last of two reports.
 - `crates/pi-coding-agent/tests/agents_core_session_factories/{part_1,part_2}.rs`
 - `crates/pi-coding-agent-settings/src/core/settings_manager.rs`
 - `crates/pi-coding-agent/tests/{system_prompt,sdk/part_2}.rs`

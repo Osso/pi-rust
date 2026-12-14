@@ -231,23 +231,31 @@ pub async fn cancel_agent(
         params.reason.as_ref(),
     )
     .await?;
+    Ok(describe_close_result(cancelled, params, already_terminal))
+}
+
+fn describe_close_result(
+    cancelled: CancelReservedAgentResult,
+    params: &CancelAgentParams,
+    already_terminal: bool,
+) -> AgentToolResult {
     match cancelled {
-        CancelReservedAgentResult::Ok { agent } => Ok(tool_result(
+        CancelReservedAgentResult::Ok { agent } => tool_result(
             describe_cancellation(&agent, already_terminal),
             cancellation_details(pi_js_compat::js_json!({"agent": agent}), params.reason.as_ref()),
-        )),
+        ),
         CancelReservedAgentResult::Err { error, agent } => {
             let error = match error {
                 CancelReservedError::RuntimeOwnershipUnavailable => "runtime ownership unavailable".to_owned(),
                 other => other.as_str().to_owned(),
             };
-            Ok(error_tool_result(
+            error_tool_result(
                 js_format!("Could not cancel {}: {}", params.agent_id, error),
                 cancellation_details(
                     pi_js_compat::js_json!({"agent": agent.unwrap_or_else(|| empty_agent(&params.agent_id))}),
                     params.reason.as_ref(),
                 ),
-            ))
+            )
         }
     }
 }
