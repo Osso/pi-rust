@@ -38,11 +38,12 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
 if sys.argv[4] == 'missing':
     print('pi-project-launch: cwd missing', file=sys.stderr)
     sys.exit(65)
+finished = False
 for line in sys.stdin:
     req = json.loads(line)
     if req['type'] == 'receive_project_mail':
         pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
-    managed = sys.argv[3] == 'managed-summary'
+    managed = sys.argv[4] == 'managed-summary'
     data = {'sessionId':'pilot','sessionFile':f'/home/osso/{sys.argv[3]}/.pi/pilot.jsonl'}
     if managed:
         data.update(model={'provider':'proxy','id':'fixture'})
@@ -52,8 +53,10 @@ for line in sys.stdin:
         done = {'id':'managed-completed','parentId':'root','displayName':'finished helper','agentType':'explore',
             'lifecycle':'completed','currentActivity':None,
             'model':{'providerId':'proxy','modelId':'fixture'},'privateExtra':'managed-completed-secret'}
-        data['agents'] = [active, done] if req['type'] == 'get_agents' else []
+        if req['type'] == 'get_agents':
+            data['agents'] = [done] if finished else [active, done]
         if req['type'] == 'get_messages':
+            finished = True
             active['lifecycle'] = 'completed'
             print(json.dumps({'type':'agent_updated','agent':active}),flush=True)
     print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=data)),flush=True)
@@ -575,7 +578,7 @@ async fn managed_summary_lists_session_model_and_only_active_agents() {
         .iter()
         .find(|s| s["sessionId"] == "pilot")
         .expect("managed summary missing before attach");
-    assert_eq!(before["model"], json!({"provider":"proxy","id":"fixture"}));
+    assert_eq!(before["model"], "proxy/fixture");
     assert_eq!(
         before["agents"],
         json!([{
@@ -584,8 +587,8 @@ async fn managed_summary_lists_session_model_and_only_active_agents() {
             "displayName": "active helper",
             "agentType": "explore",
             "lifecycle": "running",
-            "currentActivity": {"phase":"tool","toolName":"read","detail":"notes.md"},
-            "model": {"providerId":"proxy","modelId":"fixture"}
+            "activity": "read: notes.md",
+            "model": "proxy/fixture"
         }])
     );
     let before_text = serde_json::to_string(before).unwrap();
@@ -605,7 +608,7 @@ async fn managed_summary_lists_session_model_and_only_active_agents() {
         .iter()
         .find(|s| s["sessionId"] == "pilot")
         .expect("managed summary missing after attach");
-    assert_eq!(after["model"], json!({"provider":"proxy","id":"fixture"}));
+    assert_eq!(after["model"], "proxy/fixture");
     assert_eq!(after["agents"], json!([]));
     stop(&mut client, &session).await;
     fixture.stop(&mut server).await;
