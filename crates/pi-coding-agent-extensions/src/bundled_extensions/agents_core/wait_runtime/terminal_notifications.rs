@@ -10,7 +10,6 @@ use crate::core::multi_agent_store::{
 };
 use crate::core::session_control_db::{consume_detached_job_terminal_notice, read_multi_agent_agents};
 
-use super::super::shared::is_explore_consultation;
 use super::super::tool_results::tool_result;
 
 /// A wait that reports how a detached job ended settles the job's pending owner notice, so the
@@ -67,7 +66,7 @@ pub(super) fn list_pending_terminal_notifications(
         .map_err(|error| HandlerError::new(error.message()))?;
     let pending = persisted_agents
         .into_iter()
-        .filter(|agent| !is_explore_consultation(agent))
+        .filter(|agent| super::belongs_to_main_wait(store, agent))
         .filter_map(|agent| {
             let notification = first_notification_by_agent.get(&agent.id)?;
             (terminal_notification_lifecycle(&agent) == Some(notification.lifecycle))

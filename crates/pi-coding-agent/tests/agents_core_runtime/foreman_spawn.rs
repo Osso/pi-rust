@@ -18,8 +18,8 @@ async fn foreman_spawns_all_profiles_as_ordinary_children_and_cannot_nest() {
     let (_runner, ctx) = test_context(&test, None, None, false).await;
     let id = super::foreman_lifecycle::start_foreman(&store, &handles, &ctx).await;
     let (_lead, lead) = test_context_with_store(&test, Some(store.clone()), Some(id.to_utf8().unwrap()), true).await;
-    let release = Arc::new(tokio::sync::Notify::new());
-    let factory = gated_children(release.clone());
+    let gates = Arc::new(Mutex::new(Vec::new()));
+    let factory = gated_children(gates.clone());
     let spawn = |params| {
         spawn_agent(spawn_runtime_input(
             store.clone(),
@@ -43,7 +43,9 @@ async fn foreman_spawns_all_profiles_as_ordinary_children_and_cannot_nest() {
     assert_eq!(waiting.terminate, Some(true));
     assert_refusals(spawn).await;
     assert_eq!(store.list_descendants(&id).len(), TYPES.len());
-    release.notify_waiters();
+    for gate in gates.lock().unwrap().iter() {
+        gate.notify_one();
+    }
     let params = CancelAgentParams {
         agent_id: id,
         reason: None,
@@ -51,10 +53,12 @@ async fn foreman_spawns_all_profiles_as_ordinary_children_and_cannot_nest() {
     cancel_agent(&store, &handles, &params, &test.session_id).await.unwrap();
 }
 
-fn gated_children(gate: Arc<tokio::sync::Notify>) -> ChildAgentSessionFactory {
+fn gated_children(gates: Arc<Mutex<Vec<Arc<tokio::sync::Notify>>>>) -> ChildAgentSessionFactory {
     ChildAgentSessionFactory::new(move |input| {
         let mut session = FakeSession::new("done", Some(&input.agent.id.to_utf8().unwrap()));
-        session.prompt_gate = Some(gate.clone());
+        let gate = Arc::new(tokio::sync::Notify::new());
+        gates.lock().unwrap().push(gate.clone());
+        session.prompt_gate = Some(gate);
         Box::pin(async move { Ok(Arc::new(session) as Arc<dyn ChildAgentSession>) })
     })
 }

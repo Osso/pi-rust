@@ -50,6 +50,9 @@ async fn foreman_bridge_spawns_a_child_that_reports_to_its_mailbox() {
     })
     .await
     .unwrap();
+    let wait = wait_agents(&store, &handles, None, Some(&ctx));
+    let wake = tokio::time::timeout(std::time::Duration::from_millis(150), wait).await;
+    assert!(wake.is_err(), "main wait must not consume the foreman's child result");
     let notifications = store.list_pending_lifecycle_notifications().unwrap();
     assert!(
         notifications

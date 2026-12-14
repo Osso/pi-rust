@@ -311,7 +311,7 @@ pub async fn wait_notifications_runtime(
         });
     }
     let recipient = runtime_coordination_recipient(ctx)?;
-    let agents = read_awaited_agents(&persistence.control_db_path, &persistence.session_path)?;
+    let agents = read_awaited_agents(store, &persistence.control_db_path, &persistence.session_path)?;
     Ok(WaitAgentsWakeWatcher::new(WaitAgentsWakeWatcherOptions {
         deadline: wait_slice_deadline(runtime_handles),
         active_agents: agents,
@@ -326,15 +326,25 @@ pub async fn wait_notifications_runtime(
     .await)
 }
 
-/// Active agents a wait watches; explore consultations never wake the parent.
+/// The main wait must leave a foreman's child results in the foreman's mailbox.
+fn belongs_to_main_wait(store: &MultiAgentStore, agent: &AgentSnapshot) -> bool {
+    !is_explore_consultation(agent)
+        && agent
+            .parent_id
+            .as_ref()
+            .and_then(|id| store.get_agent(id))
+            .is_none_or(|parent| parent.agent_type != "foreman")
+}
+
 fn read_awaited_agents(
+    store: &MultiAgentStore,
     control_db_path: &JsString,
     session_path: &JsString,
 ) -> Result<Vec<AgentSnapshot>, HandlerError> {
     Ok(read_active_multi_agent_agents(control_db_path, session_path)
         .map_err(|error| HandlerError::new(error.message()))?
         .into_iter()
-        .filter(|agent| !is_explore_consultation(agent))
+        .filter(|agent| belongs_to_main_wait(store, agent))
         .collect())
 }
 
