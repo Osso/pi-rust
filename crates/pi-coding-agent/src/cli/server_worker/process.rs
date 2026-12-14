@@ -141,6 +141,11 @@ fn bind_project_requests(state: &ServerState, worker: &SharedWorker) {
     project.request_queue = state.worker_requests.clone().map(|sender| WorkerRequestQueue {
         source: Arc::downgrade(worker),
         sender,
+        hub_cleanup: Some(crate::cli::server_command::WorkerHubCleanup {
+            channels: Arc::clone(&state.worker_hub_channels),
+            hub: Arc::clone(&state.hub),
+            workers: Arc::clone(&state.workers),
+        }),
     });
 }
 
@@ -287,7 +292,26 @@ where
             bytes.clear();
         }
         flush_pending_message_update(&mut worker.lock().expect("worker state lock"));
+        close_worker_hub_channels(&worker);
     });
+}
+
+/// Drops daemon hub channels owned by a worker whose stdout reached EOF.
+fn close_worker_hub_channels(worker: &SharedWorker) {
+    let (cleanup, session_id) = {
+        let worker = worker.lock().expect("worker state lock");
+        match &worker.request_queue {
+            Some(queue) => (queue.hub_cleanup.clone(), worker.session_id.clone()),
+            None => (None, worker.session_id.clone()),
+        }
+    };
+    let Some(cleanup) = cleanup else { return };
+    crate::cli::server_daemon::worker_requests::close_worker(
+        &cleanup.channels,
+        &cleanup.hub,
+        &cleanup.workers,
+        &session_id,
+    );
 }
 
 pub(super) fn trim_line_ending(line: &[u8]) -> &[u8] {

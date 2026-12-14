@@ -1,4 +1,18 @@
 //! Private requests from a registered worker's stdout. Never wait under the reader's worker lock.
+#[cfg(target_os = "linux")]
+pub mod hub;
+#[cfg(target_os = "linux")]
+pub use hub::{WorkerHubRegistry, close_worker};
+#[cfg(not(target_os = "linux"))]
+pub struct WorkerHubRegistry;
+#[cfg(not(target_os = "linux"))]
+pub fn close_worker(
+    _channels: &crate::cli::server_command::WorkerHubChannels,
+    _hub: &Arc<Mutex<Option<crate::cli::server_hub::ServerHub>>>,
+    _workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+    _session_id: &JsString,
+) {
+}
 use super::*;
 use crate::cli::server_command::WorkerRequest;
 use crate::cli::server_worker::write_worker_line;
@@ -44,7 +58,7 @@ fn registered_sender(state: &ServerState, source: &SharedWorker) -> io::Result<(
     Ok((id.clone(), project))
 }
 
-async fn dispatch(state: &ServerState, source: &SharedWorker, frame: JsValue) -> io::Result<JsValue> {
+async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValue) -> io::Result<JsValue> {
     let (sender, project) = registered_sender(state, source)?;
     let method = frame["method"]
         .as_string()
@@ -54,6 +68,12 @@ async fn dispatch(state: &ServerState, source: &SharedWorker, frame: JsValue) ->
         "mailbox_list" => project_mailbox::list(state),
         #[cfg(target_os = "linux")]
         "mailbox_send" => project_mailbox::send(state, sender, &project, frame["payload"].clone()).await,
+        #[cfg(target_os = "linux")]
+        "hub_open" => hub::open(state, source, frame["payload"].clone()).await,
+        #[cfg(target_os = "linux")]
+        "hub_frame" => hub::frame(state, source, frame["payload"].clone()).await,
+        #[cfg(target_os = "linux")]
+        "hub_close" => hub::close(state, source, frame["payload"].clone()).await,
         _ => Err(io::Error::other(format!(
             "Unknown worker method from {project}/{}",
             sender.to_utf8_lossy()

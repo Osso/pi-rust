@@ -75,6 +75,7 @@ fn fixture_with(broker_uid: u32, authd_uid: u32, authsudo_key: Option<String>) -
 fn server_state_with_proof(authsudo_key: Option<&str>) -> ServerState {
     ServerState {
         workers: Default::default(),
+        worker_hub_channels: Default::default(),
         server_instance_id: "test".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),

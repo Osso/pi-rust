@@ -87,8 +87,13 @@ pub struct RevisionCounters {
     pub questions: u64,
 }
 
+/// Hub channels opened by managed project workers over their RPC pipes, by worker session ID.
+pub type WorkerHubChannels =
+    Arc<Mutex<IndexMap<JsString, Arc<crate::cli::server_daemon::worker_requests::WorkerHubRegistry>>>>;
+
 pub struct ServerState {
     pub workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+    pub worker_hub_channels: WorkerHubChannels,
     pub server_instance_id: JsString,
     pub revisions: Arc<Mutex<RevisionCounters>>,
     pub publish_updates: PublishUpdates,
@@ -179,9 +184,19 @@ fn response_frame(frame: &JsObject, success: bool) -> JsObject {
     response
 }
 
+/// Shared daemon state pieces needed to drop a dead worker's hub channels on pipe EOF.
+#[derive(Clone)]
+pub struct WorkerHubCleanup {
+    pub channels: WorkerHubChannels,
+    pub hub: Arc<Mutex<Option<crate::cli::server_hub::ServerHub>>>,
+    pub workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+}
+
 pub struct WorkerRequestQueue {
     pub(crate) source: std::sync::Weak<Mutex<Worker>>,
     pub(crate) sender: tokio::sync::mpsc::UnboundedSender<WorkerRequest>,
+    /// Daemon hub state for dropping this worker's hub channels when its pipe closes.
+    pub(crate) hub_cleanup: Option<WorkerHubCleanup>,
 }
 
 pub struct WorkerProcess {

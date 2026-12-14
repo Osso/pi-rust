@@ -13,6 +13,8 @@ use super::process::spawn_worker_command;
 use super::rpc_command;
 
 #[cfg(target_os = "linux")]
+mod worker_hub;
+#[cfg(target_os = "linux")]
 mod worker_requests;
 
 fn rpc_frame(kind: &str) -> JsObject {

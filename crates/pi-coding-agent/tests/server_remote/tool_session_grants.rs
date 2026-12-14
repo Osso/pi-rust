@@ -220,3 +220,147 @@ async fn a_tool_call_after_the_host_lost_its_worker_runs_once_on_a_new_worker() 
     assert_eq!(replaced[3]["command"]["params"], json!({"text":"after restart"}));
     std::fs::remove_file(socket).unwrap();
 }
+
+use pi_coding_agent::core::extensions::types::{BoxFuture, WorkerTransport};
+use pi_js_compat::js_json::JsString;
+use std::collections::HashMap;
+use tokio::sync::mpsc;
+
+/// Fake owning daemon: `hub_open` yields one channel; each `hub_frame` the worker
+/// sends is recorded and answered immediately over that channel's event stream.
+struct FakeDaemon {
+    frames: mpsc::UnboundedSender<Value>,
+    events: Arc<Mutex<HashMap<JsString, mpsc::UnboundedSender<JsValue>>>>,
+}
+
+impl FakeDaemon {
+    fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<Value>) {
+        let (frames, received) = mpsc::unbounded_channel();
+        let daemon = Self {
+            frames,
+            events: Arc::new(Mutex::new(HashMap::new())),
+        };
+        (Arc::new(daemon), received)
+    }
+}
+
+impl WorkerTransport for FakeDaemon {
+    fn request<'a>(&'a self, method: &'a str, payload: JsValue) -> BoxFuture<'a, Result<JsValue, JsString>> {
+        Box::pin(async move {
+            match method {
+                "hub_open" => {
+                    let channel: JsString = "worker-channel-1".into();
+                    let (sender, _receiver) = mpsc::unbounded_channel();
+                    self.events.lock().unwrap().insert(channel.clone(), sender);
+                    Ok(pi_js_compat::js_json!({"channel": channel}))
+                }
+                "hub_frame" => {
+                    let frame = payload["frame"].clone();
+                    let value: Value = serde_json::to_value(frame).unwrap();
+                    let channel = payload["channel"].as_string().unwrap().clone();
+                    let response = hub_response_for(&value);
+                    let sender = self.events.lock().unwrap().get(&channel).cloned();
+                    if let Some(sender) = sender {
+                        sender.send(response.into()).unwrap();
+                    }
+                    self.frames.send(value).unwrap();
+                    Ok(JsValue::Object(JsObject::new()))
+                }
+                "hub_close" => Ok(JsValue::Object(JsObject::new())),
+                other => Err(JsString::from(format!("unexpected worker method {other}"))),
+            }
+        })
+    }
+
+    fn subscribe(&self, channel: JsString) -> mpsc::UnboundedReceiver<JsValue> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        self.events.lock().unwrap().insert(channel, sender);
+        receiver
+    }
+
+    fn unregister(&self, channel: &JsString) {
+        self.events.lock().unwrap().remove(channel);
+    }
+}
+
+/// The inert peer's reply for one hub frame, as a hub protocol response.
+fn hub_response_for(frame: &Value) -> Value {
+    let command = frame["type"].as_str().unwrap();
+    let data = match command {
+        "hello" | "stop_session" => json!({}),
+        "start_session" => json!({"session":{"sessionId":"inert-worker","runtimeInstanceId":"inert-start"}}),
+        "attach_session" => json!({"runtimeInstanceId":"inert-attached"}),
+        "session_rpc" => {
+            json!({"response":{"success":true,"data":{"result":tool_result(&frame["command"]["params"]["text"])}}})
+        }
+        _ => panic!("unexpected hub command {command}"),
+    };
+    json!({"type":"response","id":frame["id"],"command":command,"success":true,"data":data})
+}
+
+/// A caller with no `server.hub` setting, routed only through the worker pipe.
+fn worker_caller(daemon: Arc<FakeDaemon>) -> ExtensionContext {
+    let manager = SessionManager::in_memory(Some(&CWD.into()), None).unwrap();
+    let settings = SettingsManager::in_memory(JsObject::new(), Default::default());
+    let auth = pi_coding_agent::core::auth_storage::AuthStorage::in_memory(JsObject::new());
+    let models = pi_coding_agent::core::model_registry::ModelRegistry::in_memory(auth).unwrap();
+    let mut runner = ExtensionRunner::new(
+        vec![],
+        create_extension_runtime(),
+        CWD,
+        Arc::new(Mutex::new(manager)),
+        Arc::new(models),
+        Some(Arc::new(Mutex::new(settings))),
+    );
+    runner.set_worker_rpc(Some(daemon));
+    runner.create_context()
+}
+
+async fn recvhub(frames: &mut mpsc::UnboundedReceiver<Value>, kind: &str) -> Value {
+    tokio::time::timeout(TIMEOUT, async {
+        while let Some(frame) = frames.recv().await {
+            if frame["type"] == json!(kind) {
+                return frame;
+            }
+        }
+        panic!("hub channel closed waiting for {kind}");
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn worker_hub_transport_runs_remote_tool_without_hub_settings() {
+    let (daemon, mut frames) = FakeDaemon::new();
+    let caller = worker_caller(daemon);
+    let host = JsValue::String(HOST.into());
+    let call = run_remote_tool(
+        &caller,
+        Some(&host),
+        CWD.into(),
+        TOOL,
+        json!({"text":"via pipe"}).into(),
+        None,
+    );
+    let result = tokio::time::timeout(TIMEOUT, call).await.unwrap().unwrap();
+    assert_eq!(serde_json::to_value(result).unwrap(), tool_result(&json!("via pipe")));
+
+    let hello = recvhub(&mut frames, "hello").await;
+    assert_eq!(hello["version"], 1);
+    let start = recvhub(&mut frames, "start_session").await;
+    assert_eq!(start["hostId"], HOST);
+    assert_eq!(start["toolSession"], true);
+    // The worker neither reads a held grant nor reports a namespace-local owner.
+    assert!(start.get("grant").is_none(), "{start}");
+    assert!(start.get("toolOwner").is_none(), "{start}");
+    let attach = recvhub(&mut frames, "attach_session").await;
+    assert_eq!(attach["sessionId"], "inert-worker");
+    let rpc = recvhub(&mut frames, "session_rpc").await;
+    assert_eq!(rpc["command"]["params"], json!({"text":"via pipe"}));
+
+    tokio::time::timeout(TIMEOUT, stop_remote_tool_sessions())
+        .await
+        .unwrap();
+    let stop = recvhub(&mut frames, "stop_session").await;
+    assert_eq!(stop["sessionId"], "inert-worker");
+}

@@ -31,6 +31,7 @@ impl Fixture {
         }));
         let state = Arc::new(ServerState {
             workers: Arc::new(Mutex::new(IndexMap::new())),
+            worker_hub_channels: Default::default(),
             server_instance_id: "fixture-instance".into(),
             revisions: Arc::new(Mutex::new(RevisionCounters::default())),
             publish_updates: Arc::new(|| {}),

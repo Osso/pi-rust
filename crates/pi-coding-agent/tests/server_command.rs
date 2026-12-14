@@ -82,6 +82,7 @@ async fn restore_keeps_a_session_already_reserved_by_a_client() {
     let worker = Arc::new(Mutex::new(worker_state(WorkerSetup::Control)));
     let state = ServerState {
         workers: Arc::new(Mutex::new(IndexMap::from([("s1".into(), worker.clone())]))),
+        worker_hub_channels: Default::default(),
         server_instance_id: "server-instance".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
@@ -207,6 +208,7 @@ async fn failed_direct_answer_write_keeps_the_question_pending() {
     let (client, responses) = response_recording_client();
     let state = ServerState {
         workers,
+        worker_hub_channels: Default::default(),
         server_instance_id: "server-instance".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),
@@ -322,6 +324,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
     }
     let state = ServerState {
         workers,
+        worker_hub_channels: Default::default(),
         server_instance_id: "server-instance".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters {
             sessions: 3,
@@ -452,6 +455,7 @@ async fn native_hub_link_response(frame: &Value) -> Value {
     client.lock().unwrap().via_hub_link = true;
     let state = ServerState {
         workers: Arc::new(Mutex::new(IndexMap::new())),
+        worker_hub_channels: Default::default(),
         server_instance_id: "server-instance".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),

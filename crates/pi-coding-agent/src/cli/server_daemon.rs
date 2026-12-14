@@ -86,7 +86,7 @@ mod stdio_connector;
 mod tasks;
 mod tool_owners;
 mod updates;
-mod worker_requests;
+pub mod worker_requests;
 use connections::serve_connection;
 pub(in crate::cli) use connections::{create_client, release_protocol_client};
 #[cfg(unix)]
@@ -229,6 +229,7 @@ fn initialize_server_state(
     let (requests, receiver) = mpsc::unbounded_channel();
     let state = Arc::new(ServerState {
         workers,
+        worker_hub_channels: Default::default(),
         server_instance_id,
         revisions,
         publish_updates,

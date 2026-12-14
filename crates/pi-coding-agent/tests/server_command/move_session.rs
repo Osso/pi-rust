@@ -286,6 +286,7 @@ pub(super) async fn run_move_command(frame: Value, worker: Option<Worker>, hub_r
         .collect();
     let state = ServerState {
         workers: Arc::new(Mutex::new(workers)),
+        worker_hub_channels: Default::default(),
         server_instance_id: "move-test-server".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),

@@ -20,7 +20,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::process::Command;
 use tokio::sync::{oneshot, watch};
 
-use crate::core::extensions::types::{ExtensionContext, HandlerError};
+use crate::core::extensions::types::{ExtensionContext, HandlerError, WorkerRpc};
 
 mod detach;
 mod hub_io;
@@ -53,12 +53,22 @@ struct HubRequests {
 
 struct HubState {
     writer: FrameWriteQueue,
+    /// Channel on the owning daemon when this connection runs over a project worker pipe.
+    worker_channel: Mutex<Option<JsString>>,
     requests: Mutex<HubRequests>,
     frame_listeners: Mutex<Vec<FrameListener>>,
     closed: watch::Sender<Option<JsString>>,
 }
 
 impl HubState {
+    fn take_worker_channel(&self) -> Option<JsString> {
+        lock(&self.worker_channel).take()
+    }
+
+    fn worker_channel(&self) -> Option<JsString> {
+        lock(&self.worker_channel).clone()
+    }
+
     fn accept(&self, frame: JsValue) {
         if frame
             .get("type")
@@ -119,30 +129,60 @@ pub fn field_string(value: Option<&JsValue>) -> Result<JsString, JsString> {
 #[derive(Clone)]
 pub struct HubConnection {
     state: Arc<HubState>,
-    route: Arc<HubSettings>,
+    route: Arc<HubRoute>,
+}
+
+/// How frames reach the hub: a socket or connector directly, or the owning daemon over stdio.
+#[derive(Clone)]
+enum HubRoute {
+    Configured(Arc<HubSettings>),
+    Worker(WorkerRpc),
 }
 
 impl HubConnection {
     pub async fn open(ctx: &ExtensionContext) -> Result<Self, JsString> {
+        if let Some(rpc) = ctx.worker_rpc().map_err(|error| error.message)? {
+            return Self::open_worker(rpc).await;
+        }
         let settings = load_hub_settings(ctx)?;
         Self::open_configured(settings.host, settings.command).await
     }
 
+    /// Opens through this project worker's daemon pipe; the daemon is the hub relay.
+    async fn open_worker(rpc: WorkerRpc) -> Result<Self, JsString> {
+        let state = open_worker_state(&rpc).await?;
+        let connection = Self {
+            state,
+            route: Arc::new(HubRoute::Worker(rpc)),
+        };
+        if let Err(error) = connection.request("hello", pi_js_compat::js_json!({"version":1})).await {
+            connection.close();
+            return Err(error);
+        }
+        Ok(connection)
+    }
+
     /// Opens the ordinary hub control connection using the daemon's configured route.
     pub async fn open_configured(host: JsString, command: Option<Vec<JsString>>) -> Result<Self, JsString> {
-        Self::open_route(Arc::new(HubSettings { host, command })).await
+        Self::open_route(Arc::new(HubRoute::Configured(Arc::new(HubSettings { host, command })))).await
     }
 
     /// A new connection over this one's route, for use after it closed.
     pub async fn reopen(&self) -> Result<Self, JsString> {
-        Self::open_route(Arc::clone(&self.route)).await
+        match &*self.route {
+            HubRoute::Worker(rpc) => Self::open_worker(Arc::clone(rpc)).await,
+            HubRoute::Configured(_) => Self::open_route(Arc::clone(&self.route)).await,
+        }
     }
 
-    async fn open_route(route: Arc<HubSettings>) -> Result<Self, JsString> {
-        let state = if route.host == server_host_id() {
+    async fn open_route(route: Arc<HubRoute>) -> Result<Self, JsString> {
+        let HubRoute::Configured(settings) = &*route else {
+            return Err("Worker hub route cannot open a configured connection".into());
+        };
+        let state = if settings.host == server_host_id() {
             Self::connect_local().await?
         } else {
-            Self::connect_command(&route)?
+            Self::connect_command(settings)?
         };
         let connection = Self { state, route };
         if let Err(error) = connection.request("hello", pi_js_compat::js_json!({"version":1})).await {
@@ -207,6 +247,7 @@ impl HubConnection {
         let (closed, shutdown) = watch::channel(None);
         let state = Arc::new(HubState {
             writer,
+            worker_channel: Mutex::new(None),
             requests: Mutex::new(HubRequests::default()),
             frame_listeners: Mutex::new(Vec::new()),
             closed,
@@ -217,6 +258,13 @@ impl HubConnection {
     }
 
     pub async fn request(&self, kind: &str, fields: JsValue) -> RequestReply {
+        match &*self.route {
+            HubRoute::Worker(rpc) => self.request_worker(rpc, kind, fields).await,
+            HubRoute::Configured(_) => self.request_stream(kind, fields).await,
+        }
+    }
+
+    async fn request_stream(&self, kind: &str, fields: JsValue) -> RequestReply {
         let mut frame = fields
             .as_object()
             .cloned()
@@ -251,11 +299,120 @@ impl HubConnection {
 
     pub fn close(&self) {
         self.state.fail(HUB_CLOSED.into());
+        if let HubRoute::Worker(rpc) = &*self.route
+            && let Some(channel) = self.state.take_worker_channel()
+        {
+            let rpc = Arc::clone(rpc);
+            tokio::spawn(async move {
+                let _ = rpc.request("hub_close", worker_channel_payload(&channel)).await;
+            });
+        }
     }
 
     pub async fn wait_closed(&self) -> JsString {
         wait_for_close(&mut self.state.closed.subscribe()).await
     }
+
+    /// Sends one hub frame through the daemon pipe and waits for its protocol response.
+    async fn request_worker(&self, rpc: &WorkerRpc, kind: &str, fields: JsValue) -> RequestReply {
+        let mut frame = fields
+            .as_object()
+            .cloned()
+            .ok_or_else(|| JsString::from("Remote hub request fields must be an object"))?;
+        let (id, receiver) = {
+            let mut requests = lock(&self.state.requests);
+            if let Some(error) = &requests.closed {
+                return Err(error.clone());
+            }
+            requests.next_id += 1;
+            let id = JsString::from(format!("remote-host-{}", requests.next_id));
+            let (sender, receiver) = oneshot::channel();
+            requests.pending.insert(id.clone(), sender);
+            (id.clone(), receiver)
+        };
+        let channel = self.state.worker_channel().ok_or_else(|| JsString::from(HUB_CLOSED))?;
+        frame.insert("type".into(), JsValue::String(kind.into()));
+        frame.insert("id".into(), JsValue::String(id));
+        strip_worker_hub_credentials(&mut frame);
+        let payload = worker_frame_payload(&channel, JsValue::Object(frame));
+        match rpc.request("hub_frame", payload).await {
+            Ok(_) => {}
+            Err(error) => return Err(refused_worker_frame_error(&error)),
+        }
+        receiver.await.unwrap_or_else(|_| Err(HUB_CLOSED.into()))
+    }
+}
+
+/// The daemon, not this worker, owns grants and process identity.
+fn strip_worker_hub_credentials(frame: &mut JsObject) {
+    frame.shift_remove("grant");
+    frame.shift_remove("toolOwner");
+}
+
+fn refused_worker_frame_error(error: &JsString) -> JsString {
+    let text = encode_node_utf8(error);
+    if text == HUB_CLOSED || text.starts_with("Pi server hub connection failed:") {
+        return error.clone();
+    }
+    js_format!("Pi server hub connection failed: {}", text)
+}
+
+fn worker_channel_payload(channel: &JsString) -> JsValue {
+    pi_js_compat::js_json!({"channel": channel})
+}
+
+fn worker_frame_payload(channel: &JsString, frame: JsValue) -> JsValue {
+    pi_js_compat::js_json!({"channel": channel, "frame": frame})
+}
+
+/// Opens the daemon channel, then feeds every relayed frame into the returned state.
+async fn open_worker_state(rpc: &WorkerRpc) -> Result<Arc<HubState>, JsString> {
+    let opened = rpc.request("hub_open", pi_js_compat::js_json!({})).await;
+    let channel = match opened.and_then(|data| read_opened_channel(&data)) {
+        Ok(channel) => channel,
+        Err(error) => return Err(refused_worker_frame_error(&error)),
+    };
+    // Subscribe before the channel can carry its first frame (the hello response).
+    let events = rpc.subscribe(channel.clone());
+    let (writer, _task) = FrameWriteQueue::spawn(tokio::io::sink());
+    let (closed, _shutdown) = watch::channel(None);
+    let state = Arc::new(HubState {
+        writer,
+        worker_channel: Mutex::new(Some(channel.clone())),
+        requests: Mutex::new(HubRequests::default()),
+        frame_listeners: Mutex::new(Vec::new()),
+        closed,
+    });
+    tokio::spawn(feed_worker_frames(
+        Arc::downgrade(&state),
+        Arc::clone(rpc),
+        channel,
+        events,
+    ));
+    Ok(state)
+}
+
+/// Feeds one subscribed daemon channel into the hub state until it closes.
+async fn feed_worker_frames(
+    state: std::sync::Weak<HubState>,
+    rpc: WorkerRpc,
+    channel: JsString,
+    mut events: tokio::sync::mpsc::UnboundedReceiver<JsValue>,
+) {
+    let Some(hub) = state.upgrade() else { return };
+    while let Some(frame) = events.recv().await {
+        hub.accept(frame);
+    }
+    rpc.unregister(&channel);
+    hub.fail(HUB_CLOSED.into());
+}
+
+fn read_opened_channel(data: &JsValue) -> Result<JsString, JsString> {
+    data.get("channel")
+        .and_then(JsValue::as_string)
+        .filter(|channel| !channel.is_empty())
+        .cloned()
+        .ok_or_else(|| JsString::from("Worker hub channel is missing"))
 }
 
 /// True when the hub connection closed or could not open, or the hub reports the target
@@ -323,6 +480,9 @@ struct RemoteToolSession {
 }
 
 fn read_tool_session_grant(ctx: &ExtensionContext, host: &JsString) -> Result<Option<JsString>, JsString> {
+    if ctx.worker_rpc().map_err(|error| error.message)?.is_some() {
+        return Ok(None);
+    }
     let session_id = ctx.session_manager().map_err(|error| error.message)?.get_session_id();
     let agent_dir = get_agent_dir().map_err(|error| error.message().clone())?;
     RemoteGrantStore::new(encode_node_utf8(&agent_dir))
@@ -332,6 +492,7 @@ fn read_tool_session_grant(ctx: &ExtensionContext, host: &JsString) -> Result<Op
 
 /// This process, identified for the remote host as the owner of a tool session.
 fn current_tool_owner() -> Result<JsValue, JsString> {
+    // A project worker reports a namespace-local PID; the daemon injects the host-side owner.
     let process = read_process_identity(std::process::id()).map_err(|error| error.message)?;
     let owner = ToolOwner {
         host_id: server_host_id(),
@@ -352,6 +513,10 @@ fn tool_session_caller(key: &CacheKey) -> JsValue {
     pi_js_compat::js_json!({"hostId":server_host_id(),"sessionId":key.session_id,"agentId":key.agent_id})
 }
 
+fn is_worker_hub(ctx: &ExtensionContext) -> Result<bool, JsString> {
+    Ok(ctx.worker_rpc().map_err(|error| error.message)?.is_some())
+}
+
 async fn start_remote_tool_session(
     hub: &HubConnection,
     ctx: &ExtensionContext,
@@ -365,7 +530,7 @@ async fn start_remote_tool_session(
         .map_err(|error| error.message().clone())?;
     let mut fields = pi_js_compat::js_json!({"hostId":host,"cwd":cwd,"toolSession":true,"rootRef":root_ref});
     fields["caller"] = tool_session_caller(key);
-    if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux") && !is_worker_hub(ctx)? {
         fields["toolOwner"] = current_tool_owner()?;
     }
     if let Some(grant) = read_tool_session_grant(ctx, host)? {

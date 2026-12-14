@@ -114,6 +114,7 @@ fn seed(db: &JsString, id: &str, root: &str, path: &str) {
 fn state() -> ServerState {
     ServerState {
         workers: Default::default(),
+        worker_hub_channels: Default::default(),
         server_instance_id: "test".into(),
         revisions: Arc::new(Mutex::new(RevisionCounters::default())),
         publish_updates: Arc::new(|| {}),

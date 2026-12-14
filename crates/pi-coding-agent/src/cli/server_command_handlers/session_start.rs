@@ -290,7 +290,7 @@ pub(super) fn refuse_remote_execution(context: &CommandContext<'_>) {
     );
 }
 
-pub(super) fn read_configured_grant_store() -> Option<RemoteGrantStore> {
+pub(in crate::cli) fn read_configured_grant_store() -> Option<RemoteGrantStore> {
     let agent_dir = crate::config::get_agent_dir().ok()?;
     Some(RemoteGrantStore::new(encode_node_utf8(&agent_dir)))
 }
