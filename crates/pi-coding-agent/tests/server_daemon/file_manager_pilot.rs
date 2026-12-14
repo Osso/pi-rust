@@ -42,7 +42,20 @@ for line in sys.stdin:
     req = json.loads(line)
     if req['type'] == 'receive_project_mail':
         pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
+    managed = sys.argv[3] == 'managed-summary'
     data = {'sessionId':'pilot','sessionFile':f'/home/osso/{sys.argv[3]}/.pi/pilot.jsonl'}
+    if managed:
+        data.update(model={'provider':'proxy','id':'fixture'})
+        active = {'id':'managed-active','parentId':'root','displayName':'active helper','agentType':'explore',
+            'lifecycle':'running','currentActivity':{'phase':'tool','toolName':'read','detail':'notes.md'},
+            'model':{'providerId':'proxy','modelId':'fixture'},'privateExtra':'managed-active-secret'}
+        done = {'id':'managed-completed','parentId':'root','displayName':'finished helper','agentType':'explore',
+            'lifecycle':'completed','currentActivity':None,
+            'model':{'providerId':'proxy','modelId':'fixture'},'privateExtra':'managed-completed-secret'}
+        data['agents'] = [active, done] if req['type'] == 'get_agents' else []
+        if req['type'] == 'get_messages':
+            active['lifecycle'] = 'completed'
+            print(json.dumps({'type':'agent_updated','agent':active}),flush=True)
     print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=data)),flush=True)
 "#,
     )
@@ -543,5 +556,57 @@ async fn file_manager_pilot_rejects_unsupported_requests_and_launch_failure() {
         1
     );
     assert!(listed(&mut client).await.is_empty());
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_summary_lists_session_model_and_only_active_agents() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let cwd = format!("{ROOT}/managed-summary");
+    let session = daemon_data(
+        daemon_request(&mut client, json!({"id":"start","type":"start_session","cwd":cwd})).await,
+    )["session"]
+        .clone();
+    assert_eq!(session["sessionId"], "pilot");
+
+    let sessions = listed(&mut client).await;
+    let before = sessions
+        .iter()
+        .find(|s| s["sessionId"] == "pilot")
+        .expect("managed summary missing before attach");
+    assert_eq!(before["model"], json!({"provider":"proxy","id":"fixture"}));
+    assert_eq!(
+        before["agents"],
+        json!([{
+            "id": "managed-active",
+            "parentId": "root",
+            "displayName": "active helper",
+            "agentType": "explore",
+            "lifecycle": "running",
+            "currentActivity": {"phase":"tool","toolName":"read","detail":"notes.md"},
+            "model": {"providerId":"proxy","modelId":"fixture"}
+        }])
+    );
+    let before_text = serde_json::to_string(before).unwrap();
+    assert!(!before_text.contains("managed-active-secret"), "{before}");
+    assert!(!before_text.contains("managed-completed-secret"), "{before}");
+    assert!(!before_text.contains("privateExtra"), "{before}");
+
+    let attach = daemon_request(
+        &mut client,
+        json!({"id":"attach","type":"attach_session","sessionId":"pilot","mode":"control"}),
+    )
+    .await;
+    assert_eq!(daemon_data(attach)["session"]["sessionId"], "pilot");
+
+    let sessions = listed(&mut client).await;
+    let after = sessions
+        .iter()
+        .find(|s| s["sessionId"] == "pilot")
+        .expect("managed summary missing after attach");
+    assert_eq!(after["model"], json!({"provider":"proxy","id":"fixture"}));
+    assert_eq!(after["agents"], json!([]));
+    stop(&mut client, &session).await;
     fixture.stop(&mut server).await;
 }
