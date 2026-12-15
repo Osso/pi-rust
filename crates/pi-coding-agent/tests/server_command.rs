@@ -35,6 +35,8 @@ mod grant_command_native;
 mod archive;
 #[path = "server_remote/computer_use_command_native.rs"]
 mod computer_use_command_native;
+#[path = "server_remote/local_network_command_native.rs"]
+mod local_network_command_native;
 #[path = "server_command/move_session.rs"]
 mod move_session;
 

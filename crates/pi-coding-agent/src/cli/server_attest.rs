@@ -7,7 +7,7 @@ use std::os::unix::net::{SocketAddr, UnixListener as StdUnixListener};
 use std::sync::Arc;
 use std::time::Duration;
 
-use pi_js_compat::js_json::JsString;
+use pi_js_compat::js_json::{JsString, encode_node_utf8};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -16,7 +16,10 @@ use tokio::task::{JoinHandle, JoinSet};
 
 use crate::cli::server_command::ServerState;
 use crate::core::runtime_process::{ProcessIdentity, read_live_process_parent};
-use crate::core::session_control_db::{read_foreign_root_state, read_server_runner_identities, read_session_identity};
+use crate::core::session_control_db::{
+    SessionCapability, list_session_capability, read_foreign_root_state, read_server_runner_identities,
+    read_session_capability, read_session_identity,
+};
 
 const LIMIT: usize = 4096;
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -156,20 +159,38 @@ fn resolve_root(root_ref: &str, db: &JsString, host: &str) -> Value {
     }
     if root_host != host {
         return match read_foreign_root_state(db, root_ref) {
-            Ok(state) => root_reply(state, 0),
+            Ok(state) => root_reply(state, 0, false),
             Err(error) => database_error(error),
         };
     }
     match read_session_identity(db, &id.into()) {
-        Ok(Some(identity)) => root_reply(identity.state, identity.authsudo_generation),
+        Ok(Some(identity)) => {
+            // The root's own flag only: its path is its metadata row, sub-agents do not inherit here.
+            let local_network = identity.state == "active" && root_local_network(db, &identity);
+            root_reply(identity.state, identity.authsudo_generation, local_network)
+        }
         Ok(None) => json!({"state":"deleted"}),
         Err(error) => database_error(error),
     }
 }
 
-fn root_reply(state: &str, generation: u64) -> Value {
+/// Whether the root session itself (not an ancestor) has the local network flag on.
+fn root_local_network(db: &JsString, identity: &crate::core::session_control_db::SessionIdentity) -> bool {
+    match list_session_capability(db, SessionCapability::LocalNetwork) {
+        Ok(rows) => rows.iter().any(|row| {
+            encode_node_utf8(&row.session_path) == identity.session_path
+                && encode_node_utf8(&row.session_id) == identity.session_id
+        }),
+        Err(error) => {
+            eprintln!("pi server: attestation control DB: {}", error.message().to_utf8_lossy());
+            false
+        }
+    }
+}
+
+fn root_reply(state: &str, generation: u64, local_network: bool) -> Value {
     if state == "active" {
-        json!({"state":state,"authsudoGeneration":generation})
+        json!({"state":state,"authsudoGeneration":generation,"localNetwork":local_network})
     } else {
         json!({"state":state})
     }
@@ -211,6 +232,15 @@ pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, host: &str
                     .split_once('/')
                     .is_some_and(|(owner, _)| owner == host);
                 reply["authsudoGeneration"] = json!(if local { identity.authsudo_generation } else { 0 });
+                let local_network = match read_session_capability(
+                    db,
+                    SessionCapability::LocalNetwork,
+                    identity.session_path.as_str(),
+                ) {
+                    Ok(enabled) => enabled,
+                    Err(error) => return database_error(error),
+                };
+                reply["localNetwork"] = json!(local_network);
             }
             reply["status"] = json!("known");
             reply
@@ -313,7 +343,7 @@ mod tests {
         let mut child = Command::new("sleep").arg("30").kill_on_drop(true).spawn().unwrap();
         let child_pid = child.id().unwrap();
         let child_start = read_process_identity(child_pid).unwrap().start_time_ticks;
-        let known = json!({"status":"known","sessionId":"root","rootRef":"test-host/root","label":"Test label","state":"active","authsudoGeneration":0});
+        let known = json!({"status":"known","sessionId":"root","rootRef":"test-host/root","label":"Test label","state":"active","authsudoGeneration":0,"localNetwork":false});
         assert_eq!(attest(&name, pid, start).await, known);
         assert_eq!(attest(&name, child_pid, child_start).await, known);
         assert_eq!(
@@ -371,7 +401,7 @@ mod tests {
         let workers = Arc::new(move || vec![(identity.clone(), JsString::from("child"))]);
         let (name, task) = fixture_listener(&db, workers);
         let root = b"{\"rootRef\":\"test-host/root\"}\n";
-        let active = |generation: u64| json!({"state":"active","authsudoGeneration":generation});
+        let active = |generation: u64| json!({"state":"active","authsudoGeneration":generation,"localNetwork":false});
         assert_eq!(call(&name, root).await, active(0));
         archive_session(&db, "/child.jsonl").unwrap();
         unarchive_session(&db, "/child.jsonl").unwrap();
@@ -407,11 +437,70 @@ mod tests {
         })
         .unwrap();
         unarchive_session(&db, "/root.jsonl").unwrap();
-        let active = json!({"state":"active","authsudoGeneration":1});
+        let active = json!({"state":"active","authsudoGeneration":1,"localNetwork":false});
         assert_eq!(resolve_root("test-host/root", &db, "test-host"), active);
         remove_session_metadata(&db, "/root.jsonl").unwrap();
         seed_session(&db, "root");
         assert_eq!(resolve_root("test-host/root", &db, "test-host"), active);
+    }
+
+    #[tokio::test]
+    async fn attestation_reports_the_effective_local_network_flag_of_the_attested_session() {
+        use crate::core::session_control_db::write_session_local_network;
+        let (_dir, db) = temporary_db();
+        seed_session(&db, "root");
+        seed_session(&db, "child");
+        with_control_db(&db, |conn| {
+            conn.execute(
+                "UPDATE session_metadata SET is_subagent = 1, parent_session_path = '/root.jsonl' WHERE id = 'child'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let pid = std::process::id();
+        let identity = read_process_identity(pid).unwrap();
+        let start = identity.start_time_ticks;
+        let workers = Arc::new(move || vec![(identity.clone(), JsString::from("child"))]);
+        let (name, task) = fixture_listener(&db, workers);
+        assert_eq!(attest(&name, pid, start).await["localNetwork"], false);
+        write_session_local_network(&db, "/root.jsonl", "root", true).unwrap();
+        assert_eq!(
+            attest(&name, pid, start).await["localNetwork"],
+            true,
+            "a sub-agent inherits its main session's flag"
+        );
+        write_session_local_network(&db, "/child.jsonl", "child", true).unwrap();
+        write_session_local_network(&db, "/root.jsonl", "root", false).unwrap();
+        assert_eq!(
+            attest(&name, pid, start).await["localNetwork"],
+            true,
+            "the child's own flag still applies"
+        );
+        // The rootRef form carries the root's own flag: the child's own row does not count.
+        assert_eq!(
+            call(&name, b"{\"rootRef\":\"test-host/root\"}\n").await,
+            json!({"state":"active","authsudoGeneration":0,"localNetwork":false})
+        );
+        write_session_local_network(&db, "/root.jsonl", "root", true).unwrap();
+        assert_eq!(
+            call(&name, b"{\"rootRef\":\"test-host/root\"}\n").await,
+            json!({"state":"active","authsudoGeneration":0,"localNetwork":true})
+        );
+        // A foreign root reports false; a missing root omits the field.
+        assert_eq!(
+            call(&name, b"{\"rootRef\":\"other-host/root\"}\n").await,
+            json!({"state":"deleted"})
+        );
+        assert_eq!(
+            resolve_root("other-host/root", &db, "test-host"),
+            json!({"state":"deleted"})
+        );
+        archive_session(&db, "/child.jsonl").unwrap();
+        let archived = attest(&name, pid, start).await;
+        assert_eq!(archived["state"], "archived");
+        assert!(archived.get("localNetwork").is_none(), "{archived}");
+        task.abort();
     }
 
     #[tokio::test]

@@ -1,6 +1,6 @@
 # Computer use
 
-A per-session flag lets an agent's tool processes act on the desktop. niri (outside this repo) refuses input and focus actions from processes with `PI_CODING_AGENT=true` unless `PI_COMPUTER_USE=1`. User decision 2026-12-11 (maintenance request toolu_011BXsGvw3sLKiGzbTNy9SZa): "disable computer use for agents by default and add it as an option to enable in the right click menu"; "right now they can change focus without limitation which is not ok". Pi Desktop adds the menu entry on top of the commands below.
+A per-session flag lets an agent's tool processes act on the desktop. niri (outside this repo) refuses input and focus actions from processes with `PI_CODING_AGENT=true` unless `PI_COMPUTER_USE=1`. User decision 2026-12-11 (maintenance request toolu_011BXsGvw3sLKiGzbTNy9SZa): "disable computer use for agents by default and add it as an option to enable in the right click menu"; "right now they can change focus without limitation which is not ok". Pi Desktop adds the menu entry on top of the commands below. The shared storage implementation (`capability.rs`, `SessionCapability`) also backs the [local network](local-network.md) flag; the storage rules above apply to both.
 
 ## Requirements (approved 2026-12-11)
 

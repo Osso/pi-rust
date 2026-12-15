@@ -44,6 +44,7 @@ pub mod server_launch;
 pub mod server_link_heartbeat;
 pub mod server_list_directory;
 pub mod server_load;
+mod server_local_network_commands;
 pub mod server_logins;
 pub mod server_move_folder;
 pub mod server_move_source;

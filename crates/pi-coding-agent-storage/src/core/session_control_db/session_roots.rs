@@ -154,6 +154,8 @@ pub struct SessionIdentity {
     pub is_main: bool,
     #[serde(skip)]
     pub authsudo_generation: u64,
+    #[serde(skip)]
+    pub session_path: String,
 }
 
 pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option<SessionIdentity>, ControlDbError> {
@@ -161,7 +163,7 @@ pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option
         Ok(db
             .query_row(
                 "SELECT id, root_ref, COALESCE(NULLIF(name, ''), subagent_name, id), archived_at IS NOT NULL,
-                    is_subagent = 0 AND tool_session = 0, COALESCE(generation, 0)
+                    is_subagent = 0 AND tool_session = 0, COALESCE(generation, 0), session_path
              FROM session_metadata LEFT JOIN authsudo_root_generations USING(root_ref)
              WHERE id = ? ORDER BY modified_at DESC LIMIT 1",
                 [encode_node_utf8(id)],
@@ -173,6 +175,7 @@ pub fn read_session_identity(db_path: &JsString, id: &JsString) -> Result<Option
                         state: if row.get::<_, bool>(3)? { "archived" } else { "active" },
                         is_main: row.get(4)?,
                         authsudo_generation: row.get(5)?,
+                        session_path: row.get(6)?,
                     })
                 },
             )

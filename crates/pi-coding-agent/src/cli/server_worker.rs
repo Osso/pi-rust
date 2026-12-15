@@ -18,8 +18,9 @@ use crate::cli::server_restore::{forget_owned_session, owned_sessions_path};
 use crate::cli::server_session_agents::read_active_session_agents;
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_control_db::{
-    ControlDbError, ResumeSessionMetadataOptions, SessionMetadata, get_control_db_path, list_active_main_session_ids,
-    list_active_session_metadata_by_id, list_resume_session_metadata, list_session_computer_use,
+    ControlDbError, ResumeSessionMetadataOptions, SessionCapability, SessionMetadata, get_control_db_path,
+    list_active_main_session_ids, list_active_session_metadata_by_id, list_resume_session_metadata,
+    list_session_capability, list_session_computer_use,
 };
 use crate::core::session_directory::{SessionDirectoryOptions, list_sessions, read_session_directory_entry};
 use crate::core::session_health::{SessionDirectoryEntry, SessionLiveStatus};
@@ -181,12 +182,19 @@ fn summarize_entries(
         .into_iter()
         .map(|session| session.session_path)
         .collect::<HashSet<_>>();
+    let local_network = list_session_capability(control_db_path.clone(), SessionCapability::LocalNetwork)?
+        .into_iter()
+        .map(|session| session.session_path)
+        .collect::<HashSet<_>>();
     Ok(entries
         .into_iter()
         .map(|entry| {
             let mut summary = make_session_summary(entry, owned, resumable, supervisor_id);
             if computer_use.contains(&entry.session_path) {
                 summary.insert("computerUse".into(), JsValue::Bool(true));
+            }
+            if local_network.contains(&entry.session_path) {
+                summary.insert("localNetwork".into(), JsValue::Bool(true));
             }
             if entry.status != SessionLiveStatus::Ended
                 && let Some(agents) = agents.get(&entry.session_path)

@@ -209,12 +209,22 @@ pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(),
         .into_iter()
         .map(|s| (s.session_path, s.session_id))
         .collect::<IndexMap<_, _>>();
+    let local_network = list_session_capability(control_db_path()?, SessionCapability::LocalNetwork)?
+        .into_iter()
+        .map(|s| (s.session_path, s.session_id))
+        .collect::<IndexMap<_, _>>();
     for summary in summaries {
-        if let Some(path) = summary.get("sessionPath").and_then(JsValue::as_string)
-            && let Some(id) = enabled.get(path)
-            && summary.get("sessionId").and_then(JsValue::as_string) == Some(id)
-        {
+        let (Some(path), Some(id)) = (
+            summary.get("sessionPath").and_then(JsValue::as_string).cloned(),
+            summary.get("sessionId").and_then(JsValue::as_string).cloned(),
+        ) else {
+            continue;
+        };
+        if enabled.get(&path) == Some(&id) {
             summary.insert("computerUse".into(), JsValue::Bool(true));
+        }
+        if local_network.get(&path) == Some(&id) {
+            summary.insert("localNetwork".into(), JsValue::Bool(true));
         }
     }
     Ok(())

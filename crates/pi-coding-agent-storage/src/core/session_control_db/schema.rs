@@ -150,6 +150,13 @@ const CREATE_SCHEMA_SQL: &str = "
 			updated_at TEXT NOT NULL
 		);
 
+		-- A row means the session's tool processes may reach local network addresses.
+		CREATE TABLE IF NOT EXISTS session_local_network (
+			session_path TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL,
+			updated_at TEXT NOT NULL
+		);
+
 		CREATE TABLE IF NOT EXISTS multi_agent_agents (
 			session_path TEXT NOT NULL,
 			agent_id TEXT NOT NULL,

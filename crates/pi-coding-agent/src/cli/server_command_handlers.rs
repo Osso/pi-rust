@@ -13,6 +13,7 @@ use crate::cli::server_command::{
 };
 use crate::cli::server_computer_use_commands::dispatch_local_computer_use_admin;
 use crate::cli::server_devices::dispatch_device_admin;
+use crate::cli::server_local_network_commands::dispatch_local_local_network_admin;
 use crate::cli::server_move_folder::is_directory;
 use crate::cli::server_move_source::handle_move_session;
 use crate::cli::server_move_target::handle_move_session_receive;
@@ -80,6 +81,7 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     }
     if project_move::dispatch(&context).await
         || dispatch_local_computer_use_admin(&context)
+        || dispatch_local_local_network_admin(&context)
         || project_quotas::dispatch(&context).await
     {
         return;

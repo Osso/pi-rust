@@ -27,6 +27,8 @@ mod device_push;
 mod file_manager_pilot;
 #[path = "server_daemon/hub_links.rs"]
 mod hub_links;
+#[path = "server_daemon/local_network.rs"]
+mod local_network;
 #[path = "server_daemon/logins.rs"]
 mod logins;
 #[path = "server_daemon/owned_restore.rs"]
