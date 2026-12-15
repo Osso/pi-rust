@@ -323,13 +323,25 @@ pub(super) fn import_mailbox(
         return forward_relay_mailbox(path, peer, message, &JsValue::Object(data), &sender_host, link);
     }
     data.shift_remove(&JsString::from("recipientHost"));
+    import_local_mailbox(path, peer, message, host, link, wake_main, data)
+}
+
+fn import_local_mailbox(
+    path: &JsString,
+    peer: &JsString,
+    message: &RelayMailbox,
+    host: &JsString,
+    link: MailboxLinkKind,
+    wake_main: &dyn Fn(&JsString) -> bool,
+    data: JsObject,
+) -> Result<(), ControlDbError> {
+    let sender_host = require_text(data.get("senderHost"), "senderHost")?;
     let mut inbound = parse_inbound_relay_mailbox(message, JsValue::Object(data))?;
     if message.message_id.starts_with(USER_QUESTION_ANSWER_PREFIX) {
         import_user_question_answer(path, peer, message, &inbound)?;
         return Ok(());
     }
-    let federated_sender = sender_host.units().contains(&u16::from(b'@'));
-    let same_hub = link == MailboxLinkKind::Host && !federated_sender;
+    let same_hub = link == MailboxLinkKind::Host && !sender_host.units().contains(&u16::from(b'@'));
     let refusal = if same_hub {
         unknown_session_notice(path, host, message, &inbound, &sender_host, wake_main)?
     } else {

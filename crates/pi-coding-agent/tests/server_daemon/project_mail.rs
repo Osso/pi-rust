@@ -70,8 +70,22 @@ async fn managed_main_exchanges_mail_over_the_daemon_link() {
     let project = daemon_data(daemon_request(&mut client, start).await)["session"].clone();
     let attach = json!({"id":"attach","type":"attach_session","sessionId":"pilot","mode":"control"});
     daemon_data(daemon_request(&mut client, attach).await);
+    let missing = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":{"toHost":"target","recipientSessionId":"missing","body":"offline"}}});
+    let queued = daemon_rpc(&mut client, &project, missing.clone()).await;
+    assert_eq!(queued["response"]["data"]["success"], true, "{queued}");
     let (mut spoke, mut remote) = computer_use::start_target(&hub, &target, &mut client).await;
     let peer = start_controlled_session(&target, &mut remote).await;
+    let failed = daemon_rpc(&mut client, &project, missing).await;
+    assert_eq!(failed["response"]["data"]["success"], false, "{failed}");
+    assert!(
+        failed["response"]["data"]["error"]
+            .to_string()
+            .contains("unknown_session"),
+        "{failed}"
+    );
+    let notice = take_project_mail(&hub).await;
+    assert_eq!(notice["kind"], "system");
+    assert!(notice["body"].to_string().contains("unknown_session"), "{notice}");
     check_inbound(&hub, &mut remote, &peer).await;
     let payload = json!({"toHost":"target","senderSessionId":"forged","recipientSessionId":peer["sessionId"],"body":"hello-remote"});
     let send = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":payload}});
@@ -88,6 +102,15 @@ async fn check_inbound(hub: &RealDaemonFixture, remote: &mut Client, peer: &Valu
     let result = daemon_rpc(remote, peer, call).await;
     let sent = &result["response"]["data"]["result"]["details"]["message"];
     assert_eq!(sent["body"], "hello-managed", "{result}");
+    let message = take_project_mail(hub).await;
+    assert_eq!(message["senderHost"], "target");
+    assert_eq!(message["senderSessionId"], peer["sessionId"]);
+    assert_eq!(message["threadId"], "managed-test");
+    assert_eq!(message["body"], "hello-managed");
+    assert_eq!(message["id"], sent["id"]);
+}
+
+async fn take_project_mail(hub: &RealDaemonFixture) -> Value {
     tokio::time::timeout(Duration::from_secs(10), async {
         while !hub.path("received").exists() || !list_runtime_mailbox_messages(hub.db()).unwrap().is_empty() {
             tokio::time::sleep(Duration::from_millis(50)).await;
@@ -96,12 +119,8 @@ async fn check_inbound(hub: &RealDaemonFixture, remote: &mut Client, peer: &Valu
     .await
     .unwrap();
     let mail: Value = serde_json::from_slice(&std::fs::read(hub.path("received")).unwrap()).unwrap();
-    let message = &mail["relayed"]["message"];
-    assert_eq!(message["senderHost"], "target");
-    assert_eq!(message["senderSessionId"], peer["sessionId"]);
-    assert_eq!(message["threadId"], "managed-test");
-    assert_eq!(message["body"], "hello-managed");
-    assert_eq!(message["id"], sent["id"]);
+    std::fs::remove_file(hub.path("received")).unwrap();
+    mail["relayed"]["message"].clone()
 }
 
 async fn wait_for_message(client: &mut Client, peer: &Value, expected: &[&str]) {

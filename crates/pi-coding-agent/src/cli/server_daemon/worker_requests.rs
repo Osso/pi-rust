@@ -102,6 +102,17 @@ async fn check_worker_permission(state: &ServerState, source: &SharedWorker) -> 
     Ok(JsValue::Bool(allowed))
 }
 
+async fn check_mailbox_session(state: &ServerState, payload: &JsValue) -> io::Result<JsValue> {
+    let host = payload["toHost"]
+        .as_string()
+        .ok_or_else(|| io::Error::other("Missing host"))?;
+    let id = payload["recipientSessionId"]
+        .as_string()
+        .ok_or_else(|| io::Error::other("Missing recipient session"))?;
+    crate::cli::server_relay::check_remote_session(state, host, id).await?;
+    Ok(JsValue::Null)
+}
+
 async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValue) -> io::Result<JsValue> {
     let method = frame["method"]
         .as_string()
@@ -111,26 +122,17 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     }
     let sender = read_sender(state, source);
     let method = method.to_utf8_lossy();
-    if method == "hub_check_mailbox_session" {
-        hub_sender(&sender)?;
-        let payload = &frame["payload"];
-        let host = payload["toHost"]
-            .as_string()
-            .ok_or_else(|| io::Error::other("Missing host"))?;
-        let id = payload["recipientSessionId"]
-            .as_string()
-            .ok_or_else(|| io::Error::other("Missing recipient session"))?;
-        crate::cli::server_relay::check_remote_session(state, host, id).await?;
-        return Ok(JsValue::Null);
-    }
-    #[cfg(target_os = "linux")]
     if method.starts_with("hub_") {
         hub_sender(&sender)?;
-        let payload = frame["payload"].clone();
+        let payload = &frame["payload"];
         return match method.as_str() {
-            "hub_open" => hub::open(state, source, payload).await,
-            "hub_frame" => hub::frame(state, source, payload).await,
-            "hub_close" => hub::close(state, source, payload).await,
+            "hub_check_mailbox_session" => check_mailbox_session(state, payload).await,
+            #[cfg(target_os = "linux")]
+            "hub_open" => hub::open(state, source, payload.clone()).await,
+            #[cfg(target_os = "linux")]
+            "hub_frame" => hub::frame(state, source, payload.clone()).await,
+            #[cfg(target_os = "linux")]
+            "hub_close" => hub::close(state, source, payload.clone()).await,
             _ => Err(io::Error::other(format!("Unknown worker method {method}"))),
         };
     }
