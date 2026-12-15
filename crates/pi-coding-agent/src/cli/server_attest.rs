@@ -26,6 +26,9 @@ const LIMIT: usize = 4096;
 const DEADLINE: Duration = Duration::from_secs(2);
 /// How long an attestation waits for a foreign root's host to answer its local network flag.
 const ORIGIN_DEADLINE: Duration = Duration::from_secs(1);
+/// How long an origin's answer (on, off or unanswered) is reused. appfw asks on every new flow
+/// from a single synchronous queue, so a hub round trip per flow would stall the whole host.
+const ORIGIN_ANSWER_TTL: Duration = Duration::from_secs(5);
 pub(super) type WorkerSnapshot = Arc<dyn Fn() -> Vec<(ProcessIdentity, JsString)> + Send + Sync>;
 
 pub(super) fn launch(state: Arc<ServerState>, host: &JsString) -> Option<JoinHandle<()>> {
@@ -52,7 +55,7 @@ pub(super) fn launch(state: Arc<ServerState>, host: &JsString) -> Option<JoinHan
         db,
         host.to_utf8_lossy(),
         worker_snapshot(Arc::clone(&state)),
-        origin_requests(state),
+        Arc::new(OriginFlags::new(origin_requests(state), ORIGIN_ANSWER_TTL)),
     )))
 }
 
@@ -95,13 +98,13 @@ pub(super) fn bind_listener(name: &str) -> io::Result<UnixListener> {
     UnixListener::from_std(listener)
 }
 
-async fn serve(listener: UnixListener, db: JsString, host: String, workers: WorkerSnapshot, origin: HubRequest) {
+async fn serve(listener: UnixListener, db: JsString, host: String, workers: WorkerSnapshot, origin: Arc<OriginFlags>) {
     let mut clients = JoinSet::new();
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
-                    clients.spawn(serve_client(stream, db.clone(), host.clone(), Arc::clone(&workers), origin.clone()));
+                    clients.spawn(serve_client(stream, db.clone(), host.clone(), Arc::clone(&workers), Arc::clone(&origin)));
                 }
                 Err(error) => {
                     eprintln!("pi server: attestation accept failed: {error}");
@@ -133,7 +136,13 @@ struct RootRequest {
     root_ref: String,
 }
 
-async fn serve_client(mut stream: UnixStream, db: JsString, host: String, workers: WorkerSnapshot, origin: HubRequest) {
+async fn serve_client(
+    mut stream: UnixStream,
+    db: JsString,
+    host: String,
+    workers: WorkerSnapshot,
+    origin: Arc<OriginFlags>,
+) {
     let result = tokio::time::timeout(DEADLINE, async {
         let mut bytes = Vec::with_capacity(LIMIT);
         let mut reader = BufReader::new(&mut stream).take((LIMIT + 1) as u64);
@@ -170,10 +179,43 @@ async fn serve_client(mut stream: UnixStream, db: JsString, host: String, worker
     }
 }
 
+/// The local network flags of foreign roots, asked of their hosts and reused for `ttl`.
+pub(super) struct OriginFlags {
+    hub: HubRequest,
+    ttl: Duration,
+    answers: std::sync::Mutex<HashMap<String, (tokio::time::Instant, bool)>>,
+}
+
+impl OriginFlags {
+    fn new(hub: HubRequest, ttl: Duration) -> Self {
+        Self {
+            hub,
+            ttl,
+            answers: Default::default(),
+        }
+    }
+
+    async fn local_network(&self, host: &str, root_host: &str, root_id: &str) -> bool {
+        let key = format!("{root_host}/{root_id}");
+        let now = tokio::time::Instant::now();
+        if let Some((asked, enabled)) = self.answers.lock().expect("origin answers lock").get(&key)
+            && now.duration_since(*asked) < self.ttl
+        {
+            return *enabled;
+        }
+        let enabled = origin_local_network(&self.hub, host, root_host, root_id).await;
+        let mut answers = self.answers.lock().expect("origin answers lock");
+        answers.retain(|_, (asked, _)| now.duration_since(*asked) < self.ttl);
+        answers.insert(key, (now, enabled));
+        enabled
+    }
+}
+
 /// A session whose root lives on another host follows that root's local network flag, asked of
-/// the root's host at every check (user decision 2026-12-15: no remote grant is needed). Only an
-/// `active` reply whose own flag is off asks; an unanswered question leaves it off.
-async fn follow_origin_local_network(reply: &mut Value, root_ref: Option<&str>, host: &str, origin: &HubRequest) {
+/// the root's host (user decision 2026-12-15: no remote grant is needed) and reused for
+/// `ORIGIN_ANSWER_TTL`. Only an `active` reply whose own flag is off asks; an unanswered question
+/// leaves it off.
+async fn follow_origin_local_network(reply: &mut Value, root_ref: Option<&str>, host: &str, origin: &OriginFlags) {
     let field = SessionCapability::LocalNetwork.field();
     let Some((root_host, root_id)) = root_ref.and_then(|root| root.split_once('/')) else {
         return;
@@ -181,7 +223,7 @@ async fn follow_origin_local_network(reply: &mut Value, root_ref: Option<&str>, 
     if root_host == host || reply.get(field) != Some(&json!(false)) {
         return;
     }
-    reply[field] = json!(origin_local_network(origin, host, root_host, root_id).await);
+    reply[field] = json!(origin.local_network(host, root_host, root_id).await);
 }
 
 async fn origin_local_network(origin: &HubRequest, host: &str, root_host: &str, root_id: &str) -> bool {
@@ -395,13 +437,24 @@ mod tests {
 
     fn fixture_listener(db: &JsString, workers: WorkerSnapshot) -> (String, JoinHandle<()>) {
         let no_hub = HubRequest::new(|_| Box::pin(async { JsValue::Null }));
-        fixture_listener_with_hub(db, workers, no_hub)
+        fixture_listener_with_hub(db, workers, no_hub, ORIGIN_ANSWER_TTL)
     }
 
-    fn fixture_listener_with_hub(db: &JsString, workers: WorkerSnapshot, hub: HubRequest) -> (String, JoinHandle<()>) {
+    fn fixture_listener_with_hub(
+        db: &JsString,
+        workers: WorkerSnapshot,
+        hub: HubRequest,
+        ttl: Duration,
+    ) -> (String, JoinHandle<()>) {
         let name = format!("pi-attest-test-{}", pi_ai::utils::random_uuid::random_uuid().unwrap());
         let listener = bind_listener(&name).unwrap();
-        let task = tokio::spawn(serve(listener, db.clone(), "test-host".into(), workers, hub));
+        let task = tokio::spawn(serve(
+            listener,
+            db.clone(),
+            "test-host".into(),
+            workers,
+            Arc::new(OriginFlags::new(hub, ttl)),
+        ));
         (name, task)
     }
 
@@ -581,7 +634,8 @@ mod tests {
     }
 
     /// A remote tool session (root on `origin-host`) attests the origin root's local network flag,
-    /// asked of the origin host at every check; WARP access stays local.
+    /// asked of the origin host once per TTL for the process and rootRef forms together; a change
+    /// at the origin shows after the TTL. WARP access stays local.
     #[tokio::test]
     async fn remote_tool_session_attests_the_origin_roots_local_network_flag() {
         use std::sync::Mutex;
@@ -610,10 +664,12 @@ mod tests {
         let identity = read_process_identity(pid).unwrap();
         let start = identity.start_time_ticks;
         let workers = Arc::new(move || vec![(identity.clone(), JsString::from("tool"))]);
-        let (name, task) = fixture_listener_with_hub(&db, workers, hub);
+        let ttl = Duration::from_millis(80);
+        let (name, task) = fixture_listener_with_hub(&db, workers, hub, ttl);
         let root = || call(&name, b"{\"rootRef\":\"origin-host/origin-root\"}\n");
         for enabled in [false, true, false, true] {
             origin_on.store(enabled, Ordering::SeqCst);
+            tokio::time::sleep(ttl + Duration::from_millis(15)).await;
             let process = attest(&name, pid, start).await;
             assert_eq!(process["rootRef"], "origin-host/origin-root");
             assert_eq!(
@@ -623,10 +679,16 @@ mod tests {
             assert_eq!(process["warpAccess"], false);
             let expected = json!({"state":"active","authsudoGeneration":0,"localNetwork":enabled,"warpAccess":false});
             assert_eq!(root().await, expected, "rootRef attestation, origin {enabled}");
+            origin_on.store(!enabled, Ordering::SeqCst);
+            assert_eq!(
+                attest(&name, pid, start).await["localNetwork"],
+                enabled,
+                "a fresh answer is reused"
+            );
         }
         let asked = json!({"type":"check_remote_computer_use","hostId":"origin-host","sessionId":"origin-root","grantorHostId":"test-host","capability":"local_network"});
         let sent = std::mem::take(&mut *frames.lock().unwrap());
-        assert_eq!(sent.len(), 8, "one origin question per attestation");
+        assert_eq!(sent.len(), 4, "one origin question per TTL");
         assert!(sent.iter().all(|frame| frame == &asked), "{sent:?}");
         // A local root and an unknown foreign root never ask the hub.
         seed_session(&db, "root");
