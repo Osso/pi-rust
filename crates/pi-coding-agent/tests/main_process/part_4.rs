@@ -501,6 +501,40 @@ fn restarted_rpc_reaps_a_runner_that_finishes_after_exec() {
     );
 }
 
+/// `restart_self` execs in place, so the daemon never binds the new image's pipe again; it
+/// must bind it itself and keep routing `host=` hub traffic through the daemon instead of
+/// starting the configured `server.hubCommand` link (live 2026-12-15 on aso).
+#[cfg(target_os = "linux")]
+#[test]
+fn restarted_daemon_worker_keeps_routing_hub_traffic_through_its_daemon_pipe() {
+    let fixture = fixture();
+    let (port, _requests) = spawn_sse_capture_server();
+    write_models_with_api_key(&fixture, port);
+    let link_started = fixture.work.join("link-started");
+    let settings = json!({
+        "approvalPreset":"auto-approve", "approvalPolicy":"auto-approve",
+        "disabledExtensions":["claude-memory-enrich","claude-memory-session-end"],
+        "server":{"hub":"fake-hub","hubCommand":["touch", link_started]}
+    });
+    std::fs::write(fixture.agent_dir.join("settings.json"), settings.to_string()).unwrap();
+    let mut rpc = spawn_rpc(&fixture, &["--model", "demo/demo-model"]);
+    start_persisted_session(&mut rpc);
+    rpc.send(json!({"id":"bind","type":"bind_worker_pipe","computerUse":false}));
+    assert_eq!(rpc.response("bind")["success"], true);
+    rpc.send(json!({"id":"restart","type":"call_tool","toolName":"restart_self","params":{}}));
+    wait_for_rpc_restart(&mut rpc);
+
+    let params = json!({"command":"hostname","host":"fake-hub"});
+    rpc.send(json!({"id":"remote","type":"call_tool","toolName":"bash","params":params}));
+    let open = rpc.wait_for_frame("hub_open over the daemon pipe", |frame| {
+        frame["type"] == "worker_request" || frame["id"] == "remote"
+    });
+    assert_eq!(open["method"], "hub_open", "{open}");
+    rpc.send(json!({"type":"worker_response","id":open["id"],"success":false,"error":"refused"}));
+    rpc.response("remote");
+    assert!(!link_started.exists(), "the restarted worker started its own hub link");
+}
+
 fn detach_bash_waiting_for(rpc: &mut RpcProcess, release: &Path) {
     let command = format!("{}; echo finished", wait_for_release(release, 1500));
     detach_bash(rpc, &command);

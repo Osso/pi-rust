@@ -9,6 +9,33 @@ struct Routes {
     subscribers: HashMap<JsString, mpsc::UnboundedSender<JsValue>>,
 }
 
+/// Records the daemon's pipe binding as `<pid>:<computerUse>`. `restart_self` execs in place
+/// (same PID, same stdio) and passes the environment on, so the new image binds the same pipe
+/// again; a child process inherits the value but not the PID.
+const WORKER_PIPE_ENV: &str = "PI_WORKER_PIPE";
+
+pub(super) fn bind_daemon_pipe(state: &RpcState, computer_use: bool) -> Result<(), CallbackError> {
+    crate::core::extensions::types::bind_worker_pipe(
+        state.worker.clone(),
+        state.worker.project_rpc().is_some(),
+        computer_use,
+    )?;
+    pi_js_compat::process_env::set(WORKER_PIPE_ENV, &format!("{}:{computer_use}", std::process::id()));
+    Ok(())
+}
+
+/// Binds the pipe the daemon bound before this process re-executed itself.
+pub(super) fn rebind_restarted_daemon_pipe(state: &RpcState) -> Result<(), CallbackError> {
+    let binding = pi_js_compat::process_env::get(WORKER_PIPE_ENV);
+    let Some((pid, computer_use)) = binding.as_deref().and_then(|binding| binding.split_once(':')) else {
+        return Ok(());
+    };
+    if pid != std::process::id().to_string() {
+        return Ok(());
+    }
+    bind_daemon_pipe(state, computer_use == "true")
+}
+
 pub(super) struct WorkerBroker {
     routes: Mutex<Option<Routes>>,
     emit: Box<dyn Fn(&JsValue) + Send + Sync>,

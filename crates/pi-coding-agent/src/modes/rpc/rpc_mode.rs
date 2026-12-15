@@ -141,6 +141,7 @@ impl RpcState {
 pub async fn run_rpc_mode(runtime: AgentSessionRuntime, agents: Option<RpcAgentControls>) -> Result<(), CallbackError> {
     take_over_stdout();
     let state = create_rpc_state(runtime, agents);
+    worker::rebind_restarted_daemon_pipe(&state)?;
 
     set_rebind_session(&state);
 

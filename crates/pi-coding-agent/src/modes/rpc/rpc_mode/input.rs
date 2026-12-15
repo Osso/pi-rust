@@ -316,11 +316,7 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
     }
     match tag.as_str() {
         "bind_worker_pipe" => {
-            crate::core::extensions::types::bind_worker_pipe(
-                state.worker.clone(),
-                state.worker.project_rpc().is_some(),
-                command["computerUse"].as_bool() == Some(true),
-            )?;
+            super::worker::bind_daemon_pipe(state, command["computerUse"].as_bool() == Some(true))?;
             command_response(command, true, None).map(Some)
         }
         #[cfg(target_os = "linux")]
