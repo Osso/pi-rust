@@ -406,7 +406,8 @@ fn handle_list_questions(context: &CommandContext<'_>) -> Result<(), JsString> {
         .map(|hub| (hub.host_id.clone(), hub.cached_questions()));
     let remote = cached.as_ref().map_or(&[][..], |(_, questions)| questions.as_slice());
     let summaries = worker_question_summaries(&workers, remote).map_err(|error| error.message().clone())?;
-    let summaries = with_machine_entries(summaries, context.frame, cached);
+    let pending = cached.map(|(host_id, questions)| (host_id, questions.into_iter().filter(is_pending).collect()));
+    let summaries = with_machine_entries(summaries, context.frame, pending);
     let mut data = JsObject::new();
     data.insert(
         "questions".into(),
@@ -418,6 +419,11 @@ fn handle_list_questions(context: &CommandContext<'_>) -> Result<(), JsString> {
     );
     context.respond(JsValue::Object(data));
     Ok(())
+}
+
+/// The hub also caches answered spoke dialogs; `list_questions` lists pending ones only.
+fn is_pending(question: &JsValue) -> bool {
+    question.get("state").and_then(JsValue::as_string) == Some(&JsString::from("pending"))
 }
 
 fn handle_list_machines(context: &CommandContext<'_>) -> Result<(), JsString> {

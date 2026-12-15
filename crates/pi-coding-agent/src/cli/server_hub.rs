@@ -506,7 +506,9 @@ impl ServerHub {
         let Some(question_id) = string_field(question, "questionId") else {
             return;
         };
-        if string_field(question, "state").as_deref() == Some("pending") {
+        // An answered dialog stays cached: until the spoke's relayed cancellation resolves the
+        // stored escalation, it is what hides that `a{id}` from this hub's question list.
+        if matches!(string_field(question, "state").as_deref(), Some("pending" | "answered")) {
             link.questions.insert(question_id, question.clone());
         } else {
             link.questions.shift_remove(&question_id);

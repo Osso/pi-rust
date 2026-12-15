@@ -70,7 +70,14 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
             supervisor_host,
         )
         .await;
+        let no_other_pending = |event: &serde_json::Value| {
+            assert!(
+                !(event["question"]["state"] == "pending" && event["question"]["questionId"] != question_id),
+                "an answered dialog reappeared under another id: {event}"
+            );
+        };
         let changed = daemon_event(&mut inbox, |event| {
+            no_other_pending(event);
             event["question"]["questionId"] == question_id && event["question"]["state"] != "pending"
         })
         .await;
@@ -91,8 +98,14 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         )
         .await;
         daemon_event(&mut client, |event| event["event"]["type"] == "agent_end").await;
-        let list = daemon_data(daemon_request(&mut inbox, json!({"id":"list","type":"list_questions"})).await);
-        assert_eq!(list["questions"], json!([]));
+        let list = json!({"id":"list-after","type":"list_questions"});
+        inbox.get_mut().write_all(format!("{list}\n").as_bytes()).await.unwrap();
+        let list = daemon_event(&mut inbox, |event| {
+            no_other_pending(event);
+            event["type"] == "response" && event["id"] == "list-after"
+        })
+        .await;
+        assert_eq!(daemon_data(list)["questions"], json!([]));
         if matches!(supervisor_host, Some("local" | "local-review")) {
             assert_supervisor_question_answer_recorded(&fixture);
         }

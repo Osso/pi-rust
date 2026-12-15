@@ -299,6 +299,98 @@ async fn hub_lists_escalated_question_once_while_spoke_dialog_is_live() {
     stop_server(&mut server, &hub.socket()).await;
 }
 
+/// Incident: a phone answered a spoke dialog, then saw the stored escalation `a{id}` for the same
+/// tool call as a new pending question (with a new push) until the spoke's relayed cancellation
+/// resolved it on the hub.
+#[tokio::test]
+async fn hub_hides_stored_escalation_after_spoke_dialog_is_answered() {
+    use pi_coding_agent::core::session_control_db::{SupervisorReplyRoute, cancel_supervisor_request_by_route};
+    use serde_json::json;
+
+    let hub = RelayServerFixture::new();
+    let mut server = hub.start("question-hub", "question-hub", None).await;
+    let mut phone = tokio::io::BufReader::new(UnixStream::connect(hub.socket()).await.unwrap());
+    let (mut spoke, snapshot_request) = connect_question_spoke(&hub).await;
+    daemon_data(daemon_request(&mut phone, json!({"id":"subscribe","type":"list_questions"})).await);
+    let stored_id = seed_remote_escalated_question(&hub);
+    let dialog = json!({
+        "questionId":"remote-session:dialog-1","sessionId":"remote-session","toolCallId":"remote-tool",
+        "state":"pending","review":"escalated","answerable":true,"blocking":true,
+        "questions":[{"question":"Which runner?"}]
+    });
+    let snapshot = json!({"type":"response","id":snapshot_request["id"],"command":"list_questions","success":true,
+        "data":{"questions":[dialog]}});
+    send_question_test_frame(&mut spoke, &snapshot).await;
+    daemon_event(&mut phone, |frame| {
+        frame["type"] == "resync_required" && frame["scope"] == "questions"
+    })
+    .await;
+
+    let answer = json!({"id":"answer","type":"answer_question","hostId":"question-spoke",
+        "questionId":dialog["questionId"],"answers":{"Which runner?":"vitest"}});
+    send_question_test_frame(&mut phone, &answer).await;
+    let forwarded = daemon_event(&mut spoke, |frame| frame["type"] == "answer_question").await;
+    let mut answered = dialog.clone();
+    answered["state"] = json!("answered");
+    answered["answerable"] = json!(false);
+    answered["answers"] = json!({"Which runner?":"vitest"});
+    answered["answeredBy"] = json!("user");
+    answered["delivery"] = json!("accepted");
+    let response = json!({"type":"response","id":forwarded["id"],"client":forwarded["client"],
+        "command":"answer_question","success":true,"data":{"question":answered,"delivery":"accepted"}});
+    send_question_test_frame(&mut spoke, &response).await;
+    let update = json!({"type":"question_updated","revision":1,"client":"hub","question":answered});
+    send_question_test_frame(&mut spoke, &update).await;
+
+    let no_stored_pending = |frame: &serde_json::Value| {
+        assert!(
+            !(frame["question"]["questionId"] == stored_id && frame["question"]["state"] == "pending"),
+            "stored escalation reappeared as a new pending question: {frame}"
+        );
+    };
+    let (mut responded, mut relayed) = (false, false);
+    daemon_event(&mut phone, |frame| {
+        no_stored_pending(frame);
+        responded |= frame["type"] == "response" && frame["id"] == "answer" && frame["success"] == true;
+        relayed |= frame["type"] == "question_updated" && frame["question"]["state"] == "answered";
+        responded && relayed
+    })
+    .await;
+    let list = json!({"id":"after-answer","type":"list_questions"});
+    send_question_test_frame(&mut phone, &list).await;
+    let listed = daemon_event(&mut phone, |frame| {
+        no_stored_pending(frame);
+        frame["type"] == "response" && frame["id"] == "after-answer"
+    })
+    .await;
+    assert_eq!(daemon_data(listed)["questions"], json!([]));
+
+    // The spoke's relayed cancellation records the local answer on the hub.
+    let route = SupervisorReplyRoute {
+        session_id: "remote-session".into(),
+        agent_id: None,
+        request_id: "remote-tool".into(),
+        host: Some("question-spoke".into()),
+    };
+    let answers = pi_js_compat::js_json::parse_lossless(json!({"Which runner?":"vitest"}).to_string())
+        .unwrap()
+        .into_object()
+        .unwrap();
+    assert!(
+        cancel_supervisor_request_by_route(&hub.database(), &route, &"answered".into(), Some(&answers), &[]).unwrap()
+    );
+    let list = json!({"id":"resolved","type":"list_questions"});
+    send_question_test_frame(&mut phone, &list).await;
+    let listed = daemon_event(&mut phone, |frame| {
+        no_stored_pending(frame);
+        frame["type"] == "response" && frame["id"] == "resolved"
+    })
+    .await;
+    assert_eq!(daemon_data(listed)["questions"], json!([]));
+    drop(spoke);
+    stop_server(&mut server, &hub.socket()).await;
+}
+
 #[tokio::test]
 async fn hub_reports_machine_home_and_routes_directory_listing_to_spoke() {
     let hub = RelayServerFixture::new();
