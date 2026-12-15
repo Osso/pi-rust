@@ -143,20 +143,6 @@ const CREATE_SCHEMA_SQL: &str = "
 			updated_at TEXT NOT NULL
 		);
 
-		-- A row means the session's tools run with PI_COMPUTER_USE=1.
-		CREATE TABLE IF NOT EXISTS session_computer_use (
-			session_path TEXT PRIMARY KEY,
-			session_id TEXT NOT NULL,
-			updated_at TEXT NOT NULL
-		);
-
-		-- A row means the session's tool processes may reach local network addresses.
-		CREATE TABLE IF NOT EXISTS session_local_network (
-			session_path TEXT PRIMARY KEY,
-			session_id TEXT NOT NULL,
-			updated_at TEXT NOT NULL
-		);
-
 		CREATE TABLE IF NOT EXISTS multi_agent_agents (
 			session_path TEXT NOT NULL,
 			agent_id TEXT NOT NULL,
@@ -328,6 +314,7 @@ const MESSAGE_CREATED_AT_SCHEMA_SQL: &str = "CREATE INDEX IF NOT EXISTS shared_c
 pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) -> Result<(), ControlDbError> {
     assert_supported_control_db_schema_version(db)?;
     db.execute_batch(CREATE_SCHEMA_SQL)?;
+    create_session_capability_tables(db)?;
     let schema_version = read_user_version(db)?;
     if schema_version >= LIFECYCLE_PROTOCOL_SCHEMA_VERSION {
         migrate_legacy_multi_agent_counters(db)?;
@@ -349,6 +336,21 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     ))?;
     super::agents::migrate_structured_terminal_notices(db)?;
     super::retention::cleanup_expired_messages(db)?;
+    Ok(())
+}
+
+/// One additive table per [`super::SessionCapability`] flag; a row means on.
+fn create_session_capability_tables(db: &Connection) -> Result<(), ControlDbError> {
+    for capability in super::SessionCapability::ALL {
+        db.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS {} (
+				session_path TEXT PRIMARY KEY,
+				session_id TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			);",
+            capability.table()
+        ))?;
+    }
     Ok(())
 }
 

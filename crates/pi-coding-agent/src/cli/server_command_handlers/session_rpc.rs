@@ -1,6 +1,7 @@
 //! `session_rpc`: forwards an attached client's RPC command to the session worker.
 
 use super::*;
+use crate::core::session_control_db::SessionCapability;
 
 pub(super) struct SessionRpcRequest {
     pub(super) worker: SharedWorker,
@@ -171,10 +172,15 @@ async fn remote_input_allowed(context: &CommandContext<'_>, worker: &SharedWorke
     if !worker.lock().expect("worker state lock").tool_session {
         return Ok(false);
     }
-    check_remote_input(context.state, worker).await
+    check_remote_input(context.state, worker, SessionCapability::ComputerUse).await
 }
 
-pub(in crate::cli) async fn check_remote_input(state: &ServerState, worker: &SharedWorker) -> Result<bool, JsString> {
+/// Whether the origin of a granted remote tool session or child has `capability` on now.
+pub(in crate::cli) async fn check_remote_input(
+    state: &ServerState,
+    worker: &SharedWorker,
+    capability: SessionCapability,
+) -> Result<bool, JsString> {
     let Some(hash) = worker.lock().expect("worker state lock").remote_tool_grant_hash.clone() else {
         return Ok(false);
     };
@@ -193,7 +199,7 @@ pub(in crate::cli) async fn check_remote_input(state: &ServerState, worker: &Sha
     if !caller.is_some_and(|caller| caller.starts_with(&prefix)) {
         return Ok(false);
     }
-    Ok(query_origin(state, grantee, &hash).await? && store.is_issued_remote_grant_hash(&hash))
+    Ok(query_origin(state, grantee, &hash, capability).await? && store.is_issued_remote_grant_hash(&hash))
 }
 
 fn read_remote_caller(worker: &SharedWorker) -> Result<Option<String>, JsString> {
@@ -219,6 +225,7 @@ async fn query_origin(
     state: &ServerState,
     grantee: crate::cli::server_remote_grants::Grantee,
     hash: &str,
+    capability: SessionCapability,
 ) -> Result<bool, JsString> {
     let Some(hub) = state.hub_request.lock().expect("hub request lock").clone() else {
         return Ok(false);
@@ -229,10 +236,11 @@ async fn query_origin(
         ("sessionId".into(), JsValue::String(grantee.session_id)),
         ("grantorHostId".into(), JsValue::String(server_host_id())),
         ("grantHash".into(), JsValue::String(hash.into())),
+        ("capability".into(), JsValue::String(capability.name().into())),
     ]);
     let reply = tokio::time::timeout(std::time::Duration::from_secs(5), hub.request(frame))
         .await
-        .map_err(|_| JsString::from("Computer use permission check timed out"))?;
+        .map_err(|_| js_format!("{} permission check timed out", capability.name()))?;
     Ok(reply.get("success") == Some(&JsValue::Bool(true))
         && reply.get("data").and_then(|d| d.get("enabled")) == Some(&JsValue::Bool(true)))
 }

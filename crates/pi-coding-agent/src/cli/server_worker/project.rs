@@ -205,14 +205,14 @@ pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(),
     if summaries.is_empty() {
         return Ok(());
     }
-    let enabled = list_session_computer_use(control_db_path()?)?
-        .into_iter()
-        .map(|s| (s.session_path, s.session_id))
-        .collect::<IndexMap<_, _>>();
-    let local_network = list_session_capability(control_db_path()?, SessionCapability::LocalNetwork)?
-        .into_iter()
-        .map(|s| (s.session_path, s.session_id))
-        .collect::<IndexMap<_, _>>();
+    let mut flags = Vec::new();
+    for flag in SessionCapability::ALL {
+        let rows = list_session_capability(control_db_path()?, flag)?
+            .into_iter()
+            .map(|s| (s.session_path, s.session_id))
+            .collect::<IndexMap<_, _>>();
+        flags.push((flag.field(), rows));
+    }
     for summary in summaries {
         let (Some(path), Some(id)) = (
             summary.get("sessionPath").and_then(JsValue::as_string).cloned(),
@@ -220,11 +220,10 @@ pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(),
         ) else {
             continue;
         };
-        if enabled.get(&path) == Some(&id) {
-            summary.insert("computerUse".into(), JsValue::Bool(true));
-        }
-        if local_network.get(&path) == Some(&id) {
-            summary.insert("localNetwork".into(), JsValue::Bool(true));
+        for (field, rows) in &flags {
+            if rows.get(&path) == Some(&id) {
+                summary.insert((*field).into(), JsValue::Bool(true));
+            }
         }
     }
     Ok(())

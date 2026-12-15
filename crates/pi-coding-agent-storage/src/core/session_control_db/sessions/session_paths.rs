@@ -72,8 +72,6 @@ pub fn remove_sessions_metadata(
         &[
             "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
             "DELETE FROM session_network_access WHERE session_path = ?",
-            "DELETE FROM session_computer_use WHERE session_path = ?",
-            "DELETE FROM session_local_network WHERE session_path = ?",
             "DELETE FROM session_metadata WHERE session_path = ?",
         ],
     )
@@ -82,8 +80,6 @@ pub fn remove_sessions_metadata(
 const DELETED_SESSION_PATH_ROWS: &[&str] = &[
     "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
     "DELETE FROM session_network_access WHERE session_path = ?",
-    "DELETE FROM session_computer_use WHERE session_path = ?",
-    "DELETE FROM session_local_network WHERE session_path = ?",
     "DELETE FROM session_metadata WHERE session_path = ?",
     "DELETE FROM multi_agent_agents WHERE session_path = ?",
     "DELETE FROM multi_agent_runtime_owners WHERE session_path = ?",
@@ -113,10 +109,7 @@ pub fn remove_empty_sessions_control_data(
     with_control_db(&control_db_path.into(), |db| {
         with_immediate_transaction(db, |db| {
             for session in sessions {
-                let path = encode_node_utf8(&session.session_path);
-                for statement in DELETED_SESSION_PATH_ROWS {
-                    db.execute(statement, params![&path])?;
-                }
+                delete_session_path_rows(db, &encode_node_utf8(&session.session_path), DELETED_SESSION_PATH_ROWS)?;
                 let id = encode_node_utf8(&session.id);
                 db.execute("DELETE FROM session_health WHERE session_id = ?", params![&id])?;
                 db.execute("DELETE FROM shared_channel_cursors WHERE session_id = ?", params![&id])?;
@@ -137,13 +130,23 @@ fn remove_session_path_rows(
     with_control_db(&control_db_path.into(), |db| {
         with_immediate_transaction(db, |db| {
             for path in paths.iter().map(encode_node_utf8) {
-                for statement in statements {
-                    db.execute(statement, params![&path])?;
-                }
+                delete_session_path_rows(db, &path, statements)?;
             }
             Ok(())
         })
     })
+}
+
+/// Runs `statements` for one session path and removes its capability flags.
+fn delete_session_path_rows(db: &Connection, path: &str, statements: &[&str]) -> Result<(), ControlDbError> {
+    for statement in statements {
+        db.execute(statement, params![path])?;
+    }
+    for capability in SessionCapability::ALL {
+        let table = capability.table();
+        db.execute(&format!("DELETE FROM {table} WHERE session_path = ?"), params![path])?;
+    }
+    Ok(())
 }
 
 /// `relocateSessionControlData`.
@@ -170,8 +173,6 @@ const RELOCATED_SESSION_PATH_TABLES: &[&str] = &[
     "session_metadata",
     "session_sandbox_profiles",
     "session_network_access",
-    "session_computer_use",
-    "session_local_network",
     "multi_agent_agents",
     "multi_agent_terminal_outbox",
     "multi_agent_mailbox_messages",
@@ -192,6 +193,9 @@ fn relocate_session_control_data_in_transaction(
     let new_session_path = &encode_node_utf8(new_session_path);
     for table in RELOCATED_SESSION_PATH_TABLES {
         relocate_rows_by_session_path(db, table, old_session_path, new_session_path, now)?;
+    }
+    for capability in SessionCapability::ALL {
+        relocate_rows_by_session_path(db, &capability.table(), old_session_path, new_session_path, now)?;
     }
     relocate_multi_agent_runtime_owners(db, old_session_path, new_session_path)?;
     relocate_multi_agent_counters(db, old_session_path, new_session_path, now)?;

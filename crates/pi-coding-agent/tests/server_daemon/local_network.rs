@@ -103,6 +103,76 @@ async fn daemon_sets_lists_and_publishes_local_network_across_restarts() {
     fixture.stop(&mut server).await;
 }
 
+#[tokio::test]
+async fn daemon_sets_lists_and_publishes_browser_use_and_warp_access() {
+    let fixture = RealDaemonFixture::new();
+    let flagged_path = fixture.seed_ended_session("flagged");
+    fixture.seed_ended_session("plain");
+    let (mut server, mut client) = fixture.start().await;
+    for (name, field) in [("browser_use", "browserUse"), ("warp_access", "warpAccess")] {
+        let set =
+            |id: &str, enabled: bool| json!({"id":"set","type":format!("set_{name}"),"sessionId":id,"enabled":enabled});
+        let list = json!({"id":"list-flag","type":format!("list_{name}")});
+        let field_of = |sessions: &serde_json::Value, id: &str| {
+            let session = sessions["sessions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["sessionId"] == id)
+                .cloned();
+            session
+                .unwrap_or_else(|| panic!("{id} is listed: {sessions}"))
+                .get(field)
+                .cloned()
+        };
+        assert_eq!(
+            field_of(&list_sessions(&mut client).await, "flagged"),
+            None,
+            "{field} is off by default"
+        );
+        assert_eq!(
+            daemon_data(daemon_request(&mut client, list.clone()).await),
+            json!({"sessions":[]})
+        );
+
+        assert_eq!(
+            daemon_data(daemon_request(&mut client, set("flagged", true)).await),
+            json!({})
+        );
+        let listed = daemon_data(daemon_request(&mut client, list.clone()).await);
+        assert_eq!(listed["sessions"].as_array().unwrap().len(), 1, "{listed}");
+        assert_eq!(listed["sessions"][0]["sessionId"], "flagged");
+        assert_eq!(listed["sessions"][0]["sessionPath"], flagged_path.to_str().unwrap());
+        let sessions = list_sessions(&mut client).await;
+        assert_eq!(field_of(&sessions, "flagged"), Some(json!(true)));
+        assert_eq!(field_of(&sessions, "plain"), None);
+
+        let unknown = daemon_request(&mut client, set("missing", true)).await;
+        assert_eq!(unknown["error"]["code"], "not_found", "{unknown}");
+        let mut invalid = set("plain", true);
+        invalid["enabled"] = json!("yes");
+        let invalid = daemon_request(&mut client, invalid).await;
+        assert_eq!(invalid["error"]["code"], "invalid_request", "{invalid}");
+        assert_eq!(
+            invalid["error"]["message"],
+            format!("set_{name} needs a boolean enabled"),
+            "{invalid}"
+        );
+
+        assert_eq!(
+            daemon_data(daemon_request(&mut client, set("flagged", false)).await),
+            json!({})
+        );
+        assert_eq!(
+            daemon_data(daemon_request(&mut client, list).await),
+            json!({"sessions":[]})
+        );
+        assert_eq!(field_of(&list_sessions(&mut client).await, "flagged"), None);
+    }
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 const NETWORK_HELPER: &str = "/usr/local/libexec/pi-project-network";
 const SCOPE: &str = "pi-project-file\u{2d}manager-42001.scope";
 
@@ -250,8 +320,9 @@ async fn managed_local_network_toggle_runs_the_network_helper_for_the_worker_sco
 #[tokio::test]
 async fn worker_registering_with_the_flag_already_on_gets_on() {
     let fixture = RealDaemonFixture::new();
-    pi_coding_agent::core::session_control_db::write_project_local_network(
+    pi_coding_agent::core::session_control_db::write_project_capability(
         &fixture.db(),
+        pi_coding_agent::core::session_control_db::SessionCapability::LocalNetwork,
         &"/home/osso/file-manager/.pi/pilot.jsonl".into(),
         &"pilot".into(),
         true,

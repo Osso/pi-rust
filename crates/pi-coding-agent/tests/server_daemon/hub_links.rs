@@ -701,6 +701,7 @@ async fn remote_tool_input_requires_both_grants_on_each_call() {
         hub.get_mut().write_all(format!("{rpc}\n").as_bytes()).await.unwrap();
         let frame = daemon_event(&mut hub, |f| f["type"] == "link_request" || f["id"] == "rpc").await;
         assert_eq!(frame["frame"]["type"], "check_remote_computer_use");
+        assert_eq!(frame["frame"]["capability"], "computer_use");
         assert_eq!(frame["frame"]["sessionId"], "parent");
         let reply =
             json!({"type":"link_reply","frame":{"id":frame["frame"]["id"],"success":true,"data":{"enabled":enabled}}});

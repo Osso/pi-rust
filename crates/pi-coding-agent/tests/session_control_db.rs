@@ -359,10 +359,8 @@ mod part_6;
 #[path = "session_control_db/part_7.rs"]
 mod part_7;
 
-#[path = "session_control_db/computer_use.rs"]
-mod computer_use;
-#[path = "session_control_db/local_network.rs"]
-mod local_network;
+#[path = "session_control_db/session_flags.rs"]
+mod session_flags;
 
 #[path = "session_control_db/open_questions.rs"]
 mod open_questions;

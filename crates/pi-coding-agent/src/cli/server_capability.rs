@@ -20,13 +20,15 @@ use super::server_attest::{ProcessRequest, WorkerSnapshot, bind_listener, resolv
 use super::server_capability_token::{CapabilityKey, KEY_FILE, LIFETIME_MS, check_operation, random_nonce};
 use super::server_command::ServerState;
 use crate::core::runtime_process::read_process_identity;
+use crate::core::session_control_db::SessionCapability;
 
 const LIMIT: usize = 4096;
 const DEADLINE: Duration = Duration::from_secs(2);
 
-/// Whether a session's effective computer use flag is on now.
-pub(super) type Permission =
-    Arc<dyn Fn(JsString) -> Pin<Box<dyn Future<Output = Result<bool, JsString>> + Send>> + Send + Sync>;
+/// Whether a session's effective computer use or browser use flag is on now.
+pub(super) type Permission = Arc<
+    dyn Fn(JsString, SessionCapability) -> Pin<Box<dyn Future<Output = Result<bool, JsString>> + Send>> + Send + Sync,
+>;
 
 pub(super) struct Signer {
     key: CapabilityKey,
@@ -81,9 +83,9 @@ fn key_path() -> Result<std::path::PathBuf, String> {
     Ok(std::path::Path::new(&*root.to_utf8_lossy()).join(KEY_FILE))
 }
 
-/// The computer use rule of [`super::server_daemon`] worker requests, by session ID.
+/// The permission rule of [`super::server_daemon`] worker requests, by session ID and flag.
 fn session_permission(state: Arc<ServerState>) -> Permission {
-    Arc::new(move |id: JsString| {
+    Arc::new(move |id: JsString, capability: SessionCapability| {
         let state = Arc::clone(&state);
         Box::pin(async move {
             let worker = super::server_command_handlers::find_worker(&state, &id);
@@ -92,8 +94,10 @@ fn session_permission(state: Arc<ServerState>) -> Permission {
                 worker.tool_session || worker.remote_tool_grant_hash.is_some()
             });
             match worker {
-                Some(worker) if remote => super::server_command_handlers::check_remote_input(&state, &worker).await,
-                _ => super::server_computer_use_commands::running_permission(&state, &id),
+                Some(worker) if remote => {
+                    super::server_command_handlers::check_remote_input(&state, &worker, capability).await
+                }
+                _ => super::server_computer_use_commands::running_permission(&state, &id, capability),
             }
         })
     })
@@ -184,9 +188,14 @@ async fn sign(signer: &Signer, pid: u32, verifier: &str, op: Map<String, Value>)
         Ok(None) => return error("unknown_session", "The requester is not a process of an active session"),
         Err(message) => return error("unavailable", message),
     };
-    match (signer.permission)(session.id.as_str().into()).await {
+    // Browser commands follow the browser use flag; niri follows computer use.
+    let (flag, label) = match verifier {
+        "browser" => (SessionCapability::BrowserUse, "Browser use"),
+        _ => (SessionCapability::ComputerUse, "Computer use"),
+    };
+    match (signer.permission)(session.id.as_str().into(), flag).await {
         Ok(true) => {}
-        Ok(false) => return error("not_allowed", format!("Computer use is off for session {}", session.id)),
+        Ok(false) => return error("not_allowed", format!("{label} is off for session {}", session.id)),
         Err(message) => return error("unavailable", message.to_utf8_lossy().to_string()),
     }
     let claims = Claims {

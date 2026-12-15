@@ -16,6 +16,7 @@ pub fn close_worker(
 use super::*;
 use crate::cli::server_command::WorkerRequest;
 use crate::cli::server_worker::write_worker_line;
+use crate::core::session_control_db::SessionCapability;
 use std::sync::Weak;
 
 pub(super) async fn consume(state: Weak<ServerState>, mut requests: mpsc::UnboundedReceiver<WorkerRequest>) {
@@ -66,9 +67,9 @@ async fn check_worker_permission(state: &ServerState, source: &SharedWorker) -> 
     }
     let project = source.lock().expect("worker lock").project_worker;
     let allowed = if project {
-        crate::cli::server_computer_use_commands::running_permission(state, &id)
+        crate::cli::server_computer_use_commands::running_permission(state, &id, SessionCapability::ComputerUse)
     } else {
-        crate::cli::server_command_handlers::check_remote_input(state, source).await
+        crate::cli::server_command_handlers::check_remote_input(state, source, SessionCapability::ComputerUse).await
     }
     .map_err(|e| io::Error::other(e.to_utf8_lossy().to_string()))?;
     Ok(JsValue::Bool(allowed))

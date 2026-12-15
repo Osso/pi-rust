@@ -11,9 +11,7 @@ use crate::cli::server_command::{
     Attachment, AttachmentMode, Client, CommandContext, CrashedSession, PROTOCOL_VERSION, ServerSessionSummary,
     ServerState, SharedClient, SharedWorker, Subscription, Worker,
 };
-use crate::cli::server_computer_use_commands::dispatch_local_computer_use_admin;
 use crate::cli::server_devices::dispatch_device_admin;
-use crate::cli::server_local_network_commands::dispatch_local_local_network_admin;
 use crate::cli::server_move_folder::is_directory;
 use crate::cli::server_move_source::handle_move_session;
 use crate::cli::server_move_target::handle_move_session_receive;
@@ -27,6 +25,7 @@ use crate::cli::server_restore::{
 use crate::cli::server_session_admin::{
     handle_archive_session, handle_list_archived_sessions, handle_rename_session, handle_unarchive_session,
 };
+use crate::cli::server_session_flag_commands::dispatch_local_session_flag_admin;
 use crate::cli::server_worker::{
     MappedLaunch, control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_summaries,
     session_summary_for_id, start_worker, write_worker_line,
@@ -80,8 +79,7 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
         return;
     }
     if project_move::dispatch(&context).await
-        || dispatch_local_computer_use_admin(&context)
-        || dispatch_local_local_network_admin(&context).await
+        || dispatch_local_session_flag_admin(&context).await
         || project_quotas::dispatch(&context).await
     {
         return;

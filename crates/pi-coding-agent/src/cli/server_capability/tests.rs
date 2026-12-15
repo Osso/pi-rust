@@ -1,7 +1,7 @@
 use super::*;
 use crate::cli::server_capability_cli::{key_fingerprint, parse_sign_args, request_token};
 use crate::core::runtime_process::read_process_identity;
-use crate::core::session_control_db::{archive_session, register_server_session, with_control_db};
+use crate::core::session_control_db::{SessionCapability, archive_session, register_server_session, with_control_db};
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -12,6 +12,7 @@ struct Fixture {
     db: JsString,
     name: String,
     allowed: Arc<AtomicBool>,
+    browser: Arc<AtomicBool>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -38,8 +39,14 @@ fn fixture(attested: bool) -> Fixture {
         Arc::new(Vec::new)
     };
     let allowed = Arc::new(AtomicBool::new(true));
-    let flag = Arc::clone(&allowed);
-    let permission: Permission = Arc::new(move |session: JsString| {
+    let browser = Arc::new(AtomicBool::new(true));
+    let (computer_use_flag, browser_flag) = (Arc::clone(&allowed), Arc::clone(&browser));
+    let permission: Permission = Arc::new(move |session: JsString, capability: SessionCapability| {
+        let flag = match capability {
+            SessionCapability::ComputerUse => &computer_use_flag,
+            SessionCapability::BrowserUse => &browser_flag,
+            other => panic!("the signer never asks for {other:?}"),
+        };
         let allowed = flag.load(Ordering::SeqCst) && session == "root";
         Box::pin(async move { Ok(allowed) })
     });
@@ -60,6 +67,7 @@ fn fixture(attested: bool) -> Fixture {
         db,
         name,
         allowed,
+        browser,
         task,
     }
 }
@@ -140,15 +148,40 @@ async fn each_token_has_a_fresh_nonce() {
 }
 
 #[tokio::test]
-async fn session_without_computer_use_gets_not_allowed_and_no_token() {
+async fn niri_follows_computer_use_and_browser_follows_browser_use() {
     let fixture = fixture(true);
+    let niri = || sign(&fixture, "niri", json!({"action":"focus-window"}));
+    let browser = || sign(&fixture, "browser", browser_op());
+
     fixture.allowed.store(false, Ordering::SeqCst);
-    let reply = sign(&fixture, "browser", browser_op()).await;
-    assert_eq!(reply["status"], "error");
-    assert_eq!(reply["code"], "not_allowed");
+    let reply = niri().await;
+    assert_eq!(
+        (&reply["status"], &reply["code"], &reply["message"]),
+        (
+            &json!("error"),
+            &json!("not_allowed"),
+            &json!("Computer use is off for session root")
+        )
+    );
     assert!(reply.get("token").is_none());
+    assert_eq!(browser().await["status"], "ok", "computer use does not gate browser");
+
     fixture.allowed.store(true, Ordering::SeqCst);
-    assert_eq!(sign(&fixture, "browser", browser_op()).await["status"], "ok");
+    fixture.browser.store(false, Ordering::SeqCst);
+    let reply = browser().await;
+    assert_eq!(
+        (&reply["status"], &reply["code"], &reply["message"]),
+        (
+            &json!("error"),
+            &json!("not_allowed"),
+            &json!("Browser use is off for session root")
+        )
+    );
+    assert!(reply.get("token").is_none());
+    assert_eq!(niri().await["status"], "ok", "browser use does not gate niri");
+
+    fixture.browser.store(true, Ordering::SeqCst);
+    assert_eq!(browser().await["status"], "ok");
 }
 
 #[tokio::test]

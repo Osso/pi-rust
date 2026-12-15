@@ -1,5 +1,5 @@
-//! Per-session capability flags: a row in the capability's table means on. Computer use and
-//! local network access share every storage rule; only the table differs.
+//! Per-session capability flags: a row in the capability's table means on. Computer use, local
+//! network, browser use and WARP access share every storage rule; only the table differs.
 
 use super::metadata_writes::assert_session_metadata_identity;
 use super::*;
@@ -9,14 +9,44 @@ use super::*;
 pub enum SessionCapability {
     ComputerUse,
     LocalNetwork,
+    BrowserUse,
+    WarpAccess,
 }
 
 impl SessionCapability {
-    pub fn table(self) -> &'static str {
+    pub const ALL: [SessionCapability; 4] = [
+        SessionCapability::ComputerUse,
+        SessionCapability::LocalNetwork,
+        SessionCapability::BrowserUse,
+        SessionCapability::WarpAccess,
+    ];
+
+    /// The flag's name in commands (`set_<name>`, `list_<name>`) and its table (`session_<name>`).
+    pub fn name(self) -> &'static str {
         match self {
-            SessionCapability::ComputerUse => "session_computer_use",
-            SessionCapability::LocalNetwork => "session_local_network",
+            SessionCapability::ComputerUse => "computer_use",
+            SessionCapability::LocalNetwork => "local_network",
+            SessionCapability::BrowserUse => "browser_use",
+            SessionCapability::WarpAccess => "warp_access",
         }
+    }
+
+    /// The flag's field in session summaries and attestation replies.
+    pub fn field(self) -> &'static str {
+        match self {
+            SessionCapability::ComputerUse => "computerUse",
+            SessionCapability::LocalNetwork => "localNetwork",
+            SessionCapability::BrowserUse => "browserUse",
+            SessionCapability::WarpAccess => "warpAccess",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<SessionCapability> {
+        SessionCapability::ALL.into_iter().find(|flag| flag.name() == name)
+    }
+
+    pub fn table(self) -> String {
+        format!("session_{}", self.name())
     }
 }
 
@@ -158,11 +188,6 @@ pub fn list_session_capability(
     })
 }
 
-/// A session whose own computer use flag is on.
-pub type SessionComputerUse = SessionCapabilityRow;
-/// A session whose own local network flag is on.
-pub type SessionLocalNetwork = SessionCapabilityRow;
-
 pub fn write_session_computer_use(
     control_db_path: impl Into<JsString>,
     session_path: impl Into<JsString>,
@@ -178,69 +203,9 @@ pub fn write_session_computer_use(
     )
 }
 
-pub fn write_project_computer_use(
-    path: &JsString,
-    file: &JsString,
-    id: &JsString,
-    enabled: bool,
-) -> Result<(), ControlDbError> {
-    write_project_capability(path, SessionCapability::ComputerUse, file, id, enabled)
-}
-
-pub fn move_project_computer_use(path: &JsString, file: &JsString, id: &JsString) -> Result<(), ControlDbError> {
-    move_project_capability(path, SessionCapability::ComputerUse, file, id)
-}
-
 pub fn read_session_computer_use(
     control_db_path: impl Into<JsString>,
     session_path: impl Into<JsString>,
 ) -> Result<bool, ControlDbError> {
     read_session_capability(control_db_path, SessionCapability::ComputerUse, session_path)
-}
-
-pub fn list_session_computer_use(
-    control_db_path: impl Into<JsString>,
-) -> Result<Vec<SessionComputerUse>, ControlDbError> {
-    list_session_capability(control_db_path, SessionCapability::ComputerUse)
-}
-
-pub fn write_session_local_network(
-    control_db_path: impl Into<JsString>,
-    session_path: impl Into<JsString>,
-    session_id: impl Into<JsString>,
-    enabled: bool,
-) -> Result<(), ControlDbError> {
-    write_session_capability(
-        control_db_path,
-        SessionCapability::LocalNetwork,
-        session_path,
-        session_id,
-        enabled,
-    )
-}
-
-pub fn write_project_local_network(
-    path: &JsString,
-    file: &JsString,
-    id: &JsString,
-    enabled: bool,
-) -> Result<(), ControlDbError> {
-    write_project_capability(path, SessionCapability::LocalNetwork, file, id, enabled)
-}
-
-pub fn move_project_local_network(path: &JsString, file: &JsString, id: &JsString) -> Result<(), ControlDbError> {
-    move_project_capability(path, SessionCapability::LocalNetwork, file, id)
-}
-
-pub fn read_session_local_network(
-    control_db_path: impl Into<JsString>,
-    session_path: impl Into<JsString>,
-) -> Result<bool, ControlDbError> {
-    read_session_capability(control_db_path, SessionCapability::LocalNetwork, session_path)
-}
-
-pub fn list_session_local_network(
-    control_db_path: impl Into<JsString>,
-) -> Result<Vec<SessionLocalNetwork>, ControlDbError> {
-    list_session_capability(control_db_path, SessionCapability::LocalNetwork)
 }

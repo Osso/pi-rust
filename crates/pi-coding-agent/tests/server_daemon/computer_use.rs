@@ -18,6 +18,36 @@ async fn managed_project_origin_needs_flag_and_grant_for_remote_input() {
 
 type Client = tokio::io::BufReader<UnixStream>;
 
+/// A target asks the origin per capability: browser use and computer use are separate flags.
+#[tokio::test]
+async fn origin_answers_browser_use_and_computer_use_separately_for_a_granted_target() {
+    use sha2::Digest;
+    let hub = RealDaemonFixture::new();
+    let target = RealDaemonFixture::new();
+    let (mut server, mut client, origin) = start_origin(&hub, false).await;
+    let (mut spoke, mut local) = start_target(&hub, &target, &mut client).await;
+    let id = origin["sessionId"].as_str().unwrap();
+    let grant = json!({"type":"grant_remote_execution","hostId":"origin","sessionId":id,"id":"grant"});
+    daemon_data(daemon_request(&mut local, grant).await);
+    let held = pi_coding_agent::cli::server_remote_grants::RemoteGrantStore::new(hub.path("agent"));
+    let token = held.read_held_remote_grant(id, &"target".into()).unwrap().unwrap();
+    let hash = format!("{:x}", sha2::Sha256::digest(token.to_utf8_lossy().as_bytes()));
+    let check = |capability: &str| json!({"id":"check","type":"check_remote_computer_use","sessionId":id,"grantorHostId":"target","grantHash":hash,"capability":capability});
+    for (computer_use, browser_use) in [(false, false), (true, false), (false, true), (true, true)] {
+        daemon_data(daemon_request(&mut client, set_computer_use(id, computer_use)).await);
+        let browser = json!({"id":"set","type":"set_browser_use","sessionId":id,"enabled":browser_use});
+        daemon_data(daemon_request(&mut client, browser).await);
+        let computer = daemon_data(daemon_request(&mut client, check("computer_use")).await);
+        assert_eq!(computer, json!({"enabled":computer_use}), "browser={browser_use}");
+        let browser = daemon_data(daemon_request(&mut client, check("browser_use")).await);
+        assert_eq!(browser, json!({"enabled":browser_use}), "computer={computer_use}");
+    }
+    let other = daemon_request(&mut client, check("local_network")).await;
+    assert_eq!(other["error"]["code"], "invalid_request", "{other}");
+    target.stop(&mut spoke).await;
+    hub.stop(&mut server).await;
+}
+
 async fn check_permissions(project: bool) {
     let hub = RealDaemonFixture::new();
     let target = RealDaemonFixture::new();

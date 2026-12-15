@@ -284,20 +284,10 @@ async fn reopen_project_file(
         && relative.file_stem().and_then(|s| s.to_str()) == Some(encode_node_utf8(session_id).as_str())
     {
         let db = control_db_path().map_err(|e| e.message().clone())?;
-        crate::core::session_control_db::move_project_capability(
-            &db,
-            crate::core::session_control_db::SessionCapability::ComputerUse,
-            file,
-            session_id,
-        )
-        .map_err(|e| e.message().clone())?;
-        crate::core::session_control_db::move_project_capability(
-            &db,
-            crate::core::session_control_db::SessionCapability::LocalNetwork,
-            file,
-            session_id,
-        )
-        .map_err(|e| e.message().clone())?;
+        for flag in crate::core::session_control_db::SessionCapability::ALL {
+            crate::core::session_control_db::move_project_capability(&db, flag, file, session_id)
+                .map_err(|e| e.message().clone())?;
+        }
     }
     let name = crate::cli::server_restore::project_name(session_id)?;
     let worker = crate::cli::server_worker::start_project_worker(state, cwd.clone(), name, Some(file))?;

@@ -46,7 +46,6 @@ pub mod server_list_directory;
 pub mod server_load;
 #[cfg(target_os = "linux")]
 mod server_local_network;
-mod server_local_network_commands;
 pub mod server_logins;
 pub mod server_move_folder;
 pub mod server_move_source;
@@ -60,6 +59,7 @@ pub mod server_remote_grants;
 pub mod server_restore;
 pub mod server_session_admin;
 pub mod server_session_agents;
+mod server_session_flag_commands;
 #[cfg(target_os = "linux")]
 mod server_session_grants;
 pub mod server_spoke_link;
