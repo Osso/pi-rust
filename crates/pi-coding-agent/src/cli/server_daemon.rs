@@ -123,13 +123,13 @@ pub async fn handle_server_command(
     if args.first().map(String::as_str) != Some("server") {
         return None;
     }
-    let result = match args.get(1).map(String::as_str) {
-        None if args.len() == 1 => run_server(find_bind_worker).await,
-        Some("--stdio" | "--link") if args.len() == 2 => match socket_path() {
-            Ok(path) => run_stdio_connector(&path).await,
-            Err(error) => Err(JsString::from(error.to_string())),
-        },
-        _ => Err(JsString::from("Usage: pi server [--stdio|--link]")),
+    #[cfg(target_os = "linux")]
+    let capability = super::server_capability_cli::run(args).await;
+    #[cfg(not(target_os = "linux"))]
+    let capability = None;
+    let result = match capability {
+        Some(result) => result,
+        None => run_server_mode(args, find_bind_worker).await,
     };
     match result {
         Ok(()) => Some(0),
@@ -137,6 +137,20 @@ pub async fn handle_server_command(
             eprintln!("pi server: {}", encode_node_utf8(&error));
             Some(1)
         }
+    }
+}
+
+async fn run_server_mode(
+    args: &[String],
+    find_bind_worker: impl FnOnce() -> io::Result<PathBuf>,
+) -> Result<(), JsString> {
+    match args.get(1).map(String::as_str) {
+        None if args.len() == 1 => run_server(find_bind_worker).await,
+        Some("--stdio" | "--link") if args.len() == 2 => match socket_path() {
+            Ok(path) => run_stdio_connector(&path).await,
+            Err(error) => Err(JsString::from(error.to_string())),
+        },
+        _ => Err(JsString::from("Usage: pi server [--stdio|--link]")),
     }
 }
 

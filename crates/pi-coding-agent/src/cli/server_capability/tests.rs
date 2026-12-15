@@ -1,0 +1,220 @@
+use super::*;
+use crate::cli::server_capability_cli::{key_fingerprint, parse_sign_args, request_token};
+use crate::core::runtime_process::read_process_identity;
+use crate::core::session_control_db::{archive_session, register_server_session, with_control_db};
+use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    db: JsString,
+    name: String,
+    allowed: Arc<AtomicBool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// A signer that attests this test process as session `root` when `attested`.
+fn fixture(attested: bool) -> Fixture {
+    let dir = tempfile::tempdir().unwrap();
+    let db = JsString::from(dir.path().join("control.sqlite").to_str().unwrap());
+    with_control_db(&db, |conn| {
+        conn.execute("INSERT INTO session_metadata (session_path,id,cwd,name,root_ref,created_at,modified_at,message_count,first_message,updated_at) VALUES ('/root.jsonl','root','/tmp','Fix login','test-host/root','now','now',0,'','now')", [])?;
+        Ok(())
+    })
+    .unwrap();
+    register_server_session(&db, &"/root.jsonl".into(), None, false, None).unwrap();
+    let identity = read_process_identity(std::process::id()).unwrap();
+    let workers: WorkerSnapshot = if attested {
+        Arc::new(move || vec![(identity.clone(), JsString::from("root"))])
+    } else {
+        Arc::new(Vec::new)
+    };
+    let allowed = Arc::new(AtomicBool::new(true));
+    let flag = Arc::clone(&allowed);
+    let permission: Permission = Arc::new(move |session: JsString| {
+        let allowed = flag.load(Ordering::SeqCst) && session == "root";
+        Box::pin(async move { Ok(allowed) })
+    });
+    let signer = Signer {
+        key: CapabilityKey::load(&dir.path().join("capability-signing.key")).unwrap(),
+        host: "test-host".into(),
+        db: db.clone(),
+        workers,
+        permission,
+    };
+    let name = format!(
+        "pi-capability-test-{}",
+        pi_ai::utils::random_uuid::random_uuid().unwrap()
+    );
+    let task = tokio::spawn(serve(bind_listener(&name).unwrap(), Arc::new(signer)));
+    Fixture {
+        _dir: dir,
+        db,
+        name,
+        allowed,
+        task,
+    }
+}
+
+fn picker_op() -> Value {
+    json!({"instance":"main","tab":"7","target":"input#password","origin":"https://example.com","field":"password"})
+}
+
+async fn sign(fixture: &Fixture, verifier: &str, op: Value) -> Value {
+    let frame = json!({"type":"sign","verifier":verifier,"op":op});
+    super::super::server_capability_cli::call(&fixture.name, &frame)
+        .await
+        .unwrap()
+}
+
+/// The payload of `token` after checking its signature with `public_key` (standard base64).
+fn verified_payload(token: &str, public_key: &str) -> Value {
+    let parts = token.split('.').collect::<Vec<_>>();
+    assert_eq!(parts.len(), 3);
+    assert_eq!(parts[0], "pcap1");
+    let payload = URL_SAFE_NO_PAD.decode(parts[1]).unwrap();
+    let signature = URL_SAFE_NO_PAD.decode(parts[2]).unwrap();
+    let signed = [b"pi-capability-v1\n".as_slice(), &payload].concat();
+    UnparsedPublicKey::new(&ED25519, STANDARD.decode(public_key).unwrap())
+        .verify(&signed, &signature)
+        .expect("token signature verifies with the server public key");
+    serde_json::from_slice(&payload).unwrap()
+}
+
+#[tokio::test]
+async fn signed_picker_token_names_the_attested_session_and_verifies_with_the_public_key() {
+    let fixture = fixture(true);
+    let key = super::super::server_capability_cli::call(&fixture.name, &json!({"type":"public_key"}))
+        .await
+        .unwrap();
+    assert_eq!(key["status"], "ok");
+    assert_eq!(key["algorithm"], "ed25519");
+    assert_eq!(key["host"], "test-host");
+    let public_key = key["publicKey"].as_str().unwrap();
+    let raw = STANDARD.decode(public_key).unwrap();
+    assert_eq!(raw.len(), 32);
+    let fingerprint = key["fingerprint"].as_str().unwrap();
+    assert_eq!(fingerprint, super::super::server_capability_token::fingerprint(&raw));
+    assert!(fingerprint.starts_with("SHA256:") && fingerprint.len() == 7 + 43);
+
+    let reply = sign(&fixture, "browser", picker_op()).await;
+    assert_eq!(reply["status"], "ok");
+    let payload = verified_payload(reply["token"].as_str().unwrap(), public_key);
+    let issued = payload["issuedAtMs"].as_u64().unwrap();
+    assert_eq!(payload["expiresAtMs"].as_u64().unwrap(), issued + 60_000);
+    let nonce = URL_SAFE_NO_PAD.decode(payload["nonce"].as_str().unwrap()).unwrap();
+    assert_eq!(nonce.len(), 16);
+    let expected = json!({
+        "v":1,"host":"test-host","fingerprint":fingerprint,"verifier":"browser","capability":"picker",
+        "sessionId":"root","sessionName":"Fix login","rootRef":"test-host/root","op":picker_op(),
+        "nonce":payload["nonce"],"issuedAtMs":issued,"expiresAtMs":issued + 60_000
+    });
+    assert_eq!(payload, expected);
+
+    let niri = sign(&fixture, "niri", json!({"action":"focus-window","window":"12"})).await;
+    let payload = verified_payload(niri["token"].as_str().unwrap(), public_key);
+    assert_eq!(payload["capability"], "computer-use");
+    assert_eq!(payload["op"], json!({"action":"focus-window","window":"12"}));
+}
+
+#[tokio::test]
+async fn each_token_has_a_fresh_nonce() {
+    let fixture = fixture(true);
+    let first = sign(&fixture, "browser", picker_op()).await;
+    let second = sign(&fixture, "browser", picker_op()).await;
+    let nonce = |reply: &Value| {
+        let payload = reply["token"].as_str().unwrap().split('.').nth(1).unwrap().to_owned();
+        serde_json::from_slice::<Value>(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()["nonce"].clone()
+    };
+    assert_ne!(nonce(&first), nonce(&second));
+}
+
+#[tokio::test]
+async fn session_without_computer_use_gets_not_allowed_and_no_token() {
+    let fixture = fixture(true);
+    fixture.allowed.store(false, Ordering::SeqCst);
+    let reply = sign(&fixture, "browser", picker_op()).await;
+    assert_eq!(reply["status"], "error");
+    assert_eq!(reply["code"], "not_allowed");
+    assert!(reply.get("token").is_none());
+    fixture.allowed.store(true, Ordering::SeqCst);
+    assert_eq!(sign(&fixture, "browser", picker_op()).await["status"], "ok");
+}
+
+#[tokio::test]
+async fn unattested_or_archived_requester_gets_unknown_session() {
+    let unattested = fixture(false);
+    let reply = sign(&unattested, "browser", picker_op()).await;
+    assert_eq!(
+        (reply["status"].as_str(), reply["code"].as_str()),
+        (Some("error"), Some("unknown_session"))
+    );
+    assert!(reply.get("token").is_none());
+
+    let archived = fixture(true);
+    archive_session(archived.db.clone(), "/root.jsonl").unwrap();
+    assert_eq!(sign(&archived, "browser", picker_op()).await["code"], "unknown_session");
+}
+
+#[tokio::test]
+async fn malformed_sign_requests_get_invalid_request() {
+    let fixture = fixture(true);
+    let mut missing = picker_op();
+    missing.as_object_mut().unwrap().remove("origin");
+    let mut empty = picker_op();
+    empty["field"] = json!("");
+    let mut number = picker_op();
+    number["tab"] = json!(7);
+    let many = Value::Object((0..17).map(|i| (format!("k{i}"), json!("v"))).collect());
+    for (verifier, op) in [
+        ("browser", missing),
+        ("browser", empty),
+        ("browser", number),
+        ("niri", json!({"window":"1"})),
+        ("niri", many),
+        ("gnome", json!({"action":"x"})),
+    ] {
+        let reply = sign(&fixture, verifier, op.clone()).await;
+        assert_eq!(reply["code"], "invalid_request", "{verifier} {op}");
+        assert!(reply.get("token").is_none());
+    }
+    for frame in [json!({"type":"sign","verifier":"niri"}), json!({"type":"other"})] {
+        let reply = super::super::server_capability_cli::call(&fixture.name, &frame)
+            .await
+            .unwrap();
+        assert_eq!(reply["code"], "invalid_request");
+    }
+}
+
+#[tokio::test]
+async fn cli_prints_the_fingerprint_lines_and_a_token() {
+    let fixture = fixture(true);
+    let lines = key_fingerprint(&fixture.name).await.unwrap();
+    let lines = lines.lines().collect::<Vec<_>>();
+    assert_eq!(lines.len(), 2);
+    let key_line = lines[1].split(' ').collect::<Vec<_>>();
+    assert_eq!((key_line[0], key_line[2]), ("ed25519", "test-host"));
+    let raw = STANDARD.decode(key_line[1]).unwrap();
+    assert_eq!(lines[0], super::super::server_capability_token::fingerprint(&raw));
+
+    let args = ["--verifier", "niri", "--op", "action=send-keys", "--op", "text=a=b"].map(String::from);
+    let (verifier, op) = parse_sign_args(&args).unwrap();
+    let token = request_token(&fixture.name, &verifier, op).await.unwrap();
+    let payload = verified_payload(&token, key_line[1]);
+    assert_eq!(payload["op"], json!({"action":"send-keys","text":"a=b"}));
+
+    fixture.allowed.store(false, Ordering::SeqCst);
+    let (verifier, op) = parse_sign_args(&args).unwrap();
+    let error = request_token(&fixture.name, &verifier, op).await.unwrap_err();
+    assert!(error.starts_with("not_allowed: "), "{error}");
+    assert!(parse_sign_args(&["--op".into(), "action".into()]).is_err());
+    assert!(parse_sign_args(&["--op".into(), "action=x".into()]).is_err());
+}

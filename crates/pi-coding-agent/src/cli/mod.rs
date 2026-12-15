@@ -20,6 +20,12 @@ mod server_approve;
 #[cfg(target_os = "linux")]
 mod server_attest;
 mod server_authsudo_proof;
+#[cfg(target_os = "linux")]
+mod server_capability;
+#[cfg(target_os = "linux")]
+mod server_capability_cli;
+#[cfg(target_os = "linux")]
+mod server_capability_token;
 pub mod server_command;
 pub mod server_command_handlers;
 mod server_computer_use_commands;

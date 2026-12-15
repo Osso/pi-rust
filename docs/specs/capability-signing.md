@@ -7,11 +7,8 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 ### Keys
 - [ ] pi server has one Ed25519 signing key pair. The private key never leaves the pi server process: it is never given to a worker, a tool process, an environment variable, a reply or a log.
 - [ ] Per-session keys are not part of the verifier contract. pi server knows the requesting session from its own process registry (see Identity) and names it inside the signed payload, so a per-session key adds no fact a verifier can check: both keys would be held by the same process. Verifiers keep no per-session state.
-- [ ] Key storage is one swappable source (`KeySource`). The wire contract does not depend on it. **OPEN (user decision pending):**
-  1. Memory only: a new key at each pi server start, never on disk. Verifiers must pin the new fingerprint after each restart or deploy. Meets "never in a file readable by tools". **Implemented now.**
-  2. File `~/.local/state/pi/capability-signing.key`, mode 0600: a stable fingerprint. An unsandboxed tool process runs as the same uid and can read the file and forge tokens.
-  3. Key held by a root or system-user service (authd or secrets-broker) and released only to the verified pi server: stable and not readable by tools; needs work in those projects.
-- [ ] Rotation: a new key replaces the old one at once (with storage 1, at each start; with 2 or 3, when the stored key is deleted). Old tokens then fail verification. A verifier shows an unknown fingerprint to the user for a new approval; it never trusts it on its own.
+- [x] Key storage (user decision 2026-12-15): file `capability-signing.key` in the Pi state root (`~/.local/state/pi/` of the server user's real home, outside any project sandbox bind). It contains a PKCS#8 v1 Ed25519 document with mode 0600, and the server creates it with mode 0600 (directory 0700) when it is missing. The key survives restarts, so the fingerprint stays stable. A file that is not a regular file, does not have mode exactly 0600 or does not parse fails capability signing with an explicit error on stderr. pi server never replaces or regenerates over an existing file. Storage is one source (`CapabilityKey::load`), and the wire contract does not depend on it. **Accepted risk until the Secrets Broker phase:** an unsandboxed tool process runs as the same uid, so it can read this file and forge tokens. Tests: `server_capability_token::tests::key_file_is_created_0600_and_reloads_with_the_same_fingerprint`, `server_capability_token::tests::corrupt_or_exposed_key_file_fails_and_is_kept`.
+- [ ] Rotation: the user deletes the key file and restarts pi server, which creates a new key. Old tokens then fail verification. A verifier shows an unknown fingerprint to the user for a new approval; it never trusts it on its own.
 
 ### Public key and fingerprint
 - [ ] Fingerprint = `SHA256:` + unpadded standard base64 of SHA-256 over the 32 raw public key bytes (the OpenSSH format), for example `SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU`.
@@ -53,7 +50,7 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 - `crates/pi-coding-agent/src/cli/server_capability/tests.rs` (to be written)
 
 ## Known gaps (current cycle)
-- [ ] Key storage decision (see Keys).
+- [ ] Follow-up phase: move the signing key into Secrets Broker once pi server can read secrets at startup. That closes the same-uid read risk of the key file.
 - [ ] Tools in a bwrap sandbox with a private network namespace cannot reach the abstract socket.
 - [ ] niri and Browser adopt the verifier rules and remove the `PI_COMPUTER_USE` and `/proc` checks (other projects).
 
