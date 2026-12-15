@@ -114,3 +114,46 @@ async fn queued_question_is_listed_and_answerable_after_daemon_restart() {
     drop(client);
     fixture.stop(&mut server).await;
 }
+
+/// Appends one assistant `ask_questions` call and its queued result, both stamped `timestamp`.
+fn append_queued_question(path: &std::path::Path, parent: &str, request: &str, question: &str, timestamp: &str) {
+    use std::io::Write;
+    let millis = pi_js_compat::date::date_parse_millis(timestamp).unwrap();
+    let arguments = json!({"blocking":false,"questions":[{"question":question}]});
+    let call = json!({"type":"message","id":format!("{request}-call"),"parentId":parent,"timestamp":timestamp,"message":{
+        "role":"assistant","content":[{"type":"toolCall","id":request,"name":"ask_questions","arguments":arguments}],
+        "api":"openai-completions","provider":"demo","model":"demo-model",
+        "usage":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":2,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},
+        "stopReason":"toolUse","timestamp":millis}});
+    let result = json!({"type":"message","id":format!("{request}-result"),"parentId":format!("{request}-call"),"timestamp":timestamp,"message":{
+        "role":"toolResult","toolCallId":request,"toolName":"ask_questions",
+        "content":[{"type":"text","text":format!("Questions queued (request {request}). Continue independent work; answers will arrive in your inbox.")}],
+        "details":{"blocking":false,"queued":true,"requestId":request,"questions":[{"question":question}],"answers":{},"cancelled":false},
+        "isError":false,"timestamp":millis}});
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    writeln!(file, "{call}\n{result}").unwrap();
+}
+
+#[tokio::test]
+async fn restored_session_reopens_only_questions_queued_within_the_mailbox_retention_window() {
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("question-window");
+    append_queued_question(
+        &path,
+        "second",
+        "stale-question",
+        "Still relevant?",
+        "2026-01-01T00:00:00.000Z",
+    );
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    append_queued_question(&path, "stale-question-result", "fresh-question", QUESTION, &now);
+    let owned = json!([{"sessionId":"question-window","cwd":fixture.path("work")}]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), owned.to_string()).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let fresh = wait_for_listed_question(&mut client, "fresh-question").await;
+    assert_eq!(fresh["sessionId"], "question-window");
+    let list = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_questions"})).await);
+    assert_eq!(list["questions"].as_array().unwrap().len(), 1, "{list}");
+    drop(client);
+    fixture.stop(&mut server).await;
+}

@@ -4,6 +4,7 @@ use super::execution::{is_question_request_queued, queue_question_request, resol
 use super::inbox::has_undelivered_reply;
 use super::*;
 use crate::core::runtime_mailbox_transcript::accepted_mailbox_message_ids;
+use crate::core::session_control_db::is_mailbox_message_expired;
 use crate::core::session_manager::SessionEntry;
 
 struct QueuedQuestion {
@@ -11,20 +12,23 @@ struct QueuedQuestion {
     params: JsValue,
 }
 
-/// Queues again each nonblocking question of this session that has no live delivery in this
-/// process, no reply in the transcript and no reply waiting in the mailbox.
+/// Queues again each nonblocking question of this session queued within the mailbox retention
+/// window that has no live delivery in this process, no reply in the transcript and no reply
+/// waiting in the mailbox. Older questions stay closed.
 pub fn reopen_queued_questions(context: &ExtensionContext) -> Result<(), CallbackError> {
     let manager = context
         .session_manager()
         .map_err(|error| CallbackError::new(error.message))?;
+    let session_id = manager.get_session_id();
     let entries = manager.get_entries();
+    let now = pi_js_compat::date::js_now_millis();
     let answered = accepted_mailbox_message_ids(&entries);
     let unanswered: Vec<_> = entries
         .iter()
+        .filter(|entry| !is_mailbox_message_expired(entry.timestamp(), now))
         .filter_map(read_queued_question)
         .filter(|question| {
-            !is_question_request_queued(&question.request)
-                && !answered.contains(&(JsString::from(QUEUED_ANSWER_MESSAGE_ID_PREFIX) + &question.request))
+            !is_question_request_queued(&question.request) && !has_reply(&answered, &session_id, &question.request)
         })
         .collect();
     if unanswered.is_empty() {
@@ -50,6 +54,14 @@ pub fn reopen_queued_questions(context: &ExtensionContext) -> Result<(), Callbac
         );
     }
     Ok(())
+}
+
+/// True when the transcript accepted the inbox reply, or the Supervisor reply that reached the
+/// transcript after the asking process ended.
+fn has_reply(accepted: &std::collections::HashSet<JsString>, session_id: &JsString, request: &JsString) -> bool {
+    let supervisor_reply = js_format!("supervisor_response:{}:main:{}:", session_id, request);
+    accepted.contains(&(JsString::from(QUEUED_ANSWER_MESSAGE_ID_PREFIX) + request))
+        || accepted.iter().any(|id| id.starts_with(&supervisor_reply))
 }
 
 /// Reads the parameters back from a queued `ask_questions` tool result.
