@@ -36,6 +36,7 @@ pub(super) async fn register_ready_worker(
     resume_session_id: Option<&JsString>,
     identity: ServerSessionIdentity<'_>,
 ) -> Result<JsString, JsString> {
+    bind_request_queue(state, worker);
     let session_id = verify_worker_start(worker, resume_session_id).await?;
     let (path, tool_session, project) = {
         let worker = worker.lock().expect("worker state lock");
@@ -165,12 +166,24 @@ pub(super) async fn install_started_worker(
     Ok(())
 }
 
+/// Every daemon worker reaches the daemon over its pipe, at least for hub traffic.
+fn bind_request_queue(state: &ServerState, worker: &SharedWorker) {
+    let queue = crate::cli::server_command::WorkerRequestQueue::bind(state, worker, false);
+    let mut row = worker.lock().expect("worker state lock");
+    if row.request_queue.is_none() {
+        row.request_queue = queue;
+    }
+}
+
 pub(super) async fn verify_worker_start(
     worker: &SharedWorker,
     resume_session_id: Option<&JsString>,
 ) -> Result<JsString, JsString> {
-    if worker.lock().expect("worker state lock").request_queue.is_some() {
-        let bound = rpc_command_until_exit(worker, rpc_command_frame("bind_computer_use")).await?;
+    let computer_use = (worker.lock().expect("worker state lock").request_queue.as_ref()).map(|q| q.computer_use);
+    if let Some(computer_use) = computer_use {
+        let mut bind = rpc_command_frame("bind_worker_pipe");
+        bind.insert("computerUse".into(), JsValue::Bool(computer_use));
+        let bound = rpc_command_until_exit(worker, bind).await?;
         if bound["success"].as_bool() != Some(true) {
             return Err(worker_startup_error(&bound));
         }

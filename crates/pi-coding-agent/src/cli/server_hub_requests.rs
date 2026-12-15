@@ -133,17 +133,36 @@ fn send_local_hub_requests(
     })
 }
 
+fn link_channel_frame(kind: &str, id: &JsString, frame: Option<JsValue>) -> JsValue {
+    let mut envelope = JsObject::new();
+    envelope.insert("type".into(), JsValue::String(kind.into()));
+    envelope.insert("channel".into(), JsValue::String(id.clone()));
+    if let Some(frame) = frame {
+        envelope.insert("frame".into(), frame);
+    }
+    JsValue::Object(envelope)
+}
+
 struct PendingLinkRequest {
     frame: JsObject,
     sender: oneshot::Sender<JsValue>,
 }
 
+/// A worker hub channel carried by the spoke link; `closed` runs when the link ends.
+struct LinkChannel {
+    send: ClientSend,
+    closed: Box<dyn FnOnce() + Send>,
+}
+
 /// The spoke-side request path. A new link can replace the writer while pending calls remain tied to the old link.
+/// It also carries the workers' hub channels: `link_channel` frames out, `link_channel_frame` frames back.
 #[derive(Default)]
 pub struct LinkRequester {
     write: Mutex<Option<ClientSend>>,
     pending: Mutex<HashMap<JsString, PendingLinkRequest>>,
     next: AtomicU64,
+    /// Locked after `write` whenever both are held, so a channel never outlives the link it opened on.
+    channels: Mutex<HashMap<JsString, LinkChannel>>,
 }
 
 impl LinkRequester {
@@ -157,11 +176,82 @@ impl LinkRequester {
     }
 
     pub fn close(&self) {
-        *self.write.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        let channels = {
+            let mut write = self.write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            *write = None;
+            std::mem::take(&mut *self.channels.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+        };
         let pending = std::mem::take(&mut *self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         for request in pending.into_values() {
             let response = offline_response(&request.frame, "The link to the hub closed");
             let _ = request.sender.send(response);
+        }
+        for channel in channels.into_values() {
+            (channel.closed)();
+        }
+    }
+
+    /// Opens a worker hub channel on the live link; false while the link is down.
+    pub fn open_channel(&self, id: JsString, send: ClientSend, closed: impl FnOnce() + Send + 'static) -> bool {
+        let write = self.write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if write.is_none() {
+            return false;
+        }
+        let channel = LinkChannel {
+            send,
+            closed: Box::new(closed),
+        };
+        self.channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id, channel);
+        true
+    }
+
+    /// Sends one hub frame on an open channel; false once the channel or its link is gone.
+    pub fn send_channel(&self, id: &JsString, frame: JsObject) -> bool {
+        let write = self.write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let open = self
+            .channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains_key(id);
+        let Some(write) = write.as_ref().filter(|_| open) else {
+            return false;
+        };
+        write(link_channel_frame("link_channel", id, Some(JsValue::Object(frame))));
+        true
+    }
+
+    /// Ends a channel the worker closed; the hub releases its client and attachments.
+    pub fn close_channel(&self, id: &JsString) {
+        let write = self.write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let removed = self
+            .channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(id);
+        if let (Some(_), Some(write)) = (removed, write.as_ref()) {
+            write(link_channel_frame("link_channel_close", id, None));
+        }
+    }
+
+    /// Delivers a hub frame the hub sent back on a channel.
+    pub fn receive_channel(&self, envelope: &JsObject) {
+        let (Some(id), Some(frame)) = (
+            envelope.get("channel").and_then(JsValue::as_string),
+            envelope.get("frame"),
+        ) else {
+            return;
+        };
+        let send = self
+            .channels
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
+            .map(|channel| Arc::clone(&channel.send));
+        if let Some(send) = send {
+            send(frame.clone());
         }
     }
 

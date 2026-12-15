@@ -88,6 +88,8 @@ fn server_state_with_proof(authsudo_key: Option<&str>) -> ServerState {
         default_worker_executable: std::env::current_exe().unwrap(),
         worker_executables: Default::default(),
         hub_request: Mutex::new(None),
+        spoke_link: Default::default(),
+        clients: Default::default(),
         devices: None,
         crashed_sessions: None,
         worker_requests: None,

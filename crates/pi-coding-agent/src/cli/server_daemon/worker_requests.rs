@@ -42,21 +42,49 @@ async fn reply(state: Arc<ServerState>, request: WorkerRequest) {
     }
 }
 
-fn registered_sender(state: &ServerState, source: &SharedWorker) -> io::Result<(JsString, String)> {
-    let denied = || io::Error::other("Unregistered project sender");
+/// The sender's registration: whether the live registered worker sent it, and its kind.
+struct WorkerSender {
+    registered: bool,
+    project: bool,
+    tool_session: bool,
+    session_id: JsString,
+    cwd: JsString,
+}
+
+fn read_sender(state: &ServerState, source: &SharedWorker) -> WorkerSender {
     let workers = state.workers.lock().expect("workers lock");
     let worker = source.lock().expect("worker lock");
     let id = &worker.session_id;
-    let registered = workers.get(id).is_some_and(|entry| Arc::ptr_eq(entry, source));
-    if !registered || !worker.project_worker || worker.tool_session {
+    let current = workers.get(id).is_some_and(|entry| Arc::ptr_eq(entry, source));
+    let ready = !id.is_empty() && worker.session_path.is_some() && worker.pid.is_some() && worker.stdin.is_some();
+    WorkerSender {
+        registered: current && ready,
+        project: worker.project_worker,
+        tool_session: worker.tool_session,
+        session_id: id.clone(),
+        cwd: worker.cwd.clone(),
+    }
+}
+
+fn project_sender(sender: WorkerSender) -> io::Result<(JsString, String)> {
+    let denied = || io::Error::other("Unregistered project sender");
+    if !sender.registered || !sender.project || sender.tool_session {
         return Err(denied());
     }
-    let ready = !id.is_empty() && worker.session_path.is_some();
-    if !ready || worker.pid.is_none() || worker.stdin.is_none() {
-        return Err(denied());
+    let (project, _) = crate::cli::server_worker::project_location(&sender.cwd).ok_or_else(denied)?;
+    Ok((sender.session_id, project))
+}
+
+/// Every registered worker may relay hub traffic except a remote tool session: no chained hops.
+#[cfg(target_os = "linux")]
+fn hub_sender(sender: &WorkerSender) -> io::Result<()> {
+    if !sender.registered {
+        return Err(io::Error::other("Unregistered worker sender"));
     }
-    let (project, _) = crate::cli::server_worker::project_location(&worker.cwd).ok_or_else(denied)?;
-    Ok((id.clone(), project))
+    if sender.tool_session {
+        return Err(io::Error::other("Remote tool sessions cannot reach other hosts"));
+    }
+    Ok(())
 }
 
 async fn check_worker_permission(state: &ServerState, source: &SharedWorker) -> io::Result<JsValue> {
@@ -82,18 +110,25 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     if method == "computer_use" {
         return check_worker_permission(state, source).await;
     }
-    let (sender, project) = registered_sender(state, source)?;
-    match method.to_utf8_lossy().as_str() {
+    let sender = read_sender(state, source);
+    let method = method.to_utf8_lossy();
+    #[cfg(target_os = "linux")]
+    if method.starts_with("hub_") {
+        hub_sender(&sender)?;
+        let payload = frame["payload"].clone();
+        return match method.as_str() {
+            "hub_open" => hub::open(state, source, payload).await,
+            "hub_frame" => hub::frame(state, source, payload).await,
+            "hub_close" => hub::close(state, source, payload).await,
+            _ => Err(io::Error::other(format!("Unknown worker method {method}"))),
+        };
+    }
+    let (sender, project) = project_sender(sender)?;
+    match method.as_str() {
         #[cfg(target_os = "linux")]
         "mailbox_list" => project_mailbox::list(state),
         #[cfg(target_os = "linux")]
         "mailbox_send" => project_mailbox::send(state, sender, &project, frame["payload"].clone()).await,
-        #[cfg(target_os = "linux")]
-        "hub_open" => hub::open(state, source, frame["payload"].clone()).await,
-        #[cfg(target_os = "linux")]
-        "hub_frame" => hub::frame(state, source, frame["payload"].clone()).await,
-        #[cfg(target_os = "linux")]
-        "hub_close" => hub::close(state, source, frame["payload"].clone()).await,
         _ => Err(io::Error::other(format!(
             "Unknown worker method from {project}/{}",
             sender.to_utf8_lossy()

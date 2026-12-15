@@ -544,6 +544,35 @@ async fn hub_log_frame(root: &Path, key: &str, command: &str, nth: usize) -> JsV
     }
 }
 
+/// On the hub, an ordinary (non-project) worker relays like a managed one; a remote tool session cannot.
+#[tokio::test]
+async fn ordinary_workers_relay_through_the_hub_and_tool_sessions_are_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let state = test_mailbox_state();
+    let spoke = install_fake_spoke(&state);
+    answer_snapshots(&state, &spoke);
+    let worker = launch(&state, root.path(), WORKER_SESSION);
+    worker.lock().unwrap().project_worker = false;
+
+    let opened = probe(&worker, "hub_open", js_json!({})).await;
+    assert_eq!(opened["success"], js_json!(true), "{}", stringify_lossless(&opened));
+    let channel = opened["data"]["channel"]
+        .as_string()
+        .unwrap()
+        .to_utf8_lossy()
+        .to_owned();
+    probe(&worker, "hub_frame", hub_payload(&channel, start_frame())).await;
+    let start = wait_for_spoke_frame(&spoke, "start_session", 1).await;
+    assert_eq!(start["caller"]["sessionId"], js_json!(WORKER_SESSION));
+    assert_eq!(start["toolOwner"]["process"]["pid"], js_json!(std::process::id()));
+
+    worker.lock().unwrap().tool_session = true;
+    let refused = probe(&worker, "hub_open", js_json!({})).await;
+    assert_eq!(refused["success"], js_json!(false), "{}", stringify_lossless(&refused));
+    assert!(stringify_lossless(&refused).contains("Remote tool sessions cannot reach other hosts"));
+    stop_worker(worker).await
+}
+
 async fn stop_worker(worker: SharedWorker) {
     worker.lock().unwrap().stdin.take();
     let child = worker.lock().unwrap().child.clone().unwrap();

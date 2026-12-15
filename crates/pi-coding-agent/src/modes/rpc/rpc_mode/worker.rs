@@ -46,9 +46,14 @@ impl WorkerBroker {
             }
         } else if kind == "worker_event" {
             if let Some(channel) = value["channel"].as_string()
-                && let Some(sender) = lock(&self.routes).as_ref().and_then(|r| r.subscribers.get(channel))
+                && let Some(routes) = lock(&self.routes).as_mut()
             {
-                let _ = sender.send(value["frame"].clone());
+                // The daemon closed the channel (its hub link ended): end the subscriber's stream.
+                if value["closed"].as_bool() == Some(true) {
+                    routes.subscribers.remove(channel);
+                } else if let Some(sender) = routes.subscribers.get(channel) {
+                    let _ = sender.send(value["frame"].clone());
+                }
             }
         } else {
             return false;

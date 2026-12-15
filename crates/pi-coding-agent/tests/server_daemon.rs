@@ -68,6 +68,9 @@ mod stored_question_updates;
 mod tool_sessions;
 #[path = "server_daemon/worker_executables.rs"]
 mod worker_executables;
+#[cfg(target_os = "linux")]
+#[path = "server_daemon/worker_hub_relay.rs"]
+mod worker_hub_relay;
 use owned_restore::worker_child_pid;
 use rpc_control::{
     MockProvider, count_user_text, crash_fixture_worker, daemon_rpc, reply_with_tool, start_controlled_session,

@@ -246,6 +246,7 @@ fn initialize_server_state(
     let state = Arc::new(ServerState {
         workers,
         worker_hub_channels: Default::default(),
+        clients: Arc::clone(clients),
         server_instance_id,
         revisions,
         publish_updates,
@@ -256,6 +257,7 @@ fn initialize_server_state(
         worker_executables: settings.worker_executables.clone(),
         allow_remote_execution: settings.allow_remote_execution,
         hub_request: Mutex::new(None),
+        spoke_link: Default::default(),
         crashed_sessions: Some(crashed_sessions),
         worker_requests: Some(requests),
         restoring: Default::default(),
@@ -341,6 +343,7 @@ fn launch_configured_spoke(
     ]);
     let requester = Arc::new(LinkRequester::default());
     *state.hub_request.lock().expect("hub request lock") = Some(requester.hub_request());
+    *state.spoke_link.lock().expect("spoke link lock") = Some(Arc::clone(&requester));
     start_spoke_link(command, hello, Arc::clone(state), Arc::clone(clients), requester).map(Some)
 }
 

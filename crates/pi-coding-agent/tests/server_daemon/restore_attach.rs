@@ -89,7 +89,7 @@ fn install_snapshot_worker(fixture: &RealDaemonFixture) {
         r#"#!/usr/bin/python3
 import json, os, sys
 path = sys.argv[sys.argv.index('--session') + 1]
-data = {'get_state': {'sessionId':'snapshot', 'sessionFile':path},
+data = {'bind_worker_pipe': None, 'get_state': {'sessionId':'snapshot', 'sessionFile':path},
         'get_messages': {'messages':[]}, 'get_agents': {'agents':[]}}
 for line in sys.stdin:
     request = json.loads(line)

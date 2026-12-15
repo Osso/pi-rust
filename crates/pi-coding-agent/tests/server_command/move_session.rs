@@ -297,6 +297,8 @@ pub(super) async fn run_move_command(frame: Value, worker: Option<Worker>, hub_r
         worker_executables: Default::default(),
         allow_remote_execution: true,
         hub_request: Mutex::new(Some(hub_request)),
+        spoke_link: Default::default(),
+        clients: Default::default(),
         crashed_sessions: None,
         worker_requests: None,
         restoring: Default::default(),

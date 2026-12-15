@@ -418,6 +418,11 @@ impl ExtensionContext {
         self.read(|state| state.worker_rpc.clone().or_else(project_worker_rpc))
     }
 
+    /// The daemon pipe that carries this worker's hub traffic; `None` outside a pi server worker.
+    pub fn hub_worker_rpc(&self) -> Result<Option<WorkerRpc>, HandlerError> {
+        self.read(|state| state.worker_rpc.clone().or_else(daemon_worker_rpc))
+    }
+
     pub fn control_db_path(&self) -> Result<Option<JsString>, HandlerError> {
         self.callback(|state| Arc::clone(&state.get_control_db_path_fn))
     }

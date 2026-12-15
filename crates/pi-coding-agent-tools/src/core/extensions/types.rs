@@ -72,31 +72,50 @@ pub use pi_coding_agent_tool_support::core::extensions::types::HandlerError;
 
 pub const WORKER_REQUEST_CAP: usize = 1024 * 1024;
 
-/// Private stdio connection to the daemon that owns this project worker.
+/// Private stdio connection to the daemon that owns this worker.
 pub type WorkerRpc = Arc<dyn WorkerTransport>;
+
+/// The daemon pipe of this RPC process and what the daemon answers over it.
+struct WorkerPipe {
+    rpc: WorkerRpc,
+    /// A managed project worker: mail and session listings also go through the daemon.
+    project: bool,
+    /// The daemon, not the local control DB, decides computer use (project workers and remote children).
+    computer_use: bool,
+}
 
 // One RPC process owns one server session, including its in-process sub-agents.
 // Share the pipe, never the permission result.
-static COMPUTER_USE_PIPE: std::sync::OnceLock<(WorkerRpc, bool)> = std::sync::OnceLock::new();
+static WORKER_PIPE: std::sync::OnceLock<WorkerPipe> = std::sync::OnceLock::new();
 
-pub fn bind_computer_use(pipe: WorkerRpc, project: bool) -> Result<(), CallbackError> {
-    COMPUTER_USE_PIPE
-        .set((pipe, project))
-        .map_err(|_| CallbackError::new("Computer use pipe already bound"))
+pub fn bind_worker_pipe(rpc: WorkerRpc, project: bool, computer_use: bool) -> Result<(), CallbackError> {
+    WORKER_PIPE
+        .set(WorkerPipe {
+            rpc,
+            project,
+            computer_use,
+        })
+        .map_err(|_| CallbackError::new("Worker pipe already bound"))
 }
 
 fn project_worker_rpc() -> Option<WorkerRpc> {
-    COMPUTER_USE_PIPE
+    WORKER_PIPE
         .get()
-        .filter(|(_, project)| *project)
-        .map(|(rpc, _)| rpc.clone())
+        .filter(|pipe| pipe.project)
+        .map(|pipe| pipe.rpc.clone())
+}
+
+/// The pipe of any daemon worker; the daemon relays its hub traffic.
+fn daemon_worker_rpc() -> Option<WorkerRpc> {
+    WORKER_PIPE.get().map(|pipe| pipe.rpc.clone())
 }
 
 pub async fn worker_computer_use() -> Result<Option<bool>, CallbackError> {
-    let Some((pipe, _)) = COMPUTER_USE_PIPE.get() else {
+    let Some(pipe) = WORKER_PIPE.get().filter(|pipe| pipe.computer_use) else {
         return Ok(None);
     };
     let reply = pipe
+        .rpc
         .request("computer_use", JsValue::Null)
         .await
         .map_err(CallbackError::from)?;

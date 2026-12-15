@@ -169,6 +169,9 @@ stdin = select.poll()
 stdin.register(sys.stdin, select.POLLHUP)
 for line in sys.stdin:
     request = json.loads(line)
+    if request['type'] == 'bind_worker_pipe':
+        print(json.dumps({'type':'response','command':'bind_worker_pipe','id':request['id'],'success':True}), flush=True)
+        continue
     assert request['type'] == 'get_state'
     pathlib.Path(session + '.waiting').write_text(str(os.getpid()))
     while not pathlib.Path(session + '.release').exists():

@@ -360,15 +360,12 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
 }
 
 fn bind_remote_grant(state: &ServerState, worker: &SharedWorker, child: bool, hash: Option<String>) {
-    use crate::cli::server_command::WorkerRequestQueue;
+    let queue = crate::cli::server_command::WorkerRequestQueue::bind(state, worker, true);
     let mut row = worker.lock().expect("worker state lock");
     row.remote_tool_grant_hash = hash;
+    // A remote child asks the daemon for computer use; other ordinary workers get their pipe at registration.
     if child && !row.tool_session && !row.project_worker {
-        row.request_queue = state.worker_requests.clone().map(|sender| WorkerRequestQueue {
-            source: Arc::downgrade(worker),
-            sender,
-            hub_cleanup: None,
-        });
+        row.request_queue = queue;
     }
 }
 

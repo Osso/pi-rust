@@ -256,6 +256,10 @@ fn dispatch_hub_object(
             link.requester.receive(&JsValue::Object(body));
             ControlFlow::Continue(())
         }
+        (Some("link_channel_frame"), _) => {
+            link.requester.receive_channel(&body);
+            ControlFlow::Continue(())
+        }
         (Some("link_hello_rejected"), _) => reject_hub_link(&body),
         (Some("client_closed"), Some(id)) => close_hub_client(&id, link, clients, state),
         (_, Some(id)) => dispatch_hub_client_command(body, id, link, clients, writer, state),

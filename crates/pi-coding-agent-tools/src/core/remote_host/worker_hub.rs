@@ -1,4 +1,4 @@
-//! Hub route for managed project workers: frames travel over the worker's RPC pipe to pi-server.
+//! Hub route for pi server workers: frames travel over the worker's RPC pipe to pi-server.
 use super::*;
 
 impl HubConnection {

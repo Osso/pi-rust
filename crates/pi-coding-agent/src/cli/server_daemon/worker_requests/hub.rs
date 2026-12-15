@@ -1,15 +1,18 @@
-//! Hub relay for managed project workers: the daemon is their hub client.
+//! Hub relay for daemon workers: the daemon is their hub client.
 //!
 //! A worker opens a channel, sends hub frames over its RPC pipe, and receives
 //! every hub frame back as a `worker_event`. The daemon injects caller
 //! identity, tool owner, and the held remote grant; the worker sends neither.
+//! On the hub the frames run as commands of a daemon client; on a spoke they
+//! travel over the daemon's own hub link.
 
 use super::*;
-use crate::cli::server_command::{Client, SharedClient, SharedWorker, Worker};
+use crate::cli::server_command::{ServerClients, SharedClient, SharedWorker, Worker, WorkerHubCleanup};
 use crate::cli::server_command_handlers::{
     handle_command, read_configured_grant_store, release_client, remote_parent_ref,
 };
-use crate::cli::server_hub::HubClient;
+use crate::cli::server_daemon::connections::create_client;
+use crate::cli::server_hub_requests::LinkRequester;
 use crate::cli::server_worker::write_worker_line;
 use crate::core::remote_host::ToolOwner;
 use pi_coding_agent_base::server_wire::server_host_id;
@@ -17,12 +20,24 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex, Weak};
 
-/// One daemon hub client and the remote sessions started through it.
+/// Worker-visible text when its channel is gone; the worker treats it as a closed hub connection.
+const HUB_CLOSED: &str = "Connection to pi server hub closed";
+
+/// One worker hub channel and the remote sessions started through it.
 pub struct WorkerHubChannel {
-    pub(super) client: SharedClient,
-    hub_client: Option<HubClient>,
+    route: ChannelRoute,
     /// Sessions named by successful `start_session` responses, recorded as frames are sent.
     started_sessions: Arc<Mutex<HashSet<JsString>>>,
+}
+
+enum ChannelRoute {
+    /// This daemon is the hub: frames run as commands of this daemon client.
+    Hub { client: SharedClient },
+    /// This daemon is a spoke: frames travel over its hub link under this channel ID.
+    Link {
+        link: Arc<LinkRequester>,
+        channel: JsString,
+    },
 }
 
 /// Live hub channels for one worker process.
@@ -44,8 +59,13 @@ pub(super) async fn open(state: &Arc<ServerState>, source: &SharedWorker, _paylo
     let channel_id = pi_ai::utils::random_uuid::random_uuid()
         .map(JsString::from)
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let channel = channel_client(state, source, &channel_id);
-    register_channel(state, source, channel_id.clone(), channel);
+    let registry = registry_for(state, source);
+    let channel = open_channel(state, source, &registry, &channel_id)?;
+    registry
+        .channels
+        .lock()
+        .expect("worker hub channels lock")
+        .insert(channel_id.clone(), channel);
     Ok(pi_js_compat::js_json!({"channel": channel_id}))
 }
 
@@ -65,13 +85,9 @@ pub(super) async fn close(state: &ServerState, source: &SharedWorker, payload: J
 }
 
 /// Drops every channel of a worker whose pipe closed; hub clients are deregistered.
-pub fn close_worker(
-    channels: &crate::cli::server_command::WorkerHubChannels,
-    hub: &Arc<Mutex<Option<crate::cli::server_hub::ServerHub>>>,
-    workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
-    session_id: &JsString,
-) {
-    let registry = channels
+pub fn close_worker(cleanup: &WorkerHubCleanup, session_id: &JsString) {
+    let registry = cleanup
+        .channels
         .lock()
         .expect("worker hub registry lock")
         .shift_remove(session_id);
@@ -84,27 +100,67 @@ pub fn close_worker(
         .map(|(_, channel)| channel)
         .collect();
     for channel in &detached {
-        detach_channel_parts(hub, workers, channel);
+        detach_channel_parts(&cleanup.hub, &cleanup.workers, &cleanup.clients, channel);
     }
 }
 
-fn channel_client(state: &ServerState, source: &SharedWorker, channel_id: &JsString) -> Arc<WorkerHubChannel> {
+fn open_channel(
+    state: &ServerState,
+    source: &SharedWorker,
+    registry: &Arc<WorkerHubRegistry>,
+    channel_id: &JsString,
+) -> io::Result<Arc<WorkerHubChannel>> {
     let started_sessions: Arc<Mutex<HashSet<JsString>>> = Arc::new(Mutex::new(HashSet::new()));
-    let pipe_send = worker_event_sender(source, channel_id);
-    let send = capturing_sender(Arc::clone(&started_sessions), pipe_send);
-    let mut guard = state.hub.lock().expect("server hub lock");
-    let hub_client = guard.as_mut().map(|hub| hub.add_client(Arc::clone(&send)));
-    drop(guard);
-    Arc::new(WorkerHubChannel {
-        client: Arc::new(Mutex::new(Client {
-            send,
-            attachments: Mutex::new(IndexMap::new()),
-            subscriptions: Mutex::new(IndexSet::new()),
-            hub_client: hub_client.clone(),
-            via_hub_link: false,
-        })),
-        hub_client,
+    let pipe = worker_event_pipe(source);
+    let send = capturing_sender(Arc::clone(&started_sessions), worker_event_sender(&pipe, channel_id));
+    let route = match open_hub_route(state, &send) {
+        Some(route) => route,
+        None => open_link_route(state, registry, &pipe, channel_id, send)?,
+    };
+    Ok(Arc::new(WorkerHubChannel {
+        route,
         started_sessions,
+    }))
+}
+
+/// A hub-route channel is an ordinary protocol client, so it also receives subscription broadcasts.
+fn open_hub_route(state: &ServerState, send: &crate::cli::server_command::ClientSend) -> Option<ChannelRoute> {
+    if state.hub.lock().expect("server hub lock").is_none() {
+        return None;
+    }
+    let client = create_client(Arc::clone(send), state, &state.clients);
+    Some(ChannelRoute::Hub { client })
+}
+
+/// A spoke channel closes with its link: the worker sees a closed hub connection and may reopen.
+fn open_link_route(
+    state: &ServerState,
+    registry: &Arc<WorkerHubRegistry>,
+    pipe: &tokio::sync::mpsc::UnboundedSender<JsValue>,
+    channel_id: &JsString,
+    send: crate::cli::server_command::ClientSend,
+) -> io::Result<ChannelRoute> {
+    let link = state.spoke_link.lock().expect("spoke link lock").clone();
+    let link = link.ok_or_else(|| io::Error::other("Remote host requires server.hub in settings"))?;
+    let registry = Arc::downgrade(registry);
+    let pipe = pipe.clone();
+    let id = channel_id.clone();
+    let closed = move || {
+        if let Some(registry) = registry.upgrade() {
+            registry
+                .channels
+                .lock()
+                .expect("worker hub channels lock")
+                .shift_remove(&id);
+        }
+        let _ = pipe.send(pi_js_compat::js_json!({"type":"worker_event","channel":id,"closed":true}));
+    };
+    if !link.open_channel(channel_id.clone(), send, closed) {
+        return Err(io::Error::other("The link to the hub is down"));
+    }
+    Ok(ChannelRoute::Link {
+        link,
+        channel: channel_id.clone(),
     })
 }
 
@@ -141,30 +197,30 @@ fn record_started_session(started_sessions: &Arc<Mutex<HashSet<JsString>>>, fram
     }
 }
 
-/// Writes hub frames to the worker pipe in the order the daemon emitted them.
-fn worker_event_sender(source: &SharedWorker, channel_id: &JsString) -> crate::cli::server_command::ClientSend {
-    let (sender, mut frames) = tokio::sync::mpsc::unbounded_channel::<JsValue>();
+/// Writes envelopes to the worker pipe in the order the daemon emitted them.
+fn worker_event_pipe(source: &SharedWorker) -> tokio::sync::mpsc::UnboundedSender<JsValue> {
+    let (sender, mut envelopes) = tokio::sync::mpsc::unbounded_channel::<JsValue>();
     let worker = Arc::downgrade(source);
     tokio::spawn(async move {
-        while let Some(envelope) = frames.recv().await {
+        while let Some(envelope) = envelopes.recv().await {
             let Some(worker) = worker.upgrade() else { return };
             if write_worker_line(&worker, envelope).await.is_err() {
                 return;
             }
         }
     });
-    let channel_id = channel_id.clone();
-    Arc::new(move |frame| {
-        let _ = sender.send(pi_js_compat::js_json!({"type":"worker_event","channel":channel_id,"frame":frame}));
-    })
+    sender
 }
 
-fn register_channel(state: &ServerState, source: &SharedWorker, channel_id: JsString, channel: Arc<WorkerHubChannel>) {
-    registry_for(state, source)
-        .channels
-        .lock()
-        .expect("worker hub channels lock")
-        .insert(channel_id, channel);
+fn worker_event_sender(
+    pipe: &tokio::sync::mpsc::UnboundedSender<JsValue>,
+    channel_id: &JsString,
+) -> crate::cli::server_command::ClientSend {
+    let pipe = pipe.clone();
+    let channel_id = channel_id.clone();
+    Arc::new(move |frame| {
+        let _ = pipe.send(pi_js_compat::js_json!({"type":"worker_event","channel":channel_id,"frame":frame}));
+    })
 }
 
 fn registry_for(state: &ServerState, source: &SharedWorker) -> Arc<WorkerHubRegistry> {
@@ -215,26 +271,33 @@ fn drop_channel(state: &ServerState, source: &SharedWorker, channel_id: &JsStrin
         .expect("worker hub channels lock")
         .shift_remove(channel_id);
     if let Some(channel) = channel {
-        detach_channel(state, &channel);
+        detach_channel_parts(&state.hub, &state.workers, &state.clients, &channel);
     }
 }
 
-/// Releases hub forwarding and every attachment this channel client made.
-fn detach_channel(state: &ServerState, channel: &WorkerHubChannel) {
-    detach_channel_parts(&state.hub, &state.workers, channel);
-}
-
+/// Releases hub forwarding and every attachment this channel made, or ends its link channel.
 fn detach_channel_parts(
     hub: &Arc<Mutex<Option<crate::cli::server_hub::ServerHub>>>,
     workers: &Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+    clients: &ServerClients,
     channel: &WorkerHubChannel,
 ) {
-    if let Some(hub_client) = &channel.hub_client
-        && let Some(hub) = hub.lock().expect("server hub lock").as_mut()
-    {
-        hub.remove_client(hub_client);
+    match &channel.route {
+        ChannelRoute::Hub { client } => {
+            clients
+                .lock()
+                .expect("server clients lock")
+                .retain(|existing| !Arc::ptr_eq(existing, client));
+            let hub_client = client.lock().expect("client lock").hub_client.clone();
+            if let Some(hub_client) = hub_client
+                && let Some(hub) = hub.lock().expect("server hub lock").as_mut()
+            {
+                hub.remove_client(&hub_client);
+            }
+            release_client(client, workers);
+        }
+        ChannelRoute::Link { link, channel } => link.close_channel(channel),
     }
-    release_client(&channel.client, workers);
 }
 
 fn payload_channel(payload: &JsValue) -> io::Result<JsString> {
@@ -276,7 +339,14 @@ async fn run_hub_frame(
     mut frame: JsObject,
 ) -> io::Result<()> {
     prepare_hub_frame(&mut frame, worker, channel)?;
-    handle_command(frame, Arc::clone(&channel.client), state).await;
+    match &channel.route {
+        ChannelRoute::Hub { client, .. } => handle_command(frame, Arc::clone(client), state).await,
+        ChannelRoute::Link { link, channel } => {
+            if !link.send_channel(channel, frame) {
+                return Err(io::Error::other(HUB_CLOSED));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -427,7 +497,7 @@ fn reject_private_rpc(frame: &JsObject) -> io::Result<()> {
         .map(|kind| kind.to_utf8_lossy().to_owned());
     if matches!(
         command_type.as_deref(),
-        Some("bind_computer_use" | "receive_project_mail" | "worker_response" | "worker_event")
+        Some("bind_worker_pipe" | "receive_project_mail" | "worker_response" | "worker_event")
     ) {
         return Err(io::Error::other(
             "Remote tool sessions cannot send private worker frames",

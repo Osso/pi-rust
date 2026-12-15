@@ -1,7 +1,7 @@
 [
   {
     "sessionId": "missing",
-    "start": {"type":"response","id":"test-1","command":"start_session","success":false,"error":{"code":"server_error","message":"RPC worker startup failed: {\"type\":\"response\",\"command\":\"get_state\",\"success\":false,\"error\":\"ENOENT: no such file or directory, posix_spawn 'pi-rpc'\"}"}},
+    "start": {"type":"response","id":"test-1","command":"start_session","success":false,"error":{"code":"server_error","message":"RPC worker startup failed: {\"type\":\"response\",\"command\":\"bind_worker_pipe\",\"success\":false,\"error\":\"ENOENT: no such file or directory, posix_spawn 'pi-rpc'\"}"}},
     "restore": "pi server: not reopening session missing: RPC worker stdin is closed"
   },
   {
@@ -11,7 +11,7 @@
   },
   {
     "sessionId": "denied",
-    "start": {"type":"response","id":"test-3","command":"start_session","success":false,"error":{"code":"server_error","message":"RPC worker startup failed: {\"type\":\"response\",\"command\":\"get_state\",\"success\":false,\"error\":\"EACCES: permission denied, posix_spawn 'pi-rpc'\"}"}},
+    "start": {"type":"response","id":"test-3","command":"start_session","success":false,"error":{"code":"server_error","message":"RPC worker startup failed: {\"type\":\"response\",\"command\":\"bind_worker_pipe\",\"success\":false,\"error\":\"EACCES: permission denied, posix_spawn 'pi-rpc'\"}"}},
     "restore": "pi server: not reopening session denied: RPC worker stdin is closed"
   }
 ]

@@ -142,15 +142,16 @@ enum HubRoute {
 }
 
 impl HubConnection {
+    /// A pi server worker always goes through its daemon; only a standalone `pi` connects itself.
     pub async fn open(ctx: &ExtensionContext) -> Result<Self, JsString> {
-        if let Some(rpc) = ctx.worker_rpc().map_err(|error| error.message)? {
+        if let Some(rpc) = ctx.hub_worker_rpc().map_err(|error| error.message)? {
             return Self::open_worker(rpc).await;
         }
         let settings = load_hub_settings(ctx)?;
         Self::open_configured(settings.host, settings.command).await
     }
 
-    /// Opens through this project worker's daemon pipe; the daemon is the hub relay.
+    /// Opens through this worker's daemon pipe; the daemon is the hub relay.
     async fn open_worker(rpc: WorkerRpc) -> Result<Self, JsString> {
         let state = open_worker_state(&rpc).await?;
         let connection = Self {
@@ -381,7 +382,7 @@ struct RemoteToolSession {
 }
 
 fn read_tool_session_grant(ctx: &ExtensionContext, host: &JsString) -> Result<Option<JsString>, JsString> {
-    if ctx.worker_rpc().map_err(|error| error.message)?.is_some() {
+    if is_worker_hub(ctx)? {
         return Ok(None);
     }
     let session_id = ctx.session_manager().map_err(|error| error.message)?.get_session_id();
@@ -393,7 +394,7 @@ fn read_tool_session_grant(ctx: &ExtensionContext, host: &JsString) -> Result<Op
 
 /// This process, identified for the remote host as the owner of a tool session.
 fn current_tool_owner() -> Result<JsValue, JsString> {
-    // A project worker reports a namespace-local PID; the daemon injects the host-side owner.
+    // A daemon worker never reports itself: the daemon injects the host-side owner.
     let process = read_process_identity(std::process::id()).map_err(|error| error.message)?;
     let owner = ToolOwner {
         host_id: server_host_id(),
@@ -417,7 +418,7 @@ fn tool_session_caller(ctx: &ExtensionContext, key: &CacheKey) -> Result<JsValue
 }
 
 fn is_worker_hub(ctx: &ExtensionContext) -> Result<bool, JsString> {
-    Ok(ctx.worker_rpc().map_err(|error| error.message)?.is_some())
+    Ok(ctx.hub_worker_rpc().map_err(|error| error.message)?.is_some())
 }
 
 async fn start_remote_tool_session(

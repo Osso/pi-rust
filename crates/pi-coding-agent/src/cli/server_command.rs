@@ -10,7 +10,7 @@ use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
 
 use crate::cli::server_devices::DeviceRegistry;
 use crate::cli::server_hub::{HubClient, ServerHub};
-use crate::cli::server_hub_requests::HubRequest;
+use crate::cli::server_hub_requests::{HubRequest, LinkRequester};
 use crate::core::remote_host::ToolOwner;
 
 pub type ClientSend = Arc<dyn Fn(JsValue) + Send + Sync>;
@@ -94,6 +94,8 @@ pub type WorkerHubChannels =
 pub struct ServerState {
     pub workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
     pub worker_hub_channels: WorkerHubChannels,
+    /// Protocol clients that receive subscription broadcasts, including hub-route worker channels.
+    pub clients: ServerClients,
     pub server_instance_id: JsString,
     pub revisions: Arc<Mutex<RevisionCounters>>,
     pub publish_updates: PublishUpdates,
@@ -106,6 +108,8 @@ pub struct ServerState {
     pub default_worker_executable: std::path::PathBuf,
     pub worker_executables: IndexMap<JsString, std::path::PathBuf>,
     pub hub_request: Mutex<Option<HubRequest>>,
+    /// This spoke's link to the hub, which also carries its workers' hub channels.
+    pub spoke_link: Mutex<Option<Arc<LinkRequester>>>,
     pub devices: Option<DeviceRegistry>,
     /// Receives owned sessions whose worker crashed so the daemon can restart them; `None` disables restarts.
     pub crashed_sessions: Option<tokio::sync::mpsc::UnboundedSender<CrashedSession>>,
@@ -190,13 +194,34 @@ pub struct WorkerHubCleanup {
     pub channels: WorkerHubChannels,
     pub hub: Arc<Mutex<Option<crate::cli::server_hub::ServerHub>>>,
     pub workers: Arc<Mutex<IndexMap<JsString, SharedWorker>>>,
+    pub clients: ServerClients,
 }
 
 pub struct WorkerRequestQueue {
     pub(crate) source: std::sync::Weak<Mutex<Worker>>,
     pub(crate) sender: tokio::sync::mpsc::UnboundedSender<WorkerRequest>,
     /// Daemon hub state for dropping this worker's hub channels when its pipe closes.
-    pub(crate) hub_cleanup: Option<WorkerHubCleanup>,
+    pub(crate) hub_cleanup: WorkerHubCleanup,
+    /// The daemon answers the worker's computer use checks (project workers and remote children).
+    pub(crate) computer_use: bool,
+}
+
+impl WorkerRequestQueue {
+    /// The private request pipe every daemon worker gets; `None` when the daemon serves no requests.
+    pub(crate) fn bind(state: &ServerState, worker: &SharedWorker, computer_use: bool) -> Option<Self> {
+        let sender = state.worker_requests.clone()?;
+        Some(Self {
+            source: Arc::downgrade(worker),
+            sender,
+            hub_cleanup: WorkerHubCleanup {
+                channels: Arc::clone(&state.worker_hub_channels),
+                hub: Arc::clone(&state.hub),
+                workers: Arc::clone(&state.workers),
+                clients: Arc::clone(&state.clients),
+            },
+            computer_use,
+        })
+    }
 }
 
 pub struct WorkerProcess {

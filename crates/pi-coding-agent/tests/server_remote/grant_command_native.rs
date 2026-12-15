@@ -42,6 +42,8 @@ impl Fixture {
             worker_executables: Default::default(),
             allow_remote_execution: false,
             hub_request: Mutex::new(hub_request),
+            spoke_link: Default::default(),
+            clients: Default::default(),
             crashed_sessions: None,
             worker_requests: None,
             restoring: Default::default(),

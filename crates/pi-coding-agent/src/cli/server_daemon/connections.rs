@@ -52,6 +52,8 @@ pub(super) struct SocketLink {
     /// Set when the spoke's hello advertised a heartbeat: pings go out and silence ends the link.
     pub(super) heartbeat: bool,
     pub(super) pings: Option<JoinHandle<()>>,
+    /// The spoke workers' hub channels, each an ordinary protocol client of this hub.
+    pub(super) channels: IndexMap<JsString, SharedClient>,
 }
 
 pub(super) fn release_connection(
@@ -66,6 +68,9 @@ pub(super) fn release_connection(
     }
     if let Some(requests) = link.requests.take() {
         requests.close();
+    }
+    for (_, channel) in link.channels.drain(..) {
+        release_protocol_client(&channel, state, clients);
     }
     let Some(link) = link.token else {
         release_protocol_client(client, state, clients);
@@ -177,8 +182,12 @@ pub(super) fn dispatch_socket_frame(
         let _ = output.enqueue(&invalid_json_response());
         return ControlFlow::Continue(());
     };
-    if let Some(token) = link.token.as_ref() {
-        dispatch_link_frame(&frame, state, token, link.relay.as_ref(), link.requests.as_ref());
+    if link.token.is_some() {
+        if !dispatch_link_channel(&frame, output, state, clients, link)
+            && let Some(token) = link.token.as_ref()
+        {
+            dispatch_link_frame(&frame, state, token, link.relay.as_ref(), link.requests.as_ref());
+        }
         return ControlFlow::Continue(());
     }
     let is_hello = frame
@@ -190,6 +199,54 @@ pub(super) fn dispatch_socket_frame(
     }
     dispatch_command(frame.into_object().unwrap_or_default(), Arc::clone(client), state);
     ControlFlow::Continue(())
+}
+
+/// Runs a spoke worker's hub frame as a command of that channel's client, like a connector
+/// client of this hub socket; returns false for frames that are not channel traffic.
+fn dispatch_link_channel(
+    frame: &JsValue,
+    output: &FrameWriteQueue,
+    state: &Arc<ServerState>,
+    clients: &ServerClients,
+    link: &mut SocketLink,
+) -> bool {
+    let kind = frame.get("type").and_then(JsValue::as_string);
+    let channel = frame
+        .get("channel")
+        .and_then(JsValue::as_string)
+        .filter(|id| !id.is_empty());
+    match (kind.map(encode_node_utf8).as_deref(), channel) {
+        (Some("link_channel"), Some(channel)) => {
+            let client = link
+                .channels
+                .entry(channel.clone())
+                .or_insert_with(|| create_client(link_channel_sender(output, channel), state, clients));
+            if let Some(command) = frame.get("frame").and_then(JsValue::as_object) {
+                dispatch_command(command.clone(), Arc::clone(client), state);
+            }
+            true
+        }
+        (Some("link_channel_close"), Some(channel)) => {
+            if let Some(client) = link.channels.shift_remove(channel) {
+                release_protocol_client(&client, state, clients);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
+fn link_channel_sender(output: &FrameWriteQueue, channel: &JsString) -> ClientSend {
+    let output = output.clone();
+    let channel = channel.clone();
+    Arc::new(move |frame| {
+        let envelope = frame_object([
+            ("type", JsValue::String("link_channel_frame".into())),
+            ("channel", JsValue::String(channel.clone())),
+            ("frame", frame),
+        ]);
+        let _ = output.enqueue(&envelope);
+    })
 }
 
 pub(super) fn dispatch_link_frame(
