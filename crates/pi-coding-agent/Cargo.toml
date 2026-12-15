@@ -82,6 +82,21 @@ rusqlite = { version = "=0.37.0", features = ["bundled"] }
 # swaps the process-global environ under a read lock and races with env readers.
 nix = { version = "=0.30.1", features = ["poll", "process", "user"] }
 
+[target.'cfg(windows)'.dependencies]
+# `pi server --windows-service`: service dispatcher, console-session and S4U user tokens, job objects.
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authentication_Identity",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Environment",
+    "Win32_System_JobObjects",
+    "Win32_System_RemoteDesktop",
+    "Win32_System_Services",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 secrets-broker-client = { git = "https://github.com/Osso/secrets-broker-client.git", rev = "5e94c2c731ee2bf19a5e6c54f217a514d380b5e8" }
 
@@ -305,6 +320,14 @@ path = "tests/windows_subagent.rs"
 [[test]]
 name = "windows_spoke"
 path = "tests/windows_spoke.rs"
+
+[[test]]
+name = "windows_service_policy"
+path = "tests/windows_service_policy.rs"
+
+[[test]]
+name = "windows_service"
+path = "tests/windows_service.rs"
 
 [[test]]
 name = "server_daemon"

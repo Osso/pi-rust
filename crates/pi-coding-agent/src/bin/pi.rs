@@ -46,6 +46,16 @@ fn main() -> ExitCode {
     capture_process_executable();
     pi_coding_agent::utils::uncaught::install_uncaught_handler();
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(windows)]
+    if let Some(service) = pi_coding_agent::cli::windows_service::parse_service_args(&args) {
+        return match service {
+            Ok(service) => exit_code(pi_coding_agent::cli::windows_service::system::run_service(service)),
+            Err(usage) => {
+                console_error(Chalk::stdout().red(format!("Error: {usage}")));
+                exit_code(1)
+            }
+        };
+    }
     if args.first().map(String::as_str) == Some(PYRUN_SESSION_PROXY_MODE) {
         return match pi_coding_agent::internal_runner::run_internal_pyrun_session_proxy(&args) {
             Some(Ok(())) => ExitCode::SUCCESS,

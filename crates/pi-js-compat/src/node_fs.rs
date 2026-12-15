@@ -393,12 +393,9 @@ fn os_errno_name(code: i32) -> String {
 }
 
 /// Lowercase OS description for an errno libuv does not know, in libuv's style.
+#[cfg(unix)]
 fn os_errno_description(code: i32) -> String {
-    #[cfg(unix)]
-    if let Some(errno) = known_os_errno(code) {
-        return errno.desc().to_lowercase();
-    }
-    unknown_system_error(code)
+    known_os_errno(code).map_or_else(|| unknown_system_error(code), |errno| errno.desc().to_lowercase())
 }
 
 #[cfg(unix)]

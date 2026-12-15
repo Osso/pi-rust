@@ -67,6 +67,7 @@ pub mod server_worker;
 pub mod session_picker;
 pub mod sessions_command;
 pub mod startup_ui;
+pub mod windows_service;
 pub use control_command::{ControlCommandDependencies, ControlCommandOutcome, handle_control_command};
 pub use debug_command::{DebugCommandDependencies, DebugCommandOutcome, attach_debug_repl, handle_debug_command};
 pub use file_processor::{FileProcessorError, ProcessFileOptions, ProcessedFiles, process_file_arguments};

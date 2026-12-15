@@ -1,7 +1,6 @@
 //! Bundled `mcp-servers` extension: registers the tools of the MCP servers listed in the global
 //! `mcpServers` setting in ordinary sessions with network access.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -64,16 +63,32 @@ fn parse_server_entry(name: &str, entry: &Value) -> Result<McpServerConfig, Stri
 pub fn read_token_file(path: &Path) -> Result<String, String> {
     let display = path.display();
     let metadata = std::fs::metadata(path).map_err(|error| format!("cannot read token file {display}: {error}"))?;
-    let group_or_other_access = metadata.permissions().mode() & 0o077;
-    if group_or_other_access != 0 {
-        return Err(format!("token file {display} must be private to its owner (chmod 600)"));
-    }
+    ensure_owner_private(&metadata, path)?;
     let token = std::fs::read_to_string(path).map_err(|error| format!("cannot read token file {display}: {error}"))?;
     let token = token.trim();
     if token.is_empty() {
         return Err(format!("token file {display} is empty"));
     }
     Ok(token.to_owned())
+}
+
+#[cfg(unix)]
+fn ensure_owner_private(metadata: &std::fs::Metadata, path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    if metadata.permissions().mode() & 0o077 != 0 {
+        return Err(format!(
+            "token file {} must be private to its owner (chmod 600)",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Windows has no mode bits; files under the user's profile inherit its owner-only ACL.
+#[cfg(windows)]
+fn ensure_owner_private(_metadata: &std::fs::Metadata, _path: &Path) -> Result<(), String> {
+    Ok(())
 }
 
 pub fn mcp_servers_extension(pi: &ExtensionApi, fetch: Option<Arc<dyn Fetch>>) -> Result<(), HandlerError> {

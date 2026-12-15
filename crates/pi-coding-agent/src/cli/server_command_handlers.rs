@@ -55,7 +55,9 @@ use session_conversation::handle_get_session_conversation;
 pub(in crate::cli) use session_rpc::check_remote_input;
 use session_rpc::handle_session_rpc;
 use session_start::{handle_start_session, read_tool_owner, refuse_remote_execution, validate_session_cwd};
-pub(in crate::cli) use session_start::{read_configured_grant_store, remote_parent_ref};
+pub(in crate::cli) use session_start::read_configured_grant_store;
+#[cfg(target_os = "linux")]
+pub(in crate::cli) use session_start::remote_parent_ref;
 use worker_registration::{ServerSessionIdentity, register_started_worker};
 
 /// Dispatches a received frame before the transport processes the next frame or closes the client.

@@ -31,6 +31,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `node_ignore` ports frozen npm `ignore@7.0.5` defaults over shared `JsString`/`JsRegex`; no additional dependency. Coding-agent package discovery uses this instead of Rust `ignore = 0.4.23` (removed).
 
 - Windows `pi-coding-agent-storage` uses `winsafe = 0.0.29` (`kernel`) to query process creation time, image and liveness through safe handles.
+- Windows `pi-coding-agent` uses `windows-sys = 0.61.2` (exact; already in the lock graph) for the [Windows service](specs/windows-service.md): service dispatcher, WTS console-session tokens, S4U `LsaLogonUser`, user profiles and environment blocks, `CreateProcessAsUserW` and job objects. winsafe has no S4U or WTS token wrappers.
 - Windows local IPC uses `interprocess = 2.4.11` with Tokio for local named pipes, `widestring = 1.2.1` for the owner-only security descriptor, and `sha2 = 0.10.9` for bounded endpoint names derived from runtime paths.
 - Windows `pi-coding-agent-base` uses `same-file = 1.0.6` to compare file identity across hard links before a transcript export.
 - Windows `pi-js-compat` enables `bundled` on the optional `rusqlite = 0.37.0` pin; standalone consumers cannot rely on a system `sqlite3.lib`.
