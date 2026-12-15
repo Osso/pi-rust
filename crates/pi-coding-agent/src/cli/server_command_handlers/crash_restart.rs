@@ -97,7 +97,7 @@ impl CrashHistory {
     }
 }
 
-/// Restarts crashed owned sessions with backoff; a session that keeps crashing is forgotten instead.
+/// Restarts crashed owned sessions with backoff, up to the crash limit.
 /// Pending restarts belong to this task, so aborting it cancels them.
 pub async fn restart_crashed_sessions(
     state: Arc<ServerState>,
@@ -108,7 +108,7 @@ pub async fn restart_crashed_sessions(
     while let Some(crashed) = crashed_sessions.recv().await {
         while restarts.try_join_next().is_some() {}
         let Some(delay) = crashes.record(&crashed.session_id, std::time::Instant::now()) else {
-            give_up_crashed_session(&crashed.session_id);
+            give_up_crashed_session(&crashed);
             continue;
         };
         let state = Arc::clone(&state);
@@ -130,17 +130,6 @@ pub(super) async fn restart_crashed_session(state: &ServerState, crashed: &Crash
             (state.publish_updates)();
         }
         Err(error) => {
-            // A managed session whose reopen failed leaves automatic restore, like a failed
-            // startup restore; an unstopped record would block start_session resume.
-            if crashed.project_file.is_some()
-                && let Err(forget_error) =
-                    owned_sessions_path().and_then(|path| forget_owned_session(&path, &crashed.session_id))
-            {
-                eprintln!(
-                    "pi server: marking crashed session {session_id} stopped failed: {}",
-                    encode_node_utf8(&forget_error)
-                );
-            }
             eprintln!(
                 "pi server: restarting crashed session {session_id} failed: {}",
                 encode_node_utf8(&error)
@@ -149,8 +138,14 @@ pub(super) async fn restart_crashed_session(state: &ServerState, crashed: &Crash
     }
 }
 
-pub(super) fn give_up_crashed_session(session_id: &JsString) {
-    let forgotten = owned_sessions_path().and_then(|path| forget_owned_session(&path, session_id));
+fn give_up_crashed_session(crashed: &CrashedSession) {
+    let session_id = &crashed.session_id;
+    // Forgetting a project record would persist a user stop. Keep it for the next daemon.
+    let forgotten = if crashed.project_file.is_some() {
+        Ok(())
+    } else {
+        owned_sessions_path().and_then(|path| forget_owned_session(&path, session_id))
+    };
     let note = forgotten.map_or_else(
         |error| format!("; forgetting it failed: {}", encode_node_utf8(&error)),
         |()| String::new(),
@@ -312,7 +307,7 @@ pub(in crate::cli) async fn reopen_owned_session(
     session_id: &JsString,
     cwd: &JsString,
 ) -> Result<(), JsString> {
-    if let Some(record) = crate::cli::server_worker::stopped_project(session_id).map_err(|e| e.message().clone())? {
+    if let Some(record) = crate::cli::server_worker::saved_project(session_id).map_err(|e| e.message().clone())? {
         return resume_project(state, session_id, &record).await;
     }
     if super::session_start::project_relative(state, cwd).is_some() {

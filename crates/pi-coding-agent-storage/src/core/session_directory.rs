@@ -142,6 +142,10 @@ fn probe_main_binding(
 ) -> Option<CurrentMainSessionBinding> {
     let heartbeat_fresh = binding_heartbeat_is_fresh(&listener.updated_at, now);
     let alive = match listener.foreign_namespace {
+        // All main workers of a managed project share one keeper PID namespace. A foreign
+        // main listener belongs to an earlier keeper; retire it before registering the new writer.
+        #[cfg(target_os = "linux")]
+        Some(_) if crate::config::is_project_worker() => false,
         Some(_) => heartbeat_fresh,
         None => probe(listener.pid),
     };

@@ -484,6 +484,83 @@ async fn file_manager_pilot_rejects_import_by_header_or_explicit_cwd() {
 }
 
 #[tokio::test]
+async fn managed_crash_reopens_across_keeper_pid_namespaces() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let project = fixture.path("project");
+    std::fs::create_dir(&project).unwrap();
+    let transcript = fixture.seed_session_in("pilot", Path::new(ROOT));
+    std::fs::rename(transcript, project.join("pilot.jsonl")).unwrap();
+    let manifest = fixture.path("agent/server-sessions.json");
+    let owned = json!([{"sessionId":"pilot","cwd":ROOT,"projectFile":format!("{ROOT}/pilot.jsonl")}]);
+    std::fs::write(&manifest, owned.to_string()).unwrap();
+    // Each launch runs the real worker with a new keeper PID namespace and the same project DB.
+    let launcher = fixture.path("sudo");
+    std::fs::write(
+        &launcher,
+        r#"#!/usr/bin/python3
+import os, sys
+root = '/home/osso/file-manager'
+worker = '/opt/pi-project/pi-rust'
+os.execlp('bwrap', 'bwrap', '--bind', '/', '/', '--unshare-pid', '--die-with-parent', '--proc', '/proc',
+          '--ro-bind', os.environ['WORKER'], worker, '--tmpfs', '/home/osso',
+          '--bind', os.environ['PROJECT'], root, '--chdir', root,
+          '--setenv', 'PI_CODING_AGENT_STATE_DIR', root, '--', worker, *sys.argv[6:])
+"#,
+    )
+    .unwrap();
+    std::fs::set_permissions(launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut server = fixture
+        .server_command()
+        .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
+        .env("WORKER", &fixture.executable)
+        .env("PROJECT", project)
+        .spawn()
+        .unwrap();
+    let stream = connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await;
+    let mut client = tokio::io::BufReader::new(stream);
+    let attach = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":"pilot"});
+    let original = daemon_data(daemon_request(&mut client, attach.clone()).await);
+    // Pin the old namespace inode across SIGKILL. Linux can otherwise reuse it immediately.
+    let launcher = worker_child_pid(&server);
+    let children = std::fs::read_to_string(format!("/proc/{launcher}/task/{launcher}/children")).unwrap();
+    let init = children.trim();
+    let _old_namespace = std::fs::File::open(format!("/proc/{init}/ns/pid")).unwrap();
+    let worker = rustix::process::Pid::from_raw(launcher).unwrap();
+    rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
+    let log = wait_for_daemon_log(&fixture, "crashed session pilot", 1).await;
+    assert!(log.contains("restarted crashed session pilot"), "{log}");
+    let restored = daemon_data(daemon_request(&mut client, attach).await);
+    assert_ne!(original["runtimeInstanceId"], restored["runtimeInstanceId"]);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(manifest).unwrap()).unwrap(),
+        owned
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_crash_limit_pauses_retries_until_daemon_restart() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let request = json!({"id":"fresh","type":"start_session","cwd":ROOT});
+    daemon_data(daemon_request(&mut client, request).await);
+    for count in 1..=3 {
+        let pid = rustix::process::Pid::from_raw(worker_child_pid(&server)).unwrap();
+        rustix::process::kill_process(pid, rustix::process::Signal::KILL).unwrap();
+        if count < 3 {
+            wait_for_daemon_log(&fixture, "restarted crashed session pilot", count).await;
+        }
+    }
+    wait_for_daemon_log(&fixture, "session pilot crashed 3 times", 1).await;
+    fixture.stop(&mut server).await;
+    let (mut server, mut client) = start(&fixture).await;
+    let attach = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":"pilot"});
+    daemon_data(daemon_request(&mut client, attach).await);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn failed_managed_crash_restart_keeps_the_session_resumable() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = start(&fixture).await;
@@ -493,6 +570,10 @@ async fn failed_managed_crash_restart_keeps_the_session_resumable() {
     std::fs::write(fixture.path("fail-launch"), "").unwrap();
     rustix::process::kill_process(worker, rustix::process::Signal::KILL).unwrap();
     wait_for_daemon_log(&fixture, "pi server: restarting crashed session pilot failed:", 1).await;
+    let manifest = std::fs::read(fixture.path("agent/server-sessions.json")).unwrap();
+    let records: Value = serde_json::from_slice(&manifest).unwrap();
+    assert_eq!(records[0]["sessionId"], "pilot");
+    assert_ne!(records[0]["stopped"], true);
     std::fs::remove_file(fixture.path("fail-launch")).unwrap();
     let request = json!({"id":"resume","type":"start_session","cwd":ROOT,"resumeSessionId":"pilot"});
     let resumed = daemon_data(daemon_request(&mut client, request).await)["session"].clone();

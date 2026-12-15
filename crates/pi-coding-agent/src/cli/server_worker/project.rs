@@ -171,14 +171,15 @@ fn update_agent(worker: &mut Worker, agent: &JsValue) {
     }
 }
 
-pub(crate) fn stopped_project(id: &JsString) -> Result<Option<JsObject>, ControlDbError> {
-    Ok(stopped_summaries()?
+pub(crate) fn saved_project(id: &JsString) -> Result<Option<JsObject>, ControlDbError> {
+    Ok(saved_project_summaries()?
         .into_iter()
         .find(|s| s.get("sessionId").and_then(JsValue::as_string) == Some(id)))
 }
 
-fn stopped_summaries() -> Result<Vec<JsObject>, ControlDbError> {
-    let records = crate::cli::server_restore::stopped_projects().map_err(ControlDbError::new)?;
+// A saved project without a worker can resume after a stop or a failed crash restart.
+fn saved_project_summaries() -> Result<Vec<JsObject>, ControlDbError> {
+    let records = crate::cli::server_restore::saved_sessions().map_err(ControlDbError::new)?;
     Ok(records
         .into_iter()
         .filter_map(|mut row| {
@@ -235,7 +236,7 @@ pub(super) fn append_project_workers(
 ) -> Result<(), ControlDbError> {
     let start = summaries.len();
     summaries.extend(workers.keys().filter_map(|id| project_summary_for(workers, id)));
-    summaries.extend(stopped_summaries()?.into_iter().filter(|s| {
+    summaries.extend(saved_project_summaries()?.into_iter().filter(|s| {
         s.get("sessionId")
             .and_then(JsValue::as_string)
             .is_some_and(|id| !workers.contains_key(id))

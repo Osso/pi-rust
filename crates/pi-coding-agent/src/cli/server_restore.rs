@@ -25,15 +25,12 @@ fn is_stopped(record: &JsObject) -> bool {
     record.contains_key("projectFile") && record.get("stopped") == Some(&JsValue::Bool(true))
 }
 
-pub(crate) fn stopped_projects() -> Result<Vec<JsObject>, JsString> {
-    Ok(read_records(&owned_sessions_path()?)?
-        .into_iter()
-        .filter(is_stopped)
-        .collect())
+pub(crate) fn saved_sessions() -> Result<Vec<JsObject>, JsString> {
+    read_records(&owned_sessions_path()?)
 }
 
 pub(crate) fn project_name(id: &JsString) -> Result<Option<JsString>, JsString> {
-    Ok(read_records(&owned_sessions_path()?)?
+    Ok(saved_sessions()?
         .into_iter()
         .find(|r| is_session_id(r, id))
         .and_then(|r| r.get("name").and_then(JsValue::as_string).cloned()))

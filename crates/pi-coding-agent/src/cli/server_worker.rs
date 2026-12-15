@@ -32,7 +32,7 @@ pub(crate) use process::start_project_worker;
 use process::worker_exit_response;
 pub use process::{MappedLaunch, end_worker, start_worker};
 use project::{append_project_workers, project_summary_for};
-pub(crate) use project::{host_project_file, project_location, stopped_project, valid_project_id};
+pub(crate) use project::{host_project_file, project_location, saved_project, valid_project_id};
 #[cfg(target_os = "linux")]
 pub(crate) use project::{project_mapping_row, read_projects_mapping};
 
@@ -140,7 +140,8 @@ pub fn session_summary_for_id(
 ) -> Result<Option<JsObject>, ControlDbError> {
     let project = match project_summary_for(workers, session_id) {
         Some(summary) => Some(summary),
-        None => stopped_project(session_id)?,
+        None if !workers.contains_key(session_id) => saved_project(session_id)?,
+        None => None,
     };
     if let Some(mut summary) = project {
         project::mark_project_permissions(std::slice::from_mut(&mut summary))?;

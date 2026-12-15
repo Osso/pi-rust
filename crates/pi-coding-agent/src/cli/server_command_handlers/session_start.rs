@@ -322,7 +322,8 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
         return Ok(());
     };
     if let Some(id) = context.frame.get("resumeSessionId").and_then(JsValue::as_string)
-        && let Some(saved) = crate::cli::server_worker::stopped_project(id).map_err(|e| e.message().clone())?
+        && find_worker(context.state, id).is_none()
+        && let Some(saved) = crate::cli::server_worker::saved_project(id).map_err(|e| e.message().clone())?
     {
         if tool_session
             || context.frame.contains_key("parent")
