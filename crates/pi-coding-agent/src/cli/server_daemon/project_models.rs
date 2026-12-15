@@ -19,7 +19,7 @@ use tokio::net::{TcpStream, UnixListener, UnixStream};
 const LOCAL: &str = "http://pi-project.invalid";
 type Reply = Response<UnsyncBoxBody<Bytes, hyper::Error>>;
 
-pub(super) struct Relay {
+pub(in crate::cli) struct Relay {
     task: tokio::task::JoinHandle<()>,
     socket: PathBuf,
 }
@@ -56,7 +56,7 @@ pub(super) fn start(path: &Path, enabled: bool) -> io::Result<Option<Relay>> {
     .map(Some)
 }
 
-pub(super) fn bind_relay(
+pub(in crate::cli) fn bind_relay(
     dir: &Path,
     name: &str,
     serve: impl FnOnce(UnixListener) -> tokio::task::JoinHandle<()>,

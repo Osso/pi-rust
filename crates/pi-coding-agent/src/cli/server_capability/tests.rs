@@ -8,23 +8,21 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Fixture {
+    _relay: Relay,
     _dir: tempfile::TempDir,
     db: JsString,
-    name: String,
+    name: std::path::PathBuf,
     allowed: Arc<AtomicBool>,
     browser: Arc<AtomicBool>,
     ungranted: Arc<AtomicBool>,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
 }
 
 /// A signer that attests this test process as session `root` when `attested`.
 fn fixture(attested: bool) -> Fixture {
+    fixture_for(attested, false)
+}
+
+fn fixture_for(attested: bool, project: bool) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let db = JsString::from(dir.path().join("control.sqlite").to_str().unwrap());
     with_control_db(&db, |conn| {
@@ -33,12 +31,19 @@ fn fixture(attested: bool) -> Fixture {
     })
     .unwrap();
     register_server_session(&db, &"/root.jsonl".into(), None, false, None).unwrap();
-    let identity = read_process_identity(std::process::id()).unwrap();
-    let workers: WorkerSnapshot = if attested {
-        Arc::new(move || vec![(identity.clone(), JsString::from("root"))])
-    } else {
-        Arc::new(Vec::new)
-    };
+    let state = crate::cli::server_daemon::test_mailbox_state();
+    if attested {
+        let worker = crate::cli::server_worker::test_worker();
+        {
+            let mut worker = worker.lock().unwrap();
+            worker.session_id = "root".into();
+            worker.session_path = Some("/root.jsonl".into());
+            worker.process_identity = Some(read_process_identity(std::process::id()).unwrap());
+            worker.project_worker = project;
+            worker.cwd = "/home/osso/alpha/src".into();
+        }
+        state.workers.lock().unwrap().insert("root".into(), worker);
+    }
     let allowed = Arc::new(AtomicBool::new(true));
     let browser = Arc::new(AtomicBool::new(true));
     let ungranted = Arc::new(AtomicBool::new(false));
@@ -64,14 +69,14 @@ fn fixture(attested: bool) -> Fixture {
         key: CapabilityKey::from_pkcs8(key.as_ref()).unwrap(),
         host: "test-host".into(),
         db: db.clone(),
-        workers,
+        state,
         permission,
     };
-    let name = format!(
-        "pi-capability-test-{}",
-        pi_ai::utils::random_uuid::random_uuid().unwrap()
-    );
-    let task = tokio::spawn(serve(bind_listener(&name).unwrap(), Arc::new(Ok(signer))));
+    let uid = rustix::process::getuid().as_raw();
+    let host_uid = if project { uid + 1 } else { uid };
+    let directory = dir.path().join("project-models");
+    let name = directory.join(SOCKET);
+    let relay = bind(&directory, host_uid, Ok(signer)).unwrap();
     Fixture {
         _dir: dir,
         db,
@@ -79,7 +84,7 @@ fn fixture(attested: bool) -> Fixture {
         allowed,
         browser,
         ungranted,
-        task,
+        _relay: relay,
     }
 }
 
@@ -89,18 +94,14 @@ const ARGUMENT_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca
 async fn missing_broker_keeps_capability_socket_available_with_explicit_errors() {
     let dir = tempfile::tempdir().unwrap();
     let key = CapabilityKey::load(&dir.path().join("missing.sock"));
-    let name = format!(
-        "pi-capability-test-{}",
-        pi_ai::utils::random_uuid::random_uuid().unwrap()
-    );
+    let name = dir.path().join(SOCKET);
     let failure = key.err().expect("missing broker");
-    let task = tokio::spawn(serve(bind_listener(&name).unwrap(), Arc::new(Err(failure))));
+    let _relay = bind(dir.path(), rustix::process::getuid().as_raw(), Err(failure)).unwrap();
     let op = browser_op().as_object().unwrap().clone();
     for result in [key_fingerprint(&name).await, request_token(&name, "browser", op).await] {
         let message = result.unwrap_err();
         assert!(message.starts_with("unavailable: Secrets Broker:"), "{message}");
     }
-    task.abort();
 }
 
 fn browser_op() -> Value {
@@ -162,6 +163,62 @@ async fn signed_browser_token_names_the_attested_session_and_verifies_with_the_p
     let payload = verified_payload(niri["token"].as_str().unwrap(), public_key);
     assert_eq!(payload["capability"], "computer-use");
     assert_eq!(payload["op"], json!({"action":"focus-window","window":"12"}));
+}
+
+#[tokio::test]
+async fn capability_cli_reaches_the_shared_filesystem_socket() {
+    let fixture = fixture(true);
+    let path = fixture._dir.path().join("project-models/capability.sock");
+    let mut socket = UnixStream::connect(path).await.unwrap();
+    socket.write_all(b"{\"type\":\"public_key\"}\n").await.unwrap();
+    let mut reply = String::new();
+    socket.read_to_string(&mut reply).await.unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&reply).unwrap()["status"], "ok");
+}
+
+#[tokio::test]
+async fn project_peer_must_own_the_attested_worker_and_hold_the_flag() {
+    const CHILD: &str = "PI_TEST_PROJECT_SIGN";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(CHILD, "1")
+            .env("PI_PROJECTS_MAPPING", dir.path().join("projects"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed; 0 failed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let fixture = fixture_for(true, true);
+    let uid = rustix::process::getuid().as_raw();
+    let mapping = std::env::var_os("PI_PROJECTS_MAPPING").unwrap();
+    let probe = || sign(&fixture, "niri", json!({"action":"probe"}));
+    for rows in [String::new(), format!("alpha {} /alpha\nbeta {uid} /beta\n", uid + 2)] {
+        std::fs::write(&mapping, rows).unwrap();
+        let denied = probe().await;
+        assert_eq!(denied["code"], "unknown_session");
+        assert!(denied.get("token").is_none());
+    }
+    std::fs::write(&mapping, format!("alpha {uid} /alpha\n")).unwrap();
+    let key = key_fingerprint(&fixture.name).await.unwrap();
+    let public = key.lines().nth(1).unwrap().split_whitespace().nth(1).unwrap();
+    let reply = probe().await;
+    let payload = verified_payload(reply["token"].as_str().unwrap(), public);
+    assert_eq!(payload["sessionId"], "root");
+    assert_eq!(payload["rootRef"], "test-host/root");
+    fixture.allowed.store(false, Ordering::SeqCst);
+    let denied = probe().await;
+    assert_eq!(denied["code"], "not_allowed");
+    assert!(denied.get("token").is_none());
+    assert_eq!(sign(&fixture, "browser", browser_op()).await["status"], "ok");
+    fixture.browser.store(false, Ordering::SeqCst);
+    assert_eq!(sign(&fixture, "browser", browser_op()).await["code"], "not_allowed");
 }
 
 #[tokio::test]

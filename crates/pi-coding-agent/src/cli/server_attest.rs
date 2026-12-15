@@ -340,11 +340,7 @@ pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, host: &str
         return json!({"status":"unknown"});
     };
     match read_session_identity(db, session) {
-        Ok(Some(identity))
-            if chain.iter().all(|(identity, parent)| {
-                read_live_process_parent(identity.pid).as_ref() == Some(&(identity.clone(), *parent))
-            }) =>
-        {
+        Ok(Some(identity)) if chain_is_live(&chain) => {
             let mut reply = serde_json::to_value(&identity).expect("session identity is serializable");
             if identity.state == "active" {
                 let local = identity
@@ -368,6 +364,22 @@ pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, host: &str
 }
 
 type ProcessChain = Vec<(ProcessIdentity, u32)>;
+
+fn chain_is_live(chain: &ProcessChain) -> bool {
+    chain
+        .iter()
+        .all(|(identity, parent)| read_live_process_parent(identity.pid).as_ref() == Some(&(identity.clone(), *parent)))
+}
+
+/// Project workers own their metadata; the host can attest only their live registration.
+pub(super) fn live_worker_session(request: ProcessRequest, workers: &WorkerSnapshot) -> Option<JsString> {
+    let registered = workers()
+        .into_iter()
+        .map(|(process, id)| ((process.pid, process.start_time_ticks), id))
+        .collect();
+    let (id, chain) = match_ancestor(request, &registered)?;
+    chain_is_live(&chain).then(|| id.clone())
+}
 
 fn match_ancestor(
     request: ProcessRequest,

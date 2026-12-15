@@ -1,8 +1,7 @@
 //! `pi server key fingerprint` and `pi server capability sign`: clients of the capability socket.
 
 use std::io;
-use std::os::linux::net::SocketAddrExt;
-use std::os::unix::net::SocketAddr;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pi_js_compat::js_json::JsString;
@@ -10,13 +9,28 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
-use super::server_capability::socket_name;
+use super::server_capability::SOCKET;
+
+fn socket_path() -> Result<PathBuf, JsString> {
+    if crate::config::is_project_worker() {
+        return Ok(Path::new("/opt/pi-project/models").join(SOCKET));
+    }
+    pi_coding_agent_base::server_wire::socket_path()
+        .map(|path| path.with_file_name("project-models").join(SOCKET))
+        .map_err(|error| error.to_string().into())
+}
 
 const SIGN_USAGE: &str = "Usage: pi server capability sign --verifier <niri|browser> --op <key>=<value>...";
 
 /// Runs `pi server key …` and `pi server capability …`; `None` for other server arguments.
 pub(super) async fn run(args: &[String]) -> Option<Result<(), JsString>> {
-    let name = socket_name();
+    if !matches!(args.get(1).map(String::as_str), Some("key" | "capability")) {
+        return None;
+    }
+    let name = match socket_path() {
+        Ok(path) => path,
+        Err(error) => return Some(Err(error)),
+    };
     let output = match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["server", "key", "fingerprint"] => key_fingerprint(&name).await,
         ["server", "capability", "sign", ..] => match parse_sign_args(&args[3..]) {
@@ -33,13 +47,10 @@ pub(super) async fn run(args: &[String]) -> Option<Result<(), JsString>> {
     )
 }
 
-/// One request line to the capability socket named `name`, one reply line back.
-pub(super) async fn call(name: &str, frame: &Value) -> io::Result<Value> {
-    let addr = SocketAddr::from_abstract_name(name)?;
-    let stream = std::os::unix::net::UnixStream::connect_addr(&addr)?;
-    stream.set_nonblocking(true)?;
-    let mut stream = UnixStream::from_std(stream)?;
+/// One request line to the capability socket at `path`, one reply line back.
+pub(super) async fn call(path: &Path, frame: &Value) -> io::Result<Value> {
     let exchange = async {
+        let mut stream = UnixStream::connect(path).await?;
         stream.write_all(format!("{frame}\n").as_bytes()).await?;
         let mut line = String::new();
         BufReader::new(&mut stream).read_line(&mut line).await?;
@@ -50,10 +61,10 @@ pub(super) async fn call(name: &str, frame: &Value) -> io::Result<Value> {
         .map_err(|_| io::Error::other("pi server did not answer"))?
 }
 
-async fn call_ok(name: &str, frame: &Value) -> Result<Value, String> {
-    let reply = call(name, frame)
+async fn call_ok(path: &Path, frame: &Value) -> Result<Value, String> {
+    let reply = call(path, frame)
         .await
-        .map_err(|error| format!("capability socket @{name}: {error}"))?;
+        .map_err(|error| format!("capability socket {}: {error}", path.display()))?;
     if reply["status"] == "ok" {
         return Ok(reply);
     }
@@ -62,8 +73,8 @@ async fn call_ok(name: &str, frame: &Value) -> Result<Value, String> {
 }
 
 /// The fingerprint line, then `ed25519 <public key> <host id>`.
-pub(super) async fn key_fingerprint(name: &str) -> Result<String, String> {
-    let reply = call_ok(name, &json!({"type":"public_key"})).await?;
+pub(super) async fn key_fingerprint(path: &Path) -> Result<String, String> {
+    let reply = call_ok(path, &json!({"type":"public_key"})).await?;
     let field = |key: &str| reply[key].as_str().unwrap_or_default().to_owned();
     Ok(format!(
         "{}\ned25519 {} {}",
@@ -73,8 +84,8 @@ pub(super) async fn key_fingerprint(name: &str) -> Result<String, String> {
     ))
 }
 
-pub(super) async fn request_token(name: &str, verifier: &str, op: Map<String, Value>) -> Result<String, String> {
-    let reply = call_ok(name, &json!({"type":"sign","verifier":verifier,"op":op})).await?;
+pub(super) async fn request_token(path: &Path, verifier: &str, op: Map<String, Value>) -> Result<String, String> {
+    let reply = call_ok(path, &json!({"type":"sign","verifier":verifier,"op":op})).await?;
     reply["token"]
         .as_str()
         .map(str::to_owned)

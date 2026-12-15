@@ -77,9 +77,9 @@ mod connections;
 #[cfg(target_os = "linux")]
 pub(crate) mod project_mailbox;
 #[cfg(target_os = "linux")]
-mod project_models;
+pub(super) mod project_models;
 #[cfg(target_os = "linux")]
-mod project_supervisor;
+pub(super) mod project_supervisor;
 #[cfg(unix)]
 mod socket_bind;
 mod stdio_connector;
@@ -193,6 +193,8 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let state = Arc::clone(&daemon.state);
     #[cfg(target_os = "linux")]
     let _project_relays = start_project_relays(&path, &state)?;
+    #[cfg(target_os = "linux")]
+    let _capability = super::server_capability::launch(&path, &state, &daemon.host_id);
     let clients = Arc::clone(&daemon.clients);
     let (shutdown_sender, tasks) = daemon
         .start_tasks(

@@ -1,10 +1,11 @@
-//! Capability signing for tool processes of this server's sessions, on `@pi-capability-<uid>`.
+//! Capability signing for tool processes of this server's sessions, on `project-models/capability.sock`.
 //!
 //! Contract: `docs/specs/capability-signing.md`. The requester is the `SO_PEERCRED` process,
 //! attested to a session by process ancestry; request fields never name the session.
 
 use std::future::Future;
 use std::io;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,9 +17,11 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinSet;
 
-use super::server_attest::{ProcessRequest, WorkerSnapshot, bind_listener, resolve_process, worker_snapshot};
+use super::server_attest::{ProcessRequest, WorkerSnapshot, live_worker_session, resolve_process, worker_snapshot};
 use super::server_capability_token::{CapabilityKey, LIFETIME_MS, check_operation, random_nonce};
 use super::server_command::ServerState;
+use super::server_daemon::project_models::{Relay, bind_relay};
+use super::server_daemon::project_supervisor::authenticate;
 use crate::core::runtime_process::read_process_identity;
 use crate::core::session_control_db::SessionCapability;
 
@@ -50,7 +53,7 @@ pub(super) struct Signer {
     key: CapabilityKey,
     host: String,
     db: JsString,
-    workers: WorkerSnapshot,
+    state: Arc<ServerState>,
     permission: Permission,
 }
 
@@ -67,13 +70,9 @@ struct AttestedSession {
     root_ref: Value,
 }
 
-pub(super) fn socket_name() -> String {
-    format!("pi-capability-{}", rustix::process::getuid().as_raw())
-}
+pub(super) const SOCKET: &str = "capability.sock";
 
-/// Starts the capability socket; signing is unavailable when the key or control DB is.
-pub(super) fn launch(state: &Arc<ServerState>, host: &JsString) {
-    let name = socket_name();
+pub(super) fn launch(path: &Path, state: &Arc<ServerState>, host: &JsString) -> Option<Relay> {
     let signer = super::server_worker::control_db_path()
         .map_err(|error| error.message().to_utf8_lossy().to_string())
         .and_then(|db| {
@@ -81,19 +80,27 @@ pub(super) fn launch(state: &Arc<ServerState>, host: &JsString) {
                 key: CapabilityKey::load(secrets_broker_client::DEFAULT_SOCKET_PATH.as_ref())?,
                 host: host.to_utf8_lossy().to_string(),
                 db,
-                workers: worker_snapshot(Arc::clone(state)),
+                state: Arc::clone(state),
                 permission: session_permission(Arc::clone(state)),
             })
         });
     if let Err(error) = &signer {
         eprintln!("pi server: capability signing unavailable: {error}");
     }
-    match bind_listener(&name) {
-        Ok(listener) => {
-            tokio::spawn(serve(listener, Arc::new(signer)));
+    let uid = rustix::process::getuid().as_raw();
+    match bind(&path.with_file_name("project-models"), uid, signer) {
+        Ok(relay) => Some(relay),
+        Err(error) => {
+            eprintln!("pi server: capability socket unavailable: {error}");
+            None
         }
-        Err(error) => eprintln!("pi server: capability signing unavailable at @{name}: {error}"),
     }
+}
+
+fn bind(dir: &Path, host_uid: u32, signer: Result<Signer, String>) -> io::Result<Relay> {
+    bind_relay(dir, SOCKET, |listener| {
+        tokio::spawn(serve(listener, host_uid, Arc::new(signer)))
+    })
 }
 
 /// The permission rule of [`super::server_daemon`] worker requests, by session ID and flag.
@@ -119,16 +126,13 @@ fn session_permission(state: Arc<ServerState>) -> Permission {
     })
 }
 
-async fn serve(listener: UnixListener, signer: Arc<Result<Signer, String>>) {
-    let uid = rustix::process::getuid().as_raw();
+async fn serve(listener: UnixListener, host_uid: u32, signer: Arc<Result<Signer, String>>) {
     let mut clients = JoinSet::new();
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {
                 Ok((stream, _)) => {
-                    if let Some(pid) = peer_pid(&stream, uid) {
-                        clients.spawn(serve_client(stream, pid, Arc::clone(&signer)));
-                    }
+                    clients.spawn(serve_client(stream, host_uid, Arc::clone(&signer)));
                 }
                 Err(error) => {
                     eprintln!("pi server: capability accept failed: {error}");
@@ -140,28 +144,20 @@ async fn serve(listener: UnixListener, signer: Arc<Result<Signer, String>>) {
     }
 }
 
-/// The peer's pid when it runs as this server's uid.
-fn peer_pid(stream: &UnixStream, uid: u32) -> Option<u32> {
-    match rustix::net::sockopt::socket_peercred(stream) {
-        Ok(peer) if peer.uid.as_raw() == uid => Some(peer.pid.as_raw_nonzero().get() as u32),
-        Ok(peer) => {
-            eprintln!("pi server: capability request refused for uid {}", peer.uid.as_raw());
-            None
-        }
-        Err(error) => {
-            eprintln!("pi server: capability peer check failed: {error}");
-            None
-        }
-    }
-}
-
-async fn serve_client(mut stream: UnixStream, pid: u32, signer: Arc<Result<Signer, String>>) {
+async fn serve_client(mut stream: UnixStream, host_uid: u32, signer: Arc<Result<Signer, String>>) {
     let result = tokio::time::timeout(DEADLINE, async {
+        let peer = rustix::net::sockopt::socket_peercred(&stream)?;
+        let project_uid = (peer.uid.as_raw() != host_uid).then_some(peer.uid.as_raw());
+        let pid = peer.pid.as_raw_nonzero().get() as u32;
         let reply = match (read_request(&mut stream).await?, signer.as_ref()) {
             (None, _) => error("invalid_request", "Expected a public_key or sign request"),
             (_, Err(message)) => error("unavailable", message),
-            (Some(Request::PublicKey), Ok(signer)) => public_key(signer),
-            (Some(Request::Sign { verifier, op }), Ok(signer)) => sign(signer, pid, &verifier, op).await,
+            (Some(Request::PublicKey), Ok(signer)) if project_uid.is_none() => public_key(signer),
+            (Some(Request::PublicKey), Ok(signer)) => match attest(signer, pid, project_uid).await {
+                Ok(Some(_)) => public_key(signer),
+                _ => error("unknown_session", "Unregistered project peer"),
+            },
+            (Some(Request::Sign { verifier, op }), Ok(signer)) => sign(signer, pid, project_uid, &verifier, op).await,
         };
         stream.write_all(format!("{reply}\n").as_bytes()).await
     })
@@ -195,12 +191,12 @@ fn public_key(signer: &Signer) -> Value {
     })
 }
 
-async fn sign(signer: &Signer, pid: u32, verifier: &str, op: Map<String, Value>) -> Value {
+async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &str, op: Map<String, Value>) -> Value {
     let capability = match check_operation(verifier, &op) {
         Ok(capability) => capability,
         Err(message) => return error("invalid_request", message),
     };
-    let session = match attest(signer, pid).await {
+    let session = match attest(signer, pid, project_uid).await {
         Ok(Some(session)) => session,
         Ok(None) => return error("unknown_session", "The requester is not a process of an active session"),
         Err(message) => return error("unavailable", message),
@@ -235,7 +231,7 @@ async fn sign(signer: &Signer, pid: u32, verifier: &str, op: Map<String, Value>)
 }
 
 /// The active session that `pid` belongs to, by the attestation ancestry rule.
-async fn attest(signer: &Signer, pid: u32) -> Result<Option<AttestedSession>, String> {
+async fn attest(signer: &Signer, pid: u32, project_uid: Option<u32>) -> Result<Option<AttestedSession>, String> {
     let Ok(identity) = read_process_identity(pid) else {
         return Ok(None);
     };
@@ -243,7 +239,15 @@ async fn attest(signer: &Signer, pid: u32) -> Result<Option<AttestedSession>, St
         pid,
         start_time: identity.start_time_ticks,
     };
-    let (db, host, workers) = (signer.db.clone(), signer.host.clone(), Arc::clone(&signer.workers));
+    let workers = worker_snapshot(Arc::clone(&signer.state));
+    if let Some(uid) = project_uid {
+        let state = Arc::clone(&signer.state);
+        let host = signer.host.clone();
+        return tokio::task::spawn_blocking(move || project_session(request, &workers, &state, uid, &host))
+            .await
+            .map_err(|error| error.to_string());
+    }
+    let (db, host) = (signer.db.clone(), signer.host.clone());
     let reply = tokio::task::spawn_blocking(move || resolve_process(request, &db, &host, &workers))
         .await
         .map_err(|error| error.to_string())?;
@@ -256,6 +260,26 @@ async fn attest(signer: &Signer, pid: u32) -> Result<Option<AttestedSession>, St
         name: reply["label"].clone(),
         root_ref: reply["rootRef"].clone(),
     }))
+}
+
+fn project_session(
+    request: ProcessRequest,
+    workers: &WorkerSnapshot,
+    state: &ServerState,
+    uid: u32,
+    host: &str,
+) -> Option<AttestedSession> {
+    let session = live_worker_session(request, workers)?;
+    authenticate(state, uid, &session, "capability").ok()?;
+    let worker = super::server_command_handlers::find_worker(state, &session)?;
+    let worker = worker.lock().expect("worker lock");
+    let id = session.to_utf8_lossy().to_string();
+    let label = worker.name.as_ref().unwrap_or(&session).to_utf8_lossy();
+    Some(AttestedSession {
+        root_ref: json!(format!("{host}/{id}")),
+        id,
+        name: json!(label),
+    })
 }
 
 struct Claims<'a> {

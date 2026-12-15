@@ -86,7 +86,12 @@ fn authorized(mapping: &str, project: &str, uid: u32) -> bool {
     owner == Some(uid)
 }
 
-pub(super) fn authenticate(state: &ServerState, uid: u32, sender: &JsString, service: &str) -> io::Result<String> {
+pub(in crate::cli) fn authenticate(
+    state: &ServerState,
+    uid: u32,
+    sender: &JsString,
+    service: &str,
+) -> io::Result<String> {
     let denied = || io::Error::other(format!("Unregistered project {service} sender"));
     let project = registered_project(state, sender).ok_or_else(denied)?;
     let mapping = read_projects_mapping()?;

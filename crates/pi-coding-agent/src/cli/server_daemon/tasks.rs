@@ -52,8 +52,6 @@ impl PreparedDaemon {
         let attestation = crate::cli::server_attest::launch(Arc::clone(&self.state), &self.host_id);
         #[cfg(target_os = "linux")]
         crate::cli::server_approve::launch(&self.state);
-        #[cfg(target_os = "linux")]
-        crate::cli::server_capability::launch(&self.state, &self.host_id);
         let (shutdown_sender, shutdown_receiver) = watch::channel(false);
         #[cfg(target_os = "linux")]
         crate::cli::server_local_network::ordinary::refresh(&self.state).await?;
