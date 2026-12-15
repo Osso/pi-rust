@@ -5,7 +5,7 @@ A per-session flag that lets an agent's tool processes drive the Browser daemon.
 ## Requirements (approved 2026-12-15)
 
 ### Flag storage
-- [x] The flag is off by default (pending a user answer on the default; until then off, like computer use). It is stored in the control DB table `session_browser_use (session_path PRIMARY KEY, session_id, updated_at)`: a row means on, turning it off deletes the row. Every other storage rule (identity check, relocation, removal with the session, sub-agent inheritance at any depth but not forks, managed project rows and moves) is the shared [computer use](computer-use.md) rule set. Tests: `session_control_db::session_flags::*` (all four flags).
+- [x] The flag is off by default (user decision 2026-12-15: "browserUse defaults to OFF"). It is stored in the control DB table `session_browser_use (session_path PRIMARY KEY, session_id, updated_at)`: a row means on, turning it off deletes the row. Every other storage rule (identity check, relocation, removal with the session, sub-agent inheritance at any depth but not forks, managed project rows and moves) is the shared [computer use](computer-use.md) rule set. Tests: `session_control_db::session_flags::*` (all four flags).
 
 ### Server commands
 - [x] `{"type":"set_browser_use","sessionId":"…","enabled":true|false}` → `{}` and `{"type":"list_browser_use"}` → `{"sessions":[{"sessionId","sessionPath","updatedAt"}]}`, with the same validation, `session_updated` publication and persistence as `set_computer_use`. `list_sessions` summaries carry `browserUse: true` when the session's own row exists and omit the field otherwise. Test: `server_daemon::local_network::daemon_sets_lists_and_publishes_browser_use_and_warp_access`.
