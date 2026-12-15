@@ -64,8 +64,10 @@ fn fixture(attested: bool) -> Fixture {
     }
 }
 
-fn picker_op() -> Value {
-    json!({"instance":"main","tab":"7","target":"input#password","origin":"https://example.com","field":"password"})
+const ARGUMENT_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+fn browser_op() -> Value {
+    json!({"command":"click","tab":"7","instance":"none","argument":ARGUMENT_SHA256})
 }
 
 async fn sign(fixture: &Fixture, verifier: &str, op: Value) -> Value {
@@ -90,7 +92,7 @@ fn verified_payload(token: &str, public_key: &str) -> Value {
 }
 
 #[tokio::test]
-async fn signed_picker_token_names_the_attested_session_and_verifies_with_the_public_key() {
+async fn signed_browser_token_names_the_attested_session_and_verifies_with_the_public_key() {
     let fixture = fixture(true);
     let key = super::super::server_capability_cli::call(&fixture.name, &json!({"type":"public_key"}))
         .await
@@ -105,7 +107,7 @@ async fn signed_picker_token_names_the_attested_session_and_verifies_with_the_pu
     assert_eq!(fingerprint, super::super::server_capability_token::fingerprint(&raw));
     assert!(fingerprint.starts_with("SHA256:") && fingerprint.len() == 7 + 43);
 
-    let reply = sign(&fixture, "browser", picker_op()).await;
+    let reply = sign(&fixture, "browser", browser_op()).await;
     assert_eq!(reply["status"], "ok");
     let payload = verified_payload(reply["token"].as_str().unwrap(), public_key);
     let issued = payload["issuedAtMs"].as_u64().unwrap();
@@ -113,8 +115,8 @@ async fn signed_picker_token_names_the_attested_session_and_verifies_with_the_pu
     let nonce = URL_SAFE_NO_PAD.decode(payload["nonce"].as_str().unwrap()).unwrap();
     assert_eq!(nonce.len(), 16);
     let expected = json!({
-        "v":1,"host":"test-host","fingerprint":fingerprint,"verifier":"browser","capability":"picker",
-        "sessionId":"root","sessionName":"Fix login","rootRef":"test-host/root","op":picker_op(),
+        "v":1,"host":"test-host","fingerprint":fingerprint,"verifier":"browser","capability":"browser",
+        "sessionId":"root","sessionName":"Fix login","rootRef":"test-host/root","op":browser_op(),
         "nonce":payload["nonce"],"issuedAtMs":issued,"expiresAtMs":issued + 60_000
     });
     assert_eq!(payload, expected);
@@ -128,8 +130,8 @@ async fn signed_picker_token_names_the_attested_session_and_verifies_with_the_pu
 #[tokio::test]
 async fn each_token_has_a_fresh_nonce() {
     let fixture = fixture(true);
-    let first = sign(&fixture, "browser", picker_op()).await;
-    let second = sign(&fixture, "browser", picker_op()).await;
+    let first = sign(&fixture, "browser", browser_op()).await;
+    let second = sign(&fixture, "browser", browser_op()).await;
     let nonce = |reply: &Value| {
         let payload = reply["token"].as_str().unwrap().split('.').nth(1).unwrap().to_owned();
         serde_json::from_slice::<Value>(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap()["nonce"].clone()
@@ -141,18 +143,18 @@ async fn each_token_has_a_fresh_nonce() {
 async fn session_without_computer_use_gets_not_allowed_and_no_token() {
     let fixture = fixture(true);
     fixture.allowed.store(false, Ordering::SeqCst);
-    let reply = sign(&fixture, "browser", picker_op()).await;
+    let reply = sign(&fixture, "browser", browser_op()).await;
     assert_eq!(reply["status"], "error");
     assert_eq!(reply["code"], "not_allowed");
     assert!(reply.get("token").is_none());
     fixture.allowed.store(true, Ordering::SeqCst);
-    assert_eq!(sign(&fixture, "browser", picker_op()).await["status"], "ok");
+    assert_eq!(sign(&fixture, "browser", browser_op()).await["status"], "ok");
 }
 
 #[tokio::test]
 async fn unattested_or_archived_requester_gets_unknown_session() {
     let unattested = fixture(false);
-    let reply = sign(&unattested, "browser", picker_op()).await;
+    let reply = sign(&unattested, "browser", browser_op()).await;
     assert_eq!(
         (reply["status"].as_str(), reply["code"].as_str()),
         (Some("error"), Some("unknown_session"))
@@ -161,23 +163,35 @@ async fn unattested_or_archived_requester_gets_unknown_session() {
 
     let archived = fixture(true);
     archive_session(archived.db.clone(), "/root.jsonl").unwrap();
-    assert_eq!(sign(&archived, "browser", picker_op()).await["code"], "unknown_session");
+    assert_eq!(
+        sign(&archived, "browser", browser_op()).await["code"],
+        "unknown_session"
+    );
 }
 
 #[tokio::test]
 async fn malformed_sign_requests_get_invalid_request() {
     let fixture = fixture(true);
-    let mut missing = picker_op();
-    missing.as_object_mut().unwrap().remove("origin");
-    let mut empty = picker_op();
-    empty["field"] = json!("");
-    let mut number = picker_op();
+    let mut missing = browser_op();
+    missing.as_object_mut().unwrap().remove("command");
+    let mut empty = browser_op();
+    empty["instance"] = json!("");
+    let mut number = browser_op();
     number["tab"] = json!(7);
+    let mut extra = browser_op();
+    extra["origin"] = json!("https://example.com");
+    let mut upper_hex = browser_op();
+    upper_hex["argument"] = json!(ARGUMENT_SHA256.to_uppercase());
+    let mut short_hex = browser_op();
+    short_hex["argument"] = json!(&ARGUMENT_SHA256[1..]);
     let many = Value::Object((0..17).map(|i| (format!("k{i}"), json!("v"))).collect());
     for (verifier, op) in [
         ("browser", missing),
         ("browser", empty),
         ("browser", number),
+        ("browser", extra),
+        ("browser", upper_hex),
+        ("browser", short_hex),
         ("niri", json!({"window":"1"})),
         ("niri", many),
         ("gnome", json!({"action":"x"})),
