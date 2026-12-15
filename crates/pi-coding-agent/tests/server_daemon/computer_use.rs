@@ -42,7 +42,7 @@ async fn origin_answers_browser_use_and_computer_use_separately_for_a_granted_ta
         let browser = daemon_data(daemon_request(&mut client, check("browser_use")).await);
         assert_eq!(browser, json!({"enabled":browser_use}), "computer={computer_use}");
     }
-    let other = daemon_request(&mut client, check("local_network")).await;
+    let other = daemon_request(&mut client, check("warp_access")).await;
     assert_eq!(other["error"]["code"], "invalid_request", "{other}");
     target.stop(&mut spoke).await;
     hub.stop(&mut server).await;

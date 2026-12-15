@@ -1,5 +1,6 @@
 //! Live computer use and browser use permission of a running session, for its own tool processes
-//! and for a target host that asks on behalf of a granted remote tool session or child.
+//! and for a target host that asks on behalf of a granted remote tool session or child. A target
+//! host also asks for the local network flag, which needs no grant (user decision 2026-12-15).
 
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::{JsString, JsValue};
@@ -8,8 +9,9 @@ use crate::cli::server_command::CommandContext;
 use crate::cli::server_worker::control_db_path;
 use crate::core::session_control_db::{SessionCapability, list_session_capability, read_session_capability};
 
-/// The grantee must still own both the running session and the matching grant. The frame names
-/// the capability (`computer_use` or `browser_use`); a frame without one asks for computer use.
+/// For computer use and browser use the grantee must still own both the running session and the
+/// matching grant; local network needs only the running session. The frame names the capability
+/// (`computer_use`, `browser_use` or `local_network`); a frame without one asks for computer use.
 pub(super) fn check_remote(context: &CommandContext<'_>) -> Result<(), JsString> {
     let field = |key: &str| {
         context
@@ -21,15 +23,27 @@ pub(super) fn check_remote(context: &CommandContext<'_>) -> Result<(), JsString>
     let capability = match context.frame.get("capability").and_then(JsValue::as_string) {
         None => SessionCapability::ComputerUse,
         Some(name) => match SessionCapability::from_name(&name.to_utf8_lossy()) {
-            Some(capability @ (SessionCapability::ComputerUse | SessionCapability::BrowserUse)) => capability,
+            Some(
+                capability @ (SessionCapability::ComputerUse
+                | SessionCapability::BrowserUse
+                | SessionCapability::LocalNetwork),
+            ) => capability,
             _ => {
-                context.fail("invalid_request", "capability must be computer_use or browser_use");
+                context.fail(
+                    "invalid_request",
+                    "capability must be computer_use, browser_use or local_network",
+                );
                 return Ok(());
             }
         },
     };
     let id = field("sessionId")?;
     let host = field("grantorHostId")?;
+    if capability == SessionCapability::LocalNetwork {
+        let enabled = running_permission(context.state, id, capability)?;
+        context.respond(js_json!({"enabled":enabled}));
+        return Ok(());
+    }
     let hash = field("grantHash")?;
     let store = crate::cli::server_remote_grants::RemoteGrantStore::new(
         crate::config::get_agent_dir()

@@ -407,6 +407,29 @@ async fn ordinary_session_local_network_toggle_makes_no_network_helper_call() {
     fixture.stop(&mut server).await;
 }
 
+/// A host running a remote tool session asks the origin for the origin root's local network flag
+/// with no remote grant (user decision 2026-12-15); every check reads the flag live.
+#[tokio::test]
+async fn origin_answers_its_local_network_flag_without_a_remote_grant() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let origin = start_daemon_session(&fixture, &mut client).await;
+    let id = origin["sessionId"].as_str().unwrap();
+    let check = json!({"id":"check","type":"check_remote_computer_use","sessionId":id,"grantorHostId":"target","capability":"local_network"});
+    for enabled in [false, true, false, true] {
+        daemon_data(daemon_request(&mut client, set_local_network(id, enabled)).await);
+        let reply = daemon_data(daemon_request(&mut client, check.clone()).await);
+        assert_eq!(reply, json!({"enabled":enabled}));
+    }
+    let mut unknown = check.clone();
+    unknown["sessionId"] = json!("missing");
+    assert_eq!(
+        daemon_data(daemon_request(&mut client, unknown).await),
+        json!({"enabled":false})
+    );
+    fixture.stop(&mut server).await;
+}
+
 const RUNNER_SCOPE: &str = "pi-project-file\\x2dmanager-42999.scope";
 
 #[tokio::test]
