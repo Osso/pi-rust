@@ -273,6 +273,34 @@ async fn approval_is_listed_as_session_question_and_answer_reaches_broker() {
 }
 
 #[tokio::test]
+async fn remote_tool_approval_names_the_origin_root_and_answers_at_the_worker_host() {
+    let fixture = fixture(own_uid());
+    let root = "agent-server/f8484104-9eee-431f-b820-5bece4beb1db";
+    let db = JsString::from(fixture._dir.path().join("control.sqlite").to_str().unwrap());
+    with_control_db(&db, |conn| {
+        conn.execute(
+            "UPDATE session_metadata SET tool_session = 1, root_ref = ? WHERE id = ?",
+            [root, fixture.session.as_str()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut broker = fixture.ask(std::process::id(), fixture.start, 60).await;
+    let listed = fixture.wait_listed(1).await;
+    let [question] = listed.as_slice() else {
+        panic!("expected one approval: {listed:?}")
+    };
+    assert_eq!(question["rootRef"], root);
+    let answered = fixture.answer(question, json!({"answers":{TEXT:"Deny"}})).await;
+    assert_eq!(answered["data"]["question"]["rootRef"], root);
+    assert_eq!(
+        reply_line(&mut broker).await,
+        Some(json!({"status":"answered","choice":"Deny"}))
+    );
+    assert!(fixture.listed().await.is_empty());
+}
+
+#[tokio::test]
 async fn approval_rejects_an_answer_outside_its_options_and_keeps_waiting() {
     let fixture = fixture(own_uid());
     let mut broker = fixture.ask(std::process::id(), fixture.start, 60).await;

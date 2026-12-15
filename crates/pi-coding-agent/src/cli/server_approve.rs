@@ -37,6 +37,7 @@ static APPROVALS: LazyLock<Mutex<IndexMap<JsString, Approval>>> = LazyLock::new(
 struct Approval {
     authsudo: bool,
     session_id: JsString,
+    root_ref: JsString,
     question: DirectQuestion,
     text: JsString,
     options: Vec<JsString>,
@@ -174,6 +175,8 @@ impl Approval {
     fn mark_source(&self, summary: &mut JsObject) {
         if self.authsudo {
             summary.insert("authsudo".into(), JsValue::Bool(true));
+        } else {
+            summary.insert("rootRef".into(), JsValue::String(self.root_ref.clone()));
         }
     }
 
@@ -295,8 +298,8 @@ async fn read_request(stream: &mut UnixStream) -> Option<ApprovalRequest> {
 
 /// Shows the prompt until a decision, the timeout or the broker's disconnect; `None` means no reply.
 async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Approver, authsudo: bool) -> Option<Value> {
-    let session_id = match attested_session(&request, approver, authsudo).await {
-        Ok(session_id) => session_id,
+    let (session_id, root_ref) = match attested_session(&request, approver, authsudo).await {
+        Ok(identity) => identity,
         Err(reply) => return Some(reply),
     };
     let Ok(dialog_id) = pi_ai::utils::random_uuid::random_uuid() else {
@@ -304,7 +307,13 @@ async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Appro
         return Some(json!({"status":"error"}));
     };
     let timeout = Duration::from_secs(request.timeout_secs);
-    let (question_id, mut decided) = register(session_id, format!("approval-{dialog_id}").into(), request, authsudo);
+    let (question_id, mut decided) = register(
+        session_id,
+        root_ref,
+        format!("approval-{dialog_id}").into(),
+        request,
+        authsudo,
+    );
     (approver.publish)();
     let mut byte = [0];
     let ended = tokio::select! {
@@ -323,7 +332,11 @@ async fn ask(stream: &mut UnixStream, request: ApprovalRequest, approver: &Appro
     reply
 }
 
-async fn attested_session(request: &ApprovalRequest, approver: &Approver, authsudo: bool) -> Result<JsString, Value> {
+async fn attested_session(
+    request: &ApprovalRequest,
+    approver: &Approver,
+    authsudo: bool,
+) -> Result<(JsString, JsString), Value> {
     let process = ProcessRequest {
         pid: request.pid,
         start_time: request.start_time,
@@ -344,15 +357,20 @@ async fn attested_session(request: &ApprovalRequest, approver: &Approver, authsu
             return Err(json!({"status":"error"}));
         }
     }
-    match (attested["status"].as_str(), attested["sessionId"].as_str()) {
-        (Some("known"), Some(session_id)) => Ok(session_id.into()),
-        (Some("unknown"), _) => Err(json!({"status":"unknown"})),
+    match (
+        attested["status"].as_str(),
+        attested["sessionId"].as_str(),
+        attested["rootRef"].as_str(),
+    ) {
+        (Some("known"), Some(session_id), Some(root)) => Ok((session_id.into(), root.into())),
+        (Some("unknown"), _, _) => Err(json!({"status":"unknown"})),
         _ => Err(json!({"status":"error"})),
     }
 }
 
 fn register(
     session_id: JsString,
+    root_ref: JsString,
     dialog_id: JsString,
     request: ApprovalRequest,
     authsudo: bool,
@@ -374,6 +392,7 @@ fn register(
     let approval = Approval {
         authsudo,
         session_id,
+        root_ref,
         question,
         text,
         options,
