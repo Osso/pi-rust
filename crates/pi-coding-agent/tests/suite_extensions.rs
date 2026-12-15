@@ -33,8 +33,6 @@ pub mod bundled_extensions_tools;
 pub mod codex_daybreak;
 #[path = "codex_usage_extension.rs"]
 pub mod codex_usage_extension;
-#[path = "mcp_servers_extension.rs"]
-pub mod mcp_servers_extension;
 #[path = "detached_pyrun_evaluation.rs"]
 pub mod detached_pyrun_evaluation;
 #[path = "goal_extension.rs"]
@@ -51,6 +49,8 @@ pub mod list_extensions;
 pub mod loop_runtime;
 #[path = "lossless_extension_loader.rs"]
 pub mod lossless_extension_loader;
+#[path = "mcp_servers_extension.rs"]
+pub mod mcp_servers_extension;
 #[path = "pyrun_extension.rs"]
 pub mod pyrun_extension;
 #[path = "pyrun_session_proxy.rs"]
