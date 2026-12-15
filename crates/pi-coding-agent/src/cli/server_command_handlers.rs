@@ -81,7 +81,7 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     }
     if project_move::dispatch(&context).await
         || dispatch_local_computer_use_admin(&context)
-        || dispatch_local_local_network_admin(&context)
+        || dispatch_local_local_network_admin(&context).await
         || project_quotas::dispatch(&context).await
     {
         return;

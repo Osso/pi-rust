@@ -217,6 +217,8 @@ async fn reopen_server_sessions(state: Arc<ServerState>, shutdown: watch::Receiv
             encode_node_utf8(&error)
         );
     }
+    #[cfg(target_os = "linux")]
+    crate::cli::server_local_network::reconcile_local_network(&state).await;
 }
 
 fn initialize_server_state(

@@ -205,7 +205,9 @@ pub fn read_server_runner_identities(
     db_path: &JsString,
 ) -> Result<Vec<(crate::core::runtime_process::ProcessIdentity, JsString)>, ControlDbError> {
     with_control_db(db_path, |db| {
-        let mut statement = db.prepare("SELECT o.process_identity, s.id FROM multi_agent_runtime_owners o JOIN session_metadata s ON s.session_path = o.session_path JOIN multi_agent_agents a ON a.session_path = o.session_path AND a.agent_id = o.agent_id WHERE s.server_managed = 1 AND o.process_identity IS NOT NULL AND json_valid(a.data) AND json_extract(a.data, '$.agentType') = 'background'")?;
+        // A managed project session has no metadata row (its state is launcher-owned);
+        // its runners resolve through the owner session id recorded on the owner row.
+        let mut statement = db.prepare("SELECT o.process_identity, COALESCE(s.id, o.owner_session_id) FROM multi_agent_runtime_owners o LEFT JOIN session_metadata s ON s.session_path = o.session_path JOIN multi_agent_agents a ON a.session_path = o.session_path AND a.agent_id = o.agent_id WHERE (s.server_managed = 1 OR s.id IS NULL) AND o.process_identity IS NOT NULL AND COALESCE(s.id, o.owner_session_id) IS NOT NULL AND json_valid(a.data) AND json_extract(a.data, '$.agentType') = 'background'")?;
         let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
         rows.map(|row| {
             let (identity, id) = row?;

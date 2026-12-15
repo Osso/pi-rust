@@ -102,3 +102,295 @@ async fn daemon_sets_lists_and_publishes_local_network_across_restarts() {
     drop(client);
     fixture.stop(&mut server).await;
 }
+
+const NETWORK_HELPER: &str = "/usr/local/libexec/pi-project-network";
+const SCOPE: &str = "pi-project-file\u{2d}manager-42001.scope";
+
+fn network_calls(fixture: &RealDaemonFixture) -> Vec<serde_json::Value> {
+    let path = fixture.path("network-calls");
+    match std::fs::read_to_string(&path) {
+        Ok(text) if !text.trim().is_empty() => text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .filter(|call: &serde_json::Value| {
+                call.as_array()
+                    .is_some_and(|argv| argv.iter().any(|arg| arg == NETWORK_HELPER))
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn assert_network_calls(calls: &[serde_json::Value], expected: &[&str]) {
+    let want: Vec<serde_json::Value> = expected
+        .iter()
+        .map(|mode| json!(["-n", NETWORK_HELPER, SCOPE, mode]))
+        .collect();
+    assert_eq!(calls, want.as_slice());
+}
+
+async fn wait_for_network_call(fixture: &RealDaemonFixture, mode: &str) {
+    let expected = json!(["-n", NETWORK_HELPER, SCOPE, mode]);
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        loop {
+            if network_calls(fixture).contains(&expected) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| {
+        panic!(
+            "network helper never ran {mode} for {SCOPE}: {:?}",
+            network_calls(fixture)
+        )
+    });
+}
+
+// The fake sudo records every argv, dispatches quota calls like the pilot fixture,
+// and runs the project worker. The worker records its pid and writes the cgroup
+// seam file the daemon reads instead of /proc/<pid>/cgroup in tests.
+const FAKE_SUDO: &str = r##"#!/usr/bin/python3
+import json, os, pathlib, sys
+root = pathlib.Path(__file__).resolve().parent
+with (root / 'network-calls').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+if sys.argv[2] == '/usr/local/libexec/pi-project-network':
+    if (root / 'fail-network').exists():
+        print('pi-project-network: refused test unit', file=sys.stderr)
+        sys.exit(65)
+    sys.exit(0)
+if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
+    print(json.dumps({'projects':[dict(projectId='file-manager',uid=42001,diskUsedBytes=0,
+        diskMaxBytes=130000000000,memoryCurrentBytes=0,memoryWorkingBytes=0,
+        memoryHighBytes=None,memoryMaxBytes=None)],'accountQuotas':[]}))
+    sys.exit(0)
+argv = sys.argv
+session_dir = pathlib.Path(argv[6])
+session_dir.mkdir(parents=True, exist_ok=True)
+(root / 'worker.pid').write_text(str(os.getpid()))
+seam = root / 'cgroup-seam' / str(os.getpid())
+seam.parent.mkdir(parents=True, exist_ok=True)
+seam.write_text('0::/pi.slice/pi-project.slice/pi-project-\x2dfile\x2dmanager.slice/pi-project-file\x2dmanager-42001.scope\n')
+finished = False
+for line in sys.stdin:
+    req = json.loads(line)
+    data = {'sessionId':'pilot','sessionFile':f"/home/osso/{argv[3]}/.pi/pilot.jsonl"}
+    if 'probe' in req:
+        print(json.dumps(dict(type='worker_request',id='worker-id',**req['probe'])),flush=True)
+        data = json.loads(next(sys.stdin))
+    print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=data)),flush=True)
+"##;
+
+async fn start_network_daemon(
+    fixture: &RealDaemonFixture,
+) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let sudo = fixture.path("sudo");
+    std::fs::write(&sudo, FAKE_SUDO).unwrap();
+    std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut server = fixture
+        .server_command()
+        .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
+        .env(
+            "PI_PROJECT_NETWORK_COMMAND",
+            format!("{} -n {NETWORK_HELPER}", sudo.display()),
+        )
+        .env(
+            "PI_PROJECT_SCOPE_CGROUP_ROOT",
+            fixture.path("cgroup-seam").to_str().unwrap(),
+        )
+        .spawn()
+        .unwrap();
+    let stream = connect_to_starting_daemon(&mut server, &fixture.path("runtime/pi/server.sock")).await;
+    (server, tokio::io::BufReader::new(stream))
+}
+
+#[tokio::test]
+async fn managed_local_network_toggle_runs_the_network_helper_for_the_worker_scope() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start_network_daemon(&fixture).await;
+    let session = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"managed","type":"start_session","cwd":"/home/osso/file-manager"}),
+        )
+        .await,
+    )["session"]
+        .clone();
+    let session_id = session["sessionId"].as_str().unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        loop {
+            if fixture.path("worker.pid").exists() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("worker pid recorded");
+    daemon_data(daemon_request(&mut client, set_local_network(session_id, true)).await);
+    let on = json!(["-n", NETWORK_HELPER, SCOPE, "on"]);
+    assert!(network_calls(&fixture).contains(&on), "{:?}", network_calls(&fixture));
+    daemon_data(daemon_request(&mut client, set_local_network(session_id, false)).await);
+    let off = json!(["-n", NETWORK_HELPER, SCOPE, "off"]);
+    assert!(network_calls(&fixture).contains(&off), "{:?}", network_calls(&fixture));
+    assert_network_calls(&network_calls(&fixture), &["on", "off"]);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn worker_registering_with_the_flag_already_on_gets_on() {
+    let fixture = RealDaemonFixture::new();
+    pi_coding_agent::core::session_control_db::write_project_local_network(
+        &fixture.db(),
+        &"/home/osso/file-manager/.pi/pilot.jsonl".into(),
+        &"pilot".into(),
+        true,
+    )
+    .unwrap();
+    let (mut server, mut client) = start_network_daemon(&fixture).await;
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"managed","type":"start_session","cwd":"/home/osso/file-manager"}),
+        )
+        .await,
+    );
+    wait_for_network_call(&fixture, "on").await;
+    assert_network_calls(&network_calls(&fixture), &["on"]);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn network_helper_failure_becomes_server_error_and_keeps_the_row_change() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start_network_daemon(&fixture).await;
+    let session = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"managed","type":"start_session","cwd":"/home/osso/file-manager"}),
+        )
+        .await,
+    )["session"]
+        .clone();
+    let session_id = session["sessionId"].as_str().unwrap().to_owned();
+    std::fs::write(fixture.path("fail-network"), "").unwrap();
+    let reply = daemon_request(&mut client, set_local_network(&session_id, true)).await;
+    assert_eq!(reply["error"]["code"], "server_error", "{reply}");
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert!(message.contains(SCOPE), "{message}");
+    assert!(message.contains("65"), "{message}");
+    assert_eq!(
+        local_network_of(&list_sessions(&mut client).await, &session_id),
+        Some(json!(true)),
+        "the row change stays"
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn ordinary_session_local_network_toggle_makes_no_network_helper_call() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start_network_daemon(&fixture).await;
+    let ordinary = start_daemon_session(&fixture, &mut client).await;
+    let session_id = ordinary["sessionId"].as_str().unwrap().to_owned();
+    daemon_data(daemon_request(&mut client, set_local_network(&session_id, true)).await);
+    daemon_data(daemon_request(&mut client, set_local_network(&session_id, false)).await);
+    assert!(network_calls(&fixture).is_empty(), "{:?}", network_calls(&fixture));
+    fixture.stop(&mut server).await;
+}
+
+const RUNNER_SCOPE: &str = "pi-project-file\\x2dmanager-42999.scope";
+
+#[tokio::test]
+async fn detached_runner_scopes_are_applied_with_the_worker_scope() {
+    use pi_coding_agent::core::runtime_process::read_process_identity;
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start_network_daemon(&fixture).await;
+    let session = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"managed","type":"start_session","cwd":"/home/osso/file-manager"}),
+        )
+        .await,
+    )["session"]
+        .clone();
+    let session_id = session["sessionId"].as_str().unwrap().to_owned();
+    let session_path = session["sessionPath"].as_str().unwrap().to_owned();
+    // Spawn a detached runner stand-in in the older worker's scope.
+    let runner = std::process::Command::new("/bin/sleep").arg("60").spawn().unwrap();
+    let runner_pid = runner.id();
+    let seam = fixture.path(&format!("cgroup-seam/{runner_pid}"));
+    std::fs::create_dir_all(seam.parent().unwrap()).unwrap();
+    std::fs::write(
+        &seam,
+        format!("0::/pi.slice/pi-project.slice/pi-project-file\\x2dmanager.slice/{RUNNER_SCOPE}\n"),
+    )
+    .unwrap();
+    let now = pi_coding_agent::utils::iso_time::now_iso_string();
+    let agent = json!({
+        "id":"runner1","parentId":"root","displayName":"runner","agentType":"background",
+        "lifecycle":"running","revision":1,"createdAt":now,"updatedAt":now,"cwd":"/home/osso/file-manager",
+        "permission":{"policy":"auto-approve","narrowed":true}
+    });
+    pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent(
+        fixture.db(),
+        &pi_js_compat::js_json::JsString::from(session_path.clone()),
+        &"runner1".into(),
+        &pi_js_compat::js_json::parse_lossless(&agent.to_string()).unwrap(),
+    )
+    .unwrap();
+    let identity = read_process_identity(runner_pid).unwrap();
+    let db = rusqlite::Connection::open(pi_js_compat::js_json::encode_node_utf8(&fixture.db())).unwrap();
+    let serialized = pi_coding_agent::core::session_control_db::serialize_process_identity(&identity);
+    db.execute(
+        "INSERT INTO multi_agent_runtime_owners (session_path, agent_id, process_identity, owner_session_id, owner_agent_id) VALUES (?, ?, ?, ?, NULL)",
+        rusqlite::params![session_path, "runner1", serialized, session_id],
+    )
+    .unwrap();
+    drop(db);
+    daemon_data(daemon_request(&mut client, set_local_network(&session_id, true)).await);
+    let on_worker = json!(["-n", NETWORK_HELPER, SCOPE, "on"]);
+    let on_runner = json!(["-n", NETWORK_HELPER, RUNNER_SCOPE, "on"]);
+    assert!(
+        network_calls(&fixture).contains(&on_worker),
+        "{:?}",
+        network_calls(&fixture)
+    );
+    assert!(
+        network_calls(&fixture).contains(&on_runner),
+        "{:?}",
+        network_calls(&fixture)
+    );
+    let mut child = runner;
+    let _ = child.kill();
+    let _ = child.wait();
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn daemon_startup_reconcile_applies_on_for_a_restored_managed_session() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start_network_daemon(&fixture).await;
+    let session = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"managed","type":"start_session","cwd":"/home/osso/file-manager"}),
+        )
+        .await,
+    )["session"]
+        .clone();
+    let session_id = session["sessionId"].as_str().unwrap().to_owned();
+    daemon_data(daemon_request(&mut client, set_local_network(&session_id, true)).await);
+    wait_for_network_call(&fixture, "on").await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    std::fs::remove_file(fixture.path("network-calls")).ok();
+    let (mut server, _client) = start_network_daemon(&fixture).await;
+    wait_for_network_call(&fixture, "on").await;
+    fixture.stop(&mut server).await;
+}

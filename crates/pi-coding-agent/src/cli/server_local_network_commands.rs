@@ -16,7 +16,7 @@ enum LocalNetworkCommand {
 }
 
 /// Handles the local network commands, which only a local client may send.
-pub(super) fn dispatch_local_local_network_admin(context: &CommandContext<'_>) -> bool {
+pub(super) async fn dispatch_local_local_network_admin(context: &CommandContext<'_>) -> bool {
     let Some(command) = context.frame.get("type").and_then(JsValue::as_string) else {
         return false;
     };
@@ -30,7 +30,7 @@ pub(super) fn dispatch_local_local_network_admin(context: &CommandContext<'_>) -
         return true;
     }
     let result = match operation {
-        LocalNetworkCommand::Set => set_local_network(context),
+        LocalNetworkCommand::Set => set_local_network(context).await,
         LocalNetworkCommand::List => list_local_network(context),
     };
     if let Err(error) = result {
@@ -39,7 +39,7 @@ pub(super) fn dispatch_local_local_network_admin(context: &CommandContext<'_>) -
     true
 }
 
-fn set_local_network(context: &CommandContext<'_>) -> Result<(), JsString> {
+async fn set_local_network(context: &CommandContext<'_>) -> Result<(), JsString> {
     let Some(enabled) = context.frame.get("enabled").and_then(JsValue::as_bool) else {
         context.fail("invalid_request", "set_local_network needs a boolean enabled");
         return Ok(());
@@ -62,12 +62,28 @@ fn set_local_network(context: &CommandContext<'_>) -> Result<(), JsString> {
         write_session_capability(
             control_db,
             SessionCapability::LocalNetwork,
-            session_path,
-            session_id,
+            &session_path,
+            &session_id,
             enabled,
         )
     }
     .map_err(|error| error.message().clone())?;
+    #[cfg(target_os = "linux")]
+    if session.contains_key("projectId") {
+        // The row change stays even when the helper fails; the failure becomes server_error.
+        let applied = crate::cli::server_local_network::apply_local_network(
+            context.state,
+            &control_db_path().map_err(|error| error.message().clone())?,
+            &session_path,
+            enabled,
+        )
+        .await;
+        if let Err(error) = applied {
+            context.publish_updates();
+            context.fail("server_error", error);
+            return Ok(());
+        }
+    }
     context.publish_updates();
     context.respond(js_json!({}));
     Ok(())

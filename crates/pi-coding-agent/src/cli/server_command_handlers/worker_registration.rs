@@ -43,6 +43,13 @@ pub(super) async fn register_ready_worker(
     };
     if project {
         validate_project_file(&worker.lock().expect("worker state lock").cwd, path.as_ref())?;
+        // Project sessions are server-managed too, so their detached runners are visible
+        // to attestation and local network enforcement like ordinary workers.
+        if let Some(path) = path.as_ref() {
+            let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+            crate::core::session_control_db::register_server_session(&db, path, None, false, None)
+                .map_err(|error| error.message().clone())?;
+        }
     } else if let Some(path) = path {
         let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
         crate::core::session_control_db::register_server_session(
@@ -56,7 +63,7 @@ pub(super) async fn register_ready_worker(
     } else if identity.root_ref.is_some() || identity.tool_caller.is_some() {
         return Err("Started session has no path".into());
     }
-    install_started_worker(state, reservation, &session_id, Arc::clone(worker))?;
+    install_started_worker(state, reservation, &session_id, Arc::clone(worker)).await?;
     Ok(session_id)
 }
 
@@ -108,41 +115,53 @@ pub(super) async fn terminate_starting_worker(worker: &SharedWorker) {
     }
 }
 
-pub(super) fn install_started_worker(
+pub(super) async fn install_started_worker(
     state: &ServerState,
     reservation: &JsString,
     session_id: &JsString,
     worker: SharedWorker,
 ) -> Result<(), JsString> {
-    let mut workers = state.workers.lock().expect("server worker map lock");
-    if workers
-        .get(session_id)
-        .is_some_and(|existing| !Arc::ptr_eq(existing, &worker))
     {
-        return Err("Session is already managed by this server".into());
+        let mut workers = state.workers.lock().expect("server worker map lock");
+        if workers
+            .get(session_id)
+            .is_some_and(|existing| !Arc::ptr_eq(existing, &worker))
+        {
+            return Err("Session is already managed by this server".into());
+        }
+        {
+            let mut worker = worker.lock().expect("worker state lock");
+            worker.session_id = session_id.clone();
+            if worker.project_worker {
+                crate::cli::server_restore::remember_worker(
+                    &owned_sessions_path()?,
+                    session_id,
+                    &worker.cwd,
+                    worker.session_path.clone().map(|path| (path, worker.name.clone())),
+                )?;
+            } else if !worker.tool_session {
+                remember_owned_session(&owned_sessions_path()?, session_id, &worker.cwd)?;
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if worker.lock().expect("worker lock").project_worker {
+            let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+            crate::cli::server_daemon::project_mailbox::start_inbox_at(&worker, session_id, db);
+        }
+        workers.shift_remove(reservation);
+        workers.insert(session_id.clone(), Arc::clone(&worker));
     }
+    spawn_worker_ownership_cleanup(state, session_id.clone(), worker.clone());
+    #[cfg(target_os = "linux")]
     {
-        let mut worker = worker.lock().expect("worker state lock");
-        worker.session_id = session_id.clone();
-        if worker.project_worker {
-            crate::cli::server_restore::remember_worker(
-                &owned_sessions_path()?,
-                session_id,
-                &worker.cwd,
-                worker.session_path.clone().map(|path| (path, worker.name.clone())),
-            )?;
-        } else if !worker.tool_session {
-            remember_owned_session(&owned_sessions_path()?, session_id, &worker.cwd)?;
+        let (project, path) = {
+            let locked = worker.lock().expect("worker lock");
+            (locked.project_worker, locked.session_path.clone())
+        };
+        if project && let Some(path) = path {
+            crate::cli::server_local_network::apply_on_registration(state, &path).await;
         }
     }
-    #[cfg(target_os = "linux")]
-    if worker.lock().expect("worker lock").project_worker {
-        let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-        crate::cli::server_daemon::project_mailbox::start_inbox_at(&worker, session_id, db);
-    }
-    workers.shift_remove(reservation);
-    workers.insert(session_id.clone(), Arc::clone(&worker));
-    spawn_worker_ownership_cleanup(state, session_id.clone(), worker);
     Ok(())
 }
 
