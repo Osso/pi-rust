@@ -139,3 +139,58 @@ async fn an_ordinary_spoke_worker_reaches_the_hub_through_its_daemon_link() {
     drop(local);
     fixture.stop(&mut server).await;
 }
+
+/// The hub's answer to one frame a spoke worker sent on `channel`.
+async fn channel_reply(
+    link: &mut tokio::io::BufReader<UnixStream>,
+    channel: &str,
+    frame: serde_json::Value,
+) -> serde_json::Value {
+    let id = frame["id"].clone();
+    let envelope = json!({"type":"link_channel","channel":channel,"frame":frame});
+    link.get_mut()
+        .write_all(format!("{envelope}\n").as_bytes())
+        .await
+        .unwrap();
+    daemon_event(link, |reply| {
+        reply["type"] == "link_channel_frame" && reply["frame"]["id"] == id
+    })
+    .await["frame"]
+        .clone()
+}
+
+/// The reverse direction: a spoke worker's tool session on the hub is remote execution. The hub
+/// applies `allowRemoteExecution` and binds the grant the spoke daemon injected (live
+/// 2026-12-15: the hub dropped the grant, so browser use for the tool session was refused).
+#[tokio::test]
+async fn the_hub_admits_a_spoke_workers_tool_session_only_with_its_remote_grant() {
+    use pi_coding_agent::cli::server_remote_grants::{Grantee, RemoteGrantStore};
+    let hub = RealDaemonFixture::new();
+    hub.set_server_settings(json!({"hub":"target","allowRemoteExecution":false}));
+    let mut server = hub.server_command().env("PI_SERVER_HOST_ID", "target").spawn().unwrap();
+    let socket = hub.path("runtime/pi/server.sock");
+    let mut link = tokio::io::BufReader::new(connect_to_starting_daemon(&mut server, &socket).await);
+    let hello = json!({"type":"link_hello","version":1,"hostId":"origin","serverInstanceId":"origin-1"});
+    link.get_mut().write_all(format!("{hello}\n").as_bytes()).await.unwrap();
+    daemon_event(&mut link, |frame| frame["type"] == "link_hello_ack").await;
+    let grantee = Grantee {
+        host_id: "origin".into(),
+        session_id: "origin-session".into(),
+    };
+    let token = RemoteGrantStore::new(hub.path("agent"))
+        .issue_remote_grant(&grantee)
+        .unwrap();
+    let start = |id: &str| {
+        json!({"id":id,"type":"start_session","hostId":"target","toolSession":true,"cwd":hub.path("work"),
+            "caller":{"hostId":"origin","sessionId":"origin-session","agentId":"main"}})
+    };
+
+    let refused = channel_reply(&mut link, "worker-1", start("ungranted")).await;
+    assert_eq!(refused["error"]["code"], "remote_execution_refused", "{refused}");
+    let mut granted = start("granted");
+    granted["grant"] = json!(token.to_utf8_lossy());
+    let started = channel_reply(&mut link, "worker-1", granted).await;
+    assert_eq!(started["success"], true, "{started}");
+    drop(link);
+    hub.stop(&mut server).await;
+}

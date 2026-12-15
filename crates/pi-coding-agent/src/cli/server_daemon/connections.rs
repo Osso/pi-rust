@@ -201,8 +201,8 @@ pub(super) fn dispatch_socket_frame(
     ControlFlow::Continue(())
 }
 
-/// Runs a spoke worker's hub frame as a command of that channel's client, like a connector
-/// client of this hub socket; returns false for frames that are not channel traffic.
+/// Runs a spoke worker's hub frame as a command of that channel's remote client; returns false
+/// for frames that are not channel traffic.
 fn dispatch_link_channel(
     frame: &JsValue,
     output: &FrameWriteQueue,
@@ -220,7 +220,7 @@ fn dispatch_link_channel(
             let client = link
                 .channels
                 .entry(channel.clone())
-                .or_insert_with(|| create_client(link_channel_sender(output, channel), state, clients));
+                .or_insert_with(|| create_link_channel_client(link_channel_sender(output, channel), state, clients));
             if let Some(command) = frame.get("frame").and_then(JsValue::as_object) {
                 dispatch_command(command.clone(), Arc::clone(client), state);
             }
@@ -234,6 +234,13 @@ fn dispatch_link_channel(
         }
         _ => false,
     }
+}
+
+/// A spoke worker's frames are remote: they get the remote-execution and grant checks.
+fn create_link_channel_client(send: ClientSend, state: &ServerState, clients: &ServerClients) -> SharedClient {
+    let client = create_client(send, state, clients);
+    client.lock().expect("client lock").via_hub_link = true;
+    client
 }
 
 fn link_channel_sender(output: &FrameWriteQueue, channel: &JsString) -> ClientSend {
