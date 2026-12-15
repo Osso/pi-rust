@@ -93,7 +93,9 @@ pub(super) async fn send(
     let mail: Mail = js_json::from_value(&JsValue::Object(fields)).map_err(io::Error::other)?;
     if let Some(host) = destination {
         let db = control_db_path().map_err(io::Error::other)?;
-        enqueue(db, project, mail, Some(remote_host(&host)?))?;
+        let host = remote_host(&host)?;
+        check_remote_session(state, &host, &mail.recipient_session_id).await?;
+        enqueue(db, project, mail, Some(host))?;
         return Ok(JsValue::Null);
     }
     let id = &mail.recipient_session_id;
@@ -111,6 +113,34 @@ pub(super) async fn send(
         host::forward(state, mail).await?;
     }
     Ok(JsValue::Null)
+}
+
+/// A disconnected peer validates queued mail when the link returns.
+async fn check_remote_session(state: &ServerState, host: &JsString, id: &JsString) -> io::Result<()> {
+    let hub = state.hub_request.lock().expect("hub request lock").clone();
+    let Some(hub) = hub else { return Ok(()) };
+    let frame = js_json::JsObject::from([
+        ("type".into(), JsValue::String("check_mailbox_session".into())),
+        ("hostId".into(), JsValue::String(host.clone())),
+        ("sessionId".into(), JsValue::String(id.clone())),
+    ]);
+    let reply = tokio::time::timeout(Duration::from_secs(5), hub.request(frame))
+        .await
+        .map_err(|_| io::Error::other(format!("Mailbox check on {} timed out", host.to_utf8_lossy())))?;
+    let error = &reply["error"];
+    if reply["success"] == JsValue::Bool(true)
+        || error["code"].as_string().is_some_and(|code| code == "machine_offline")
+    {
+        return Ok(());
+    }
+    match (error["code"].as_string(), error["message"].as_string()) {
+        (Some(code), Some(message)) => Err(io::Error::other(format!(
+            "{}: {}",
+            code.to_utf8_lossy(),
+            message.to_utf8_lossy()
+        ))),
+        _ => Err(io::Error::other(js_json::stringify_lossless(&reply))),
+    }
 }
 
 fn remote_host(value: &JsValue) -> io::Result<JsString> {

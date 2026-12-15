@@ -6,6 +6,60 @@ use serde_json::{Value, json};
 type Client = tokio::io::BufReader<UnixStream>;
 
 #[tokio::test]
+async fn remote_mail_checks_the_target_session_online_and_on_reconnect() {
+    let hub = RealDaemonFixture::new();
+    let target = RealDaemonFixture::new();
+    hub.set_server_settings(json!({"hub":"origin"}));
+    let mut server = hub.server_command().env("PI_SERVER_HOST_ID", "origin").spawn().unwrap();
+    let mut client = Client::new(connect_to_starting_daemon(&mut server, &hub.path("runtime/pi/server.sock")).await);
+    let sender = start_controlled_session(&hub, &mut client).await;
+    target.seed_ended_session("archived");
+    let queued = send_remote(&mut client, &sender, "offline-unknown").await;
+    assert!(queued.to_string().contains("Queued message"), "{queued}");
+    let (mut spoke, mut remote) = computer_use::start_target(&hub, &target, &mut client).await;
+    let peer = start_controlled_session(&target, &mut remote).await;
+    daemon_data(
+        daemon_request(
+            &mut remote,
+            json!({"id":"archive","type":"archive_session","sessionId":"archived"}),
+        )
+        .await,
+    );
+    for id in [sender["sessionId"].as_str().unwrap(), "archived"] {
+        let error = send_remote(&mut client, &sender, id).await;
+        let text = error["response"]["data"]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap();
+        assert!(
+            text.contains("unknown_session") && text.contains(id) && text.contains("target"),
+            "{error}"
+        );
+    }
+    let known = send_remote(&mut client, &sender, peer["sessionId"].as_str().unwrap()).await;
+    assert!(known.to_string().contains("Queued message"), "{known}");
+    wait_for_message(&mut remote, &peer, &["hello-remote"]).await;
+    wait_for_message(&mut client, &sender, &["unknown_session", "offline-unknown", "target"]).await;
+    assert!(
+        list_runtime_mailbox_messages(target.db())
+            .unwrap()
+            .iter()
+            .all(|m| m.recipient.session_id == peer["sessionId"].as_str().unwrap())
+    );
+    target.stop(&mut spoke).await;
+    hub.stop(&mut server).await;
+}
+
+async fn send_remote(client: &mut Client, sender: &Value, id: &str) -> Value {
+    let params = json!({"toAgentId":"main","toHost":"target","toSessionId":id,"body":"hello-remote"});
+    daemon_rpc(
+        client,
+        sender,
+        json!({"type":"call_tool","toolName":"send_agent_message","params":params}),
+    )
+    .await
+}
+
+#[tokio::test]
 async fn managed_main_exchanges_mail_over_the_daemon_link() {
     let hub = RealDaemonFixture::new();
     let target = RealDaemonFixture::new();
@@ -23,7 +77,7 @@ async fn managed_main_exchanges_mail_over_the_daemon_link() {
     let send = json!({"type":"get_messages","probe":{"method":"mailbox_send","payload":payload}});
     let sent = daemon_rpc(&mut client, &project, send).await;
     assert_eq!(sent["response"]["data"]["success"], true, "{sent}");
-    check_reply(&mut remote, &peer).await;
+    wait_for_message(&mut remote, &peer, &["hello-remote", "origin", "pilot"]).await;
     target.stop(&mut spoke).await;
     hub.stop(&mut server).await;
 }
@@ -50,13 +104,12 @@ async fn check_inbound(hub: &RealDaemonFixture, remote: &mut Client, peer: &Valu
     assert_eq!(message["id"], sent["id"]);
 }
 
-async fn check_reply(client: &mut Client, peer: &Value) {
+async fn wait_for_message(client: &mut Client, peer: &Value, expected: &[&str]) {
     let until = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let result = daemon_rpc(client, peer, json!({"type":"get_messages"})).await;
         let messages = result["response"]["data"]["messages"].to_string();
-        if messages.contains("hello-remote") {
-            assert!(messages.contains("origin") && messages.contains("pilot"), "{messages}");
+        if expected.iter().all(|s| messages.contains(s)) {
             assert!(!messages.contains("Not delivered yet"), "{messages}");
             break;
         }

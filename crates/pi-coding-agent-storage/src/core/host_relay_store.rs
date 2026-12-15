@@ -328,6 +328,14 @@ pub(super) fn import_mailbox(
         import_user_question_answer(path, peer, message, &inbound)?;
         return Ok(());
     }
+    let federated_sender = sender_host.units().contains(&u16::from(b'@'));
+    let same_hub = link == MailboxLinkKind::Host && !federated_sender;
+    let refusal = if same_hub && !inbound.inspection && inbound.data["kind"].as_string().is_some_and(|k| k == "message")
+    {
+        unknown_session_notice(path, host, message, &inbound, &sender_host, wake_main)?
+    } else {
+        None
+    };
     let parent_request = link == MailboxLinkKind::Host && control::is_relay_parent_request(&inbound.data);
     // A project main routes its children's parent requests in its own process; the drain this
     // probe starts finds the row on the wake after the commit.
@@ -339,7 +347,7 @@ pub(super) fn import_mailbox(
     {
         return refuse_inbound_parent_request(path, peer, host, message, &inbound, link, &reason);
     }
-    if !commit_inbound_relay_mailbox(path, peer, message, &inbound, link)? {
+    if !commit_inbound_relay_mailbox(path, peer, message, &inbound, link, refusal.as_ref())? {
         return Ok(());
     }
     if inbound.inspection {
@@ -354,11 +362,50 @@ pub(super) fn import_mailbox(
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;
     // Only ordinary messages cross a user boundary, so federated mail gets no system notice.
-    let federated_sender = sender_host.units().contains(&u16::from(b'@'));
-    if link == MailboxLinkKind::Host && !federated_sender {
+    if same_hub {
         queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)?;
     }
     Ok(())
+}
+
+pub fn known_mailbox_session(path: &JsString, id: &JsString) -> Result<bool, ControlDbError> {
+    Ok(
+        control::is_known_local_session(path, id)? && !control::is_archived_local_session(path, id)?
+            || !control::read_live_runtime_mailbox_session_agent_ids(path, id)?.is_empty(),
+    )
+}
+
+fn unknown_session_notice(
+    path: &JsString,
+    host: &JsString,
+    message: &RelayMailbox,
+    inbound: &InboundRelayMailbox,
+    sender_host: &JsString,
+    wake_main: &dyn Fn(&JsString) -> bool,
+) -> Result<Option<control::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
+    let id = &inbound.recipient.session_id;
+    if known_mailbox_session(path, id)? || wake_main(id) {
+        return Ok(None);
+    }
+    let body = js_format!(
+        "Not delivered (unknown_session): unknown or archived session {} on host {}.",
+        inbound.recipient.session_id,
+        host
+    );
+    let notice = sender_notice(
+        &RelayedMail {
+            sender_host,
+            store_ref: &control::RuntimeMailboxStoreRef {
+                session_path: message.session_path.clone(),
+                message_id: message.message_id.clone(),
+            },
+            recipient: &inbound.recipient,
+            sender: &inbound.sender,
+        },
+        "unknown-session",
+        body,
+    );
+    Ok(Some(notice))
 }
 
 fn parse_inbound_relay_mailbox(message: &RelayMailbox, data: JsValue) -> Result<InboundRelayMailbox, ControlDbError> {
@@ -443,10 +490,11 @@ fn commit_inbound_relay_mailbox(
     message: &RelayMailbox,
     inbound: &InboundRelayMailbox,
     link: MailboxLinkKind,
+    refusal: Option<&control::EnqueueStoredRuntimeMailboxMessageInput>,
 ) -> Result<bool, ControlDbError> {
     control::with_control_db(path, |db| {
         control::with_immediate_transaction(db, |db| {
-            commit_inbound_relay_mailbox_in_transaction(db, peer, message, inbound, link)
+            commit_inbound_relay_mailbox_in_transaction(db, peer, message, inbound, link, refusal)
         })
     })
 }
@@ -457,6 +505,7 @@ fn commit_inbound_relay_mailbox_in_transaction(
     message: &RelayMailbox,
     inbound: &InboundRelayMailbox,
     link: MailboxLinkKind,
+    refusal: Option<&control::EnqueueStoredRuntimeMailboxMessageInput>,
 ) -> Result<bool, ControlDbError> {
     let key = link.counter_key("in", peer);
     if message.seq <= read_counter(db, &key)? {
@@ -470,9 +519,13 @@ fn commit_inbound_relay_mailbox_in_transaction(
         write_counter(db, &key, message.seq)?;
         return Ok(inbound.inspection && !expired);
     }
-    enqueue_inbound_relay_mailbox(db, message, inbound)?;
+    if let Some(notice) = refusal {
+        control::enqueue_stored_runtime_mailbox_message_in_transaction(db, notice)?;
+    } else {
+        enqueue_inbound_relay_mailbox(db, message, inbound)?;
+    }
     write_counter(db, &key, message.seq)?;
-    Ok(true)
+    Ok(refusal.is_none())
 }
 
 fn import_user_question_answer(
@@ -634,10 +687,19 @@ fn queue_sender_notice(
     suffix: &str,
     body: JsString,
 ) -> Result<(), ControlDbError> {
+    control::enqueue_stored_runtime_mailbox_message(path, &sender_notice(mail, suffix, body))?;
+    Ok(())
+}
+
+fn sender_notice(
+    mail: &RelayedMail<'_>,
+    suffix: &str,
+    body: JsString,
+) -> control::EnqueueStoredRuntimeMailboxMessageInput {
     let id = js_format!("{}-{}", mail.store_ref.message_id, suffix);
     let created_at = crate::utils::iso_time::now_iso_string().into();
     let notice = notice_message(&id, body, created_at, mail.recipient, mail.sender);
-    let input = control::EnqueueStoredRuntimeMailboxMessageInput {
+    control::EnqueueStoredRuntimeMailboxMessageInput {
         recipient_host: Some(mail.sender_host.clone()),
         recipient: mail.sender.clone(),
         sender: mail.recipient.clone(),
@@ -648,9 +710,7 @@ fn queue_sender_notice(
         },
         message: JsValue::Object(notice),
         updated_at: None,
-    };
-    control::enqueue_stored_runtime_mailbox_message(path, &input)?;
-    Ok(())
+    }
 }
 
 /// Tells a remote child that its parent request was not delivered, and why.

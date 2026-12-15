@@ -417,7 +417,11 @@ fn persisted_process_identity_is_current(value: Option<&str>) -> bool {
 }
 
 pub(crate) fn is_relay_main_text(data: &JsValue) -> bool {
-    data["kind"].as_string().is_some_and(|kind| kind == "message")
+    let refusal = data["kind"].as_string().is_some_and(|kind| kind == "system")
+        && data["id"]
+            .as_string()
+            .is_some_and(|id| id.ends_with("-unknown-session"));
+    (refusal || data["kind"].as_string().is_some_and(|kind| kind == "message"))
         && data["senderHost"]
             .as_string()
             .is_some_and(|host| !host.units().contains(&u16::from(b'@')))

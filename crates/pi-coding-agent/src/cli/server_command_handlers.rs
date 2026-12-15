@@ -196,6 +196,7 @@ async fn dispatch_session_admin_command(command: &str, context: &mut CommandCont
         "move_session" => handle_move_session(context).await,
         "move_session_receive" => handle_move_session_receive(context).await,
         "store_remote_grant" => store_remote_grant(context),
+        "check_mailbox_session" => check_mailbox_session(context),
         "check_remote_computer_use" => super::server_computer_use_commands::check_remote(context),
         _ => dispatch_session_and_device_command(command, context).await,
     }
@@ -221,6 +222,30 @@ async fn dispatch_session_and_device_command(command: &str, context: &mut Comman
             Ok(())
         }
     }
+}
+
+fn check_mailbox_session(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let Some(id) = context
+        .frame
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .filter(|id| !id.trim().is_empty())
+    else {
+        context.fail("invalid_request", "Expected a sessionId");
+        return Ok(());
+    };
+    let db = control_db_path().map_err(|e| e.message().clone())?;
+    if find_worker(context.state, id).is_some()
+        || crate::core::host_relay_store::known_mailbox_session(&db, id).map_err(|e| e.message().clone())?
+    {
+        context.respond(JsValue::Null);
+    } else {
+        context.fail(
+            "unknown_session",
+            js_format!("Unknown or archived session {} on host {}", id, server_host_id()),
+        );
+    }
+    Ok(())
 }
 
 fn handle_hello(context: &CommandContext<'_>) -> Result<(), JsString> {
