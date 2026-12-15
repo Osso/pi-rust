@@ -42,8 +42,36 @@ async fn foreman_survives_turn_end_accepts_mail_and_stops_only_on_close() {
     assert!(!handles.sessions.lock().unwrap().contains_key(&id));
 }
 
+fn append_message(session: &FakeSession, message: Value) {
+    let message: AgentMessage = json::from_value(&message).unwrap();
+    session.messages.lock().unwrap().push(Arc::new(message));
+}
+
+/// Live trace 2026-12-15: after a successful end_turn the model narrated, retried end_turn
+/// (rejected by the foreman gate) and stopped with an empty assistant message.
+fn append_post_turn_retry(session: &FakeSession) {
+    let assistant = |content: Value| json!({"role":"assistant","content":content,"api":"faux","provider":"faux","model":"faux-1","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":4});
+    append_message(session, assistant(json!([{"type":"text","text":"I sent the report."}])));
+    let retry = json!([{"type":"toolCall","id":"retry","name":"end_turn","arguments":{"reason":"again"}}]);
+    append_message(session, assistant(retry));
+    append_message(
+        session,
+        json!({"role":"toolResult","toolCallId":"retry","toolName":"end_turn","content":[{"type":"text","text":"Continue the goal"}],"isError":true,"timestamp":5}),
+    );
+    append_message(session, assistant(json!([])));
+}
+
 #[tokio::test]
 async fn foreman_close_after_report_preserves_last_report_and_completed_notice() {
+    assert_close_completes_with_report(|_| {}).await;
+}
+
+#[tokio::test]
+async fn foreman_close_after_rejected_end_turn_retry_still_completes_with_report() {
+    assert_close_completes_with_report(append_post_turn_retry).await;
+}
+
+async fn assert_close_completes_with_report(after_turn: fn(&FakeSession)) {
     let test = test_dir();
     let store = store_with_persistence(&test);
     let (_runner, ctx) = test_context(&test, None, None, false).await;
@@ -59,6 +87,7 @@ async fn foreman_close_after_report_preserves_last_report_and_completed_notice()
         );
     }
     append_success(&session, "end_turn", json!({"reason":"Done"}), Value::Null);
+    after_turn(&session);
     assert_eq!(store.get_agent(&id).unwrap().lifecycle, AgentLifecycle::Running);
     let params = CancelAgentParams {
         agent_id: id.clone(),

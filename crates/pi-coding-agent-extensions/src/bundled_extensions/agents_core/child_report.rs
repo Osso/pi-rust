@@ -26,16 +26,16 @@ fn ended_turn(message: &AgentMessage) -> bool {
     matches!(message, AgentMessage::ToolResult(result) if result.tool_name == "end_turn" && !result.is_error)
 }
 
+/// The last parent report of the current task, once that task ended its turn successfully.
+/// Messages after the successful end_turn (narration, rejected end_turn retries) do not reopen it.
 pub(super) fn finished_foreman_report(messages: &[Arc<AgentMessage>]) -> Option<JsString> {
-    let (last, before) = messages.split_last()?;
-    if !ended_turn(last) {
-        return None;
-    }
-    let start = before
+    let start = messages
         .iter()
-        .rposition(|m| matches!(m.as_ref(), AgentMessage::User(_)) || ended_turn(m))
+        .rposition(|m| matches!(m.as_ref(), AgentMessage::User(_)))
         .map_or(0, |i| i + 1);
-    last_parent_report(before[start..].iter().map(Arc::as_ref))
+    let task = &messages[start..];
+    let ended = task.iter().rposition(|m| ended_turn(m))?;
+    last_parent_report(task[..ended].iter().map(Arc::as_ref))
 }
 
 fn last_parent_report<'a>(messages: impl IntoIterator<Item = &'a AgentMessage>) -> Option<JsString> {
