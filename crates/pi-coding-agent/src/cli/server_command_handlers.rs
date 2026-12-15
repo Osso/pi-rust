@@ -234,10 +234,8 @@ fn check_mailbox_session(context: &CommandContext<'_>) -> Result<(), JsString> {
         context.fail("invalid_request", "Expected a sessionId");
         return Ok(());
     };
-    let db = control_db_path().map_err(|e| e.message().clone())?;
-    if find_worker(context.state, id).is_some()
-        || crate::core::host_relay_store::known_mailbox_session(&db, id).map_err(|e| e.message().clone())?
-    {
+    use crate::core::host_relay_store::RelaySessions;
+    if context.state.knows_session(id).map_err(|e| e.message().clone())? {
         context.respond(JsValue::Null);
     } else {
         context.fail(

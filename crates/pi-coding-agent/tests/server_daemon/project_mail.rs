@@ -14,6 +14,8 @@ async fn remote_mail_checks_the_target_session_online_and_on_reconnect() {
     let mut client = Client::new(connect_to_starting_daemon(&mut server, &hub.path("runtime/pi/server.sock")).await);
     let sender = start_controlled_session(&hub, &mut client).await;
     target.seed_ended_session("archived");
+    let saved = json!([{"cwd":"/home/osso/file-manager","projectFile":"/home/osso/file-manager/.pi/pilot.jsonl","sessionId":"saved","stopped":true}]);
+    std::fs::write(target.path("agent/server-sessions.json"), saved.to_string()).unwrap();
     let queued = send_remote(&mut client, &sender, "offline-unknown").await;
     assert!(queued.to_string().contains("Queued message"), "{queued}");
     let (mut spoke, mut remote) = computer_use::start_target(&hub, &target, &mut client).await;
@@ -45,6 +47,19 @@ async fn remote_mail_checks_the_target_session_online_and_on_reconnect() {
             .iter()
             .all(|m| m.recipient.session_id == peer["sessionId"].as_str().unwrap())
     );
+    let saved = send_remote(&mut client, &sender, "saved").await;
+    assert!(saved.to_string().contains("Queued message"), "{saved}");
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while !list_runtime_mailbox_messages(target.db())
+            .unwrap()
+            .iter()
+            .any(|m| m.recipient.session_id == "saved" && m.body == "hello-remote")
+        {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
     target.stop(&mut spoke).await;
     hub.stop(&mut server).await;
 }

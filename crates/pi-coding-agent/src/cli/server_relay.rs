@@ -6,8 +6,32 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, stringify_lossless};
 
 use crate::cli::server_command::{ClientSend, ServerState};
 use crate::core::host_relay::{HostRelay, HostRelayOptions, start_host_relay};
-use crate::core::host_relay_store::RelayRole;
-use crate::core::session_control_db::get_control_db_path;
+use crate::core::host_relay_store::{RelayRole, RelaySessions};
+use crate::core::session_control_db::{self as control, ControlDbError, get_control_db_path};
+
+impl RelaySessions for ServerState {
+    fn knows_session(&self, id: &JsString) -> Result<bool, ControlDbError> {
+        if super::server_command_handlers::find_worker(self, id).is_some() {
+            return Ok(true);
+        }
+        let db = super::server_worker::control_db_path()?;
+        Ok(!control::list_active_session_metadata_by_id(&db, id)?.is_empty()
+            || super::server_worker::saved_project(id)?.is_some()
+            || !control::read_live_runtime_mailbox_session_agent_ids(&db, id)?.is_empty())
+    }
+
+    fn wake_main(&self, id: &JsString) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            super::server_daemon::project_mailbox::wake_inbox(self, id)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = id;
+            false
+        }
+    }
+}
 
 /// A disconnected peer validates queued mail when the link returns.
 pub(super) async fn check_remote_session(state: &ServerState, host: &JsString, id: &JsString) -> io::Result<()> {
@@ -40,17 +64,8 @@ pub(super) async fn check_remote_session(state: &ServerState, host: &JsString, i
 pub struct LinkRelay(HostRelay);
 
 impl LinkRelay {
-    pub fn receive(&self, frame: &JsValue, state: &crate::cli::server_command::ServerState) {
-        let frame = &frame["frame"];
-        #[cfg(target_os = "linux")]
-        self.0.receive_with_main_wake(frame, &|id| {
-            crate::cli::server_daemon::project_mailbox::wake_inbox(state, id)
-        });
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = state;
-            self.0.receive(frame);
-        }
+    pub fn receive(&self, frame: &JsValue, state: &ServerState) {
+        self.0.receive_with_sessions(&frame["frame"], state);
     }
 
     pub fn stop(&self) {

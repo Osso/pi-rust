@@ -295,7 +295,13 @@ pub fn import_relay_mailbox_for_link(
     host: &JsString,
     link: MailboxLinkKind,
 ) -> Result<(), ControlDbError> {
-    import_mailbox(path, peer, message, host, link, &|_| false)
+    import_mailbox(path, peer, message, host, link, None)
+}
+
+/// Only the daemon can resolve registered and stopped project sessions outside the host DB.
+pub trait RelaySessions {
+    fn knows_session(&self, id: &JsString) -> Result<bool, ControlDbError>;
+    fn wake_main(&self, id: &JsString) -> bool;
 }
 
 pub(super) fn import_mailbox(
@@ -304,7 +310,7 @@ pub(super) fn import_mailbox(
     message: &RelayMailbox,
     host: &JsString,
     link: MailboxLinkKind,
-    wake_main: &dyn Fn(&JsString) -> bool,
+    sessions: Option<&dyn RelaySessions>,
 ) -> Result<(), ControlDbError> {
     let mut data = message
         .data
@@ -323,7 +329,7 @@ pub(super) fn import_mailbox(
         return forward_relay_mailbox(path, peer, message, &JsValue::Object(data), &sender_host, link);
     }
     data.shift_remove(&JsString::from("recipientHost"));
-    import_local_mailbox(path, peer, message, host, link, wake_main, data)
+    import_local_mailbox(path, peer, message, host, link, sessions, data)
 }
 
 fn import_local_mailbox(
@@ -332,7 +338,7 @@ fn import_local_mailbox(
     message: &RelayMailbox,
     host: &JsString,
     link: MailboxLinkKind,
-    wake_main: &dyn Fn(&JsString) -> bool,
+    sessions: Option<&dyn RelaySessions>,
     data: JsObject,
 ) -> Result<(), ControlDbError> {
     let sender_host = require_text(data.get("senderHost"), "senderHost")?;
@@ -342,8 +348,9 @@ fn import_local_mailbox(
         return Ok(());
     }
     let same_hub = link == MailboxLinkKind::Host && !sender_host.units().contains(&u16::from(b'@'));
-    let refusal = if same_hub {
-        unknown_session_notice(path, host, message, &inbound, &sender_host, wake_main)?
+    let wake_main = |id: &JsString| sessions.is_some_and(|server| server.wake_main(id));
+    let refusal = if let Some(server) = sessions.filter(|_| same_hub) {
+        unknown_session_notice(host, message, &inbound, &sender_host, server)?
     } else {
         None
     };
@@ -376,26 +383,18 @@ fn import_local_mailbox(
     Ok(())
 }
 
-pub fn known_mailbox_session(path: &JsString, id: &JsString) -> Result<bool, ControlDbError> {
-    Ok(
-        control::is_known_local_session(path, id)? && !control::is_archived_local_session(path, id)?
-            || !control::read_live_runtime_mailbox_session_agent_ids(path, id)?.is_empty(),
-    )
-}
-
 fn unknown_session_notice(
-    path: &JsString,
     host: &JsString,
     message: &RelayMailbox,
     inbound: &InboundRelayMailbox,
     sender_host: &JsString,
-    wake_main: &dyn Fn(&JsString) -> bool,
+    server: &dyn RelaySessions,
 ) -> Result<Option<control::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
     if inbound.inspection || inbound.data["kind"].as_string().is_none_or(|kind| kind != "message") {
         return Ok(None);
     }
     let id = &inbound.recipient.session_id;
-    if known_mailbox_session(path, id)? || wake_main(id) {
+    if server.knows_session(id)? {
         return Ok(None);
     }
     let body = js_format!(

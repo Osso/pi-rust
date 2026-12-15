@@ -200,7 +200,7 @@ impl RelayState {
         Ok(())
     }
 
-    fn receive(&mut self, value: &JsValue, wake_main: &dyn Fn(&JsString) -> bool) {
+    fn receive(&mut self, value: &JsValue, sessions: Option<&dyn RelaySessions>) {
         if self.paused() {
             return;
         }
@@ -209,7 +209,7 @@ impl RelayState {
             Err(error) => return self.report_frame_failure("frame parse", error),
         };
         let step = frame.step();
-        if let Err(error) = self.receive_frame(frame, wake_main) {
+        if let Err(error) = self.receive_frame(frame, sessions) {
             self.report_frame_failure(step, error);
         }
     }
@@ -221,11 +221,7 @@ impl RelayState {
         self.report_failure(step, &error);
     }
 
-    fn receive_frame(
-        &mut self,
-        frame: RelayFrame,
-        wake_main: &dyn Fn(&JsString) -> bool,
-    ) -> Result<(), ControlDbError> {
+    fn receive_frame(&mut self, frame: RelayFrame, sessions: Option<&dyn RelaySessions>) -> Result<(), ControlDbError> {
         let options = &self.options;
         let RelayRoute::Host(role) = options.route else {
             return self.receive_federation_frame(frame);
@@ -239,7 +235,7 @@ impl RelayState {
                     &message,
                     &options.host,
                     MailboxLinkKind::Host,
-                    wake_main,
+                    sessions,
                 )?;
                 (options.send)(RelayFrame::Ack {
                     kind: "mailbox".into(),
@@ -456,11 +452,11 @@ pub struct HostRelay {
 
 impl HostRelay {
     pub fn receive(&self, value: &JsValue) {
-        self.receive_with_main_wake(value, &|_| false);
+        self.state.lock().receive(value, None);
     }
 
-    pub fn receive_with_main_wake(&self, value: &JsValue, wake_main: &dyn Fn(&JsString) -> bool) {
-        self.state.lock().receive(value, wake_main);
+    pub fn receive_with_sessions(&self, value: &JsValue, sessions: &dyn RelaySessions) {
+        self.state.lock().receive(value, Some(sessions));
     }
 
     pub fn stop(&self) {
