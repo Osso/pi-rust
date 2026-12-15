@@ -28,6 +28,44 @@ pub(crate) fn project_location(path: &JsString) -> Option<(String, std::path::Pa
     ))
 }
 
+/// The launcher's `<project> <uid> <root>` rows. `PI_PROJECTS_MAPPING` replaces the path for tests.
+pub(crate) fn read_projects_mapping() -> std::io::Result<String> {
+    let path = std::env::var_os("PI_PROJECTS_MAPPING").unwrap_or_else(|| "/etc/pi-projects/projects".into());
+    std::fs::read_to_string(path)
+}
+
+/// The `(uid, root)` fields of `project`'s mapping row.
+pub(crate) fn project_mapping_row<'a>(mapping: &'a str, project: &str) -> Option<(&'a str, &'a str)> {
+    mapping.lines().find_map(|line| {
+        let mut fields = line.split_whitespace();
+        if fields.next() != Some(project) {
+            return None;
+        }
+        Some((fields.next()?, fields.next()?))
+    })
+}
+
+/// The host file behind a project file recorded at its in-sandbox `/home/osso/<project>` path.
+/// Symlinks are resolved, and the result must stay under the project's mapped root.
+pub(crate) fn host_project_file(project: &str, path: &JsString) -> Result<JsString, JsString> {
+    use pi_js_compat::js_format;
+    let outside = || js_format!("Session file is outside project {}: {}", project, path);
+    let io_error = |error: std::io::Error| JsString::from(error.to_string());
+    let (_, relative) = project_location(path)
+        .filter(|(owner, _)| owner == project)
+        .ok_or_else(outside)?;
+    let mapping = read_projects_mapping().map_err(io_error)?;
+    let (_, root) = project_mapping_row(&mapping, project).ok_or_else(|| js_format!("Unknown project {}", project))?;
+    let root = std::fs::canonicalize(root).map_err(io_error)?;
+    let mapped = JsString::from(root.join(relative).to_string_lossy().as_ref());
+    let source = crate::core::session_transcript::read_session_transcript_path(mapped);
+    let file = std::fs::canonicalize(encode_node_utf8(&source)).map_err(io_error)?;
+    if !file.starts_with(&root) {
+        return Err(outside());
+    }
+    Ok(file.to_string_lossy().as_ref().into())
+}
+
 pub(super) fn project_summary_for(workers: &IndexMap<JsString, SharedWorker>, id: &JsString) -> Option<JsObject> {
     let worker = workers.get(id)?.lock().expect("worker state lock");
     if !worker.project_worker || worker.session_id.is_empty() || &worker.session_id != id {

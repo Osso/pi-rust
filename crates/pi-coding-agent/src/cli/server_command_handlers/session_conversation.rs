@@ -22,11 +22,18 @@ pub(super) fn handle_get_session_conversation(context: &CommandContext<'_>) -> R
         return Ok(());
     };
     let sessions = session_summaries(&worker_snapshot(context.state)).map_err(|error| error.message().clone())?;
-    let path = find_summary(&sessions, &JsValue::String(session_id))
-        .and_then(|session| session.get("sessionPath").and_then(JsValue::as_string).cloned());
-    let Some(path) = path else {
+    let session = find_summary(&sessions, &JsValue::String(session_id));
+    let Some((path, project)) = session.as_ref().and_then(|session| {
+        let path = session.get("sessionPath").and_then(JsValue::as_string)?;
+        Some((path, session.get("projectId").and_then(JsValue::as_string)))
+    }) else {
         context.fail("not_found", "Session is not in the session directory");
         return Ok(());
+    };
+    // A managed project records its in-sandbox path; read the host file under the project root.
+    let path = match project {
+        Some(project) => crate::cli::server_worker::host_project_file(&project.to_utf8_lossy(), path)?,
+        None => path.clone(),
     };
     let manager = SessionManager::open_read_only(&path, None).map_err(|error| JsString::from(error.to_string()))?;
     let messages = manager

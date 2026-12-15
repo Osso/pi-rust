@@ -258,3 +258,48 @@ async fn session_conversation_refuses_sessions_that_list_sessions_does_not_show(
     assert_error(&missing_id, "invalid_request");
     fixture.stop(&mut server).await;
 }
+
+/// A managed project records its transcript at the in-sandbox `/home/osso/<project>` path;
+/// the daemon reads it under the project root from the project mapping, running or stopped.
+#[tokio::test]
+async fn session_conversation_reads_a_managed_project_session_under_its_mapped_root() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let root = fixture.path("srv/file-manager");
+    let mapping = fixture.path("projects");
+    std::fs::write(&mapping, format!("file-manager 42001 {}\n", root.display())).unwrap();
+    let file = root.join(".pi/pilot.jsonl");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let header = json!({"type":"session","version":3,"id":"pilot","timestamp":"2026-12-14T10:00:00.000Z","cwd":"/home/osso/file-manager"});
+    let entries = [
+        header,
+        user("u1", None, json!("Project prompt"), None),
+        assistant("a1", "u1", text("Project answer")),
+    ];
+    std::fs::write(&file, entries.iter().map(|e| format!("{e}\n")).collect::<String>()).unwrap();
+    let mut command = fixture.server_command();
+    command.env("PI_PROJECTS_MAPPING", &mapping);
+    let (mut server, mut client) = super::file_manager_pilot::launch(&fixture, &mut command).await;
+    let start = json!({"id":"managed","type":"start_session","cwd":"/home/osso/file-manager"});
+    let session = daemon_data(daemon_request(&mut client, start).await)["session"].clone();
+    assert_eq!(session["sessionPath"], "/home/osso/file-manager/.pi/pilot.jsonl");
+    let expected = json!({"messages":[
+        {"role":"user","text":"Project prompt"},
+        {"role":"assistant","text":"Project answer"},
+    ],"nextBefore":null});
+    assert_eq!(daemon_data(conversation(&mut client, "pilot", None).await), expected);
+
+    let stop =
+        json!({"id":"stop","type":"stop_session","sessionId":"pilot","runtimeInstanceId":session["runtimeInstanceId"]});
+    daemon_data(daemon_request(&mut client, stop).await);
+    assert_eq!(daemon_data(conversation(&mut client, "pilot", None).await), expected);
+
+    // A project-controlled symlink must not expose a file outside the project root.
+    let outside = fixture.path("outside.jsonl");
+    std::fs::rename(&file, &outside).unwrap();
+    std::os::unix::fs::symlink(&outside, &file).unwrap();
+    let escaped = conversation(&mut client, "pilot", None).await;
+    assert_error(&escaped, "server_error");
+    assert!(!escaped.to_string().contains("Project prompt"), "{escaped}");
+    fixture.stop(&mut server).await;
+}

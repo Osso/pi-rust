@@ -3,7 +3,7 @@ use super::{
     ServerState,
     project_models::{Relay, bind_relay},
 };
-use crate::cli::server_worker::{control_db_path, project_location};
+use crate::cli::server_worker::{control_db_path, project_location, project_mapping_row, read_projects_mapping};
 use crate::core::session_control_db::{SupervisorRequestKind, SupervisorResponse};
 use crate::supervisor::client::{
     RequestSupervisorDecisionInput, SupervisorClientDependencies, request_supervisor_decision_with_dependencies,
@@ -82,17 +82,14 @@ fn registered_project(state: &ServerState, id: &JsString) -> Option<String> {
 }
 
 fn authorized(mapping: &str, project: &str, uid: u32) -> bool {
-    let row = mapping
-        .lines()
-        .find(|line| line.split_whitespace().next() == Some(project));
-    let owner = row.and_then(|line| line.split_whitespace().nth(1)?.parse::<u32>().ok());
+    let owner = project_mapping_row(mapping, project).and_then(|(owner, _)| owner.parse::<u32>().ok());
     owner == Some(uid)
 }
 
 pub(super) fn authenticate(state: &ServerState, uid: u32, sender: &JsString, service: &str) -> io::Result<String> {
     let denied = || io::Error::other(format!("Unregistered project {service} sender"));
     let project = registered_project(state, sender).ok_or_else(denied)?;
-    let mapping = std::fs::read_to_string("/etc/pi-projects/projects")?;
+    let mapping = read_projects_mapping()?;
     if !authorized(&mapping, &project, uid) {
         return Err(denied());
     }
