@@ -150,8 +150,9 @@ async fn wait_for_network_call(fixture: &RealDaemonFixture, mode: &str) {
 }
 
 // The fake sudo records every argv, dispatches quota calls like the pilot fixture,
-// and runs the project worker. The worker records its pid and writes the cgroup
-// seam file the daemon reads instead of /proc/<pid>/cgroup in tests.
+// and runs the project worker in a forked child, as real sudo does. The child records
+// its pid and writes the cgroup seam file the daemon reads instead of
+// /proc/<pid>/cgroup in tests; the sudo process itself has no project scope.
 const FAKE_SUDO: &str = r##"#!/usr/bin/python3
 import json, os, pathlib, sys
 root = pathlib.Path(__file__).resolve().parent
@@ -168,12 +169,17 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
         memoryHighBytes=None,memoryMaxBytes=None)],'accountQuotas':[]}))
     sys.exit(0)
 argv = sys.argv
+# Like real sudo, the launcher runs in a forked child; only the child is in the project scope.
+child = os.fork()
+if child:
+    _, status = os.waitpid(child, 0)
+    sys.exit(os.waitstatus_to_exitcode(status))
 session_dir = pathlib.Path(argv[6])
 session_dir.mkdir(parents=True, exist_ok=True)
 (root / 'worker.pid').write_text(str(os.getpid()))
 seam = root / 'cgroup-seam' / str(os.getpid())
 seam.parent.mkdir(parents=True, exist_ok=True)
-seam.write_text('0::/pi.slice/pi-project.slice/pi-project-\x2dfile\x2dmanager.slice/pi-project-file\x2dmanager-42001.scope\n')
+if not (root / 'no-scope').exists(): seam.write_text('0::/pi.slice/pi-project.slice/pi-project-\x2dfile\x2dmanager.slice/pi-project-file\x2dmanager-42001.scope\n')
 finished = False
 for line in sys.stdin:
     req = json.loads(line)
@@ -288,6 +294,33 @@ async fn network_helper_failure_becomes_server_error_and_keeps_the_row_change() 
         Some(json!(true)),
         "the row change stays"
     );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn live_worker_without_a_project_scope_fails_the_toggle() {
+    let fixture = RealDaemonFixture::new();
+    std::fs::write(fixture.path("no-scope"), "").unwrap();
+    let (mut server, mut client) = start_network_daemon(&fixture).await;
+    let session = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"managed","type":"start_session","cwd":"/home/osso/file-manager"}),
+        )
+        .await,
+    )["session"]
+        .clone();
+    let session_id = session["sessionId"].as_str().unwrap().to_owned();
+    let reply = daemon_request(&mut client, set_local_network(&session_id, true)).await;
+    assert_eq!(reply["error"]["code"], "server_error", "{reply}");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("No live project scope"),
+        "{reply}"
+    );
+    assert!(network_calls(&fixture).iter().all(|call| call[1] != NETWORK_HELPER));
     fixture.stop(&mut server).await;
 }
 

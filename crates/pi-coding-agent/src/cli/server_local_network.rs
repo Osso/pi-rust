@@ -72,11 +72,31 @@ pub(crate) fn session_tree_scopes(
     }
     let mut scopes = BTreeSet::new();
     for pid in identities {
-        if let Some(unit) = scope_unit_for_pid(pid) {
+        if let Some(unit) = scope_unit_for_process_tree(pid) {
             scopes.insert(unit);
         }
     }
     Ok(scopes)
+}
+
+/// The daemon's worker pid is `sudo`, which stays in the daemon's cgroup; the launcher it
+/// forks (and everything below) runs in the project scope. Search the pid, then its
+/// descendants breadth-first, a few levels deep.
+fn scope_unit_for_process_tree(pid: u32) -> Option<String> {
+    let mut level = vec![pid];
+    for _ in 0..4 {
+        if let Some(unit) = level.iter().find_map(|pid| scope_unit_for_pid(*pid)) {
+            return Some(unit);
+        }
+        level = level.iter().flat_map(|pid| child_pids(*pid)).collect();
+    }
+    None
+}
+
+fn child_pids(pid: u32) -> Vec<u32> {
+    std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children"))
+        .map(|text| text.split_whitespace().filter_map(|pid| pid.parse().ok()).collect())
+        .unwrap_or_default()
 }
 
 pub(crate) fn scope_unit_for_pid(pid: u32) -> Option<String> {
@@ -156,6 +176,13 @@ pub(crate) async fn apply_local_network(
     enabled: bool,
 ) -> Result<(), JsString> {
     let scopes = session_tree_scopes(state, db, main_path)?;
+    // A stopped session has no worker; registration applies the flag when it starts.
+    if scopes.is_empty() && main_session_id(state, main_path).is_some() {
+        return Err(js_format!(
+            "No live project scope found for {}",
+            encode_node_utf8(main_path)
+        ));
+    }
     for unit in &scopes {
         run_helper(unit, enabled).await?;
     }
