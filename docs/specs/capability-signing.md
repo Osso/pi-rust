@@ -8,7 +8,8 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 - [ ] pi server has one Ed25519 signing key pair. Only Secrets Broker and pi server handle the private key. It must not reach a worker, a tool process, an environment variable, a capability reply or a log.
 - [ ] Per-session keys are not part of the verifier contract. pi server knows the requesting session from its own process registry (see Identity) and names it inside the signed payload, so a per-session key adds no fact a verifier can check: both keys would be held by the same process. Verifiers keep no per-session state.
 - [x] Key storage (user decision 2026-12-15): pi server requests its Ed25519 PKCS#8 key once at startup from Secrets Broker. The same record gives the same fingerprint after a restart. There is no key file or automatic key generation. If the broker or key is unavailable or invalid, pi server still starts. Fingerprint and signing requests return `unavailable` with an explicit error until the next successful startup. Tests: `broker_reloads_the_same_signing_key`, `unavailable_broker_fails_without_creating_a_key`, `missing_broker_keeps_capability_socket_available_with_explicit_errors`.
-- [ ] Secrets Broker permits only the direct service peer matching the configured UID, exact systemd unit and cgroup, current MainPID and installed executable path to obtain that service’s single key through a sealed descriptor. Agent and Terminal grants cannot authorize this operation. The user unit and executable remain user-managed; this does not protect against replacement of either by the same user.
+- [x] Before requesting the key, pi server disables process dumps (`PR_SET_DUMPABLE = 0`). If that fails it must not load the key. Workers start with normal dump settings after exec. Test: `signing_process_disables_dumps_but_exec_workers_do_not_inherit_it`.
+- [ ] Secrets Broker permits only the direct service peer matching the configured UID, exact system unit `pi-server@<user>.service`, cgroup, current MainPID and installed executable path to obtain that service’s single 48-byte Ed25519 PKCS#8 v1 key through a sealed descriptor. Agent and Terminal grants cannot authorize this operation. The executable remains user-managed. This does not protect against its replacement by the same user.
 - [ ] Rotation: the administrator replaces the service’s key record in Secrets Broker and restarts pi server. Verifiers must reject an unknown fingerprint until the user approves the new public key. Remove the old pin to stop accepting tokens under the old key.
 
 ### Public key and fingerprint
@@ -56,4 +57,5 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 - [ ] niri and Browser adopt the verifier rules and remove the `PI_COMPUTER_USE` and `/proc` checks (other projects).
 
 ## Out of scope
+- Later: evaluate post-quantum signing separately. Browser and niri currently pin Ed25519 public keys.
 - Per-session keys and verifier allowlists (user decision 2026-12-15).

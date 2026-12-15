@@ -24,6 +24,8 @@ pub(super) struct CapabilityKey {
 
 impl CapabilityKey {
     pub(super) fn load(socket: &Path) -> Result<Self, String> {
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)
+            .map_err(|error| format!("Cannot disable process dumps before loading the capability key: {error}"))?;
         let descriptor = secrets_broker_client::Client::new(socket)
             .request_pi_capability_key()
             .map_err(|error| format!("Secrets Broker: capability key: {error}"))?;
@@ -133,6 +135,36 @@ mod tests {
         let failure = CapabilityKey::load(&endpoint).err().expect("no broker is listening");
         assert!(failure.contains("Secrets Broker"), "{failure}");
         assert!(!endpoint.exists());
+    }
+
+    #[test]
+    fn signing_process_disables_dumps_but_exec_workers_do_not_inherit_it() {
+        use rustix::process::{DumpableBehavior, dumpable_behavior};
+        const ROLE: &str = "PI_TEST_CAPABILITY_DUMP_ROLE";
+        let role = std::env::var(ROLE).ok();
+        if role.as_deref() == Some("worker") {
+            assert_eq!(dumpable_behavior().unwrap(), DumpableBehavior::Dumpable);
+            return;
+        }
+        let child = if role.as_deref() == Some("server") {
+            let dir = tempfile::tempdir().unwrap();
+            assert!(CapabilityKey::load(&dir.path().join("missing.sock")).is_err());
+            assert_eq!(dumpable_behavior().unwrap(), DumpableBehavior::NotDumpable);
+            "worker"
+        } else {
+            "server"
+        };
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(ROLE, child)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed; 0 failed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]
