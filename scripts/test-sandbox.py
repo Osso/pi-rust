@@ -265,6 +265,7 @@ def launch(command):
     if GOLDEN_BLESS_ENV in os.environ:
         GOLDEN_DIRECTORY.mkdir(parents=True, exist_ok=True)
         bind(arguments, GOLDEN_DIRECTORY, writable=True)
+    arguments.extend(["--ro-bind", str(ROOT / "scripts/test-worker-scope.py"), "/usr/bin/systemd-run"])
     arguments.extend(
         ["--ro-bind", str(helper), HELPER, "--chdir", str(Path.cwd()), "--"]
     )

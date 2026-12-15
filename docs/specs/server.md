@@ -85,6 +85,11 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Include nonterminal agents with activity and optional model in summaries of live sessions, and mark the configured Supervisor with `supervisor:true`. Limit `session_updated` emissions to one per session every two seconds without delaying removals or explicit lists.
 - [x] Repeated polls must not reread completed, failed or aborted agent payloads on live session paths. Preserve creation order, omit invalid JSON and records without a lifecycle, and drop an agent from the next poll when it finishes. Existing v15 databases must gain the same behavior on open (2026-12-12, `server_daemon::slow_update_poll::active_agent_polls_do_not_reread_terminal_history`).
 
+### Worker launch
+
+- [x] Linux has two daemon worker launch paths. Managed projects use `pi-project-launch`. Every ordinary worker, including restored, mapped, tool and child workers, starts through `systemd-run --user --scope --slice=piworker.slice --unit=pi-worker-<UUID>.scope`. The daemon needs access to its user manager. If scope creation fails, report the launch error and do not retry outside the scope.
+- [x] The scope launch preserves the worker PID across exec and leaves the daemon as its parent. [Local network enforcement](local-network.md) does not select the launcher. Windows starts ordinary workers directly because it has no systemd.
+
 ### Shared project models
 
 - [x] All project workers use the same host `proxy` catalog and login. Publish model metadata and an inference socket in the private server runtime directory. Mount the model runtime directory read-only for every project. Resolve the login on the host at request time, including after rotation. Never copy credentials, provider headers, other providers or the host settings file into a project. Only forward model inference POSTs to the configured proxy. Leave ordinary sessions unchanged.

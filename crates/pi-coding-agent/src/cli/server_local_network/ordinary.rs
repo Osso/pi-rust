@@ -20,8 +20,8 @@ pub(crate) fn notify_change() {
     CHANGED.notify_one();
 }
 
-pub(crate) fn enabled() -> bool {
-    std::env::var_os("PI_WORKER_NETWORK").as_deref() == Some(std::ffi::OsStr::new("1"))
+fn enabled() -> bool {
+    std::env::var_os(super::HELPER_COMMAND).is_some()
 }
 
 pub(crate) fn launch(state: &Arc<ServerState>) -> Option<JoinHandle<()>> {

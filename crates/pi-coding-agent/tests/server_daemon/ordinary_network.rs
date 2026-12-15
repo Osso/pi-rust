@@ -1,30 +1,6 @@
 //! Worker scopes on a host that enforces the ordinary session network flag.
 use super::*;
 
-fn install_scope_launcher(fixture: &RealDaemonFixture) {
-    let launcher = fixture.path("systemd-run");
-    std::fs::write(
-        &launcher,
-        r#"#!/usr/bin/python3
-import os, pathlib, sys
-root = pathlib.Path(__file__).parent
-if (root / 'fail-launch').exists(): sys.exit(1)
-args = sys.argv[1:]
-assert {'--user', '--scope', '--slice=piworker.slice'} <= set(args)
-unit = next(arg.split('=', 1)[1] for arg in args if arg.startswith('--unit='))
-assert unit.startswith('pi-worker-') and unit.endswith('.scope')
-seam = root / 'cgroup-seam' / str(os.getpid())
-seam.parent.mkdir(exist_ok=True)
-seam.write_text('0::/user.slice/piworker.slice/' + unit + '\n')
-with (root / 'scopes').open('a') as log: print(unit, file=log)
-cmd = args[args.index('--') + 1:]
-os.execvp(cmd[0], cmd)
-"#,
-    )
-    .unwrap();
-    std::fs::set_permissions(launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 fn granted(fixture: &RealDaemonFixture, scope: &str) -> bool {
     network_calls(fixture)
         .last()
@@ -43,7 +19,6 @@ fn last_scope(fixture: &RealDaemonFixture) -> String {
 #[tokio::test]
 async fn ordinary_toggle_and_restore_apply_to_distinct_worker_scopes() {
     let fixture = RealDaemonFixture::new();
-    install_scope_launcher(&fixture);
     let id = "ordinary";
     fixture.seed_ended_session(id);
     let (mut server, mut client) = spawn_network_daemon(&fixture, true).await;
@@ -78,7 +53,6 @@ async fn ordinary_toggle_and_restore_apply_to_distinct_worker_scopes() {
 #[tokio::test]
 async fn exiting_worker_removes_only_its_own_grant() {
     let fixture = RealDaemonFixture::new();
-    install_scope_launcher(&fixture);
     let (mut server, mut client) = spawn_network_daemon(&fixture, true).await;
     let mut started = Vec::new();
     for id in ["first", "second"] {
@@ -135,7 +109,6 @@ async fn answer_origin(hub: &mut tokio::io::BufReader<UnixStream>, enabled: bool
 #[tokio::test]
 async fn running_tool_session_follows_the_remote_root() {
     let fixture = RealDaemonFixture::new();
-    install_scope_launcher(&fixture);
     let runtime = fixture.path("hub");
     let listener = bind_test_daemon_socket(&runtime);
     fixture.set_server_settings(json!({"hub":"fake-hub","hubCommand":[
@@ -171,15 +144,21 @@ async fn running_tool_session_follows_the_remote_root() {
 #[tokio::test]
 async fn failed_scope_start_never_launches_an_unrestricted_worker() {
     let fixture = RealDaemonFixture::new();
-    install_scope_launcher(&fixture);
     std::fs::write(fixture.path("fail-launch"), "").unwrap();
-    let (mut server, mut client) = spawn_network_daemon(&fixture, true).await;
+    let (mut server, mut client) = spawn_network_daemon(&fixture, false).await;
     let response = daemon_request(
         &mut client,
         json!({"id":"start","type":"start_session","cwd":fixture.path("work")}),
     )
     .await;
     assert_eq!(response["success"], false, "{response}");
+    assert!(
+        response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("failed to connect to user bus"),
+        "{response}"
+    );
     assert_eq!(list_sessions(&mut client).await["sessions"], json!([]));
     fixture.stop(&mut server).await;
 }

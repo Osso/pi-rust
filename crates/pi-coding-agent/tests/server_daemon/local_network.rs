@@ -274,14 +274,15 @@ async fn spawn_network_daemon(
     let sudo = fixture.path("sudo");
     std::fs::write(&sudo, FAKE_SUDO).unwrap();
     std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let mut server = fixture
-        .server_command()
-        .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
-        .env("PI_WORKER_NETWORK", if ordinary { "1" } else { "0" })
-        .env(
+    let mut daemon = fixture.server_command();
+    if ordinary {
+        daemon.env(
             "PI_PROJECT_NETWORK_COMMAND",
             format!("{} -n {NETWORK_HELPER}", sudo.display()),
-        )
+        );
+    }
+    let mut server = daemon
+        .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
         .env(
             "PI_PROJECT_SCOPE_CGROUP_ROOT",
             fixture.path("cgroup-seam").to_str().unwrap(),
@@ -408,6 +409,7 @@ async fn ordinary_session_local_network_toggle_makes_no_network_helper_call() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = start_network_daemon(&fixture).await;
     let ordinary = start_daemon_session(&fixture, &mut client).await;
+    assert!(fixture.path("scopes").exists(), "ordinary workers always use a scope");
     let session_id = ordinary["sessionId"].as_str().unwrap().to_owned();
     daemon_data(daemon_request(&mut client, set_local_network(&session_id, true)).await);
     daemon_data(daemon_request(&mut client, set_local_network(&session_id, false)).await);

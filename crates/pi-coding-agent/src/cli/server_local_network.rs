@@ -16,6 +16,7 @@ use crate::core::session_control_db::{
     read_session_metadata,
 };
 
+const HELPER_COMMAND: &str = "PI_PROJECT_NETWORK_COMMAND";
 const DEFAULT_HELPER: &str = "sudo -n /usr/local/libexec/pi-project-network";
 
 /// The scope units of every live managed worker and detached runner in the session tree.
@@ -137,7 +138,7 @@ pub(crate) fn parse_scope_unit(cgroup: &str) -> Option<String> {
 }
 
 pub(crate) fn helper_argv_prefix() -> Vec<String> {
-    let configured = std::env::var("PI_PROJECT_NETWORK_COMMAND").unwrap_or_else(|_| DEFAULT_HELPER.to_owned());
+    let configured = std::env::var(HELPER_COMMAND).unwrap_or_else(|_| DEFAULT_HELPER.to_owned());
     configured.split_whitespace().map(str::to_owned).collect()
 }
 

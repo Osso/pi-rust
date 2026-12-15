@@ -14,7 +14,7 @@ fn worker_command(executable: &std::path::Path, mapped: bool) -> Result<Command,
     #[cfg(unix)]
     let rpc_title = mapped || executable.ends_with("pi-rust");
     #[cfg(target_os = "linux")]
-    if crate::cli::server_local_network::ordinary::enabled() {
+    {
         let id = pi_ai::utils::random_uuid::random_uuid().map_err(|error| JsString::from(error.to_string()))?;
         let mut command = Command::new("systemd-run");
         command
@@ -31,17 +31,20 @@ fn worker_command(executable: &std::path::Path, mapped: bool) -> Result<Command,
             command.args(["/usr/bin/env", "--argv0=pi-rpc"]);
         }
         command.arg(executable);
-        return Ok(command);
+        Ok(command)
     }
-    #[cfg(unix)]
-    if rpc_title {
-        let mut command = Command::new(executable);
-        command.arg0("pi-rpc");
-        return Ok(command);
+    #[cfg(not(target_os = "linux"))]
+    {
+        #[cfg(unix)]
+        if rpc_title {
+            let mut command = Command::new(executable);
+            command.arg0("pi-rpc");
+            return Ok(command);
+        }
+        #[cfg(not(unix))]
+        let _ = mapped;
+        Ok(Command::new(executable))
     }
-    #[cfg(not(unix))]
-    let _ = mapped;
-    Ok(Command::new(executable))
 }
 
 /// Starts a native `pi --mode rpc` worker and supervises its standard streams and exit.
@@ -63,8 +66,6 @@ pub async fn start_worker(
         .current_dir(encode_node_utf8(&cwd))
         .env_clear()
         .envs(pi_js_compat::process_env::vars());
-    #[cfg(target_os = "linux")]
-    command.env_remove("PI_WORKER_NETWORK");
     if let Some(resume_path) = resume_path.as_ref().filter(|path| !path.is_empty()) {
         command.arg("--session").arg(encode_node_utf8(resume_path));
     }
