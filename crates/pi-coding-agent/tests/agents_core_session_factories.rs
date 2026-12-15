@@ -359,7 +359,10 @@ impl UnboundChildAgentSession for FakeChildSession {
             error.map_or(Ok(()), Err)
         })
     }
-    fn bind_extensions(&self) -> BoxFuture<'static, Result<(), JsString>> {
+    fn bind_extensions(
+        &self,
+        _: Option<pi_coding_agent::core::extensions::types::WorkerRpc>,
+    ) -> BoxFuture<'static, Result<(), JsString>> {
         Box::pin(async { Ok(()) })
     }
 

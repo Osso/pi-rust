@@ -252,11 +252,17 @@ impl UnboundChildAgentSession for AgentSessionChildSession {
             Ok(())
         })
     }
-    fn bind_extensions(&self) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>> {
+    fn bind_extensions(
+        &self,
+        worker_rpc: Option<crate::core::extensions::types::WorkerRpc>,
+    ) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>> {
         let session = self.session.clone();
         Box::pin(async move {
             session
-                .bind_extensions(ExtensionBindings::default())
+                .bind_extensions(ExtensionBindings {
+                    worker_rpc,
+                    ..Default::default()
+                })
                 .await
                 .map_err(|error| error.message().clone())
         })

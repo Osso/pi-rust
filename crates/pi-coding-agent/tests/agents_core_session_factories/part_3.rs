@@ -98,7 +98,7 @@ async fn child_recovery_memory_excludes_unrelated_message_content() {
     }
     let env = test_env().await;
     let adapter = AgentSessionChildSession::new(env.session.clone());
-    adapter.bind_extensions().await.unwrap();
+    adapter.bind_extensions(None).await.unwrap();
     let agent = env.session.agent();
     use pi_ai::types::{AssistantContent, TextContent, ToolCall};
     let large_text = || {
@@ -146,5 +146,5 @@ async fn agent_session_child_adapter_forwards_prompt_and_transcript_state() {
         .to_owned();
     let env_session_id = lock_session_manager(&env.session_manager).get_session_id().to_owned();
     assert_eq!(adapter_session_id, env_session_id);
-    adapter.bind_extensions().await.expect("bind extensions");
+    adapter.bind_extensions(None).await.expect("bind extensions");
 }

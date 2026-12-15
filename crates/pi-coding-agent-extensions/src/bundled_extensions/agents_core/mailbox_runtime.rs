@@ -90,10 +90,10 @@ pub async fn send_agent_message(
     };
     let params = &params;
     #[cfg(target_os = "linux")]
-    if let (Some(ctx), Some(recipient)) = (ctx, params.to_session_id.as_ref())
-        && managed_mailbox_client::route(params, sender.as_ref(), ctx).await?
+    if let (Some(ctx), Some(sender_id), Some(recipient)) = (ctx, sender.as_ref(), params.to_session_id.as_ref())
+        && managed_mailbox_client::route(params, ctx).await?
     {
-        return managed_mailbox_client::deliver(store, params, ctx, recipient).await;
+        return managed_mailbox_client::deliver(store, params, ctx, sender_id, recipient).await;
     }
     let db = ctx.map(ExtensionContext::control_db_path).transpose()?.flatten();
     if sender.is_some()

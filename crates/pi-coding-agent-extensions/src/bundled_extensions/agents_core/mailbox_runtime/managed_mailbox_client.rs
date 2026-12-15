@@ -3,18 +3,16 @@ use super::*;
 use crate::core::extensions::types::WorkerRpc;
 use crate::core::tools::list_sessions::project;
 
-pub(super) async fn route(
-    params: &SendAgentMessageParams,
-    sender: Option<&JsString>,
-    ctx: &ExtensionContext,
-) -> Result<bool, HandlerError> {
+/// Whether an identified sender's text goes through the daemon. A child sends as its worker's
+/// main, because the daemon authenticates only the worker.
+pub(super) async fn route(params: &SendAgentMessageParams, ctx: &ExtensionContext) -> Result<bool, HandlerError> {
     let Some(id) = params.to_session_id.as_ref() else {
         return Ok(false);
     };
     if params.to_agent_id != MAIN_THREAD_AGENT_ID {
         return Ok(false);
     }
-    if sender.is_none_or(|s| s != MAIN_THREAD_AGENT_ID) || ctx.control_db_path()?.is_none() {
+    if ctx.control_db_path()?.is_none() {
         return Ok(false);
     }
     let rpc = ctx.worker_rpc()?;
@@ -29,6 +27,7 @@ pub(super) async fn deliver(
     store: &MultiAgentStore,
     params: &SendAgentMessageParams,
     ctx: &ExtensionContext,
+    sender_id: &JsString,
     recipient: &JsString,
 ) -> Result<AgentToolResult, HandlerError> {
     if params
@@ -48,7 +47,7 @@ pub(super) async fn deliver(
         payload["threadId"] = Value::String(thread.clone());
     }
     let session = ctx.session_manager()?.get_session_id();
-    let record = record_outbound_session_message(store, params, MAIN_THREAD_AGENT_ID.into())?;
+    let record = record_outbound_session_message(store, params, sender_id.clone())?;
     if let Err(error) = send(rpc.as_ref(), session, payload).await {
         let failed = mark_failed_mailbox_transport_message(store, &record)?;
         return Ok(error_tool_result(

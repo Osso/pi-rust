@@ -333,6 +333,9 @@ fn user_message_text(message: pi_agent_core::agent::types::AgentMessage) -> Opti
 
 use crate::shared_scripted_registry as scripted_registry;
 
+#[path = "agents_core_end_to_end/child_project_mail.rs"]
+mod child_project_mail;
+
 // Shared support is compiled once per integration target.
 #[path = "support/scripted_registry.rs"]
 pub mod shared_scripted_registry;

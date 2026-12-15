@@ -137,7 +137,11 @@ pub enum ChildExtensionFactories {
 
 /// The parts of `AgentSession` the production factory drives.
 pub trait UnboundChildAgentSession: ChildAgentSession {
-    fn bind_extensions(&self) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>>;
+    /// Binds the child's extensions; a child shares its main's daemon pipe (`worker_rpc`).
+    fn bind_extensions(
+        &self,
+        worker_rpc: Option<crate::core::extensions::types::WorkerRpc>,
+    ) -> BoxFuture<'static, Result<(), pi_js_compat::js_json::JsString>>;
     fn emit_session_shutdown(&self) -> BoxFuture<'static, Result<(), JsString>>;
     fn session_manager(&self) -> SharedSessionManager;
 }
@@ -378,7 +382,9 @@ async fn create_bound_child_session(
     persist_child_network_restriction(&mut input)?;
     let session_options = create_child_agent_session_options(&input)?;
     let session = (input.options.create_session)(session_options).await?;
-    session.bind_extensions().await?;
+    session
+        .bind_extensions(input.ctx.worker_rpc().map_err(|error| error.message)?)
+        .await?;
     let session_manager = session.session_manager();
     let transcript = {
         let mut manager = lock_session_manager(&session_manager);
