@@ -47,16 +47,7 @@ async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
     let dir = tempfile::tempdir().expect("temp dir");
     let cwd = dir.path().join("repo").display().to_string();
     std::fs::create_dir_all(&cwd).expect("cwd");
-    let agent_dir = dir.path().join("agent");
-    std::fs::create_dir_all(&agent_dir).expect("agent dir");
-    std::fs::write(
-        agent_dir.join("settings.json"),
-        pi_js_compat::js_json::stringify_lossless(
-            &json!({"agents": {"implement": {"model": "faux/faux-1", "thinkingLevel": "off"}}}),
-        ),
-    )
-    .expect("settings");
-    let agent_dir = agent_dir.display().to_string();
+    let agent_dir = write_faux_agent_dir(dir.path());
     let control_db_path = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dir.path().as_os_str()));
     let faux = faux_provider(RegisterFauxProviderOptions {
         provider: Some("faux".to_owned()),
@@ -65,15 +56,7 @@ async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
     });
     let runtime = model_registry(&faux).await;
     let model = faux.get_model(None).expect("model");
-    let mut parent_manager = SessionManager::create(
-        &JsString::from(&cwd),
-        Some(&JsString::from(dir.path().join("sessions").display().to_string())),
-        None,
-    )
-    .expect("parent manager");
-    parent_manager
-        .set_metadata_control_db_path(Some(&control_db_path), Default::default())
-        .expect("metadata control db");
+    let parent_manager = create_parent_manager(dir.path(), &cwd, &control_db_path);
     let store = create_first_party_multi_agent_store();
     store.set_persistence_session_manager(Some(&TestPersistence {
         control_db_path: control_db_path.clone(),
@@ -158,16 +141,47 @@ async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
         tool_result_texts(&transcript.path.expect("child session file"), "send_agent_message"),
         [JsString::from("Sent message to session sibling-main.")]
     );
+    assert_eq!(
+        drain_mailbox_sends(&mut requests),
+        [json!({"recipientSessionId": "sibling-main", "body": "status\nready"})]
+    );
+}
+
+/// Writes an agent dir whose `implement` agents use the faux model; returns its path.
+fn write_faux_agent_dir(root: &std::path::Path) -> String {
+    let agent_dir = root.join("agent");
+    std::fs::create_dir_all(&agent_dir).expect("agent dir");
+    std::fs::write(
+        agent_dir.join("settings.json"),
+        pi_js_compat::js_json::stringify_lossless(
+            &json!({"agents": {"implement": {"model": "faux/faux-1", "thinkingLevel": "off"}}}),
+        ),
+    )
+    .expect("settings");
+    agent_dir.display().to_string()
+}
+
+fn create_parent_manager(root: &std::path::Path, cwd: &str, control_db_path: &JsString) -> SessionManager {
+    let mut manager = SessionManager::create(
+        &JsString::from(cwd),
+        Some(&JsString::from(root.join("sessions").display().to_string())),
+        None,
+    )
+    .expect("parent manager");
+    manager
+        .set_metadata_control_db_path(Some(control_db_path), Default::default())
+        .expect("metadata control db");
+    manager
+}
+
+fn drain_mailbox_sends(requests: &mut UnboundedReceiver<(String, JsValue)>) -> Vec<JsValue> {
     let mut sent = Vec::new();
     while let Ok((method, payload)) = requests.try_recv() {
         if method == "mailbox_send" {
             sent.push(payload);
         }
     }
-    assert_eq!(
-        sent,
-        [json!({"recipientSessionId": "sibling-main", "body": "status\nready"})]
-    );
+    sent
 }
 
 fn tool_result_texts(session_file: &JsString, tool_name: &str) -> Vec<JsString> {
