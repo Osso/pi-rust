@@ -33,6 +33,8 @@ pub mod bundled_extensions_tools;
 pub mod codex_daybreak;
 #[path = "codex_usage_extension.rs"]
 pub mod codex_usage_extension;
+#[path = "mcp_servers_extension.rs"]
+pub mod mcp_servers_extension;
 #[path = "detached_pyrun_evaluation.rs"]
 pub mod detached_pyrun_evaluation;
 #[path = "goal_extension.rs"]

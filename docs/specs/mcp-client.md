@@ -23,13 +23,13 @@ Pi connects to remote MCP servers over Streamable HTTP and offers each server to
 
 - `pi-coding-agent-tools` `core::tools::mcp::tests`: headers, `_meta`, pagination, fragmented SSE, unchanged schema, names that are skipped, structured result, `isError`, `-32022`, and that a 401 response does not echo the token.
 - `pi-coding-agent-extensions` `bundled_extensions::mcp_servers::tests`: parsing settings entries, rejecting invalid entries, a token file that is not private, and that errors do not echo the token.
+- `pi-coding-agent` `suite_extensions` `mcp_servers_extension`: session-start registration with the original schema and bearer token, and no requests from child-agent or network-disabled sessions.
 - `pi-coding-agent` `bundled_extensions_commands::registers_all_small_extensions_under_source_ids`: registration order.
 
 ## Known gaps
 
 - The CERN ATLAS gateway URL and the protocol revision it deploys are UNVERIFIED. The `2026-07-28` revision comes from the AF MCP Platform design guide. A legacy-only server fails with an explicit error.
 - The OAuth authorization flow, `x-mcp-header` parameters, `server/discover`, subscriptions and `input_required` multi-round requests are not supported.
-- There are no tests for session-start registration and the skip rules in child-agent and `networkAccess: "disabled"` sessions.
 
 ## Out of scope
 
