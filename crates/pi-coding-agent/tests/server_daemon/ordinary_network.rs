@@ -49,10 +49,17 @@ async fn ordinary_toggle_and_restore_apply_to_distinct_worker_scopes() {
     let (mut server, mut client) = spawn_network_daemon(&fixture, true).await;
     let request = json!({"id":"start","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
     daemon_data(daemon_request(&mut client, request).await);
+    assert_eq!(network_calls(&fixture).len(), 1, "only the startup clear");
     let first = last_scope(&fixture);
     assert!(!granted(&fixture, &first));
     daemon_data(daemon_request(&mut client, set_local_network(id, true)).await);
     assert!(granted(&fixture, &first));
+    daemon_data(daemon_request(&mut client, set_local_network(id, true)).await);
+    assert_eq!(
+        network_calls(&fixture).len(),
+        2,
+        "unchanged grant must not call the helper"
+    );
     drop(client);
     fixture.stop(&mut server).await;
     let (mut server, mut client) = spawn_network_daemon(&fixture, true).await;
@@ -65,6 +72,34 @@ async fn ordinary_toggle_and_restore_apply_to_distinct_worker_scopes() {
     .expect("new scope gets its persisted grant");
     daemon_data(daemon_request(&mut client, set_local_network(id, false)).await);
     assert!(!granted(&fixture, &last_scope(&fixture)));
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn exiting_worker_removes_only_its_own_grant() {
+    let fixture = RealDaemonFixture::new();
+    install_scope_launcher(&fixture);
+    let (mut server, mut client) = spawn_network_daemon(&fixture, true).await;
+    let mut started = Vec::new();
+    for id in ["first", "second"] {
+        fixture.seed_ended_session(id);
+        daemon_data(daemon_request(&mut client, set_local_network(id, true)).await);
+        let request = json!({"id":id,"type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
+        let reply = daemon_data(daemon_request(&mut client, request).await);
+        started.push((last_scope(&fixture), reply["session"]["runtimeInstanceId"].clone()));
+    }
+    assert_eq!(network_calls(&fixture).len(), 3);
+    assert!(started.iter().all(|(scope, _)| granted(&fixture, scope)));
+    let stop = json!({"id":"stop","type":"stop_session","sessionId":"first","runtimeInstanceId":started[0].1});
+    daemon_data(daemon_request(&mut client, stop).await);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while granted(&fixture, &started[0].0) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("worker exit removes its scope");
+    assert!(granted(&fixture, &started[1].0));
     fixture.stop(&mut server).await;
 }
 
@@ -99,6 +134,10 @@ async fn running_tool_session_follows_the_remote_root() {
     daemon_data(reply);
     let scope = last_scope(&fixture);
     assert!(granted(&fixture, &scope));
+    hub.get_mut()
+        .write_all(b"{\"type\":\"local_network_changed\"}\n")
+        .await
+        .unwrap();
     answer_origin(&mut hub, false).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         while granted(&fixture, &scope) {

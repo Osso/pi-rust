@@ -78,6 +78,8 @@ pub(super) fn release_connection(
     };
     if let Some(hub) = state.hub.lock().expect("server hub lock").as_mut() {
         hub.disconnect(&link);
+        #[cfg(target_os = "linux")]
+        crate::cli::server_local_network::ordinary::notify_change();
     }
     (state.publish_updates)();
 }
@@ -269,6 +271,13 @@ pub(super) fn dispatch_link_frame(
                 relay.receive(frame, state);
             }
         }
+        Some(kind) if kind == "local_network_changed" => {
+            if let Some(hub) = state.hub.lock().expect("server hub lock").as_ref() {
+                hub.local_network_changed(Some(token.host_id()));
+            }
+            #[cfg(target_os = "linux")]
+            crate::cli::server_local_network::ordinary::notify_change();
+        }
         Some(kind) if kind == "link_load" => receive_link_load(frame, state, token),
         Some(kind) if kind == PING_TYPE => {}
         Some(kind) if kind == "link_request" => {
@@ -385,6 +394,8 @@ pub(super) fn register_link(
         set_frame_field(&mut ack, key, value);
     }
     let _ = output.enqueue(&ack);
+    #[cfg(target_os = "linux")]
+    crate::cli::server_local_network::ordinary::notify_change();
     Some((link, host_id.clone()))
 }
 

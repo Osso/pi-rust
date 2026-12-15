@@ -171,6 +171,15 @@ impl LinkRequester {
         HubRequest::new(move |frame| requester.request(frame))
     }
 
+    pub(crate) fn local_network_changed(&self) {
+        if let Some(write) = self.write.lock().expect("link writer lock").as_ref() {
+            write(JsValue::object([(
+                "type",
+                JsValue::String("local_network_changed".into()),
+            )]));
+        }
+    }
+
     pub fn open(&self, write: ClientSend) {
         *self.write.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(write);
     }

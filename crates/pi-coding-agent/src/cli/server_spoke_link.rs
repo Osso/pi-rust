@@ -125,6 +125,8 @@ async fn run_link_child(
     }
     drop(link.relay);
     link.requester.close();
+    #[cfg(target_os = "linux")]
+    crate::cli::server_local_network::ordinary::notify_change();
 }
 
 async fn spawn_link_child(command: &[JsString]) -> Option<(Child, ChildStdin, ChildStdout)> {
@@ -252,6 +254,11 @@ fn dispatch_hub_object(
     match (kind.as_deref(), client_id) {
         (Some("link_hello_ack"), _) => acknowledge_hub_link(&body, link, writer, attempt),
         (Some("relay"), _) => receive_hub_relay(body, link, state),
+        #[cfg(target_os = "linux")]
+        (Some("local_network_changed"), _) => {
+            crate::cli::server_local_network::ordinary::notify_change();
+            ControlFlow::Continue(())
+        }
         (Some("link_reply"), _) => {
             link.requester.receive(&JsValue::Object(body));
             ControlFlow::Continue(())
@@ -277,6 +284,8 @@ fn acknowledge_hub_link(
     if open_link_relay(link, hello_ack, writer).is_break() {
         return ControlFlow::Break(());
     }
+    #[cfg(target_os = "linux")]
+    crate::cli::server_local_network::ordinary::notify_change();
     start_load_reports(link, writer);
     link.heartbeat = advertises_heartbeat(&JsValue::Object(hello_ack.clone()));
     if link.heartbeat {

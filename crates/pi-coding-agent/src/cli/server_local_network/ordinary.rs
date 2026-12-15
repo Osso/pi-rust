@@ -1,8 +1,7 @@
-//! Renew short-lived grants for ordinary workers and any surviving detached runners.
+//! Replace ordinary worker and surviving detached runner grants when membership changes.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
 
 use pi_coding_agent_base::server_wire::server_host_id;
 use pi_js_compat::js_json::JsString;
@@ -13,9 +12,13 @@ use crate::cli::server_attest::origin_local_network;
 use crate::core::session_control_db::{read_session_capability, read_session_identity};
 
 // The helper atomically replaces this daemon UID's complete set. Serialize snapshot through
-// commit so a late renewal cannot undo a toggle. Clear any surviving leases on the first pass.
-static MAY_HAVE_GRANTS: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(true);
-const RENEW_INTERVAL: Duration = Duration::from_secs(3);
+// commit so an older snapshot cannot undo a toggle. None forces replacement at startup.
+static APPLIED: tokio::sync::Mutex<Option<BTreeSet<String>>> = tokio::sync::Mutex::const_new(None);
+static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+pub(crate) fn notify_change() {
+    CHANGED.notify_one();
+}
 
 pub(crate) fn enabled() -> bool {
     std::env::var_os("PI_WORKER_NETWORK").as_deref() == Some(std::ffi::OsStr::new("1"))
@@ -27,9 +30,8 @@ pub(crate) fn launch(state: &Arc<ServerState>) -> Option<JoinHandle<()>> {
     }
     let state = Arc::clone(state);
     Some(tokio::spawn(async move {
-        let mut timer = tokio::time::interval(RENEW_INTERVAL);
         loop {
-            timer.tick().await;
+            CHANGED.notified().await;
             refresh_and_log(&state).await;
         }
     }))
@@ -45,17 +47,16 @@ pub(crate) async fn refresh(state: &ServerState) -> Result<(), JsString> {
     if !enabled() {
         return Ok(());
     }
-    let mut may_have_grants = MAY_HAVE_GRANTS.lock().await;
+    let mut applied = APPLIED.lock().await;
     let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
     let mut grants = Grants::default();
     for (unit, session) in live_scopes(state, &db)? {
         grants.add_session(&db, unit, &session)?;
     }
     grants.query_origins(state).await;
-    if *may_have_grants || !grants.allowed.is_empty() {
-        *may_have_grants = true;
+    if applied.as_ref() != Some(&grants.allowed) {
         super::run_helper("--workers", &grants.allowed).await?;
-        *may_have_grants = !grants.allowed.is_empty();
+        *applied = Some(grants.allowed);
     }
     Ok(())
 }

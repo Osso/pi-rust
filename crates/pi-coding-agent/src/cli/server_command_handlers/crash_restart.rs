@@ -29,6 +29,10 @@ pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: Js
             let worker = worker.lock().expect("worker state lock");
             worker.project_worker.then(|| worker.session_path.clone()).flatten()
         };
+        #[cfg(target_os = "linux")]
+        if project_file.is_none() {
+            crate::cli::server_local_network::ordinary::notify_change();
+        }
         if project_file.is_some() && crashed_sessions.as_ref().is_none_or(|sender| sender.is_closed()) {
             return;
         }

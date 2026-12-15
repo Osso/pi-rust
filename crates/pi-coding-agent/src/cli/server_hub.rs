@@ -143,6 +143,18 @@ impl ServerHub {
         }
     }
 
+    /// Peers recheck their foreign roots. The notification itself grants nothing.
+    pub(crate) fn local_network_changed(&self, source: Option<&str>) {
+        for link in self.links.values() {
+            if link.online && source != Some(link.host_id.as_str()) {
+                (link.write)(frame_object([(
+                    "type",
+                    JsValue::String("local_network_changed".into()),
+                )]));
+            }
+        }
+    }
+
     /// Registers a spoke. A live link with the same host ID remains authoritative.
     pub fn register(
         &mut self,
@@ -161,6 +173,7 @@ impl ServerHub {
         self.request_snapshot(&token, "list_sessions");
         self.request_snapshot(&token, "list_questions");
         self.publish_machine_for(&token.host_id);
+        self.local_network_changed(Some(token.host_id()));
         Some(token)
     }
 
@@ -240,6 +253,7 @@ impl ServerHub {
             }
         }
         self.publish_machine_for(&token.host_id);
+        self.local_network_changed(Some(token.host_id()));
     }
 
     /// Lists the hub first, followed by spokes in their registration order.
