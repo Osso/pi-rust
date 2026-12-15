@@ -143,15 +143,13 @@ impl ServerHub {
         }
     }
 
-    /// Peers recheck their foreign roots. The notification itself grants nothing.
     pub(crate) fn local_network_changed(&self, source: Option<&str>) {
-        for link in self.links.values() {
-            if link.online && source != Some(link.host_id.as_str()) {
-                (link.write)(frame_object([(
-                    "type",
-                    JsValue::String("local_network_changed".into()),
-                )]));
-            }
+        let peers = self
+            .links
+            .values()
+            .filter(|l| l.online && source != Some(l.host_id.as_str()));
+        for peer in peers {
+            (peer.write)(super::server_hub_requests::network_change_frame());
         }
     }
 

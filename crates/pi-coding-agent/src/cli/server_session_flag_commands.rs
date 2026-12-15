@@ -67,11 +67,7 @@ async fn set_flag(context: &CommandContext<'_>, capability: SessionCapability) -
     }
     .map_err(|error| error.message().clone())?;
     if capability == SessionCapability::LocalNetwork {
-        if let Some(hub) = context.state.hub.lock().expect("server hub lock").as_ref() {
-            hub.local_network_changed(None);
-        } else if let Some(link) = context.state.spoke_link.lock().expect("spoke link lock").as_ref() {
-            link.local_network_changed();
-        }
+        crate::cli::server_hub_requests::notify_network_change(context.state);
     }
     #[cfg(target_os = "linux")]
     if capability == SessionCapability::LocalNetwork {

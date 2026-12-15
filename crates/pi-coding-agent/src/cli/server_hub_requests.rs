@@ -165,18 +165,28 @@ pub struct LinkRequester {
     channels: Mutex<HashMap<JsString, LinkChannel>>,
 }
 
+/// Peers recheck their foreign roots. The notification itself grants nothing.
+pub(crate) fn network_change_frame() -> JsValue {
+    JsValue::object([("type", JsValue::String("local_network_changed".into()))])
+}
+
+pub(crate) fn notify_network_change(state: &ServerState) {
+    if let Some(hub) = state.hub.lock().expect("server hub lock").as_ref() {
+        hub.local_network_changed(None);
+    } else if let Some(link) = state.spoke_link.lock().expect("spoke link lock").as_ref() {
+        link.local_network_changed();
+    }
+}
+
 impl LinkRequester {
     pub fn hub_request(self: &Arc<Self>) -> HubRequest {
         let requester = Arc::clone(self);
         HubRequest::new(move |frame| requester.request(frame))
     }
 
-    pub(crate) fn local_network_changed(&self) {
+    fn local_network_changed(&self) {
         if let Some(write) = self.write.lock().expect("link writer lock").as_ref() {
-            write(JsValue::object([(
-                "type",
-                JsValue::String("local_network_changed".into()),
-            )]));
+            write(network_change_frame());
         }
     }
 
