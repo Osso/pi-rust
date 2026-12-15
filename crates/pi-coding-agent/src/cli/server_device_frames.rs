@@ -31,6 +31,7 @@ impl VerifiedDeviceFrame {
                     | "answer_question"
                     | "ask_question"
                     | "list_asked_questions"
+                    | "get_session_conversation"
                     | REGISTER_PUSH_TOKEN
             )
         })

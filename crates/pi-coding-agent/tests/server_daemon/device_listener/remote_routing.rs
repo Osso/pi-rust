@@ -33,6 +33,12 @@ async fn device_listener_routes_remote_commands_and_admin_events_and_shares_cli_
         signed(&hub_device, &key, hello("hub-pending", 1)).await["error"]["code"],
         "device_not_approved"
     );
+    assert_failure(
+        &signed(&hub_device, &key, conversation_request("unapproved-conversation", 11)).await,
+        &json!("unapproved-conversation"),
+        "get_session_conversation",
+        "device_not_approved",
+    );
     approve(&mut admin, TEST_FINGERPRINT).await;
     let mut machines = hello("machines", 2);
     machines["type"] = json!("list_machines");
@@ -85,6 +91,14 @@ pub(super) async fn assert_spoke_questions_dispatch(
     let result = signed(hub_device, key, sessions).await;
     assert_eq!(result["hostId"], "test-spoke");
     assert_eq!(daemon_data(result)["sessions"][0]["sessionId"], "on-spoke");
+    let mut conversation = conversation_request("conversation", 12);
+    conversation["hostId"] = json!("test-spoke");
+    let result = signed(hub_device, key, conversation).await;
+    assert_eq!(result["hostId"], "test-spoke");
+    assert_eq!(
+        daemon_data(result),
+        json!({"messages":[{"role":"user","text":"Fixture prompt"},{"role":"assistant","text":"Done."}],"nextBefore":null})
+    );
     let mut questions = hello("questions", 4);
     questions["type"] = json!("list_questions");
     questions["hostId"] = json!("test-spoke");
@@ -123,6 +137,13 @@ pub(super) async fn assert_spoke_questions_dispatch(
         daemon_data(result)["question"]["answers"],
         json!({"Is the page open?":"Yes"})
     );
+}
+
+/// A device conversation read of the spoke's seeded session.
+fn conversation_request(id: &str, nonce: u32) -> Value {
+    let mut request = command(id, nonce, "get_session_conversation");
+    request["sessionId"] = json!("on-spoke");
+    request
 }
 
 pub(super) async fn assert_spoke_approval_through_hub(

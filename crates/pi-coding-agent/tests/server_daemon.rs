@@ -52,6 +52,8 @@ mod session_admin;
 mod session_attestation;
 #[path = "server_daemon/session_branch.rs"]
 mod session_branch;
+#[path = "server_daemon/session_conversation.rs"]
+mod session_conversation;
 #[path = "server_daemon/shutdown_relay.rs"]
 mod shutdown_relay;
 #[path = "server_daemon/slow_update_poll.rs"]

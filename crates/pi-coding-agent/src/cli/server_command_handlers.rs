@@ -41,6 +41,7 @@ mod crash_restart;
 mod project_move;
 mod project_quotas;
 mod session_branch;
+mod session_conversation;
 mod session_rpc;
 mod session_start;
 mod worker_registration;
@@ -50,6 +51,7 @@ pub(in crate::cli) use crash_restart::reopen_owned_session;
 use crash_restart::{remove_owned_worker, spawn_worker_ownership_cleanup};
 pub use crash_restart::{restart_crashed_sessions, restore_owned_sessions};
 use session_branch::{handle_branch_session, handle_import_session};
+use session_conversation::handle_get_session_conversation;
 pub(in crate::cli) use session_rpc::check_remote_input;
 use session_rpc::handle_session_rpc;
 use session_start::{handle_start_session, read_tool_owner, refuse_remote_execution, validate_session_cwd};
@@ -202,6 +204,7 @@ async fn dispatch_session_and_device_command(command: &str, context: &mut Comman
         "attach_session" => handle_attach_session(context).await,
         "detach_session" => handle_detach_session(context),
         "session_rpc" => handle_session_rpc(context).await,
+        "get_session_conversation" => handle_get_session_conversation(context),
         "list_questions" => handle_list_questions(context),
         "answer_question" => handle_answer_question(context).await,
         "ask_question" => handle_ask_question(context),

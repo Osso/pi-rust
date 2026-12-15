@@ -1,6 +1,6 @@
 # Pi server device listener
 
-Phones (pi-android) reach the hub over HTTPS through a Cloudflare Tunnel: `pi.sakuin.org` → osso, `pi-allison.sakuin.org` → allison. No VPN is involved. `cloudflared` terminates TLS and forwards to a loopback-only HTTP listener. The listener is therefore reachable from the internet, and its gate is: every request is signed with an approved device key; replay is refused with a bounded nonce store; unapproved keys are held to a bounded pending list; and a Cloudflare WAF rate-limit rule (configured in Cloudflare, outside this repo) on the tunnel hostnames limits request volume. Only Pi Desktop approves new devices. The listener exposes question listing and answering, push registration, and `/ask`; nothing else.
+Phones (pi-android) reach the hub over HTTPS through a Cloudflare Tunnel: `pi.sakuin.org` → osso, `pi-allison.sakuin.org` → allison. No VPN is involved. `cloudflared` terminates TLS and forwards to a loopback-only HTTP listener. The listener is therefore reachable from the internet, and its gate is: every request is signed with an approved device key; replay is refused with a bounded nonce store; unapproved keys are held to a bounded pending list; and a Cloudflare WAF rate-limit rule (configured in Cloudflare, outside this repo) on the tunnel hostnames limits request volume. Only Pi Desktop approves new devices. The listener exposes question listing and answering, push registration, `/ask`, and read-only session conversations; nothing else.
 
 ## What it must do
 
@@ -33,7 +33,7 @@ Checks, in this order; the first failure answers with the request `id` when it c
 - [x] `type` not in the device allowlist → `forbidden`.
 - [x] Otherwise dispatch exactly as a normal client request, including `hostId` routing to spokes, and answer with its response frame.
 
-Device allowlist: `hello`, `list_machines`, `list_sessions`, `list_questions`, `answer_question`, `ask_question`, `list_asked_questions`, `register_push_token` (answered by the listener itself; see [device push](server-device-push.md)).
+Device allowlist: `hello`, `list_machines`, `list_sessions`, `list_questions`, `answer_question`, `ask_question`, `list_asked_questions`, `get_session_conversation`, `register_push_token` (answered by the listener itself; see [device push](server-device-push.md)).
 
 ### Pending requests and approval
 - [x] A pending request is `{ fingerprint, key, device, sourceIp, firstSeen, lastSeen }` (ISO timestamps). Deduplicate by fingerprint; a repeat refreshes `device`, `sourceIp` and `lastSeen`. Keep at most 16: when full, a new key → `rate_limited` / `Too many pending device requests` and no pending request is recorded; an already pending key still refreshes. `sourceIp` is the TCP peer, so behind the tunnel it is always the loopback address. Pending requests live in memory only.
@@ -50,10 +50,22 @@ These are normal server commands (available on the socket too), the server equiv
 - [x] `ask_question { sessionId, text, hostId? }` → `{ ref }`, with the same effect as `pi control questions ask <sessionId> [--host <hostId>] <text>`. The question is stored locally (on the hub for a hub connection). Here `hostId` identifies the target session's host, not the host that stores the question.
 - [x] `list_asked_questions` → `{ entries: [...] }`, the user-to-agent entries of `pi control questions list --json` from the local store, with the same fields.
 
+### Conversation command
+A normal server command (available on the socket too) that reads a session's conversation. It does not mutate, attach or subscribe.
+- [x] `get_session_conversation { sessionId, hostId?, before? }` → `{ messages: [{ role: "user"|"assistant", text }], nextBefore: string|null }`. `hostId` routes to the session's host like other `hostId` commands.
+- [x] Only a session that the target host's `list_sessions` lists may be read, including managed project sessions, from the transcript path recorded for that listing. Archived, unknown and unlisted child-agent sessions → `not_found`. The request never supplies a path.
+- [x] Messages come from the current branch only, oldest first within a page. Without `before` the page is the latest one. `before` is an opaque cursor from an earlier `nextBefore` and returns the next older page. A page holds at most 50 messages. `nextBefore` is `null` when no older message exists.
+- [x] A missing `sessionId`, a non-string `before`, or a cursor that is not a message of this conversation → `invalid_request`.
+- [x] `user`: real user prompts only (no `inputSource`, `interactive` or `rpc`). Extension-injected messages (mailbox, coordination, steering and supervisor injections), mailbox deliveries, custom messages and entries, compaction and branch summaries, and other roles are excluded. An expanded skill block is removed; only the typed text after it stays, and a prompt without text is omitted.
+- [x] `assistant`: only the nonempty text blocks, joined with `"\n\n"`. Thinking (also narration-signed), tool calls, tool results, hosted tools and images are excluded. An assistant message without text is omitted.
+
 ## Implementation inventory
 - `crates/pi-coding-agent/src/cli/server_device_http.rs` — loopback HTTP listener (hyper), status codes, per-request client.
 - `crates/pi-coding-agent/src/cli/server_device_frames.rs` — 64 KiB limit, envelope parsing, signature and timestamp checks, allowlist.
 - `crates/pi-coding-agent/src/cli/server_devices.rs` — settings, nonce store, pending list, approval, `devices.json`, admin commands.
+- `crates/pi-coding-agent/src/cli/server_command_handlers/session_conversation.rs` — `get_session_conversation`.
 
 ## Tests
-`crates/pi-coding-agent/tests/server_daemon/device_listener.rs` runs against real daemons on loopback with raw HTTP/1.1 requests and P-256 keys, including an OpenSSL-generated SPKI fixture. It checks loopback-only binding and settings validation, `200`/`404`/`405`/`413` and the 64 KiB boundary, failure order (`invalid_frame`, `bad_signature`, `stale_request`, `replay`, `device_not_approved`, `forbidden`), nonce expiry and the nonce cap, pairing, the pending cap, approval persistence, revocation, admin events, and spoke routing by `hostId`. It also compares the server's user-question list with the CLI's mixed-direction list.
+`crates/pi-coding-agent/tests/server_daemon/device_listener.rs` runs against real daemons on loopback with raw HTTP/1.1 requests and P-256 keys, including an OpenSSL-generated SPKI fixture. It checks loopback-only binding and settings validation, `200`/`404`/`405`/`413` and the 64 KiB boundary, failure order (`invalid_frame`, `bad_signature`, `stale_request`, `replay`, `device_not_approved`, `forbidden`), nonce expiry and the nonce cap, pairing, the pending cap, approval persistence, revocation, admin events, and spoke routing by `hostId`. It also compares the server's user-question list with the CLI's mixed-direction list, and reads a spoke session's conversation through the hub (refused before approval).
+
+`crates/pi-coding-agent/tests/server_daemon/session_conversation.rs` checks paging over 120 messages with an abandoned branch, every filtering rule, invalid cursors, and `not_found` for archived, child-agent and unknown sessions.
