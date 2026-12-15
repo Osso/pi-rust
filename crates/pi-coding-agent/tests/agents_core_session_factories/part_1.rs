@@ -301,6 +301,17 @@ fn append_parent_report(env: &TestEnv) {
         .expect("append parent delivery result");
 }
 
+fn append_work(env: &TestEnv) {
+    let mut assistant = pi_ai::types::AssistantMessage::empty("faux", "faux-1", "faux", 2.0);
+    let arguments = json!({"command":"true"}).as_object().unwrap().clone();
+    let call = pi_ai::types::ToolCall::new("more-work", "bash", arguments);
+    assistant.content.push(pi_ai::types::AssistantContent::ToolCall(call));
+    assistant.stop_reason = StopReason::ToolUse;
+    lock_session_manager(&env.session_manager)
+        .append_message(AgentMessage::Assistant(Box::new(assistant)))
+        .unwrap();
+}
+
 async fn assert_previous_report_is_stale(
     env: &TestEnv,
     foreman: pi_coding_agent::core::extensions::types::ToolDefinition,
@@ -313,7 +324,20 @@ async fn assert_previous_report_is_stale(
     lock_session_manager(&env.session_manager)
         .append_message(result)
         .unwrap();
-    append_assistant(&env.session_manager, "Updated proof");
+    // Live loop 2026-12-15: contact_parent + end_turn in one batch does not stop the loop; the
+    // model narrates and calls end_turn again. Narration alone must not demand a new report.
+    append_assistant(&env.session_manager, "Waiting for results.");
+    let narrated = (foreman.execute)(
+        "idle-narrated".into(),
+        json!({"reason":"Waiting"}),
+        None,
+        None,
+        Some(env.session.extension_runner().create_context()),
+    )
+    .await
+    .expect("narration after a reported end_turn may wait without another report");
+    assert_eq!(narrated.terminate, Some(true));
+    append_work(env);
     let error = (foreman.execute)(
         "idle-again".into(),
         json!({"reason":"Done"}),

@@ -117,8 +117,34 @@ fn can_wait_for_foreman_work(ctx: &ExtensionContext) -> Result<bool, HandlerErro
     }
     let branch = ctx.session_manager()?.get_branch(None);
     let messages = find_messages_after_latest_user_prompt(&branch).unwrap_or_default();
-    let start = messages.iter().rposition(ended_turn).map_or(0, |index| index + 1);
-    Ok(last_parent_report(&messages[start..]).is_some())
+    Ok(last_parent_report(report_window(&messages)).is_some())
+}
+
+/// Messages since the latest successful end_turn that was followed by new work.
+/// A batch of contact_parent plus end_turn does not stop the agent loop, so the model may
+/// narrate and call end_turn again; such work-free segments must not demand another report.
+fn report_window(messages: &[AgentMessage]) -> &[AgentMessage] {
+    let mut end = messages.len();
+    loop {
+        let start = messages[..end]
+            .iter()
+            .rposition(ended_turn)
+            .map_or(0, |index| index + 1);
+        if start == 0 || did_work(&messages[start..end]) {
+            return &messages[start..end];
+        }
+        end = start - 1;
+    }
+}
+
+fn did_work(messages: &[AgentMessage]) -> bool {
+    messages.iter().any(|message| match message {
+        AgentMessage::Assistant(assistant) => assistant
+            .content
+            .iter()
+            .any(|part| matches!(part, AssistantContent::ToolCall(call) if call.name != "end_turn")),
+        _ => false,
+    })
 }
 
 pub fn create_child_end_turn_tool_definition() -> ToolDefinition {
