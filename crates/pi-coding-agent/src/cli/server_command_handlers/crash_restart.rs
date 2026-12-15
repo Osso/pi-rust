@@ -346,7 +346,7 @@ pub(in crate::cli) async fn reopen_owned_session(
         None,
         None,
         false,
-        executable.map(|p| (p.as_path(), MappedLaunch::Restore)),
+        executable.map(std::path::PathBuf::as_path),
     )
     .await?;
     register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;

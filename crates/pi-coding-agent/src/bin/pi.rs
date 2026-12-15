@@ -38,7 +38,30 @@ fn exit_code(code: i32) -> ExitCode {
     ExitCode::from(u8::try_from(code).unwrap_or(1))
 }
 
+/// Set argv[0] without allowing execvp's implicit shell retry on ENOEXEC.
+#[cfg(target_os = "linux")]
+fn exec_rpc_worker() -> ExitCode {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    let mut args = std::env::args_os().skip(2);
+    let Some(path) = args.next() else {
+        eprintln!("missing worker executable");
+        return ExitCode::FAILURE;
+    };
+    let c_arg = |s: std::ffi::OsString| CString::new(s.as_bytes()).expect("process arguments cannot contain NUL");
+    let argv: Vec<_> = std::iter::once(c"pi-rpc".to_owned()).chain(args.map(c_arg)).collect();
+    let executable = c_arg(path);
+    let error = nix::unistd::execv(&executable, &argv).unwrap_err();
+    eprintln!("{}: {error}", executable.to_string_lossy());
+    ExitCode::FAILURE
+}
+
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--internal-worker-exec")) {
+        return exec_rpc_worker();
+    }
     #[cfg(unix)]
     if let Some(code) = pi_coding_agent::cli::server_daemon::run_internal_server_socket_bind_worker() {
         return exit_code(code);

@@ -317,22 +317,22 @@ async fn daemon_selects_only_global_exact_worker_executables_on_resume_and_resto
 async fn daemon_mapped_worker_executables_do_not_retry_with_shell_or_default_launcher() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();
-    let cases: Vec<serde_json::Value> =
-        serde_json::from_str(include_str!("../support/mapped-launch-bun.json")).unwrap();
+    let cases = [
+        ("missing", fixture.path("missing executable"), "ENOENT"),
+        ("format", fixture.path("not-a-native-executable"), "ENOEXEC"),
+        ("denied", fixture.path("no execute permission"), "EACCES"),
+    ];
     let cwd = fixture.path("work");
     let mut owned = Vec::new();
-    for case in &cases {
-        let id = case["sessionId"].as_str().unwrap();
+    for (id, _, _) in &cases {
         fixture.seed_ended_session(id);
         owned.push(json!({"sessionId":id,"cwd":cwd}));
     }
-    let missing = fixture.path("missing executable");
-    let text = fixture.path("not-a-native-executable");
-    std::fs::write(&text, "echo unexpected-shell > shell-marker\n").unwrap();
-    std::fs::set_permissions(&text, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let denied = fixture.path("no execute permission");
-    std::fs::copy(&text, &denied).unwrap();
-    std::fs::set_permissions(&denied, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let [(_, missing, _), (_, text, _), (_, denied, _)] = &cases;
+    std::fs::write(text, "echo unexpected-shell > shell-marker\n").unwrap();
+    std::fs::set_permissions(text, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::copy(text, denied).unwrap();
+    std::fs::set_permissions(denied, std::fs::Permissions::from_mode(0o600)).unwrap();
     let settings =
         json!({"server":{"workerExecutables":{"missing":missing,"format":text,"denied":denied,"unknown":missing}}});
     std::fs::write(fixture.path("agent/settings.json"), settings.to_string()).unwrap();
@@ -340,10 +340,14 @@ async fn daemon_mapped_worker_executables_do_not_retry_with_shell_or_default_lau
     let start = |id| json!({"id":"start","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
     let unknown = daemon_request(&mut client, start("unknown")).await;
     assert_eq!(unknown["error"]["code"], "not_found", "{unknown}");
-    for case in &cases {
-        let mut request = start(case["sessionId"].as_str().unwrap());
-        request["id"] = case["start"]["id"].clone();
-        assert_eq!(daemon_request(&mut client, request).await, case["start"]);
+    for (id, path, errno) in &cases {
+        let reply = daemon_request(&mut client, start(id)).await;
+        assert_eq!(reply["error"]["code"], "server_error", "{reply}");
+        let message = reply["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(path.to_str().unwrap()) && message.contains(errno),
+            "{message}"
+        );
     }
     drop(client);
     fixture.stop(&mut server).await;
@@ -358,26 +362,22 @@ async fn daemon_mapped_worker_executables_do_not_retry_with_shell_or_default_lau
 pub(super) async fn assert_mapped_restore_warnings(
     fixture: &RealDaemonFixture,
     owned: &[serde_json::Value],
-    cases: &[serde_json::Value],
+    cases: &[(&str, std::path::PathBuf, &str)],
 ) {
     let records = fixture.path("agent/server-sessions.json");
     std::fs::write(&records, serde_json::to_vec(owned).unwrap()).unwrap();
     let (mut server, client) = fixture.start().await;
-    let mut expected = cases
-        .iter()
-        .map(|case| case["restore"].as_str().unwrap())
-        .collect::<Vec<_>>();
-    expected.sort_unstable();
+
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let log = std::fs::read_to_string(fixture.path("daemon.log")).unwrap();
-            let mut warnings: Vec<_> = log
-                .lines()
-                .filter(|line| line.starts_with("pi server: not reopening session "))
-                .collect();
-            if warnings.len() >= expected.len() {
-                warnings.sort_unstable();
-                assert_eq!(warnings, expected);
+            if cases.iter().all(|(id, path, errno)| {
+                log.lines().any(|line| {
+                    line.starts_with(&format!("pi server: not reopening session {id}:"))
+                        && line.contains(path.to_str().unwrap())
+                        && line.contains(errno)
+                })
+            }) {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;

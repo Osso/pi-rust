@@ -2,17 +2,11 @@
 
 use super::*;
 
-/// The compiled server reports mapped spawn failures differently during startup restore.
-#[derive(Clone, Copy)]
-pub enum MappedLaunch {
-    Request,
-    Restore,
-}
-
-fn worker_command(executable: &std::path::Path, mapped: bool) -> Result<Command, JsString> {
+fn worker_command(default: &std::path::Path, mapped: Option<&std::path::Path>) -> Result<Command, JsString> {
+    let executable = mapped.unwrap_or(default);
     // current_exe resolves the libexec/pi-rust/pi symlink to bin/pi-rust on Linux.
     #[cfg(unix)]
-    let rpc_title = mapped || executable.ends_with("pi-rust");
+    let rpc_title = mapped.is_some() || executable.ends_with("pi-rust");
     #[cfg(target_os = "linux")]
     {
         let id = pi_ai::utils::random_uuid::random_uuid().map_err(|error| JsString::from(error.to_string()))?;
@@ -28,7 +22,8 @@ fn worker_command(executable: &std::path::Path, mapped: bool) -> Result<Command,
             .arg(format!("--unit=pi-worker-{id}.scope"))
             .arg("--");
         if rpc_title {
-            command.args(["/usr/bin/env", "--argv0=pi-rpc"]);
+            // env --argv0 uses execvp, which retries ENOEXEC as a shell script.
+            command.arg(default).arg("--internal-worker-exec");
         }
         command.arg(executable);
         Ok(command)
@@ -41,8 +36,6 @@ fn worker_command(executable: &std::path::Path, mapped: bool) -> Result<Command,
             command.arg0("pi-rpc");
             return Ok(command);
         }
-        #[cfg(not(unix))]
-        let _ = mapped;
         Ok(Command::new(executable))
     }
 }
@@ -56,10 +49,9 @@ pub async fn start_worker(
     name: Option<JsString>,
     subagent_of: Option<JsString>,
     tool_session: bool,
-    mapped: Option<(&std::path::Path, MappedLaunch)>,
+    mapped: Option<&std::path::Path>,
 ) -> Result<SharedWorker, JsString> {
-    let executable = mapped.map_or(default_executable, |(path, _)| path);
-    let mut command = worker_command(executable, mapped.is_some())?;
+    let mut command = worker_command(default_executable, mapped)?;
     command
         .arg("--mode")
         .arg("rpc")
@@ -78,8 +70,7 @@ pub async fn start_worker(
     if tool_session {
         command.arg("--tool-session");
     }
-    let launch = mapped.map(|(_, launch)| Launch::Mapped(launch));
-    let worker = spawn_worker_command(&mut command, cwd, name, launch)?;
+    let worker = spawn_worker_command(&mut command, cwd, name, None)?;
     worker.lock().expect("worker state lock").tool_session = tool_session;
     Ok(worker)
 }
@@ -103,19 +94,14 @@ pub(crate) fn start_project_worker(
     if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
         command.arg("--name").arg(encode_node_utf8(name));
     }
-    spawn_worker_command(&mut command, cwd, name, Some(Launch::Project(state)))
-}
-
-pub(super) enum Launch<'a> {
-    Mapped(MappedLaunch),
-    Project(&'a ServerState),
+    spawn_worker_command(&mut command, cwd, name, Some(state))
 }
 
 pub(super) fn spawn_worker_command(
     command: &mut Command,
     cwd: JsString,
     name: Option<JsString>,
-    launch: Option<Launch<'_>>,
+    project: Option<&ServerState>,
 ) -> Result<SharedWorker, JsString> {
     command
         .stdin(std::process::Stdio::piped())
@@ -125,22 +111,21 @@ pub(super) fn spawn_worker_command(
         Ok(child) => child,
         Err(error) => {
             let program = JsString::from(command.as_std().get_program().to_string_lossy().as_ref());
-            let mapped = match launch {
-                Some(Launch::Mapped(mapped)) => Some(mapped),
-                _ => None,
-            };
-            let message = worker_spawn_diagnostic(&error, &program, mapped)?;
+            let message = pi_js_compat::node_fs::node_spawn_error_record(&error, &program).message;
+            #[cfg(windows)]
+            return Err(message);
+            #[cfg(unix)]
             return failed_worker(cwd, name, message);
         }
     };
-    start_worker_streams(child, cwd, name, launch)
+    start_worker_streams(child, cwd, name, project)
 }
 
 fn start_worker_streams(
     mut child: Child,
     cwd: JsString,
     name: Option<JsString>,
-    launch: Option<Launch<'_>>,
+    project: Option<&ServerState>,
 ) -> Result<SharedWorker, JsString> {
     let stdout = take_worker_stdout(&mut child)?;
     let stdin = child.stdin.take();
@@ -160,7 +145,7 @@ fn start_worker_streams(
         JsString::default(),
     );
     record_worker_process(&worker, &child);
-    if let Some(Launch::Project(state)) = launch {
+    if let Some(state) = project {
         bind_project_requests(state, &worker);
     }
     supervise_worker_process(child, stdout, stderr, termination, exited, &worker);
@@ -180,36 +165,6 @@ pub(super) fn record_worker_process(worker: &SharedWorker, child: &Child) {
     worker.process_identity = worker
         .pid
         .and_then(|pid| crate::core::runtime_process::read_process_identity(pid).ok());
-}
-
-#[cfg(windows)]
-pub(super) fn worker_spawn_diagnostic(
-    error: &std::io::Error,
-    program: &JsString,
-    _mapped: Option<MappedLaunch>,
-) -> Result<JsString, JsString> {
-    Err(pi_js_compat::node_fs::node_spawn_error_record(error, program).message)
-}
-
-#[cfg(unix)]
-/// Ok supplies stderr for the pending get_state reply; Err fails startup directly.
-pub(super) fn worker_spawn_diagnostic(
-    error: &std::io::Error,
-    program: &JsString,
-    mapped: Option<MappedLaunch>,
-) -> Result<JsString, JsString> {
-    use nix::errno::Errno;
-    match (mapped, error.raw_os_error().map(Errno::from_raw)) {
-        (Some(_), Some(Errno::ENOEXEC)) => Err("ENOEXEC: unknown error, posix_spawn 'pi-rpc'".into()),
-        (Some(MappedLaunch::Restore), Some(Errno::ENOENT | Errno::EACCES)) => Err("RPC worker stdin is closed".into()),
-        (Some(MappedLaunch::Request), Some(Errno::ENOENT)) => {
-            Ok("ENOENT: no such file or directory, posix_spawn 'pi-rpc'".into())
-        }
-        (Some(MappedLaunch::Request), Some(Errno::EACCES)) => {
-            Ok("EACCES: permission denied, posix_spawn 'pi-rpc'".into())
-        }
-        _ => Ok(pi_js_compat::node_fs::node_spawn_error_record(error, program).message),
-    }
 }
 
 pub(super) fn supervise_worker_process(
@@ -236,6 +191,7 @@ pub(super) fn take_worker_stdout(child: &mut Child) -> Result<ChildStdout, JsStr
     }
 }
 
+#[cfg(unix)]
 pub(super) fn failed_worker(cwd: JsString, name: Option<JsString>, error: JsString) -> Result<SharedWorker, JsString> {
     let runtime_instance_id = pi_ai::utils::random_uuid::random_uuid()
         .map(JsString::from)

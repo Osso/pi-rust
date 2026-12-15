@@ -27,8 +27,8 @@ use crate::cli::server_session_admin::{
 };
 use crate::cli::server_session_flag_commands::dispatch_local_session_flag_admin;
 use crate::cli::server_worker::{
-    MappedLaunch, control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_summaries,
-    session_summary_for_id, start_worker, write_worker_line,
+    control_db_path, end_worker, rpc_command, rpc_command_until_exit, session_summaries, session_summary_for_id,
+    start_worker, write_worker_line,
 };
 use crate::core::remote_host::ToolOwner;
 use crate::core::runtime_process::read_process_identity_liveness;

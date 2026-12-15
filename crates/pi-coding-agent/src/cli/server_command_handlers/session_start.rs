@@ -391,7 +391,7 @@ pub(super) async fn start_requested_worker(
         name,
         request.subagent_of.clone(),
         tool_session,
-        executable.map(|p| (p.as_path(), MappedLaunch::Request)),
+        executable.map(std::path::PathBuf::as_path),
     )
     .await
 }

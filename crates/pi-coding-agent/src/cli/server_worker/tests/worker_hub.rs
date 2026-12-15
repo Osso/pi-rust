@@ -6,7 +6,6 @@ use crate::cli::server_command::ServerState;
 use crate::cli::server_daemon::test_mailbox_state;
 use crate::cli::server_hub::{HubLinkToken, ServerHub};
 use crate::cli::server_remote_grants::RemoteGrantStore;
-use crate::cli::server_worker::process::Launch;
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless, stringify_lossless};
 use std::io::{BufRead, Write};
@@ -72,7 +71,7 @@ fn launch(state: &ServerState, root: &Path, id: &str) -> SharedWorker {
         .env("PI_TEST_HUB_LOG", root.join("hub-log.txt"))
         .env(crate::config::env_state_dir(), root.join("one"));
     let cwd = "/home/osso/one";
-    let worker = spawn_worker_command(&mut command, cwd.into(), None, Some(Launch::Project(state))).unwrap();
+    let worker = spawn_worker_command(&mut command, cwd.into(), None, Some(state)).unwrap();
     {
         let mut row = worker.lock().unwrap();
         row.session_id = id.into();

@@ -2,7 +2,6 @@
 use super::*;
 use crate::cli::server_command::ServerState;
 use crate::cli::server_daemon::{project_mailbox, test_mailbox_state};
-use crate::cli::server_worker::process::Launch;
 use crate::core::session_control_db::{get_control_db_path, list_runtime_mailbox_messages};
 use pi_js_compat::{js_json, js_json::parse_lossless};
 use std::path::Path;
@@ -50,7 +49,7 @@ fn launch(state: &ServerState, root: &Path, project: &str, id: &str) -> SharedWo
         .env(CHILD, id)
         .env(crate::config::env_state_dir(), root.join(project));
     let cwd = format!("/home/osso/{project}");
-    let worker = spawn_worker_command(&mut command, cwd.clone().into(), None, Some(Launch::Project(state))).unwrap();
+    let worker = spawn_worker_command(&mut command, cwd.clone().into(), None, Some(state)).unwrap();
     {
         let mut row = worker.lock().unwrap();
         row.session_id = id.into();
