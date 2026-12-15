@@ -28,6 +28,18 @@ pub(super) fn capture_inbox(context: &ExtensionContext) -> Result<InboxTarget, T
         },
     })
 }
+/// True when the answer, cancellation or failure for `request` waits in the session mailbox.
+pub(super) fn has_undelivered_reply(target: &InboxTarget, request: &JsString) -> Result<bool, CallbackError> {
+    let message_id = JsString::from(QUEUED_ANSWER_MESSAGE_ID_PREFIX) + request;
+    let status = crate::core::session_control_db::get_multi_agent_mailbox_message_status(
+        target.db.clone(),
+        target.path.clone(),
+        &message_id,
+    )
+    .map_err(|error| CallbackError::new(error.message().clone()))?;
+    Ok(status.is_some())
+}
+
 pub(super) fn format_queued_result(request: &JsString, result: &PanelResult) -> JsString {
     let title = if result.cancelled {
         js_format!("Questions cancelled (request {})", request)

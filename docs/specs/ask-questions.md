@@ -14,6 +14,7 @@ The question tools support local user questions and child-parent question relay.
 - [x] Persist tool-result mailbox receipts before deleting claimed answers; do not append the tool result twice.
 - [x] A child question stays open in the control database (`multi_agent_open_questions`) until the parent answers it. When a closed parent reopens, a child whose blocking question is still open keeps waiting: the reopened parent receives the stored request again (same requestId and text), `answer_question` succeeds, and the child resumes once with the answer as its prompt. A question answered before the close is not sent again, and that child resumes from its saved context (QA r145 EEC O3, user decision 2026-12-11; `agents_core_runtime::question_reopen::reopened_parent_receives_the_open_question_again_and_its_answer_resumes_the_child_once`, `agents_core_runtime::question_reopen::a_question_answered_before_the_close_is_not_delivered_again`, `session_control_db::open_questions::open_questions_work_in_a_control_database_created_without_their_table`).
 - [x] Serialize panels per UI through settlement even when agent-core abort drops the blocking caller; recover from panel rejection and enqueue nonblocking answers/cancellation correlated by requestId. An aborted or Supervisor-answered request queued behind another panel settles immediately, while the UI queue remains FIFO.
+- [x] A nonblocking question outlives the process that queued it. The session transcript is its only record: its queued tool result holds the request ID and questions, and its answer, cancellation or failure is settled once a transcript entry accepts mailbox message `ask_questions:<requestId>` or that message waits in the mailbox. When a main session starts (restart, deploy, resume), every queued question without a settlement and without a live delivery in the process is queued again under the same request ID, so it is listed and answerable again and its answer reaches the inbox once. An answered question is not asked again (live loss 2026-12-15: questions queued before a pi-server deploy were never shown; `server_daemon::queued_question_restart::queued_question_is_listed_and_answerable_after_daemon_restart`).
 - [x] When an eligible main session has a configured Supervisor, submit a routed, non-expiring question request and race its answer against the local panel. Mark the stored request `inbox: true` only for TUI sessions; an RPC dialog is listed by its dialog ID while it is shown, and by its stored request after a restart drops it (see server.md).
 - [x] Keep the first local or Supervisor answer; preserve `answeredBy` and Supervisor reason text; notify on escalation without closing the local panel.
 - [x] Close the inline panel on a Supervisor answer or blocking turn abort without waiting for it to render. Leave a covering dialog open.
@@ -45,7 +46,7 @@ The question tools support local user questions and child-parent question relay.
 
 ## Implementation inventory
 
-- `src/core/tools/ask_questions.rs` — explicit blocking and validation; `ask_questions/queue.rs` — per-UI FIFO and RPC question dialogs; `ask_questions/inbox.rs` — queued inbox delivery; `ask_questions/execution.rs` — question dispatch.
+- `src/core/tools/ask_questions.rs` — explicit blocking and validation; `ask_questions/queue.rs` — per-UI FIFO and RPC question dialogs; `ask_questions/inbox.rs` — queued inbox delivery; `ask_questions/execution.rs` — question dispatch; `ask_questions/reopen.rs` — queue unsettled nonblocking questions again at session start.
 - `src/core/tools/ask_questions_panel.rs` — UI-local tabbed panel and first-answer completion.
 - `src/core/tools/ask_questions_supervisor.rs` — routed Supervisor question requests and reply handling.
 - `src/bundled_extensions/agents_core/question_relay_tools.rs` — parent request and direct-child answer routing; `question_relay_tools/reopen.rs` — re-delivery and answer wait after a parent reopen.
@@ -58,6 +59,7 @@ Paths above are relative to `crates/pi-coding-agent/`.
 
 - `crates/pi-coding-agent/tests/rpc_mode_wire_a.rs::rpc_queued_questions_preserve_request_and_result_bytes`: queued result key order and original question and metadata order.
 - `crates/pi-coding-agent/tests/question_relay.rs`
+- `crates/pi-coding-agent/tests/server_daemon/queued_question_restart.rs::queued_question_is_listed_and_answerable_after_daemon_restart`: a queued question is listed again after a daemon restart, its answer reaches the model, and it is not asked again after the next restart.
 - `crates/pi-coding-agent/tests/ask_questions_tool.rs`
 - `crates/pi-coding-agent-interactive/src/modes/interactive/interactive_mode/ui_tests.rs::supervisor_answer_closes_visible_and_covered_questions_before_render`
 - `crates/pi-coding-agent/tests/question_queue.rs` — RPC answer, FIFO, abort, nonblocking delivery, and Supervisor-win dialog dismissal.

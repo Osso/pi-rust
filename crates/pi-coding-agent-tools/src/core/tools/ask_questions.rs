@@ -39,6 +39,7 @@ mod execution;
 mod inbox;
 mod queue;
 mod render;
+mod reopen;
 use execution::execute_questions;
 use inbox::{capture_inbox, deliver_queued};
 use queue::{
@@ -47,6 +48,7 @@ use queue::{
 
 pub use inbox::{read_queued_question_answers, read_queued_question_request_id};
 pub use render::{render_call, render_result};
+pub use reopen::reopen_queued_questions;
 
 pub const NAME: &str = "ask_questions";
 pub const LABEL: &str = "ask_questions";

@@ -578,6 +578,17 @@ pub fn register_question_relay_tools(pi: &ExtensionApi, store: Arc<MultiAgentSto
         })
     });
     pi.register_tool(ask).map_err(handler)?;
+    pi.on_session_start(|_event, ctx: ExtensionContext| {
+        let future: crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>> =
+            Box::pin(async move {
+                if !ctx.is_child_agent_runtime()? {
+                    ask_questions::reopen_queued_questions(&ctx).map_err(HandlerError::from)?;
+                }
+                Ok(None)
+            });
+        future
+    })
+    .map_err(handler)?;
     pi.register_tool(tool_definition("answer_question", "Answer Question", "Answer questions a direct child agent sent with ask_questions. A blocking child resumes with these answers as its ask_questions result.", None,
         answer_question_schema(),
         Arc::new(move |_id, params, _signal, _update, ctx| { let store = store.clone(); Box::pin(async move {

@@ -24,7 +24,7 @@ fn resolve_question_context(context: Option<ExtensionContext>) -> Result<Extensi
 
 type QuestionUi = (ExtensionMode, Arc<dyn ExtensionUiContext>);
 
-fn resolve_question_ui(
+pub(super) fn resolve_question_ui(
     context: &ExtensionContext,
     questions: &[Question],
 ) -> Result<Option<QuestionUi>, CallbackError> {
@@ -57,32 +57,50 @@ pub(super) fn execute_questions(
         let Some((mode, ui)) = resolve_question_ui(&context, &parsed.questions)? else {
             return Ok(unavailable_result(&params));
         };
-        let target = if parsed.blocking {
-            None
-        } else {
-            Some(capture_inbox(&context).map_err(|error| CallbackError::new(error.message))?)
-        };
         let request = JsString::from(&tool_call_id);
-        // Start in call order, but make setup errors part of the pending result.
-        let started = start_question_request(&context, &ui, mode, &request, &params, parsed, signal.as_ref());
-        let pending = async move { started?.await };
-        if let Some(target) = target {
+        if !parsed.blocking {
+            let target = capture_inbox(&context).map_err(|error| CallbackError::new(error.message))?;
             let result = queued_question_result(&params, &request);
-            spawn_queued_question_delivery(ui, target, request, pending);
+            queue_question_request(&context, &ui, mode, request, &params, parsed, target);
             return Ok(result);
         }
-        Ok(format_blocking_question_result(&params, pending.await?))
+        let started = start_question_request(&context, &ui, mode, &request, &params, parsed, signal.as_ref());
+        Ok(format_blocking_question_result(&params, started?.await?))
     })
 }
 
-fn spawn_queued_question_delivery(
-    ui: Arc<dyn ExtensionUiContext>,
-    target: super::inbox::InboxTarget,
+/// Request IDs of nonblocking questions whose delivery task runs in this process.
+fn queued_requests() -> std::sync::MutexGuard<'static, HashSet<JsString>> {
+    static QUEUED: OnceLock<Mutex<HashSet<JsString>>> = OnceLock::new();
+    QUEUED
+        .get_or_init(Default::default)
+        .lock()
+        .expect("queued question requests")
+}
+
+pub(super) fn is_question_request_queued(request: &JsString) -> bool {
+    queued_requests().contains(request)
+}
+
+/// Queues a nonblocking question and delivers its settlement to the session inbox.
+pub(super) fn queue_question_request(
+    context: &ExtensionContext,
+    ui: &Arc<dyn ExtensionUiContext>,
+    mode: ExtensionMode,
     request: JsString,
-    pending: impl Future<Output = Result<PanelResult, CallbackError>> + Send + 'static,
+    params: &JsValue,
+    parsed: AskQuestionsParams,
+    target: super::inbox::InboxTarget,
 ) {
+    // Start in call order, but make setup errors part of the pending result.
+    let started = start_question_request(context, ui, mode, &request, params, parsed, None);
+    let pending = async move { started?.await };
+    queued_requests().insert(request.clone());
+    let ui = Arc::clone(ui);
     tokio::spawn(async move {
-        if let Err(error) = deliver_queued(ui, target, &request, pending).await {
+        let delivered = deliver_queued(ui, target, &request, pending).await;
+        queued_requests().remove(&request);
+        if let Err(error) = delivered {
             crate::core::desktop_notification::report_callback_error(
                 js_format!("Failed question delivery handler (request {}):", request),
                 &error,

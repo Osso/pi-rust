@@ -32,6 +32,17 @@ pub fn is_mailbox_store_ref_accepted(
     accepts_receipt(&receipts, expected)
 }
 
+/// Message IDs of every mailbox message the entries accepted, under any session path.
+pub fn accepted_mailbox_message_ids(entries: &[SessionEntry]) -> std::collections::HashSet<JsString> {
+    entries
+        .iter()
+        .filter_map(entry_mailbox_store_refs)
+        .filter_map(|refs| refs.as_array().cloned())
+        .flatten()
+        .filter_map(|reference| reference.get("messageId").and_then(JsValue::as_string).cloned())
+        .collect()
+}
+
 fn accepts_receipt(receipts: &[JsValue], expected: &RuntimeMailboxStoreRef) -> Result<bool, ControlDbError> {
     let expected = js_json::to_value(expected).map_err(|error| ControlDbError::new(error.to_string()))?;
     for refs in receipts {

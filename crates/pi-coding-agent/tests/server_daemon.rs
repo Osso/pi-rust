@@ -44,6 +44,8 @@ mod project_mail;
 mod project_models;
 #[path = "server_daemon/questions.rs"]
 mod questions;
+#[path = "server_daemon/queued_question_restart.rs"]
+mod queued_question_restart;
 #[path = "server_daemon/restore_attach.rs"]
 mod restore_attach;
 #[path = "server_daemon/rpc_control.rs"]
