@@ -1,0 +1,61 @@
+# Capability signing
+
+pi server signs short-lived, one-use capability tokens for tool processes of its sessions. niri (computer use) and Browser (credential picker) verify a token with the pi server public key that the user pinned once. This replaces niri's `PI_COMPUTER_USE` environment gate and Browser's `/proc` picker check. User decisions 2026-12-15 (relayed by Maintenance): "when a session(agent) sends a request via pi server it knows the session sent it"; "pi server use its own to sign the capabilities"; verifiers trust the server key only, approve a pi server once and keep no per-session allowlist; session approval lives in pi server. Source: `crates/pi-coding-agent/src/cli/server_capability*.rs`. How it works: [wiki](../wiki/systems/capability-signing.md) (stub).
+
+## What it must do
+
+### Keys
+- [ ] pi server has one Ed25519 signing key pair. The private key never leaves the pi server process: it is never given to a worker, a tool process, an environment variable, a reply or a log.
+- [ ] Per-session keys are not part of the verifier contract. pi server knows the requesting session from its own process registry (see Identity) and names it inside the signed payload, so a per-session key adds no fact a verifier can check: both keys would be held by the same process. Verifiers keep no per-session state.
+- [ ] Key storage is one swappable source (`KeySource`). The wire contract does not depend on it. **OPEN (user decision pending):**
+  1. Memory only: a new key at each pi server start, never on disk. Verifiers must pin the new fingerprint after each restart or deploy. Meets "never in a file readable by tools". **Implemented now.**
+  2. File `~/.local/state/pi/capability-signing.key`, mode 0600: a stable fingerprint. An unsandboxed tool process runs as the same uid and can read the file and forge tokens.
+  3. Key held by a root or system-user service (authd or secrets-broker) and released only to the verified pi server: stable and not readable by tools; needs work in those projects.
+- [ ] Rotation: a new key replaces the old one at once (with storage 1, at each start; with 2 or 3, when the stored key is deleted). Old tokens then fail verification. A verifier shows an unknown fingerprint to the user for a new approval; it never trusts it on its own.
+
+### Public key and fingerprint
+- [ ] Fingerprint = `SHA256:` + unpadded standard base64 of SHA-256 over the 32 raw public key bytes (the OpenSSH format), for example `SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU`.
+- [ ] `pi server key fingerprint` prints exactly two lines: the fingerprint, then `ed25519 <standard base64 public key> <host id>`. It asks the running pi server of the user and fails with exit 1 and a message on stderr when none answers. A human compares the first line with the fingerprint that Browser or niri shows before approving.
+- [ ] Wire: `{"type":"public_key"}` on the capability socket → `{"status":"ok","host":"<host id>","algorithm":"ed25519","publicKey":"<standard base64, 32 bytes>","fingerprint":"SHA256:…"}`.
+- [ ] A verifier fetches the public key from the capability socket of its own host. Before it uses the reply it checks the peer with `SO_PEERCRED`: uid = the session user, `/proc/<pid>/exe` = the installed pi binary, argv `server` (the attestation rule in [session grants](session-grants.md)). The user approves the fingerprint once; the verifier stores the pinned public key and fingerprint itself. There is no public key file: a file writable by the session user could be replaced by a tool.
+
+### Which server signs
+- [ ] The pi server that signs is the one of the host where the requesting process runs: the server whose live worker (or recorded detached runner) is an ancestor of that process. A tool process on aso, including a `host=aso` tool call or a hub-dispatched child of a main session on agent-server, gets an aso token from the aso user's pi server. A tool process on agent-server gets an agent-server token. The payload `host` names the signer; a verifier on aso accepts only keys it pinned.
+
+### Signing requests
+- [ ] Capability socket: abstract Unix stream socket `@pi-capability-<uid>` (uid of the pi server user). One JSON request line (≤ 4 KiB), one reply line, 2 s deadline. A peer whose `SO_PEERCRED` uid is not the server's uid is closed without a reply.
+- [ ] Sign request: `{"type":"sign","verifier":"niri"|"browser","op":{"<key>":"<string>",…}}`. pi server identifies the requester only from `SO_PEERCRED` pid and that process's start time, with the attestation ancestry rule ([session grants](session-grants.md)): never from request fields or environment.
+- [ ] Verifier names and their capability: `niri` → `computer-use`; `browser` → `picker`. Required `op` keys: `browser` needs non-empty `instance`, `tab`, `target`, `origin`, `field`; `niri` needs non-empty `action`. Other keys are allowed when their values are strings; they are signed and the verifier must check them. At most 16 keys.
+- [ ] Approval: both capabilities are granted when the session's effective computer use flag is on ([computer use](computer-use.md): the Desktop toggle `set_computer_use`, inherited by sub-agents, remote rules for tool sessions and remote children). The flag is read at each request.
+- [ ] Reply: `{"status":"ok","token":"pcap1.…"}`, or `{"status":"error","code":"…","message":"…"}`. Codes: `invalid_request` (malformed JSON, unknown verifier, bad or missing op keys), `unknown_session` (the process is not attested to an active session of this server), `not_allowed` (the capability is off for the session), `unavailable` (no signing key or control DB error). An error reply never contains a token.
+- [ ] Tool path: `pi server capability sign --verifier <niri|browser> --op <key>=<value>…` (repeatable `--op`, value may contain `=`) sends the sign request and prints the token and a newline on stdout, exit 0. On an error reply it prints `pi server: <code>: <message>` on stderr, exit 1. The tool passes the token to niri or Browser; a token is never a key.
+
+### Token
+- [ ] Format: `pcap1.<payload>.<signature>`, both parts unpadded base64url. `signature` = Ed25519 over the bytes `pi-capability-v1\n` (ASCII, 17 bytes, domain separation) followed by the exact payload bytes. Verifiers verify the bytes they received; they never re-serialize JSON.
+- [ ] Payload: one UTF-8 JSON object with exactly these fields: `v` (1), `host` (signer host id), `fingerprint` (signer key fingerprint), `verifier`, `capability`, `sessionId` (attested session id), `sessionName` (that session's display label), `rootRef` (`<host>/<session id>` of the session tree root), `op` (the signed operation, string values), `nonce` (16 random bytes, unpadded base64url), `issuedAtMs`, `expiresAtMs` (Unix ms; `expiresAtMs` = `issuedAtMs` + 60000).
+- [ ] Browser shows `sessionName`, `sessionId` and the destination (`origin`, `field`, `target`) with each selection the human makes.
+
+### Verifier rules (niri and Browser)
+- [ ] Accept a token only when all hold: prefix `pcap1`; the signature verifies with a pinned key whose fingerprint equals the payload `fingerprint`; `v` = 1; `verifier` = its own name; `capability` matches it; `op` equals the operation it is about to perform key for key (no missing or extra keys); `issuedAtMs` − 5000 ≤ now ≤ `expiresAtMs` and `expiresAtMs` − `issuedAtMs` ≤ 60000; `issuedAtMs` ≥ the verifier's own start time; `nonce` not seen.
+- [ ] One use is enforced by the verifier: it keeps every accepted nonce in a seen set until that token's `expiresAtMs`, and rejects a token whose nonce is in the set. The start-time rule covers a verifier restart, which empties the set. pi server does not track tokens after it signs them.
+- [ ] A rejected token gives an explicit error that names the failed rule; the operation does not run.
+
+## How it works
+- [docs/wiki/systems/capability-signing.md](../wiki/systems/capability-signing.md) (stub)
+
+## Implementation inventory
+- `crates/pi-coding-agent/src/cli/server_capability.rs` — socket, requester identification, approval, signing.
+- `crates/pi-coding-agent/src/cli/server_capability_token.rs` — key source, fingerprint, token encoding.
+- `crates/pi-coding-agent/src/cli/server_capability_cli.rs` — `pi server key fingerprint` and `pi server capability sign`.
+
+## Tests asserting this spec
+- `crates/pi-coding-agent/src/cli/server_capability/tests.rs` (to be written)
+
+## Known gaps (current cycle)
+- [ ] Key storage decision (see Keys).
+- [ ] Tools in a bwrap sandbox with a private network namespace cannot reach the abstract socket.
+- [ ] niri and Browser adopt the verifier rules and remove the `PI_COMPUTER_USE` and `/proc` checks (other projects).
+
+## Out of scope
+- Per-session keys and verifier allowlists (user decision 2026-12-15).
+- A separate picker flag: the computer use flag gates both capabilities until the user asks for a separate toggle.
