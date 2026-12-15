@@ -59,8 +59,9 @@ fn fixture(attested: bool) -> Fixture {
         };
         Box::pin(async move { Ok(access) })
     });
+    let key = aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8v1(&aws_lc_rs::rand::SystemRandom::new()).unwrap();
     let signer = Signer {
-        key: CapabilityKey::load(&dir.path().join("capability-signing.key")).unwrap(),
+        key: CapabilityKey::from_pkcs8(key.as_ref()).unwrap(),
         host: "test-host".into(),
         db: db.clone(),
         workers,
@@ -70,7 +71,7 @@ fn fixture(attested: bool) -> Fixture {
         "pi-capability-test-{}",
         pi_ai::utils::random_uuid::random_uuid().unwrap()
     );
-    let task = tokio::spawn(serve(bind_listener(&name).unwrap(), Arc::new(signer)));
+    let task = tokio::spawn(serve(bind_listener(&name).unwrap(), Arc::new(Ok(signer))));
     Fixture {
         _dir: dir,
         db,
@@ -83,6 +84,24 @@ fn fixture(attested: bool) -> Fixture {
 }
 
 const ARGUMENT_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+#[tokio::test]
+async fn missing_broker_keeps_capability_socket_available_with_explicit_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = CapabilityKey::load(&dir.path().join("missing.sock"));
+    let name = format!(
+        "pi-capability-test-{}",
+        pi_ai::utils::random_uuid::random_uuid().unwrap()
+    );
+    let failure = key.err().expect("missing broker");
+    let task = tokio::spawn(serve(bind_listener(&name).unwrap(), Arc::new(Err(failure))));
+    let op = browser_op().as_object().unwrap().clone();
+    for result in [key_fingerprint(&name).await, request_token(&name, "browser", op).await] {
+        let message = result.unwrap_err();
+        assert!(message.starts_with("unavailable: Secrets Broker:"), "{message}");
+    }
+    task.abort();
+}
 
 fn browser_op() -> Value {
     json!({"command":"click","tab":"7","instance":"none","argument":ARGUMENT_SHA256})

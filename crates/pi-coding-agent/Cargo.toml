@@ -98,7 +98,7 @@ windows-sys = { version = "=0.61.2", features = [
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-secrets-broker-client = { git = "https://github.com/Osso/secrets-broker-client.git", rev = "5e94c2c731ee2bf19a5e6c54f217a514d380b5e8" }
+secrets-broker-client = { git = "https://github.com/Osso/secrets-broker-client.git", rev = "2ab02c2e01f0e3401364a5ace968e26eaa9f4a6d" }
 
 [[bin]]
 # The `pi` CLI (`cli.ts` + `main.ts`).

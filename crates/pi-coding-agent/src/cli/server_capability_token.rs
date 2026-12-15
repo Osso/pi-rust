@@ -2,8 +2,7 @@
 //!
 //! Contract: `docs/specs/capability-signing.md`. The private key stays in this process.
 
-use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::io::Read;
 use std::path::Path;
 
 use aws_lc_rs::digest::{SHA256, digest};
@@ -18,28 +17,27 @@ pub(super) const DOMAIN: &[u8] = b"pi-capability-v1\n";
 pub(super) const LIFETIME_MS: u64 = 60_000;
 const MAX_OP_KEYS: usize = 16;
 
-pub(super) const KEY_FILE: &str = "capability-signing.key";
-
-/// The server signing key.
-///
-/// KeySource (user decision 2026-12-15): a PKCS#8 file with mode 0600 in the Pi state root.
-/// A later phase moves it into Secrets Broker; [`CapabilityKey::load`] is the single source.
+/// The server signing key, loaded once from Secrets Broker.
 pub(super) struct CapabilityKey {
     pair: Ed25519KeyPair,
 }
 
 impl CapabilityKey {
-    /// Reads the key at `path`, or creates it when no file exists. Never replaces an existing file.
-    pub(super) fn load(path: &Path) -> Result<Self, String> {
-        let shown = path.display();
-        let document = match std::fs::metadata(path) {
-            Ok(metadata) => read_private_file(path, &metadata)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => create_key_file(path)?,
-            Err(error) => return Err(format!("{shown}: {error}")),
-        };
-        Ed25519KeyPair::from_pkcs8(&document)
+    pub(super) fn load(socket: &Path) -> Result<Self, String> {
+        let descriptor = secrets_broker_client::Client::new(socket)
+            .request_pi_capability_key()
+            .map_err(|error| format!("Secrets Broker: capability key: {error}"))?;
+        let mut document = Vec::new();
+        std::fs::File::from(descriptor.into_owned_fd())
+            .read_to_end(&mut document)
+            .map_err(|error| format!("Secrets Broker: reading capability key: {error}"))?;
+        Self::from_pkcs8(&document)
+    }
+
+    pub(super) fn from_pkcs8(document: &[u8]) -> Result<Self, String> {
+        Ed25519KeyPair::from_pkcs8(document)
             .map(|pair| Self { pair })
-            .map_err(|error| format!("{shown}: not an Ed25519 PKCS#8 key: {error}"))
+            .map_err(|_| "Secrets Broker: invalid Ed25519 PKCS#8 capability key".to_owned())
     }
 
     pub(super) fn public_key(&self) -> String {
@@ -60,40 +58,6 @@ impl CapabilityKey {
             URL_SAFE_NO_PAD.encode(signature.as_ref())
         )
     }
-}
-
-fn read_private_file(path: &Path, metadata: &std::fs::Metadata) -> Result<Vec<u8>, String> {
-    let mode = metadata.permissions().mode() & 0o777;
-    if !metadata.is_file() || mode != 0o600 {
-        return Err(format!(
-            "{}: must be a regular file with mode 0600, found {mode:o}",
-            path.display()
-        ));
-    }
-    std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))
-}
-
-fn create_key_file(path: &Path) -> Result<Vec<u8>, String> {
-    let failed = |error: io::Error| format!("{}: {error}", path.display());
-    if let Some(parent) = path.parent() {
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(parent)
-            .map_err(failed)?;
-    }
-    let document = Ed25519KeyPair::generate_pkcs8v1(&SystemRandom::new())
-        .map_err(|_| "Ed25519 key generation failed".to_owned())?;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(failed)?;
-    file.write_all(document.as_ref())
-        .and_then(|()| file.sync_all())
-        .map_err(failed)?;
-    Ok(document.as_ref().to_vec())
 }
 
 /// OpenSSH-style `SHA256:<unpadded base64>` of the raw public key.
@@ -163,39 +127,69 @@ mod tests {
     use super::*;
 
     #[test]
-    fn key_file_is_created_0600_and_reloads_with_the_same_fingerprint() {
+    fn unavailable_broker_fails_without_creating_a_key() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("state/pi").join(KEY_FILE);
-        let first = CapabilityKey::load(&path).unwrap();
-        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
-        let again = CapabilityKey::load(&path).unwrap();
-        assert_eq!(again.fingerprint(), first.fingerprint());
-        assert_eq!(again.public_key(), first.public_key());
+        let endpoint = dir.path().join("broker.sock");
+        let failure = CapabilityKey::load(&endpoint).err().expect("no broker is listening");
+        assert!(failure.contains("Secrets Broker"), "{failure}");
+        assert!(!endpoint.exists());
     }
 
     #[test]
-    fn corrupt_or_exposed_key_file_fails_and_is_kept() {
+    fn broker_reloads_the_same_signing_key() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(KEY_FILE);
-        std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)
-            .unwrap()
-            .write_all(b"garbage")
-            .unwrap();
-        let error = CapabilityKey::load(&path).err().unwrap();
-        assert!(error.contains("not an Ed25519 PKCS#8 key"), "{error}");
-        assert_eq!(std::fs::read(&path).unwrap(), b"garbage");
+        let endpoint = dir.path().join("broker.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&endpoint).unwrap();
+        let document = Ed25519KeyPair::generate_pkcs8v1(&SystemRandom::new()).unwrap();
+        let expected = Ed25519KeyPair::from_pkcs8(document.as_ref()).unwrap();
+        let broker = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (stream, _) = listener.accept().unwrap();
+                send_key(stream, document.as_ref());
+            }
+        });
+        for _ in 0..2 {
+            let loaded = CapabilityKey::load(&endpoint).unwrap();
+            assert_eq!(loaded.fingerprint(), fingerprint(expected.public_key().as_ref()));
+        }
+        broker.join().unwrap();
+    }
 
-        std::fs::remove_file(&path).unwrap();
-        let fingerprint = CapabilityKey::load(&path).unwrap().fingerprint();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        let error = CapabilityKey::load(&path).err().unwrap();
-        assert!(error.contains("mode 0600, found 644"), "{error}");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
-        assert_eq!(CapabilityKey::load(&path).unwrap().fingerprint(), fingerprint);
+    fn sealed_key(document: &[u8]) -> std::os::fd::OwnedFd {
+        use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
+
+        let fd = memfd_create("test-key", MemfdFlags::ALLOW_SEALING).unwrap();
+        assert_eq!(rustix::io::pwrite(&fd, document, 0).unwrap(), document.len());
+        let seals = SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL;
+        fcntl_add_seals(&fd, seals).unwrap();
+        fd
+    }
+
+    fn send_key(mut stream: std::os::unix::net::UnixStream, document: &[u8]) {
+        use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
+        use serde_json::json;
+        use std::io::IoSlice;
+        use std::mem::MaybeUninit;
+        use std::os::fd::AsFd;
+
+        let request: Value = rmp_serde::from_read(&mut stream).unwrap();
+        assert_eq!(
+            request["operation"],
+            json!({"type":"pi_capability_key","parameters":null})
+        );
+        let response = json!({"version":1,"request_id":request["request_id"],
+            "payload":{"type":"pi_capability_key_ready","data":{"fd_count":1}}});
+        let bytes = rmp_serde::to_vec_named(&response).unwrap();
+        let length = (bytes.len() as u32).to_be_bytes();
+        let fd = sealed_key(document);
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut ancillary = SendAncillaryBuffer::new(&mut space);
+        let descriptors = [fd.as_fd()];
+        assert!(ancillary.push(SendAncillaryMessage::ScmRights(&descriptors)));
+        let frame = [IoSlice::new(&length), IoSlice::new(&bytes)];
+        assert_eq!(
+            sendmsg(&stream, &frame, &mut ancillary, SendFlags::empty()).unwrap(),
+            length.len() + bytes.len()
+        );
     }
 }

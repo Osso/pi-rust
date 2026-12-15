@@ -17,7 +17,7 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::task::JoinSet;
 
 use super::server_attest::{ProcessRequest, WorkerSnapshot, bind_listener, resolve_process, worker_snapshot};
-use super::server_capability_token::{CapabilityKey, KEY_FILE, LIFETIME_MS, check_operation, random_nonce};
+use super::server_capability_token::{CapabilityKey, LIFETIME_MS, check_operation, random_nonce};
 use super::server_command::ServerState;
 use crate::core::runtime_process::read_process_identity;
 use crate::core::session_control_db::SessionCapability;
@@ -78,25 +78,22 @@ pub(super) fn launch(state: &Arc<ServerState>, host: &JsString) {
         .map_err(|error| error.message().to_utf8_lossy().to_string())
         .and_then(|db| {
             Ok(Signer {
-                key: CapabilityKey::load(&key_path()?)?,
+                key: CapabilityKey::load(secrets_broker_client::DEFAULT_SOCKET_PATH.as_ref())?,
                 host: host.to_utf8_lossy().to_string(),
                 db,
                 workers: worker_snapshot(Arc::clone(state)),
                 permission: session_permission(Arc::clone(state)),
             })
         });
-    let listener = bind_listener(&name).map_err(|error| error.to_string());
-    match signer.and_then(|signer| Ok((signer, listener?))) {
-        Ok((signer, listener)) => {
+    if let Err(error) = &signer {
+        eprintln!("pi server: capability signing unavailable: {error}");
+    }
+    match bind_listener(&name) {
+        Ok(listener) => {
             tokio::spawn(serve(listener, Arc::new(signer)));
         }
         Err(error) => eprintln!("pi server: capability signing unavailable at @{name}: {error}"),
     }
-}
-
-fn key_path() -> Result<std::path::PathBuf, String> {
-    let root = crate::config::get_user_state_root().map_err(|error| error.message().to_utf8_lossy().to_string())?;
-    Ok(std::path::Path::new(&*root.to_utf8_lossy()).join(KEY_FILE))
 }
 
 /// The permission rule of [`super::server_daemon`] worker requests, by session ID and flag.
@@ -122,7 +119,7 @@ fn session_permission(state: Arc<ServerState>) -> Permission {
     })
 }
 
-pub(super) async fn serve(listener: UnixListener, signer: Arc<Signer>) {
+async fn serve(listener: UnixListener, signer: Arc<Result<Signer, String>>) {
     let uid = rustix::process::getuid().as_raw();
     let mut clients = JoinSet::new();
     loop {
@@ -158,12 +155,13 @@ fn peer_pid(stream: &UnixStream, uid: u32) -> Option<u32> {
     }
 }
 
-async fn serve_client(mut stream: UnixStream, pid: u32, signer: Arc<Signer>) {
+async fn serve_client(mut stream: UnixStream, pid: u32, signer: Arc<Result<Signer, String>>) {
     let result = tokio::time::timeout(DEADLINE, async {
-        let reply = match read_request(&mut stream).await? {
-            Some(Request::PublicKey) => public_key(&signer),
-            Some(Request::Sign { verifier, op }) => sign(&signer, pid, &verifier, op).await,
-            None => error("invalid_request", "Expected a public_key or sign request"),
+        let reply = match (read_request(&mut stream).await?, signer.as_ref()) {
+            (None, _) => error("invalid_request", "Expected a public_key or sign request"),
+            (_, Err(message)) => error("unavailable", message),
+            (Some(Request::PublicKey), Ok(signer)) => public_key(signer),
+            (Some(Request::Sign { verifier, op }), Ok(signer)) => sign(signer, pid, &verifier, op).await,
         };
         stream.write_all(format!("{reply}\n").as_bytes()).await
     })

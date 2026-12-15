@@ -9,7 +9,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 
 ## Runtime
 
-- `secrets-broker-client` (git revision `5e94c2c731ee2bf19a5e6c54f217a514d380b5e8`) — Linux only: typed MessagePack session grant list and revoke operations from pi server. Transitive dependencies: `rmp-serde`, `rustix`, `serde`, `thiserror`.
+- `secrets-broker-client` (git revision `2ab02c2e01f0e3401364a5ace968e26eaa9f4a6d`) — Linux only: pi server requests its sealed capability signing key at startup and lists and revokes session grants over MessagePack. Transitive dependencies: `rmp-serde`, `rustix`, `serde`, `thiserror`.
 - `rmp-serde` (`=1.3.1`) — encode and decode the local authd session grant protocol and fake daemon exchanges in tests.
 
 - `unicode-width = 0.2.0` (exact; `pi-tui`) — display-column measurements for the vendored Mermaid terminal renderer.

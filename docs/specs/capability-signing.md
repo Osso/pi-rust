@@ -5,10 +5,11 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 ## What it must do
 
 ### Keys
-- [ ] pi server has one Ed25519 signing key pair. The private key never leaves the pi server process: it is never given to a worker, a tool process, an environment variable, a reply or a log.
+- [ ] pi server has one Ed25519 signing key pair. Only Secrets Broker and pi server handle the private key. It must not reach a worker, a tool process, an environment variable, a capability reply or a log.
 - [ ] Per-session keys are not part of the verifier contract. pi server knows the requesting session from its own process registry (see Identity) and names it inside the signed payload, so a per-session key adds no fact a verifier can check: both keys would be held by the same process. Verifiers keep no per-session state.
-- [x] Key storage (user decision 2026-12-15): file `capability-signing.key` in the Pi state root (`~/.local/state/pi/` of the server user's real home, outside any project sandbox bind). It contains a PKCS#8 v1 Ed25519 document with mode 0600, and the server creates it with mode 0600 (directory 0700) when it is missing. The key survives restarts, so the fingerprint stays stable. A file that is not a regular file, does not have mode exactly 0600 or does not parse fails capability signing with an explicit error on stderr. pi server never replaces or regenerates over an existing file. Storage is one source (`CapabilityKey::load`), and the wire contract does not depend on it. **Accepted risk until the Secrets Broker phase:** an unsandboxed tool process runs as the same uid, so it can read this file and forge tokens. Tests: `server_capability_token::tests::key_file_is_created_0600_and_reloads_with_the_same_fingerprint`, `server_capability_token::tests::corrupt_or_exposed_key_file_fails_and_is_kept`.
-- [ ] Rotation: the user deletes the key file and restarts pi server, which creates a new key. Old tokens then fail verification. A verifier shows an unknown fingerprint to the user for a new approval; it never trusts it on its own.
+- [x] Key storage (user decision 2026-12-15): pi server requests its Ed25519 PKCS#8 key once at startup from Secrets Broker. The same record gives the same fingerprint after a restart. There is no key file or automatic key generation. If the broker or key is unavailable or invalid, pi server still starts. Fingerprint and signing requests return `unavailable` with an explicit error until the next successful startup. Tests: `broker_reloads_the_same_signing_key`, `unavailable_broker_fails_without_creating_a_key`, `missing_broker_keeps_capability_socket_available_with_explicit_errors`.
+- [ ] Secrets Broker permits only the direct service peer matching the configured UID, exact systemd unit and cgroup, current MainPID and installed executable path to obtain that service’s single key through a sealed descriptor. Agent and Terminal grants cannot authorize this operation. The user unit and executable remain user-managed; this does not protect against replacement of either by the same user.
+- [ ] Rotation: the administrator replaces the service’s key record in Secrets Broker and restarts pi server. Verifiers must reject an unknown fingerprint until the user approves the new public key. Remove the old pin to stop accepting tokens under the old key.
 
 ### Public key and fingerprint
 - [x] Fingerprint = `SHA256:` + unpadded standard base64 of SHA-256 over the 32 raw public key bytes (the OpenSSH format), for example `SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU`. Tests: `server_capability::tests::signed_browser_token_names_the_attested_session_and_verifies_with_the_public_key`.
@@ -47,10 +48,9 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/src/cli/server_capability/tests.rs` — socket, attestation, approval, token layout and signature, CLI.
-- `crates/pi-coding-agent/src/cli/server_capability_token.rs` (`tests`) — key file creation, reload and refusal.
+- `crates/pi-coding-agent/src/cli/server_capability_token.rs` (`tests`) — sealed broker key delivery, stable fingerprint and broker failure.
 
 ## Known gaps (current cycle)
-- [ ] Follow-up phase: move the signing key into Secrets Broker once pi server can read secrets at startup. That closes the same-uid read risk of the key file.
 - [ ] Tools in a bwrap sandbox with a private network namespace cannot reach the abstract socket.
 - [ ] Managed project sessions cannot sign (user decision 2026-12-15: keep as a known gap). Their sandbox has a private network namespace, so the abstract socket is unreachable. Also, the CLI names the socket after the caller's uid (`@pi-capability-<project uid>`, refused live from pi-rust uid 42006 on 2026-12-15), and the server accepts only peers with its own uid. No project tool uses signing: `browser-cli` is not on the project `PATH`, and project sessions have no display environment.
 - [ ] niri and Browser adopt the verifier rules and remove the `PI_COMPUTER_USE` and `/proc` checks (other projects).
