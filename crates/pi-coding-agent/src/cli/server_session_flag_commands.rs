@@ -67,11 +67,14 @@ async fn set_flag(context: &CommandContext<'_>, capability: SessionCapability) -
     }
     .map_err(|error| error.message().clone())?;
     #[cfg(target_os = "linux")]
-    if project && capability == SessionCapability::LocalNetwork {
+    if capability == SessionCapability::LocalNetwork {
+        use crate::cli::server_local_network::{apply_local_network, ordinary};
         // The row change stays even when the helper fails; the failure becomes server_error.
-        let applied =
-            crate::cli::server_local_network::apply_local_network(context.state, &control_db, &session_path, enabled)
-                .await;
+        let applied = if project {
+            apply_local_network(context.state, &control_db, &session_path, enabled).await
+        } else {
+            ordinary::refresh(context.state).await
+        };
         if let Err(error) = applied {
             context.publish_updates();
             context.fail("server_error", error);

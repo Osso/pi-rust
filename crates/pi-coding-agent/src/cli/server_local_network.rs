@@ -1,4 +1,6 @@
-//! Managed project scopes: apply the local network flag through the root helper.
+//! Apply the local network flag to project and ordinary worker scopes through the root helper.
+
+pub(super) mod ordinary;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -139,16 +141,15 @@ pub(crate) fn helper_argv_prefix() -> Vec<String> {
     configured.split_whitespace().map(str::to_owned).collect()
 }
 
-async fn run_helper(unit: &str, enabled: bool) -> Result<(), JsString> {
+async fn run_helper(unit: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Result<(), JsString> {
     let prefix = helper_argv_prefix();
     if prefix.is_empty() {
         return Err(JsString::from("Local network helper is not configured"));
     }
-    let mode = if enabled { "on" } else { "off" };
     let output = Command::new(&prefix[0])
         .args(&prefix[1..])
         .arg(unit)
-        .arg(mode)
+        .args(args)
         .output()
         .await
         .map_err(|error| js_format!("Local network helper failed for {}: {}", unit, error.to_string()))?;
@@ -184,7 +185,7 @@ pub(crate) async fn apply_local_network(
         ));
     }
     for unit in &scopes {
-        run_helper(unit, enabled).await?;
+        run_helper(unit, [if enabled { "on" } else { "off" }]).await?;
     }
     Ok(())
 }

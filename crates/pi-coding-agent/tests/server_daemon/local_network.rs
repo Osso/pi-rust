@@ -264,12 +264,20 @@ async fn start_network_daemon(
     fixture: &RealDaemonFixture,
 ) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
     fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    spawn_network_daemon(fixture, false).await
+}
+
+async fn spawn_network_daemon(
+    fixture: &RealDaemonFixture,
+    ordinary: bool,
+) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
     let sudo = fixture.path("sudo");
     std::fs::write(&sudo, FAKE_SUDO).unwrap();
     std::fs::set_permissions(&sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut server = fixture
         .server_command()
         .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
+        .env("PI_WORKER_NETWORK", if ordinary { "1" } else { "0" })
         .env(
             "PI_PROJECT_NETWORK_COMMAND",
             format!("{} -n {NETWORK_HELPER}", sudo.display()),
@@ -406,6 +414,10 @@ async fn ordinary_session_local_network_toggle_makes_no_network_helper_call() {
     assert!(network_calls(&fixture).is_empty(), "{:?}", network_calls(&fixture));
     fixture.stop(&mut server).await;
 }
+
+#[cfg(target_os = "linux")]
+#[path = "ordinary_network.rs"]
+mod ordinary_network;
 
 /// A host running a remote tool session asks the origin for the origin root's local network flag
 /// with no remote grant (user decision 2026-12-15); every check reads the flag live.

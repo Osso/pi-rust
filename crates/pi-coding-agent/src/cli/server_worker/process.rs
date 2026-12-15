@@ -9,6 +9,41 @@ pub enum MappedLaunch {
     Restore,
 }
 
+fn worker_command(executable: &std::path::Path, mapped: bool) -> Result<Command, JsString> {
+    // current_exe resolves the libexec/pi-rust/pi symlink to bin/pi-rust on Linux.
+    #[cfg(unix)]
+    let rpc_title = mapped || executable.ends_with("pi-rust");
+    #[cfg(target_os = "linux")]
+    if crate::cli::server_local_network::ordinary::enabled() {
+        let id = pi_ai::utils::random_uuid::random_uuid().map_err(|error| JsString::from(error.to_string()))?;
+        let mut command = Command::new("systemd-run");
+        command
+            .args([
+                "--user",
+                "--quiet",
+                "--scope",
+                "--slice=piworker.slice",
+                "--expand-environment=no",
+            ])
+            .arg(format!("--unit=pi-worker-{id}.scope"))
+            .arg("--");
+        if rpc_title {
+            command.args(["/usr/bin/env", "--argv0=pi-rpc"]);
+        }
+        command.arg(executable);
+        return Ok(command);
+    }
+    #[cfg(unix)]
+    if rpc_title {
+        let mut command = Command::new(executable);
+        command.arg0("pi-rpc");
+        return Ok(command);
+    }
+    #[cfg(not(unix))]
+    let _ = mapped;
+    Ok(Command::new(executable))
+}
+
 /// Starts a native `pi --mode rpc` worker and supervises its standard streams and exit.
 /// A tool session worker gets `--tool-session`, so it never starts a model turn on its own.
 pub async fn start_worker(
@@ -21,18 +56,15 @@ pub async fn start_worker(
     mapped: Option<(&std::path::Path, MappedLaunch)>,
 ) -> Result<SharedWorker, JsString> {
     let executable = mapped.map_or(default_executable, |(path, _)| path);
-    let mut command = Command::new(executable);
-    // current_exe resolves the libexec/pi-rust/pi symlink to bin/pi-rust on Linux.
-    #[cfg(unix)]
-    if mapped.is_some() || executable.ends_with("pi-rust") {
-        command.arg0("pi-rpc");
-    }
+    let mut command = worker_command(executable, mapped.is_some())?;
     command
         .arg("--mode")
         .arg("rpc")
         .current_dir(encode_node_utf8(&cwd))
         .env_clear()
         .envs(pi_js_compat::process_env::vars());
+    #[cfg(target_os = "linux")]
+    command.env_remove("PI_WORKER_NETWORK");
     if let Some(resume_path) = resume_path.as_ref().filter(|path| !path.is_empty()) {
         command.arg("--session").arg(encode_node_utf8(resume_path));
     }

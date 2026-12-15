@@ -226,7 +226,7 @@ async fn follow_origin_local_network(reply: &mut Value, root_ref: Option<&str>, 
     reply[field] = json!(origin.local_network(host, root_host, root_id).await);
 }
 
-async fn origin_local_network(origin: &HubRequest, host: &str, root_host: &str, root_id: &str) -> bool {
+pub(super) async fn origin_local_network(origin: &HubRequest, host: &str, root_host: &str, root_id: &str) -> bool {
     let frame = JsObject::from([
         ("type".into(), JsValue::String("check_remote_computer_use".into())),
         ("hostId".into(), JsValue::String(root_host.into())),

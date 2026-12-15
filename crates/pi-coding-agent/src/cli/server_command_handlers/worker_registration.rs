@@ -159,7 +159,9 @@ pub(super) async fn install_started_worker(
             let locked = worker.lock().expect("worker lock");
             (locked.project_worker, locked.session_path.clone())
         };
-        if project && let Some(path) = path {
+        if !project {
+            crate::cli::server_local_network::ordinary::refresh_and_log(state).await;
+        } else if let Some(path) = path {
             crate::cli::server_local_network::apply_on_registration(state, &path).await;
         }
     }
