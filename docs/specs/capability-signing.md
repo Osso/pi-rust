@@ -52,6 +52,7 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 ## Known gaps (current cycle)
 - [ ] Follow-up phase: move the signing key into Secrets Broker once pi server can read secrets at startup. That closes the same-uid read risk of the key file.
 - [ ] Tools in a bwrap sandbox with a private network namespace cannot reach the abstract socket.
+- [ ] Managed project sessions cannot sign (user decision 2026-12-15: keep as a known gap). Their sandbox has a private network namespace, so the abstract socket is unreachable. Also, the CLI names the socket after the caller's uid (`@pi-capability-<project uid>`, refused live from pi-rust uid 42006 on 2026-12-15), and the server accepts only peers with its own uid. No project tool uses signing: `browser-cli` is not on the project `PATH`, and project sessions have no display environment.
 - [ ] niri and Browser adopt the verifier rules and remove the `PI_COMPUTER_USE` and `/proc` checks (other projects).
 
 ## Out of scope
