@@ -118,6 +118,15 @@ impl ReadonlySessionManager {
     pub fn get_entries(&self) -> Vec<SessionEntry> {
         self.lock_session().get_entries()
     }
+    /// Include queued results and mailbox receipts outside the loaded compaction slice.
+    pub fn read_question_entries(&self) -> Result<Vec<SessionEntry>, SessionManagerError> {
+        let session = self.lock_session();
+        let Some(path) = session.get_session_file().filter(|_| session.has_active_slice).cloned() else {
+            return Ok(session.get_entries());
+        };
+        drop(session);
+        super::session_history::read_question_entries(&path)
+    }
     pub fn loaded_assistant_usage(&self) -> (super::usage_totals::UsageTotals, Option<f64>) {
         let mut usage_totals = super::usage_totals::create_usage_totals();
         let mut latest_cache_hit_rate = None;

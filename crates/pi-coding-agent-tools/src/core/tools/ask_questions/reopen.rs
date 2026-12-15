@@ -20,7 +20,7 @@ pub fn reopen_queued_questions(context: &ExtensionContext) -> Result<(), Callbac
         .session_manager()
         .map_err(|error| CallbackError::new(error.message))?;
     let session_id = manager.get_session_id();
-    let entries = manager.get_entries();
+    let entries = manager.read_question_entries()?;
     let now = pi_js_compat::date::js_now_millis();
     let answered = accepted_mailbox_message_ids(&entries);
     let unanswered: Vec<_> = entries

@@ -108,6 +108,45 @@ impl ReverseEntries {
     }
 }
 
+/// Question delivery belongs to the session, not a branch. Scan all branches in a
+/// sliced session without loading unrelated messages into memory or model context.
+pub(super) fn read_question_entries(path: &JsString) -> Result<Vec<SessionEntry>, SessionManagerError> {
+    let mut source = ReverseEntries::open(path)?;
+    let mut entries = Vec::new();
+    while let Some((_, line)) = source.lines.read_line(&mut source.file).map_err(error)? {
+        if may_record_question(&line)
+            && let Some(entry) = parse_entry(&line)
+        {
+            entries.push(entry);
+        }
+    }
+    entries.reverse();
+    Ok(entries)
+}
+
+/// Leave unusual encodings to the lossless parser, as for `chain_link`.
+fn may_record_question(line: &[u8]) -> bool {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Record {
+        mailbox_store_refs: Option<serde::de::IgnoredAny>,
+        custom_type: Option<String>,
+        message: Option<Message>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Message {
+        #[serde(rename = "toolName")]
+        tool_name: Option<String>,
+    }
+    let Ok(record) = serde_json::from_slice::<Record>(line) else {
+        return true;
+    };
+    record.mailbox_store_refs.is_some()
+        || record.custom_type.as_deref()
+            == Some(super::runtime_mailbox_transcript::RUNTIME_MAILBOX_ACCEPTANCE_CUSTOM_TYPE)
+        || record.message.and_then(|message| message.tool_name).as_deref() == Some("ask_questions")
+}
+
 /// Forks copy entry IDs even if the parent later changes branches or compacts.
 pub(crate) fn contains_entry_id(path: &JsString, id: &JsString) -> Result<bool, SessionManagerError> {
     let mut source = ReverseEntries::open(path)?;

@@ -3,6 +3,7 @@
 use super::rpc_control::attach_restored_session;
 use super::*;
 use serde_json::json;
+use std::io::Write;
 
 const QUESTION: &str = "Survives a deploy?";
 
@@ -117,7 +118,6 @@ async fn queued_question_is_listed_and_answerable_after_daemon_restart() {
 
 /// Appends one assistant `ask_questions` call and its queued result, both stamped `timestamp`.
 fn append_queued_question(path: &std::path::Path, parent: &str, request: &str, question: &str, timestamp: &str) {
-    use std::io::Write;
     let millis = pi_js_compat::date::date_parse_millis(timestamp).unwrap();
     let arguments = json!({"blocking":false,"questions":[{"question":question}]});
     let call = json!({"type":"message","id":format!("{request}-call"),"parentId":parent,"timestamp":timestamp,"message":{
@@ -147,6 +147,12 @@ async fn restored_session_reopens_only_questions_queued_within_the_mailbox_reten
     );
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     append_queued_question(&path, "stale-question-result", "fresh-question", QUESTION, &now);
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+    let kept = json!({"type":"message","id":"kept","parentId":"fresh-question-result","timestamp":now,
+        "message":{"role":"user","content":"Continue","timestamp":pi_js_compat::date::date_parse_millis(&now).unwrap()}});
+    let cut = json!({"type":"compaction","id":"cut","parentId":"kept","timestamp":now,
+        "firstKeptEntryId":"kept","summary":"Earlier work","tokensBefore":100});
+    writeln!(file, "{kept}\n{cut}").unwrap();
     let owned = json!([{"sessionId":"question-window","cwd":fixture.path("work")}]);
     std::fs::write(fixture.path("agent/server-sessions.json"), owned.to_string()).unwrap();
     let (mut server, mut client) = fixture.start().await;
