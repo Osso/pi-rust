@@ -21,6 +21,7 @@ pub mod grep_glob;
 pub use pi_coding_agent_tool_support::core::tools::jsdiff;
 pub mod list_sessions;
 pub mod ls;
+pub mod mcp;
 pub use pi_coding_agent_tool_support::core::tools::node_fs;
 pub use pi_coding_agent_tool_support::core::tools::output_accumulator;
 pub use pi_coding_agent_tool_support::core::tools::path_utils;
