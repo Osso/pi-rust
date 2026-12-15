@@ -60,7 +60,7 @@ use crate::cli::server_spoke_link::start_spoke_link;
 use crate::cli::server_worker::{end_worker, session_summaries};
 use crate::core::federation::{FederationSettings, parse_federation_settings};
 use crate::core::host_relay_store::RelayRole;
-use crate::core::remote_host::{HubConnection, ToolOwner};
+use crate::core::remote_host::ToolOwner;
 use crate::core::runtime_process::read_process_identity_liveness;
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use pi_coding_agent_base::server_wire::{

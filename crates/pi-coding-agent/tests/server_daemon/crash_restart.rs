@@ -195,6 +195,96 @@ async fn native_gap_tool_owner_stop_finishes_before_daemon_shutdown() {
     assert!(!fixture.path("runtime/pi/server.sock").exists());
 }
 
+/// Hub connector children of a daemon: the spoke link, plus any second connection it opened itself.
+#[cfg(target_os = "linux")]
+fn hub_connector_children(daemon: &tokio::process::Child) -> usize {
+    let pid = daemon.id().unwrap();
+    let children = std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/children")).unwrap();
+    children
+        .split_whitespace()
+        .filter_map(|child| std::fs::read(format!("/proc/{child}/cmdline")).ok())
+        .filter(|cmdline| cmdline.split(|byte| *byte == 0).any(|argument| argument == b"--link"))
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+async fn start_owned_tool_session(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    cwd: &Path,
+    owner_host: &str,
+    owner: &tokio::process::Child,
+) -> serde_json::Value {
+    let identity = pi_coding_agent::core::runtime_process::read_process_identity(owner.id().unwrap()).unwrap();
+    let start = serde_json::json!({
+        "id":"start-tool","type":"start_session","cwd":cwd,"toolSession":true,
+        "toolOwner":{"hostId":owner_host,"process":identity}
+    });
+    daemon_data(daemon_request(client, start).await)["session"].clone()
+}
+
+/// The daemon answers `not_managed` for a tool session only after it stopped owning its worker.
+#[cfg(target_os = "linux")]
+async fn tool_session_managed(client: &mut tokio::io::BufReader<UnixStream>, session: &serde_json::Value) -> bool {
+    let probe = serde_json::json!({
+        "id":"probe","type":"store_remote_grant","sessionId":session["sessionId"],
+        "grantorHostId":"probe-host","token":"probe-token"
+    });
+    daemon_request(client, probe).await["error"]["code"] != "not_managed"
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn spoke_probes_a_hub_tool_owner_over_its_one_link() {
+    let hub = RelayServerFixture::new();
+    let spoke = RelayServerFixture::new();
+    let mut hub_server = hub.start("hub", "hub", None).await;
+    let mut spoke_server = spoke.start("spoke", "hub", Some(&hub.path("runtime"))).await;
+    let mut client = tokio::io::BufReader::new(UnixStream::connect(spoke.socket()).await.unwrap());
+    let mut owner = tokio::process::Command::new("sleep")
+        .arg("60")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let session = start_owned_tool_session(&mut client, &spoke.path("home"), "hub", &owner).await;
+    // Several probe ticks run while the owner lives; none may open a second hub connection.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(tool_session_managed(&mut client, &session).await);
+    assert_eq!(hub_connector_children(&spoke_server), 1);
+    owner.kill().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while tool_session_managed(&mut client, &session).await {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the hub reports the owner's exit over the link");
+    stop_server(&mut spoke_server, &spoke.socket()).await;
+    stop_server(&mut hub_server, &hub.socket()).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn unlinked_spoke_keeps_a_remote_owned_tool_session() {
+    let spoke = RelayServerFixture::new();
+    let unreachable_hub = spoke.path("no-hub");
+    std::fs::create_dir_all(&unreachable_hub).unwrap();
+    let mut spoke_server = spoke.start("spoke", "hub", Some(&unreachable_hub)).await;
+    let mut client = tokio::io::BufReader::new(UnixStream::connect(spoke.socket()).await.unwrap());
+    let mut owner = tokio::process::Command::new("sleep")
+        .arg("60")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let session = start_owned_tool_session(&mut client, &spoke.path("home"), "hub", &owner).await;
+    owner.kill().await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(
+        tool_session_managed(&mut client, &session).await,
+        "no hub answer is no proof the owner exited"
+    );
+    stop_server(&mut spoke_server, &spoke.socket()).await;
+}
+
 #[tokio::test]
 async fn daemon_shutdown_does_not_treat_terminated_workers_as_crashed() {
     let fixture = RealDaemonFixture::new();

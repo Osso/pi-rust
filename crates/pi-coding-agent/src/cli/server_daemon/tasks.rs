@@ -58,7 +58,6 @@ impl PreparedDaemon {
         let sessions = SessionTasks::start(
             &self.state,
             &self.host_id,
-            &self.settings,
             shutdown_receiver,
             self.crashed_receiver,
             self.push_task,
@@ -144,19 +143,12 @@ impl SessionTasks {
     fn start(
         state: &Arc<ServerState>,
         host_id: &JsString,
-        settings: &ServerSettings,
         shutdown: watch::Receiver<bool>,
         crashed_receiver: mpsc::UnboundedReceiver<CrashedSession>,
         push: Option<JoinHandle<()>>,
     ) -> Self {
         let update = tokio::spawn(update_timer(Arc::clone(state)));
-        let owner = tokio::spawn(tool_owner_timer(
-            Arc::clone(state),
-            host_id.clone(),
-            settings.hub.clone(),
-            settings.hub_command.clone(),
-            shutdown.clone(),
-        ));
+        let owner = tokio::spawn(tool_owner_timer(Arc::clone(state), host_id.clone(), shutdown.clone()));
         let load = tokio::spawn(load_timer(Arc::clone(state)));
         // Before any client is served: an attach to a session still waiting for its restore waits for it.
         state.restoring.mark_recorded();

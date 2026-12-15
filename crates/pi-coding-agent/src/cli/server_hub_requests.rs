@@ -381,7 +381,8 @@ impl LinkRequestHandler {
         let Some(command) = frame.get("type").and_then(JsValue::as_string) else {
             return false;
         };
-        if command == "move_session_receive" || command == "check_mailbox_session" {
+        // `hello` carries the spoke's tool-owner liveness probes; it reads and changes nothing else.
+        if command == "move_session_receive" || command == "check_mailbox_session" || command == "hello" {
             return true;
         }
         let grantor = frame.get("grantorHostId").and_then(JsValue::as_string);
