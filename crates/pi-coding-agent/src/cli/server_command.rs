@@ -109,7 +109,7 @@ pub struct ServerState {
     pub worker_executables: IndexMap<JsString, std::path::PathBuf>,
     pub hub_request: Mutex<Option<HubRequest>>,
     /// This spoke's link to the hub, which also carries its workers' hub channels.
-    pub spoke_link: Mutex<Option<Arc<LinkRequester>>>,
+    pub spoke_link: Arc<Mutex<Option<Arc<LinkRequester>>>>,
     pub devices: Option<DeviceRegistry>,
     /// Receives owned sessions whose worker crashed so the daemon can restart them; `None` disables restarts.
     pub crashed_sessions: Option<tokio::sync::mpsc::UnboundedSender<CrashedSession>>,

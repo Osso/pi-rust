@@ -170,11 +170,15 @@ pub(crate) fn network_change_frame() -> JsValue {
     JsValue::object([("type", JsValue::String("local_network_changed".into()))])
 }
 
-pub(crate) fn notify_network_change(state: &ServerState) {
-    if let Some(hub) = state.hub.lock().expect("server hub lock").as_ref() {
-        hub.local_network_changed(None);
-    } else if let Some(link) = state.spoke_link.lock().expect("spoke link lock").as_ref() {
-        link.local_network_changed();
+pub(crate) fn network_notifier(state: &ServerState) -> impl Fn() + use<> {
+    let hub = Arc::clone(&state.hub);
+    let spoke = Arc::clone(&state.spoke_link);
+    move || {
+        if let Some(hub) = hub.lock().expect("server hub lock").as_ref() {
+            hub.local_network_changed(None);
+        } else if let Some(link) = spoke.lock().expect("spoke link lock").as_ref() {
+            link.local_network_changed();
+        }
     }
 }
 

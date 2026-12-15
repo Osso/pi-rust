@@ -13,7 +13,15 @@ pub(super) const WORKER_CRASH_STDERR_TAIL: usize = 4096;
 pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: JsString, worker: SharedWorker) {
     let workers = Arc::clone(&state.workers);
     let crashed_sessions = state.crashed_sessions.clone();
-    let process = worker.lock().expect("worker state lock").child.clone();
+    let (process, tool) = {
+        let row = worker.lock().expect("worker state lock");
+        (row.child.clone(), row.tool_session)
+    };
+    // Foreign permission checks require a running non-tool root, even if its flag persists.
+    let notify = crate::cli::server_hub_requests::network_notifier(state);
+    if !tool {
+        notify();
+    }
     tokio::spawn(async move {
         let status = match process {
             Some(process) => process.wait_exit().await,
@@ -25,6 +33,9 @@ pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: Js
             .is_some_and(|owned| Arc::ptr_eq(owned, &worker));
         remove_owned_worker(&mut workers, &session_id, &worker);
         drop(workers);
+        if !tool {
+            notify();
+        }
         let project_file = {
             let worker = worker.lock().expect("worker state lock");
             worker.project_worker.then(|| worker.session_path.clone()).flatten()

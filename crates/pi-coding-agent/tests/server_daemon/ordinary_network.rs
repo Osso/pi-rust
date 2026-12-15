@@ -103,6 +103,25 @@ async fn exiting_worker_removes_only_its_own_grant() {
     fixture.stop(&mut server).await;
 }
 
+#[tokio::test]
+async fn foreign_peers_recheck_on_root_start_toggle_and_exit() {
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("origin");
+    let (mut server, mut client, mut hub) = crate::hub_links::start_grant_test_spoke(&fixture, None).await;
+    let changed = |frame: &serde_json::Value| frame["type"] == "local_network_changed";
+    let start = json!({"id":"start","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":"origin"});
+    let reply = daemon_data(daemon_request(&mut client, start).await);
+    daemon_event(&mut hub, changed).await;
+    daemon_data(daemon_request(&mut client, set_local_network("origin", true)).await);
+    daemon_event(&mut hub, changed).await;
+    let stop = json!({"id":"stop","type":"stop_session","sessionId":"origin","runtimeInstanceId":reply["session"]["runtimeInstanceId"]});
+    daemon_data(daemon_request(&mut client, stop).await);
+    tokio::time::timeout(Duration::from_secs(3), daemon_event(&mut hub, changed))
+        .await
+        .expect("exit must notify foreign peers");
+    fixture.stop(&mut server).await;
+}
+
 async fn answer_origin(hub: &mut tokio::io::BufReader<UnixStream>, enabled: bool) {
     let request = daemon_event(hub, |frame| frame["type"] == "link_request").await;
     let check = &request["frame"];
