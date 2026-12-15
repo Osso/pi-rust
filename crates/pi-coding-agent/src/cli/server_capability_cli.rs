@@ -28,7 +28,7 @@ pub(super) async fn run(args: &[String]) -> Option<Result<(), JsString>> {
     };
     Some(
         output
-            .map(|text| crate::main_runner::write_stdout(&format!("{text}\n")))
+            .map(|text| crate::main_runner::write_stdout(format!("{text}\n")))
             .map_err(JsString::from),
     )
 }
