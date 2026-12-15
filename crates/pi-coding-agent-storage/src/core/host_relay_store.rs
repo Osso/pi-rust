@@ -323,10 +323,21 @@ pub(super) fn import_mailbox(
         return forward_relay_mailbox(path, peer, message, &JsValue::Object(data), &sender_host, link);
     }
     data.shift_remove(&JsString::from("recipientHost"));
-    let inbound = parse_inbound_relay_mailbox(message, JsValue::Object(data))?;
+    let mut inbound = parse_inbound_relay_mailbox(message, JsValue::Object(data))?;
     if message.message_id.starts_with(USER_QUESTION_ANSWER_PREFIX) {
         import_user_question_answer(path, peer, message, &inbound)?;
         return Ok(());
+    }
+    let parent_request = link == MailboxLinkKind::Host && control::is_relay_parent_request(&inbound.data);
+    // A project main routes its children's parent requests in its own process; the drain this
+    // probe starts finds the row on the wake after the commit.
+    let project_parent_request = parent_request && wake_main(&inbound.recipient.session_id);
+    if parent_request
+        && !project_parent_request
+        && let Err(reason) =
+            control::route_remote_parent_request(path, &mut inbound.recipient, &inbound.sender, &mut inbound.data)?
+    {
+        return refuse_inbound_parent_request(path, peer, host, message, &inbound, link, &reason);
     }
     if !commit_inbound_relay_mailbox(path, peer, message, &inbound, link)? {
         return Ok(());
@@ -336,7 +347,7 @@ pub(super) fn import_mailbox(
         return Ok(());
     }
     if link == MailboxLinkKind::Host
-        && control::is_relay_main_text(&inbound.data)
+        && (control::is_relay_main_text(&inbound.data) || project_parent_request)
         && wake_main(&inbound.recipient.session_id)
     {
         return Ok(());
@@ -596,17 +607,43 @@ fn queue_not_running_notice(
     message: &RelayMailbox,
     inbound: &InboundRelayMailbox,
 ) -> Result<(), ControlDbError> {
-    let id = js_format!("{}-not-running", message.message_id);
     let body = not_running_notice_body(host, inbound)?;
+    let relayed = RelayedMail {
+        sender_host: peer,
+        store_ref: &control::RuntimeMailboxStoreRef {
+            session_path: message.session_path.clone(),
+            message_id: message.message_id.clone(),
+        },
+        recipient: &inbound.recipient,
+        sender: &inbound.sender,
+    };
+    queue_sender_notice(path, &relayed, "not-running", body)
+}
+
+/// A relayed message as imported: its origin host, origin store reference and both addresses.
+pub struct RelayedMail<'a> {
+    pub sender_host: &'a JsString,
+    pub store_ref: &'a control::RuntimeMailboxStoreRef,
+    pub recipient: &'a RuntimeMailboxAddress,
+    pub sender: &'a RuntimeMailboxAddress,
+}
+
+fn queue_sender_notice(
+    path: &JsString,
+    mail: &RelayedMail<'_>,
+    suffix: &str,
+    body: JsString,
+) -> Result<(), ControlDbError> {
+    let id = js_format!("{}-{}", mail.store_ref.message_id, suffix);
     let created_at = crate::utils::iso_time::now_iso_string().into();
-    let notice = not_running_notice_message(&id, body, created_at, inbound);
+    let notice = notice_message(&id, body, created_at, mail.recipient, mail.sender);
     let input = control::EnqueueStoredRuntimeMailboxMessageInput {
-        recipient_host: Some(peer.clone()),
-        recipient: inbound.sender.clone(),
-        sender: inbound.recipient.clone(),
+        recipient_host: Some(mail.sender_host.clone()),
+        recipient: mail.sender.clone(),
+        sender: mail.recipient.clone(),
         kind: control::RuntimeMailboxMessageKind::System,
         store_ref: control::RuntimeMailboxStoreRef {
-            session_path: js_format!("relay:{}:{}", peer, message.session_path),
+            session_path: js_format!("relay:{}:{}", mail.sender_host, mail.store_ref.session_path),
             message_id: id,
         },
         message: JsValue::Object(notice),
@@ -614,6 +651,56 @@ fn queue_not_running_notice(
     };
     control::enqueue_stored_runtime_mailbox_message(path, &input)?;
     Ok(())
+}
+
+/// Tells a remote child that its parent request was not delivered, and why.
+pub fn queue_parent_request_refusal(
+    path: &JsString,
+    host: &JsString,
+    mail: &RelayedMail<'_>,
+    reason: &JsString,
+) -> Result<(), ControlDbError> {
+    let body = js_format!(
+        "Not delivered: your contact_parent message reached host {} but {}.",
+        host,
+        reason
+    );
+    queue_sender_notice(path, mail, "refused", body)
+}
+
+/// Acknowledges an unroutable parent request without storing it, then tells its sender.
+fn refuse_inbound_parent_request(
+    path: &JsString,
+    peer: &JsString,
+    host: &JsString,
+    message: &RelayMailbox,
+    inbound: &InboundRelayMailbox,
+    link: MailboxLinkKind,
+    reason: &JsString,
+) -> Result<(), ControlDbError> {
+    let key = link.counter_key("in", peer);
+    let fresh = control::with_control_db(path, |db| {
+        control::with_immediate_transaction(db, |db| {
+            if message.seq <= read_counter(db, &key)? {
+                return Ok(false);
+            }
+            write_counter(db, &key, message.seq)?;
+            Ok(true)
+        })
+    })?;
+    if !fresh {
+        return Ok(());
+    }
+    let relayed = RelayedMail {
+        sender_host: peer,
+        store_ref: &control::RuntimeMailboxStoreRef {
+            session_path: message.session_path.clone(),
+            message_id: message.message_id.clone(),
+        },
+        recipient: &inbound.recipient,
+        sender: &inbound.sender,
+    };
+    queue_parent_request_refusal(path, host, &relayed, reason)
 }
 
 fn not_running_notice_body(host: &JsString, inbound: &InboundRelayMailbox) -> Result<JsString, ControlDbError> {
@@ -644,11 +731,12 @@ fn first_line_excerpt(body: &JsString) -> JsString {
     body.slice(0, line_end.min(120))
 }
 
-fn not_running_notice_message(
+fn notice_message(
     id: &JsString,
     body: JsString,
     created_at: JsString,
-    inbound: &InboundRelayMailbox,
+    recipient: &RuntimeMailboxAddress,
+    sender: &RuntimeMailboxAddress,
 ) -> JsObject {
     let mut notice = JsObject::new();
     notice.insert("id".into(), JsValue::String(id.clone()));
@@ -656,11 +744,11 @@ fn not_running_notice_message(
     notice.insert("status".into(), JsValue::String("pending".into()));
     notice.insert(
         "fromAgentId".into(),
-        JsValue::String(inbound.recipient.agent_id.clone().unwrap_or_else(|| "main".into())),
+        JsValue::String(recipient.agent_id.clone().unwrap_or_else(|| "main".into())),
     );
     notice.insert(
         "toAgentId".into(),
-        JsValue::String(inbound.sender.agent_id.clone().unwrap_or_else(|| "main".into())),
+        JsValue::String(sender.agent_id.clone().unwrap_or_else(|| "main".into())),
     );
     notice.insert("body".into(), JsValue::String(body));
     notice.insert("createdAt".into(), JsValue::String(created_at));

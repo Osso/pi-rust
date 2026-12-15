@@ -428,7 +428,8 @@ pub(crate) fn is_relay_main_text(data: &JsValue) -> bool {
         && data["fileRefs"].as_array().is_none_or(|a| a.is_empty())
 }
 
-/// The owning daemon transfers these rows to a registered main's private mailbox.
+/// The owning daemon transfers these rows (main text and remote children's parent requests) to a
+/// registered main's private mailbox.
 pub fn read_pending_relay_text(
     path: &JsString,
     id: &JsString,
@@ -443,7 +444,7 @@ pub fn read_pending_relay_text(
         let mut pending = Vec::new();
         for row in rows {
             let data = JsValue::Object(parse_canonical_mailbox_payload(&row)?);
-            if !is_relay_main_text(&data) {
+            if !is_relay_main_text(&data) && !super::is_relay_parent_request(&data) {
                 continue;
             }
             let mail = runtime_mailbox_message_from_canonical_row(&row, data.as_object().expect("mail object"))?;

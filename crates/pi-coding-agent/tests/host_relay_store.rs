@@ -157,3 +157,6 @@ fn session_names_answer_uses_the_fixture_lookup_callback() {
         json!({"fixture-session":"Fixture worker"})
     );
 }
+
+#[path = "host_relay_store/remote_parent.rs"]
+mod remote_parent;

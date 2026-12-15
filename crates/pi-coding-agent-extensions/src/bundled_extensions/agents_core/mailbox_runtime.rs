@@ -28,6 +28,7 @@ use super::shared::empty_agent;
 use super::tool_results::{error_tool_result, tool_result};
 
 mod lifecycle_mirror;
+mod remote_parent_contact;
 mod runtime_enqueue;
 mod schemas;
 
@@ -465,6 +466,11 @@ pub fn contact_parent(
     ctx: Option<&ExtensionContext>,
 ) -> Result<AgentToolResult, HandlerError> {
     let Some(current_agent_id) = ctx.map(ExtensionContext::multi_agent_agent_id).transpose()?.flatten() else {
+        if let Some(ctx) = ctx
+            && let Some(result) = remote_parent_contact::contact_remote_parent(params, ctx)?
+        {
+            return Ok(result);
+        }
         return Ok(contact_identity_unavailable(params));
     };
     contact_parent_for(store, &current_agent_id, params, ctx)

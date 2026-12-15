@@ -100,7 +100,11 @@ pub(super) async fn deliver(target: &crate::cli::server_command::SharedWorker, m
         .await
         .map_err(|e| io::Error::other(e.to_utf8_lossy()))?;
     if reply.get("success") != Some(&JsValue::Bool(true)) {
-        return Err(io::Error::other("Project worker refused mailbox delivery"));
+        let reason = reply.get("error").and_then(JsValue::as_string).cloned();
+        return Err(io::Error::other(reason.map_or_else(
+            || "Project worker refused mailbox delivery".to_owned(),
+            |reason| reason.to_utf8_lossy(),
+        )));
     }
     Ok(())
 }

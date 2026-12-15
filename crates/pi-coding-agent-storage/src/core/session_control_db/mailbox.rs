@@ -21,8 +21,10 @@ mod claims;
 mod delivery;
 mod enqueue;
 mod listeners;
+mod remote_parent;
 mod session_health;
 use claims::runtime_mailbox_claimant_is_live;
+pub use remote_parent::{is_relay_parent_request, route_remote_parent_request};
 use session_health::upsert_session_health_for_listener;
 
 pub(super) use claims::{RuntimeMailboxCandidate, candidate_authority_is_current};

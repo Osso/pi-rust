@@ -445,6 +445,55 @@ async fn attached_parent_contact_uses_runtime_parent_identity_not_legacy_header(
     assert_eq!(store.list_mailbox_messages().unwrap()[0].to_agent_id, "main");
 }
 
+/// Live 2026-12-15 (aso agent_351): a remote child's contact_parent failed with "agent runtime
+/// identity is unavailable". Its worker knows its parent only from `--subagent-of`.
+#[tokio::test]
+async fn remote_child_contact_parent_queues_a_parent_request_for_its_owner_main_host() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    let manager = SessionManager::create(
+        &test.cwd.clone().into(),
+        None,
+        Some(pi_coding_agent::core::session_manager::NewSessionOptions {
+            parent_session: Some("pi-host://agent-server/owner-main/agent_351".into()),
+            is_subagent: true,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    let own_session = manager.get_session_id().clone();
+    let (_runner, ctx) = test_context_with(&test, Arc::new(Mutex::new(manager)), None, None, false).await;
+    let params = ContactParentParams {
+        message: "report\nready".into(),
+        file_refs: None,
+        thread_id: None,
+    };
+    let result = contact_parent(&store, &params, Some(&ctx)).unwrap();
+    assert_eq!(
+        text(&result),
+        "Queued message to parent for relay to host agent-server."
+    );
+    let rows = list_runtime_mailbox_messages(&test.control_db_path).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].recipient.session_id, "owner-main");
+    assert_eq!(rows[0].recipient.agent_id, None);
+    assert_eq!(rows[0].sender.session_id, own_session);
+    assert_eq!(rows[0].sender.agent_id, Some("agent_351".into()));
+    assert_eq!(
+        rows[0].kind,
+        pi_coding_agent::core::session_control_db::RuntimeMailboxMessageKind::ParentRequest
+    );
+    assert_eq!(rows[0].body, "report\nready");
+    let relayed = pi_coding_agent::core::host_relay_store::next_relay_mailbox(
+        &test.control_db_path.as_str().into(),
+        &"agent-server".into(),
+        None,
+    )
+    .unwrap()
+    .expect("queued for the relay to agent-server");
+    assert_eq!(relayed.data["kind"], pi_js_compat::js_json!("parent_request"));
+}
+
 #[tokio::test]
 async fn contact_parent_delivers_to_parent_session() {
     let test = test_dir();

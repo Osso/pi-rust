@@ -27,8 +27,8 @@ mod schema;
 mod session_roots;
 mod sessions;
 pub use session_roots::{
-    SessionIdentity, read_foreign_root_state, read_server_runner_identities, read_session_identity,
-    read_session_root_ref, register_server_session, tool_session_caller,
+    RemoteAgentRef, SessionIdentity, parse_remote_agent_ref, read_foreign_root_state, read_server_runner_identities,
+    read_session_identity, read_session_root_ref, register_server_session, tool_session_caller,
 };
 mod user_questions;
 
@@ -130,7 +130,7 @@ pub use mailbox::{
     claim_runtime_mailbox_messages, consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message,
     enqueue_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message,
     enqueue_stored_runtime_mailbox_message_in_transaction, fail_runtime_mailbox_message,
-    has_pending_runtime_mailbox_message, is_archived_local_session, is_known_local_session,
+    has_pending_runtime_mailbox_message, is_archived_local_session, is_known_local_session, is_relay_parent_request,
     list_runtime_mailbox_listeners, list_runtime_mailbox_listeners_for_main_session, list_runtime_mailbox_messages,
     list_runtime_mailbox_messages_for_session, mark_runtime_mailbox_message_delivered,
     mark_runtime_mailbox_signal_keepalive_installed, notify_runtime_mailbox_recipient,
@@ -138,7 +138,7 @@ pub use mailbox::{
     read_runtime_mailbox_message, read_runtime_mailbox_message_for_delivery, recover_dead_runtime_mailbox_claims,
     register_runtime_mailbox_listener, register_temporary_runtime_mailbox_waiter,
     release_runtime_mailbox_message_claim, resolve_own_main_runtime_coordination_recipient,
-    retire_runtime_mailbox_listener, take_runtime_mailbox_messages_for_delivery,
+    retire_runtime_mailbox_listener, route_remote_parent_request, take_runtime_mailbox_messages_for_delivery,
 };
 pub(crate) use mailbox::{enqueue_lossless_stored_runtime_mailbox_message_in_transaction, is_relay_main_text};
 pub use open_questions::{OpenQuestion, delete_open_question, insert_open_question, list_open_questions};

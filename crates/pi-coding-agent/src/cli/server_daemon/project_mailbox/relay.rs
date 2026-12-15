@@ -1,7 +1,11 @@
 //! The relay commits to the host inbox first. Drain it once at registration and on each import.
 use super::*;
 use crate::cli::server_command::SharedWorker;
-use crate::core::session_control_db::{consume_runtime_mailbox_message_by_store_ref, read_pending_relay_text};
+use crate::core::host_relay_store::{RelayedMail, queue_parent_request_refusal};
+use crate::core::session_control_db::{
+    consume_runtime_mailbox_message_by_store_ref, is_relay_parent_request, read_pending_relay_text,
+    route_remote_parent_request,
+};
 use tokio::sync::mpsc;
 
 pub(crate) fn start_inbox_at(target: &SharedWorker, id: &JsString, db: JsString) {
@@ -37,18 +41,44 @@ pub(crate) fn wake_inbox(state: &ServerState, id: &JsString) -> bool {
 
 async fn drain(target: &SharedWorker, id: &JsString, db: &JsString) -> io::Result<()> {
     for input in read_pending_relay_text(db, id).map_err(io::Error::other)? {
-        host::deliver(target, pi_js_compat::js_json!({"relayed": &input})).await?;
+        let delivered = host::deliver(target, pi_js_compat::js_json!({"relayed": &input})).await;
+        match delivered {
+            Err(error) if is_relay_parent_request(&input.message) => refuse_parent_request(db, &input, &error)?,
+            delivered => delivered?,
+        }
         consume_runtime_mailbox_message_by_store_ref(db, &input.store_ref).map_err(io::Error::other)?;
     }
     Ok(())
 }
 
+/// A parent request the project worker cannot route is dropped, and its remote sender is told why.
+fn refuse_parent_request(
+    db: &JsString,
+    input: &EnqueueStoredRuntimeMailboxMessageInput,
+    error: &io::Error,
+) -> io::Result<()> {
+    let sender_host = input.message["senderHost"].as_string().cloned().unwrap_or_default();
+    let mail = RelayedMail {
+        sender_host: &sender_host,
+        store_ref: &input.store_ref,
+        recipient: &input.recipient,
+        sender: &input.sender,
+    };
+    let host = pi_coding_agent_base::server_wire::server_host_id();
+    queue_parent_request_refusal(db, &host, &mail, &error.to_string().into()).map_err(io::Error::other)
+}
+
 pub(super) fn receive(id: &JsString, value: &JsValue) -> io::Result<()> {
-    let input: EnqueueStoredRuntimeMailboxMessageInput = js_json::from_value(value).map_err(io::Error::other)?;
+    let mut input: EnqueueStoredRuntimeMailboxMessageInput = js_json::from_value(value).map_err(io::Error::other)?;
     if input.recipient.session_id != *id || input.recipient.agent_id.is_some() || input.recipient_host.is_some() {
         return Err(io::Error::other("Wrong project mailbox address"));
     }
     let db = control_db_path().map_err(io::Error::other)?;
+    if is_relay_parent_request(&input.message) {
+        let routed = route_remote_parent_request(&db, &mut input.recipient, &input.sender, &mut input.message)
+            .map_err(io::Error::other)?;
+        routed.map_err(|reason| io::Error::other(reason.to_utf8_lossy()))?;
+    }
     enqueue_stored_runtime_mailbox_message(db, &input).map_err(io::Error::other)?;
     Ok(())
 }

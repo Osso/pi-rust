@@ -9,13 +9,13 @@ use pi_coding_agent_base::server_wire::server_host_id;
 use pi_js_compat::js_json::{JsString, encode_node_utf8};
 
 /// An agent on another host, written as `pi-host://<host>/<session>/<agent>`.
-pub(crate) struct RemoteAgentRef<'a> {
-    pub(crate) host: &'a str,
-    pub(crate) session: &'a str,
-    pub(crate) agent: &'a str,
+pub struct RemoteAgentRef<'a> {
+    pub host: &'a str,
+    pub session: &'a str,
+    pub agent: &'a str,
 }
 
-pub(crate) fn parse_remote_agent_ref(reference: &str) -> Option<RemoteAgentRef<'_>> {
+pub fn parse_remote_agent_ref(reference: &str) -> Option<RemoteAgentRef<'_>> {
     let mut parts = reference.strip_prefix("pi-host://")?.split('/');
     let (host, session, agent) = (parts.next()?, parts.next()?, parts.next()?);
     let has_empty_part = host.is_empty() || session.is_empty() || agent.is_empty();

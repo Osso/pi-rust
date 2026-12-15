@@ -17,7 +17,13 @@ fn project_pipe_fixture() {
         let command = parse_lossless(line.unwrap()).unwrap();
         let data = match command["type"].as_string().unwrap().to_utf8_lossy().as_str() {
             "receive_project_mail" => {
-                project_mailbox::receive(&id.as_str().into(), &command["mail"]).unwrap();
+                if let Err(error) = project_mailbox::receive(&id.as_str().into(), &command["mail"]) {
+                    let response =
+                        js_json!({"type":"response","id":command["id"],"success":false,"error":error.to_string()});
+                    writeln!(std::io::stdout(), "\n{}", stringify_lossless(&response)).unwrap();
+                    std::io::stdout().flush().unwrap();
+                    continue;
+                }
                 JsValue::Null
             }
             "probe" => {
@@ -178,6 +184,131 @@ async fn project_registration_transfers_queued_relay_text_to_private_db() {
     assert_eq!(rows[0].sender.session_id, "browser-cli");
     assert_eq!(rows[0].thread_id, Some("demo".into()));
     assert_eq!(rows[0].store_ref.message_id, "message_1");
+    stop_workers([worker]).await;
+}
+
+/// The pilot project's main `pilot` runs foreman `agent_277`, whose remote child `agent_351` runs on aso.
+fn seed_remote_child_tree(private: &JsString, foreman_lifecycle: &str) {
+    use crate::core::session_control_db::{
+        WritableSessionMetadata, bootstrap_multi_agent_agent, write_session_metadata,
+    };
+    let now = super::super::now_iso();
+    let metadata: WritableSessionMetadata = js_json::from_value(&js_json!({"sessionPath":"/home/osso/one/pilot.jsonl",
+        "id":"pilot","cwd":"/home/osso/one","createdAt":now,"modifiedAt":now,"messageCount":0,"firstMessage":""}))
+    .unwrap();
+    write_session_metadata(private, &metadata).unwrap();
+    let agent = |id: &str, parent: &str, lifecycle: &str, transcript: JsValue| {
+        js_json!({"id":id,"parentId":parent,"displayName":id,"agentType":"foreman","lifecycle":lifecycle,"revision":1,
+            "createdAt":now,"updatedAt":now,"cwd":"/home/osso/one","transcript":transcript,
+            "permission":{"policy":"on-request","narrowed":true}})
+    };
+    let foreman = agent(
+        "agent_277",
+        "main",
+        foreman_lifecycle,
+        js_json!({"sessionId":"foreman-session"}),
+    );
+    let remote = agent(
+        "agent_351",
+        "agent_277",
+        "running",
+        js_json!({"sessionId":"remote-session","host":"aso"}),
+    );
+    for (id, data) in [("agent_277", foreman), ("agent_351", remote)] {
+        bootstrap_multi_agent_agent(private, "/home/osso/one/pilot.jsonl", &id.into(), &data).unwrap();
+    }
+}
+
+/// A parent request from aso as the hub relay imports it for the project main `pilot`.
+fn queue_imported_parent_request(host: &JsString) {
+    use crate::core::session_control_db::{
+        EnqueueStoredRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind,
+        RuntimeMailboxStoreRef, enqueue_stored_runtime_mailbox_message,
+    };
+    let input = EnqueueStoredRuntimeMailboxMessageInput {
+        recipient_host: None,
+        recipient: RuntimeMailboxAddress {
+            session_id: "pilot".into(),
+            agent_id: None,
+        },
+        sender: RuntimeMailboxAddress {
+            session_id: "remote-session".into(),
+            agent_id: Some("agent_351".into()),
+        },
+        kind: RuntimeMailboxMessageKind::ParentRequest,
+        store_ref: RuntimeMailboxStoreRef {
+            session_path: "remote-parent:remote-session".into(),
+            message_id: "request_1".into(),
+        },
+        message: js_json!({"id":"request_1","kind":"parent_request","status":"pending","senderHost":"aso",
+            "fromAgentId":"agent_351","toAgentId":"main","body":"report\nready"}),
+        updated_at: None,
+    };
+    enqueue_stored_runtime_mailbox_message(host, &input).unwrap();
+}
+
+async fn drain_parent_request(root: &Path, state: &ServerState, host: &JsString) -> SharedWorker {
+    let worker = launch(state, root, "one", "pilot");
+    project_mailbox::start_inbox_at(&worker, &"pilot".into(), host.clone());
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while list_runtime_mailbox_messages(host)
+            .unwrap()
+            .iter()
+            .any(|row| row.body == "report\nready")
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the project inbox takes the parent request");
+    worker
+}
+
+/// Live 2026-12-15: aso agent_351's report to its foreman agent_277 inside the pi-rust project
+/// worker stayed queued as "not running".
+#[tokio::test]
+async fn project_inbox_routes_a_remote_childs_parent_request_to_its_direct_parent_agent() {
+    use crate::core::session_control_db::RuntimeMailboxMessageKind;
+    let root = tempfile::tempdir().unwrap();
+    let state = test_mailbox_state();
+    let host = get_control_db_path(root.path().to_str().unwrap());
+    let private = get_control_db_path(root.path().join("one").to_str().unwrap());
+    seed_remote_child_tree(&private, "running");
+    queue_imported_parent_request(&host);
+    let worker = drain_parent_request(root.path(), &state, &host).await;
+    let rows = list_runtime_mailbox_messages(private).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].recipient.session_id, "foreman-session");
+    assert_eq!(rows[0].recipient.agent_id, Some("agent_277".into()));
+    assert_eq!(rows[0].sender.session_id, "remote-session");
+    assert_eq!(rows[0].sender.agent_id, Some("agent_351".into()));
+    assert_eq!(rows[0].sender_host, Some("aso".into()));
+    assert_eq!(rows[0].kind, RuntimeMailboxMessageKind::ParentRequest);
+    assert!(list_runtime_mailbox_messages(&host).unwrap().is_empty());
+    stop_workers([worker]).await;
+}
+
+#[tokio::test]
+async fn project_inbox_refuses_a_parent_request_whose_parent_ended_and_tells_the_sender() {
+    let root = tempfile::tempdir().unwrap();
+    let state = test_mailbox_state();
+    let host = get_control_db_path(root.path().to_str().unwrap());
+    let private = get_control_db_path(root.path().join("one").to_str().unwrap());
+    seed_remote_child_tree(&private, "completed");
+    queue_imported_parent_request(&host);
+    let worker = drain_parent_request(root.path(), &state, &host).await;
+    assert!(list_runtime_mailbox_messages(private).unwrap().is_empty());
+    assert_eq!(list_runtime_mailbox_messages(&host).unwrap().len(), 1);
+    let notice = crate::core::host_relay_store::next_relay_mailbox(&host, &"aso".into(), None)
+        .unwrap()
+        .expect("a notice relayed back to aso");
+    assert_eq!(notice.data["recipientSessionId"], js_json!("remote-session"));
+    assert_eq!(notice.data["recipientAgentId"], js_json!("agent_351"));
+    let body = notice.data["body"].as_string().unwrap().to_utf8_lossy();
+    assert!(
+        body.contains("parent agent agent_277 of agent_351 is not running"),
+        "{body}"
+    );
     stop_workers([worker]).await;
 }
 
