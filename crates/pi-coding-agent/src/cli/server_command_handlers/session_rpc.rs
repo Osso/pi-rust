@@ -202,6 +202,32 @@ pub(in crate::cli) async fn check_remote_input(
     Ok(query_origin(state, grantee, &hash, capability).await? && store.is_issued_remote_grant_hash(&hash))
 }
 
+/// The origin (`<host>/<session id>`) of a remote tool session or child admitted without a
+/// remote grant, which therefore never inherits computer use or browser use; `None` with a grant.
+pub(in crate::cli) fn ungranted_origin(worker: &SharedWorker) -> Result<Option<String>, JsString> {
+    if worker
+        .lock()
+        .expect("worker state lock")
+        .remote_tool_grant_hash
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let caller = read_remote_caller(worker)?;
+    Ok(Some(
+        caller
+            .as_deref()
+            .and_then(caller_origin)
+            .unwrap_or_else(|| "(unknown)".into()),
+    ))
+}
+
+/// `pi-host://<host>/<session id>/<agent>` → `<host>/<session id>`.
+fn caller_origin(caller: &str) -> Option<String> {
+    let mut parts = caller.strip_prefix("pi-host://")?.splitn(3, '/');
+    Some(format!("{}/{}", parts.next()?, parts.next()?))
+}
+
 fn read_remote_caller(worker: &SharedWorker) -> Result<Option<String>, JsString> {
     let (path, tool) = {
         let worker = worker.lock().expect("worker state lock");
@@ -298,4 +324,17 @@ pub(super) fn rpc_response_with_original_id(response: JsValue, command: &JsObjec
         response.shift_remove("id");
     }
     Ok(response)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn caller_origin_is_the_host_and_session_of_the_tool_caller() {
+        assert_eq!(
+            super::caller_origin("pi-host://aso/01a2768c/main").as_deref(),
+            Some("aso/01a2768c")
+        );
+        assert_eq!(super::caller_origin("pi-host://aso").as_deref(), None);
+        assert_eq!(super::caller_origin("/local/path.jsonl").as_deref(), None);
+    }
 }

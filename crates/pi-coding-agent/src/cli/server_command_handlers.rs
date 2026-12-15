@@ -52,8 +52,8 @@ use crash_restart::{remove_owned_worker, spawn_worker_ownership_cleanup};
 pub use crash_restart::{restart_crashed_sessions, restore_owned_sessions};
 use session_branch::{handle_branch_session, handle_import_session};
 use session_conversation::handle_get_session_conversation;
-pub(in crate::cli) use session_rpc::check_remote_input;
 use session_rpc::handle_session_rpc;
+pub(in crate::cli) use session_rpc::{check_remote_input, ungranted_origin};
 pub(in crate::cli) use session_start::read_configured_grant_store;
 #[cfg(target_os = "linux")]
 pub(in crate::cli) use session_start::remote_parent_ref;

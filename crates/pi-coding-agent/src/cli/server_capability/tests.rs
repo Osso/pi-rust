@@ -13,6 +13,7 @@ struct Fixture {
     name: String,
     allowed: Arc<AtomicBool>,
     browser: Arc<AtomicBool>,
+    ungranted: Arc<AtomicBool>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -40,15 +41,23 @@ fn fixture(attested: bool) -> Fixture {
     };
     let allowed = Arc::new(AtomicBool::new(true));
     let browser = Arc::new(AtomicBool::new(true));
+    let ungranted = Arc::new(AtomicBool::new(false));
     let (computer_use_flag, browser_flag) = (Arc::clone(&allowed), Arc::clone(&browser));
+    let ungranted_flag = Arc::clone(&ungranted);
     let permission: Permission = Arc::new(move |session: JsString, capability: SessionCapability| {
         let flag = match capability {
             SessionCapability::ComputerUse => &computer_use_flag,
             SessionCapability::BrowserUse => &browser_flag,
             other => panic!("the signer never asks for {other:?}"),
         };
-        let allowed = flag.load(Ordering::SeqCst) && session == "root";
-        Box::pin(async move { Ok(allowed) })
+        let access = if ungranted_flag.load(Ordering::SeqCst) {
+            Access::NoRemoteGrant {
+                origin: "aso/origin".into(),
+            }
+        } else {
+            Access::from(flag.load(Ordering::SeqCst) && session == "root")
+        };
+        Box::pin(async move { Ok(access) })
     });
     let signer = Signer {
         key: CapabilityKey::load(&dir.path().join("capability-signing.key")).unwrap(),
@@ -68,6 +77,7 @@ fn fixture(attested: bool) -> Fixture {
         name,
         allowed,
         browser,
+        ungranted,
         task,
     }
 }
@@ -182,6 +192,29 @@ async fn niri_follows_computer_use_and_browser_follows_browser_use() {
 
     fixture.browser.store(true, Ordering::SeqCst);
     assert_eq!(browser().await["status"], "ok");
+}
+
+#[tokio::test]
+async fn remote_tool_session_without_a_remote_grant_names_the_missing_grant_and_its_origin() {
+    let fixture = fixture(true);
+    fixture.ungranted.store(true, Ordering::SeqCst);
+    for (verifier, op, label) in [
+        ("browser", browser_op(), "Browser use"),
+        ("niri", json!({"action":"focus-window"}), "Computer use"),
+    ] {
+        let reply = sign(&fixture, verifier, op).await;
+        assert_eq!(
+            (&reply["status"], &reply["code"], &reply["message"]),
+            (
+                &json!("error"),
+                &json!("not_allowed"),
+                &json!(format!(
+                    "{label} is off for session root: this host has no remote grant for its origin aso/origin"
+                ))
+            )
+        );
+        assert!(reply.get("token").is_none());
+    }
 }
 
 #[tokio::test]

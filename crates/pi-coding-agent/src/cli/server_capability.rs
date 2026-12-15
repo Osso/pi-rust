@@ -27,8 +27,24 @@ const DEADLINE: Duration = Duration::from_secs(2);
 
 /// Whether a session's effective computer use or browser use flag is on now.
 pub(super) type Permission = Arc<
-    dyn Fn(JsString, SessionCapability) -> Pin<Box<dyn Future<Output = Result<bool, JsString>> + Send>> + Send + Sync,
+    dyn Fn(JsString, SessionCapability) -> Pin<Box<dyn Future<Output = Result<Access, JsString>> + Send>> + Send + Sync,
 >;
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Access {
+    Allowed,
+    Off,
+    /// A remote tool session admitted without a remote grant never inherits its origin's flag.
+    NoRemoteGrant {
+        origin: String,
+    },
+}
+
+impl From<bool> for Access {
+    fn from(allowed: bool) -> Self {
+        if allowed { Self::Allowed } else { Self::Off }
+    }
+}
 
 pub(super) struct Signer {
     key: CapabilityKey,
@@ -94,10 +110,13 @@ fn session_permission(state: Arc<ServerState>) -> Permission {
                 worker.tool_session || worker.remote_tool_grant_hash.is_some()
             });
             match worker {
-                Some(worker) if remote => {
-                    super::server_command_handlers::check_remote_input(&state, &worker, capability).await
-                }
-                _ => super::server_computer_use_commands::running_permission(&state, &id, capability),
+                Some(worker) if remote => match super::server_command_handlers::ungranted_origin(&worker)? {
+                    Some(origin) => Ok(Access::NoRemoteGrant { origin }),
+                    None => super::server_command_handlers::check_remote_input(&state, &worker, capability)
+                        .await
+                        .map(Access::from),
+                },
+                _ => super::server_computer_use_commands::running_permission(&state, &id, capability).map(Access::from),
             }
         })
     })
@@ -194,8 +213,15 @@ async fn sign(signer: &Signer, pid: u32, verifier: &str, op: Map<String, Value>)
         _ => (SessionCapability::ComputerUse, "Computer use"),
     };
     match (signer.permission)(session.id.as_str().into(), flag).await {
-        Ok(true) => {}
-        Ok(false) => return error("not_allowed", format!("{label} is off for session {}", session.id)),
+        Ok(Access::Allowed) => {}
+        Ok(Access::Off) => return error("not_allowed", format!("{label} is off for session {}", session.id)),
+        Ok(Access::NoRemoteGrant { origin }) => {
+            let message = format!(
+                "{label} is off for session {}: this host has no remote grant for its origin {origin}",
+                session.id
+            );
+            return error("not_allowed", message);
+        }
         Err(message) => return error("unavailable", message.to_utf8_lossy().to_string()),
     }
     let claims = Claims {
