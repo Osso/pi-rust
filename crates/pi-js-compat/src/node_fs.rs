@@ -357,7 +357,7 @@ pub fn node_rm_recursive_error_record(error: &io::Error, path: &JsString) -> Nod
 /// `ErrorKind` mapping for errors std constructs without an errno.
 pub fn node_error_code(error: &io::Error) -> String {
     match error.raw_os_error() {
-        Some(code) => node_errno_name(code).map_or_else(|| unknown_system_error(code), str::to_owned),
+        Some(code) => node_errno_name(code).map_or_else(|| os_errno_name(code), str::to_owned),
         None => error_kind_code(error.kind()).to_owned(),
     }
 }
@@ -380,7 +380,31 @@ pub fn node_errno_description(code: i32) -> String {
     LIBUV_ERRORS
         .iter()
         .find_map(|(errno, _, description)| (*errno == code).then_some(*description))
-        .map_or_else(|| unknown_system_error(code), str::to_owned)
+        .map_or_else(|| os_errno_description(code), str::to_owned)
+}
+
+/// Name for an errno libuv does not know (e.g. EDQUOT), from the OS errno table.
+fn os_errno_name(code: i32) -> String {
+    #[cfg(unix)]
+    if let Some(errno) = known_os_errno(code) {
+        return format!("{errno:?}");
+    }
+    unknown_system_error(code)
+}
+
+/// Lowercase OS description for an errno libuv does not know, in libuv's style.
+fn os_errno_description(code: i32) -> String {
+    #[cfg(unix)]
+    if let Some(errno) = known_os_errno(code) {
+        return errno.desc().to_lowercase();
+    }
+    unknown_system_error(code)
+}
+
+#[cfg(unix)]
+fn known_os_errno(code: i32) -> Option<nix::errno::Errno> {
+    let errno = nix::errno::Errno::from_raw(code);
+    (errno != nix::errno::Errno::UnknownErrno).then_some(errno)
 }
 
 fn unknown_system_error(code: i32) -> String {

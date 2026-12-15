@@ -1,7 +1,7 @@
 use pi_js_compat::js_json::JsString;
 use pi_js_compat::node_fs::{
-    exists_sync, mkdtemp, node_errno_name, node_error_code, node_fs_dest_error, node_fs_error, node_fs_error_record,
-    node_read_error,
+    exists_sync, mkdtemp, node_errno_description, node_errno_name, node_error_code, node_fs_dest_error, node_fs_error,
+    node_fs_error_record, node_read_error,
 };
 use serde_json::json;
 use std::fs;
@@ -136,6 +136,19 @@ fn errno_names_and_text_file_busy_description_match_libuv() {
         node_fs_error(&error, "open", &"busy".into()),
         JsString::from("ETXTBSY: text file is busy, open 'busy'")
     );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn errno_outside_the_libuv_table_is_named_by_the_os() {
+    // EDQUOT (122): libuv has no name for it; the live failure printed "Unknown system error -122".
+    let error = io::Error::from_raw_os_error(122);
+    assert_eq!(node_error_code(&error), "EDQUOT");
+    assert_eq!(
+        node_fs_error(&error, "open", &"settings.json".into()),
+        JsString::from("EDQUOT: quota exceeded, open 'settings.json'")
+    );
+    assert_eq!(node_errno_description(4000), "Unknown system error -4000");
 }
 
 #[test]
