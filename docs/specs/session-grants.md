@@ -47,6 +47,8 @@ Server JSONL request: `{"type":"session_grants","id":"request-id","sessionId":"s
 
 ### Local authsudo grants (user decision 2026-12-11)
 
+- Project sessions cannot use authsudo (user decision 2026-12-15). To preserve project isolation, the launcher sets `no_new_privs` and the sandbox has no authd socket. Send root work to Maintenance or a host session.
+
 - `session_grants` also accepts `source: "authsudo"` with `action: "list" | "grant" | "revoke"` and `sessionId`. Only a local Unix socket client can manage an active local main root. Refuse forwarding in either direction, child sessions, tool sessions, selectors, and caller-supplied worker identity. The location restriction applies only to this source.
 - Only `grant` requires a live registered worker. Pi obtains its PID and start ticks from that worker, not the request. Authd verifies the server and worker and asks for explicit approval via `@pi-approve-<uid>` with two choices: allow for this session or deny. Pi Desktop shows the question. Starting a grant does not answer its approval prompt. The server never infers approval.
 - Revoke on archive (user decision 2026-12-11). Active `@pi-attest` process and root replies include `authsudoGeneration` (unsigned integer). The local main root and all its local descendants share one generation, initially zero. Foreign roots report zero. Only the transition from active to archived advances the root generation. This change is atomic even when authd is unavailable. Restoring or reindexing the root does not reset it. Roots already archived on upgrade start at one. Archiving a child does not change the root generation.
