@@ -438,6 +438,10 @@ impl AgentSession {
             return Ok(());
         };
         store.publish_lifecycle_coordinator_snapshot(&agent)?;
+        // Only the parent's close_agent finishes a foreman (docs/specs/foreman.md).
+        if agent.agent_type == "foreman" {
+            return Ok(());
+        }
         let mut steering = lock(&self.inner.runtime_mailbox.steering_agent_ids);
         if !steering.iter().any(|tracked| tracked == &agent.id) {
             steering.push(agent.id);

@@ -301,13 +301,22 @@ async fn advance(millis: u64) {
 }
 
 fn reserve_agent(store: &Arc<MultiAgentStore>, env: &TestEnv, id: &str, parent_id: Option<&str>) -> AgentSnapshot {
+    reserve_typed_agent(store, env, id, (parent_id, "worker"))
+}
+
+fn reserve_typed_agent(
+    store: &Arc<MultiAgentStore>,
+    env: &TestEnv,
+    id: &str,
+    (parent_id, agent_type): (Option<&str>, &str),
+) -> AgentSnapshot {
     let coordinator = create_lifecycle_coordinator(store).expect("coordinator");
     let prepared = coordinator
         .prepare_child(&PrepareChildCommandInput {
             spawn: SpawnAgent {
                 parent_id: Some(parent_id.unwrap_or("main").to_owned().into()),
                 display_name: format!("Agent {id}").into(),
-                agent_type: "worker".into(),
+                agent_type: agent_type.into(),
                 origin: None,
                 cwd: env.cwd.clone().into(),
                 permission: AgentPermission {

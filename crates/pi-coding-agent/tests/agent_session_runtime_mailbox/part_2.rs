@@ -42,8 +42,17 @@ async fn cancelling_child_leaves_queued_mailbox_messages_without_starting_a_turn
     );
 }
 
+/// Live 2026-12-15: steering a waiting foreman marked it completed with its reply as summary.
+/// Only the parent's close_agent may finish a foreman.
 #[tokio::test(start_paused = true)]
-async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
+async fn steering_turn_leaves_a_foreman_running() {
+    let (_env, store, _) = steer_agent_turn("foreman").await;
+    let agent = store.get_agent(&JsString::from("agent_1")).expect("agent");
+    assert_eq!(agent.lifecycle, AgentLifecycle::Running);
+    assert!(agent.result.is_none());
+}
+
+async fn steer_agent_turn(agent_type: &str) -> (TestEnv, Arc<MultiAgentStore>, JsString) {
     let env = test_env(true).await;
     env.session
         .bind_extensions(ExtensionBindings {
@@ -53,7 +62,7 @@ async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
         .await
         .expect("bind runtime mailbox extensions");
     let store = Arc::clone(env.store.as_ref().expect("store"));
-    let running = reserve_agent(&store, &env, "agent_1", None);
+    let running = reserve_typed_agent(&store, &env, "agent_1", (None, agent_type));
     let sender = RuntimeMailboxAddress {
         agent_id: None,
         session_id: session_id(&env),
@@ -96,7 +105,12 @@ async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
         .prompt("hello", PromptOptions::default())
         .await
         .expect("prompt");
+    (env, store, message.id)
+}
 
+#[tokio::test(start_paused = true)]
+async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
+    let (env, store, message_id) = steer_agent_turn("worker").await;
     let delivered = env
         .session
         .messages()
@@ -121,7 +135,7 @@ async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
         pi_coding_agent::core::session_control_db::get_multi_agent_mailbox_message_status(
             &env.control_db,
             session_path(&env),
-            &message.id,
+            &message_id,
         )
         .expect("steering status")
         .is_none()
@@ -136,7 +150,7 @@ async fn steering_delivery_marks_the_store_message_and_completes_the_agent() {
         .list_mailbox_messages()
         .unwrap()
         .into_iter()
-        .find(|candidate| candidate.id == message.id)
+        .find(|candidate| candidate.id == message_id)
         .map(|candidate| candidate.status);
     // Frozen multi-agent-store.ts:366-368 removes the steering projection on delivery.
     assert_eq!(status, None);
@@ -277,6 +291,23 @@ async fn failed_steering_turn_records_the_provider_error_on_the_agent() {
 
 #[tokio::test(start_paused = true)]
 async fn steered_parent_terminal_result_waits_for_its_active_child() {
+    let parent = steer_parent_until_its_active_child_completes("worker").await;
+    assert_eq!(parent.lifecycle, AgentLifecycle::Completed);
+    assert_eq!(
+        parent.result.as_ref().and_then(|result| result.summary.as_ref()),
+        Some(&JsString::from("preserved parent result"))
+    );
+}
+
+/// Live trigger: the foreman's detached job outlived the steering turn and completed later.
+#[tokio::test(start_paused = true)]
+async fn steered_foreman_stays_running_after_its_active_child_completes() {
+    let foreman = steer_parent_until_its_active_child_completes("foreman").await;
+    assert_eq!(foreman.lifecycle, AgentLifecycle::Running);
+    assert!(foreman.result.is_none());
+}
+
+async fn steer_parent_until_its_active_child_completes(agent_type: &str) -> AgentSnapshot {
     let env = test_env(true).await;
     env.session
         .bind_extensions(ExtensionBindings {
@@ -286,7 +317,7 @@ async fn steered_parent_terminal_result_waits_for_its_active_child() {
         .await
         .expect("bind runtime mailbox extensions");
     let store = Arc::clone(env.store.as_ref().expect("store"));
-    let parent = reserve_agent(&store, &env, "agent_1", None);
+    let parent = reserve_typed_agent(&store, &env, "agent_1", (None, agent_type));
     let child = reserve_agent(&store, &env, "agent_2", Some("agent_1"));
     let sender = RuntimeMailboxAddress {
         agent_id: None,
@@ -363,13 +394,7 @@ async fn steered_parent_terminal_result_waits_for_its_active_child() {
         panic!("child finalize rejected");
     };
     store.publish_lifecycle_coordinator_snapshot(&agent).unwrap();
-
-    let parent = store.get_agent(&JsString::from("agent_1")).expect("parent");
-    assert_eq!(parent.lifecycle, AgentLifecycle::Completed);
-    assert_eq!(
-        parent.result.as_ref().and_then(|result| result.summary.as_ref()),
-        Some(&JsString::from("preserved parent result"))
-    );
+    store.get_agent(&JsString::from("agent_1")).expect("parent")
 }
 
 #[tokio::test(start_paused = true)]
