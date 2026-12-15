@@ -32,6 +32,7 @@ mod hosted_deadline;
 mod hosted_request;
 #[path = "loop/mod.rs"]
 pub mod r#loop;
+pub mod mcp_servers;
 pub mod periodic_checks;
 pub mod pyrun;
 pub mod run_plan;
@@ -146,6 +147,10 @@ fn register_codex_usage_and_search_extensions(registry: &mut ExtensionRegistry, 
             codex_web_search::codex_web_search_extension(pi, &codex_web_search::WebSearchToolOptions::default())
         }),
     );
+    registry.register("<first-party:mcp-servers>", {
+        let fetch = options.fetch.clone();
+        installer_factory(move |pi| mcp_servers::mcp_servers_extension(pi, fetch.clone()))
+    });
 }
 
 fn register_interface_extensions(registry: &mut ExtensionRegistry, options: &SmallExtensionsOptions) {
