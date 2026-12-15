@@ -76,7 +76,6 @@ fn project_sender(sender: WorkerSender) -> io::Result<(JsString, String)> {
 }
 
 /// Every registered worker may relay hub traffic except a remote tool session: no chained hops.
-#[cfg(target_os = "linux")]
 fn hub_sender(sender: &WorkerSender) -> io::Result<()> {
     if !sender.registered {
         return Err(io::Error::other("Unregistered worker sender"));
@@ -112,6 +111,18 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     }
     let sender = read_sender(state, source);
     let method = method.to_utf8_lossy();
+    if method == "hub_check_mailbox_session" {
+        hub_sender(&sender)?;
+        let payload = &frame["payload"];
+        let host = payload["toHost"]
+            .as_string()
+            .ok_or_else(|| io::Error::other("Missing host"))?;
+        let id = payload["recipientSessionId"]
+            .as_string()
+            .ok_or_else(|| io::Error::other("Missing recipient session"))?;
+        crate::cli::server_relay::check_remote_session(state, host, id).await?;
+        return Ok(JsValue::Null);
+    }
     #[cfg(target_os = "linux")]
     if method.starts_with("hub_") {
         hub_sender(&sender)?;

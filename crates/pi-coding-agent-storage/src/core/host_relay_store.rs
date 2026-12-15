@@ -330,8 +330,7 @@ pub(super) fn import_mailbox(
     }
     let federated_sender = sender_host.units().contains(&u16::from(b'@'));
     let same_hub = link == MailboxLinkKind::Host && !federated_sender;
-    let refusal = if same_hub && !inbound.inspection && inbound.data["kind"].as_string().is_some_and(|k| k == "message")
-    {
+    let refusal = if same_hub {
         unknown_session_notice(path, host, message, &inbound, &sender_host, wake_main)?
     } else {
         None
@@ -354,14 +353,11 @@ pub(super) fn import_mailbox(
         answer_inspection_mail(path, &sender_host, &inbound)?;
         return Ok(());
     }
-    if link == MailboxLinkKind::Host
-        && (control::is_relay_main_text(&inbound.data) || project_parent_request)
-        && wake_main(&inbound.recipient.session_id)
-    {
+    let project_mail = same_hub && (control::is_relay_main_text(&inbound.data) || project_parent_request);
+    if project_mail && wake_main(&inbound.recipient.session_id) {
         return Ok(());
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;
-    // Only ordinary messages cross a user boundary, so federated mail gets no system notice.
     if same_hub {
         queue_not_running_notice_if_needed(path, &sender_host, host, message, &inbound)?;
     }
@@ -383,6 +379,9 @@ fn unknown_session_notice(
     sender_host: &JsString,
     wake_main: &dyn Fn(&JsString) -> bool,
 ) -> Result<Option<control::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
+    if inbound.inspection || inbound.data["kind"].as_string().is_none_or(|kind| kind != "message") {
+        return Ok(None);
+    }
     let id = &inbound.recipient.session_id;
     if known_mailbox_session(path, id)? || wake_main(id) {
         return Ok(None);

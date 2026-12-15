@@ -103,11 +103,36 @@ pub async fn send_agent_message(
         return route_error_result(store, params, ctx, sender, reason);
     }
     if is_remote_session_message(params)
+        && let Some(ctx) = ctx
+        && let Some(reason) = check_remote_session(params, ctx).await?
+    {
+        return route_error_result(store, params, Some(ctx), sender, reason);
+    }
+    if is_remote_session_message(params)
         || (params.to_session_id.is_some() && is_main_runtime_target(&params.to_agent_id))
     {
         return send_main_runtime_session_message(store, params, ctx, on_session_message_sent);
     }
     send_agent_message_from_current_sender(store, params, ctx, on_session_message_sent)
+}
+
+/// Ordinary workers enqueue in their own store. Check the destination over the daemon pipe first.
+async fn check_remote_session(
+    params: &SendAgentMessageParams,
+    ctx: &ExtensionContext,
+) -> Result<Option<JsString>, HandlerError> {
+    let Some(host) = params
+        .to_host
+        .as_ref()
+        .filter(|h| !h.units().contains(&u16::from(b'@')))
+    else {
+        return Ok(None);
+    };
+    let Some(rpc) = ctx.hub_worker_rpc()? else {
+        return Ok(None);
+    };
+    let payload = json!({"toHost":host,"recipientSessionId":params.to_session_id});
+    Ok(rpc.request("hub_check_mailbox_session", payload).await.err())
 }
 
 fn normalize_send_route(
