@@ -338,9 +338,9 @@ async fn detached_runner_scopes_are_applied_with_the_worker_scope() {
     });
     pi_coding_agent::core::session_control_db::bootstrap_multi_agent_agent(
         fixture.db(),
-        &pi_js_compat::js_json::JsString::from(session_path.clone()),
+        pi_js_compat::js_json::JsString::from(session_path.clone()),
         &"runner1".into(),
-        &pi_js_compat::js_json::parse_lossless(&agent.to_string()).unwrap(),
+        &pi_js_compat::js_json::parse_lossless(agent.to_string()).unwrap(),
     )
     .unwrap();
     let identity = read_process_identity(runner_pid).unwrap();
