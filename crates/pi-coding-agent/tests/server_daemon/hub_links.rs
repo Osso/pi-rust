@@ -329,18 +329,7 @@ async fn hub_hides_stored_escalation_after_spoke_dialog_is_answered() {
     let answer = json!({"id":"answer","type":"answer_question","hostId":"question-spoke",
         "questionId":dialog["questionId"],"answers":{"Which runner?":"vitest"}});
     send_question_test_frame(&mut phone, &answer).await;
-    let forwarded = daemon_event(&mut spoke, |frame| frame["type"] == "answer_question").await;
-    let mut answered = dialog.clone();
-    answered["state"] = json!("answered");
-    answered["answerable"] = json!(false);
-    answered["answers"] = json!({"Which runner?":"vitest"});
-    answered["answeredBy"] = json!("user");
-    answered["delivery"] = json!("accepted");
-    let response = json!({"type":"response","id":forwarded["id"],"client":forwarded["client"],
-        "command":"answer_question","success":true,"data":{"question":answered,"delivery":"accepted"}});
-    send_question_test_frame(&mut spoke, &response).await;
-    let update = json!({"type":"question_updated","revision":1,"client":"hub","question":answered});
-    send_question_test_frame(&mut spoke, &update).await;
+    answer_forwarded_dialog(&mut spoke, &dialog).await;
 
     let no_stored_pending = |frame: &serde_json::Value| {
         assert!(
@@ -356,14 +345,7 @@ async fn hub_hides_stored_escalation_after_spoke_dialog_is_answered() {
         responded && relayed
     })
     .await;
-    let list = json!({"id":"after-answer","type":"list_questions"});
-    send_question_test_frame(&mut phone, &list).await;
-    let listed = daemon_event(&mut phone, |frame| {
-        no_stored_pending(frame);
-        frame["type"] == "response" && frame["id"] == "after-answer"
-    })
-    .await;
-    assert_eq!(daemon_data(listed)["questions"], json!([]));
+    assert_lists_no_questions(&mut phone, "after-answer", no_stored_pending).await;
 
     // The spoke's relayed cancellation records the local answer on the hub.
     let route = SupervisorReplyRoute {
@@ -377,18 +359,43 @@ async fn hub_hides_stored_escalation_after_spoke_dialog_is_answered() {
         .into_object()
         .unwrap();
     assert!(
-        cancel_supervisor_request_by_route(&hub.database(), &route, &"answered".into(), Some(&answers), &[]).unwrap()
+        cancel_supervisor_request_by_route(hub.database(), &route, &"answered".into(), Some(&answers), &[]).unwrap()
     );
-    let list = json!({"id":"resolved","type":"list_questions"});
-    send_question_test_frame(&mut phone, &list).await;
-    let listed = daemon_event(&mut phone, |frame| {
-        no_stored_pending(frame);
-        frame["type"] == "response" && frame["id"] == "resolved"
-    })
-    .await;
-    assert_eq!(daemon_data(listed)["questions"], json!([]));
+    assert_lists_no_questions(&mut phone, "resolved", no_stored_pending).await;
     drop(spoke);
     stop_server(&mut server, &hub.socket()).await;
+}
+
+/// Acts as the spoke server: accepts the forwarded `answer_question` and publishes the answered dialog.
+async fn answer_forwarded_dialog(spoke: &mut tokio::io::BufReader<UnixStream>, dialog: &serde_json::Value) {
+    use serde_json::json;
+    let forwarded = daemon_event(spoke, |frame| frame["type"] == "answer_question").await;
+    let mut answered = dialog.clone();
+    answered["state"] = json!("answered");
+    answered["answerable"] = json!(false);
+    answered["answers"] = forwarded["answers"].clone();
+    answered["answeredBy"] = json!("user");
+    answered["delivery"] = json!("accepted");
+    let response = json!({"type":"response","id":forwarded["id"],"client":forwarded["client"],
+        "command":"answer_question","success":true,"data":{"question":answered,"delivery":"accepted"}});
+    send_question_test_frame(spoke, &response).await;
+    let update = json!({"type":"question_updated","revision":1,"client":"hub","question":answered});
+    send_question_test_frame(spoke, &update).await;
+}
+
+pub(super) async fn assert_lists_no_questions(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    id: &str,
+    check_event: impl Fn(&serde_json::Value),
+) {
+    let list = serde_json::json!({"id":id,"type":"list_questions"});
+    send_question_test_frame(client, &list).await;
+    let listed = daemon_event(client, |frame| {
+        check_event(frame);
+        frame["type"] == "response" && frame["id"] == id
+    })
+    .await;
+    assert_eq!(daemon_data(listed)["questions"], serde_json::json!([]));
 }
 
 #[tokio::test]

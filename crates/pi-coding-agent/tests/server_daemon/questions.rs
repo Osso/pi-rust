@@ -70,12 +70,7 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
             supervisor_host,
         )
         .await;
-        let no_other_pending = |event: &serde_json::Value| {
-            assert!(
-                !(event["question"]["state"] == "pending" && event["question"]["questionId"] != question_id),
-                "an answered dialog reappeared under another id: {event}"
-            );
-        };
+        let no_other_pending = |event: &serde_json::Value| assert_no_other_pending(event, &question_id);
         let changed = daemon_event(&mut inbox, |event| {
             no_other_pending(event);
             event["question"]["questionId"] == question_id && event["question"]["state"] != "pending"
@@ -98,14 +93,7 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
         )
         .await;
         daemon_event(&mut client, |event| event["event"]["type"] == "agent_end").await;
-        let list = json!({"id":"list-after","type":"list_questions"});
-        inbox.get_mut().write_all(format!("{list}\n").as_bytes()).await.unwrap();
-        let list = daemon_event(&mut inbox, |event| {
-            no_other_pending(event);
-            event["type"] == "response" && event["id"] == "list-after"
-        })
-        .await;
-        assert_eq!(daemon_data(list)["questions"], json!([]));
+        super::hub_links::assert_lists_no_questions(&mut inbox, "list-after", no_other_pending).await;
         if matches!(supervisor_host, Some("local" | "local-review")) {
             assert_supervisor_question_answer_recorded(&fixture);
         }
@@ -251,6 +239,13 @@ async fn native_gap_worker_exit_cancels_pending_question() {
     )
     .await;
     fixture.stop(&mut server).await;
+}
+
+fn assert_no_other_pending(event: &serde_json::Value, question_id: &serde_json::Value) {
+    assert!(
+        !(event["question"]["state"] == "pending" && event["question"]["questionId"] != *question_id),
+        "an answered dialog reappeared under another id: {event}"
+    );
 }
 
 pub(super) async fn answer_question_dialog(
