@@ -171,29 +171,55 @@ fn route_error_result(
     ))
 }
 
-fn closed_direct_child_message_result(
+/// A direct child that is closed, or blocked in `ask_questions`, cannot read an ordinary message.
+fn unreachable_direct_child_message_result(
     store: &MultiAgentStore,
     sender_id: &JsString,
     params: &SendAgentMessageParams,
-) -> Option<AgentToolResult> {
-    let recipient = store.get_agent(&params.to_agent_id)?;
+) -> Result<Option<AgentToolResult>, HandlerError> {
+    let Some(recipient) = store.get_agent(&params.to_agent_id) else {
+        return Ok(None);
+    };
     let is_direct_child = match recipient.parent_id.as_ref() {
         Some(parent_id) => parent_id == sender_id,
         None => sender_id == MAIN_THREAD_AGENT_ID,
     };
-    if !is_direct_child || is_active_lifecycle(recipient.lifecycle) {
-        return None;
+    if !is_direct_child {
+        return Ok(None);
     }
+    let reason = if !is_active_lifecycle(recipient.lifecycle) {
+        JsString::from("agent is closed; use attach_session_agent.")
+    } else if let Some(question) = blocking_open_question(store, &recipient.id)? {
+        js_format!(
+            "agent is waiting on ask_questions requestId {}; use answer_question with agentId \"{}\" and requestId \"{}\".",
+            question.request_id,
+            recipient.id,
+            question.request_id
+        )
+    } else {
+        return Ok(None);
+    };
 
-    Some(error_tool_result(
+    Ok(Some(error_tool_result(
         JsString::from("Could not send agent message to ")
             + format_sent_message_target(&params.to_agent_id, params.to_session_id.as_ref())
-            + ": agent is closed; use attach_session_agent.",
+            + ": "
+            + reason,
         json!({
             "agent": store.get_agent(sender_id).unwrap_or_else(|| empty_agent(sender_id)),
             "message": empty_direct_message(sender_id, &params.to_agent_id, &params.message),
         }),
-    ))
+    )))
+}
+
+fn blocking_open_question(
+    store: &MultiAgentStore,
+    agent_id: &JsString,
+) -> Result<Option<crate::core::session_control_db::OpenQuestion>, HandlerError> {
+    let questions = store
+        .list_open_questions(agent_id)
+        .map_err(|error| HandlerError::new(error.message))?;
+    Ok(questions.into_iter().find(|question| question.blocking))
 }
 
 fn send_agent_message_from_current_sender(
@@ -216,7 +242,7 @@ fn send_agent_message_from_current_sender(
             }),
         ));
     };
-    if let Some(error) = closed_direct_child_message_result(store, &sender_id, params) {
+    if let Some(error) = unreachable_direct_child_message_result(store, &sender_id, params)? {
         return Ok(error);
     }
     match send_mailbox_message_as(store, &sender_id, params)? {

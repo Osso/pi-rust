@@ -274,6 +274,48 @@ async fn send_agent_message_rejects_completed_direct_child_without_queueing() {
 }
 
 #[tokio::test]
+async fn send_agent_message_rejects_child_blocked_on_ask_questions_and_allows_nonblocking() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let question = |request_id: &str, blocking| pi_coding_agent::core::session_control_db::OpenQuestion {
+        question_id: format!("ask_questions:child:{request_id}").into(),
+        agent_id: "child".into(),
+        request_id: request_id.into(),
+        body: "Which option?".into(),
+        blocking,
+    };
+    store.open_question(&question("queued-1", false)).unwrap();
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let send = |message: &str| SendAgentMessageParams {
+        file_refs: None,
+        message: message.into(),
+        thread_id: None,
+        to_agent_id: "child".into(),
+        to_session_id: None,
+        to_host: None,
+    };
+
+    let delivered = send_agent_message(&store, &send("fyi"), Some(&ctx), None)
+        .await
+        .expect("send result");
+    assert_ne!(delivered.is_error, Some(true), "{:?}", text(&delivered));
+    assert_eq!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().len(), 1);
+
+    store.open_question(&question("blocked-1", true)).unwrap();
+    let rejected = send_agent_message(&store, &send("Option A"), Some(&ctx), None)
+        .await
+        .expect("send result");
+    assert_eq!(
+        text(&rejected),
+        "Could not send agent message to child: agent is waiting on ask_questions requestId blocked-1; \
+         use answer_question with agentId \"child\" and requestId \"blocked-1\"."
+    );
+    assert_eq!(rejected.is_error, Some(true));
+    assert_eq!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn main_route_rejects_attached_child_session_and_keeps_direct_child_delivery() {
     let test = test_dir();
     let store = store_with_persistence(&test);
