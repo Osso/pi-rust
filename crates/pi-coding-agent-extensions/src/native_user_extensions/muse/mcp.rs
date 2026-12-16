@@ -37,7 +37,9 @@ impl Server {
     pub async fn bind(tools: Vec<Tool>) -> Result<Self> {
         let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
-        let token = format!("{:032x}", getrandom::u128().map_err(|e| e.to_string())?);
+        let mut bytes = [0; 16];
+        getrandom::fill(&mut bytes).map_err(|e| e.to_string())?;
+        let token = format!("{:032x}", u128::from_ne_bytes(bytes));
         let (tx, calls) = mpsc::channel(1);
         let endpoint = Arc::new(Endpoint {
             authorization: format!("Bearer {token}"),
