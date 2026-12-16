@@ -43,6 +43,10 @@ async fn activate(pi: ExtensionApi, path: PathBuf) -> Result<()> {
         },
     )
     .map_err(|e| e.to_string())?;
+    register_usage(pi, bridge)
+}
+
+fn register_usage(pi: ExtensionApi, bridge: Arc<Bridge>) -> Result<()> {
     let selected = bridge.clone();
     pi.on_model_select(move |event: ModelSelectEvent, ctx| {
         let bridge = selected.clone();
@@ -63,7 +67,7 @@ async fn activate(pi: ExtensionApi, path: PathBuf) -> Result<()> {
     Ok(())
 }
 
-async fn catalog(config: &Config) -> Result<Vec<ProviderModelInput>> {
+pub(super) async fn catalog(config: &Config) -> Result<Vec<ProviderModelInput>> {
     let empty = Context {
         messages: vec![],
         tools: None,
@@ -125,7 +129,7 @@ async fn status(bridge: &Bridge, ctx: &ExtensionContext, selected: bool) -> std:
     ctx.ui()?.set_status(&"muse".into(), status)?;
     Ok(())
 }
-fn usage(text: &str) -> Option<String> {
+pub(super) fn usage(text: &str) -> Option<String> {
     let percent = |label: &str| {
         text.lines()
             .find_map(|line| line.strip_prefix(label))?

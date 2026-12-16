@@ -2,6 +2,13 @@ use super::*;
 use pi_ai::types::Tool;
 use serde_json::json;
 
+#[test]
+fn muse_plan_percentages_for_footer() {
+    let report =
+        "Tier: Muse Code Everyday Usage\nWindow: 5% used, resets in 4h 48m\nWeekly: 1% used, resets in 4d 14h\n";
+    assert_eq!(registration::usage(report).as_deref(), Some("Muse 5h 5% weekly 1%"));
+}
+
 #[tokio::test]
 async fn muse_mcp_holds_request_until_pi_replies() {
     let tool = Tool::new("echo", "Echo", json!({"type":"object"}));

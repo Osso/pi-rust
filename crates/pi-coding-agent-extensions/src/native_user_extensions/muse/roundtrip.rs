@@ -107,7 +107,8 @@ async fn round_trip(config: Config, mut requests: Option<mpsc::UnboundedReceiver
     assert_eq!(call.name, "probe_echo");
     if let Some(rx) = requests.as_mut() {
         let body = rx.recv().await.unwrap();
-        assert!(body.to_string().contains(PROMPT), "{body}");
+        assert_eq!(body["instructions"], PROMPT);
+        assert_eq!(body["reasoning"]["effort"], "low");
         let tools = body["tools"].as_array().unwrap();
         assert_eq!(tools.len(), 1);
         let namespace = &tools[0];
@@ -120,12 +121,26 @@ async fn round_trip(config: Config, mut requests: Option<mpsc::UnboundedReceiver
             functions[0]["name"].as_str().unwrap()
         );
         assert_eq!(name, "mcp__pi__probe_echo");
-        assert!(!body.to_string().contains("reminder"), "{body}");
+        let developer = body["input"][0]["content"].as_str().unwrap();
+        let sources = developer
+            .split("<system-reminder")
+            .skip(1)
+            .map(|s| s.split_once('>').unwrap().0)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            sources,
+            [" source=\"workspace-identity\"", " source=\"memory-snapshot\""]
+        );
+        assert_eq!(body.to_string().matches("<system-reminder").count(), 2);
         assert_eq!(call.id, "echo7");
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(rx.try_recv().is_err());
     }
-    let result=serde_json::from_value(json!({"role":"toolResult","toolCallId":call.id,"toolName":call.name,"content":[{"type":"text","text":OUTPUT}],"isError":false,"timestamp":2})).unwrap();
+    let result = serde_json::from_value(json!({
+        "role":"toolResult", "toolCallId":call.id, "toolName":call.name,
+        "content":[{"type":"text","text":OUTPUT}], "isError":false, "timestamp":2
+    }))
+    .unwrap();
     context.messages.extend([Message::Assistant(Box::new(first)), result]);
     let final_message = step(context.clone()).result().await.unwrap();
     assert!(
@@ -169,6 +184,10 @@ async fn muse_offline_real_serve() {
     let (url, rx) = fake_meta().await;
     let mut cfg = config(home.path().into());
     cfg.endpoint = Some(url);
+    let models = registration::catalog(&cfg).await.unwrap();
+    assert_eq!(models.len(), 1);
+    assert_eq!(models[0].id, MODEL);
+    assert_eq!(models[0].max_tokens, 4096.0);
     tokio::time::timeout(Duration::from_secs(60), round_trip(cfg, Some(rx)))
         .await
         .unwrap();

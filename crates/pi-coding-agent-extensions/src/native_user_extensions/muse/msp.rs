@@ -86,8 +86,17 @@ fn settings(context: &Context, activation: Value, server: Option<&mcp::Server>) 
         .flatten()
         .map(|tool| format!("mcp__pi__{}", tool.name))
         .collect::<Vec<_>>();
+    let prompt = context
+        .system_prompt
+        .as_ref()
+        .map(|s| s.to_utf8_lossy())
+        .unwrap_or_default();
     let mut settings = json!({"schema_version":1,
-        "run":{"system_prompt":context.system_prompt.as_ref().map(|s|s.to_utf8_lossy()).unwrap_or_default(),"toolset":names,"workflow_trigger_mode":"off","context_usage_message_enabled":false,"context_slimming":{"meta_context_note_enabled":false,"session_identity_enabled":false}},
+        "run":{
+            "system_prompt":prompt,"toolset":names,"workflow_trigger_mode":"off",
+            "context_usage_message_enabled":false,
+            "context_slimming":{"meta_context_note_enabled":false,"session_identity_enabled":false}
+        },
         "skills":{"activation":activation},"context":{"foreign_personal_rules":false,"foreign_personal_skills":false},
         "context_compaction":{"soft_threshold":0.99,"hard_threshold":0.995}});
     for reminder in [
@@ -102,7 +111,11 @@ fn settings(context: &Context, activation: Value, server: Option<&mcp::Server>) 
             json!({"enabled":false});
     }
     if let Some(server) = server {
-        settings["mcp_servers"] = json!({"pi":{"transport":"streamable_http","url":format!("http://{}/mcp",server.addr),"headers":{"Authorization":"${PI_MUSE_MCP_AUTH}"},"mode":"required","tool_timeout_sec":604800,"startup_timeout_sec":30}});
+        settings["mcp_servers"] = json!({"pi":{
+            "transport":"streamable_http", "url":format!("http://{}/mcp",server.addr),
+            "headers":{"Authorization":"${PI_MUSE_MCP_AUTH}"}, "mode":"required",
+            "tool_timeout_sec":604800, "startup_timeout_sec":30
+        }});
     }
     settings
 }
@@ -141,6 +154,9 @@ impl Host {
         if let Some(server) = &server {
             cmd.env("PI_MUSE_MCP_AUTH", format!("Bearer {}", server.token));
         }
+        Self::initialize(cmd, xdg, server).await
+    }
+    async fn initialize(mut cmd: Command, xdg: tempfile::TempDir, server: Option<mcp::Server>) -> Result<Self> {
         let mut child = cmd
             .args([
                 "serve",

@@ -82,7 +82,8 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
 
 - Offline: real `muse serve` against a fake Meta endpoint (`--base-url` or settings overlay).
   Assert that the request carries Pi's prompt, only Pi's tools (exact names), and no
-  reminders; that a tool call that stays open completes with Pi's result in the same turn;
+  reminder agents (only the static `workspace-identity` and `memory-snapshot` sources
+  are allowed in `<system-reminder>` tags); that a tool call that stays open completes with Pi's result in the same turn;
   and that a request with no tools runs with `toolset: []`.
 - Live smoke test (one request on the real plan): a tool round trip returns the tool output.
 

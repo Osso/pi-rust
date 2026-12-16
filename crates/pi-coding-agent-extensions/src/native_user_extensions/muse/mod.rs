@@ -70,6 +70,15 @@ impl Session {
                 )
                 .await?;
         }
+        self.receive(out).await?;
+        self.context = context;
+        self.context
+            .messages
+            .push(Message::Assistant(Box::new(out.message.clone())));
+        self.last_used = Instant::now();
+        Ok(())
+    }
+    async fn receive(&mut self, out: &mut Output) -> Result<()> {
         loop {
             match self.host.next().await? {
                 msp::Event::Call(call) => {
@@ -84,11 +93,6 @@ impl Session {
                 }
             }
         }
-        self.context = context;
-        self.context
-            .messages
-            .push(Message::Assistant(Box::new(out.message.clone())));
-        self.last_used = Instant::now();
         Ok(())
     }
 }
@@ -197,35 +201,38 @@ impl Bridge {
         let mut session = if let Some(session) = cached {
             session
         } else {
-            let mut host = Host::spawn(&self.config, &cwd, &context).await?;
-            let start = host
-                .command(
-                    "session/start",
-                    json!({"workspaceRoot":cwd,"modelId":out.message.model,"approvalMode":"allowAll"}),
-                )
-                .await?;
-            let id = start["session"]["sessionId"]
-                .as_str()
-                .ok_or("missing Muse session id")?
-                .to_owned();
-            Session {
-                host,
-                id,
-                key,
-                cwd,
-                context: Context {
-                    messages: vec![],
-                    tools: None,
-                    system_prompt: None,
-                },
-                pending: None,
-                last_used: Instant::now(),
-            }
+            self.start(key, cwd, &context, &out.message.model).await?
         };
         session.step(context, &options, out).await?;
         if reusable {
             self.park(session);
         }
         Ok(())
+    }
+    async fn start(&self, key: JsString, cwd: PathBuf, context: &Context, model: &str) -> Result<Session> {
+        let mut host = Host::spawn(&self.config, &cwd, context).await?;
+        let start = host
+            .command(
+                "session/start",
+                json!({"workspaceRoot":cwd,"modelId":model,"approvalMode":"allowAll"}),
+            )
+            .await?;
+        let id = start["session"]["sessionId"]
+            .as_str()
+            .ok_or("missing Muse session id")?
+            .to_owned();
+        Ok(Session {
+            host,
+            id,
+            key,
+            cwd,
+            context: Context {
+                messages: vec![],
+                tools: None,
+                system_prompt: None,
+            },
+            pending: None,
+            last_used: Instant::now(),
+        })
     }
 }

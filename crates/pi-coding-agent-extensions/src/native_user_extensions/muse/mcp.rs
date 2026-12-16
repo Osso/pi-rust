@@ -47,22 +47,7 @@ impl Server {
             calls: tx,
         });
         let mut tasks = JoinSet::new();
-        tasks.spawn(async move {
-            let mut connections = JoinSet::new();
-            while let Ok((socket, _)) = listener.accept().await {
-                while connections.try_join_next().is_some() {}
-                let endpoint = endpoint.clone();
-                connections.spawn(async move {
-                    let service = service_fn(move |req| endpoint.clone().handle(req));
-                    if let Err(error) = http1::Builder::new()
-                        .serve_connection(TokioIo::new(socket), service)
-                        .await
-                    {
-                        eprintln!("Muse MCP connection: {error}");
-                    }
-                });
-            }
-        });
+        tasks.spawn(endpoint.serve(listener));
         Ok(Self {
             addr,
             token,
@@ -79,6 +64,29 @@ impl Server {
 }
 
 impl Endpoint {
+    async fn serve(self: Arc<Self>, listener: TcpListener) {
+        let mut connections = JoinSet::new();
+        loop {
+            tokio::select! {
+                accepted = listener.accept() => match accepted {
+                    Ok((socket, _)) => { connections.spawn(self.clone().connect(socket)); }
+                    Err(error) => { eprintln!("Muse MCP listener: {error}"); break; }
+                },
+                Some(result) = connections.join_next(), if !connections.is_empty() => {
+                    if let Err(error) = result { eprintln!("Muse MCP task: {error}"); }
+                }
+            }
+        }
+    }
+    async fn connect(self: Arc<Self>, socket: tokio::net::TcpStream) {
+        let service = service_fn(move |req| self.clone().handle(req));
+        if let Err(error) = http1::Builder::new()
+            .serve_connection(TokioIo::new(socket), service)
+            .await
+        {
+            eprintln!("Muse MCP connection: {error}");
+        }
+    }
     async fn handle(self: Arc<Self>, req: Request<Incoming>) -> Result<Response<Full<Bytes>>> {
         let response = Response::builder();
         if req

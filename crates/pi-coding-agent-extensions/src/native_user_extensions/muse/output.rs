@@ -47,56 +47,58 @@ impl Output {
         Ok(false)
     }
     fn item(&mut self, item: &Value) {
-        let content_index = self.message.content.len();
         match item["kind"].as_str() {
-            Some("agentMessage") => {
-                let text = item["text"].as_str().unwrap_or_default();
-                self.message.content.push(AssistantContent::Text(TextContent::new("")));
-                self.sender.push(Event::TextStart {
-                    content_index,
-                    partial: self.message.clone(),
-                });
-                self.message.content[content_index] = AssistantContent::Text(TextContent::new(text));
-                self.sender.push(Event::TextDelta {
-                    content_index,
-                    delta: text.into(),
-                    partial: self.message.clone(),
-                });
-                self.sender.push(Event::TextEnd {
-                    content_index,
-                    content: text.into(),
-                    partial: self.message.clone(),
-                });
-            }
-            Some("reasoning") => {
-                let summary = item["summary"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
-                    .join("\n\n");
-                self.message
-                    .content
-                    .push(AssistantContent::Thinking(ThinkingContent::new("")));
-                self.sender.push(Event::ThinkingStart {
-                    content_index,
-                    partial: self.message.clone(),
-                });
-                self.message.content[content_index] = AssistantContent::Thinking(ThinkingContent::new(summary.clone()));
-                self.sender.push(Event::ThinkingDelta {
-                    content_index,
-                    delta: summary.clone().into(),
-                    partial: self.message.clone(),
-                });
-                self.sender.push(Event::ThinkingEnd {
-                    content_index,
-                    content: summary.into(),
-                    partial: self.message.clone(),
-                });
-            }
+            Some("agentMessage") => self.text(item["text"].as_str().unwrap_or_default()),
+            Some("reasoning") => self.reasoning(item),
             _ => {}
         }
+    }
+    fn text(&mut self, text: &str) {
+        let content_index = self.message.content.len();
+        self.message.content.push(AssistantContent::Text(TextContent::new("")));
+        self.sender.push(Event::TextStart {
+            content_index,
+            partial: self.message.clone(),
+        });
+        self.message.content[content_index] = AssistantContent::Text(TextContent::new(text));
+        self.sender.push(Event::TextDelta {
+            content_index,
+            delta: text.into(),
+            partial: self.message.clone(),
+        });
+        self.sender.push(Event::TextEnd {
+            content_index,
+            content: text.into(),
+            partial: self.message.clone(),
+        });
+    }
+    fn reasoning(&mut self, item: &Value) {
+        let content_index = self.message.content.len();
+        let summary = item["summary"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        self.message
+            .content
+            .push(AssistantContent::Thinking(ThinkingContent::new("")));
+        self.sender.push(Event::ThinkingStart {
+            content_index,
+            partial: self.message.clone(),
+        });
+        self.message.content[content_index] = AssistantContent::Thinking(ThinkingContent::new(summary.clone()));
+        self.sender.push(Event::ThinkingDelta {
+            content_index,
+            delta: summary.clone().into(),
+            partial: self.message.clone(),
+        });
+        self.sender.push(Event::ThinkingEnd {
+            content_index,
+            content: summary.into(),
+            partial: self.message.clone(),
+        });
     }
     pub fn finish(mut self, result: Result<()>, aborted: bool) {
         let event = match result {
