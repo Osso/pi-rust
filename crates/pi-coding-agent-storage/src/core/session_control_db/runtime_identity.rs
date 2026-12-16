@@ -108,6 +108,12 @@ pub(crate) fn process_identity_is_alive(db: &Connection, identity: &ProcessIdent
 
 // Runtime owners and mailbox claims have no heartbeat of their own.
 fn read_foreign_heartbeat(db: &Connection, identity: &ProcessIdentity) -> Result<bool, ControlDbError> {
+    // All Pi runtimes of a managed project share one keeper PID namespace, so a project worker
+    // sees another namespace only for runtimes of an earlier keeper, which its restart killed.
+    #[cfg(target_os = "linux")]
+    if crate::config::is_project_worker() {
+        return Ok(false);
+    }
     let mut statement = db.prepare(
         "SELECT runtime_instance_id, updated_at FROM runtime_mailbox_listeners WHERE pid = ? AND runtime_instance_id IS NOT NULL",
     )?;

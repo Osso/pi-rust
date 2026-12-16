@@ -133,6 +133,71 @@ fn check_legacy_failure(rpc: &mut RpcProcess) {
     }
 }
 
+/// Run Pi as a project worker in a fresh PID namespace, as a project sandbox restart does.
+/// `skip` processes start first, so each run gets its own PID, as the sandbox's setup does.
+fn spawn_rpc_in_new_pid_namespace(fixture: &Fixture, skip: usize, args: &[&str]) -> RpcProcess {
+    const WORKER: &str = "/opt/pi-project/pi-rust";
+    let mut command = Command::new("bwrap");
+    command
+        .args([
+            "--bind",
+            "/",
+            "/",
+            "--unshare-pid",
+            "--die-with-parent",
+            "--proc",
+            "/proc",
+            "--ro-bind",
+        ])
+        .args([env!("CARGO_BIN_EXE_pi"), WORKER, "--ro-bind"])
+        // A project worker reads its models from the host's project catalog.
+        .arg(fixture.agent_dir.join("models.json"))
+        .args(["/opt/pi-project/models/models.json", "--"])
+        .args([
+            "sh",
+            "-c",
+            &format!("{}\"$@\"; exit $?", "/usr/bin/true; ".repeat(skip)),
+            "sh",
+        ])
+        .arg(WORKER)
+        .args(["--mode", "rpc", "--offline"])
+        .args(args)
+        .env_remove("PI_HEADLESS_TOOL_AUTO_DETACH_MS");
+    spawn_rpc_command(fixture, command)
+}
+
+#[test]
+fn killed_parent_in_another_pid_namespace_recovers_its_running_child() {
+    let fixture = fixture();
+    let (port, requests) = provider();
+    part_4::write_models_with_api_key(&fixture, port);
+    let settings = json!({
+        "agents": {"reader": {"model":"demo/demo-model", "tools":["read", "end_turn"]}},
+        "approvalPreset":"auto-approve", "approvalPolicy":"auto-approve",
+        "disabledExtensions":["claude-memory-enrich", "claude-memory-session-end"]
+    });
+    std::fs::write(fixture.agent_dir.join("settings.json"), settings.to_string()).unwrap();
+    let mut parent = spawn_rpc_in_new_pid_namespace(&fixture, 0, &["--model", "demo/demo-model"]);
+    parent.send(json!({"id":"prompt", "type":"prompt", "message":PARENT}));
+    assert_eq!(parent.response("prompt")["success"], true);
+    parent.wait_for_frame("parent turn", |frame| frame["type"] == "agent_settled");
+    parent.send(json!({"id":"state", "type":"get_state"}));
+    let state = parent.response("state");
+    let session = state["data"]["sessionId"].as_str().unwrap().to_owned();
+    spawn_child(&mut parent, "reader", ALPHA);
+    let (held, _) = requests.recv_timeout(RPC_RESPONSE_TIMEOUT).expect("child request");
+    parent.terminate_and_read_stderr();
+    drop(held);
+
+    let mut reopened =
+        spawn_rpc_in_new_pid_namespace(&fixture, 2, &["--session", &session, "--model", "demo/demo-model"]);
+    let recovered = requests.recv_timeout(RPC_RESPONSE_TIMEOUT);
+    let stderr = reopened.terminate_and_read_stderr();
+    let (_stream, request) =
+        recovered.unwrap_or_else(|error| panic!("child not recovered ({error}); stderr: {stderr}"));
+    assert!(request["messages"].to_string().contains(ALPHA));
+}
+
 #[test]
 fn rpc_reopen_restores_only_the_missing_child_assignment() {
     let fixture = fixture();
