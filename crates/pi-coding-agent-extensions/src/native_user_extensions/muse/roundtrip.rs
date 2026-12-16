@@ -108,15 +108,18 @@ async fn round_trip(config: Config, mut requests: Option<mpsc::UnboundedReceiver
     if let Some(rx) = requests.as_mut() {
         let body = rx.recv().await.unwrap();
         assert!(body.to_string().contains(PROMPT), "{body}");
-        assert_eq!(
-            body["tools"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|t| &t["name"])
-                .collect::<Vec<_>>(),
-            ["mcp__pi__probe_echo"]
+        let tools = body["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 1);
+        let namespace = &tools[0];
+        assert_eq!(namespace["type"], "namespace");
+        let functions = namespace["tools"].as_array().unwrap();
+        assert_eq!(functions.len(), 1);
+        let name = format!(
+            "{}__{}",
+            namespace["name"].as_str().unwrap(),
+            functions[0]["name"].as_str().unwrap()
         );
+        assert_eq!(name, "mcp__pi__probe_echo");
         assert!(!body.to_string().contains("reminder"), "{body}");
         assert_eq!(call.id, "echo7");
         tokio::time::sleep(Duration::from_secs(1)).await;

@@ -41,7 +41,9 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
 - VERIFIED: a private `XDG_CONFIG_HOME` with `muse/settings.json`, plus a symlink
   `muse/auth.json` → `~/.config/muse/auth.json`, keeps the subscription login.
 - VERIFIED: `muse usage` reports `Tier`, a 5h `Window` and `Weekly` (% used and reset time).
-- Not tested on 1.5.0: `muse serve` MSP turn/steer/fork, the raw log, and keeping a tool call
+- VERIFIED: MSP `session/start` and `turn/start` use UUIDv7 `commandId` values. The model
+  request groups MCP functions under namespace `mcp__pi`.
+- Not tested on 1.5.0: `muse serve` MSP steer/fork, the raw log, and keeping a tool call
   open for minutes. Reference implementation (TypeScript, written for 1.4.14):
   `github.com/jkeskikangas/pi-muse-subscription`, scanned copy at
   `/home/osso/Repos/pi-muse-subscription`. Its host tests fail on 1.5.0 only because of the
