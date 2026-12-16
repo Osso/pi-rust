@@ -129,10 +129,7 @@ async fn round_trip(config: Config, mut rx: mpsc::UnboundedReceiver<Value>) {
             .skip(1)
             .map(|s| s.split_once('>').unwrap().0)
             .collect::<Vec<_>>();
-        assert_eq!(
-            sources,
-            [" source=\"workspace-identity\""]
-        );
+        assert_eq!(sources, [" source=\"workspace-identity\""]);
         assert_eq!(body.to_string().matches("<system-reminder").count(), 1);
         assert_eq!(call.id, "echo7");
         tokio::time::sleep(Duration::from_secs(1)).await;
