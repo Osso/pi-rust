@@ -225,11 +225,51 @@ async fn completed_thinking_duration_survives_model_request_end_before_tool_call
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd));
 
             let mut assistant = faux_assistant_message("", Default::default());
-            assistant.content = vec![pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
-                "call-1",
-                "read",
-                JsObject::default(),
-            ))];
+            assistant.content = vec![
+                pi_ai::types::AssistantContent::Thinking(pi_ai::types::ThinkingContent::new("planning")),
+                pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+                    "call-1",
+                    "read",
+                    JsObject::default(),
+                )),
+            ];
+            assistant.usage.reasoning = Some(10.0);
+            assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
+            let message = AgentMessage::Assistant(Box::new(assistant));
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                message: message.clone(),
+            }));
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }));
+
+            let chat = chat_text(&mode);
+            assert!(chat.contains("Thought for 6s · 1.7 tok/s"), "{chat:?}");
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn completed_thinking_omits_rate_without_reasoning() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, _faux, _temp) = build_mode().await;
+            let _events = start(&mode).await;
+            let clock = FakeClock::new(1_000_000.0);
+            clock.install(&mode);
+
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart));
+            clock.advance(6_000.0);
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd));
+
+            let mut assistant = faux_assistant_message("", Default::default());
+            assistant.content = vec![
+                pi_ai::types::AssistantContent::Thinking(pi_ai::types::ThinkingContent::new("planning")),
+                pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+                    "call-1",
+                    "read",
+                    JsObject::default(),
+                )),
+            ];
             assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
             let message = AgentMessage::Assistant(Box::new(assistant));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
@@ -239,6 +279,41 @@ async fn completed_thinking_duration_survives_model_request_end_before_tool_call
 
             let chat = chat_text(&mode);
             assert!(chat.contains("Thought for 6s"), "{chat:?}");
+            assert!(!chat.contains("tok/s"), "{chat:?}");
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn completed_thinking_duration_follows_text_only_final_reply() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _, _faux, _temp) = build_mode().await;
+            let _events = start(&mode).await;
+            let clock = FakeClock::new(1_000_000.0);
+            clock.install(&mode);
+
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestStart));
+            clock.advance(6_000.0);
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd));
+
+            let mut assistant = faux_assistant_message("", Default::default());
+            assistant.content = vec![
+                pi_ai::types::AssistantContent::Thinking(pi_ai::types::ThinkingContent::new("planning")),
+                pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new("Final answer")),
+            ];
+            assistant.usage.reasoning = Some(30.0);
+            let message = AgentMessage::Assistant(Box::new(assistant));
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                message: message.clone(),
+            }));
+            mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }));
+
+            let chat = chat_text(&mode);
+            let answer = chat.find("Final answer").expect("final reply text");
+            let line = chat.find("Thought for 6s · 5.0 tok/s").expect("thinking line");
+            assert!(answer < line, "{chat:?}");
             mode.stop().unwrap();
         })
         .await;
@@ -305,11 +380,14 @@ async fn wait_agent_only_turn_omits_thinking_duration() {
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::ModelRequestEnd));
 
             let mut assistant = faux_assistant_message("", Default::default());
-            assistant.content = vec![pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
-                "wait-1",
-                "wait_agent",
-                JsObject::default(),
-            ))];
+            assistant.content = vec![
+                pi_ai::types::AssistantContent::Thinking(pi_ai::types::ThinkingContent::new("planning")),
+                pi_ai::types::AssistantContent::ToolCall(pi_ai::types::ToolCall::new(
+                    "wait-1",
+                    "wait_agent",
+                    JsObject::default(),
+                )),
+            ];
             assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
             let message = AgentMessage::Assistant(Box::new(assistant));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
@@ -318,7 +396,7 @@ async fn wait_agent_only_turn_omits_thinking_duration() {
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd { message }));
 
             let chat = chat_text(&mode);
-            assert!(!chat.contains("Thought for 6s"), "{chat:?}");
+            assert!(!chat.contains("Thought for"), "{chat:?}");
             mode.stop().unwrap();
         })
         .await;

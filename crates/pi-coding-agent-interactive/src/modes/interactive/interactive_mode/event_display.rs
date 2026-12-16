@@ -368,7 +368,7 @@ impl InteractiveMode {
                 component_value.update_content(assistant.clone());
             }
             self.move_streaming_component_to_chat();
-            self.add_completed_thinking_duration_before_tool_call(&assistant);
+            self.add_completed_thinking_duration(&assistant);
 
             self.complete_streaming_tool_display(&assistant);
             *self.interaction.streaming_component.borrow_mut() = None;

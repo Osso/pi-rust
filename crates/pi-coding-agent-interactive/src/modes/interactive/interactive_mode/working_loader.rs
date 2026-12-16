@@ -500,8 +500,8 @@ impl InteractiveMode {
         self.ui.request_render();
     }
 
-    /// `addCompletedThinkingDurationBeforeToolCall`.
-    pub(super) fn add_completed_thinking_duration_before_tool_call(&self, message: &AssistantMessage) {
+    /// Adds the muted completed-thinking line after an assistant message that had thinking.
+    pub(super) fn add_completed_thinking_duration(&self, message: &AssistantMessage) {
         let elapsed_ms = self
             .interaction
             .thinking_started_at
@@ -512,19 +512,48 @@ impl InteractiveMode {
         let Some(elapsed_ms) = elapsed_ms else {
             return;
         };
-        if elapsed_ms < MIN_VISIBLE_ELAPSED_MS {
+        let Some(line) = format_completed_thinking_line(message, elapsed_ms) else {
             return;
-        }
-        if !message.content.iter().any(
-            |content| matches!(content, pi_ai::types::AssistantContent::ToolCall(call) if call.name != "wait_agent"),
-        ) {
-            return;
-        }
-        let duration = format_elapsed_duration(elapsed_ms);
+        };
         self.chat_container.borrow_mut().add_child(component(Text::new(
-            with_theme(|theme| theme.fg(ThemeColor::Muted, &js_format!("Thought for {}", duration))),
+            with_theme(|theme| theme.fg(ThemeColor::Muted, &line)),
             1,
             0,
         )));
     }
+}
+
+fn format_completed_thinking_line(message: &AssistantMessage, elapsed_ms: f64) -> Option<JsString> {
+    if elapsed_ms < MIN_VISIBLE_ELAPSED_MS {
+        return None;
+    }
+    let had_thinking = message
+        .content
+        .iter()
+        .any(|content| matches!(content, pi_ai::types::AssistantContent::Thinking(_)));
+    if !had_thinking || is_wait_agent_only(message) {
+        return None;
+    }
+    let duration = format_elapsed_duration(elapsed_ms);
+    let Some(reasoning) = message.usage.reasoning.filter(|reasoning| *reasoning > 0.0) else {
+        return Some(js_format!("Thought for {}", duration));
+    };
+    let thinking_seconds = elapsed_ms / 1000.0;
+    let rate = pi_js_compat::number::to_fixed(reasoning / thinking_seconds, 1);
+    Some(js_format!("Thought for {} · {} tok/s", duration, rate))
+}
+
+fn is_wait_agent_only(message: &AssistantMessage) -> bool {
+    let has_wait_agent = message
+        .content
+        .iter()
+        .any(|content| matches!(content, pi_ai::types::AssistantContent::ToolCall(call) if call.name == "wait_agent"));
+    if !has_wait_agent {
+        return false;
+    }
+    message.content.iter().all(|content| match content {
+        pi_ai::types::AssistantContent::Thinking(_) => true,
+        pi_ai::types::AssistantContent::ToolCall(call) => call.name == "wait_agent",
+        _ => false,
+    })
 }
