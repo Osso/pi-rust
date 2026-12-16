@@ -77,7 +77,9 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
    automatically from the scoped or available models. `/model` → Tab → all shows the live catalog.
 10. Out of scope for v1: resuming or forking Muse sessions after abort, branch change or
     restart. A new Muse session starts instead, with the earlier conversation sent as text
-    in a `<conversation_history>` block.
+    in a `<conversation_history>` block. If `agent_end` leaves a tool call open (for example,
+    `end_turn`), close that conversation's Muse host without another model request. Use the
+    same fresh-session history path for the next user message.
 
 ## Tests
 
@@ -85,7 +87,8 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
   Assert that the request carries Pi's prompt, only Pi's tools (exact names), and no
   reminder agents (only the static `workspace-identity` and `memory-snapshot` sources
   are allowed in `<system-reminder>` tags); that a tool call that stays open completes with Pi's result in the same turn;
-  and that a request with no tools runs with `toolset: []`.
+  and that a request with no tools runs with `toolset: []`. After `end_turn`, check for
+  no hidden request and verify the next request includes both history and new user input.
 - Live smoke (one prompt on the real plan): use Pi `--mode json --tools read --model
   muse/muse-spark-1.3` on a temporary text fixture. The `read` result and assistant text must
   equal the fixture. Run this through the CLI, not Cargo's network-isolated test binaries.

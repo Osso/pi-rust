@@ -58,6 +58,7 @@ fn register_usage(pi: ExtensionApi, bridge: Arc<Bridge>) -> Result<()> {
     pi.on_agent_end(move |_, ctx: ExtensionContext| {
         let bridge = bridge.clone();
         Box::pin(async move {
+            bridge.agent_end(&ctx.session_manager()?.get_session_id().into());
             if ctx.model()?.is_some_and(|m| m.provider == "muse") {
                 status(&bridge, &ctx, true).await?;
             }

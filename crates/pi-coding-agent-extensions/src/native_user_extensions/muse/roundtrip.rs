@@ -14,9 +14,9 @@ use tokio::sync::mpsc;
 const MODEL: &str = "muse-spark-1.3";
 const PROMPT: &str = "PI_TEST_SYSTEM. Call probe_echo once. Respond with only its exact output.";
 const OUTPUT: &str = "KIWI-784631";
-fn response(call: bool) -> String {
+fn response(call: bool, name: &str) -> String {
     let item = if call {
-        json!({"type":"function_call","id":"fc_echo","call_id":"echo7","name":"mcp__pi__probe_echo","arguments":"{}","status":"completed"})
+        json!({"type":"function_call","id":"fc_echo","call_id":"echo7","name":format!("mcp__pi__{name}"),"arguments":"{}","status":"completed"})
     } else {
         json!({"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":OUTPUT,"annotations":[]}]})
     };
@@ -63,9 +63,11 @@ async fn fake_meta() -> (String, mpsc::UnboundedReceiver<Value>) {
                         ("application/json",json!({"object":"list","data":[{"id":MODEL,"object":"model","metadata":{"muse-code":{"release_date":"2026-01-01","is_hidden":false,"limit":{"context":1000000,"output":4096}}}}]}).to_string())
                     }else{
                         let request:Value=serde_json::from_slice(&req.into_body().collect().await.unwrap().to_bytes()).unwrap();
-                        let call=request["tools"].as_array().is_some_and(|tools|!tools.is_empty())&&!request.to_string().contains(OUTPUT);
+                        let name=request["tools"][0]["tools"][0]["name"].as_str().unwrap_or_default().to_owned();
+                        let input=request["input"].to_string();
+                        let call=!name.is_empty()&&!input.contains(OUTPUT)&&!input.contains("Next user message");
                         tx.send(request).unwrap();
-                        ("text/event-stream",response(call))
+                        ("text/event-stream",response(call,&name))
                     };
                     Response::builder().header("content-type",mime).body(Full::<Bytes>::from(body))
                 }
@@ -170,6 +172,43 @@ async fn round_trip(config: Config, mut rx: mpsc::UnboundedReceiver<Value>) {
     }
 }
 
+async fn terminal_tool(config: Config, mut rx: mpsc::UnboundedReceiver<Value>) {
+    let cwd = tempfile::tempdir().unwrap();
+    let bridge = Bridge::new(config);
+    let mut opts = SimpleStreamOptions::default();
+    opts.stream.cwd = Some(cwd.path().to_str().unwrap().into());
+    opts.stream.session_id = Some("terminal-session".into());
+    let mut context = Context {
+        system_prompt: Some("Finish this turn.".into()),
+        tools: Some(vec![Tool::new(
+            "end_turn",
+            "Finish",
+            json!({"type":"object","properties":{}}),
+        )]),
+        messages: vec![serde_json::from_value(json!({"role":"user","content":"Stop now.","timestamp":1})).unwrap()],
+    };
+    let first = bridge
+        .stream(MODEL.into(), context.clone(), opts.clone())
+        .result()
+        .await
+        .unwrap();
+    assert!(matches!(first.content.last(),Some(AssistantContent::ToolCall(t)) if t.name=="end_turn"));
+    rx.recv().await.unwrap();
+    context.messages.push(Message::Assistant(Box::new(first)));
+    context.messages.push(serde_json::from_value(json!({"role":"toolResult","toolCallId":"echo7","toolName":"end_turn","content":[{"type":"text","text":"Done"}],"isError":false,"timestamp":2})).unwrap());
+    bridge.agent_end(&"terminal-session".into());
+    assert!(tokio::time::timeout(Duration::from_secs(1), rx.recv()).await.is_err());
+    context
+        .messages
+        .push(serde_json::from_value(json!({"role":"user","content":"Next user message","timestamp":3})).unwrap());
+    let answer = bridge.stream(MODEL.into(), context, opts).result().await.unwrap();
+    let input = rx.recv().await.unwrap()["input"].to_string();
+    assert!(input.contains("Next user message"), "{input}");
+    assert!(input.contains("<conversation_history>") && input.contains("Stop now.") && input.contains("Done"));
+    assert_eq!(answer.stop_reason, pi_ai::types::StopReason::Stop);
+    assert!(rx.try_recv().is_err());
+}
+
 #[tokio::test]
 #[ignore = "requires /opt/pi-tools/bin/muse 1.5.0"]
 async fn muse_offline_real_serve() {
@@ -189,6 +228,12 @@ async fn muse_offline_real_serve() {
     assert_eq!(models[0].id, MODEL);
     assert_eq!(models[0].max_tokens, 4096.0);
     tokio::time::timeout(Duration::from_secs(60), round_trip(cfg, rx))
+        .await
+        .unwrap();
+    let (url, rx) = fake_meta().await;
+    let mut cfg = config(home.path().into());
+    cfg.endpoint = Some(url);
+    tokio::time::timeout(Duration::from_secs(60), terminal_tool(cfg, rx))
         .await
         .unwrap();
 }

@@ -158,6 +158,12 @@ impl Bridge {
         });
         stream
     }
+    fn agent_end(&self, key: &JsString) {
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|s| s.key != *key || s.pending.is_none());
+    }
     fn take(&self, key: &JsString) -> Option<Session> {
         let mut sessions = self.sessions.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let index = sessions.iter().position(|s| s.key == *key)?;
