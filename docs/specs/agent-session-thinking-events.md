@@ -27,7 +27,7 @@ Thinking-level selection starts event dispatch synchronously. See the [module tr
 ## Tests asserting this spec
 
 - `pi-agent-core` `thinking_rates_follow_provider_block_times_and_reasoning_usage` — buffered stream, live and final rates, missing usage.
-- `pi-coding-agent` `indexed_worker_restore_scans_compacted_history_once` — JSONL reload into attach `get_messages`.
+- `pi-coding-agent` `thinking_rates_survive_jsonl_reload_and_attach` — JSONL reload into attach `get_messages`.
 
 - `crates/pi-coding-agent/tests/bundled_commands.rs::effort_thinking_level_ultra_reactivates_proactive` — tests the effort listener, but not the setter's timing.
 - `crates/pi-coding-agent/tests/agent_session_extension_events.rs::thinking_level_listener_starts_inline_and_resumes_after_pending_await`: inline start and suspended future resumes after explicit release.

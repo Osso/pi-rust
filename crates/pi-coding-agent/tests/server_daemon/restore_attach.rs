@@ -2,6 +2,32 @@ use serde_json::json;
 
 use super::{RealDaemonFixture, daemon_data, daemon_event, daemon_request};
 
+#[tokio::test]
+async fn thinking_rates_survive_jsonl_reload_and_attach() {
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("rates");
+    let seed = std::fs::read_to_string(&path).unwrap();
+    let mut entries: Vec<serde_json::Value> = seed.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    let thinking = json!({"type":"thinking","thinking":"plan","tokensPerSecond":4.5,"tokensPerSecondEstimated":false});
+    entries[2]["message"]["content"]
+        .as_array_mut()
+        .unwrap()
+        .insert(0, thinking.clone());
+    entries[2]["message"]["usage"]["reasoning"] = json!(1);
+    let records: String = entries.iter().map(|entry| format!("{entry}\n")).collect();
+    std::fs::write(path, records).unwrap();
+    let (mut server, mut client) = fixture.start().await;
+    let start = json!({"type":"start_session","id":"start","cwd":fixture.path("work"),"resumeSessionId":"rates"});
+    let session = &daemon_data(daemon_request(&mut client, start).await)["session"];
+    let attach = json!({"type":"attach_session","id":"attach","sessionId":"rates","mode":"observe"});
+    let attached = daemon_data(daemon_request(&mut client, attach).await);
+    let rpc = super::daemon_rpc(&mut client, session, json!({"type":"get_messages"})).await;
+    fixture.stop(&mut server).await;
+    let messages = &attached["snapshot"]["get_messages"]["messages"];
+    assert_eq!(messages[1]["content"][0], thinking);
+    assert_eq!(&rpc["response"]["data"]["messages"], messages);
+}
+
 #[cfg(target_os = "linux")]
 fn worker_reads(pid: i32) -> u64 {
     std::fs::read_to_string(format!("/proc/{pid}/task/{pid}/io"))
@@ -21,8 +47,6 @@ async fn measure_compacted_restore(entries: usize) -> u64 {
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let seed = std::fs::read_to_string(&path).unwrap();
     let mut answer: serde_json::Value = serde_json::from_str(seed.lines().nth(2).unwrap()).unwrap();
-    let thinking = json!({"type":"thinking","thinking":"plan","tokensPerSecond":4.5,"tokensPerSecondEstimated":false});
-    answer["message"]["content"] = json!([thinking]);
     answer["id"] = json!("answer");
     answer["parentId"] = json!("cut");
     let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
@@ -57,7 +81,6 @@ async fn measure_compacted_restore(entries: usize) -> u64 {
     let messages = &attached["snapshot"]["get_messages"]["messages"];
     assert_eq!(messages[0]["summary"], "previous conversation");
     assert_eq!(messages[1]["content"], "retained prompt");
-    assert_eq!(messages[2]["content"][0], thinking);
     let state = &attached["snapshot"]["get_state"];
     assert_eq!(state["isStreaming"], false);
     let mode = &state["extensionStatuses"]["multi-agent-mode"];

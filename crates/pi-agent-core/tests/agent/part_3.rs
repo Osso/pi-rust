@@ -171,44 +171,50 @@ async fn prompt_accepts_agent_messages_and_batches() {
     assert_eq!(roles, vec!["user", "assistant", "user", "user", "assistant"]);
 }
 
-#[tokio::test(start_paused = true)]
-async fn thinking_rates_follow_provider_block_times_and_reasoning_usage() {
+async fn stream_timed_thinking(
+    blocks: usize,
+    live: Option<f64>,
+    final_usage: Option<f64>,
+) -> pi_ai::utils::event_stream::AssistantMessageEventStream {
     use pi_ai::types::{DoneReason, ThinkingContent};
     use tokio::time::{Duration, advance};
 
+    let (sender, stream) = create_assistant_message_event_stream();
+    let mut message = assistant(vec![], StopReason::Stop);
+    sender.push(AssistantMessageEvent::Start {
+        partial: message.clone(),
+    });
+    for (content_index, text) in ["a", "bcd"].into_iter().take(blocks).enumerate() {
+        message
+            .content
+            .push(AssistantContent::Thinking(ThinkingContent::new(text)));
+        sender.push(AssistantMessageEvent::ThinkingStart {
+            content_index,
+            partial: message.clone(),
+        });
+        advance(Duration::from_millis([2, 3][content_index])).await;
+        message.usage.reasoning = live;
+        sender.push(AssistantMessageEvent::ThinkingEnd {
+            content_index,
+            content: text.into(),
+            partial: message.clone(),
+        });
+        advance(Duration::from_secs(5)).await;
+    }
+    message.usage.reasoning = final_usage;
+    sender.push(AssistantMessageEvent::Done {
+        reason: DoneReason::Stop,
+        message,
+    });
+    stream
+}
+
+#[tokio::test(start_paused = true)]
+async fn thinking_rates_follow_provider_block_times_and_reasoning_usage() {
     for (blocks, live, final_usage) in [(1, None, Some(12.0)), (2, Some(12.0), Some(12.0)), (1, None, None)] {
         let agent = Agent::new(AgentOptions {
             stream_fn: Some(Arc::new(move |_, _, _| {
-                Box::pin(async move {
-                    let (sender, stream) = create_assistant_message_event_stream();
-                    let mut message = assistant(vec![], StopReason::Stop);
-                    sender.push(AssistantMessageEvent::Start {
-                        partial: message.clone(),
-                    });
-                    for (content_index, text) in ["a", "bcd"].into_iter().take(blocks).enumerate() {
-                        message
-                            .content
-                            .push(AssistantContent::Thinking(ThinkingContent::new(text)));
-                        sender.push(AssistantMessageEvent::ThinkingStart {
-                            content_index,
-                            partial: message.clone(),
-                        });
-                        advance(Duration::from_millis([2, 3][content_index])).await;
-                        message.usage.reasoning = live;
-                        sender.push(AssistantMessageEvent::ThinkingEnd {
-                            content_index,
-                            content: text.into(),
-                            partial: message.clone(),
-                        });
-                        advance(Duration::from_secs(5)).await;
-                    }
-                    message.usage.reasoning = final_usage;
-                    sender.push(AssistantMessageEvent::Done {
-                        reason: DoneReason::Stop,
-                        message,
-                    });
-                    Ok(stream)
-                })
+                Box::pin(async move { Ok(stream_timed_thinking(blocks, live, final_usage).await) })
             })),
             ..Default::default()
         })
