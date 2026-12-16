@@ -174,7 +174,7 @@ impl Host {
     }
     pub async fn command(&mut self, method: &str, mut params: Value) -> Result<Value> {
         if matches!(method, "session/start" | "turn/start") {
-            params["commandId"] = json!(pi_ai::utils::random_uuid::random_uuid()?);
+            params["commandId"] = json!(pi_agent_core::harness::session::uuid::uuidv7());
         }
         self.id += 1;
         self.write(json!({"jsonrpc":"2.0","method":method,"id":self.id,"params":params}))
