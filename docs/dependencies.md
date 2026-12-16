@@ -53,6 +53,7 @@ Shared reason-bearing abort signals replace all direct tokio-util cancellation d
 - `aws-lc-rs = 1.18.2` (exact; already locked) — validates P-256 SPKI keys separately from DER ECDSA-SHA256 signatures for the device listener; ring's verifier combines key and signature errors. Also parses the FCM service-account PKCS#8 RSA key and signs its RS256 OAuth assertion (device push); no JWT crate is added.
 - Device push sends its OAuth and FCM HTTP v1 requests through `pi-ai`'s shared `Fetch` client (`reqwest = 0.13.5`); `pi-coding-agent` gains no HTTP client dependency. Push backoff jitter uses the existing `getrandom` pin, and `Retry-After` parsing reuses `pi_ai::utils::retry_after`.
 - `base64 = 0.22.1` (exact; already locked) — decodes device keys and signatures and encodes fingerprints.
+- `pi-coding-agent-extensions`: `hyper = 1.12.0` (HTTP/1 server), `hyper-util = 0.1.21` (Tokio adapter), `http-body-util = 0.1.5` (JSON bodies) serve Muse's loopback MCP endpoint.
 - `hyper = 1.12.0` (`http1`, `server`, `client` for the project model relay), `hyper-util = 0.1.21` (`tokio`) and `http-body-util = 0.1.5` (exact; already locked through reqwest) — serve the loopback HTTP device listener (`POST /device`), adapt tokio sockets, and cap request bodies at 64 KiB. Enabling hyper's `server` feature adds only the already locked `httpdate`. No web framework.
 - `tempfile = 3.27.0` (exact; promoted from test-only) — atomically replaces `devices.json` using a private sibling file.
 

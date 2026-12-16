@@ -7,6 +7,7 @@ use crate::core::extensions::types::{ExtensionApi, HandlerError};
 
 pub mod claude_bridge;
 pub mod lt_watch;
+pub mod muse;
 pub mod pi_atlas;
 pub mod prompt_url_widget;
 pub mod redraws;
