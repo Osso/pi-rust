@@ -83,7 +83,7 @@ fn config(home: PathBuf) -> Config {
     }
 }
 
-async fn round_trip(config: Config, mut requests: Option<mpsc::UnboundedReceiver<Value>>) {
+async fn round_trip(config: Config, mut rx: mpsc::UnboundedReceiver<Value>) {
     let cwd = tempfile::tempdir().unwrap();
     let bridge = Bridge::new(config);
     let mut opts = pi_ai::request::SimpleStreamOptions::default();
@@ -105,7 +105,7 @@ async fn round_trip(config: Config, mut requests: Option<mpsc::UnboundedReceiver
         panic!("expected Pi call: {}", serde_json::to_string(&first).unwrap())
     };
     assert_eq!(call.name, "probe_echo");
-    if let Some(rx) = requests.as_mut() {
+    {
         let body = rx.recv().await.unwrap();
         assert_eq!(body["instructions"], PROMPT);
         assert_eq!(body["reasoning"]["effort"], "low");
@@ -149,7 +149,7 @@ async fn round_trip(config: Config, mut requests: Option<mpsc::UnboundedReceiver
         serde_json::to_string(&final_message).unwrap()
     );
     println!("{MODEL} probe_echo returned {OUTPUT}");
-    if let Some(mut rx) = requests {
+    {
         let next = rx.recv().await.unwrap();
         assert!(
             next["input"]
@@ -188,16 +188,7 @@ async fn muse_offline_real_serve() {
     assert_eq!(models.len(), 1);
     assert_eq!(models[0].id, MODEL);
     assert_eq!(models[0].max_tokens, 4096.0);
-    tokio::time::timeout(Duration::from_secs(60), round_trip(cfg, Some(rx)))
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
-#[ignore = "uses a real Muse subscription"]
-async fn muse_live_tool_round_trip() {
-    let cfg = config(std::env::var_os("PI_MUSE_TEST_HOME").unwrap().into());
-    tokio::time::timeout(Duration::from_secs(120), round_trip(cfg, None))
+    tokio::time::timeout(Duration::from_secs(60), round_trip(cfg, rx))
         .await
         .unwrap();
 }

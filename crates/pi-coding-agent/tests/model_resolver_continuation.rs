@@ -55,6 +55,28 @@ impl ModelResolverRegistry for StubRuntime {
     }
 }
 
+#[test]
+fn muse_requires_explicit_selection_even_if_only_provider() {
+    let spark = model("muse", "muse-spark-1.3", "Muse Spark", true);
+    let registry = StubRuntime {
+        models: vec![spark.clone()],
+        available: vec![spark.clone()],
+        authenticated: vec!["muse".into()],
+    };
+    assert!(
+        find_initial_model(&Default::default(), &registry)
+            .unwrap()
+            .model
+            .is_none()
+    );
+    let options = FindInitialModelOptions {
+        cli_provider: Some("muse".into()),
+        cli_model: Some("muse-spark-1.3".into()),
+        ..Default::default()
+    };
+    assert_eq!(find_initial_model(&options, &registry).unwrap().model, Some(spark));
+}
+
 #[tokio::test]
 async fn continuing_session_does_not_choose_an_arbitrary_available_model() {
     let available_model = model("opencode-go", "kimi-k2.6", "Kimi K2.6", true);

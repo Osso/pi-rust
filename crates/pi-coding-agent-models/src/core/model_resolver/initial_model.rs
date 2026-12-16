@@ -61,7 +61,10 @@ pub fn find_initial_model(
         return Ok(InitialModelResult::selected(Some(model), DEFAULT_THINKING_LEVEL));
     }
 
-    if let Some(first) = options.scoped_models.first()
+    if let Some(first) = options
+        .scoped_models
+        .iter()
+        .find(|entry| entry.model.provider != "muse")
         && !options.is_continuing
     {
         let thinking_level = first
@@ -128,5 +131,5 @@ fn preferred_available_model(available: &[Model]) -> Option<Model> {
             return Some(found.clone());
         }
     }
-    available.first().cloned()
+    available.iter().find(|model| model.provider != "muse").cloned()
 }

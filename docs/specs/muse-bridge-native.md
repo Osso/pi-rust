@@ -73,7 +73,8 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
 8. Settings: `museBin` (default `~/.local/bin/muse`), `maxSessions`, `idleMinutes`. A project
    must not be able to choose the binary or turn on contributor mode. Read only the user agent
    directory's `muse.json`. `museBin` is absolute. Defaults: 4 sessions, 30 idle minutes.
-9. Scope: manual `/model` choice only. No agent route, no cliproxy entry.
+9. Scope: manual `/model` choice only. No agent route, no cliproxy entry. Do not pick Muse
+   automatically from the scoped or available models. `/model` → Tab → all shows the live catalog.
 10. Out of scope for v1: resuming or forking Muse sessions after abort, branch change or
     restart. A new Muse session starts instead, with the earlier conversation sent as text
     in a `<conversation_history>` block.
@@ -85,7 +86,9 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
   reminder agents (only the static `workspace-identity` and `memory-snapshot` sources
   are allowed in `<system-reminder>` tags); that a tool call that stays open completes with Pi's result in the same turn;
   and that a request with no tools runs with `toolset: []`.
-- Live smoke test (one request on the real plan): a tool round trip returns the tool output.
+- Live smoke (one prompt on the real plan): use Pi `--mode json --tools read --model
+  muse/muse-spark-1.3` on a temporary text fixture. The `read` result and assistant text must
+  equal the fixture. Run this through the CLI, not Cargo's network-isolated test binaries.
 
 ## Risks
 
