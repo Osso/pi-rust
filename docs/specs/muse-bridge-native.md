@@ -99,3 +99,5 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
   use could lead to account suspension. The user accepted this risk.
 - The settings keys used above are not documented and can change in a Muse update.
   `MUSE_NO_AUTO_UPDATE=1` pins the version. Re-run the offline test after each upgrade.
+
+- [x] 2026-12-16: `muse serve` runs with `--preset empty`, which drops the memory-snapshot and workflow-choice context. Muse 1.5.0 has no setting that removes the workspace-identity block. It was probed with `-c` keys, `context_slimming` fields, presets and trust/sandbox flags, so it stays. `muse_offline_real_serve` asserts it is the only `<system-reminder>` source.

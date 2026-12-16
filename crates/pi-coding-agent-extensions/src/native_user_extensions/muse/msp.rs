@@ -164,6 +164,9 @@ impl Host {
                 "off",
                 "--disable-request-user-input",
                 "--trust-workspace",
+                // The empty preset drops Muse's memory snapshot and workflow choice context.
+                "--preset",
+                "empty",
                 "--no-session-log",
             ])
             .stdin(Stdio::piped())

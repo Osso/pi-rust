@@ -131,9 +131,9 @@ async fn round_trip(config: Config, mut rx: mpsc::UnboundedReceiver<Value>) {
             .collect::<Vec<_>>();
         assert_eq!(
             sources,
-            [" source=\"workspace-identity\"", " source=\"memory-snapshot\""]
+            [" source=\"workspace-identity\""]
         );
-        assert_eq!(body.to_string().matches("<system-reminder").count(), 2);
+        assert_eq!(body.to_string().matches("<system-reminder").count(), 1);
         assert_eq!(call.id, "echo7");
         tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(rx.try_recv().is_err());
