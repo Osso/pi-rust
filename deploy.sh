@@ -17,7 +17,8 @@ if [ "$#" -eq 0 ] && [ -e /opt/pi-project/pi-rust ]; then
 fi
 if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
     cd "$(dirname "$0")"
-    cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
+    # Test environments set CARGO_BUILD_JOBS=1; a serial release build takes over 20 minutes.
+    env -u CARGO_BUILD_JOBS cargo build --locked --release --target-dir target -p pi-coding-agent --bin pi
     deploy=$HOME/.deploy${1#--broker}
     mkdir -p "$deploy"
     install -m 755 target/release/pi "$deploy/.pi.tmp"
@@ -30,6 +31,10 @@ if [ "$#" -eq 1 ] && { [ "$1" = --broker ] || [ "$1" = --broker-aso ]; }; then
     echo "Requested deploy of $rev ($sha). The pi-server restart may end this process; the outcome is in $deploy/result.json."
     waited=0
     while [ ! -e "$deploy/result.json" ]; do
+        if [ -e "$deploy/request.json" ] && [ "$waited" -ge 60 ]; then
+            echo "The broker did not take $deploy/request.json within 60s; ask Maintenance to check it" >&2
+            exit 1
+        fi
         if [ "$waited" -ge 1500 ]; then
             echo "No broker result after ${waited}s" >&2
             exit 1
