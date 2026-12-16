@@ -281,7 +281,7 @@ impl AssistantMessageEventSender {
     }
 
     /// Forward an already timed event without measuring queue latency.
-    pub(crate) fn forward(&self, event: AssistantMessageEvent) {
+    pub fn forward(&self, event: AssistantMessageEvent) {
         self.inner.push(event);
     }
 

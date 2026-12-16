@@ -524,7 +524,7 @@ async fn forward_member(
     }
     let mut finished = first.event.as_ref().is_some_and(is_final_event);
     for event in first.starts.into_iter().chain(first.event) {
-        sender.push(event);
+        sender.forward(event);
     }
     loop {
         sender.wait_for_capacity().await;
@@ -537,7 +537,7 @@ async fn forward_member(
             }
         };
         finished = is_final_event(&next);
-        sender.push(next);
+        sender.forward(next);
     }
     if !finished && !signal.is_some_and(AbortSignal::aborted) {
         push_missing_final_event_error(member, sender);
@@ -671,4 +671,47 @@ fn create_error_event(model: &Model, message: JsString, reason: ErrorReason) -> 
 /// `Date.now()`: integer milliseconds.
 fn now_millis() -> f64 {
     pi_ai::request::now_millis() as f64
+}
+
+#[tokio::test]
+async fn pool_preserves_member_thinking_rates_when_draining_buffered_events() {
+    use pi_ai::types::{AssistantContent, DoneReason, ThinkingContent};
+
+    let model = compat::get_model("openai", "gpt-5").unwrap();
+    let (member, input) = create_assistant_message_event_stream();
+    let mut message = AssistantMessage::empty(&model.api, &model.provider, &model.id, 1.0);
+    message
+        .content
+        .push(AssistantContent::Thinking(ThinkingContent::new("plan")));
+    member.push(AssistantMessageEvent::ThinkingStart {
+        content_index: 0,
+        partial: message.clone(),
+    });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    message.usage.reasoning = Some(12.0);
+    member.push(AssistantMessageEvent::ThinkingEnd {
+        content_index: 0,
+        content: "plan".into(),
+        partial: message.clone(),
+    });
+    member.push(AssistantMessageEvent::Done {
+        reason: DoneReason::Stop,
+        message,
+    });
+    let expected = input.result().await.unwrap();
+    let AssistantContent::Thinking(block) = &expected.content[0] else {
+        panic!("missing thinking")
+    };
+    assert!(block.tokens_per_second.is_some());
+    let (pool, mut stream) = create_assistant_message_event_stream();
+    forward_member(&model, input, &pool, None, 0.0).await.unwrap();
+    assert_eq!(stream.result().await.unwrap().content, expected.content);
+    assert!(matches!(
+        stream.next().await,
+        Some(Ok(AssistantMessageEvent::ThinkingStart { .. }))
+    ));
+    let Some(Ok(AssistantMessageEvent::ThinkingEnd { partial, .. })) = stream.next().await else {
+        panic!("missing thinking end")
+    };
+    assert_eq!(partial.content, expected.content);
 }

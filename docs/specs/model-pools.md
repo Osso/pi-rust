@@ -12,6 +12,7 @@ Model pools expose an ordered set of configured provider models as one selectabl
 - [x] Treat a pool as authenticated when at least one member has configured auth; attribute a member response to its pool. AgentSession must also accept that response for idle eligibility and context-overflow recovery, and use the member's API/model when it calculates the idle deadline.
 
 ### Streaming and authentication
+- [x] Preserve each member's [thinking block rates](agent-session-thinking-events.md) on live updates and final messages. Never measure pool queue or drain time (`pool_preserves_member_thinking_rates_when_draining_buffered_events`).
 - [x] After forwarding the first output, pause member reads when the pool reader falls behind. Resume in order without dropping partial events or changing the final result (`pool_stream_does_not_drain_upstream_while_reader_is_stalled`, 2026-12-12).
 - [x] Let callers get the final result without reading intermediate events.
 - [x] When no member has credentials, reject the run with `No API key found for any member of pool <name> (<member providers>).` followed by the usual login help. A credential stored for the synthetic `pool` provider, API key or OAuth, does not count (`pool_without_member_credentials_names_its_members`). Supervisor answer to an ask_questions request, 2026-12-07.
