@@ -584,10 +584,30 @@ fn register_steer_agent_tool(
     Ok(())
 }
 
+fn now_epoch_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("system clock")
+        .as_millis() as i64
+}
+
 fn register_wait_slice_hooks(
     pi: &ExtensionApi,
     registration: &AgentsCoreRegistrationContext,
 ) -> Result<(), HandlerError> {
+    // A run starts the slice too: a reopened session re-runs its restored tool calls, such as
+    // `wait_agent`, before it makes any model request.
+    let started = registration.runtime_handles.latest_model_request_started_at.clone();
+    pi.on_agent_start(move |_event, ctx: crate::core::extensions::types::ExtensionContext| {
+        let started = started.clone();
+        Box::pin(async move {
+            if !ctx.is_child_agent_runtime()? {
+                *started.lock().expect("model request start") = Some(now_epoch_ms());
+            }
+            Ok(None)
+        }) as crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>>
+    })
+    .map_err(HandlerError::from)?;
     let started = registration.runtime_handles.latest_model_request_started_at.clone();
     let wake_listeners = registration.runtime_handles.wait_wake_listeners.clone();
     pi.on_model_request_start(move |_event, ctx: crate::core::extensions::types::ExtensionContext| {
@@ -596,12 +616,7 @@ fn register_wait_slice_hooks(
         Box::pin(async move {
             if !ctx.is_child_agent_runtime()? {
                 wake_listeners.clear_undelivered_steering();
-                *started.lock().expect("model request start") = Some(
-                    std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .expect("system clock")
-                        .as_millis() as i64,
-                );
+                *started.lock().expect("model request start") = Some(now_epoch_ms());
             }
             Ok(None)
         }) as crate::core::extensions::types::BoxFuture<'static, Result<Option<()>, HandlerError>>
