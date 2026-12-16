@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use pi_ai::request::SimpleStreamOptions;
 use pi_ai::types::{AssistantMessageEvent, Context, Model, StopReason, Tool};
-use pi_ai::utils::event_stream::{AssistantMessageEventStream, EventSender, create_assistant_message_event_stream};
+use pi_ai::utils::event_stream::{
+    AssistantMessageEventSender as Sender, AssistantMessageEventStream, create_assistant_message_event_stream,
+};
 use pi_js_compat::callback_error::CallbackError;
 use pi_js_compat::js_json::{self, JsString, JsValue};
 use tokio::sync::mpsc;
@@ -26,7 +28,6 @@ use query_task::QueryTask;
 pub use frames::{executable_path, prompt_content};
 pub(super) use frames::{mcp_response_frame, mcp_result, quota_rejection};
 
-type Sender = EventSender<AssistantMessageEvent, pi_ai::types::AssistantMessage>;
 type SharedUi = Arc<Mutex<Option<Arc<dyn crate::core::extensions::types::ExtensionUiContext>>>>;
 type SharedAccounts = Arc<Mutex<Result<Option<super::account_state::AccountManager>, CallbackError>>>;
 

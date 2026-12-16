@@ -248,19 +248,49 @@ impl<T, R: Clone> EventStream<T, R> {
     }
 }
 
-pub type AssistantMessageEventSender = EventSender<AssistantMessageEvent, AssistantMessage>;
+mod thinking_rates;
+
+#[derive(Clone)]
+pub struct AssistantMessageEventSender {
+    inner: EventSender<AssistantMessageEvent, AssistantMessage>,
+    times: Arc<Mutex<thinking_rates::BlockTimes>>,
+}
 pub type AssistantMessageEventStream = EventStream<AssistantMessageEvent, AssistantMessage>;
 
 // Check between input chunks: one chunk can produce several ordered events.
 const SNAPSHOT_WINDOW: usize = 16;
 
 impl AssistantMessageEventSender {
+    /// Measure before enqueueing: consumers can drain an entire buffered block in one poll.
+    pub fn push(&self, mut event: AssistantMessageEvent) {
+        let mut times = self.times.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        times.annotate(&mut event);
+        self.inner.push(event);
+    }
+
+    pub fn end(&self, mut result: Option<AssistantMessage>) {
+        if let Some(message) = &mut result {
+            let times = self.times.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            times.apply(message);
+        }
+        self.inner.end(result);
+    }
+
+    pub fn fail(&self, failure: StreamFailure) {
+        self.inner.fail(failure);
+    }
+
+    /// Forward an already timed event without measuring queue latency.
+    pub(crate) fn forward(&self, event: AssistantMessageEvent) {
+        self.inner.push(event);
+    }
+
     /// Pause a spawned producer before reading another chunk of cumulative snapshots.
     pub async fn wait_for_capacity(&self) {
         loop {
-            let changed = self.shared.changed.notified();
+            let changed = self.inner.shared.changed.notified();
             {
-                let state = self.shared.lock();
+                let state = self.inner.shared.lock();
                 if !state.paced || state.done || state.result_waiters > 0 || state.queue.len() < SNAPSHOT_WINDOW {
                     return;
                 }
@@ -282,13 +312,13 @@ impl AssistantMessageEventStream {
 /// Synchronous producers and callers driving a parser inline must not wait on themselves.
 pub fn paced_assistant_message_event_stream() -> (AssistantMessageEventSender, AssistantMessageEventStream) {
     let pair = create_assistant_message_event_stream();
-    pair.0.shared.lock().paced = true;
+    pair.0.inner.shared.lock().paced = true;
     pair
 }
 
 /// `createAssistantMessageEventStream()`: completes on `done`/`error` with the carried message.
 pub fn create_assistant_message_event_stream() -> (AssistantMessageEventSender, AssistantMessageEventStream) {
-    event_stream(
+    let (inner, stream) = event_stream(
         |event: &AssistantMessageEvent| {
             matches!(
                 event,
@@ -300,5 +330,12 @@ pub fn create_assistant_message_event_stream() -> (AssistantMessageEventSender, 
             AssistantMessageEvent::Error { error, .. } => error.clone(),
             _ => unreachable!("completion check admits only done and error events"),
         },
+    );
+    (
+        AssistantMessageEventSender {
+            inner,
+            times: Default::default(),
+        },
+        stream,
     )
 }

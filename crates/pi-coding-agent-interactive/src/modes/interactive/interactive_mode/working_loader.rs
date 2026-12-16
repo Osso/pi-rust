@@ -527,20 +527,24 @@ fn format_completed_thinking_line(message: &AssistantMessage, elapsed_ms: f64) -
     if elapsed_ms < MIN_VISIBLE_ELAPSED_MS {
         return None;
     }
-    let had_thinking = message
+    let mut blocks = message
         .content
         .iter()
-        .any(|content| matches!(content, pi_ai::types::AssistantContent::Thinking(_)));
-    if !had_thinking || is_wait_agent_only(message) {
+        .filter_map(|content| match content {
+            pi_ai::types::AssistantContent::Thinking(block) => Some(block),
+            _ => None,
+        })
+        .peekable();
+    blocks.peek()?;
+    if is_wait_agent_only(message) {
         return None;
     }
     let duration = format_elapsed_duration(elapsed_ms);
-    let Some(reasoning) = message.usage.reasoning.filter(|reasoning| *reasoning > 0.0) else {
-        return Some(js_format!("Thought for {}", duration));
-    };
-    let thinking_seconds = elapsed_ms / 1000.0;
-    let rate = pi_js_compat::number::to_fixed(reasoning / thinking_seconds, 1);
-    Some(js_format!("Thought for {} · {} tok/s", duration, rate))
+    let mut line = js_format!("Thought for {}", duration);
+    for rate in blocks.filter_map(|block| block.tokens_per_second) {
+        line.push_str(js_format!(" · {} tok/s", pi_js_compat::number::to_fixed(rate, 1)));
+    }
+    Some(line)
 }
 
 fn is_wait_agent_only(message: &AssistantMessage) -> bool {

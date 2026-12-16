@@ -41,7 +41,7 @@ async fn forward_stream(
         match event {
             Ok(event) => {
                 sender.wait_for_capacity().await;
-                sender.push(event);
+                sender.forward(event);
             }
             Err(failure) => {
                 let error = CallbackError::from_error(failure.message().clone(), failure);

@@ -171,6 +171,100 @@ async fn prompt_accepts_agent_messages_and_batches() {
     assert_eq!(roles, vec!["user", "assistant", "user", "user", "assistant"]);
 }
 
+#[tokio::test(start_paused = true)]
+async fn thinking_rates_follow_provider_block_times_and_reasoning_usage() {
+    use pi_ai::types::{DoneReason, ThinkingContent};
+    use tokio::time::{Duration, advance};
+
+    for (blocks, live, final_usage) in [(1, None, Some(12.0)), (2, Some(12.0), Some(12.0)), (1, None, None)] {
+        let agent = Agent::new(AgentOptions {
+            stream_fn: Some(Arc::new(move |_, _, _| {
+                Box::pin(async move {
+                    let (sender, stream) = create_assistant_message_event_stream();
+                    let mut message = assistant(vec![], StopReason::Stop);
+                    sender.push(AssistantMessageEvent::Start {
+                        partial: message.clone(),
+                    });
+                    for (content_index, text) in ["a", "bcd"].into_iter().take(blocks).enumerate() {
+                        message
+                            .content
+                            .push(AssistantContent::Thinking(ThinkingContent::new(text)));
+                        sender.push(AssistantMessageEvent::ThinkingStart {
+                            content_index,
+                            partial: message.clone(),
+                        });
+                        advance(Duration::from_millis([2, 3][content_index])).await;
+                        message.usage.reasoning = live;
+                        sender.push(AssistantMessageEvent::ThinkingEnd {
+                            content_index,
+                            content: text.into(),
+                            partial: message.clone(),
+                        });
+                        advance(Duration::from_secs(5)).await;
+                    }
+                    message.usage.reasoning = final_usage;
+                    sender.push(AssistantMessageEvent::Done {
+                        reason: DoneReason::Stop,
+                        message,
+                    });
+                    Ok(stream)
+                })
+            })),
+            ..Default::default()
+        })
+        .unwrap();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        agent.subscribe(message_listener(events.clone()));
+        agent.prompt("hello").await.unwrap();
+        let events = events.lock().unwrap();
+        let updates: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::MessageUpdate {
+                    message: AgentMessage::Assistant(message),
+                    assistant_message_event,
+                } => {
+                    let AssistantMessageEvent::ThinkingEnd { partial, .. } = assistant_message_event.as_ref() else {
+                        return None;
+                    };
+                    assert_eq!(message.content, partial.content);
+                    Some(json!(message.content))
+                }
+                _ => None,
+            })
+            .collect();
+        let ended = events
+            .iter()
+            .find_map(|event| match event {
+                AgentEvent::MessageEnd {
+                    message: AgentMessage::Assistant(message),
+                } => Some(json!(message.content)),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(updates.len(), blocks);
+        if live.is_none() {
+            assert_eq!(updates[0], json!([{"type":"thinking","thinking":"a"}]));
+        } else {
+            assert_eq!(updates[1], ended);
+        }
+        match (blocks, final_usage) {
+            (_, None) => assert_eq!(ended, updates[0]),
+            (1, _) => assert_eq!(
+                ended,
+                json!([{"type":"thinking","thinking":"a","tokensPerSecond":6000.0,"tokensPerSecondEstimated":false}])
+            ),
+            _ => assert_eq!(
+                ended,
+                json!([
+                    {"type":"thinking","thinking":"a","tokensPerSecond":1500.0,"tokensPerSecondEstimated":true},
+                    {"type":"thinking","thinking":"bcd","tokensPerSecond":3000.0,"tokensPerSecondEstimated":true}
+                ])
+            ),
+        }
+    }
+}
+
 #[tokio::test]
 async fn steering_waits_for_a_thinking_block_and_replays_its_completed_content() {
     use pi_ai::types::ThinkingContent;

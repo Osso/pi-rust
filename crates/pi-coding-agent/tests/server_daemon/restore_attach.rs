@@ -21,6 +21,8 @@ async fn measure_compacted_restore(entries: usize) -> u64 {
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
     let seed = std::fs::read_to_string(&path).unwrap();
     let mut answer: serde_json::Value = serde_json::from_str(seed.lines().nth(2).unwrap()).unwrap();
+    let thinking = json!({"type":"thinking","thinking":"plan","tokensPerSecond":4.5,"tokensPerSecondEstimated":false});
+    answer["message"]["content"] = json!([thinking]);
     answer["id"] = json!("answer");
     answer["parentId"] = json!("cut");
     let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
@@ -55,6 +57,7 @@ async fn measure_compacted_restore(entries: usize) -> u64 {
     let messages = &attached["snapshot"]["get_messages"]["messages"];
     assert_eq!(messages[0]["summary"], "previous conversation");
     assert_eq!(messages[1]["content"], "retained prompt");
+    assert_eq!(messages[2]["content"][0], thinking);
     let state = &attached["snapshot"]["get_state"];
     assert_eq!(state["isStreaming"], false);
     let mode = &state["extensionStatuses"]["multi-agent-mode"];

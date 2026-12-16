@@ -77,6 +77,13 @@ impl TextContent {
 pub struct ThinkingContent {
     pub r#type: ThinkingTag,
     pub thinking: JsString,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "js_number::serialize_option"
+    )]
+    pub tokens_per_second: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tokens_per_second_estimated: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking_signature: Option<String>,
     /// The thinking was redacted; the opaque payload is in `thinking_signature`.
@@ -95,6 +102,8 @@ impl ThinkingContent {
         Self {
             r#type: ThinkingTag::Tag,
             thinking: thinking.into(),
+            tokens_per_second: None,
+            tokens_per_second_estimated: None,
             thinking_signature: None,
             redacted: None,
             index: None,

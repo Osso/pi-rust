@@ -162,11 +162,8 @@ fn retains_full_kept_messages_over_the_removed_byte_cap() {
         role: AssistantRole::Tag,
         content: vec![
             AssistantContent::Thinking(pi_ai::types::ThinkingContent {
-                r#type: pi_ai::types::ThinkingTag::Tag,
-                thinking: JsString::from(big_thinking),
                 thinking_signature: Some("sig".to_owned()),
-                redacted: None,
-                index: None,
+                ..pi_ai::types::ThinkingContent::new(big_thinking)
             }),
             AssistantContent::Text(TextContent::new("")),
             AssistantContent::ToolCall(pi_ai::types::ToolCall::new(

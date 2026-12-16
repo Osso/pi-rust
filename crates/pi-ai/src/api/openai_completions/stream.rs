@@ -376,11 +376,8 @@ fn ensure_thinking_block(
         return index;
     }
     output.content.push(AssistantContent::Thinking(ThinkingContent {
-        r#type: crate::types::ThinkingTag::Tag,
-        thinking: String::new().into(),
         thinking_signature: Some(signature.to_owned()),
-        redacted: None,
-        index: None,
+        ..ThinkingContent::new("")
     }));
     let index = output.content.len() - 1;
     *thinking_block = Some(index);

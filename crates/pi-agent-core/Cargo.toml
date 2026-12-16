@@ -24,7 +24,7 @@ serde_yaml_ng = "=0.10.0"
 [dev-dependencies]
 serde_json = { version = "=1.0.157", features = ["preserve_order"] }
 tempfile = "=3.27.0"
-tokio = { version = "=1.53.3", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "=1.53.3", features = ["fs", "io-util", "macros", "process", "rt-multi-thread", "sync", "test-util", "time"] }
 
 [lints]
 workspace = true

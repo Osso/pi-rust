@@ -233,7 +233,11 @@ async fn completed_thinking_duration_survives_model_request_end_before_tool_call
                     JsObject::default(),
                 )),
             ];
-            assistant.usage.reasoning = Some(10.0);
+            let pi_ai::types::AssistantContent::Thinking(block) = &mut assistant.content[0] else {
+                unreachable!()
+            };
+            block.tokens_per_second = Some(1.66);
+            block.tokens_per_second_estimated = Some(false);
             assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
             let message = AgentMessage::Assistant(Box::new(assistant));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
@@ -249,7 +253,7 @@ async fn completed_thinking_duration_survives_model_request_end_before_tool_call
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn completed_thinking_omits_rate_without_reasoning() {
+async fn completed_thinking_omits_rate_without_block_measurement() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let (mode, _, _faux, _temp) = build_mode().await;
@@ -270,6 +274,7 @@ async fn completed_thinking_omits_rate_without_reasoning() {
                     JsObject::default(),
                 )),
             ];
+            assistant.usage.reasoning = Some(30.0);
             assistant.stop_reason = pi_ai::types::StopReason::ToolUse;
             let message = AgentMessage::Assistant(Box::new(assistant));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
@@ -303,7 +308,11 @@ async fn completed_thinking_duration_follows_text_only_final_reply() {
                 pi_ai::types::AssistantContent::Thinking(pi_ai::types::ThinkingContent::new("planning")),
                 pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new("Final answer")),
             ];
-            assistant.usage.reasoning = Some(30.0);
+            let pi_ai::types::AssistantContent::Thinking(block) = &mut assistant.content[0] else {
+                unreachable!()
+            };
+            block.tokens_per_second = Some(5.0);
+            block.tokens_per_second_estimated = Some(false);
             let message = AgentMessage::Assistant(Box::new(assistant));
             mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
                 message: message.clone(),

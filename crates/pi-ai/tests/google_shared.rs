@@ -88,11 +88,8 @@ fn text_block(text: &str, signature: Option<&str>) -> AssistantContent {
 
 fn thinking_block(thinking: &str, signature: Option<&str>) -> AssistantContent {
     AssistantContent::Thinking(ThinkingContent {
-        r#type: Default::default(),
-        thinking: thinking.into(),
         thinking_signature: signature.map(str::to_owned),
-        redacted: None,
-        index: None,
+        ..ThinkingContent::new(thinking)
     })
 }
 

@@ -2,8 +2,7 @@
 
 use pi_ai::types::{
     AssistantContent, AssistantMessage, AssistantRole, Message, StopReason, TextContent, TextOrImageContent,
-    ThinkingContent, ThinkingTag, ToolCall, ToolResultMessage, ToolResultRole, Usage, UserContent, UserMessage,
-    UserRole,
+    ThinkingContent, ToolCall, ToolResultMessage, ToolResultRole, Usage, UserContent, UserMessage, UserRole,
 };
 use pi_coding_agent::core::compaction::{serialize_conversation, strip_file_operations};
 use pi_js_compat::js_json::JsString;
@@ -124,19 +123,10 @@ fn keeps_short_tool_results_intact() {
 #[test]
 fn keeps_signed_narration_and_omits_private_thinking() {
     let result = serialize_conversation(&[assistant(vec![
+        AssistantContent::Thinking(ThinkingContent::new("private chain of thought")),
         AssistantContent::Thinking(ThinkingContent {
-            r#type: ThinkingTag::Tag,
-            thinking: JsString::from("private chain of thought"),
-            thinking_signature: None,
-            redacted: None,
-            index: None,
-        }),
-        AssistantContent::Thinking(ThinkingContent {
-            r#type: ThinkingTag::Tag,
-            thinking: JsString::from("signed public narration"),
             thinking_signature: Some("Eg0KC0IJbmFycmF0aW9u".to_owned()),
-            redacted: None,
-            index: None,
+            ..ThinkingContent::new("signed public narration")
         }),
     ])]);
 
