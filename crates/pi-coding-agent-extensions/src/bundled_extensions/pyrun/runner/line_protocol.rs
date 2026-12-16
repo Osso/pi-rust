@@ -10,7 +10,7 @@ pub(in super::super) fn is_final_result(value: &Value) -> bool {
 }
 
 enum PyrunLineAction {
-    Pi(Option<PyrunPiRequestHandler>, JsString, Value),
+    Pi(Option<PyrunPiRequestHandler>, Value, PiRequest),
     Progress(Option<PyrunAsyncProgressCallback>, Value),
     Complete(Box<Result<CanonicalPyrunEvalResult, PyrunRunnerError>>),
 }
@@ -44,13 +44,18 @@ fn find_pyrun_line_action(
     }
     if message_type == "pi_request" {
         let handler = state.pending[index].on_pi_request.clone();
+        let Some(id) = parsed.get("id").cloned() else {
+            return Some(PyrunLineAction::Complete(Box::new(Err(PyrunRunnerError::new(
+                "pyrun-jsonl pi_request has no id",
+            )))));
+        };
         let method = parsed
             .get("method")
             .and_then(Value::as_string)
             .cloned()
             .unwrap_or_default();
         let params = parsed.get("params").cloned().unwrap_or(Value::Null);
-        return Some(PyrunLineAction::Pi(handler, method, params));
+        return Some(PyrunLineAction::Pi(handler, id, PiRequest { method, params }));
     }
     Some(PyrunLineAction::Progress(
         state.pending[index].on_progress.clone(),
@@ -94,8 +99,8 @@ async fn apply_pyrun_line_action(
     request_id: u64,
 ) {
     match action {
-        PyrunLineAction::Pi(handler, method, params) => {
-            spawn_pyrun_pi_response(Arc::clone(stdin), handler, PiRequest { method, params });
+        PyrunLineAction::Pi(handler, id, request) => {
+            spawn_pyrun_pi_response(Arc::clone(stdin), handler, id, request);
         }
         PyrunLineAction::Progress(callback, raw) => {
             if let Some(callback) = callback {
@@ -130,6 +135,7 @@ fn reject_request_and_continue(state: Arc<Mutex<RunnerState>>, request_id: u64, 
 fn spawn_pyrun_pi_response(
     stdin: Arc<AsyncMutex<RunnerInput>>,
     handler: Option<PyrunPiRequestHandler>,
+    id: Value,
     request: PiRequest,
 ) {
     tokio::spawn(async move {
@@ -137,7 +143,7 @@ fn spawn_pyrun_pi_response(
             Some(handler) => handler(request).await,
             None => Ok(None),
         };
-        let payload = pyrun_pi_response_value(response);
+        let payload = pyrun_pi_response_value(id, response);
         let mut stdin = stdin.lock().await;
         let payload = js_json::stringify_lossless(&payload);
         let write_result = async {
@@ -151,10 +157,12 @@ fn spawn_pyrun_pi_response(
     });
 }
 
-fn pyrun_pi_response_value(response: Result<Option<Value>, HandlerError>) -> Value {
+/// Builds the reply line for one `pi_request`; `id` echoes the request id so concurrent
+/// Python callers can match replies that arrive out of order.
+pub(in super::super) fn pyrun_pi_response_value(id: Value, response: Result<Option<Value>, HandlerError>) -> Value {
     match response {
-        Ok(Some(result)) => pi_js_compat::js_json!({"result": result}),
-        Ok(None) => Value::Object(JsObject::new()),
-        Err(error) => pi_js_compat::js_json!({"error": error.message}),
+        Ok(Some(result)) => pi_js_compat::js_json!({"id": id, "result": result}),
+        Ok(None) => pi_js_compat::js_json!({"id": id}),
+        Err(error) => pi_js_compat::js_json!({"error": error.message, "id": id}),
     }
 }

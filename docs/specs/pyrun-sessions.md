@@ -30,6 +30,7 @@ A named Pyrun evaluation keeps Python context for a Pi session, `session_id` and
 - [x] Preserve omitted fields, explicit JSON `null`, JavaScript number formatting and final-result key order across runner and proxy messages.
 - [x] Send the evaluation cwd on each session request and relay progress messages and Pi bridge requests over the same connection.
 - [x] Return explicit `null` as a handled Pi result, omit `result` for an unhandled request, and return bridge errors as error replies.
+- [x] Every `pi_request` carries an `id`, and its reply echoes that `id`, on the runner stdio and on the session-proxy connection. Replies may arrive in any order; the proxy routes each one to its waiting request by `id`. A runner `pi_request` without an `id` fails the evaluation. pyrun-jsonl lets several threads in one evaluation call `pi.*` at the same time and gives each thread its own reply (user decision 2026-12-15; `pyrun_session_proxy::named_session_routes_concurrent_pi_bridge_replies_by_id`). (Bug fix: replies were matched by line order, so concurrent `pi.tools.call` from a thread pool hung or returned another thread's result.)
 - [x] Keep runner startup serialized and share one proxy startup among concurrent ensures.
 
 ### Detached evaluation

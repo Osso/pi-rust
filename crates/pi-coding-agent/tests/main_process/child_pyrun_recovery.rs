@@ -105,7 +105,7 @@ request = json.loads(sys.stdin.readline())
 with open('launch-count','a') as count:
     print(os.getpid(), file=count)
 params = {'name':'ask_questions', 'params':{'blocking':True,'questions':[{'question':'Private bridge probe?'}]}}
-print(json.dumps({'type':'pi_request','method':'tools.call','params':params}), flush=True)
+print(json.dumps({'type':'pi_request','id':1,'method':'tools.call','params':params}), flush=True)
 reply = sys.stdin.readline() if select.select([sys.stdin], [], [], 6)[0] else 'no reply'
 pathlib.Path('bridge-reply').write_text(reply)
 print(json.dumps({'type':'completed','executed':request['code'],'value':reply}), flush=True)
@@ -133,7 +133,7 @@ print(json.dumps({'type':'completed','executed':request['code'],'value':reply}),
     let response: Value = serde_json::from_str(&reply).expect("original bridge caller received no reply");
     assert_eq!(
         response,
-        json!({"error":"Pi bridge worker exited before replying; outcome unknown. The operation may have taken effect."})
+        json!({"error":"Pi bridge worker exited before replying; outcome unknown. The operation may have taken effect.","id":1})
     );
 }
 

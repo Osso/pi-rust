@@ -311,7 +311,7 @@ for line in sys.stdin:
     }
 
     async fn bridge_reply(session: &AgentSession, method: &str, params: JsValue) -> JsValue {
-        let bridge_request = json!({"type": "pi_request", "method": method, "params": params});
+        let bridge_request = json!({"type": "pi_request", "id": 1, "method": method, "params": params});
         let code = json::stringify_lossless(&bridge_request);
         let result = session
             .call_active_tool(
@@ -349,7 +349,10 @@ for line in sys.stdin:
                 .await
             );
             let after = bridge_reply(&session, "messages.last", JsValue::Null).await;
-            assert_eq!(after, json!({"error": "Multi-agent Pi request handler is disposed"}));
+            assert_eq!(
+                after,
+                json!({"error": "Multi-agent Pi request handler is disposed", "id": 1})
+            );
         });
     }
 
@@ -380,7 +383,7 @@ for line in sys.stdin:
             )
             .await;
             assert_eq!(*args_seen.lock().unwrap(), [JsString::from("a real effect")]);
-            assert_eq!(reply, json!({}));
+            assert_eq!(reply, json!({"id": 1}));
         });
     }
 }

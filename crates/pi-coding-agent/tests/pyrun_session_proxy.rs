@@ -227,7 +227,7 @@ import json, sys
 for line in sys.stdin:
     request = json.loads(line)
     print(json.dumps({"type":"console","text":"progress"}), flush=True)
-    print(json.dumps({"type":"pi_request","method":"echo","params":{"x":1}}), flush=True)
+    print(json.dumps({"type":"pi_request","id":1,"method":"echo","params":{"x":1}}), flush=True)
     reply = json.loads(sys.stdin.readline())
     print(json.dumps({"type":"completed","value":reply}), flush=True)
 "#,
@@ -249,10 +249,45 @@ for line in sys.stdin:
         .evaluate(params("bridge", Some("work")), Some(callback), None, Some(handler))
         .await
         .unwrap();
-    assert_eq!(result.value, Some(json!({"result":{"ok":true}})));
+    assert_eq!(result.value, Some(json!({"id":1,"result":{"ok":true}})));
     assert_eq!(
         updates.lock().unwrap().as_slice(),
         &[json!({"type":"console","text":"progress"})]
+    );
+}
+
+#[tokio::test]
+async fn named_session_routes_concurrent_pi_bridge_replies_by_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let runner = write_runner(
+        directory.path(),
+        r#"
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    for n in (1, 2, 3):
+        print(json.dumps({"type":"pi_request","id":n,"method":"echo","params":{"n":n}}), flush=True)
+    replies = [json.loads(sys.stdin.readline()) for _ in range(3)]
+    print(json.dumps({"type":"completed","value":{"order":[r["id"] for r in replies],"byId":{str(r["id"]):r["result"] for r in replies}}}), flush=True)
+"#,
+    );
+    let socket = ensure_proxy(target(&directory, &runner), None).await;
+    let client = session_client(socket, &directory);
+    let handler = Arc::new(|request: PiRequest| {
+        let n = request.params["n"].as_f64().unwrap();
+        Box::pin(async move {
+            // Later requests answer first, so replies arrive out of request order.
+            tokio::time::sleep(Duration::from_millis(((4.0 - n) * 150.0) as u64)).await;
+            Ok(Some(json!({"n": n})))
+        }) as BoxFuture<'static, Result<Option<Value>, pi_coding_agent::core::extensions::types::HandlerError>>
+    });
+    let result = client
+        .evaluate(params("bridge", Some("work")), None, None, Some(handler))
+        .await
+        .unwrap();
+    assert_eq!(
+        result.value,
+        Some(json!({"order":[3,2,1],"byId":{"1":{"n":1},"2":{"n":2},"3":{"n":3}}}))
     );
 }
 

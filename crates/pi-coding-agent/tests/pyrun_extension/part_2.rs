@@ -328,9 +328,9 @@ async fn pi_request_undefined_and_null_results_match_typescript_wire_format() {
         r#"
 import json, sys
 sys.stdin.readline()
-print(json.dumps({"type": "pi_request", "method": "first", "params": {}}), flush=True)
+print(json.dumps({"type": "pi_request", "id": 1, "method": "first", "params": {}}), flush=True)
 first = json.loads(sys.stdin.readline())
-print(json.dumps({"type": "pi_request", "method": "second", "params": {}}), flush=True)
+print(json.dumps({"type": "pi_request", "id": 2, "method": "second", "params": {}}), flush=True)
 second = json.loads(sys.stdin.readline())
 print(json.dumps({"type": "completed", "executed": "x", "value": {"first": first, "second": second}}), flush=True)
 "#,
@@ -351,7 +351,7 @@ print(json.dumps({"type": "completed", "executed": "x", "value": {"first": first
     let result = runner.evaluate(params("x"), None, None, Some(handler)).await.unwrap();
     assert_eq!(
         result.value,
-        Some(json!({"first": {}, "second": {"result": null}})),
+        Some(json!({"first": {"id": 1}, "second": {"id": 2, "result": null}})),
         "undefined omits the result key; null keeps it"
     );
 }

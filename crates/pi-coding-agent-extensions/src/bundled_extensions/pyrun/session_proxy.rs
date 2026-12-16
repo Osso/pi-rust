@@ -20,11 +20,12 @@ use crate::utils::paths::node_dirname;
 use pi_js_compat::abort::{AbortController, AbortSignal};
 use pi_js_compat::js_format;
 use pi_js_compat::js_json;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue as Value};
+use pi_js_compat::js_json::{JsString, JsValue as Value};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 use crate::core::extensions::types::HandlerError;
@@ -33,7 +34,7 @@ use crate::core::runtime_process::ProcessIdentity;
 use super::runner::{
     CanonicalPyrunEvalParams, CanonicalPyrunEvalResult, CanonicalPyrunProgressUpdate, PiRequest,
     PyrunAsyncProgressCallback, PyrunPiRequestHandler, PyrunRunnerClient, PyrunRunnerError, PyrunRunnerOptions,
-    is_final_result, pyrun_session_busy_error,
+    is_final_result, pyrun_pi_response_value, pyrun_session_busy_error,
 };
 
 mod client;
@@ -333,7 +334,8 @@ async fn serve_pyrun_connection(
     let disconnect = spawn_pyrun_disconnect_watcher(socket_fd, abort.clone());
     let (request, lines) = read_pyrun_session_request(reader).await?;
     *owner.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = request.owner;
-    let reply_lines = Arc::new(tokio::sync::Mutex::new(lines));
+    let bridge_replies = SharedBridgeReplies::default();
+    let reply_reader = spawn_bridge_reply_reader(lines, Arc::clone(&bridge_replies));
     let writer = Arc::new(tokio::sync::Mutex::new(writer));
     let reply = evaluate_pyrun_session_request(
         &pythons,
@@ -341,11 +343,12 @@ async fn serve_pyrun_connection(
         request.params,
         request.cwd,
         Arc::clone(&writer),
-        reply_lines,
+        bridge_replies,
         abort.signal(),
     )
     .await;
     disconnect.abort();
+    reply_reader.abort();
     let value = match reply {
         Ok(result) => js_json::to_value(&result).map_err(|error| JsString::from(error.to_string()))?,
         Err(error) => json!({"error": error, "type": "proxy_error"}).into(),
@@ -360,10 +363,10 @@ async fn evaluate_pyrun_session_request(
     params: CanonicalPyrunEvalParams,
     cwd: JsString,
     writer: SharedWriter,
-    reply_lines: Arc<tokio::sync::Mutex<BufReader<OwnedReadHalf>>>,
+    bridge_replies: SharedBridgeReplies,
     signal: AbortSignal,
 ) -> Result<CanonicalPyrunEvalResult, JsString> {
-    let pi_reply = create_pyrun_session_pi_relay(writer.clone(), reply_lines);
+    let pi_reply = create_pyrun_session_pi_relay(writer.clone(), bridge_replies);
     let progress = create_pyrun_session_progress_relay(writer);
     let session_id = params.session_id.clone().unwrap_or_default();
     let session_key = pyrun_session_key(&params, &cwd);
@@ -465,40 +468,104 @@ struct SessionRequest {
     params: CanonicalPyrunEvalParams,
 }
 
-fn create_pyrun_session_pi_relay(
-    writer: SharedWriter,
-    reply_lines: Arc<tokio::sync::Mutex<BufReader<OwnedReadHalf>>>,
-) -> PiRequestHandler {
+/// Pi bridge requests relayed to the client and still waiting for its reply, keyed by the
+/// relay id the client echoes. Replies may arrive in any order.
+#[derive(Default)]
+struct BridgeReplies {
+    next_id: u64,
+    waiters: HashMap<u64, oneshot::Sender<Result<Option<Value>, HandlerError>>>,
+    closed: Option<JsString>,
+}
+
+type SharedBridgeReplies = Arc<Mutex<BridgeReplies>>;
+type BridgeReplyReceiver = oneshot::Receiver<Result<Option<Value>, HandlerError>>;
+
+fn register_bridge_reply(replies: &Mutex<BridgeReplies>) -> Result<(u64, BridgeReplyReceiver), HandlerError> {
+    let mut replies = replies.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(error) = &replies.closed {
+        return Err(HandlerError::new(error.clone()));
+    }
+    replies.next_id += 1;
+    let id = replies.next_id;
+    let (sender, receiver) = oneshot::channel();
+    replies.waiters.insert(id, sender);
+    Ok((id, receiver))
+}
+
+/// Reads every client reply line and resolves the waiter whose id it echoes; when the
+/// connection ends, fails all waiters and any later request.
+fn spawn_bridge_reply_reader(mut lines: BufReader<OwnedReadHalf>, replies: SharedBridgeReplies) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let error = loop {
+            let line = match read_pyrun_session_line(&mut lines).await {
+                Ok(Some(line)) => line,
+                Ok(None) => break JsString::from("Pyrun session connection closed"),
+                Err(error) => break error,
+            };
+            if let Err(error) = route_bridge_reply(&replies, &line) {
+                break error;
+            }
+        };
+        close_bridge_replies(&replies, &error);
+    })
+}
+
+fn route_bridge_reply(replies: &Mutex<BridgeReplies>, line: &str) -> Result<(), JsString> {
+    let (id, reply) = read_pyrun_session_bridge_reply(line)?;
+    let waiter = replies
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .waiters
+        .remove(&id)
+        .ok_or_else(|| JsString::from(format!("Pyrun session bridge reply has unknown id {id}")))?;
+    // A dropped receiver means the evaluation already ended; nobody waits for this reply.
+    let _unwanted = waiter.send(reply);
+    Ok(())
+}
+
+fn close_bridge_replies(replies: &Mutex<BridgeReplies>, error: &JsString) {
+    let mut replies = replies.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    replies.closed = Some(error.clone());
+    for (_, waiter) in replies.waiters.drain() {
+        let _unwanted = waiter.send(Err(HandlerError::new(error.clone())));
+    }
+}
+
+fn create_pyrun_session_pi_relay(writer: SharedWriter, replies: SharedBridgeReplies) -> PiRequestHandler {
     Arc::new(move |request: PiRequest| {
         let writer = Arc::clone(&writer);
-        let reply_lines = Arc::clone(&reply_lines);
+        let replies = Arc::clone(&replies);
         Box::pin(async move {
-            let message = Value::Object(JsObject::from([
-                (JsString::from("method"), Value::String(request.method)),
-                (JsString::from("params"), request.params),
-                (JsString::from("type"), Value::String("pi_request".into())),
-            ]));
+            let (id, reply) = register_bridge_reply(&replies)?;
+            let message = pi_js_compat::js_json!({
+                "id": id,
+                "method": request.method,
+                "params": request.params,
+                "type": "pi_request",
+            });
             write_json_line(&writer, &message).await?;
-            let line = read_pyrun_session_line(&mut *reply_lines.lock().await)
+            reply
                 .await
-                .map_err(HandlerError::new)?
-                .ok_or_else(|| HandlerError::new("Pyrun session connection closed"))?;
-            let response = read_pyrun_session_bridge_reply(&line)?;
-            Ok(response)
+                .map_err(|_| HandlerError::new("Pyrun session connection closed"))?
         }) as crate::core::extensions::types::BoxFuture<'static, Result<Option<Value>, HandlerError>>
     })
 }
 
-fn read_pyrun_session_bridge_reply(line: &str) -> Result<Option<Value>, HandlerError> {
-    let message: Value = js_json::parse_lossless(line).map_err(|error| HandlerError::new(error.to_string()))?;
+/// Parses one client reply into its relay id and the bridge result.
+fn read_pyrun_session_bridge_reply(line: &str) -> Result<(u64, Result<Option<Value>, HandlerError>), JsString> {
+    let message: Value = js_json::parse_lossless(line).map_err(pi_js_compat::js_json::JsonParseError::into_message)?;
     let object = message
         .as_object()
-        .ok_or_else(|| HandlerError::new("Pyrun session bridge reply must be an object"))?;
+        .ok_or_else(|| JsString::from("Pyrun session bridge reply must be an object"))?;
+    let id = object
+        .get("id")
+        .and_then(Value::as_f64)
+        .ok_or_else(|| JsString::from("Pyrun session bridge reply has no id"))? as u64;
     if let Some(error) = object.get("error") {
-        let text = js_json::to_js_string(error).map_err(HandlerError::new)?;
-        return Err(HandlerError::new(text));
+        let text = js_json::to_js_string(error)?;
+        return Ok((id, Err(HandlerError::new(text))));
     }
-    Ok(object.get("result").cloned())
+    Ok((id, Ok(object.get("result").cloned())))
 }
 
 fn create_pyrun_session_progress_relay(writer: SharedWriter) -> PyrunAsyncProgressCallback {

@@ -224,7 +224,7 @@ async fn owns_evaluation_output_and_commits_one_exact_terminal_input() {
 import json, sys
 request = json.loads(sys.stdin.readline())
 print(json.dumps({"type": "progress", "message": "working"}), flush=True)
-print(json.dumps({"type": "pi_request", "method": "models.scoped", "params": None}), flush=True)
+print(json.dumps({"type": "pi_request", "id": 1, "method": "models.scoped", "params": None}), flush=True)
 response = json.loads(sys.stdin.readline())
 print(json.dumps({"executed": request["code"], "type": "completed", "value": response["result"]}), flush=True)
 "#,
@@ -333,7 +333,7 @@ request = json.loads(sys.stdin.readline())
 requests = pathlib.Path('bridge-requests.jsonl')
 answers = []
 for index in range(3):
-    print(json.dumps({'type':'pi_request','method':'models.scoped'}), flush=True)
+    print(json.dumps({'type':'pi_request','id':index,'method':'models.scoped'}), flush=True)
     deadline = time.monotonic() + 4
     while not requests.exists() or requests.read_bytes().count(b'\n') <= index:
         if time.monotonic() > deadline: raise TimeoutError('missing request')
@@ -365,7 +365,7 @@ print(json.dumps({'executed':request['code'],'type':'completed','value':answers}
     let result: serde_json::Value = serde_json::from_str(&output).unwrap();
     assert_eq!(
         result["result"]["value"],
-        serde_json::json!([{"result":42}, {"result":43}, {"result":44}]),
+        serde_json::json!([{"id":0,"result":42}, {"id":1,"result":43}, {"id":2,"result":44}]),
         "{result}"
     );
 }

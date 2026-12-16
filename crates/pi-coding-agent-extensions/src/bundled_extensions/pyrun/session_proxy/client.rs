@@ -150,14 +150,11 @@ fn start_pyrun_session_pi_reply(
             Some(handler) => handler(PiRequest { method, params }),
             None => Box::pin(async { Ok(None) }),
         };
+    let id = message.get("id").cloned().unwrap_or(Value::Null);
     let writer = Arc::clone(writer);
     let failure = Arc::clone(failure);
     tokio::spawn(async move {
-        let value: Value = match response.await {
-            Ok(Some(result)) => json!({"result": result}).into(),
-            Ok(None) => Value::Object(Default::default()),
-            Err(error) => json!({"error": error.message}).into(),
-        };
+        let value = pyrun_pi_response_value(id, response.await);
         if let Err(error) = write_json_line(&writer, &value).await {
             let mut failure = failure.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             failure.get_or_insert(error);

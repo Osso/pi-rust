@@ -216,7 +216,7 @@ for line in sys.stdin:
     ctx["calls"] = ctx.get("calls", 0) + 1
     value = {"calls":ctx["calls"],"cwd":os.getcwd(),"pid":os.getpid(),"session":session}
     if request["code"].startswith("bridge"):
-        print(json.dumps({"type":"pi_request","method":"echo","params":{"ok":True}}), flush=True)
+        print(json.dumps({"type":"pi_request","id":1,"method":"echo","params":{"ok":True}}), flush=True)
         value["bridge"] = json.loads(sys.stdin.readline())
     print(json.dumps({"type":"completed","value":value}), flush=True)
 "#,
@@ -273,7 +273,7 @@ for line in sys.stdin:
         let named_session = session_id.filter(|id| !id.is_empty());
         assert_eq!(value["session"], json!(named_session.unwrap_or("unnamed")));
         if agent_id == "pyrun_4" {
-            assert_eq!(value["bridge"], json!({"result": {"ok": true}}));
+            assert_eq!(value["bridge"], json!({"id": 1, "result": {"ok": true}}));
         }
         assert_session_manifest(&job_root.join(agent_id), session_id);
         let pid = value["pid"].as_u64().unwrap();

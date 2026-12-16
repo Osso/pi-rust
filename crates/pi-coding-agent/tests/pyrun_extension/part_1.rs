@@ -149,7 +149,7 @@ async fn runner_requests_and_bridge_replies_use_javascript_json() {
         r#"
 import json, sys
 request = sys.stdin.readline().strip()
-print(json.dumps({"type":"pi_request", "method":"echo", "params":{}}), flush=True)
+print(json.dumps({"type":"pi_request", "id":1, "method":"echo", "params":{}}), flush=True)
 reply = sys.stdin.readline().strip()
 print(json.dumps({"type":"completed", "value":[request,reply]}), flush=True)
 "#,
@@ -170,7 +170,7 @@ print(json.dumps({"type":"completed", "value":[request,reply]}), flush=True)
         wire[0].as_string().unwrap().contains(r#""pi":{"1":1,"2":2}"#),
         "{wire:?}"
     );
-    assert_eq!(wire[1], json!(r#"{"result":{"1":1,"2":2}}"#));
+    assert_eq!(wire[1], json!(r#"{"id":1,"result":{"1":1,"2":2}}"#));
 }
 
 #[tokio::test]
@@ -182,7 +182,7 @@ async fn responds_to_pi_requests_over_the_same_stdin() {
         r#"
 import json, sys
 sys.stdin.readline()
-print(json.dumps({"type": "pi_request", "method": "models.scoped", "params": {"x": 1}}), flush=True)
+print(json.dumps({"type": "pi_request", "id": 1, "method": "models.scoped", "params": {"x": 1}}), flush=True)
 response = json.loads(sys.stdin.readline())
 print(json.dumps({"type": "completed", "executed": "x", "value": response}), flush=True)
 "#,
@@ -199,7 +199,7 @@ print(json.dumps({"type": "completed", "executed": "x", "value": response}), flu
             >
     });
     let result = runner.evaluate(params("x"), None, None, Some(handler)).await.unwrap();
-    assert_eq!(result.value, Some(json!({"result": {"models": ["m1"]}})));
+    assert_eq!(result.value, Some(json!({"id": 1, "result": {"models": ["m1"]}})));
     let seen = seen.lock().unwrap();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].method, "models.scoped");

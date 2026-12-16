@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 use pi_js_compat::abort::AbortSignal;
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{self, JsObject, JsString, JsValue as Value};
+use pi_js_compat::js_json::{self, JsString, JsValue as Value};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
@@ -29,7 +29,7 @@ use process_tree::{terminate_generation, terminate_process};
 use requests::{complete_request_locked, reject_generation_locked, reject_request_locked, write_queued_request};
 
 #[cfg(unix)]
-pub(super) use line_protocol::is_final_result;
+pub(super) use line_protocol::{is_final_result, pyrun_pi_response_value};
 pub use wire::{
     CanonicalPyrunApprovalRequest, CanonicalPyrunConsoleEntry, CanonicalPyrunEvalParams, CanonicalPyrunEvalResult,
     CanonicalPyrunProgressUpdate,

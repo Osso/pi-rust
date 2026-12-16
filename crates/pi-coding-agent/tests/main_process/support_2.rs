@@ -210,7 +210,7 @@ for line in sys.stdin:
     code = request["code"]
     if code.startswith("pi:"):
         method, _, text = code[3:].partition(":")
-        print(json.dumps({"type": "pi_request", "method": method, "params": text or None}), flush=True)
+        print(json.dumps({"type": "pi_request", "id": calls, "method": method, "params": text or None}), flush=True)
         response = json.loads(sys.stdin.readline())
         print(json.dumps({"type": "completed", "executed": code, "value": response}), flush=True)
         continue
