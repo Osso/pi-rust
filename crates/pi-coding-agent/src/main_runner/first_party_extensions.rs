@@ -44,6 +44,10 @@ pub fn create_first_party_extension_factories(
         },
     );
     registry.register(CLAUDE_BRIDGE_EXTENSION_PATH, claude_bridge_factory(agent_dir));
+    registry.register(
+        "<first-party:muse>",
+        pi_coding_agent_extensions::native_user_extensions::muse::factory(PathBuf::from(encode_node_utf8(agent_dir))),
+    );
     if let Some(agent_options) = &agent_options {
         crate::bundled_extensions::register_agents_extensions(&mut registry, agent_options);
     }

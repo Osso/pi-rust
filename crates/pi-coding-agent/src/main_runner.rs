@@ -158,6 +158,7 @@ pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "ask-secret",
     "browser-cli",
     "claude-bridge",
+    "muse",
     "claude-memory-enrich",
     "claude-memory-session-end",
     "codex-daybreak",

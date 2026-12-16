@@ -69,7 +69,8 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
    thinking levels to Muse reasoning efforts (off→none … max).
 7. Usage: show `muse usage` 5h and weekly % in the footer. Cost is 0 (flat-rate plan).
 8. Settings: `museBin` (default `~/.local/bin/muse`), `maxSessions`, `idleMinutes`. A project
-   must not be able to choose the binary or turn on contributor mode.
+   must not be able to choose the binary or turn on contributor mode. Read only the user agent
+   directory's `muse.json`. `museBin` is absolute. Defaults: 4 sessions, 30 idle minutes.
 9. Scope: manual `/model` choice only. No agent route, no cliproxy entry.
 10. Out of scope for v1: resuming or forking Muse sessions after abort, branch change or
     restart. A new Muse session starts instead, with the earlier conversation sent as text
