@@ -102,7 +102,7 @@ async fn round_trip(config: Config, mut requests: Option<mpsc::UnboundedReceiver
     let step = |cx: Context| bridge.stream(MODEL.to_owned(), cx, opts.clone());
     let first = step(context.clone()).result().await.unwrap();
     let Some(AssistantContent::ToolCall(call)) = first.content.last() else {
-        panic!("expected Pi call: {first:?}")
+        panic!("expected Pi call: {}", serde_json::to_string(&first).unwrap())
     };
     assert_eq!(call.name, "probe_echo");
     if let Some(rx) = requests.as_mut() {
@@ -127,7 +127,8 @@ async fn round_trip(config: Config, mut requests: Option<mpsc::UnboundedReceiver
     let final_message = step(context.clone()).result().await.unwrap();
     assert!(
         matches!(final_message.content.last(),Some(AssistantContent::Text(t)) if t.text.to_utf8_lossy().trim()==OUTPUT),
-        "{final_message:?}"
+        "{}",
+        serde_json::to_string(&final_message).unwrap()
     );
     println!("{MODEL} probe_echo returned {OUTPUT}");
     if let Some(mut rx) = requests {

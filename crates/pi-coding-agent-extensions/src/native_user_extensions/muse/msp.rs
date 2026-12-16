@@ -172,7 +172,10 @@ impl Host {
         self.input.write_all(format!("{msg}\n").as_bytes()).await?;
         Ok(())
     }
-    pub async fn command(&mut self, method: &str, params: Value) -> Result<Value> {
+    pub async fn command(&mut self, method: &str, mut params: Value) -> Result<Value> {
+        if matches!(method, "session/start" | "turn/start") {
+            params["commandId"] = json!(pi_ai::utils::random_uuid::random_uuid()?);
+        }
         self.id += 1;
         self.write(json!({"jsonrpc":"2.0","method":method,"id":self.id,"params":params}))
             .await?;
