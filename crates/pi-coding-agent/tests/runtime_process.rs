@@ -218,6 +218,25 @@ fn identifies_pi_runtime_processes_by_command_line() {
     assert!(!is_pi_runtime_process_alive(foreign.id()));
 }
 
+/// A project worker runs as `/opt/pi-project/pi-rust`. Another Pi process in the project (a CLI
+/// started from a tool) must see it as live and leave its listener in place (2026-12-16 wait hang).
+#[test]
+fn recognizes_a_deployed_pi_rust_worker_as_a_pi_runtime() {
+    let mut worker = Command::new("bash")
+        .args(["-c", "exec -a /opt/pi-project/pi-rust sleep 30"])
+        .spawn()
+        .expect("bash must start");
+    let title_visible = wait_for_command_line_prefix(worker.id(), b"/opt/pi-project/pi-rust", Duration::from_secs(5));
+    let alive = is_pi_runtime_process_alive(worker.id());
+    let verified = is_verified_pi_runtime_process(worker.id());
+    worker.kill().unwrap();
+    worker.wait().unwrap();
+
+    assert!(title_visible.expect("read worker command line"));
+    assert!(alive, "a live pi-rust worker must count as a Pi runtime");
+    assert!(verified, "a live pi-rust worker must count as a verified Pi runtime");
+}
+
 #[test]
 fn stopping_a_payload_group_also_stops_descendants_in_their_own_session() {
     use pi_coding_agent::core::runtime_process::{kill_payload_process_group, read_payload_process_identity};

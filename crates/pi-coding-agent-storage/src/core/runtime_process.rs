@@ -366,8 +366,9 @@ pub fn command_line_is_pi_runtime(command_line: &[String]) -> bool {
         .file_name()
         .map(|name| name.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    // rpc-entry can replace the whole Linux command line with this process title.
-    if executable_name == "pi" || executable_name == "pi-rpc" || executable_name == "pi.exe" {
+    // rpc-entry can replace the whole Linux command line with the `pi-rpc` process title; managed
+    // project workers and per-user installs run as `pi-rust`.
+    if matches!(executable_name.as_str(), "pi" | "pi-rpc" | "pi-rust" | "pi.exe") {
         return true;
     }
     command_line[1..].iter().any(|argument| {
