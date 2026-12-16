@@ -100,6 +100,81 @@ async fn wait_claims_only_coordination_messages_that_fit_in_the_tool_output_cap(
     assert!(text(&second).to_utf8_lossy().contains(&format!("marker-{claimed:02} ")));
 }
 
+/// 2026-12-16: another Pi process retired the main listener for a few seconds while a wait
+/// started. The wait kept that missing recipient for its whole life, so mail that arrived after the
+/// heartbeat restored the listener never woke it. The wait now resolves its recipient at each check.
+#[tokio::test(start_paused = true)]
+async fn wait_wakes_on_mail_after_its_listener_is_restored() {
+    use pi_coding_agent::core::session_control_db::{
+        EnqueueRuntimeMailboxMessageInput, RuntimeMailboxAddress, RuntimeMailboxMessageKind, RuntimeMailboxStoreRef,
+        enqueue_runtime_mailbox_message, register_runtime_mailbox_listener,
+    };
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let (_runner, ctx) = test_context(&test, None, None, false).await;
+    let recipient = RuntimeMailboxAddress {
+        session_id: ctx.session_manager().unwrap().get_session_id(),
+        agent_id: None,
+    };
+    let handles = create_multi_agent_runtime_handles();
+    let signal = pi_js_compat::abort::AbortController::new();
+    let waiting = tokio::spawn({
+        let store = store.clone();
+        let handles = handles.clone();
+        let ctx = ctx.clone();
+        let signal = signal.signal();
+        async move { wait_agents(&store, &handles, Some(signal), Some(&ctx)).await.unwrap() }
+    });
+    tokio::task::yield_now().await;
+
+    register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &recipient,
+        std::process::id(),
+        Some(&test.session_path),
+        Default::default(),
+    )
+    .unwrap();
+    let message = store
+        .record_outbound_session_message(
+            &pi_coding_agent::core::multi_agent_store::RecordOutboundSessionMessageInput {
+                from_agent_id: "sender".into(),
+                to_agent_id: "main".into(),
+                body: "late-mail-marker".into(),
+                thread_id: None,
+                file_refs: None,
+            },
+        )
+        .unwrap();
+    enqueue_runtime_mailbox_message(
+        &test.control_db_path,
+        &EnqueueRuntimeMailboxMessageInput {
+            recipient_host: None,
+            recipient: recipient.clone(),
+            sender: RuntimeMailboxAddress {
+                session_id: "sender-session".into(),
+                agent_id: None,
+            },
+            kind: RuntimeMailboxMessageKind::Message,
+            store_ref: RuntimeMailboxStoreRef {
+                session_path: test.session_path.clone(),
+                message_id: message.id.clone(),
+            },
+        },
+    )
+    .unwrap();
+    for _ in 0..5 {
+        tokio::time::advance(std::time::Duration::from_secs(3)).await;
+        tokio::task::yield_now().await;
+    }
+    let finished = waiting.is_finished();
+    signal.abort(None);
+    let result = waiting.await.unwrap();
+    assert!(finished, "mail after the listener returns must wake the wait");
+    assert!(text(&result).to_utf8_lossy().contains("late-mail-marker"));
+}
+
 #[test]
 fn waiting_for_input_notice_remains_pending_without_waking_coordination() {
     use pi_coding_agent::core::session_control_db::{

@@ -33,7 +33,7 @@ fn running_agent_watcher(
         deadline,
         active_agents: vec![agent],
         control_db_path: db_path,
-        recipient: None,
+        coordination_db_path: None,
         session_path,
         signal: None,
         store: Arc::new(MultiAgentStore::new(Default::default())),

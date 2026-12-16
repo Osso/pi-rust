@@ -6,6 +6,7 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 
 - [x] Track supervisor model_request_start and clear the timestamp on agent_end.
 - [x] A supervisor agent_start also sets the timestamp, so a `wait_agent` call restored after a restart and re-run before any model request still ends after 25 minutes (2026-12-16, agent_526; `wait_slice_bounds_a_restored_wait_from_the_run_start`).
+- [x] Each coordination check resolves the main mailbox recipient again. If another process retires this runtime's main listener and the heartbeat restores it, mail that arrives after the restore still wakes the running wait (2026-12-16 hang; `wait_wakes_on_mail_after_its_listener_is_restored`).
 - [x] Reset the timestamp on supervisor session_start; ignore child-runtime model_request_start, session_start and agent_end.
 - [x] Finish the wait after 25 minutes from the latest model request start, not after 25 minutes from the tool call.
 - [x] Return timedOut true and explicit no-cancellation text; keep active agents running.

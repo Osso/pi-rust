@@ -37,7 +37,7 @@ fn tracked_terminal_wake_preserves_captured_agent_order() {
             deadline: None,
             active_agents: agents.clone(),
             control_db_path: db_path.clone(),
-            recipient: None,
+            coordination_db_path: None,
             session_path: session_path.clone(),
             signal: None,
             store: Arc::new(MultiAgentStore::new(Default::default())),
@@ -60,7 +60,7 @@ fn tracked_agent_read_failure_wakes_with_error_instead_of_disappearing() {
     let watcher = WaitAgentsWakeWatcher {
         deadline: None,
         control_db_path: blocked_db,
-        recipient: None,
+        coordination_db_path: None,
         session_path,
         signal: None,
         store: Arc::new(MultiAgentStore::new(MultiAgentStoreOptions::default())),

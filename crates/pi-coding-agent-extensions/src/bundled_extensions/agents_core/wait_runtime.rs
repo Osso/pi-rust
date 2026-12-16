@@ -68,7 +68,8 @@ struct WaitAgentsWakeWatcherOptions {
     deadline: Option<i64>,
     active_agents: Vec<AgentSnapshot>,
     control_db_path: JsString,
-    recipient: Option<RuntimeCoordinationRecipient>,
+    /// The session's control DB for coordination mail; `None` without a session context.
+    coordination_db_path: Option<JsString>,
     session_path: JsString,
     signal: Option<pi_js_compat::abort::AbortSignal>,
     store: Arc<MultiAgentStore>,
@@ -78,7 +79,8 @@ struct WaitAgentsWakeWatcherOptions {
 struct WaitAgentsWakeWatcher {
     deadline: Option<i64>,
     control_db_path: JsString,
-    recipient: Option<RuntimeCoordinationRecipient>,
+    /// The session's control DB for coordination mail; `None` without a session context.
+    coordination_db_path: Option<JsString>,
     session_path: JsString,
     signal: Option<pi_js_compat::abort::AbortSignal>,
     store: Arc<MultiAgentStore>,
@@ -91,7 +93,7 @@ impl WaitAgentsWakeWatcher {
         Self {
             deadline: options.deadline,
             control_db_path: options.control_db_path,
-            recipient: options.recipient,
+            coordination_db_path: options.coordination_db_path,
             session_path: options.session_path,
             signal: options.signal,
             store: options.store,
@@ -272,8 +274,13 @@ impl WaitAgentsWakeWatcher {
         }
     }
 
+    /// Resolves the recipient at every check: another process can retire this runtime's main
+    /// listener until the next heartbeat restores it, and the wait must see mail after that.
     fn check_coordination(&self) -> Option<WaitNotificationsWake> {
-        let recipient = self.recipient.as_ref()?;
+        let recipient = match resolve_coordination_recipient(self.coordination_db_path.as_ref()?) {
+            Ok(recipient) => recipient?,
+            Err(error) => return Some(WaitNotificationsWake::Error { message: error.message }),
+        };
         match has_pending_runtime_coordination_message(&recipient.control_db_path, &recipient.address) {
             Ok(true) => Some(WaitNotificationsWake::Coordination { prompt: None }),
             Ok(false) => None,
@@ -310,13 +317,13 @@ pub async fn wait_notifications_runtime(
             agent: Box::new(first.0.clone()),
         });
     }
-    let recipient = runtime_coordination_recipient(ctx)?;
+    let coordination_db_path = coordination_db_path(ctx)?;
     let agents = read_awaited_agents(store, &persistence.control_db_path, &persistence.session_path)?;
     Ok(WaitAgentsWakeWatcher::new(WaitAgentsWakeWatcherOptions {
         deadline: wait_slice_deadline(runtime_handles),
         active_agents: agents,
         control_db_path: persistence.control_db_path,
-        recipient,
+        coordination_db_path,
         session_path: persistence.session_path,
         signal,
         store: Arc::clone(store),
@@ -444,17 +451,28 @@ fn consume_agent_wake(
 fn runtime_coordination_recipient(
     ctx: Option<&ExtensionContext>,
 ) -> Result<Option<RuntimeCoordinationRecipient>, HandlerError> {
-    let Some(ctx) = ctx else {
-        return Ok(None);
-    };
-    let Some(control_db_path) = ctx.control_db_path()? else {
-        return Ok(None);
-    };
-    let address = resolve_own_main_runtime_coordination_recipient(&control_db_path)
+    match coordination_db_path(ctx)? {
+        Some(control_db_path) => resolve_coordination_recipient(&control_db_path),
+        None => Ok(None),
+    }
+}
+
+fn coordination_db_path(ctx: Option<&ExtensionContext>) -> Result<Option<JsString>, HandlerError> {
+    match ctx {
+        Some(ctx) => Ok(ctx.control_db_path()?),
+        None => Ok(None),
+    }
+}
+
+/// This runtime's main mailbox address, while its listener row is registered.
+fn resolve_coordination_recipient(
+    control_db_path: &JsString,
+) -> Result<Option<RuntimeCoordinationRecipient>, HandlerError> {
+    let address = resolve_own_main_runtime_coordination_recipient(control_db_path)
         .map_err(|error| HandlerError::new(error.message()))?;
     Ok(address.map(|address| RuntimeCoordinationRecipient {
         address,
-        control_db_path,
+        control_db_path: control_db_path.clone(),
     }))
 }
 
