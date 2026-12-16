@@ -442,7 +442,9 @@ fn steering_tool_result(steered: AgentSteeringRequestResult) -> AgentToolResult 
     }
 }
 
-pub fn close_idle_agent_without_runtime(
+/// Takes over the runtime ownership of an agent that no runtime in this process holds, then
+/// aborts it. Acquisition fails while another live process owns the agent.
+pub fn close_agent_without_runtime(
     store: &Arc<MultiAgentStore>,
     snapshot: &AgentSnapshot,
     owner_session_id: &JsString,
@@ -560,15 +562,15 @@ async fn cancel_one_owned_agent_runtime(
         return Ok(CancelReservedAgentResult::Ok { agent: current });
     }
     let Some(reserved_runtime) = find_reserved_runtime(runtime_handles, agent_id) else {
-        if current.lifecycle == AgentLifecycle::WaitingForInput {
-            return close_idle_agent_without_runtime(store, &current, owner_session_id);
+        if is_detached_runtime_agent(&current) {
+            return request_persisted_detached_runtime_cancellation(
+                store,
+                &current,
+                reason,
+                suppress_terminal_notification,
+            );
         }
-        return request_persisted_detached_runtime_cancellation(
-            store,
-            &current,
-            reason,
-            suppress_terminal_notification,
-        );
+        return close_agent_without_runtime(store, &current, owner_session_id);
     };
     let Some(cancelling_agent) = request_reserved_cancellation(store, &reserved_runtime, &current)? else {
         return Ok(CancelReservedAgentResult::Err {

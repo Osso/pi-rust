@@ -493,6 +493,44 @@ async fn cancel_agent_closes_parked_child_without_runtime() {
     assert_eq!(store.get_agent(&child.id).unwrap().lifecycle, AgentLifecycle::Aborted);
 }
 
+/// A running child whose owner process died (a killed worker) has no runtime in this process.
+/// close_agent takes over its ownership and aborts it (agent_526 incident, 2026-12-16).
+#[tokio::test]
+async fn cancel_agent_closes_running_child_whose_owner_died() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    // Register this process as the session's live main listener, as the reopened worker is.
+    let mut child = seed_parked_child(&store, &test, "orphan", "orphan-session");
+    child.lifecycle = AgentLifecycle::Running;
+    child.revision += 1;
+    store.publish_lifecycle_coordinator_snapshot(&child).unwrap();
+    let mut dead = std::process::Command::new("true").spawn().unwrap();
+    let dead_pid = dead.id();
+    dead.wait().unwrap();
+    let db = pi_coding_agent::core::sqlite::create_sqlite_database(&test.control_db_path).unwrap();
+    db.execute(
+        "UPDATE multi_agent_runtime_owners SET process_identity = ? WHERE agent_id = 'orphan'",
+        [format!(r#"{{"pid":{dead_pid},"startTimeTicks":1}}"#)],
+    )
+    .unwrap();
+    drop(db);
+
+    let result = cancel_agent(
+        &store,
+        &create_multi_agent_runtime_handles(),
+        &CancelAgentParams {
+            agent_id: child.id.clone(),
+            reason: None,
+        },
+        &test.session_id,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(text(&result), "Cancelled Idle child.");
+    assert_eq!(store.get_agent(&child.id).unwrap().lifecycle, AgentLifecycle::Aborted);
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancellation_uses_configured_timeout_and_propagates_dispatch_failure() {
     use futures_util::FutureExt;
