@@ -101,3 +101,4 @@ event `model_request_configured`. Test configs: `/tmp/claude/muse-xdg{,2,3}/muse
   `MUSE_NO_AUTO_UPDATE=1` pins the version. Re-run the offline test after each upgrade.
 
 - [x] 2026-12-16: `muse serve` runs with `--preset empty`, which drops the memory-snapshot and workflow-choice context. Muse 1.5.0 has no setting that removes the workspace-identity block. It was probed with `-c` keys, `context_slimming` fields, presets and trust/sandbox flags, so it stays. `muse_offline_real_serve` asserts it is the only `<system-reminder>` source.
+- [x] Hyphenated Pi tool names such as `browser-cli` work. Without `--preset empty`, Muse 1.5.0 rejects `mcp__pi__browser-cli` as an unknown tool. With it, Muse exposes the tool as `browser_cli`, and calls still reach Pi as `browser-cli`. `muse_offline_real_serve` uses `browser-cli` (2026-12-16 aso report).

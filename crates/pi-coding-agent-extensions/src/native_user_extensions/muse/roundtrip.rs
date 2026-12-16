@@ -94,8 +94,9 @@ async fn round_trip(config: Config, mut rx: mpsc::UnboundedReceiver<Value>) {
     opts.reasoning = Some(pi_ai::types::ThinkingLevel::Low);
     let mut context = Context {
         system_prompt: Some(PROMPT.into()),
+        // A hyphenated Pi tool name, like browser-cli.
         tools: Some(vec![Tool::new(
-            "probe_echo",
+            "browser-cli",
             "Return a code",
             json!({"type":"object","properties":{}}),
         )]),
@@ -106,7 +107,7 @@ async fn round_trip(config: Config, mut rx: mpsc::UnboundedReceiver<Value>) {
     let Some(AssistantContent::ToolCall(call)) = first.content.last() else {
         panic!("expected Pi call: {}", serde_json::to_string(&first).unwrap())
     };
-    assert_eq!(call.name, "probe_echo");
+    assert_eq!(call.name, "browser-cli");
     {
         let body = rx.recv().await.unwrap();
         assert_eq!(body["instructions"], PROMPT);
@@ -122,7 +123,8 @@ async fn round_trip(config: Config, mut rx: mpsc::UnboundedReceiver<Value>) {
             namespace["name"].as_str().unwrap(),
             functions[0]["name"].as_str().unwrap()
         );
-        assert_eq!(name, "mcp__pi__probe_echo");
+        // Muse names the hyphenated tool with an underscore on the wire.
+        assert_eq!(name, "mcp__pi__browser_cli");
         let developer = body["input"][0]["content"].as_str().unwrap();
         let sources = developer
             .split("<system-reminder")
