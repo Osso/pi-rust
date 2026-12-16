@@ -252,13 +252,13 @@ async fn thinking_rates_follow_provider_block_times_and_reasoning_usage() {
             (_, None) => assert_eq!(ended, updates[0]),
             (1, _) => assert_eq!(
                 ended,
-                json!([{"type":"thinking","thinking":"a","tokensPerSecond":6000.0,"tokensPerSecondEstimated":false}])
+                json!([{"type":"thinking","thinking":"a","tokensPerSecond":6000,"tokensPerSecondEstimated":false}])
             ),
             _ => assert_eq!(
                 ended,
                 json!([
-                    {"type":"thinking","thinking":"a","tokensPerSecond":1500.0,"tokensPerSecondEstimated":true},
-                    {"type":"thinking","thinking":"bcd","tokensPerSecond":3000.0,"tokensPerSecondEstimated":true}
+                    {"type":"thinking","thinking":"a","tokensPerSecond":1500,"tokensPerSecondEstimated":true},
+                    {"type":"thinking","thinking":"bcd","tokensPerSecond":3000,"tokensPerSecondEstimated":true}
                 ])
             ),
         }
