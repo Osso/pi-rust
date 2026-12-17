@@ -295,6 +295,32 @@ async fn holding_a_large_tool_update_bounds_peak_memory() {
     assert!(delivered < 32 * 1024, "delivery exceeded 32 MiB");
 }
 
+/// A relocation moves the transcript; capability checks (browser use, computer use, local
+/// network) read `session_path`, so it must follow the move and stay off the client wire.
+#[test]
+fn session_rebound_moves_the_worker_session_path() {
+    let worker = super::test_worker();
+    let (send, mut frames) = tokio::sync::mpsc::unbounded_channel();
+    {
+        let mut row = worker.lock().unwrap();
+        row.session_id = "s1".into();
+        row.session_path = Some("/old/s1.jsonl".into());
+    }
+    attach_fixture_client(&worker, Arc::new(move |frame| send.send(frame).unwrap()));
+    let mut row = worker.lock().unwrap();
+    super::parse_worker_line(
+        &mut row,
+        r#"{"type":"session_rebound","sessionId":"other","sessionFile":"/x/other.jsonl"}"#,
+    );
+    assert_eq!(row.session_path, Some("/old/s1.jsonl".into()), "another session's move");
+    super::parse_worker_line(
+        &mut row,
+        r#"{"type":"session_rebound","sessionId":"s1","sessionFile":"/new/s1.jsonl"}"#,
+    );
+    assert_eq!(row.session_path, Some("/new/s1.jsonl".into()));
+    assert!(frames.try_recv().is_err(), "the frame is not forwarded to clients");
+}
+
 #[tokio::test(start_paused = true)]
 async fn startup_get_state_waits_past_the_normal_deadline_for_a_real_worker() {
     let worker = fixture_worker("deferred-start").await;

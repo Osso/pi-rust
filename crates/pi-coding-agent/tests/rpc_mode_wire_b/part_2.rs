@@ -738,3 +738,29 @@ fn rpc_empty_follow_up_is_rejected_but_an_image_only_follow_up_queues() {
     let (_, code, error) = s.rpc.finish();
     assert_eq!(code, 0, "{error}");
 }
+
+/// pi server keys browser use, computer use and local network by transcript path, so a
+/// relocation reports the session's transcript path once the session is rebound.
+#[test]
+fn rpc_relocation_reports_the_rebound_session_file() {
+    let mut s = Session::start();
+    s.prompt("first", "hello");
+    s.settled();
+    std::fs::create_dir_all(s.root.path().join("cwd/other")).unwrap();
+    assert_eq!(
+        s.command(json!({"id":"set-cwd","type":"set_cwd","cwd":"other"}))["success"],
+        true
+    );
+    let state = s.command(json!({"id":"state","type":"get_state"}))["data"].clone();
+    let (lines, code, error) = s.rpc.finish();
+    assert_eq!(code, 0, "{error}");
+    let rebound = lines
+        .iter()
+        .map(|line| decode(line))
+        .filter(|frame| frame["type"] == "session_rebound")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rebound,
+        vec![json!({"type":"session_rebound","sessionId":state["sessionId"],"sessionFile":state["sessionFile"]})]
+    );
+}

@@ -498,6 +498,10 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
         project::enqueue_request(worker, frame, line.len());
         return;
     }
+    if frame_type == "session_rebound" {
+        update_session_path(worker, &frame);
+        return;
+    }
     if worker.project_worker {
         project::observe_frame(worker, &frame_type, &frame);
     }
@@ -509,6 +513,13 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
     update_direct_question_state(worker, &frame, &frame_type);
     update_pending_dialog_state(worker, &frame, &frame_type);
     forward_worker_event(worker, frame);
+}
+
+/// A relocation moved the worker's transcript; capability and local-network checks read this path.
+fn update_session_path(worker: &mut Worker, frame: &JsValue) {
+    if frame.get("sessionId").and_then(JsValue::as_string) == Some(&worker.session_id) {
+        worker.session_path = frame.get("sessionFile").and_then(JsValue::as_string).cloned();
+    }
 }
 
 fn parse_worker_frame(worker: &mut Worker, line: &str) -> Option<JsValue> {

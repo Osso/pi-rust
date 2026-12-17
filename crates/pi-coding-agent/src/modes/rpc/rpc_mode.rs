@@ -447,11 +447,26 @@ fn set_rebind_session(state: &Arc<RpcState>) {
             let Some(state) = handler_state.upgrade() else {
                 return Ok(());
             };
-            *lock(&state.session) = session;
-            rebind_session(&state).await
+            let same_session = state.current_session().session_id() == session.session_id();
+            *lock(&state.session) = session.clone();
+            rebind_session(&state).await?;
+            if same_session {
+                write_session_rebound(&session);
+            }
+            Ok(())
         })
     });
     state.runtime.clone().set_rebind_session(Some(handler));
+}
+
+/// Reports the transcript path after the same session is rebound (a relocation can move it);
+/// pi server keys capability flags by that path.
+fn write_session_rebound(session: &AgentSession) {
+    write_json_line(&pi_js_compat::js_json!({
+        "type": "session_rebound",
+        "sessionId": session.session_id(),
+        "sessionFile": session.session_file(),
+    }));
 }
 
 async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
