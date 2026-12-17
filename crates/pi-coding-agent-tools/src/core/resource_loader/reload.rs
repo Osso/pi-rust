@@ -285,19 +285,23 @@ impl DefaultResourceLoader {
     }
 
     fn load_agents_files_into(&self, state: &mut ResourceLoaderState) -> Result<(), JsString> {
+        state.agents_files = self.load_agents_files(&self.cwd)?.agents_files;
+        Ok(())
+    }
+
+    /// The context files for `cwd`, honoring `no_context_files` and the agents-files override.
+    pub(super) fn load_agents_files(&self, cwd: &JsString) -> Result<LoadedAgentsFiles, JsString> {
         let agents_files = LoadedAgentsFiles {
             agents_files: if self.no_context_files {
                 Vec::new()
             } else {
-                load_project_context_files(&self.cwd, &self.agent_dir).map_err(|error| error.message)?
+                load_project_context_files(cwd, &self.agent_dir).map_err(|error| error.message)?
             },
         };
-        let resolved_agents_files = match &self.overrides.agents_files {
+        Ok(match &self.overrides.agents_files {
             Some(override_fn) => override_fn(agents_files),
             None => agents_files,
-        };
-        state.agents_files = resolved_agents_files.agents_files;
-        Ok(())
+        })
     }
 
     fn load_rules_into(&self, state: &mut ResourceLoaderState) -> Result<(), JsString> {

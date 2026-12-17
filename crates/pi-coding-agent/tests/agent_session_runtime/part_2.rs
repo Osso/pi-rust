@@ -185,7 +185,6 @@ async fn relocate_updates_cwd_and_appends_a_context_note() {
 
 #[tokio::test]
 async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd_changed() {
-    use pi_coding_agent::core::resource_loader::LoadedAgentsFiles;
     use pi_coding_agent::core::system_prompt::ContextFile;
     let temp = tempfile::tempdir().expect("temp dir");
     let (origin, target) = (temp.path().join("origin"), temp.path().join("target"));
@@ -201,34 +200,14 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
         path: target_cwd.clone() + "/AGENTS.md",
         content: "Target rule".into(),
     };
-    let (faux, model_registry) = create_runtime_harness_provider();
-    let control_db = Arc::new(temp.path().join("control.db").display().to_string());
-    let factory: CreateAgentSessionRuntimeFactory = {
-        let (faux, target_cwd) = (Arc::clone(&faux), target_cwd.clone());
-        let files_for = move |cwd: &JsString| match *cwd == target_cwd {
-            true => vec![shared.clone(), added.clone()],
-            false => vec![shared.clone()],
-        };
-        Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
-            let loader = Arc::new(StaticResourceLoader {
-                agents_files: LoadedAgentsFiles {
-                    agents_files: files_for(&request.cwd),
-                },
-                ..StaticResourceLoader::default()
-            });
-            Box::pin(create_runtime_harness_session(
-                request,
-                loader,
-                Arc::clone(&faux),
-                model_registry.clone(),
-                Arc::clone(&control_db),
-                Vec::new(),
-            ))
-        })
-    };
+    let files_by_cwd = std::collections::HashMap::from([
+        (origin_cwd.clone(), vec![shared.clone()]),
+        (target_cwd.clone(), vec![shared, added]),
+    ]);
+    let (factory, faux) = per_cwd_context_factory(temp.path(), files_by_cwd);
     let sessions = JsString::from(temp.path().join("sessions").to_str().expect("sessions path"));
     let session_manager = SessionManager::create(&origin_cwd, Some(&sessions), None).expect("session manager");
-    let runtime = create_agent_session_runtime(factory, &origin_cwd, &origin_cwd, session_manager, None, None)
+    let runtime = create_agent_session_runtime(factory.clone(), &origin_cwd, &origin_cwd, session_manager, None, None)
         .await
         .expect("runtime");
     let before = runtime.session().system_prompt();
@@ -276,6 +255,68 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
         matches!(message, AgentMessage::Custom(custom) if custom.get("customType").and_then(JsValue::as_string) == Some(&JsString::from("cwd_changed")))
     });
     assert!(in_context, "the note is in the model context");
+
+    let sent_prompt = sent_prompt.lock().unwrap().clone().expect("sent prompt");
+    let target_cwd = JsString::from(target.to_str().expect("target path"));
+    let restarted = restart_relocated_session(factory, &session, &sessions, &target_cwd).await;
+    assert_eq!(*restarted.session().cwd(), target_cwd);
+    assert_eq!(
+        restarted.session().system_prompt(),
+        sent_prompt,
+        "a restart rebuilds the byte-identical prompt"
+    );
+}
+
+/// A runtime factory whose loader serves `files_by_cwd` as each cwd's project context files.
+fn per_cwd_context_factory(
+    temp: &std::path::Path,
+    files_by_cwd: std::collections::HashMap<JsString, Vec<pi_coding_agent::core::system_prompt::ContextFile>>,
+) -> (
+    CreateAgentSessionRuntimeFactory,
+    Arc<pi_ai::providers::faux::FauxProviderHandle>,
+) {
+    use pi_coding_agent::core::resource_loader::LoadedAgentsFiles;
+    let (faux, model_registry) = create_runtime_harness_provider();
+    let control_db = Arc::new(temp.join("control.db").display().to_string());
+    let files_by_cwd: std::collections::HashMap<_, _> = files_by_cwd
+        .into_iter()
+        .map(|(cwd, agents_files)| (cwd, LoadedAgentsFiles { agents_files }))
+        .collect();
+    let provider = Arc::clone(&faux);
+    let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
+        let loader = Arc::new(StaticResourceLoader {
+            agents_files: files_by_cwd[&request.cwd].clone(),
+            agents_files_by_cwd: files_by_cwd.clone(),
+            ..StaticResourceLoader::default()
+        });
+        Box::pin(create_runtime_harness_session(
+            request,
+            loader,
+            Arc::clone(&provider),
+            model_registry.clone(),
+            Arc::clone(&control_db),
+            Vec::new(),
+        ))
+    });
+    (factory, faux)
+}
+
+/// Persists the relocated session and reopens it in `cwd`, as a worker restart does.
+async fn restart_relocated_session(
+    factory: CreateAgentSessionRuntimeFactory,
+    session: &AgentSession,
+    sessions: &JsString,
+    cwd: &JsString,
+) -> AgentSessionRuntime {
+    session
+        .session_manager()
+        .persist_for_recovery()
+        .expect("persist the relocated transcript");
+    let session_file = session.session_file().expect("relocated session file");
+    let reopened = SessionManager::open(&session_file, Some(sessions), Some(cwd)).expect("reopen");
+    create_agent_session_runtime(factory, cwd, cwd, reopened, None, None)
+        .await
+        .expect("restarted runtime")
 }
 
 /// A change_working_directory tool call relocates mid-run; the rest of that run must send the

@@ -296,26 +296,51 @@ impl AgentSession {
             selected_tools: Some(valid_tool_names),
             tool_snippets: Some(tool_snippets),
             prompt_guidelines: Some(prompt_guidelines),
-            ..kept.unwrap_or_else(|| self.loaded_system_prompt_options())
+            ..match kept {
+                Some(kept) => kept,
+                None => self.loaded_system_prompt_options()?,
+            }
         };
         let prompt = build_system_prompt(&options)?;
         lock(&self.inner.base_system_prompt_options).options = Some(options);
         Ok(prompt)
     }
 
-    /// Prompt inputs other than tools, from this session's cwd and resource loader.
-    fn loaded_system_prompt_options(&self) -> BuildSystemPromptOptions {
+    /// Prompt inputs other than tools, from the resource loader. The cwd line and project
+    /// context files describe the cwd the session started in (its header cwd), so a session that
+    /// changed its cwd rebuilds the same prompt after a restart (user decision 2026-12-17).
+    fn loaded_system_prompt_options(&self) -> Result<BuildSystemPromptOptions, AgentSessionError> {
         let loader = &self.inner.resource_loader;
         let append = loader.get_append_system_prompt();
-        BuildSystemPromptOptions {
-            cwd: self.inner.cwd.clone(),
+        let prompt_cwd = self.prompt_cwd();
+        let context_files = if prompt_cwd == self.inner.cwd {
+            loader.get_agents_files()
+        } else {
+            loader.get_agents_files_for_cwd(&prompt_cwd).map_err(error)?
+        };
+        Ok(BuildSystemPromptOptions {
+            cwd: prompt_cwd,
             skills: Some(loader.get_skills().skills),
-            context_files: Some(loader.get_agents_files().agents_files),
+            context_files: Some(context_files.agents_files),
             rules_content: loader.get_rules_content(),
             custom_prompt: loader.get_system_prompt(),
             append_system_prompt: (!append.is_empty()).then(|| JsString::join(append, "\n\n")),
             child_agent: self.inner.multi_agent_agent_id.is_some() || self.inner.multi_agent_requires_agent_id,
             ..Default::default()
+        })
+    }
+
+    /// The cwd the system prompt describes: the header cwd (where the session started) once the
+    /// transcript records a `cwd_changed` relocation, otherwise the session cwd. A session moved
+    /// to another host without relocating keeps its session cwd.
+    fn prompt_cwd(&self) -> JsString {
+        let manager = self.session_manager();
+        let header_cwd = manager
+            .get_header()
+            .and_then(|header| header.fields.get("cwd").and_then(JsValue::as_string).cloned());
+        match header_cwd {
+            Some(header_cwd) if header_cwd != self.inner.cwd && has_relocated(&manager) => header_cwd,
+            _ => self.inner.cwd.clone(),
         }
     }
 
@@ -352,6 +377,13 @@ impl AgentSession {
         self.inner.agent.set_system_prompt(run_prompt.unwrap_or(prompt));
         Ok(added)
     }
+}
+
+fn has_relocated(manager: &SessionManager) -> bool {
+    manager.get_entries().iter().any(|entry| {
+        entry.entry_type() == "custom_message"
+            && entry.object().get("customType").and_then(JsValue::as_string) == Some(&JsString::from("cwd_changed"))
+    })
 }
 
 fn collect_tool_prompt_metadata(
