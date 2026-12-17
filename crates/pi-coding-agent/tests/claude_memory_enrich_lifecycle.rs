@@ -57,8 +57,8 @@ print(json.dumps({{'hookSpecificOutput': {{'additionalContext': prompt}}}}))
         fs::write(&release, "go").unwrap();
     };
     let (first, second, ()) = tokio::join!(first, second, flow);
-    assert!(first.unwrap().unwrap().system_prompt.unwrap().contains("first"));
-    assert!(second.unwrap().unwrap().system_prompt.unwrap().contains("second"));
+    assert_enrichment_message(first.unwrap().unwrap(), "first");
+    assert_enrichment_message(second.unwrap().unwrap(), "second");
     assert_eq!(fs::read_to_string(&started).unwrap(), "first\nsecond\n");
     fs::remove_file(&release).unwrap();
     fs::remove_file(&started).unwrap();
@@ -219,3 +219,19 @@ use crate::shared_executable_script as executable_script;
 pub mod shared_executable_script;
 #[path = "support/extensions.rs"]
 pub mod shared_extensions;
+
+fn assert_enrichment_message(
+    result: pi_coding_agent::core::extensions::types::BeforeAgentStartEventResult,
+    expected: &str,
+) {
+    assert!(
+        result.system_prompt.is_none(),
+        "enrichment must not change the system prompt"
+    );
+    let message = result.message.expect("enrichment message");
+    assert!(!message.display);
+    let pi_coding_agent::core::extensions::types::CustomMessageContent::Text(text) = message.content else {
+        panic!("enrichment message must be text");
+    };
+    assert!(text.contains(expected));
+}

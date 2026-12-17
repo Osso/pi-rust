@@ -13,7 +13,8 @@ use pi_js_compat::process_env;
 use tokio::io::AsyncWriteExt;
 
 use crate::core::extensions::types::{
-    BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, ExtensionApi, ExtensionContext, HandlerError,
+    BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, CustomMessageContent, CustomMessagePayload,
+    ExtensionApi, ExtensionContext, HandlerError,
 };
 use crate::utils::child_process::node_spawn_error_message;
 use pi_js_compat::js_json;
@@ -22,6 +23,7 @@ const DEFAULT_CLAUDE_MEMORY: &str = "/home/osso/.cargo/bin/claude-memory";
 const TIMEOUT_MS: u64 = 75_000;
 #[cfg(unix)]
 const KILL_GRACE_MS: u64 = 1_000;
+const MESSAGE_TYPE: &str = "claude-memory-enrich";
 const SECTION_START: &str = "<claude_memory_enrich>";
 const SECTION_END: &str = "</claude_memory_enrich>";
 
@@ -75,8 +77,8 @@ async fn enrich_before_agent_start(
     }
     match run_enrich(&command, &prompt, ctx.signal()?, shutdown).await {
         Ok(Some(additional_context)) => Ok(Some(BeforeAgentStartEventResult {
-            message: None,
-            system_prompt: Some(append_enrichment(&event.system_prompt, &additional_context)),
+            message: Some(enrichment_message(&additional_context)),
+            system_prompt: None,
         })),
         Ok(None) => Ok(None),
         Err(error) => {
@@ -264,11 +266,17 @@ async fn wait_for_cancellation(signal: Option<AbortSignal>) {
     }
 }
 
-fn append_enrichment(system_prompt: &JsString, additional_context: &JsString) -> JsString {
-    if system_prompt.contains(SECTION_START) {
-        return system_prompt.to_owned();
+/// Per-prompt notes go in a hidden message, not the system prompt: a changing system prompt
+/// invalidates the prompt cache for the whole conversation on every turn.
+fn enrichment_message(additional_context: &JsString) -> CustomMessagePayload {
+    CustomMessagePayload {
+        custom_type: MESSAGE_TYPE.into(),
+        content: CustomMessageContent::Text(
+            JsString::from(SECTION_START) + "\n" + additional_context + "\n" + SECTION_END,
+        ),
+        display: false,
+        details: None,
     }
-    system_prompt.clone() + "\n\n" + SECTION_START + "\n" + additional_context + "\n" + SECTION_END
 }
 
 #[cfg(test)]
@@ -290,9 +298,10 @@ mod lossless_tests {
             .unwrap()
             .unwrap();
         let original = JsString::from_utf16(vec![0xdc00]);
-        let appended = append_enrichment(&original, &extra);
-        assert_eq!(appended.units()[0], 0xdc00);
-        assert!(appended.contains(JsString::from_utf16(vec![0x78, 0xd800])));
+        let CustomMessageContent::Text(text) = enrichment_message(&extra).content else {
+            panic!("enrichment message must be text");
+        };
+        assert!(text.contains(JsString::from_utf16(vec![0x78, 0xd800])));
         let payload = pi_js_compat::js_json!({"prompt":original});
         assert_eq!(
             js_json::parse_lossless(js_json::stringify_lossless(&payload)).unwrap(),
