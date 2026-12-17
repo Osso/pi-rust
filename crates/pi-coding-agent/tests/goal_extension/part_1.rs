@@ -88,7 +88,7 @@ fn presents_goal_status_and_system_block() {
     assert_eq!(goal_view_message(&goal), "Goal: ship it");
     assert_eq!(
         goal_system_block(&goal),
-        "<goal>\nLong-running objective: ship it\n(set on main at 2026-01-01T00:00:00.000Z)\nContinuation turns used: 3\n\nKeep working toward this objective across turns until it is achieved.\nWhen it is achieved, call the manage_goal tool with action \"complete\".\nDo not call manage_goal with action set for this objective; it is already active.\nIf you cannot make further progress, say what is blocking it rather than stopping silently.\n</goal>"
+        "<goal>\nLong-running objective: ship it\n(set on main at 2026-01-01T00:00:00.000Z)\n\nKeep working toward this objective across turns until it is achieved.\nWhen it is achieved, call the manage_goal tool with action \"complete\".\nDo not call manage_goal with action set for this objective; it is already active.\nIf you cannot make further progress, say what is blocking it rather than stopping silently.\n</goal>"
     );
     let mission = Goal {
         mission: Some(true),

@@ -57,6 +57,7 @@ pub fn goal_view_message(goal: &Goal) -> JsString {
 }
 
 /// `goalSystemBlock`.
+/// Must stay byte-stable across turns: per-turn values here invalidate the prompt cache.
 pub fn goal_system_block(goal: &Goal) -> JsString {
     let continuation_instructions = if goal.mission == Some(true) {
         [
@@ -73,7 +74,6 @@ pub fn goal_system_block(goal: &Goal) -> JsString {
         JsString::from("<goal>"),
         JsString::from("Long-running objective: ") + &goal.objective,
         js_format!("(set on {} at {})", goal.branch, goal.created_at),
-        JsString::from("Continuation turns used: ") + format_continuation_turns(goal),
         JsString::default(),
     ]
     .into_iter()
@@ -84,13 +84,6 @@ pub fn goal_system_block(goal: &Goal) -> JsString {
         "</goal>".into(),
     ]);
     JsString::join(lines, "\n")
-}
-
-fn format_continuation_turns(goal: &Goal) -> JsString {
-    match goal.continuation_turns {
-        Some(turns) => pi_js_compat::number::js_number_to_string(turns).into(),
-        None => "0".into(),
-    }
 }
 
 #[cfg(test)]
