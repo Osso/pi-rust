@@ -278,6 +278,127 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
     assert!(in_context, "the note is in the model context");
 }
 
+/// A change_working_directory tool call relocates mid-run; the rest of that run must send the
+/// provider the same system prompt and tools, even when `before_agent_start` would now return
+/// a different prompt (as the goal block does after a goal is set mid-run).
+#[tokio::test]
+async fn relocated_run_sends_the_same_system_prompt_and_tools_to_the_provider() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let target = temp.path().join("target");
+    std::fs::create_dir(&target).expect("target directory");
+    let (runtime, faux) = runtime_with_a_per_run_prompt_block(temp.path()).await;
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let relocation_arguments = pi_js_compat::js_json::from_value::<pi_js_compat::js_json::JsObject>(&JsValue::from(
+        json!({"path": target.display().to_string()}),
+    ))
+    .expect("relocation arguments");
+    let end_turn_arguments = pi_js_compat::js_json::JsObject::from([("reason".into(), JsValue::String("done".into()))]);
+    faux.set_responses(vec![
+        recorded_tool_call_step(&requests, "change_working_directory", relocation_arguments),
+        recorded_tool_call_step(&requests, "end_turn", end_turn_arguments),
+    ]);
+
+    runtime
+        .session()
+        .prompt("Move to the target", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(runtime.cwd(), JsString::from(target.display().to_string()));
+    let requests = requests.lock().unwrap();
+    let [(before_prompt, before_tools), (after_prompt, after_tools)] = requests.as_slice() else {
+        panic!("expected the request before and the request after the relocation");
+    };
+    assert!(
+        before_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.ends_with("RUN-BLOCK-1"))
+    );
+    assert_eq!(after_prompt, before_prompt, "system prompt is byte-identical");
+    assert!(before_tools.as_ref().is_some_and(|tools| !tools.is_empty()));
+    assert_eq!(after_tools, before_tools, "tools are identical");
+}
+
+type RecordedRequests = Arc<Mutex<Vec<(Option<JsString>, Option<Vec<pi_ai::types::Tool>>)>>>;
+
+/// A faux step that records the request's system prompt and tools, then calls `tool`.
+fn recorded_tool_call_step(
+    requests: &RecordedRequests,
+    tool: &'static str,
+    arguments: pi_js_compat::js_json::JsObject,
+) -> FauxResponseStep {
+    let requests = Arc::clone(requests);
+    FauxResponseStep::Factory(Arc::new(move |context: Context, _, _, _| {
+        requests.lock().unwrap().push((context.system_prompt, context.tools));
+        let arguments = arguments.clone();
+        Box::pin(async move {
+            Ok(faux_assistant_message(
+                faux_tool_call(tool, arguments, Some(tool.into())),
+                FauxAssistantMessageOptions {
+                    stop_reason: Some(StopReason::ToolUse),
+                    ..Default::default()
+                },
+            ))
+        })
+    }))
+}
+
+/// A runtime with change_working_directory active and an extension whose `before_agent_start`
+/// appends `RUN-BLOCK-<n>` for its n-th call.
+async fn runtime_with_a_per_run_prompt_block(
+    temp: &std::path::Path,
+) -> (AgentSessionRuntime, Arc<pi_ai::providers::faux::FauxProviderHandle>) {
+    use pi_coding_agent::core::extensions::types::{
+        BeforeAgentStartEvent, BeforeAgentStartEventResult, ExtensionContext, HandlerError,
+    };
+    let cwd = JsString::from(temp.display().to_string());
+    let (faux, model_registry) = create_runtime_harness_provider();
+    let extension_runtime = create_extension_runtime();
+    let runs = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let extension = load_extension(
+        &extension_runtime,
+        &temp.display().to_string(),
+        &temp.join("run-block.ts").display().to_string(),
+        move |api| {
+            api.on_before_agent_start(move |event: BeforeAgentStartEvent, _context: ExtensionContext| {
+                let run = runs.fetch_add(1, Ordering::SeqCst) + 1;
+                Box::pin(async move {
+                    Ok(Some(BeforeAgentStartEventResult {
+                        message: None,
+                        system_prompt: Some(js_format!("{}\n\nRUN-BLOCK-{}", event.system_prompt, run)),
+                    }))
+                })
+                    as pi_ai::request::BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
+            })
+            .unwrap();
+        },
+    )
+    .await;
+    let loader = Arc::new(StaticResourceLoader {
+        extensions: Some(LoadExtensionsResult {
+            extensions: vec![extension],
+            errors: Vec::new(),
+            runtime: extension_runtime,
+        }),
+        ..StaticResourceLoader::default()
+    });
+    let control_db = Arc::new(temp.join("control.db").display().to_string());
+    let factory = create_runtime_harness_factory(
+        &loader,
+        &faux,
+        &model_registry,
+        &control_db,
+        None,
+        &["change_working_directory".to_owned()],
+    );
+    let sessions = JsString::from(temp.join("sessions").display().to_string());
+    let session_manager = SessionManager::create(&cwd, Some(&sessions), None).expect("session manager");
+    let runtime = create_agent_session_runtime(factory, &cwd, &cwd, session_manager, None, None)
+        .await
+        .expect("runtime");
+    (runtime, faux)
+}
+
 #[tokio::test]
 async fn import_does_not_inherit_stale_metadata_or_historical_jsonl_names() {
     let harness = build_harness(false, false).await;

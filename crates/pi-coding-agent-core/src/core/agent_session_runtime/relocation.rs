@@ -37,6 +37,7 @@ impl AgentSessionRuntime {
         let previous_cwd = self.cwd().to_owned();
         let previous_session_file = self.session().session_file();
         let prompt_basis = self.session().system_prompt_options();
+        let run_prompt = self.session().system_prompt_override();
         let (session_manager, cwd, session_file) = self.relocate_session_transcript(&prepared.target_cwd)?;
         self.repair_process_working_directory(&cwd).await?;
         self.teardown_current(SessionShutdownReason::Resume, session_file)
@@ -55,7 +56,7 @@ impl AgentSessionRuntime {
         // The provider prompt cache needs a byte-identical system prompt; the new cwd and its
         // project context reach the model as the cwd_changed message instead.
         let added_context = match prompt_basis {
-            Some(basis) => session.keep_system_prompt_basis(basis)?,
+            Some(basis) => session.keep_system_prompt_basis(basis, run_prompt)?,
             None => Vec::new(),
         };
         let (content, details) = cwd_changed_message(&previous_cwd, &prepared.target_cwd, &added_context);
@@ -113,7 +114,10 @@ impl AgentSessionRuntime {
         let result = self.activate_relocation(prepared.relocation).await;
         drop(prepared.permit);
         result?;
-        self.session().continue_run().await.map_err(CallbackError::from)
+        self.session()
+            .continue_relocated_run()
+            .await
+            .map_err(CallbackError::from)
     }
 
     /// Relocates the session to a new working directory.

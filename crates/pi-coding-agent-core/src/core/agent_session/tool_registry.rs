@@ -324,12 +324,19 @@ impl AgentSession {
         lock(&self.inner.base_system_prompt_options).options.clone()
     }
 
+    /// The current run's system prompt as `before_agent_start` handlers replaced it, if they did.
+    pub fn system_prompt_override(&self) -> Option<JsString> {
+        lock(&self.inner.system_prompt_override).clone()
+    }
+
     /// Keeps the system prompt of the session this one relocated from: `basis` replaces every
-    /// prompt input except the tools. Returns this session's context files that `basis` lacks,
-    /// which the caller delivers as a message.
+    /// prompt input except the tools, and `run_prompt` is that session's
+    /// [`Self::system_prompt_override`], which the relocated run keeps. Returns this session's
+    /// context files that `basis` lacks, which the caller delivers as a message.
     pub fn keep_system_prompt_basis(
         &self,
         basis: BuildSystemPromptOptions,
+        run_prompt: Option<JsString>,
     ) -> Result<Vec<ContextFile>, AgentSessionError> {
         let kept = basis.context_files.clone().unwrap_or_default();
         let added = (self.inner.resource_loader.get_agents_files().agents_files.into_iter())
@@ -341,7 +348,8 @@ impl AgentSession {
         };
         let prompt = self.rebuild_system_prompt(&self.get_active_tool_names())?;
         *lock(&self.inner.base_system_prompt) = prompt.clone();
-        self.inner.agent.set_system_prompt(prompt);
+        *lock(&self.inner.system_prompt_override) = run_prompt.clone();
+        self.inner.agent.set_system_prompt(run_prompt.unwrap_or(prompt));
         Ok(added)
     }
 }

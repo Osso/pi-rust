@@ -301,8 +301,18 @@ impl AgentSession {
 
     /// Continues the agent from the current transcript.
     pub async fn continue_run(&self) -> Result<(), AgentSessionError> {
+        self.continue_run_from(RunStart::BeforeAgentStart).await
+    }
+
+    /// Continues the run a tool-result relocation split. That run already applied
+    /// `before_agent_start`, and its system prompt is kept, so the handlers do not run again.
+    pub async fn continue_relocated_run(&self) -> Result<(), AgentSessionError> {
+        self.continue_run_from(RunStart::Relocated).await
+    }
+
+    async fn continue_run_from(&self, start: RunStart) -> Result<(), AgentSessionError> {
         if let Some(replacement) = self.recover_working_directory_before_run().await? {
-            return Box::pin(replacement.continue_run()).await;
+            return Box::pin(replacement.continue_run_from(start)).await;
         }
         let guard = self.inner.turn_start_lock.lock().await;
         if self.is_streaming() {
@@ -318,7 +328,10 @@ impl AgentSession {
         if let Some((last_assistant, identity)) = self.find_last_assistant_message_with_identity() {
             self.check_compaction(&last_assistant, Some(&identity), false).await?;
         }
-        let start_messages = self.apply_continuation_before_agent_start().await;
+        let start_messages = match start {
+            RunStart::BeforeAgentStart => self.apply_continuation_before_agent_start().await,
+            RunStart::Relocated => Vec::new(),
+        };
         if self.is_streaming() {
             return Err(error(
                 "Agent is already processing. Wait for completion before continuing.",
@@ -329,4 +342,11 @@ impl AgentSession {
         self.complete_runtime_mailbox_steering_turn()?;
         result
     }
+}
+
+/// How a continuation starts: as a new run, or as the rest of a run a relocation split.
+#[derive(Clone, Copy)]
+enum RunStart {
+    BeforeAgentStart,
+    Relocated,
 }
