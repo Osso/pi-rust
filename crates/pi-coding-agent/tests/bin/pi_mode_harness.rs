@@ -475,12 +475,11 @@ type HarnessTools = (
 fn harness_tools(cwd: &JsString) -> HarnessTools {
     let end_turn = pi_coding_agent::core::agent_session::ToolDefinition {
         name: "end_turn".to_owned(),
-        description: "End the current model turn. Provide a concise reason explaining why the turn is finished."
-            .into(),
+        description: "End the current model turn. Provide a concise reason explaining why the turn is finished.".into(),
         parameters: pi_coding_agent::core::tools::end_turn::parameters().clone(),
         prompt_snippet: Some("End the current model turn with a required reason".into()),
         prompt_guidelines: vec![
-            "Call end_turn only when the task is complete, progress requires user input, or the user explicitly asks you to stop. If work remains and progress is possible, continue working instead of calling end_turn. Assistant text alone does not finish the turn.".into(),
+            pi_coding_agent::core::tools::end_turn::PROMPT_GUIDELINES[0].into(),
             "Provide one concise, non-empty reason.".into(),
         ],
         approval_required: std::env::var("PI_HARNESS_APPROVAL").as_deref() == Ok("1"),

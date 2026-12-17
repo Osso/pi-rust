@@ -23,9 +23,9 @@ pub const DESCRIPTION: &str =
 pub const PROMPT_SNIPPET: &str = "End the current model turn with a required reason";
 pub const MISSING_VISIBLE_REPLY_ERROR: &str = "Cannot end the main turn without a visible reply to the latest user prompt. Private thinking is never shown; write the reply as assistant text, then call end_turn again.";
 pub const PROMPT_GUIDELINES: [&str; 3] = [
-    "Call end_turn only when the task is complete, progress requires user input, or the user explicitly asks you to stop. If work remains and progress is possible, continue working instead of calling end_turn. Assistant text alone does not finish the turn.",
+    "Keep working until the user's request is fully handled. end_turn stops all work until the next message, so call it only when the request is done, you need a user decision, or a real blocker remains; a status update or one finished step is not a reason to call it.",
     "Provide one concise, non-empty reason.",
-    "Private thinking is never shown to the user. When responding to the user, write the reply as assistant text before calling end_turn.",
+    "Private thinking is never shown to the user; put any reply to the user in assistant text.",
 ];
 
 #[derive(Debug, Deserialize)]

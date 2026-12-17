@@ -45,7 +45,7 @@ fn assistant_message(content: Vec<AssistantContent>) -> AgentMessage {
 fn prompt_guideline_marks_thinking_as_private() {
     assert_eq!(
         PROMPT_GUIDELINES[2],
-        "Private thinking is never shown to the user. When responding to the user, write the reply as assistant text before calling end_turn."
+        "Private thinking is never shown to the user; put any reply to the user in assistant text."
     );
 }
 
