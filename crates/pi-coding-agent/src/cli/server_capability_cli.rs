@@ -20,7 +20,7 @@ fn socket_path() -> Result<PathBuf, JsString> {
         .map_err(|error| error.to_string().into())
 }
 
-const SIGN_USAGE: &str = "Usage: pi server capability sign --verifier <niri|browser> --op <key>=<value>...";
+const SIGN_USAGE: &str = "Usage: pi server capability sign --verifier <niri|browser|enpass> --op <key>=<value>...";
 
 /// Runs `pi server key …` and `pi server capability …`; `None` for other server arguments.
 pub(super) async fn run(args: &[String]) -> Option<Result<(), JsString>> {

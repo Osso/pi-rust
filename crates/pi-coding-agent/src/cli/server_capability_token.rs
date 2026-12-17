@@ -78,34 +78,39 @@ pub(super) fn random_nonce() -> Result<String, String> {
 
 /// Browser op keys: every daemon command is signed with exactly these.
 const BROWSER_OP_KEYS: [&str; 4] = ["command", "tab", "instance", "argument"];
+/// Enpass op keys: every Enpass CLI command is signed with exactly these.
+const ENPASS_OP_KEYS: [&str; 2] = ["command", "argument"];
 
-/// The capability a verifier checks, and the op keys it needs.
-fn verifier_contract(verifier: &str) -> Option<(&'static str, &'static [&'static str])> {
+/// The capability a verifier checks, the op keys it needs, and whether those keys are the only ones
+/// allowed (exact contracts also require `argument` to be a lowercase hex SHA-256).
+fn verifier_contract(verifier: &str) -> Option<(&'static str, &'static [&'static str], bool)> {
     match verifier {
-        "browser" => Some(("browser", &BROWSER_OP_KEYS)),
-        "niri" => Some(("computer-use", &["action"])),
+        "browser" => Some(("browser", &BROWSER_OP_KEYS, true)),
+        "enpass" => Some(("enpass", &ENPASS_OP_KEYS, true)),
+        "niri" => Some(("computer-use", &["action"], false)),
         _ => None,
     }
 }
 
-/// Browser accepts no other keys, and `argument` is a lowercase hex SHA-256.
-fn check_browser_operation(op: &Map<String, Value>) -> Result<(), String> {
-    if let Some(key) = op.keys().find(|key| !BROWSER_OP_KEYS.contains(&key.as_str())) {
-        return Err(format!("browser does not accept op {key}"));
+/// An exact contract accepts no other keys, and `argument` is a lowercase hex SHA-256.
+fn check_exact_operation(verifier: &str, keys: &[&str], op: &Map<String, Value>) -> Result<(), String> {
+    if let Some(key) = op.keys().find(|key| !keys.contains(&key.as_str())) {
+        return Err(format!("{verifier} does not accept op {key}"));
     }
     let argument = op.get("argument").and_then(Value::as_str).unwrap_or_default();
     let is_sha256 = argument.len() == 64 && argument.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
     if !is_sha256 {
-        return Err("browser op argument must be a lowercase hex SHA-256".to_owned());
+        return Err(format!("{verifier} op argument must be a lowercase hex SHA-256"));
     }
     Ok(())
 }
 
 /// The capability for `verifier` when `op` has its required non-empty keys and only string values.
 pub(super) fn check_operation(verifier: &str, op: &Map<String, Value>) -> Result<&'static str, String> {
-    let (capability, required) = verifier_contract(verifier).ok_or_else(|| format!("Unknown verifier {verifier}"))?;
-    if verifier == "browser" {
-        check_browser_operation(op)?;
+    let (capability, required, exact) =
+        verifier_contract(verifier).ok_or_else(|| format!("Unknown verifier {verifier}"))?;
+    if exact {
+        check_exact_operation(verifier, required, op)?;
     }
     if op.len() > MAX_OP_KEYS {
         return Err(format!("At most {MAX_OP_KEYS} op keys"));

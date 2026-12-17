@@ -201,9 +201,11 @@ async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &st
         Ok(None) => return error("unknown_session", "The requester is not a process of an active session"),
         Err(message) => return error("unavailable", message),
     };
-    // Browser commands follow the browser use flag; niri follows computer use.
+    // Browser commands follow the browser use flag; niri follows computer use. Enpass needs only an
+    // attested active session: Secrets Broker asks the human before it grants.
     let (flag, label) = match verifier {
         "browser" => (SessionCapability::BrowserUse, "Browser use"),
+        "enpass" => return signed(signer, verifier, capability, session, op),
         _ => (SessionCapability::ComputerUse, "Computer use"),
     };
     match (signer.permission)(session.id.as_str().into(), flag).await {
@@ -218,6 +220,16 @@ async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &st
         }
         Err(message) => return error("unavailable", message.to_utf8_lossy().to_string()),
     }
+    signed(signer, verifier, capability, session, op)
+}
+
+fn signed(
+    signer: &Signer,
+    verifier: &str,
+    capability: &'static str,
+    session: AttestedSession,
+    op: Map<String, Value>,
+) -> Value {
     let claims = Claims {
         verifier,
         capability,

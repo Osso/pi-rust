@@ -270,6 +270,38 @@ async fn niri_follows_computer_use_and_browser_follows_browser_use() {
     assert_eq!(browser().await["status"], "ok");
 }
 
+fn enpass_op() -> Value {
+    json!({"command":"show","argument":ARGUMENT_SHA256})
+}
+
+#[tokio::test]
+async fn enpass_signs_for_any_attested_active_session_without_a_session_flag() {
+    let fixture = fixture(true);
+    fixture.allowed.store(false, Ordering::SeqCst);
+    fixture.browser.store(false, Ordering::SeqCst);
+    let key = key_fingerprint(&fixture.name).await.unwrap();
+    let public = key.lines().nth(1).unwrap().split_whitespace().nth(1).unwrap();
+    let reply = sign(&fixture, "enpass", enpass_op()).await;
+    let payload = verified_payload(reply["token"].as_str().unwrap(), public);
+    let issued = payload["issuedAtMs"].as_u64().unwrap();
+    let expected = json!({
+        "v":1,"host":"test-host","fingerprint":key.lines().next().unwrap(),"verifier":"enpass","capability":"enpass",
+        "sessionId":"root","sessionName":"Fix login","rootRef":"test-host/root","op":enpass_op(),
+        "nonce":payload["nonce"],"issuedAtMs":issued,"expiresAtMs":issued + 60_000
+    });
+    assert_eq!(payload, expected);
+
+    let unattested = fixture_for(false, false);
+    assert_eq!(
+        sign(&unattested, "enpass", enpass_op()).await["code"],
+        "unknown_session"
+    );
+    archive_session(fixture.db.clone(), "/root.jsonl").unwrap();
+    let archived = sign(&fixture, "enpass", enpass_op()).await;
+    assert_eq!(archived["code"], "unknown_session");
+    assert!(archived.get("token").is_none());
+}
+
 #[tokio::test]
 async fn remote_tool_session_without_a_remote_grant_names_the_missing_grant_and_its_origin() {
     let fixture = fixture(true);
@@ -327,7 +359,20 @@ async fn malformed_sign_requests_get_invalid_request() {
     let mut short_hex = browser_op();
     short_hex["argument"] = json!(&ARGUMENT_SHA256[1..]);
     let many = Value::Object((0..17).map(|i| (format!("k{i}"), json!("v"))).collect());
+    let enpass = |key: &str, value: Value| {
+        let mut op = enpass_op();
+        op[key] = value;
+        op
+    };
+    let mut enpass_missing = enpass_op();
+    enpass_missing.as_object_mut().unwrap().remove("command");
     for (verifier, op) in [
+        ("enpass", enpass_missing),
+        ("enpass", enpass("command", json!(""))),
+        ("enpass", enpass("command", json!(1))),
+        ("enpass", enpass("tab", json!("7"))),
+        ("enpass", enpass("argument", json!(ARGUMENT_SHA256.to_uppercase()))),
+        ("enpass", enpass("argument", json!("show"))),
         ("browser", missing),
         ("browser", empty),
         ("browser", number),
