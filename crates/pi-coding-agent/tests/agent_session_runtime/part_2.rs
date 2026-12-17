@@ -279,10 +279,10 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
 }
 
 /// A change_working_directory tool call relocates mid-run; the rest of that run must send the
-/// provider the same system prompt and tools, even when `before_agent_start` would now return
+/// provider the same system prompt, tools and earlier messages, even when `before_agent_start` would now return
 /// a different prompt (as the goal block does after a goal is set mid-run).
 #[tokio::test]
-async fn relocated_run_sends_the_same_system_prompt_and_tools_to_the_provider() {
+async fn relocated_run_keeps_the_provider_request_prefix() {
     let temp = tempfile::tempdir().expect("temp dir");
     let target = temp.path().join("target");
     std::fs::create_dir(&target).expect("target directory");
@@ -306,22 +306,32 @@ async fn relocated_run_sends_the_same_system_prompt_and_tools_to_the_provider() 
 
     assert_eq!(runtime.cwd(), JsString::from(target.display().to_string()));
     let requests = requests.lock().unwrap();
-    let [(before_prompt, before_tools), (after_prompt, after_tools)] = requests.as_slice() else {
+    let [before, after] = requests.as_slice() else {
         panic!("expected the request before and the request after the relocation");
     };
     assert!(
-        before_prompt
+        before
+            .system_prompt
             .as_ref()
             .is_some_and(|prompt| prompt.ends_with("RUN-BLOCK-1"))
     );
-    assert_eq!(after_prompt, before_prompt, "system prompt is byte-identical");
-    assert!(before_tools.as_ref().is_some_and(|tools| !tools.is_empty()));
-    assert_eq!(after_tools, before_tools, "tools are identical");
+    assert!(before.tools.as_ref().is_some_and(|tools| !tools.is_empty()));
+    assert_eq!(
+        after.system_prompt, before.system_prompt,
+        "system prompt is byte-identical"
+    );
+    assert_eq!(after.tools, before.tools, "tools are identical");
+    assert!(after.messages.len() > before.messages.len());
+    assert_eq!(
+        after.messages[..before.messages.len()],
+        before.messages[..],
+        "the earlier messages are an unchanged prefix"
+    );
 }
 
-type RecordedRequests = Arc<Mutex<Vec<(Option<JsString>, Option<Vec<pi_ai::types::Tool>>)>>>;
+type RecordedRequests = Arc<Mutex<Vec<Context>>>;
 
-/// A faux step that records the request's system prompt and tools, then calls `tool`.
+/// A faux step that records the whole provider request context, then calls `tool`.
 fn recorded_tool_call_step(
     requests: &RecordedRequests,
     tool: &'static str,
@@ -329,7 +339,7 @@ fn recorded_tool_call_step(
 ) -> FauxResponseStep {
     let requests = Arc::clone(requests);
     FauxResponseStep::Factory(Arc::new(move |context: Context, _, _, _| {
-        requests.lock().unwrap().push((context.system_prompt, context.tools));
+        requests.lock().unwrap().push(context);
         let arguments = arguments.clone();
         Box::pin(async move {
             Ok(faux_assistant_message(
