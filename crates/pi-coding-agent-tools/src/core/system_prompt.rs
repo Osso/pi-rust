@@ -68,7 +68,7 @@ fn append_context_files(prompt: &mut JsString, context_files: &[ContextFile]) {
     }
     prompt.push_str("\n\n<project_context>\n\n");
     prompt.push_str("Project-specific instructions and guidelines:\n\n");
-    prompt.push_str(&format_project_instructions(context_files));
+    prompt.push_str(format_project_instructions(context_files));
     prompt.push_str("</project_context>\n");
 }
 

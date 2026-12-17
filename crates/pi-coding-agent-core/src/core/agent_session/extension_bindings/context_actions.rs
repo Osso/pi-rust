@@ -294,7 +294,7 @@ fn extension_context_get_system_prompt_options(
 ) -> Arc<dyn Fn() -> BuildSystemPromptOptions + Send + Sync> {
     Arc::new(move || {
         weak.upgrade()
-            .and_then(|inner| lock(&inner.base_system_prompt_options).clone())
+            .and_then(|inner| lock(&inner.base_system_prompt_options).options.clone())
             .unwrap_or_default()
     })
 }

@@ -219,13 +219,13 @@ impl AgentSession {
         images: Option<&[ImageContent]>,
     ) -> Vec<AgentMessage> {
         let base_prompt = lock(&self.inner.base_system_prompt).clone();
-        let base_options =
-            lock(&self.inner.base_system_prompt_options)
-                .clone()
-                .unwrap_or_else(|| BuildSystemPromptOptions {
-                    cwd: self.inner.cwd.clone(),
-                    ..Default::default()
-                });
+        let base_options = lock(&self.inner.base_system_prompt_options)
+            .options
+            .clone()
+            .unwrap_or_else(|| BuildSystemPromptOptions {
+                cwd: self.inner.cwd.clone(),
+                ..Default::default()
+            });
         let result = self.emit_before_agent_start(text, images, &base_options).await;
         let payloads = result
             .as_ref()

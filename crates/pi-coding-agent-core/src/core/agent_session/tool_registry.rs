@@ -288,15 +288,18 @@ impl AgentSession {
             }
         }
 
-        let basis = lock(&self.inner.system_prompt_basis).clone();
+        let kept = {
+            let base = lock(&self.inner.base_system_prompt_options);
+            base.kept.then(|| base.options.clone()).flatten()
+        };
         let options = BuildSystemPromptOptions {
             selected_tools: Some(valid_tool_names),
             tool_snippets: Some(tool_snippets),
             prompt_guidelines: Some(prompt_guidelines),
-            ..basis.unwrap_or_else(|| self.loaded_system_prompt_options())
+            ..kept.unwrap_or_else(|| self.loaded_system_prompt_options())
         };
         let prompt = build_system_prompt(&options)?;
-        *lock(&self.inner.base_system_prompt_options) = Some(options);
+        lock(&self.inner.base_system_prompt_options).options = Some(options);
         Ok(prompt)
     }
 
@@ -318,7 +321,7 @@ impl AgentSession {
 
     /// The inputs of the current base system prompt.
     pub fn system_prompt_options(&self) -> Option<BuildSystemPromptOptions> {
-        lock(&self.inner.base_system_prompt_options).clone()
+        lock(&self.inner.base_system_prompt_options).options.clone()
     }
 
     /// Keeps the system prompt of the session this one relocated from: `basis` replaces every
@@ -332,7 +335,10 @@ impl AgentSession {
         let added = (self.inner.resource_loader.get_agents_files().agents_files.into_iter())
             .filter(|file| !kept.contains(file))
             .collect();
-        *lock(&self.inner.system_prompt_basis) = Some(basis);
+        *lock(&self.inner.base_system_prompt_options) = BasePromptOptions {
+            options: Some(basis),
+            kept: true,
+        };
         let prompt = self.rebuild_system_prompt(&self.get_active_tool_names())?;
         *lock(&self.inner.base_system_prompt) = prompt.clone();
         self.inner.agent.set_system_prompt(prompt);

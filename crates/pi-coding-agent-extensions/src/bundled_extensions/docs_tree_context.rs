@@ -19,7 +19,7 @@ const EXPLICIT_DOC_FILES: [&str; 2] = ["docs/openclaw/README.md", "docs/wiki/REA
 /// Docs tree of the system prompt's working directory, which a relocated session keeps: the tree
 /// follows that cwd, not the session's current one, so the prompt stays byte-identical.
 pub fn docs_tree_context_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    let docs_context: Arc<Mutex<Option<(JsString, Option<JsString>)>>> = Arc::new(Mutex::new(None));
+    let docs_context: Arc<DocsContextCache> = Arc::default();
     pi.on_before_agent_start(
         move |event: BeforeAgentStartEvent,
               _ctx: ExtensionContext|
@@ -39,11 +39,11 @@ pub fn docs_tree_context_extension(pi: &ExtensionApi) -> Result<(), HandlerError
     .map_err(HandlerError::new)
 }
 
+/// The cwd and docs tree context last built.
+type DocsContextCache = Mutex<Option<(JsString, Option<JsString>)>>;
+
 /// The docs tree of `cwd`, built once per cwd.
-fn docs_context_for(
-    cache: &Mutex<Option<(JsString, Option<JsString>)>>,
-    cwd: &JsString,
-) -> Result<Option<JsString>, HandlerError> {
+fn docs_context_for(cache: &DocsContextCache, cwd: &JsString) -> Result<Option<JsString>, HandlerError> {
     let mut cache = cache.lock().unwrap();
     if let Some((cached_cwd, context)) = cache.as_ref()
         && cached_cwd == cwd
