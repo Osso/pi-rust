@@ -4,19 +4,24 @@ use pi_coding_agent::core::extensions::types::{BoxFuture, WorkerTransport};
 use pi_js_compat::js_json::JsValue;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
-/// The daemon side of the worker pipe: one live sibling main, and `mailbox_send` is recorded.
-struct Daemon(UnboundedSender<(String, JsValue)>);
+/// The daemon side of the worker pipe: the listed live mains, and `mailbox_send` is recorded.
+struct Daemon(UnboundedSender<(String, JsValue)>, Vec<JsString>);
 
 impl WorkerTransport for Daemon {
     fn request<'a>(&'a self, method: &'a str, payload: JsValue) -> BoxFuture<'a, Result<JsValue, JsString>> {
         Box::pin(async move {
             self.0.send((method.to_owned(), payload)).unwrap();
             match method {
-                "mailbox_list" => Ok(
-                    json!([{"sessionId":"sibling-main","sessionPath":"/project/sibling.jsonl",
-                    "pid":4321,"status":"running","startedAt":"now","checkStatus":"ok",
-                    "agentGeneration":0,"eligibleToReceive":true}]),
-                ),
+                "mailbox_list" => Ok(JsValue::Array(
+                    self.1
+                        .iter()
+                        .map(|id| {
+                            json!({"sessionId":id,"sessionPath":"/project/main.jsonl",
+                            "pid":4321,"status":"running","startedAt":"now","checkStatus":"ok",
+                            "agentGeneration":0,"eligibleToReceive":true})
+                        })
+                        .collect(),
+                )),
                 "mailbox_send" => Ok(JsValue::Null),
                 _ => Err(JsString::from("unexpected worker request ") + method),
             }
@@ -44,11 +49,33 @@ fn tool_call_message(name: &str, arguments: JsValue) -> pi_ai::providers::faux::
 /// Live 2026-12-15: a foreman under a project main got "Unknown local session" for Maintenance.
 #[tokio::test]
 async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
+    let (texts, sends) = send_from_child(|_| "sibling-main".into()).await;
+    assert_eq!(texts, [JsString::from("Sent message to session sibling-main.")]);
+    assert_eq!(
+        sends,
+        [json!({"recipientSessionId": "sibling-main", "body": "status\nready"})]
+    );
+}
+
+/// Live 2026-12-17: WoO periodic audits addressing their own project main got
+/// "Project mailbox: Recipient main is not running", because the daemon saw the worker main as
+/// both sender and recipient.
+#[tokio::test]
+async fn child_of_a_daemon_worker_sends_its_own_main_mail_locally() {
+    let (texts, sends) = send_from_child(|parent| parent.clone()).await;
+    assert_eq!(texts.len(), 1);
+    assert!(texts[0].to_utf8_lossy().starts_with("Sent message"), "{:?}", texts);
+    assert_eq!(sends, Vec::<JsValue>::new());
+}
+
+/// Spawns a child of a daemon-worker main that sends one main message to `target(parent id)`.
+/// Returns the child's send_agent_message results and the payloads sent to the daemon.
+async fn send_from_child(target: impl Fn(&JsString) -> JsString) -> (Vec<JsString>, Vec<JsValue>) {
     let dir = tempfile::tempdir().expect("temp dir");
     let cwd = dir.path().join("repo").display().to_string();
     std::fs::create_dir_all(&cwd).expect("cwd");
     let agent_dir = write_faux_agent_dir(dir.path());
-    let control_db_path = get_control_db_path(pi_js_compat::node_fs::decode_node_path(dir.path().as_os_str()));
+    let control_db_path = get_control_db_path(pi_coding_agent::config::get_user_state_root().expect("state root"));
     let faux = faux_provider(RegisterFauxProviderOptions {
         provider: Some("faux".to_owned()),
         models: Some(vec![faux_model()]),
@@ -95,10 +122,12 @@ async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
     .await
     .expect("parent session")
     .session;
+    let parent_id = parent.session_manager().get_session_id().clone();
+    let target = target(&parent_id);
     let (daemon, mut requests) = mpsc::unbounded_channel();
     parent
         .bind_extensions(ExtensionBindings {
-            worker_rpc: Some(Arc::new(Daemon(daemon))),
+            worker_rpc: Some(Arc::new(Daemon(daemon, vec!["sibling-main".into(), parent_id]))),
             ..Default::default()
         })
         .await
@@ -107,7 +136,7 @@ async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
     faux.set_responses(vec![
         tool_call_message(
             "send_agent_message",
-            json!({"toAgentId": "main", "toSessionId": "sibling-main", "body": "status\nready"}),
+            json!({"toAgentId": "main", "toSessionId": target, "body": "status\nready"}),
         ),
         faux_assistant_message("sent", FauxAssistantMessageOptions::default()).into(),
         tool_call_message("end_turn", json!({"reason": "done"})),
@@ -137,14 +166,10 @@ async fn child_of_a_daemon_worker_sends_main_mail_through_the_daemon() {
         .expect("child")
         .transcript
         .expect("transcript");
-    assert_eq!(
+    (
         tool_result_texts(&transcript.path.expect("child session file"), "send_agent_message"),
-        [JsString::from("Sent message to session sibling-main.")]
-    );
-    assert_eq!(
         drain_mailbox_sends(&mut requests),
-        [json!({"recipientSessionId": "sibling-main", "body": "status\nready"})]
-    );
+    )
 }
 
 /// Writes an agent dir whose `implement` agents use the faux model; returns its path.

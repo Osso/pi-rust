@@ -146,10 +146,21 @@ fn normalize_send_route(
     if is_federated && params.message.is_empty() {
         return Err("Federated messages require a nonempty body.".into());
     }
-    // Treat an empty toSessionId the same as an absent one at each routing branch.
+    // Treat an empty toSessionId the same as an absent one at each routing branch. A child's own
+    // main session is its parent edge: a project daemon would see that main as both sender and
+    // recipient.
+    let parent = match ctx {
+        Some(ctx) if to_host.is_none() && is_main_runtime_target(&params.to_agent_id) => ctx
+            .multi_agent_parent_session_id()
+            .map_err(|error| JsString::from(error.to_string()))?,
+        _ => None,
+    };
     Ok(SendAgentMessageParams {
         to_host,
-        to_session_id: params.to_session_id.clone().filter(|id| !id.is_empty()),
+        to_session_id: params
+            .to_session_id
+            .clone()
+            .filter(|id| !id.is_empty() && parent.as_ref() != Some(id)),
         ..params.clone()
     })
 }
