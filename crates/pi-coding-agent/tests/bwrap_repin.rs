@@ -76,7 +76,10 @@ async fn sandbox_prompt_says_registered_user_skills_are_read_only() {
             &"prompt".into(),
             None,
             &"Base system prompt".into(),
-            BuildSystemPromptOptions::default(),
+            BuildSystemPromptOptions {
+                cwd: cwd.as_str().into(),
+                ..Default::default()
+            },
         )
         .await
         .unwrap();

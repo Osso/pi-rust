@@ -1,6 +1,8 @@
 //! Working-directory and tool-result relocation of the active session.
 
 use super::*;
+use crate::core::system_prompt::{ContextFile, format_project_instructions};
+use pi_agent_core::harness::messages::CustomMessageContent;
 
 impl AgentSessionRuntime {
     fn resolve_existing_directory(&self, input_path: &JsString) -> Result<JsString, CallbackError> {
@@ -34,8 +36,8 @@ impl AgentSessionRuntime {
         let follow_ups = outgoing_agent.clear_follow_up_queue();
         let previous_cwd = self.cwd().to_owned();
         let previous_session_file = self.session().session_file();
-        let (session_manager, cwd, session_file) =
-            self.relocate_session_transcript(&prepared.target_cwd, &previous_cwd)?;
+        let prompt_basis = self.session().system_prompt_options();
+        let (session_manager, cwd, session_file) = self.relocate_session_transcript(&prepared.target_cwd)?;
         self.repair_process_working_directory(&cwd).await?;
         self.teardown_current(SessionShutdownReason::Resume, session_file)
             .await?;
@@ -49,7 +51,18 @@ impl AgentSessionRuntime {
             )
             .await?;
         self.apply(result);
-        let replacement_agent = self.session().agent().clone();
+        let session = self.session();
+        // The provider prompt cache needs a byte-identical system prompt; the new cwd and its
+        // project context reach the model as the cwd_changed message instead.
+        let added_context = match prompt_basis {
+            Some(basis) => session.keep_system_prompt_basis(basis)?,
+            None => Vec::new(),
+        };
+        let (content, details) = cwd_changed_message(&previous_cwd, &prepared.target_cwd, &added_context);
+        session
+            .send_custom_message(&"cwd_changed".into(), content, true, Some(details), Some(false), None)
+            .await?;
+        let replacement_agent = session.agent().clone();
         for message in steering {
             replacement_agent.steer(message);
         }
@@ -63,25 +76,11 @@ impl AgentSessionRuntime {
     fn relocate_session_transcript(
         &self,
         target_cwd: &JsString,
-        previous_cwd: &JsString,
     ) -> Result<(SessionManager, JsString, Option<JsString>), CallbackError> {
         let session = self.session();
         let mut session_manager = session.session_manager();
         session_manager
             .relocate(target_cwd, Some(&self.services().agent_dir))
-            .map_err(CallbackError::from)?;
-        let mut details = JsObject::new();
-        details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
-        details.insert("cwd".into(), JsValue::String(target_cwd.clone()));
-        session_manager
-            .append_custom_message_entry(
-                &"cwd_changed".into(),
-                pi_agent_core::harness::messages::CustomMessageContent::Text(
-                    JsString::from("Working directory changed from ") + previous_cwd + " to " + target_cwd + ".",
-                ),
-                true,
-                Some(JsValue::Object(details)),
-            )
             .map_err(CallbackError::from)?;
         let session_manager = session_manager.clone();
         let cwd = session_manager.get_cwd().to_owned();
@@ -126,4 +125,22 @@ impl AgentSessionRuntime {
         let prepared = self.prepare_relocation(target_cwd, project_trust_context)?;
         self.activate_relocation(prepared).await
     }
+}
+
+/// The cwd_changed note, with the project context files the new cwd adds to the kept system prompt.
+fn cwd_changed_message(
+    previous_cwd: &JsString,
+    cwd: &JsString,
+    added_context: &[ContextFile],
+) -> (CustomMessageContent, JsValue) {
+    let mut text = JsString::from("Working directory changed from ") + previous_cwd + " to " + cwd + ".";
+    if !added_context.is_empty() {
+        text = text
+            + "\n\nProject-specific instructions and guidelines for the new working directory:\n\n"
+            + format_project_instructions(added_context);
+    }
+    let mut details = JsObject::new();
+    details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
+    details.insert("cwd".into(), JsValue::String(cwd.clone()));
+    (CustomMessageContent::Text(text), JsValue::Object(details))
 }

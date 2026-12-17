@@ -184,6 +184,101 @@ async fn relocate_updates_cwd_and_appends_a_context_note() {
 }
 
 #[tokio::test]
+async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd_changed() {
+    use pi_coding_agent::core::resource_loader::LoadedAgentsFiles;
+    use pi_coding_agent::core::system_prompt::ContextFile;
+    let temp = tempfile::tempdir().expect("temp dir");
+    let (origin, target) = (temp.path().join("origin"), temp.path().join("target"));
+    std::fs::create_dir(&origin).expect("origin directory");
+    std::fs::create_dir(&target).expect("target directory");
+    let origin_cwd = JsString::from(origin.to_str().expect("origin path"));
+    let target_cwd = JsString::from(target.to_str().expect("target path"));
+    let shared = ContextFile {
+        path: "/home/user/AGENTS.md".into(),
+        content: "Shared rule".into(),
+    };
+    let added = ContextFile {
+        path: target_cwd.clone() + "/AGENTS.md",
+        content: "Target rule".into(),
+    };
+    let (faux, model_registry) = create_runtime_harness_provider();
+    let control_db = Arc::new(temp.path().join("control.db").display().to_string());
+    let factory: CreateAgentSessionRuntimeFactory = {
+        let (faux, target_cwd) = (Arc::clone(&faux), target_cwd.clone());
+        let files_for = move |cwd: &JsString| match *cwd == target_cwd {
+            true => vec![shared.clone(), added.clone()],
+            false => vec![shared.clone()],
+        };
+        Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
+            let loader = Arc::new(StaticResourceLoader {
+                agents_files: LoadedAgentsFiles {
+                    agents_files: files_for(&request.cwd),
+                },
+                ..StaticResourceLoader::default()
+            });
+            Box::pin(create_runtime_harness_session(
+                request,
+                loader,
+                Arc::clone(&faux),
+                model_registry.clone(),
+                Arc::clone(&control_db),
+                Vec::new(),
+            ))
+        })
+    };
+    let sessions = JsString::from(temp.path().join("sessions").to_str().expect("sessions path"));
+    let session_manager = SessionManager::create(&origin_cwd, Some(&sessions), None).expect("session manager");
+    let runtime = create_agent_session_runtime(factory, &origin_cwd, &origin_cwd, session_manager, None, None)
+        .await
+        .expect("runtime");
+    let before = runtime.session().system_prompt();
+    assert!(before.contains(&js_format!("Current working directory: {}", origin_cwd)));
+    assert!(before.contains("Shared rule") && !before.contains("Target rule"));
+
+    runtime.relocate(&target_cwd, None).await.expect("relocate");
+    let sent_prompt = Arc::new(Mutex::new(None));
+    let prompt_capture = Arc::clone(&sent_prompt);
+    faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+        move |context: Context, _, _, _| {
+            *prompt_capture.lock().unwrap() = context.system_prompt.clone();
+            Box::pin(async { Ok(faux_assistant_message("done", Default::default())) })
+        },
+    ))]);
+    let session = runtime.session();
+    session
+        .prompt("continue", PromptOptions::default())
+        .await
+        .expect("prompt");
+
+    assert_eq!(*session.cwd(), target_cwd);
+    assert_eq!(
+        sent_prompt.lock().unwrap().clone(),
+        Some(before),
+        "system prompt is byte-identical"
+    );
+    let note = session
+        .session_manager()
+        .get_entries()
+        .iter()
+        .find_map(|entry| match entry {
+            pi_coding_agent::core::session_manager::SessionEntry::Known(
+                pi_coding_agent::core::session_manager::KnownSessionEntry::CustomMessage(custom),
+            ) if custom.custom_type == "cwd_changed" => Some(serde_json::to_value(&custom.content).unwrap()),
+            _ => None,
+        })
+        .expect("cwd_changed entry");
+    let (origin_cwd, target_cwd) = (origin.display(), target.display());
+    let expected = format!(
+        "Working directory changed from {origin_cwd} to {target_cwd}.\n\nProject-specific instructions and guidelines for the new working directory:\n\n<project_instructions path=\"{target_cwd}/AGENTS.md\">\nTarget rule\n</project_instructions>\n\n"
+    );
+    assert_eq!(note, json!(expected));
+    let in_context = session.agent().messages().iter().any(|message| {
+        matches!(message, AgentMessage::Custom(custom) if custom.get("customType").and_then(JsValue::as_string) == Some(&JsString::from("cwd_changed")))
+    });
+    assert!(in_context, "the note is in the model context");
+}
+
+#[tokio::test]
 async fn import_does_not_inherit_stale_metadata_or_historical_jsonl_names() {
     let harness = build_harness(false, false).await;
     let control_db_path = attach_control_db(&harness);

@@ -91,6 +91,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         excluded_tool_names: config.excluded_tool_names.map(|names| names.into_iter().collect()),
         base_system_prompt: Mutex::new(JsString::default()),
         base_system_prompt_options: Mutex::new(None),
+        system_prompt_basis: Mutex::new(None),
         system_prompt_override: Mutex::new(None),
         event_listeners: Mutex::new(Vec::new()),
         next_listener_id: AtomicU64::new(1),

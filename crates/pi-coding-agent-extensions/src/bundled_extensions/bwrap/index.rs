@@ -296,7 +296,8 @@ fn register_before_agent_start_handler(pi: &ExtensionApi) -> Result<(), String> 
                 let Some(profile) = read_sandbox_profile(&ctx) else {
                     return Ok(None);
                 };
-                let cwd = ctx.cwd()?;
+                // The prompt's cwd: a relocated session keeps its system prompt byte-identical.
+                let cwd = event.system_prompt_options.cwd.clone();
                 let local_line = js_format!("Current working directory: {}", cwd);
                 let sandbox_line = sandbox_prompt_line(&cwd, profile);
                 let system_prompt = if event.system_prompt.contains(&local_line) {

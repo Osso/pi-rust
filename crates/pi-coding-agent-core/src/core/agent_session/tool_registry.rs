@@ -288,28 +288,55 @@ impl AgentSession {
             }
         }
 
-        let loader_system_prompt = self.inner.resource_loader.get_system_prompt();
-        let append = self.inner.resource_loader.get_append_system_prompt();
-        let append_system_prompt = (!append.is_empty()).then(|| JsString::join(append, "\n\n"));
-        let skills = self.inner.resource_loader.get_skills().skills;
-        let context_files = self.inner.resource_loader.get_agents_files().agents_files;
-        let rules_content = self.inner.resource_loader.get_rules_content();
-
+        let basis = lock(&self.inner.system_prompt_basis).clone();
         let options = BuildSystemPromptOptions {
-            cwd: self.inner.cwd.clone(),
-            skills: Some(skills),
-            context_files: Some(context_files),
-            rules_content,
-            custom_prompt: loader_system_prompt,
-            append_system_prompt,
             selected_tools: Some(valid_tool_names),
             tool_snippets: Some(tool_snippets),
             prompt_guidelines: Some(prompt_guidelines),
-            child_agent: self.inner.multi_agent_agent_id.is_some() || self.inner.multi_agent_requires_agent_id,
+            ..basis.unwrap_or_else(|| self.loaded_system_prompt_options())
         };
         let prompt = build_system_prompt(&options)?;
         *lock(&self.inner.base_system_prompt_options) = Some(options);
         Ok(prompt)
+    }
+
+    /// Prompt inputs other than tools, from this session's cwd and resource loader.
+    fn loaded_system_prompt_options(&self) -> BuildSystemPromptOptions {
+        let loader = &self.inner.resource_loader;
+        let append = loader.get_append_system_prompt();
+        BuildSystemPromptOptions {
+            cwd: self.inner.cwd.clone(),
+            skills: Some(loader.get_skills().skills),
+            context_files: Some(loader.get_agents_files().agents_files),
+            rules_content: loader.get_rules_content(),
+            custom_prompt: loader.get_system_prompt(),
+            append_system_prompt: (!append.is_empty()).then(|| JsString::join(append, "\n\n")),
+            child_agent: self.inner.multi_agent_agent_id.is_some() || self.inner.multi_agent_requires_agent_id,
+            ..Default::default()
+        }
+    }
+
+    /// The inputs of the current base system prompt.
+    pub fn system_prompt_options(&self) -> Option<BuildSystemPromptOptions> {
+        lock(&self.inner.base_system_prompt_options).clone()
+    }
+
+    /// Keeps the system prompt of the session this one relocated from: `basis` replaces every
+    /// prompt input except the tools. Returns this session's context files that `basis` lacks,
+    /// which the caller delivers as a message.
+    pub fn keep_system_prompt_basis(
+        &self,
+        basis: BuildSystemPromptOptions,
+    ) -> Result<Vec<ContextFile>, AgentSessionError> {
+        let kept = basis.context_files.clone().unwrap_or_default();
+        let added = (self.inner.resource_loader.get_agents_files().agents_files.into_iter())
+            .filter(|file| !kept.contains(file))
+            .collect();
+        *lock(&self.inner.system_prompt_basis) = Some(basis);
+        let prompt = self.rebuild_system_prompt(&self.get_active_tool_names())?;
+        *lock(&self.inner.base_system_prompt) = prompt.clone();
+        self.inner.agent.set_system_prompt(prompt);
+        Ok(added)
     }
 }
 

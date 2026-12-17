@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 
 use crate::core::extensions::types::{
     BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, ExtensionApi, ExtensionContext, HandlerError,
-    SessionStartEvent,
 };
 use crate::core::tools::node_fs::node_fs_error;
 use crate::utils::paths::{node_join, relative_path};
@@ -17,32 +16,17 @@ const CUSTOM_SECTION_END: &str = "</repo_docs_files>";
 const EXCLUDED_DOC_DIRS: [&str; 3] = ["claw-specs", "openclaw", "wiki"];
 const EXPLICIT_DOC_FILES: [&str; 2] = ["docs/openclaw/README.md", "docs/wiki/README.md"];
 
+/// Docs tree of the system prompt's working directory, which a relocated session keeps: the tree
+/// follows that cwd, not the session's current one, so the prompt stays byte-identical.
 pub fn docs_tree_context_extension(pi: &ExtensionApi) -> Result<(), HandlerError> {
-    let docs_context: Arc<Mutex<Option<JsString>>> = Arc::new(Mutex::new(None));
-
-    let start_context = Arc::clone(&docs_context);
-    pi.on_session_start(
-        move |_event: SessionStartEvent,
-              ctx: ExtensionContext|
-              -> BoxFuture<'static, Result<Option<()>, HandlerError>> {
-            let start_context = Arc::clone(&start_context);
-            Box::pin(async move {
-                let context = build_docs_context(&ctx.cwd()?)?;
-                *start_context.lock().unwrap() = context;
-                Ok(None)
-            })
-        },
-    )
-    .map_err(HandlerError::new)?;
-
-    let agent_context = Arc::clone(&docs_context);
+    let docs_context: Arc<Mutex<Option<(JsString, Option<JsString>)>>> = Arc::new(Mutex::new(None));
     pi.on_before_agent_start(
         move |event: BeforeAgentStartEvent,
               _ctx: ExtensionContext|
               -> BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>> {
-            let context = agent_context.lock().unwrap().clone();
+            let docs_context = Arc::clone(&docs_context);
             Box::pin(async move {
-                let Some(context) = context else {
+                let Some(context) = docs_context_for(&docs_context, &event.system_prompt_options.cwd)? else {
                     return Ok(None);
                 };
                 Ok(Some(BeforeAgentStartEventResult {
@@ -53,6 +37,22 @@ pub fn docs_tree_context_extension(pi: &ExtensionApi) -> Result<(), HandlerError
         },
     )
     .map_err(HandlerError::new)
+}
+
+/// The docs tree of `cwd`, built once per cwd.
+fn docs_context_for(
+    cache: &Mutex<Option<(JsString, Option<JsString>)>>,
+    cwd: &JsString,
+) -> Result<Option<JsString>, HandlerError> {
+    let mut cache = cache.lock().unwrap();
+    if let Some((cached_cwd, context)) = cache.as_ref()
+        && cached_cwd == cwd
+    {
+        return Ok(context.clone());
+    }
+    let context = build_docs_context(cwd)?;
+    *cache = Some((cwd.clone(), context.clone()));
+    Ok(context)
 }
 
 fn fs_error(error: &std::io::Error, syscall: &str, path: &JsString) -> HandlerError {

@@ -68,14 +68,20 @@ fn append_context_files(prompt: &mut JsString, context_files: &[ContextFile]) {
     }
     prompt.push_str("\n\n<project_context>\n\n");
     prompt.push_str("Project-specific instructions and guidelines:\n\n");
-    for file in context_files {
-        prompt.push_str(&js_format!(
+    prompt.push_str(&format_project_instructions(context_files));
+    prompt.push_str("</project_context>\n");
+}
+
+/// One `<project_instructions>` block per context file, each followed by a blank line.
+pub fn format_project_instructions(context_files: &[ContextFile]) -> JsString {
+    let blocks = context_files.iter().map(|file| {
+        js_format!(
             "<project_instructions path=\"{}\">\n{}\n</project_instructions>\n\n",
             file.path,
             file.content
-        ));
-    }
-    prompt.push_str("</project_context>\n");
+        )
+    });
+    JsString::join(blocks, "")
 }
 
 fn build_tool_guidelines(tools: &[&str], options: &BuildSystemPromptOptions) -> JsString {

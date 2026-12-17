@@ -56,7 +56,7 @@ use crate::core::settings_manager::{SettingsManager, SettingsManagerGuard, lock_
 use crate::core::slash_commands::builtin_slash_commands;
 use crate::core::source_info::{SyntheticSourceInfoOptions, create_synthetic_source_info};
 use crate::core::sqlite::ControlDbError;
-use crate::core::system_prompt::{BuildSystemPromptOptions, build_system_prompt};
+use crate::core::system_prompt::{BuildSystemPromptOptions, ContextFile, build_system_prompt};
 use crate::core::tool_detach_registry::ToolDetachRegistry;
 use crate::core::tools::bash::{BashBackgroundJobs, BashToolOptions};
 use crate::core::tools::read::ReadToolOptions;
@@ -187,6 +187,8 @@ struct Inner {
     excluded_tool_names: Option<HashSet<String>>,
     base_system_prompt: Mutex<JsString>,
     base_system_prompt_options: Mutex<Option<BuildSystemPromptOptions>>,
+    /// Prompt inputs kept from before a working-directory relocation; rebuilds take only tools live.
+    system_prompt_basis: Mutex<Option<BuildSystemPromptOptions>>,
     system_prompt_override: Mutex<Option<JsString>>,
     event_listeners: Mutex<Vec<(u64, AgentSessionEventListener)>>,
     next_listener_id: AtomicU64,
