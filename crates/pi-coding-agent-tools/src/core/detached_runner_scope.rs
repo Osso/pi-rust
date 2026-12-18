@@ -51,14 +51,64 @@ fn is_user_service_cgroup(cgroup: &str) -> bool {
     let Some(path) = cgroup.split('\n').find_map(|line| line.strip_prefix("0::")) else {
         return false;
     };
-    // Source: /\/user@\d+\.service\/.+\.service$/ on the trimmed unified path.
     let path = path.trim();
+    if let Some((_, unit)) = path.rsplit_once("/piworker.slice/") {
+        if unit.starts_with("pi-worker-") && unit.ends_with(".scope") {
+            return true;
+        }
+    }
+    // A systemd user manager unit (service or transient scope) has its own cgroup.
     path.match_indices("/user@").any(|(start, marker)| {
         let Some((uid, nested)) = path[start + marker.len()..].split_once(".service/") else {
             return false;
         };
         !uid.is_empty()
             && uid.bytes().all(|byte| byte.is_ascii_digit())
-            && nested.strip_suffix(".service").is_some_and(|prefix| !prefix.is_empty())
+            && [".service", ".scope"]
+                .iter()
+                .any(|suffix| nested.strip_suffix(suffix).is_some_and(|prefix| !prefix.is_empty()))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn runner() -> RunnerInvocation {
+        RunnerInvocation {
+            executable: "pi".into(),
+            args: vec!["--internal-detached-pyrun-runner".into(), "/tmp/launch.json".into()],
+        }
+    }
+
+    #[test]
+    fn ordinary_worker_scope_moves_detached_runner_to_a_separate_scope() {
+        for cgroup in [
+            "0::/user.slice/piworker.slice/pi-worker-123.scope\n",
+            "0::/user.slice/user-1000.slice/user@1000.service/piworker.slice/pi-worker-123.scope\n",
+        ] {
+            let invocation = runner_invocation_outside_service(runner(), cgroup);
+            assert_eq!(invocation.executable, "systemd-run", "{cgroup}");
+            assert!(invocation.args.contains(&"--scope".into()), "{cgroup}");
+            assert_eq!(invocation.args.last().unwrap(), "/tmp/launch.json");
+        }
+    }
+
+    #[test]
+    fn user_service_still_moves_detached_runner_outside_it() {
+        let invocation = runner_invocation_outside_service(
+            runner(),
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/pi-server.service\n",
+        );
+        assert_eq!(invocation.executable, "systemd-run");
+    }
+
+    #[test]
+    fn project_scope_keeps_detached_runner_invocation_direct() {
+        let invocation = runner_invocation_outside_service(
+            runner(),
+            "0::/pi.slice/pi-project.slice/pi-project-x.slice/pi-project-x-1.scope\n",
+        );
+        assert_eq!(invocation, runner());
+    }
 }

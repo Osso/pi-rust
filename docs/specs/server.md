@@ -99,6 +99,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 ### Managed daemon shutdown
 
 - [x] On Linux daemon stop, close stdin for each managed project RPC worker instead of sending it `SIGTERM`. Wait for the worker to exit cleanly before the daemon exits, so the worker retires its listener before the next daemon restores the session. The daemon still sends `SIGTERM` to ordinary workers.
+- [x] Every RPC worker stop detaches its running tools before aborting them, including stdin EOF from `restart_session`. A detached runner started from an ordinary worker scope (`piworker.slice/pi-worker-*.scope`) runs in its own user scope, so stopping the worker scope does not end the job. A running Pyrun call becomes a background job across a worker restart and its completion notice reaches the session. Test: `server_daemon::owned_restore::restart_session_detaches_running_pyrun_and_reports_job_completion`; `pi-coding-agent-tools::core::detached_runner_scope::tests::ordinary_worker_scope_moves_detached_runner_to_a_separate_scope`.
 - [ ] The host systemd service must set `KillMode=mixed` so the initial `SIGTERM` goes only to the daemon. The daemon controls worker shutdown.
 
 ### Managed project restart survival

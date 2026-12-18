@@ -638,13 +638,11 @@ async fn shutdown(state: &Arc<RpcState>, exit_code: i32, signal: Option<&str>) {
     if state.shutting_down.swap(true, Ordering::SeqCst) {
         return;
     }
-    if signal.is_some() || state.worker.project_rpc().is_some() {
-        state
-            .current_session()
-            .detach_all_running_tools()
-            .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
-        kill_tracked_detached_children();
-    }
+    state
+        .current_session()
+        .detach_all_running_tools()
+        .unwrap_or_else(|error| crate::utils::uncaught::throw_callback_uncaught(error));
+    kill_tracked_detached_children();
     state.clear_subscriptions();
     state.tool_calls.abort(None);
     state

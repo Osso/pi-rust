@@ -106,6 +106,78 @@ async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session(
 }
 
 #[tokio::test]
+async fn restart_session_detaches_running_pyrun_and_reports_job_completion() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let marker = fixture.path("work/marker.txt");
+    let marker_path = serde_json::to_string(&marker).unwrap();
+    let entered = fixture.path("work/entered.txt");
+    let entered_path = serde_json::to_string(&entered).unwrap();
+    let code = format!(
+        "import time\nopen({entered_path}, 'w').write('started')\ntime.sleep(4)\nopen({marker_path}, 'w').write('done')\nprint('job-finished')"
+    );
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    daemon_rpc(&mut client, &session, json!({"type":"prompt","message":"Run the job."})).await;
+    let (request, context) = provider.request().await;
+    assert!(context.to_string().contains("Run the job."));
+    assert!(context.to_string().contains("pyrun_eval"));
+    reply_with_tool(request, "pyrun-call", "pyrun_eval", json!({"code":code}), None).await;
+    daemon_event(&mut client, |event| {
+        event["event"]["type"] == "tool_execution_start" && event["event"]["toolName"] == "pyrun_eval"
+    })
+    .await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !entered.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("Pyrun has started executing before the worker restart");
+    assert!(!marker.exists());
+
+    let restarted = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"restart","type":"restart_session","sessionId":session["sessionId"]}),
+        )
+        .await,
+    );
+    assert_ne!(restarted["session"]["runtimeInstanceId"], session["runtimeInstanceId"]);
+    let (request, context) = provider.request().await;
+    assert!(
+        !context
+            .to_string()
+            .contains("Pyrun runner exited before producing a result"),
+        "{context}"
+    );
+    let already_finished = !context.to_string().contains("moved to background");
+    reply_with_tool(
+        request,
+        "resumed",
+        "end_turn",
+        json!({"reason":"continued"}),
+        Some("Continuing after restart."),
+    )
+    .await;
+    if !already_finished {
+        let (request, completion) = provider.request().await;
+        assert!(completion.to_string().contains("job-finished"), "{completion}");
+        reply_with_tool(
+            request,
+            "done",
+            "end_turn",
+            json!({"reason":"done"}),
+            Some("Job complete."),
+        )
+        .await;
+    }
+    assert_eq!(std::fs::read_to_string(&marker).unwrap(), "done");
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn server_restart_is_recorded_before_continuation_and_absent_from_provider_request() {
     use serde_json::json;
     let fixture = RealDaemonFixture::new();
