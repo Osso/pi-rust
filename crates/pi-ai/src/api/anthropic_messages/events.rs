@@ -279,7 +279,10 @@ pub(super) fn apply_message_delta(
             output.error_message = Some(error_message);
         }
     }
-    if let Some(usage) = event.get("usage").filter(|usage| usage.is_object()) {
+    // message_start reported the first sampling iteration's prompt.
+    let first_prompt = output.usage.input + output.usage.cache_read + output.usage.cache_write;
+    let usage = event.get("usage").filter(|usage| usage.is_object());
+    if let Some(usage) = usage {
         update_usage_field(&mut output.usage.input, usage, "input_tokens");
         update_usage_field(&mut output.usage.output, usage, "output_tokens");
         update_usage_field(&mut output.usage.cache_read, usage, "cache_read_input_tokens");
@@ -292,23 +295,20 @@ pub(super) fn apply_message_delta(
         }
     }
     update_total_and_cost(model, output);
-    if let Some(tokens) = event.get("usage").and_then(last_iteration_tokens) {
-        output.usage.total_tokens = tokens;
+    if usage.is_some_and(used_server_tools) {
+        output.usage.total_tokens = first_prompt + output.usage.output;
     }
     Ok(())
 }
 
-/// The context size of the last sampling iteration. A server-tool (web_search) response sums its
-/// usage over every iteration, but the next request sends only the last iteration's context.
-fn last_iteration_tokens(usage: &JsValue) -> Option<f64> {
-    let last = usage.get("iterations")?.as_array()?.last()?;
-    let fields = [
-        "input_tokens",
-        "output_tokens",
-        "cache_read_input_tokens",
-        "cache_creation_input_tokens",
-    ];
-    Some(fields.iter().filter_map(|key| number_field(last, key)).sum())
+/// A server-tool (web_search) response sums its usage over every sampling iteration, so the
+/// summed prompt counts the context once per iteration. Its context size is the first prompt
+/// plus the output; the search results it adds are counted by the next response's usage.
+fn used_server_tools(usage: &JsValue) -> bool {
+    usage
+        .get("server_tool_use")
+        .and_then(JsValue::as_object)
+        .is_some_and(|requests| requests.values().any(|count| count.as_f64().is_some_and(|n| n > 0.0)))
 }
 
 /// Incremental Anthropic SSE decoder shared with opt-in native provider examples.

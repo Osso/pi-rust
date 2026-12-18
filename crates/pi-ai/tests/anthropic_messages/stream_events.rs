@@ -606,16 +606,16 @@ async fn assistant_content_round_trips_as_expected_types() {
     assert_ne!(result["stopReason"], json!(StopReason::Error));
 }
 
-/// A server-tool (web_search) response reports usage summed over its sampling iterations; the
-/// next request sends only the last iteration's context, so that is the context size.
+/// A server-tool (web_search) response reports usage summed over its sampling iterations (usage
+/// captured through CLIProxyAPI on 2026-12-18, which sends no `iterations` list).
 #[tokio::test]
-async fn server_tool_iterations_size_the_context_by_the_last_iteration() {
+async fn server_tool_usage_sizes_the_context_by_the_first_prompt() {
     let events = vec![
         event(
             "message_start",
             json!({"type": "message_start", "message": {"id": "msg_search", "usage": {
-                "input_tokens": 4, "output_tokens": 0,
-                "cache_read_input_tokens": 236_000, "cache_creation_input_tokens": 0}}}),
+                "input_tokens": 4, "output_tokens": 16,
+                "cache_read_input_tokens": 2_682, "cache_creation_input_tokens": 196}}}),
         ),
         event(
             "content_block_start",
@@ -625,15 +625,9 @@ async fn server_tool_iterations_size_the_context_by_the_last_iteration() {
         event(
             "message_delta",
             json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {
-            "input_tokens": 6, "output_tokens": 120,
-            "cache_read_input_tokens": 472_000, "cache_creation_input_tokens": 900,
-            "server_tool_use": {"web_search_requests": 1},
-            "iterations": [
-                {"type": "message", "input_tokens": 4, "output_tokens": 20,
-                 "cache_read_input_tokens": 236_000, "cache_creation_input_tokens": 0},
-                {"type": "message", "input_tokens": 2, "output_tokens": 100,
-                 "cache_read_input_tokens": 236_000, "cache_creation_input_tokens": 900}
-            ]}}),
+                "input_tokens": 6, "output_tokens": 351,
+                "cache_read_input_tokens": 5_560, "cache_creation_input_tokens": 7_920,
+                "server_tool_use": {"web_search_requests": 1, "web_fetch_requests": 0}}}),
         ),
         event("message_stop", json!({"type": "message_stop"})),
     ];
@@ -647,7 +641,7 @@ async fn server_tool_iterations_size_the_context_by_the_last_iteration() {
     .await;
 
     let usage = &result["usage"];
-    assert_eq!(usage["cacheRead"], json!(472_000), "billing keeps the summed usage");
-    assert_eq!(usage["input"], json!(6));
-    assert_eq!(usage["totalTokens"], json!(2 + 100 + 236_000 + 900));
+    assert_eq!(usage["cacheRead"], json!(5_560), "cost keeps the summed usage");
+    assert_eq!(usage["cacheWrite"], json!(7_920));
+    assert_eq!(usage["totalTokens"], json!(4 + 2_682 + 196 + 351));
 }
