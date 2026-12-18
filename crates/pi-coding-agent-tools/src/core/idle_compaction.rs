@@ -11,7 +11,9 @@ const CODEX_PROMPT_CACHE_TTL_MS: f64 = 12.0 * HOUR_MS;
 const DEFAULT_PROMPT_CACHE_TTL_MS: f64 = 5.0 * MINUTE_MS;
 
 pub fn compute_idle_compaction_due_at(message: &AssistantMessage) -> Option<f64> {
-    let cache_ttl_ms = if message.model.starts_with("claude-") {
+    // A 1h cache write proves 1h retention for aliased Claude routes such as `proxy/opus`.
+    let one_hour_write = message.usage.cache_write_1h.is_some_and(|tokens| tokens > 0.0);
+    let cache_ttl_ms = if one_hour_write || message.model.starts_with("claude-") {
         CLAUDE_PROMPT_CACHE_TTL_MS
     } else if message.api.as_str() == "openai-codex-responses" {
         CODEX_PROMPT_CACHE_TTL_MS
@@ -22,4 +24,35 @@ pub fn compute_idle_compaction_due_at(message: &AssistantMessage) -> Option<f64>
         return None;
     }
     Some(message.timestamp + cache_ttl_ms * IDLE_COMPACTION_TTL_FRACTION)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn proxy_opus_message(cache_write_1h: Option<f64>) -> AssistantMessage {
+        serde_json::from_value(serde_json::json!({
+            "role": "assistant",
+            "content": [],
+            "api": "anthropic-messages",
+            "provider": "proxy",
+            "model": "opus",
+            "usage": {
+                "input": 4.0, "output": 167.0, "cacheRead": 16_291.0, "cacheWrite": 162_075.0,
+                "cacheWrite1h": cache_write_1h, "totalTokens": 178_537.0,
+                "cost": {"input": 0.0, "output": 0.0, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 0.0}
+            },
+            "stopReason": "stop",
+            "timestamp": 1_000.0
+        }))
+        .expect("assistant message")
+    }
+
+    #[test]
+    fn aliased_claude_route_with_one_hour_cache_write_waits_for_the_hour_ttl() {
+        let due_at = compute_idle_compaction_due_at(&proxy_opus_message(Some(162_075.0)));
+        assert_eq!(due_at, Some(1_000.0 + 0.9 * HOUR_MS));
+        let due_at = compute_idle_compaction_due_at(&proxy_opus_message(None));
+        assert_eq!(due_at, Some(1_000.0 + 0.9 * DEFAULT_PROMPT_CACHE_TTL_MS));
+    }
 }
