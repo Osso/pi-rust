@@ -447,7 +447,9 @@ async fn project_selection_launches_in_the_registered_checkout_and_survives_rest
                 "--mode",
                 "rpc",
                 "--session",
-                "/home/osso/demo/.pi/pilot.jsonl"
+                "/home/osso/demo/.pi/pilot.jsonl",
+                "--server-restart",
+                "server"
             ])
         ]
     );
@@ -578,20 +580,24 @@ async fn file_manager_pilot_resumes_after_crash_and_daemon_restart_until_stopped
             .any(|s| s["sessionId"] == "pilot" && s["status"] == "ended")
     );
     let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
-    let expected = json!([
-        "-n",
-        LAUNCHER,
-        "file-manager",
-        ".",
-        "--",
-        "--mode",
-        "rpc",
-        "--session",
-        format!("{ROOT}/.pi/pilot.jsonl")
-    ]);
+    let expected = |reason: &str| {
+        json!([
+            "-n",
+            LAUNCHER,
+            "file-manager",
+            ".",
+            "--",
+            "--mode",
+            "rpc",
+            "--session",
+            format!("{ROOT}/.pi/pilot.jsonl"),
+            "--server-restart",
+            reason
+        ])
+    };
     assert_eq!(calls.lines().count(), 3);
-    for call in calls.lines().skip(1) {
-        assert_eq!(serde_json::from_str::<Value>(call).unwrap(), expected);
+    for (call, reason) in calls.lines().skip(1).zip(["crash", "server"]) {
+        assert_eq!(serde_json::from_str::<Value>(call).unwrap(), expected(reason));
     }
     fixture.stop(&mut server).await;
 }
@@ -614,6 +620,8 @@ async fn project_session_restarts_and_resumes_by_existing_id_only() {
     assert_eq!(resumed["name"], first["name"]);
     stop(&mut client, &resumed).await;
     fixture.stop(&mut server).await;
+    let calls = std::fs::read_to_string(fixture.path("calls")).unwrap();
+    assert!(!calls.contains("--server-restart"), "{calls}");
 }
 
 #[tokio::test]
