@@ -168,7 +168,6 @@ pub const FIRST_PARTY_EXTENSION_NAMES: &[&str] = &[
     "codex-web-search",
     "mcp-servers",
     "debug",
-    "docs-tree-context",
     "agents-core",
     "agent-viewer",
     "agents-mailbox",

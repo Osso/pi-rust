@@ -193,7 +193,6 @@ async fn registers_all_small_extensions_under_source_ids() {
         "<first-party:codex-web-search>",
         "<first-party:mcp-servers>",
         "<first-party:debug>",
-        "<first-party:docs-tree-context>",
         "<first-party:default-footer>",
         "<first-party:effort>",
         "<first-party:exit-command>",

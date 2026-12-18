@@ -471,7 +471,13 @@ fn rpc_mode_command_matrix() {
     let entries = s.command(json!({"id":"e2","type":"get_entries"}));
     assert_eq!(s.command(json!({"id":"tr2","type":"get_tree"}))["success"], true);
     let entry_id = &entries["data"]["entries"][0]["id"];
-    let fork_id = &entries["data"]["entries"][1]["id"];
+    let fork_entry = entries["data"]["entries"]
+        .as_array()
+        .expect("entries")
+        .iter()
+        .find(|entry| entry["type"] == "message" && entry["message"]["role"] == "user")
+        .expect("a user message entry");
+    let (fork_id, fork_parent) = (&fork_entry["id"], &fork_entry["parentId"]);
     assert_eq!(
         s.command(json!({"id":"e3","type":"get_entries","since":entry_id}))["success"],
         true
@@ -485,7 +491,7 @@ fn rpc_mode_command_matrix() {
     let clone = s.command(json!({"id":"cl1","type":"clone"}));
     assert_eq!(
         clone,
-        json!({"id":"cl1","type":"response","command":"clone","success":false,"error":format!("Entry {} not found", entry_id.as_str().unwrap())})
+        json!({"id":"cl1","type":"response","command":"clone","success":false,"error":format!("Entry {} not found", fork_parent.as_str().unwrap())})
     );
     for command in [
         json!({"id":"n1","type":"new_session"}),

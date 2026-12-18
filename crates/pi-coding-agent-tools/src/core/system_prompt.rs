@@ -40,6 +40,10 @@ pub struct BuildSystemPromptOptions {
     pub skills: Option<Vec<Skill>>,
     /// Only explore consultations can be delegated by child runtimes.
     pub child_agent: bool,
+    /// `Current date` line value (`YYYY-MM-DD`). Default: today in the local time zone.
+    pub date: Option<JsString>,
+    /// The `<repo_docs_files>` section, placed after the user rules.
+    pub docs_tree: Option<JsString>,
 }
 
 fn append_user_rules_section(prompt: &JsString, rules_content: Option<&JsString>) -> JsString {
@@ -51,7 +55,7 @@ fn append_user_rules_section(prompt: &JsString, rules_content: Option<&JsString>
     js_format!("{}{}<user_rules>\n{}\n</user_rules>", prompt, separator, rules_content)
 }
 
-fn append_date_and_cwd(prompt: &JsString, date: &str, cwd: &JsString) -> JsString {
+fn append_date_and_cwd(prompt: &JsString, date: &JsString, cwd: &JsString) -> JsString {
     js_format!("{}\nCurrent date: {}\nCurrent working directory: {}", prompt, date, cwd)
 }
 
@@ -152,7 +156,7 @@ pub fn build_system_prompt(options: &BuildSystemPromptOptions) -> Result<JsStrin
 }
 
 /// `YYYY-MM-DD` in the local time zone.
-fn local_date_string(now_millis: f64) -> String {
+pub fn local_date_string(now_millis: f64) -> String {
     let millis =
         pi_js_compat::date::time_clip_millis(now_millis).expect("system clock must be a valid JavaScript date");
     let fields = pi_js_compat::date::local_date_fields(millis).expect("local system date must be representable");
@@ -209,7 +213,7 @@ pub fn build_system_prompt_with_clock(
     options: &BuildSystemPromptOptions,
     now: impl FnOnce() -> f64,
 ) -> Result<JsString, crate::config::ConfigError> {
-    let date = local_date_string(now());
+    let date = options.date.clone().unwrap_or_else(|| local_date_string(now()).into());
     let prompt_cwd = options.cwd.replace('\\', "/");
     let append_section = options
         .append_system_prompt
@@ -222,7 +226,10 @@ pub fn build_system_prompt_with_clock(
 
     if let Some(custom_prompt) = options.custom_prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
         let prompt = build_custom_system_prompt(custom_prompt, &append_section, options);
-        return Ok(append_date_and_cwd(&prompt, &date, &prompt_cwd));
+        return Ok(insert_docs_tree(
+            append_date_and_cwd(&prompt, &date, &prompt_cwd),
+            options,
+        ));
     }
 
     let tools: Vec<&str> = match &options.selected_tools {
@@ -243,7 +250,23 @@ pub fn build_system_prompt_with_clock(
         prompt.push_str(format_skills_for_prompt(skills));
     }
 
-    Ok(append_date_and_cwd(&prompt, &date, &prompt_cwd))
+    Ok(insert_docs_tree(
+        append_date_and_cwd(&prompt, &date, &prompt_cwd),
+        options,
+    ))
+}
+
+/// Places the docs tree right after the user rules, or at the end without them.
+fn insert_docs_tree(prompt: JsString, options: &BuildSystemPromptOptions) -> JsString {
+    let Some(docs_tree) = &options.docs_tree else {
+        return prompt;
+    };
+    let user_rules_end = "</user_rules>";
+    let Some(index) = prompt.find(user_rules_end) else {
+        return prompt + "\n\n" + docs_tree.clone();
+    };
+    let insertion_index = index + user_rules_end.len();
+    prompt.slice(0, insertion_index) + "\n\n" + docs_tree.clone() + prompt.slice(insertion_index, prompt.len())
 }
 
 fn build_custom_system_prompt(

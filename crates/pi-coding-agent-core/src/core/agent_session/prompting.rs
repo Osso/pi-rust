@@ -97,7 +97,7 @@ impl AgentSession {
         if self.queue_prompt_if_streaming(&text, images.as_deref(), options, mailbox_messages)? {
             return Ok(None);
         }
-        let messages = self.build_prompt_messages(&text, images.as_deref(), options).await;
+        let messages = self.build_prompt_messages(&text, images.as_deref(), options).await?;
         Ok(Some(messages))
     }
 
@@ -202,22 +202,23 @@ impl AgentSession {
         text: &JsString,
         images: Option<&[ImageContent]>,
         options: &PromptOptions,
-    ) -> Vec<AgentMessage> {
+    ) -> Result<Vec<AgentMessage>, AgentSessionError> {
         let user_message = create_user_message(text, images.unwrap_or_default(), options.source);
         if let Some(callback) = &options.on_user_message_prepared {
             callback(&user_message);
         }
         let mut messages = vec![user_message];
         messages.extend(lock(&self.inner.pending_next_turn_messages).drain(..));
-        messages.extend(self.apply_before_agent_start(text, images).await);
-        messages
+        messages.extend(self.apply_before_agent_start(text, images).await?);
+        Ok(messages)
     }
 
     pub(super) async fn apply_before_agent_start(
         &self,
         text: &JsString,
         images: Option<&[ImageContent]>,
-    ) -> Vec<AgentMessage> {
+    ) -> Result<Vec<AgentMessage>, AgentSessionError> {
+        self.record_system_prompt_basis()?;
         let base_prompt = lock(&self.inner.base_system_prompt).clone();
         let base_options = lock(&self.inner.base_system_prompt_options)
             .options
@@ -237,10 +238,10 @@ impl AgentSession {
         self.inner
             .agent
             .set_system_prompt(system_prompt_override.unwrap_or(base_prompt));
-        messages
+        Ok(messages)
     }
 
-    pub(super) async fn apply_continuation_before_agent_start(&self) -> Vec<AgentMessage> {
+    pub(super) async fn apply_continuation_before_agent_start(&self) -> Result<Vec<AgentMessage>, AgentSessionError> {
         self.apply_before_agent_start(&JsString::default(), None).await
     }
 
@@ -396,7 +397,7 @@ impl AgentSession {
         }
         self.validate_model_authentication()?;
         self.queue_steer(&expanded, images, Some(source));
-        let start_messages = self.apply_continuation_before_agent_start().await;
+        let start_messages = self.apply_continuation_before_agent_start().await?;
         let session = self.clone();
         let mut continuation = Box::pin(async move {
             if let Err(error) = session.run_agent_continuation(start_messages, true).await {
@@ -581,7 +582,7 @@ impl AgentSession {
             return Ok(());
         }
         let mut messages = vec![message];
-        messages.extend(self.apply_continuation_before_agent_start().await);
+        messages.extend(self.apply_continuation_before_agent_start().await?);
         if self.is_streaming() {
             return Err(error(
                 "Agent is already processing. Wait for completion before continuing.",

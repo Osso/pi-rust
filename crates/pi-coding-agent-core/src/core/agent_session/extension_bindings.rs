@@ -75,6 +75,7 @@ impl AgentSession {
         )
         .await;
         self.reload_settings_and_resources().await?;
+        lock(&self.inner.base_system_prompt_options).kept = false;
         self.build_runtime(
             Some(self.active_tool_names_for_reload()),
             Some(previous_flag_values),

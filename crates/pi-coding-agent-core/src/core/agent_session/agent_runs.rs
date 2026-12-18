@@ -240,8 +240,9 @@ impl AgentSession {
             };
             let process_queued_messages_first = kind == "queued";
             let start_messages = if process_queued_messages_first {
-                self.apply_continuation_before_agent_start().await
+                self.apply_continuation_before_agent_start().await?
             } else {
+                self.record_system_prompt_basis()?;
                 Vec::new()
             };
             if !self.is_thinking_timeout_dispatch_active(dispatch) {
@@ -329,7 +330,7 @@ impl AgentSession {
             self.check_compaction(&last_assistant, Some(&identity), false).await?;
         }
         let start_messages = match start {
-            RunStart::BeforeAgentStart => self.apply_continuation_before_agent_start().await,
+            RunStart::BeforeAgentStart => self.apply_continuation_before_agent_start().await?,
             RunStart::Relocated => Vec::new(),
         };
         if self.is_streaming() {

@@ -188,7 +188,7 @@ impl AgentSession {
         guard: tokio::sync::MutexGuard<'_, ()>,
     ) -> Result<(), AgentSessionError> {
         self.remove_trailing_interrupted_assistant();
-        let start_messages = self.apply_continuation_before_agent_start().await;
+        let start_messages = self.apply_continuation_before_agent_start().await?;
         drop(guard);
         let result = self.run_agent_continuation(start_messages, false).await;
         self.flush_pending_run_messages();
@@ -357,6 +357,8 @@ impl AgentSession {
         self.inner
             .agent
             .set_messages_with_identities(session_context.messages.clone(), identities)?;
+        // Compaction rewrites the provider prompt cache, so the prompt takes up current inputs.
+        self.refresh_system_prompt_basis()?;
         let estimate = estimate_compacted_context_tokens(
             &session_context.messages,
             &compact_result.summary,

@@ -1,4 +1,6 @@
 use super::*;
+use crate::core::docs_tree::build_docs_context;
+use crate::core::system_prompt::local_date_string;
 
 impl AgentSession {
     /// `_buildRuntime` base definitions: overrides, or every available built-in tool with
@@ -296,18 +298,22 @@ impl AgentSession {
             selected_tools: Some(valid_tool_names),
             tool_snippets: Some(tool_snippets),
             prompt_guidelines: Some(prompt_guidelines),
-            ..kept.unwrap_or_else(|| self.loaded_system_prompt_options())
+            ..match kept {
+                Some(kept) => kept,
+                None => self.loaded_system_prompt_options()?,
+            }
         };
         let prompt = build_system_prompt(&options)?;
         lock(&self.inner.base_system_prompt_options).options = Some(options);
         Ok(prompt)
     }
 
-    /// Prompt inputs other than tools, from this session's cwd and resource loader.
-    fn loaded_system_prompt_options(&self) -> BuildSystemPromptOptions {
+    /// Prompt inputs other than tools, from this session's cwd and resource loader, today's date
+    /// and the cwd's docs tree.
+    fn loaded_system_prompt_options(&self) -> Result<BuildSystemPromptOptions, AgentSessionError> {
         let loader = &self.inner.resource_loader;
         let append = loader.get_append_system_prompt();
-        BuildSystemPromptOptions {
+        Ok(BuildSystemPromptOptions {
             cwd: self.inner.cwd.clone(),
             skills: Some(loader.get_skills().skills),
             context_files: Some(loader.get_agents_files().agents_files),
@@ -315,8 +321,10 @@ impl AgentSession {
             custom_prompt: loader.get_system_prompt(),
             append_system_prompt: (!append.is_empty()).then(|| JsString::join(append, "\n\n")),
             child_agent: self.inner.multi_agent_agent_id.is_some() || self.inner.multi_agent_requires_agent_id,
+            date: Some(local_date_string(pi_js_compat::date::js_now_millis()).into()),
+            docs_tree: build_docs_context(&self.inner.cwd).map_err(AgentSessionError::new)?,
             ..Default::default()
-        }
+        })
     }
 
     /// The inputs of the current base system prompt.
@@ -342,6 +350,7 @@ impl AgentSession {
         let added = (self.inner.resource_loader.get_agents_files().agents_files.into_iter())
             .filter(|file| !kept.contains(file))
             .collect();
+        self.append_prompt_basis_entry(&basis)?;
         *lock(&self.inner.base_system_prompt_options) = BasePromptOptions {
             options: Some(basis),
             kept: true,
@@ -352,52 +361,77 @@ impl AgentSession {
         self.inner.agent.set_system_prompt(run_prompt.unwrap_or(prompt));
         Ok(added)
     }
+
+    /// Before the first request with the current prompt inputs, records them in the transcript,
+    /// so a restart rebuilds the byte-identical system prompt (user decision 2026-12-17).
+    pub(super) fn record_system_prompt_basis(&self) -> Result<(), AgentSessionError> {
+        let options = {
+            let base = lock(&self.inner.base_system_prompt_options);
+            match (&base.options, base.kept) {
+                (Some(options), false) => options.clone(),
+                _ => return Ok(()),
+            }
+        };
+        self.append_prompt_basis_entry(&options)?;
+        lock(&self.inner.base_system_prompt_options).kept = true;
+        Ok(())
+    }
+
+    /// Rebuilds the prompt inputs from the resource loader; the next request records them. Used
+    /// where the provider prompt cache is rewritten anyway (compaction) or on an explicit reload.
+    pub(super) fn refresh_system_prompt_basis(&self) -> Result<(), AgentSessionError> {
+        lock(&self.inner.base_system_prompt_options).kept = false;
+        let prompt = self.rebuild_system_prompt(&self.get_active_tool_names())?;
+        *lock(&self.inner.base_system_prompt) = prompt.clone();
+        self.inner.agent.set_system_prompt(prompt);
+        Ok(())
+    }
+
+    /// Appends `options` without the tool inputs, which stay live.
+    fn append_prompt_basis_entry(&self, options: &BuildSystemPromptOptions) -> Result<(), AgentSessionError> {
+        let recorded = BuildSystemPromptOptions {
+            selected_tools: None,
+            tool_snippets: None,
+            prompt_guidelines: None,
+            ..options.clone()
+        };
+        let data = pi_js_compat::js_json::to_value(&recorded).map_err(|error| {
+            AgentSessionError::new(js_format!(
+                "Cannot record the system prompt inputs: {}",
+                error.to_string()
+            ))
+        })?;
+        lock(&self.inner.session_manager)
+            .append_custom_entry(&PROMPT_BASIS_ENTRY.into(), Some(data))
+            .map_err(AgentSessionError::from)?;
+        Ok(())
+    }
 }
 
-/// The `cwd_changed` details field that records the prompt inputs a relocation kept.
-const PROMPT_BASIS_FIELD: &str = "systemPromptBasis";
+/// The custom entry type recording the system prompt inputs.
+const PROMPT_BASIS_ENTRY: &str = "system_prompt_basis";
 
-/// `cwd_changed` details recording `basis`, the prompt inputs a relocation kept, without the
-/// tool inputs, which stay live.
-pub(crate) fn prompt_basis_details(basis: &BuildSystemPromptOptions) -> Result<(JsString, JsValue), AgentSessionError> {
-    let stored = BuildSystemPromptOptions {
-        selected_tools: None,
-        tool_snippets: None,
-        prompt_guidelines: None,
-        ..basis.clone()
-    };
-    let value = pi_js_compat::js_json::to_value(&stored).map_err(|error| {
-        AgentSessionError::new(js_format!(
-            "Cannot record the system prompt inputs: {}",
-            error.to_string()
-        ))
-    })?;
-    Ok((PROMPT_BASIS_FIELD.into(), value))
-}
-
-/// The prompt inputs the latest relocation in `manager`'s transcript kept, so a restarted
-/// relocated session rebuilds the same system prompt (user decision 2026-12-17). Transcripts
-/// without a recorded basis build the prompt from the resource loader.
+/// The prompt inputs last recorded on `manager`'s current branch. Transcripts without one build
+/// the prompt from the resource loader.
 pub(super) fn stored_prompt_basis(manager: &SessionManager) -> Result<BasePromptOptions, AgentSessionError> {
-    let entries = manager.get_entries();
-    let stored = entries.iter().rev().find_map(|entry| {
+    let stored = manager.branch_from_leaf(None).find_map(|entry| {
         let object = entry.object();
-        let relocation = entry.entry_type() == "custom_message"
-            && object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from("cwd_changed"));
-        relocation
-            .then(|| object.get("details")?.as_object()?.get(PROMPT_BASIS_FIELD).cloned())
-            .flatten()
+        let recorded = entry.entry_type() == "custom"
+            && object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from(PROMPT_BASIS_ENTRY));
+        recorded.then(|| object.get("data").cloned())
     });
     let Some(stored) = stored else {
         return Ok(BasePromptOptions::default());
     };
-    let options = pi_js_compat::js_json::from_value(&stored).map_err(|error| {
+    let invalid = |reason: String| {
         AgentSessionError::new(js_format!(
-            "Invalid {} in the session transcript: {}",
-            PROMPT_BASIS_FIELD,
-            error.to_string()
+            "Invalid {} entry in the session transcript: {}",
+            PROMPT_BASIS_ENTRY,
+            reason
         ))
-    })?;
+    };
+    let data = stored.ok_or_else(|| invalid("no data".to_owned()))?;
+    let options = pi_js_compat::js_json::from_value(&data).map_err(|error| invalid(error.to_string()))?;
     Ok(BasePromptOptions {
         options: Some(options),
         kept: true,

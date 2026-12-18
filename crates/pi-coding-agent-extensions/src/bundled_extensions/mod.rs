@@ -24,7 +24,6 @@ pub mod codex_usage;
 pub mod codex_web_search;
 pub mod debug;
 pub mod default_footer;
-pub mod docs_tree_context;
 pub mod effort;
 pub mod exit_command;
 pub mod goal;
@@ -158,10 +157,6 @@ fn register_interface_extensions(registry: &mut ExtensionRegistry, options: &Sma
         let get_debug_repl = Arc::clone(&options.get_debug_repl);
         installer_factory(move |pi| debug::debug_extension(pi, Arc::clone(&get_debug_repl)))
     });
-    registry.register(
-        "<first-party:docs-tree-context>",
-        installer_factory(docs_tree_context::docs_tree_context_extension),
-    );
     registry.register("<first-party:default-footer>", {
         let store = options.multi_agent_store.clone();
         installer_factory(move |pi| {

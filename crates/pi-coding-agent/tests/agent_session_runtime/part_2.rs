@@ -15,7 +15,7 @@ async fn fork_keeps_the_live_cwd_after_relocation() {
     harness.runtime.relocate(&target_cwd, None).await.expect("relocate");
 
     let relocated_session = harness.runtime.session();
-    let session_file = relocated_session.session_file().expect("relocated session file");
+    let session_file = relocated_session.session_file().expect("session file");
     let transcript = std::fs::read_to_string(encode_node_utf8(&session_file)).expect("transcript");
     let header_line = transcript.lines().next().expect("session header");
     let header: serde_json::Value = serde_json::from_str(header_line).expect("parse session header");
@@ -265,13 +265,138 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
 
     let sent_prompt = sent_prompt.lock().unwrap().clone().expect("sent prompt");
     let target_cwd = JsString::from(target.to_str().expect("target path"));
-    let restarted = restart_relocated_session(factory, &session, &sessions, &target_cwd).await;
+    let restarted = restart_session(factory, &session, &sessions, &target_cwd).await;
     assert_eq!(*restarted.session().cwd(), target_cwd);
     assert_eq!(
         restarted.session().system_prompt(),
         sent_prompt,
         "a restart rebuilds the byte-identical prompt"
     );
+}
+
+/// The provider prompt cache needs the same system prompt after a pi-server restart, even when
+/// the date, the docs tree or the loaded project resources changed meanwhile.
+#[tokio::test]
+async fn restart_rebuilds_the_recorded_system_prompt() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let project = temp.path().join("project");
+    std::fs::create_dir_all(project.join("docs")).expect("docs directory");
+    std::fs::write(project.join("docs/first.md"), "first").expect("first doc");
+    let cwd = JsString::from(project.to_str().expect("project path"));
+    let (factory, faux) = per_cwd_resources_factory(temp.path(), project_resources(&cwd, "Rule one", Vec::new()));
+    let sessions = JsString::from(temp.path().join("sessions").to_str().expect("sessions path"));
+    let session_manager = SessionManager::create(&cwd, Some(&sessions), None).expect("session manager");
+    let runtime = create_agent_session_runtime(factory, &cwd, &cwd, session_manager, None, None)
+        .await
+        .expect("runtime");
+    let session = runtime.session();
+    let sent = prompt_and_capture_system_prompt(&faux, &session).await;
+    assert!(sent.contains("docs/first.md") && sent.contains("Rule one"));
+
+    std::fs::write(project.join("docs/second.md"), "second").expect("second doc");
+    session
+        .session_manager()
+        .persist_for_recovery()
+        .expect("persist the transcript");
+    let session_file = session.session_file().expect("session file");
+    let today = encode_node_utf8(&sent)
+        .lines()
+        .find_map(|line| line.strip_prefix("Current date: "))
+        .expect("date line")
+        .to_owned();
+    // A session recorded on an earlier day keeps that day's date line.
+    let transcript = std::fs::read_to_string(encode_node_utf8(&session_file)).expect("transcript");
+    assert!(
+        transcript.contains(&format!("\"date\":\"{today}\"")),
+        "the transcript records the prompt inputs"
+    );
+    std::fs::write(
+        encode_node_utf8(&session_file),
+        transcript.replace(&format!("\"date\":\"{today}\""), "\"date\":\"2000-01-01\""),
+    )
+    .expect("rewrite the recorded date");
+    let (changed, _) = per_cwd_resources_factory(
+        temp.path(),
+        project_resources(&cwd, "Rule two", vec![project_skill("new-skill")]),
+    );
+    let reopened = SessionManager::open(&session_file, Some(&sessions), Some(&cwd)).expect("reopen");
+    let restarted = create_agent_session_runtime(changed, &cwd, &cwd, reopened, None, None)
+        .await
+        .expect("restarted runtime");
+    assert_eq!(
+        restarted.session().system_prompt(),
+        sent.replace(format!("Current date: {today}"), "Current date: 2000-01-01"),
+        "a restart rebuilds the recorded prompt"
+    );
+}
+
+/// Compaction rewrites the provider prompt cache anyway, so the prompt takes up current inputs.
+#[tokio::test]
+async fn compaction_refreshes_the_recorded_system_prompt() {
+    let temp = tempfile::tempdir().expect("temp dir");
+    let project = temp.path().join("project");
+    std::fs::create_dir_all(project.join("docs")).expect("docs directory");
+    std::fs::write(project.join("docs/first.md"), "first").expect("first doc");
+    let cwd = JsString::from(project.to_str().expect("project path"));
+    let (factory, faux) = per_cwd_resources_factory(temp.path(), project_resources(&cwd, "Rule", Vec::new()));
+    let sessions = JsString::from(temp.path().join("sessions").to_str().expect("sessions path"));
+    let session_manager = SessionManager::create(&cwd, Some(&sessions), None).expect("session manager");
+    let runtime = create_agent_session_runtime(factory, &cwd, &cwd, session_manager, None, None)
+        .await
+        .expect("runtime");
+    let session = runtime.session();
+    let settings = pi_js_compat::js_json::parse_lossless(r#"{"compaction":{"keepRecentMessages":1}}"#).unwrap();
+    session
+        .settings_manager()
+        .apply_overrides(settings.as_object().expect("settings object"));
+    prompt_and_capture_system_prompt(&faux, &session).await;
+    std::fs::write(project.join("docs/second.md"), "second").expect("second doc");
+    let before_compaction = prompt_and_capture_system_prompt(&faux, &session).await;
+    assert!(
+        !before_compaction.contains("docs/second.md"),
+        "the prompt stays stable between compactions"
+    );
+
+    faux.set_responses(vec![
+        faux_assistant_message("summary", Default::default()).into(),
+        faux_assistant_message("prefix summary", Default::default()).into(),
+    ]);
+    session.compact(None).await.expect("compact");
+    let after_compaction = prompt_and_capture_system_prompt(&faux, &session).await;
+    assert!(
+        after_compaction.contains("docs/second.md"),
+        "compaction takes up the new docs file"
+    );
+}
+
+fn project_resources(
+    cwd: &JsString,
+    rule: &str,
+    skills: Vec<pi_coding_agent::core::skills::Skill>,
+) -> std::collections::HashMap<JsString, ProjectResources> {
+    let rule = pi_coding_agent::core::system_prompt::ContextFile {
+        path: cwd.clone() + "/AGENTS.md",
+        content: rule.into(),
+    };
+    std::collections::HashMap::from([(cwd.clone(), (vec![rule], skills))])
+}
+
+/// Prompts `session` once and returns the system prompt the provider received.
+async fn prompt_and_capture_system_prompt(
+    faux: &Arc<pi_ai::providers::faux::FauxProviderHandle>,
+    session: &AgentSession,
+) -> JsString {
+    let sent = Arc::new(Mutex::new(None));
+    let capture = Arc::clone(&sent);
+    faux.set_responses(vec![pi_ai::providers::faux::FauxResponseStep::Factory(Arc::new(
+        move |context: Context, _, _, _| {
+            *capture.lock().unwrap() = context.system_prompt.clone();
+            Box::pin(async { Ok(faux_assistant_message("done", Default::default())) })
+        },
+    ))]);
+    session.prompt("go", PromptOptions::default()).await.expect("prompt");
+    let sent = sent.lock().unwrap().clone();
+    sent.expect("sent system prompt")
 }
 
 /// A project's context files and skills.
@@ -334,8 +459,8 @@ fn project_skill(name: &str) -> pi_coding_agent::core::skills::Skill {
     }
 }
 
-/// Persists the relocated session and reopens it in `cwd`, as a worker restart does.
-async fn restart_relocated_session(
+/// Persists the session and reopens it in `cwd`, as a worker restart does.
+async fn restart_session(
     factory: CreateAgentSessionRuntimeFactory,
     session: &AgentSession,
     sessions: &JsString,
@@ -344,8 +469,8 @@ async fn restart_relocated_session(
     session
         .session_manager()
         .persist_for_recovery()
-        .expect("persist the relocated transcript");
-    let session_file = session.session_file().expect("relocated session file");
+        .expect("persist the transcript");
+    let session_file = session.session_file().expect("session file");
     let reopened = SessionManager::open(&session_file, Some(sessions), Some(cwd)).expect("reopen");
     create_agent_session_runtime(factory, cwd, cwd, reopened, None, None)
         .await
