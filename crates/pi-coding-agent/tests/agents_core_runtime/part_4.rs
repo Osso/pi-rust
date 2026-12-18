@@ -533,7 +533,7 @@ async fn mailbox_registration_includes_question_relay_tools() {
     let parent_schema = serde_json::json!({
         "type":"object", "required":["body"], "additionalProperties":false,
         "properties": {
-            "body":{"type":"string","minLength":1,"pattern":"\\S","description":"Required nonblank message body, sent verbatim. Independent of assistant text or reasoning."},
+            "body":{"type":"string","minLength":1,"description":"Required nonblank message body, sent verbatim. Independent of assistant text or reasoning."},
             "fileRefs":{"type":"array","items":{"type":"object","required":["path"],"properties":{"path":{"type":"string"},"label":{"type":"string"}}},"description":"Optional file references to attach."},
             "threadId":{"type":"string","description":"Optional thread identifier for conversation correlation."}
         }

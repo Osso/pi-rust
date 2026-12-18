@@ -12,7 +12,6 @@ pub fn contact_parent_schema() -> serde_json::Value {
             "body": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "\\S",
                 "description": "Required nonblank message body, sent verbatim. Independent of assistant text or reasoning."
             },
             "fileRefs": {

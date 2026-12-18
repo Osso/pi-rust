@@ -85,7 +85,10 @@ async fn end_design_registration_is_conditional_and_matches_the_frozen_tool_cont
         let handoff = &end_design.parameters["properties"]["handoff"];
         assert_eq!(handoff["type"].as_str(), Some("string"));
         assert_eq!(handoff["minLength"].as_u64(), Some(1));
-        assert_eq!(handoff["pattern"].as_str(), Some(r"\S"));
+        assert!(
+            handoff.get("pattern").is_none(),
+            "grammar-constrained decoders treat pattern as a full match"
+        );
         assert_eq!(
             handoff["description"].as_str(),
             Some("The design to implement: decided rules, edge cases, design note path, and acceptance-test commit.")
@@ -223,6 +226,28 @@ async fn end_design_reports_missing_and_unknown_profile_models_exactly() {
         .await
         .expect_err("invalid implementation profile");
         assert_eq!(error.message.to_utf8().expect("error is scalar"), expected_error);
+    }
+}
+
+#[tokio::test]
+async fn end_design_rejects_blank_handoff() {
+    let env = test_env().await;
+    let definition = create_end_design_tool_definition("implement".into());
+    let context = env.session.extension_runner().create_context();
+    for handoff in ["", " \n\t"] {
+        let error = (definition.execute)(
+            "end-design-blank".into(),
+            json!({"handoff": handoff}),
+            None,
+            None,
+            Some(context.clone()),
+        )
+        .await
+        .expect_err("blank handoff must fail");
+        assert_eq!(
+            error.message.to_utf8().expect("error is scalar"),
+            "End design handoff must be nonblank."
+        );
     }
 }
 

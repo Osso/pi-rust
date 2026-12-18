@@ -31,6 +31,7 @@ struct Fixture {
     ask: ToolDefinition,
     answer: ToolDefinition,
     send: ToolDefinition,
+    parent: ToolDefinition,
 }
 impl Fixture {
     async fn new() -> Self {
@@ -87,6 +88,13 @@ impl Fixture {
             .unwrap()
             .definition
             .clone();
+        let parent = extension
+            .read()
+            .tools
+            .get("contact_parent")
+            .expect("contact_parent registered")
+            .definition
+            .clone();
         let ask = extension
             .read()
             .tools
@@ -109,6 +117,7 @@ impl Fixture {
             ask,
             answer,
             send,
+            parent,
         }
     }
     async fn context(&self, agent: Option<&str>, requires: bool) -> ExtensionContext {
@@ -384,6 +393,41 @@ async fn answer_question_rejects_a_second_answer_without_internal_paths() {
     );
     assert!(!error.contains(".jsonl") && !error.contains("collision"), "{error:?}");
     assert_eq!(answer_message_ids(&f), [JsString::from("ask_questions:child:call-21")]);
+}
+
+#[tokio::test]
+async fn mailbox_tools_reject_blank_body_in_the_handler() {
+    let f = Fixture::new().await;
+    let context = f.context(Some("child"), true).await;
+    for body in ["", " \n\t"] {
+        let send_error = (f.send.execute)(
+            "blank-send".into(),
+            json!({"body": body, "toAgentId": "main"}),
+            None,
+            None,
+            Some(context.clone()),
+        )
+        .await
+        .expect_err("blank send body must fail");
+        assert_eq!(
+            send_error.message.to_utf8().expect("error is scalar"),
+            "Mailbox body must be nonblank."
+        );
+        let parent_error = (f.parent.execute)(
+            "blank-parent".into(),
+            json!({"body": body}),
+            None,
+            None,
+            Some(context.clone()),
+        )
+        .await
+        .expect_err("blank parent body must fail");
+        assert_eq!(
+            parent_error.message.to_utf8().expect("error is scalar"),
+            "Mailbox body must be nonblank."
+        );
+    }
+    assert!(list_runtime_mailbox_messages(&f.db).unwrap().is_empty());
 }
 
 #[tokio::test]

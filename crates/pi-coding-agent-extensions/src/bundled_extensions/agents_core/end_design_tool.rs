@@ -59,7 +59,6 @@ fn end_design_schema() -> Value {
             "handoff": {
                 "type": "string",
                 "minLength": 1,
-                "pattern": "\\S",
                 "description": HANDOFF_DESCRIPTION,
             }
         },
@@ -73,6 +72,9 @@ async fn end_design(
     implement_as: &JsString,
     params: EndDesignParams,
 ) -> Result<AgentToolResult, HandlerError> {
+    if params.handoff.trim().is_empty() {
+        return Err(HandlerError::new("End design handoff must be nonblank."));
+    }
     let profile = read_implementation_profile(context, implement_as)?;
     let model = resolve_implementation_model(context, implement_as, profile.as_ref())?;
     reject_current_implementation_model(context, &model)?;

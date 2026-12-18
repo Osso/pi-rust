@@ -696,6 +696,9 @@ fn model_mailbox_params(mut params: Value) -> Result<Value, HandlerError> {
     let body = object
         .shift_remove(&JsString::from("body"))
         .ok_or_else(|| HandlerError::new("Missing required body"))?;
+    if matches!(&body, Value::String(body) if body.trim().is_empty()) {
+        return Err(HandlerError::new("Mailbox body must be nonblank."));
+    }
     object.insert("message".into(), body);
     Ok(params)
 }
