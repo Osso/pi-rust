@@ -273,7 +273,7 @@ fn forget_failed_restore(
     Ok(())
 }
 
-pub(super) async fn restore_worker(
+async fn restore_worker(
     state: &ServerState,
     session_id: &JsString,
     cwd: &JsString,
@@ -286,7 +286,7 @@ pub(super) async fn restore_worker(
     reopen_project_file(state, session_id, cwd, file, Some(reason)).await
 }
 
-async fn reopen_project_file(
+pub(super) async fn reopen_project_file(
     state: &ServerState,
     session_id: &JsString,
     cwd: &JsString,

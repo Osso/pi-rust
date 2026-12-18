@@ -103,7 +103,7 @@ impl Session {
         let path = history.join(format!("{}.jsonl", encode_node_utf8(&self.id)));
         let cwd = self.new_cwd.to_string_lossy().as_ref().into();
         let file = path.to_string_lossy().as_ref().into();
-        super::super::crash_restart::restore_worker(state, &self.id, &cwd, Some(&file)).await?;
+        super::super::crash_restart::reopen_project_file(state, &self.id, &cwd, &file, None).await?;
         find_session_summary(state, &self.id)?
             .map(JsValue::Object)
             .ok_or_else(|| JsString::from("Missing restored session"))
