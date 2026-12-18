@@ -188,8 +188,6 @@ pub trait ResourceLoader: Send + Sync {
     fn get_prompts(&self) -> LoadedPrompts;
     fn get_themes(&self) -> LoadedThemes;
     fn get_agents_files(&self) -> LoadedAgentsFiles;
-    /// Context files as this loader would load them for `cwd` instead of its own cwd.
-    fn get_agents_files_for_cwd(&self, cwd: &JsString) -> Result<LoadedAgentsFiles, JsString>;
     fn get_rules_files(&self) -> LoadedRulesFiles;
     fn get_rules_content(&self) -> Option<JsString>;
     fn get_system_prompt(&self) -> Option<JsString>;
@@ -627,10 +625,6 @@ impl ResourceLoader for DefaultResourceLoader {
         LoadedAgentsFiles {
             agents_files: self.state().agents_files.clone(),
         }
-    }
-
-    fn get_agents_files_for_cwd(&self, cwd: &JsString) -> Result<LoadedAgentsFiles, JsString> {
-        self.load_agents_files(cwd)
     }
 
     fn get_rules_files(&self) -> LoadedRulesFiles {

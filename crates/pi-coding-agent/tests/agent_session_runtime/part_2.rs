@@ -200,11 +200,14 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
         path: target_cwd.clone() + "/AGENTS.md",
         content: "Target rule".into(),
     };
-    let files_by_cwd = std::collections::HashMap::from([
-        (origin_cwd.clone(), vec![shared.clone()]),
-        (target_cwd.clone(), vec![shared, added]),
+    let resources_by_cwd = std::collections::HashMap::from([
+        (origin_cwd.clone(), (vec![shared.clone()], Vec::new())),
+        (
+            target_cwd.clone(),
+            (vec![shared, added], vec![project_skill("target-skill")]),
+        ),
     ]);
-    let (factory, faux) = per_cwd_context_factory(temp.path(), files_by_cwd);
+    let (factory, faux) = per_cwd_resources_factory(temp.path(), resources_by_cwd);
     let sessions = JsString::from(temp.path().join("sessions").to_str().expect("sessions path"));
     let session_manager = SessionManager::create(&origin_cwd, Some(&sessions), None).expect("session manager");
     let runtime = create_agent_session_runtime(factory.clone(), &origin_cwd, &origin_cwd, session_manager, None, None)
@@ -213,6 +216,10 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
     let before = runtime.session().system_prompt();
     assert!(before.contains(&js_format!("Current working directory: {}", origin_cwd)));
     assert!(before.contains("Shared rule") && !before.contains("Target rule"));
+    assert!(
+        !before.contains("target-skill"),
+        "the target project's skill is not in the prompt"
+    );
 
     runtime.relocate(&target_cwd, None).await.expect("relocate");
     let sent_prompt = Arc::new(Mutex::new(None));
@@ -267,26 +274,32 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
     );
 }
 
-/// A runtime factory whose loader serves `files_by_cwd` as each cwd's project context files.
-fn per_cwd_context_factory(
+/// A project's context files and skills.
+type ProjectResources = (
+    Vec<pi_coding_agent::core::system_prompt::ContextFile>,
+    Vec<pi_coding_agent::core::skills::Skill>,
+);
+
+/// A runtime factory whose loader serves `resources_by_cwd` as each cwd's project resources.
+fn per_cwd_resources_factory(
     temp: &std::path::Path,
-    files_by_cwd: std::collections::HashMap<JsString, Vec<pi_coding_agent::core::system_prompt::ContextFile>>,
+    resources_by_cwd: std::collections::HashMap<JsString, ProjectResources>,
 ) -> (
     CreateAgentSessionRuntimeFactory,
     Arc<pi_ai::providers::faux::FauxProviderHandle>,
 ) {
-    use pi_coding_agent::core::resource_loader::LoadedAgentsFiles;
+    use pi_coding_agent::core::resource_loader::{LoadedAgentsFiles, LoadedSkills};
     let (faux, model_registry) = create_runtime_harness_provider();
     let control_db = Arc::new(temp.join("control.db").display().to_string());
-    let files_by_cwd: std::collections::HashMap<_, _> = files_by_cwd
-        .into_iter()
-        .map(|(cwd, agents_files)| (cwd, LoadedAgentsFiles { agents_files }))
-        .collect();
     let provider = Arc::clone(&faux);
     let factory: CreateAgentSessionRuntimeFactory = Arc::new(move |request: CreateAgentSessionRuntimeOptions| {
+        let (agents_files, skills) = resources_by_cwd[&request.cwd].clone();
         let loader = Arc::new(StaticResourceLoader {
-            agents_files: files_by_cwd[&request.cwd].clone(),
-            agents_files_by_cwd: files_by_cwd.clone(),
+            agents_files: LoadedAgentsFiles { agents_files },
+            skills: LoadedSkills {
+                skills,
+                diagnostics: Vec::new(),
+            },
             ..StaticResourceLoader::default()
         });
         Box::pin(create_runtime_harness_session(
@@ -299,6 +312,26 @@ fn per_cwd_context_factory(
         ))
     });
     (factory, faux)
+}
+
+fn project_skill(name: &str) -> pi_coding_agent::core::skills::Skill {
+    let file_path = JsString::from(format!("/project/.agents/skills/{name}/SKILL.md"));
+    pi_coding_agent::core::skills::Skill {
+        name: name.into(),
+        description: "A project skill".into(),
+        base_dir: format!("/project/.agents/skills/{name}").into(),
+        source_info: pi_coding_agent::core::source_info::create_synthetic_source_info(
+            &file_path,
+            &pi_coding_agent::core::source_info::SyntheticSourceInfoOptions {
+                source: "test".into(),
+                scope: None,
+                origin: None,
+                base_dir: None,
+            },
+        ),
+        file_path,
+        disable_model_invocation: false,
+    }
 }
 
 /// Persists the relocated session and reopens it in `cwd`, as a worker restart does.

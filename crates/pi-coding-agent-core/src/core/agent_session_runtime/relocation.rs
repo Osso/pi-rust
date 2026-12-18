@@ -1,6 +1,7 @@
 //! Working-directory and tool-result relocation of the active session.
 
 use super::*;
+use crate::core::agent_session::prompt_basis_details;
 use crate::core::system_prompt::{ContextFile, format_project_instructions};
 use pi_agent_core::harness::messages::CustomMessageContent;
 
@@ -55,11 +56,16 @@ impl AgentSessionRuntime {
         let session = self.session();
         // The provider prompt cache needs a byte-identical system prompt; the new cwd and its
         // project context reach the model as the cwd_changed message instead.
-        let added_context = match prompt_basis {
-            Some(basis) => session.keep_system_prompt_basis(basis, run_prompt)?,
-            None => Vec::new(),
+        // The kept inputs are recorded in the note, so a restart rebuilds the same prompt.
+        let (added_context, recorded_basis) = match prompt_basis {
+            Some(basis) => {
+                let recorded = prompt_basis_details(&basis)?;
+                (session.keep_system_prompt_basis(basis, run_prompt)?, Some(recorded))
+            }
+            None => (Vec::new(), None),
         };
-        let (content, details) = cwd_changed_message(&previous_cwd, &prepared.target_cwd, &added_context);
+        let (content, details) =
+            cwd_changed_message(&previous_cwd, &prepared.target_cwd, &added_context, recorded_basis);
         session
             .send_custom_message(&"cwd_changed".into(), content, true, Some(details), Some(false), None)
             .await?;
@@ -131,11 +137,13 @@ impl AgentSessionRuntime {
     }
 }
 
-/// The cwd_changed note, with the project context files the new cwd adds to the kept system prompt.
+/// The cwd_changed note, with the project context files the new cwd adds to the kept system prompt
+/// and, in its details, the recorded prompt inputs.
 fn cwd_changed_message(
     previous_cwd: &JsString,
     cwd: &JsString,
     added_context: &[ContextFile],
+    recorded_basis: Option<(JsString, JsValue)>,
 ) -> (CustomMessageContent, JsValue) {
     let mut text = JsString::from("Working directory changed from ") + previous_cwd + " to " + cwd + ".";
     if !added_context.is_empty() {
@@ -146,5 +154,6 @@ fn cwd_changed_message(
     let mut details = JsObject::new();
     details.insert("previousCwd".into(), JsValue::String(previous_cwd.clone()));
     details.insert("cwd".into(), JsValue::String(cwd.clone()));
+    details.extend(recorded_basis);
     (CustomMessageContent::Text(text), JsValue::Object(details))
 }

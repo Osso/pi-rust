@@ -42,9 +42,6 @@ mod reload_fixture {
         fn get_agents_files(&self) -> LoadedAgentsFiles {
             self.inner.get_agents_files()
         }
-        fn get_agents_files_for_cwd(&self, cwd: &JsString) -> Result<LoadedAgentsFiles, JsString> {
-            self.inner.get_agents_files_for_cwd(cwd)
-        }
         fn get_rules_files(&self) -> LoadedRulesFiles {
             self.inner.get_rules_files()
         }

@@ -342,6 +342,7 @@ mod session_events;
 mod state_access;
 mod tool_approval;
 mod tool_registry;
+pub(crate) use tool_registry::prompt_basis_details;
 mod tree_navigation;
 
 pub use error::AgentSessionError;

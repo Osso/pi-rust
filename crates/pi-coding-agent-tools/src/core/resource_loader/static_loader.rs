@@ -10,8 +10,6 @@ pub struct StaticResourceLoader {
     pub prompts: LoadedPrompts,
     pub themes: LoadedThemes,
     pub agents_files: LoadedAgentsFiles,
-    /// Context files for other cwds; a cwd without an entry gets `agents_files`.
-    pub agents_files_by_cwd: std::collections::HashMap<JsString, LoadedAgentsFiles>,
     pub rules_files: LoadedRulesFiles,
     pub rules_content: Option<JsString>,
     pub system_prompt: Option<JsString>,
@@ -47,10 +45,6 @@ impl ResourceLoader for StaticResourceLoader {
 
     fn get_agents_files(&self) -> LoadedAgentsFiles {
         self.agents_files.clone()
-    }
-
-    fn get_agents_files_for_cwd(&self, cwd: &JsString) -> Result<LoadedAgentsFiles, JsString> {
-        Ok(self.agents_files_by_cwd.get(cwd).unwrap_or(&self.agents_files).clone())
     }
 
     fn get_rules_files(&self) -> LoadedRulesFiles {

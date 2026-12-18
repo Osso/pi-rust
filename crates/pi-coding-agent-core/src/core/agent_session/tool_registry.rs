@@ -296,51 +296,26 @@ impl AgentSession {
             selected_tools: Some(valid_tool_names),
             tool_snippets: Some(tool_snippets),
             prompt_guidelines: Some(prompt_guidelines),
-            ..match kept {
-                Some(kept) => kept,
-                None => self.loaded_system_prompt_options()?,
-            }
+            ..kept.unwrap_or_else(|| self.loaded_system_prompt_options())
         };
         let prompt = build_system_prompt(&options)?;
         lock(&self.inner.base_system_prompt_options).options = Some(options);
         Ok(prompt)
     }
 
-    /// Prompt inputs other than tools, from the resource loader. The cwd line and project
-    /// context files describe the cwd the session started in (its header cwd), so a session that
-    /// changed its cwd rebuilds the same prompt after a restart (user decision 2026-12-17).
-    fn loaded_system_prompt_options(&self) -> Result<BuildSystemPromptOptions, AgentSessionError> {
+    /// Prompt inputs other than tools, from this session's cwd and resource loader.
+    fn loaded_system_prompt_options(&self) -> BuildSystemPromptOptions {
         let loader = &self.inner.resource_loader;
         let append = loader.get_append_system_prompt();
-        let prompt_cwd = self.prompt_cwd();
-        let context_files = if prompt_cwd == self.inner.cwd {
-            loader.get_agents_files()
-        } else {
-            loader.get_agents_files_for_cwd(&prompt_cwd).map_err(error)?
-        };
-        Ok(BuildSystemPromptOptions {
-            cwd: prompt_cwd,
+        BuildSystemPromptOptions {
+            cwd: self.inner.cwd.clone(),
             skills: Some(loader.get_skills().skills),
-            context_files: Some(context_files.agents_files),
+            context_files: Some(loader.get_agents_files().agents_files),
             rules_content: loader.get_rules_content(),
             custom_prompt: loader.get_system_prompt(),
             append_system_prompt: (!append.is_empty()).then(|| JsString::join(append, "\n\n")),
             child_agent: self.inner.multi_agent_agent_id.is_some() || self.inner.multi_agent_requires_agent_id,
             ..Default::default()
-        })
-    }
-
-    /// The cwd the system prompt describes: the header cwd (where the session started) once the
-    /// transcript records a `cwd_changed` relocation, otherwise the session cwd. A session moved
-    /// to another host without relocating keeps its session cwd.
-    fn prompt_cwd(&self) -> JsString {
-        let manager = self.session_manager();
-        let header_cwd = manager
-            .get_header()
-            .and_then(|header| header.fields.get("cwd").and_then(JsValue::as_string).cloned());
-        match header_cwd {
-            Some(header_cwd) if header_cwd != self.inner.cwd && has_relocated(&manager) => header_cwd,
-            _ => self.inner.cwd.clone(),
         }
     }
 
@@ -379,10 +354,53 @@ impl AgentSession {
     }
 }
 
-fn has_relocated(manager: &SessionManager) -> bool {
-    manager.get_entries().iter().any(|entry| {
-        entry.entry_type() == "custom_message"
-            && entry.object().get("customType").and_then(JsValue::as_string) == Some(&JsString::from("cwd_changed"))
+/// The `cwd_changed` details field that records the prompt inputs a relocation kept.
+const PROMPT_BASIS_FIELD: &str = "systemPromptBasis";
+
+/// `cwd_changed` details recording `basis`, the prompt inputs a relocation kept, without the
+/// tool inputs, which stay live.
+pub(crate) fn prompt_basis_details(basis: &BuildSystemPromptOptions) -> Result<(JsString, JsValue), AgentSessionError> {
+    let stored = BuildSystemPromptOptions {
+        selected_tools: None,
+        tool_snippets: None,
+        prompt_guidelines: None,
+        ..basis.clone()
+    };
+    let value = pi_js_compat::js_json::to_value(&stored).map_err(|error| {
+        AgentSessionError::new(js_format!(
+            "Cannot record the system prompt inputs: {}",
+            error.to_string()
+        ))
+    })?;
+    Ok((PROMPT_BASIS_FIELD.into(), value))
+}
+
+/// The prompt inputs the latest relocation in `manager`'s transcript kept, so a restarted
+/// relocated session rebuilds the same system prompt (user decision 2026-12-17). Transcripts
+/// without a recorded basis build the prompt from the resource loader.
+pub(super) fn stored_prompt_basis(manager: &SessionManager) -> Result<BasePromptOptions, AgentSessionError> {
+    let entries = manager.get_entries();
+    let stored = entries.iter().rev().find_map(|entry| {
+        let object = entry.object();
+        let relocation = entry.entry_type() == "custom_message"
+            && object.get("customType").and_then(JsValue::as_string) == Some(&JsString::from("cwd_changed"));
+        relocation
+            .then(|| object.get("details")?.as_object()?.get(PROMPT_BASIS_FIELD).cloned())
+            .flatten()
+    });
+    let Some(stored) = stored else {
+        return Ok(BasePromptOptions::default());
+    };
+    let options = pi_js_compat::js_json::from_value(&stored).map_err(|error| {
+        AgentSessionError::new(js_format!(
+            "Invalid {} in the session transcript: {}",
+            PROMPT_BASIS_FIELD,
+            error.to_string()
+        ))
+    })?;
+    Ok(BasePromptOptions {
+        options: Some(options),
+        kept: true,
     })
 }
 

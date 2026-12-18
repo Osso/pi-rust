@@ -61,6 +61,7 @@ struct InnerParts {
     pub(super) placeholder_runner: ExtensionRunner,
     pub(super) permission_rule_store: crate::core::rule_store::PermissionRuleStore,
     pub(super) supervisor_decision_requester: SupervisorDecisionRequester,
+    pub(super) prompt_basis: BasePromptOptions,
 }
 
 fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<Arc<Inner>, AgentSessionError> {
@@ -90,7 +91,7 @@ fn build_session_inner(config: AgentSessionConfig, parts: InnerParts) -> Result<
         allowed_tool_names: config.allowed_tool_names.map(|names| names.into_iter().collect()),
         excluded_tool_names: config.excluded_tool_names.map(|names| names.into_iter().collect()),
         base_system_prompt: Mutex::new(JsString::default()),
-        base_system_prompt_options: Mutex::default(),
+        base_system_prompt_options: Mutex::new(parts.prompt_basis),
         system_prompt_override: Mutex::new(None),
         event_listeners: Mutex::new(Vec::new()),
         next_listener_id: AtomicU64::new(1),
@@ -305,6 +306,7 @@ impl AgentSession {
             .supervisor_decision_requester
             .take()
             .unwrap_or_else(default_supervisor_decision_requester);
+        let prompt_basis = super::tool_registry::stored_prompt_basis(&lock(&config.session_manager))?;
         let inner = build_session_inner(
             config,
             InnerParts {
@@ -315,6 +317,7 @@ impl AgentSession {
                 placeholder_runner,
                 permission_rule_store,
                 supervisor_decision_requester,
+                prompt_basis,
             },
         )?;
 
