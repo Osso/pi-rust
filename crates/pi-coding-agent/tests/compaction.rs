@@ -50,6 +50,7 @@ fn assistant(text: &str, usage: Usage) -> AgentMessage {
         model: "claude-sonnet-4-5".to_owned(),
         response_model: None,
         response_id: None,
+        upstream_provider: None,
         image_generation_result: None,
         diagnostics: None,
         usage,

@@ -113,6 +113,133 @@ async fn message_end_ignores_removed_cache_notice_setting() {
         .await;
 }
 
+fn cache_drop_assistant(
+    text: &str,
+    timestamp: f64,
+    cache_read: f64,
+    host: Option<&str>,
+) -> pi_ai::types::AssistantMessage {
+    let mut message = faux_assistant_message(
+        text,
+        pi_ai::providers::faux::FauxAssistantMessageOptions {
+            timestamp: Some(timestamp),
+            ..Default::default()
+        },
+    );
+    message.provider = "proxy".to_owned();
+    message.model = "implement".to_owned();
+    message.usage.cache_read = cache_read;
+    message.upstream_provider = host.map(ToOwned::to_owned);
+    message
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cache_drop_warning_shows_host_changed_reason_in_replayed_and_live_transcripts() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            let _events = start(&mode).await;
+            let previous = cache_drop_assistant("previous", 1_000.0, 224_300.0, Some("Wafer"));
+            let current = cache_drop_assistant("current", 2_000.0, 0.0, Some("DeepInfra"));
+            mode.session()
+                .session_manager()
+                .append_message(AgentMessage::Assistant(Box::new(previous)))
+                .expect("previous assistant");
+            mode.session()
+                .session_manager()
+                .append_message(AgentMessage::Assistant(Box::new(current.clone())))
+                .expect("current assistant");
+            mode.rebuild_chat_from_messages();
+            let replayed = chat_text(&mode);
+            assert!(
+                replayed.contains(
+                    "Warning: Prompt cache reuse dropped from 224.3k to 0 tokens (host changed: Wafer → DeepInfra)."
+                ),
+                "{replayed:?}"
+            );
+
+            let (live_mode, _terminal, _faux, _temp) = build_mode().await;
+            let _events = start(&live_mode).await;
+            live_mode
+                .session()
+                .session_manager()
+                .append_message(AgentMessage::Assistant(Box::new(cache_drop_assistant(
+                    "previous",
+                    1_000.0,
+                    224_300.0,
+                    Some("Wafer"),
+                ))))
+                .expect("previous assistant");
+            live_mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageStart {
+                message: AgentMessage::Assistant(Box::new(cache_drop_assistant(
+                    "streaming",
+                    2_000.0,
+                    0.0,
+                    Some("DeepInfra"),
+                ))),
+            }));
+            let live_current = cache_drop_assistant("live current", 2_000.0, 0.0, Some("DeepInfra"));
+            live_mode.handle_event(AgentSessionEvent::Agent(AgentEvent::MessageEnd {
+                message: AgentMessage::Assistant(Box::new(live_current)),
+            }));
+            let live = chat_text(&live_mode);
+            assert!(
+                live.contains(
+                    "Warning: Prompt cache reuse dropped from 224.3k to 0 tokens (host changed: Wafer → DeepInfra)."
+                ),
+                "{live:?}"
+            );
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn cache_drop_warning_omits_reason_when_hosts_match_or_are_unknown() {
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            for (previous_host, current_host) in [
+                (Some("Wafer"), Some("Wafer")),
+                (Some("Wafer"), None),
+                (None, Some("DeepInfra")),
+                (None, None),
+            ] {
+                let (mode, _terminal, _faux, _temp) = build_mode().await;
+                let _events = start(&mode).await;
+                mode.session()
+                    .session_manager()
+                    .append_message(AgentMessage::Assistant(Box::new(cache_drop_assistant(
+                        "previous",
+                        1_000.0,
+                        224_300.0,
+                        previous_host,
+                    ))))
+                    .expect("previous assistant");
+                mode.session()
+                    .session_manager()
+                    .append_message(AgentMessage::Assistant(Box::new(cache_drop_assistant(
+                        "current",
+                        2_000.0,
+                        0.0,
+                        current_host,
+                    ))))
+                    .expect("current assistant");
+                mode.rebuild_chat_from_messages();
+                let chat = chat_text(&mode);
+                assert!(
+                    chat.contains("Warning: Prompt cache reuse dropped from 224.3k to 0 tokens."),
+                    "{previous_host:?} -> {current_host:?}: {chat:?}"
+                );
+                assert!(
+                    !chat.contains("host changed"),
+                    "{previous_host:?} -> {current_host:?}: {chat:?}"
+                );
+            }
+        })
+        .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn render_session_entries_excludes_marked_duplicate_assistant_turn() {
     tokio::task::LocalSet::new()

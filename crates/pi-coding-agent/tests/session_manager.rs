@@ -41,6 +41,7 @@ fn assistant_message(text: &str, timestamp: i64) -> AgentMessage {
         model: "claude-test".to_owned(),
         response_model: None,
         response_id: None,
+        upstream_provider: None,
         image_generation_result: None,
         diagnostics: None,
         usage: Usage::default(),

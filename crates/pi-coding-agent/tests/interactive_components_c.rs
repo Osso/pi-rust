@@ -155,6 +155,7 @@ fn assistant_message(content: Vec<AssistantContent>, stop_reason: StopReason) ->
         timestamp: 0.0,
         response_model: None,
         response_id: None,
+        upstream_provider: None,
         image_generation_result: None,
         diagnostics: None,
         error_message: None,

@@ -361,6 +361,9 @@ pub struct AssistantMessage {
     pub response_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub response_id: Option<String>,
+    /// Upstream inference host reported by the provider stream (for example an OpenRouter host).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub upstream_provider: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub image_generation_result: Option<ImageContent>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -391,6 +394,7 @@ impl AssistantMessage {
             model: model.into(),
             response_model: None,
             response_id: None,
+            upstream_provider: None,
             image_generation_result: None,
             diagnostics: None,
             usage: Usage::default(),

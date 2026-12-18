@@ -564,6 +564,75 @@ async fn assert_reported_cost(provider: &str, url: &str, report: Value, total: f
 }
 
 #[tokio::test]
+async fn chat_stream_records_upstream_provider_and_omits_it_from_provider_requests() {
+    let event = json!({
+        "id": "chat-provider",
+        "object": "chat.completion.chunk",
+        "created": 1,
+        "model": "test",
+        "provider": "Wafer",
+        "choices": [{"index": 0, "delta": {"content": "OK"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 2, "total_tokens": 12}
+    });
+    let wire = format!("data: {event}\n\ndata: [DONE]\n\n");
+    let mut prior = assistant(json!([{"type": "text", "text": "old"}]), "openrouter", "test");
+    prior
+        .as_object_mut()
+        .expect("assistant object")
+        .insert("upstreamProvider".into(), json!("CoreWeave"));
+    let fetch = RecordingFetch::new(vec![ScriptedResponse::sse(&[&wire])]);
+    let result = stream(
+        model("openrouter", "test", "https://openrouter.ai/api/v1", false),
+        context(json!({
+            "messages": [
+                {"role": "user", "content": "hi", "timestamp": 1},
+                prior
+            ]
+        })),
+        StreamOptions {
+            request: ProviderRequestOptions {
+                api_key: Some("test-key".into()),
+                fetch: Some(fetch.clone()),
+                max_retries: Some(0.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    )
+    .result()
+    .await
+    .expect("stream result");
+
+    assert_eq!(result.upstream_provider.as_deref(), Some("Wafer"));
+    let persisted = serde_json::to_value(&result).expect("assistant message JSON");
+    assert_eq!(persisted["upstreamProvider"], "Wafer");
+    let restored: pi_ai::types::AssistantMessage =
+        serde_json::from_value(persisted).expect("persisted assistant message");
+    assert_eq!(restored.upstream_provider.as_deref(), Some("Wafer"));
+    let legacy: pi_ai::types::AssistantMessage = serde_json::from_value(assistant(
+        json!([{"type": "text", "text": "old"}]),
+        "proxy",
+        "implement",
+    ))
+    .expect("legacy assistant message");
+    assert_eq!(legacy.upstream_provider, None);
+
+    let requests = fetch.requests();
+    assert_eq!(requests.len(), 1);
+    let body = String::from_utf8(requests[0].body.clone().expect("request body")).expect("UTF-8 request body");
+    assert!(!body.contains("upstreamProvider"), "{body}");
+    let body_value: Value = serde_json::from_str(&body).expect("request JSON");
+    assert!(
+        body_value["messages"]
+            .as_array()
+            .expect("messages")
+            .iter()
+            .all(|message| message.get("upstreamProvider").is_none()),
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn http_error_retry_after_header_reaches_the_error_message() {
     let response =
         ScriptedResponse::json(429, r#"{"error":{"message":"rate limited"}}"#).with_header("retry-after", "7");

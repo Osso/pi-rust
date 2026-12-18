@@ -374,6 +374,13 @@ impl InteractiveMode {
             *self.interaction.streaming_component.borrow_mut() = None;
             *self.interaction.streaming_message.borrow_mut() = None;
         }
+        if let AgentMessage::Assistant(assistant) = message {
+            let mut cache_drop = CacheDropTracker::default();
+            cache_drop.observe_entries(&self.session().session_manager().build_context_entries());
+            if let Some(warning) = cache_drop.observe(assistant) {
+                self.add_cache_drop_warning(&warning);
+            }
+        }
         self.ui.request_render();
     }
 

@@ -416,7 +416,7 @@ pub(crate) fn validate_metadata_fields(value: &JsValue, fields: &[&str]) -> Resu
 }
 
 pub(crate) fn validate_chat_metadata(chunk: &JsValue) -> Result<(), String> {
-    validate_metadata_fields(chunk, &["id", "model"])?;
+    validate_metadata_fields(chunk, &["id", "model", "provider"])?;
     let Some(choice) = chunk
         .get("choices")
         .and_then(JsValue::as_array)

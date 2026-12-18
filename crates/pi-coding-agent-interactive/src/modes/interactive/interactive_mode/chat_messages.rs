@@ -371,7 +371,11 @@ impl InteractiveMode {
         let mut duplicate_turn_assistant_messages = self.interaction.duplicate_turn_assistant_messages.borrow().clone();
         let tool_cwd = source_cwd.cloned().unwrap_or_else(|| self.cwd());
         let mut rendered_pending_tools = PendingToolComponents::new();
+        let mut cache_drop = CacheDropTracker::default();
         for entry in entries {
+            if matches!(entry.known().as_deref(), Some(KnownSessionEntry::Compaction(_))) {
+                cache_drop.begin_compaction(super::cache_drop::session_entry_timestamp_ms(entry));
+            }
             if let Some(KnownSessionEntry::Custom(custom)) = entry.known().as_deref() {
                 self.add_custom_entry_to_chat(custom);
                 continue;
@@ -390,6 +394,7 @@ impl InteractiveMode {
                     &live_pending_tools,
                     &tool_cwd,
                     populate_history,
+                    &mut cache_drop,
                 );
             }
         }
@@ -432,10 +437,15 @@ impl InteractiveMode {
         live_pending_tools: &PendingToolComponents,
         tool_cwd: &JsString,
         populate_history: bool,
+        cache_drop: &mut CacheDropTracker,
     ) {
         match message {
             AgentMessage::Assistant(assistant) => {
+                let warning = cache_drop.observe(assistant);
                 self.add_message_to_chat(message, false);
+                if let Some(warning) = warning {
+                    self.add_cache_drop_warning(&warning);
+                }
                 self.render_assistant_tool_calls(assistant, rendered_pending_tools, live_pending_tools, tool_cwd);
             }
             AgentMessage::ToolResult(result) => {
@@ -464,6 +474,14 @@ impl InteractiveMode {
             }
             _ => self.add_message_to_chat(message, populate_history),
         }
+    }
+
+    pub(super) fn add_cache_drop_warning(&self, warning: &JsString) {
+        self.chat_container.borrow_mut().add_child(component(Text::new(
+            with_theme(|theme| theme.fg(ThemeColor::Warning, warning)),
+            1,
+            0,
+        )));
     }
 
     fn render_assistant_tool_calls(

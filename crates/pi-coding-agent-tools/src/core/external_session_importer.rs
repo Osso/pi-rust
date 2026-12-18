@@ -394,6 +394,7 @@ fn assistant_message(content: Vec<TextContent>, timestamp: f64, provider: &str) 
         model: "imported-session".to_owned(),
         response_model: None,
         response_id: None,
+        upstream_provider: None,
         image_generation_result: None,
         diagnostics: None,
         usage: Usage::default(),

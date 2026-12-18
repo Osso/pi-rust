@@ -48,6 +48,7 @@ fn assistant(content: Vec<AssistantContent>, provider: &str, api: &str, id: &str
         model: id.to_owned(),
         response_model: None,
         response_id: None,
+        upstream_provider: None,
         image_generation_result: None,
         diagnostics: None,
         usage: Default::default(),

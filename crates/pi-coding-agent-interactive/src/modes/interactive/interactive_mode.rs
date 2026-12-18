@@ -545,6 +545,8 @@ mod agent_view_render;
 mod auth_interaction;
 mod bash_command;
 mod bindings;
+mod cache_drop;
+use cache_drop::CacheDropTracker;
 mod chat_messages;
 mod commands;
 mod compaction;

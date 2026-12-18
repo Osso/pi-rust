@@ -280,6 +280,11 @@ fn record_chat_response_metadata(
     {
         output.response_model = Some(chunk_model);
     }
+    if let Some(provider) = chunk.get("provider").and_then(ingress_metadata_text)
+        && !provider.is_empty()
+    {
+        output.upstream_provider = Some(provider);
+    }
     Ok(())
 }
 
