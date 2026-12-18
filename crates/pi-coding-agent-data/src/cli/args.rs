@@ -100,6 +100,21 @@ fn warning(message: impl Into<String>) -> Diagnostic {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerRestart {
+    Server,
+    Crash,
+}
+
+impl ServerRestart {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Server => "server",
+            Self::Crash => "crash",
+        }
+    }
+}
+
 /// Parsed CLI arguments.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Args {
@@ -121,6 +136,8 @@ pub struct Args {
     pub no_supervisor: Option<bool>,
     /// Hidden RPC worker started by `pi server` for remote tool calls; it never starts model turns on its own.
     pub tool_session: bool,
+    /// Hidden signal from the daemon when it restarts a worker.
+    pub server_restart: Option<ServerRestart>,
     /// Native because the self-restart handoff replaces it with a persisted session path.
     pub session: Option<JsString>,
     pub session_id: Option<String>,
@@ -282,6 +299,13 @@ const REQUIRED_VALUE_FLAGS: &[(&str, StoreFlagValue)] = &[
         args.append_system_prompt.get_or_insert_default().push(value.to_owned())
     }),
     ("--subagent-of", |args, value| args.subagent_of = Some(value.to_owned())),
+    ("--server-restart", |args, value| match value {
+        "server" => args.server_restart = Some(ServerRestart::Server),
+        "crash" => args.server_restart = Some(ServerRestart::Crash),
+        _ => args
+            .diagnostics
+            .push(error("--server-restart requires server or crash")),
+    }),
     ("--session", |args, value| args.session = Some(JsString::from(value))),
     ("--session-id", |args, value| args.session_id = Some(value.to_owned())),
     ("--fork", |args, value| args.fork = Some(value.to_owned())),

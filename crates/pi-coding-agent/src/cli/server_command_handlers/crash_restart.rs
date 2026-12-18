@@ -1,6 +1,7 @@
 //! Crash restarts with backoff and restore of owned sessions after a server restart.
 
 use super::*;
+use crate::cli::args::ServerRestart;
 
 pub(super) const OWNED_SESSION_RESTORE_CONCURRENCY: usize = 4;
 /// Waits before restarting a crashed session, by crash number within the window; one more crash gives up.
@@ -139,7 +140,15 @@ pub(super) async fn restart_crashed_session(state: &ServerState, crashed: &Crash
         return;
     }
     let session_id = encode_node_utf8(&crashed.session_id);
-    match restore_worker(state, &crashed.session_id, &crashed.cwd, crashed.project_file.as_ref()).await {
+    match restore_worker(
+        state,
+        &crashed.session_id,
+        &crashed.cwd,
+        crashed.project_file.as_ref(),
+        ServerRestart::Crash,
+    )
+    .await
+    {
         Ok(()) => {
             eprintln!("pi server: restarted crashed session {session_id}");
             (state.publish_updates)();
@@ -232,7 +241,7 @@ pub(super) async fn restore_owned_record(
         return Ok(());
     }
     let project_file = record.get("projectFile").and_then(JsValue::as_string);
-    match restore_worker(state, session_id, cwd, project_file).await {
+    match restore_worker(state, session_id, cwd, project_file, ServerRestart::Server).await {
         Ok(()) => Ok(()),
         // systemd's stop also signals the restoring worker; the next start must restore the session.
         Err(error) if *shutdown.borrow() => {
@@ -269,11 +278,12 @@ pub(super) async fn restore_worker(
     session_id: &JsString,
     cwd: &JsString,
     project_file: Option<&JsString>,
+    reason: ServerRestart,
 ) -> Result<(), JsString> {
     let Some(file) = project_file else {
-        return reopen_owned_session(state, session_id, cwd).await;
+        return reopen_owned_session(state, session_id, cwd, Some(reason)).await;
     };
-    reopen_project_file(state, session_id, cwd, file).await
+    reopen_project_file(state, session_id, cwd, file, Some(reason)).await
 }
 
 async fn reopen_project_file(
@@ -281,6 +291,7 @@ async fn reopen_project_file(
     session_id: &JsString,
     cwd: &JsString,
     file: &JsString,
+    restart: Option<ServerRestart>,
 ) -> Result<(), JsString> {
     if !state.file_manager_pilot {
         return Err("Managed projects are disabled".into());
@@ -300,12 +311,22 @@ async fn reopen_project_file(
         }
     }
     let name = crate::cli::server_restore::project_name(session_id)?;
-    let worker = crate::cli::server_worker::start_project_worker(state, cwd.clone(), name, Some(file))?;
+    let worker = crate::cli::server_worker::start_project_worker(
+        state,
+        cwd.clone(),
+        name,
+        Some(WorkerResume { path: file, restart }),
+    )?;
     register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;
     Ok(())
 }
 
-pub(super) async fn resume_project(state: &ServerState, id: &JsString, record: &JsObject) -> Result<(), JsString> {
+pub(super) async fn resume_project(
+    state: &ServerState,
+    id: &JsString,
+    record: &JsObject,
+    restart: Option<ServerRestart>,
+) -> Result<(), JsString> {
     let cwd = record
         .get("cwd")
         .and_then(JsValue::as_string)
@@ -314,16 +335,17 @@ pub(super) async fn resume_project(state: &ServerState, id: &JsString, record: &
         .get("sessionPath")
         .and_then(JsValue::as_string)
         .ok_or("Missing project file")?;
-    reopen_project_file(state, id, cwd, path).await
+    reopen_project_file(state, id, cwd, path, restart).await
 }
 
 pub(in crate::cli) async fn reopen_owned_session(
     state: &ServerState,
     session_id: &JsString,
     cwd: &JsString,
+    restart: Option<ServerRestart>,
 ) -> Result<(), JsString> {
     if let Some(record) = crate::cli::server_worker::saved_project(session_id).map_err(|e| e.message().clone())? {
-        return resume_project(state, session_id, &record).await;
+        return resume_project(state, session_id, &record, restart).await;
     }
     if super::session_start::project_relative(state, cwd).is_some() {
         return Err("File Manager pilot sessions cannot resume".into());
@@ -342,7 +364,10 @@ pub(in crate::cli) async fn reopen_owned_session(
     let worker = start_worker(
         &state.default_worker_executable,
         cwd.clone(),
-        Some(resume_path),
+        Some(WorkerResume {
+            path: &resume_path,
+            restart,
+        }),
         None,
         None,
         false,

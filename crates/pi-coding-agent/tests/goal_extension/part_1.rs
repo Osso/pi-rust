@@ -139,6 +139,39 @@ fn classifies_the_last_assistant_turn() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
+async fn server_restart_renders_one_notice_line() {
+    use pi_coding_agent::core::extensions::types::EntryRenderOptions;
+    use pi_coding_agent::utils::ansi::strip_ansi;
+    use std::rc::Rc;
+    let harness = harness(
+        "restart",
+        GoalSupervisorResponse::Continue {
+            display_id: None,
+            instructions: "continue".into(),
+            reason: "work remains".into(),
+        },
+    )
+    .await;
+    let renderer = harness.runner.get_entry_renderer("server_restart").unwrap();
+    let options = EntryRenderOptions {
+        expanded: false,
+        session_id: "test".into(),
+        request_render: Rc::new(|| Ok(false)),
+        register_cleanup: Rc::new(|_| {}),
+    };
+    for (reason, expected) in [
+        ("server", "Pi server restarted this session"),
+        ("crash", "Pi server restarted this session after a worker crash"),
+    ] {
+        let entry = json::from_value(&json!({"type":"custom", "id":"restart", "parentId":null, "timestamp":"2026-12-18T00:00:00.000Z", "customType":"server_restart", "data":{"reason":reason}})).unwrap();
+        let component = renderer(&entry, &options, &crate::goal_rendering::theme()).unwrap();
+        let lines = component.borrow_mut().render(100);
+        assert_eq!(lines.len(), 1);
+        assert_eq!(strip_ansi(&lines[0]).trim(), expected);
+    }
+}
+
+#[tokio::test]
 async fn registers_manage_goal_and_goal_command_without_budget_fields() {
     let harness = harness(
         "register",

@@ -625,6 +625,8 @@ pub fn install_goal_extension(pi: &ExtensionApi, options: GoalExtensionOptions) 
         Box::pin(async move { list_active_child_agents(pi).await })
     });
     let evidence = create_goal_review_evidence_controller(supervisor_review, list_active_agents);
+    pi.register_entry_renderer("server_restart", super::rendering::server_restart_entry_renderer())
+        .map_err(HandlerError::new)?;
     pi.register_entry_renderer(
         super::rendering::SUPERVISOR_STATUS_TYPE,
         create_supervisor_status_entry_renderer(refresher),

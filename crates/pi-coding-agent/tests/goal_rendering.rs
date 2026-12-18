@@ -15,7 +15,7 @@ use pi_tui::tui::ComponentRef;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-fn theme() -> Theme {
+pub(super) fn theme() -> Theme {
     let colors = REQUIRED_COLORS
         .iter()
         .map(|key| (JsString::from(*key), ColorValue::Text("#808080".into())))

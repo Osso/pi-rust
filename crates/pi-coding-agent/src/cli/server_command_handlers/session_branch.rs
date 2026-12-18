@@ -214,7 +214,9 @@ pub(super) async fn start_branched_worker(
     let worker = start_worker(
         &context.state.default_worker_executable,
         manager.get_cwd().clone(),
-        manager.get_session_file().cloned(),
+        manager
+            .get_session_file()
+            .map(|path| WorkerResume { path, restart: None }),
         None,
         None,
         false,

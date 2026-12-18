@@ -30,7 +30,7 @@ mod process;
 mod project;
 pub(crate) use process::start_project_worker;
 use process::worker_exit_response;
-pub use process::{end_worker, start_worker};
+pub use process::{WorkerResume, end_worker, start_worker};
 use project::{append_project_workers, project_summary_for};
 pub(crate) use project::{host_project_file, project_location, saved_project, valid_project_id};
 #[cfg(target_os = "linux")]

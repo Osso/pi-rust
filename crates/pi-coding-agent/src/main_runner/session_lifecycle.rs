@@ -203,6 +203,11 @@ async fn load_main_session(
     }
     if handoff.is_some() {
         resolve_restart_interrupted_tool_calls(&mut session_manager)?;
+    } else if let Some(reason) = parsed.server_restart {
+        let data = pi_js_compat::js_json!({"reason": reason.as_str()});
+        session_manager
+            .append_custom_entry(&"server_restart".into(), Some(data))
+            .map_err(CallbackError::from)?;
     }
     append_self_restart_notice(&mut session_manager, handoff, std::process::id()).map_err(CallbackError::from)?;
     let startup_name = validated_startup_name(parsed.name.as_deref())?.filter(|_| handoff.is_none());

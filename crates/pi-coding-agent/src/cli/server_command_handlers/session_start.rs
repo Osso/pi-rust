@@ -334,7 +334,7 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
             context.fail("invalid_request", "Resume with the saved project directory");
             return Ok(());
         }
-        super::crash_restart::resume_project(context.state, id, &saved).await?;
+        super::crash_restart::resume_project(context.state, id, &saved, None).await?;
         return respond_started_session(context, id);
     }
     let Some(request) = validate_session_start(context, tool_session)? else {
@@ -387,7 +387,10 @@ pub(super) async fn start_requested_worker(
     start_worker(
         &context.state.default_worker_executable,
         request.cwd.clone(),
-        request.resume_path.clone(),
+        request
+            .resume_path
+            .as_ref()
+            .map(|path| WorkerResume { path, restart: None }),
         name,
         request.subagent_of.clone(),
         tool_session,

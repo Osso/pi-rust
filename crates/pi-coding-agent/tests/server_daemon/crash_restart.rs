@@ -64,7 +64,7 @@ os.execlp('bwrap', 'bwrap', '--bind', '/', '/', '--unshare-pid', '--die-with-par
 #[tokio::test]
 async fn crashed_session_workers_are_logged_restarted_and_then_given_up() {
     let fixture = RealDaemonFixture::new();
-    fixture.seed_ended_session("crash-session");
+    let path = fixture.seed_ended_session("crash-session");
     let owned = serde_json::json!([{"sessionId":"crash-session","cwd":fixture.path("work")}]);
     std::fs::write(fixture.path("agent/server-sessions.json"), owned.to_string()).unwrap();
     let (mut server, mut client) = fixture.start().await;
@@ -115,6 +115,11 @@ async fn crashed_session_workers_are_logged_restarted_and_then_given_up() {
     .await;
     let owned = std::fs::read_to_string(fixture.path("agent/server-sessions.json")).unwrap();
     assert!(!owned.contains("crash-session"), "{owned}");
+    let expected = |reason: &str| serde_json::json!(["custom", {"reason":reason}]);
+    assert_eq!(
+        super::owned_restore::restart_entries(&path),
+        [expected("server"), expected("crash"), expected("crash")]
+    );
     fixture.stop(&mut server).await;
 }
 

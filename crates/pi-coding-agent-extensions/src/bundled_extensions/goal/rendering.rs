@@ -444,6 +444,21 @@ fn run_countdown_cleanup(display: Option<&mut SupervisorDisplay>) {
     }
 }
 
+pub(super) fn server_restart_entry_renderer() -> EntryRenderer {
+    std::sync::Arc::new(|entry, _, theme| {
+        let reason = entry.data.as_ref()?.get("reason")?.as_string()?;
+        let message = if reason == "crash" {
+            "Pi server restarted this session after a worker crash"
+        } else if reason == "server" {
+            "Pi server restarted this session"
+        } else {
+            return None;
+        };
+        let line = theme.fg(ThemeColor::Muted, message);
+        Some(Rc::new(RefCell::new(Text::new(line, 0, 0))))
+    })
+}
+
 pub fn create_supervisor_status_entry_renderer(refresher: WaitCountdownRefresher) -> EntryRenderer {
     static NEXT_RENDERER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let renderer_id = NEXT_RENDERER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);

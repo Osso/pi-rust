@@ -105,6 +105,52 @@ async fn daemon_sigterm_preserves_running_pyrun_and_reopens_interrupted_session(
     assert_eq!(loading["runtimeInstanceId"], restored["runtimeInstanceId"]);
 }
 
+#[tokio::test]
+async fn server_restart_is_recorded_before_continuation_and_absent_from_provider_request() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let path = fixture.seed_ended_session("interrupted");
+    // Leave the user prompt without its assistant reply.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (unanswered, _) = text.trim_end().rsplit_once('\n').unwrap();
+    std::fs::write(&path, format!("{unanswered}\n")).unwrap();
+    let owned = json!([{"sessionId":"interrupted","cwd":fixture.path("work")}]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), owned.to_string()).unwrap();
+    let (mut server, _client) = fixture.start().await;
+    let (request, context) = provider.request().await;
+    let entries = restart_entries(&path);
+    reply_with_tool(request, "done", "end_turn", json!({"reason":"done"}), Some("Done.")).await;
+    fixture.stop(&mut server).await;
+    assert_eq!(entries, [json!(["custom", {"reason":"server"}])]);
+    let body = context.to_string();
+    assert!(body.contains("Fixture prompt"));
+    assert!(!body.contains("server_restart"));
+    assert!(!body.contains("Pi server restarted this session"));
+    assert!(!body.contains(r#""reason":"server""#));
+}
+
+pub(super) fn restart_entries(path: &Path) -> Vec<serde_json::Value> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|entry| entry["customType"] == "server_restart")
+        .map(|entry| serde_json::json!([entry["type"], entry["data"]]))
+        .collect()
+}
+
+#[tokio::test]
+async fn user_resume_does_not_append_server_restart() {
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("manual");
+    let (mut server, mut client) = fixture.start().await;
+    let resume = serde_json::json!({"id":"resume", "type":"start_session", "cwd":fixture.path("work"), "resumeSessionId":"manual"});
+    daemon_data(daemon_request(&mut client, resume).await);
+    fixture.stop(&mut server).await;
+    assert!(restart_entries(&path).is_empty());
+}
+
 #[path = "../support/release_gate.rs"]
 mod release_gate;
 use release_gate::wait_for_release;

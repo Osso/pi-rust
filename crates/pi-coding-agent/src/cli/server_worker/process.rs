@@ -40,12 +40,26 @@ fn worker_command(default: &std::path::Path, mapped: Option<&std::path::Path>) -
     }
 }
 
+pub struct WorkerResume<'a> {
+    pub path: &'a JsString,
+    pub restart: Option<crate::cli::args::ServerRestart>,
+}
+
+fn append_resume_args(command: &mut Command, resume: Option<WorkerResume<'_>>) {
+    if let Some(resume) = resume.filter(|resume| !resume.path.is_empty()) {
+        command.arg("--session").arg(encode_node_utf8(resume.path));
+        if let Some(reason) = resume.restart {
+            command.args(["--server-restart", reason.as_str()]);
+        }
+    }
+}
+
 /// Starts a native `pi --mode rpc` worker and supervises its standard streams and exit.
 /// A tool session worker gets `--tool-session`, so it never starts a model turn on its own.
 pub async fn start_worker(
     default_executable: &std::path::Path,
     cwd: JsString,
-    resume_path: Option<JsString>,
+    resume: Option<WorkerResume<'_>>,
     name: Option<JsString>,
     subagent_of: Option<JsString>,
     tool_session: bool,
@@ -58,9 +72,7 @@ pub async fn start_worker(
         .current_dir(encode_node_utf8(&cwd))
         .env_clear()
         .envs(pi_js_compat::process_env::vars());
-    if let Some(resume_path) = resume_path.as_ref().filter(|path| !path.is_empty()) {
-        command.arg("--session").arg(encode_node_utf8(resume_path));
-    }
+    append_resume_args(&mut command, resume);
     if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
         command.arg("--name").arg(encode_node_utf8(name));
     }
@@ -80,7 +92,7 @@ pub(crate) fn start_project_worker(
     state: &ServerState,
     cwd: JsString,
     name: Option<JsString>,
-    resume: Option<&JsString>,
+    resume: Option<WorkerResume<'_>>,
 ) -> Result<SharedWorker, JsString> {
     let (project, relative) = project_location(&cwd).ok_or_else(|| JsString::from("Invalid project directory"))?;
     let mut command = Command::new("sudo");
@@ -88,9 +100,7 @@ pub(crate) fn start_project_worker(
         .args(["-n", "/usr/local/libexec/pi-project-launch", &project])
         .arg(relative)
         .args(["--", "--mode", "rpc"]);
-    if let Some(path) = resume {
-        command.arg("--session").arg(encode_node_utf8(path));
-    }
+    append_resume_args(&mut command, resume);
     if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
         command.arg("--name").arg(encode_node_utf8(name));
     }
