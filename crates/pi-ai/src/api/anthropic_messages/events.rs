@@ -292,7 +292,23 @@ pub(super) fn apply_message_delta(
         }
     }
     update_total_and_cost(model, output);
+    if let Some(tokens) = event.get("usage").and_then(last_iteration_tokens) {
+        output.usage.total_tokens = tokens;
+    }
     Ok(())
+}
+
+/// The context size of the last sampling iteration. A server-tool (web_search) response sums its
+/// usage over every iteration, but the next request sends only the last iteration's context.
+fn last_iteration_tokens(usage: &JsValue) -> Option<f64> {
+    let last = usage.get("iterations")?.as_array()?.last()?;
+    let fields = [
+        "input_tokens",
+        "output_tokens",
+        "cache_read_input_tokens",
+        "cache_creation_input_tokens",
+    ];
+    Some(fields.iter().filter_map(|key| number_field(last, key)).sum())
 }
 
 /// Incremental Anthropic SSE decoder shared with opt-in native provider examples.

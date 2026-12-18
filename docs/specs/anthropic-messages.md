@@ -17,6 +17,7 @@ The Anthropic Messages adapter converts shared chat messages to Anthropic reques
 - [x] Remove one leading UTF-8 byte order mark from a completed HTTP error body before parsing JSON or reporting plain text. Preserve byte order marks inside the error message.
 - [x] Report an event reader error once. Later reads return `Ok(None)`, even if the reader buffered another event before the error.
 - [x] Keep message-start usage when a `message_delta` event omits usage.
+- [x] When `message_delta` usage lists `iterations` (a server-tool response such as web_search), keep the summed input, output and cache fields for cost, and set `totalTokens`, the context size that compaction uses, to the last iteration's input, output and cache tokens (user report 2026-12-18: a summed web_search usage of 483k compacted a 237k context). Test: `anthropic_messages::stream_events::server_tool_iterations_size_the_context_by_the_last_iteration`.
 - [x] If reading an HTTP error body fails, discard partial bytes and use the read failure as error text. Preserve raw string rejections and serialize object rejections as JSON before applying Anthropic's status error formatting.
 - [x] Report the provider error text for the `sensitive` stop reason.
 - [x] Expose retry delay from a `Retry-After` response header in milliseconds, and parse a supported retry-delay phrase from the error text when the header is absent.
