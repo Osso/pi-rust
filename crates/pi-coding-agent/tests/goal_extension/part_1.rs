@@ -394,8 +394,9 @@ async fn mission_improve_starts_a_continuous_mission_with_set_payload() {
             pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
         )
         .await
-        .expect("system prompt modified");
-    let prompt = combined.system_prompt.unwrap();
+        .expect("goal context message");
+    assert_eq!(combined.system_prompt, None);
+    let prompt = serde_json::to_string(&combined.messages.unwrap()[0].content).unwrap();
     assert!(prompt.contains(IMPROVEMENT_OBJECTIVE));
     assert!(prompt.contains("It is never complete; only the user stops it."));
     assert!(harness.run_named_command("mission", "clear").await);

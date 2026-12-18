@@ -483,8 +483,10 @@ async fn rejects_objectives_longer_than_ten_thousand_utf16_units() {
     );
 }
 
+/// A goal change must not change the system prompt (the provider prompt cache depends on it), so
+/// the goal reaches the model as a context message, sent only when the context lacks it.
 #[tokio::test]
-async fn injects_the_running_objective_into_the_system_prompt() {
+async fn sends_the_running_objective_as_a_context_message_once() {
     let harness = harness(
         "inject",
         GoalSupervisorResponse::Continue {
@@ -494,21 +496,55 @@ async fn injects_the_running_objective_into_the_system_prompt() {
         },
     )
     .await;
+    let before_agent_start = || async {
+        harness
+            .runner
+            .emit_before_agent_start(
+                &JsString::from("prompt"),
+                None,
+                &JsString::from("base prompt"),
+                pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
+            )
+            .await
+            .map(|result| {
+                assert_eq!(result.system_prompt, None, "the system prompt never changes");
+                result.messages.unwrap_or_default()
+            })
+            .unwrap_or_default()
+    };
+    let deliver = |messages: &[pi_coding_agent::core::extensions::types::CustomMessagePayload]| {
+        for message in messages {
+            lock_session_manager(&harness.session)
+                .append_custom_message_entry(
+                    &message.custom_type,
+                    message.content.clone(),
+                    message.display,
+                    message.details.clone(),
+                )
+                .unwrap();
+        }
+    };
+    assert!(before_agent_start().await.is_empty(), "no goal, no message");
+
     harness.run_command("set Ship it").await;
-    let combined = harness
-        .runner
-        .emit_before_agent_start(
-            &JsString::from("prompt"),
-            None,
-            &JsString::from("base prompt"),
-            pi_coding_agent::core::system_prompt::BuildSystemPromptOptions::default(),
-        )
-        .await
-        .expect("system prompt modified");
-    let prompt = combined.system_prompt.unwrap();
-    assert!(prompt.starts_with("base prompt\n\n<goal>\n"));
-    assert!(prompt.contains("Long-running objective: Ship it"));
-    assert!(!prompt.contains("budget"));
+    let messages = before_agent_start().await;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].custom_type, JsString::from("goal_context"));
+    let text = serde_json::to_string(&messages[0].content).unwrap();
+    assert!(text.contains("<goal>\\nLong-running objective: Ship it"), "{text}");
+    assert!(!text.contains("budget"));
+    deliver(&messages);
+    assert!(
+        before_agent_start().await.is_empty(),
+        "the context already states the goal"
+    );
+
+    harness.run_command("clear").await;
+    let messages = before_agent_start().await;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].custom_type, JsString::from("goal_ended"));
+    deliver(&messages);
+    assert!(before_agent_start().await.is_empty(), "the end is stated once");
 }
 
 #[tokio::test]

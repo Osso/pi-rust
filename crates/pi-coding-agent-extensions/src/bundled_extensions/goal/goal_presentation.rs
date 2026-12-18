@@ -57,7 +57,8 @@ pub fn goal_view_message(goal: &Goal) -> JsString {
 }
 
 /// `goalSystemBlock`.
-/// Must stay byte-stable across turns: per-turn values here invalidate the prompt cache.
+/// The goal statement sent to the model as a `goal_context` message. Must stay byte-stable for
+/// one goal: the context message is sent again only when the goal changes.
 pub fn goal_system_block(goal: &Goal) -> JsString {
     let continuation_instructions = if goal.mission == Some(true) {
         [

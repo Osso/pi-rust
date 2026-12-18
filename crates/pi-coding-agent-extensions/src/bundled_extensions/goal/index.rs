@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::core::extensions::loader::ExtensionFactory;
 use crate::core::extensions::types::{
-    AgentEndEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, ExtensionApi,
-    ExtensionCommandContext, ExtensionContext, HandlerError, InputEvent, InputSource, NotifyType, SessionStartEvent,
-    SessionStartReason, ToolResultEvent,
+    AgentEndEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, CustomMessageContent,
+    CustomMessagePayload, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, InputEvent,
+    InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent,
 };
 use crate::core::session_manager::read_session_header;
 use pi_agent_core::AgentToolResult;
@@ -151,19 +151,62 @@ fn same_running_goal(ctx: &ExtensionContext, goal: &Goal) -> Result<bool, Handle
     Ok(active_goal.is_some_and(|active| active.created_at == goal.created_at && active.objective == goal.objective))
 }
 
-fn inject_goal_context(
-    event: &BeforeAgentStartEvent,
-    ctx: &ExtensionContext,
-) -> Result<Option<BeforeAgentStartEventResult>, HandlerError> {
+/// Custom message type carrying the running goal into the model context.
+const GOAL_CONTEXT_TYPE: &str = "goal_context";
+/// Custom message type telling the model that the goal it was given is no longer active.
+const GOAL_ENDED_TYPE: &str = "goal_ended";
+const GOAL_ENDED_TEXT: &str =
+    "<goal>\nThe earlier long-running objective is no longer active. Do not continue it unless the user asks.\n</goal>";
+
+/// Gives the model the running goal as a context message, so a goal change never changes the
+/// system prompt and the provider prompt cache survives it (user decision 2026-12-18). The
+/// message is sent only when the context does not already state the current goal: after a goal
+/// set, after a compaction removed it, or once a goal ends.
+fn goal_context_message(ctx: &ExtensionContext) -> Result<Option<BeforeAgentStartEventResult>, HandlerError> {
     let cwd = ctx.cwd()?;
     let session = ctx.session_manager()?;
-    let Some(goal) = load_or_migrate_running_goal(&cwd, &session)? else {
-        return Ok(None);
+    let goal = load_or_migrate_running_goal(&cwd, &session)?;
+    let stated = last_stated_goal(&session.build_context_entries());
+    let (custom_type, content, details) = match (goal, stated) {
+        (Some(goal), Some(Some(stated))) if stated == goal_identity(&goal) => return Ok(None),
+        (Some(goal), _) => (GOAL_CONTEXT_TYPE, goal_system_block(&goal), Some(goal_identity(&goal))),
+        (None, Some(Some(_))) => (GOAL_ENDED_TYPE, JsString::from(GOAL_ENDED_TEXT), None),
+        (None, _) => return Ok(None),
     };
     Ok(Some(BeforeAgentStartEventResult {
-        message: None,
-        system_prompt: Some(event.system_prompt.clone() + "\n\n" + goal_system_block(&goal)),
+        message: Some(CustomMessagePayload {
+            custom_type: custom_type.into(),
+            content: CustomMessageContent::Text(content),
+            display: false,
+            details,
+        }),
+        system_prompt: None,
     }))
+}
+
+/// The goal the context last stated: `Some(Some(identity))` for a goal, `Some(None)` after a
+/// goal-ended notice, `None` when the context states no goal.
+fn last_stated_goal(entries: &[crate::core::session_manager::SessionEntry]) -> Option<Option<Value>> {
+    entries.iter().rev().find_map(|entry| {
+        let object = entry.object();
+        if entry.entry_type() != "custom_message" {
+            return None;
+        }
+        match object.get("customType").and_then(Value::as_string) {
+            Some(kind) if *kind == *GOAL_CONTEXT_TYPE => Some(object.get("details").cloned()),
+            Some(kind) if *kind == *GOAL_ENDED_TYPE => Some(None),
+            _ => None,
+        }
+    })
+}
+
+/// What identifies a goal statement: the goal's creation time and objective.
+fn goal_identity(goal: &Goal) -> Value {
+    let mut identity = Map::new();
+    identity.insert("createdAt".into(), Value::String(goal.created_at.clone()));
+    identity.insert("objective".into(), Value::String(goal.objective.clone()));
+    identity.insert("mission".into(), Value::Bool(goal.mission == Some(true)));
+    Value::Object(identity)
 }
 
 fn report_goal_scheduling_error(append: &AppendSupervisorStatus, error: &HandlerError, ctx: ExtensionContext) {
@@ -562,7 +605,7 @@ fn register_goal_before_agent_start(pi: &ExtensionApi, runtime: &GoalExtensionRu
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .remove(&session_id);
             }
-            inject_goal_context(&event, &ctx)
+            goal_context_message(&ctx)
         }) as BoxFuture<'static, Result<Option<BeforeAgentStartEventResult>, HandlerError>>
     })?;
     Ok(())
