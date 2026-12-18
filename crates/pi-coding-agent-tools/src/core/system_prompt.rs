@@ -42,8 +42,6 @@ pub struct BuildSystemPromptOptions {
     pub child_agent: bool,
     /// `Current date` line value (`YYYY-MM-DD`). Default: today in the local time zone.
     pub date: Option<JsString>,
-    /// The `<repo_docs_files>` section, placed after the user rules.
-    pub docs_tree: Option<JsString>,
 }
 
 fn append_user_rules_section(prompt: &JsString, rules_content: Option<&JsString>) -> JsString {
@@ -226,10 +224,7 @@ pub fn build_system_prompt_with_clock(
 
     if let Some(custom_prompt) = options.custom_prompt.as_ref().filter(|prompt| !prompt.is_empty()) {
         let prompt = build_custom_system_prompt(custom_prompt, &append_section, options);
-        return Ok(insert_docs_tree(
-            append_date_and_cwd(&prompt, &date, &prompt_cwd),
-            options,
-        ));
+        return Ok(append_date_and_cwd(&prompt, &date, &prompt_cwd));
     }
 
     let tools: Vec<&str> = match &options.selected_tools {
@@ -250,23 +245,7 @@ pub fn build_system_prompt_with_clock(
         prompt.push_str(format_skills_for_prompt(skills));
     }
 
-    Ok(insert_docs_tree(
-        append_date_and_cwd(&prompt, &date, &prompt_cwd),
-        options,
-    ))
-}
-
-/// Places the docs tree right after the user rules, or at the end without them.
-fn insert_docs_tree(prompt: JsString, options: &BuildSystemPromptOptions) -> JsString {
-    let Some(docs_tree) = &options.docs_tree else {
-        return prompt;
-    };
-    let user_rules_end = "</user_rules>";
-    let Some(index) = prompt.find(user_rules_end) else {
-        return prompt + "\n\n" + docs_tree.clone();
-    };
-    let insertion_index = index + user_rules_end.len();
-    prompt.slice(0, insertion_index) + "\n\n" + docs_tree.clone() + prompt.slice(insertion_index, prompt.len())
+    Ok(append_date_and_cwd(&prompt, &date, &prompt_cwd))
 }
 
 fn build_custom_system_prompt(

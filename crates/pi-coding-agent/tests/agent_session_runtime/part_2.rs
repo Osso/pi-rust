@@ -275,13 +275,12 @@ async fn relocation_keeps_the_system_prompt_and_sends_new_project_context_in_cwd
 }
 
 /// The provider prompt cache needs the same system prompt after a pi-server restart, even when
-/// the date, the docs tree or the loaded project resources changed meanwhile.
+/// the date or the loaded project resources changed meanwhile.
 #[tokio::test]
 async fn restart_rebuilds_the_recorded_system_prompt() {
     let temp = tempfile::tempdir().expect("temp dir");
     let project = temp.path().join("project");
-    std::fs::create_dir_all(project.join("docs")).expect("docs directory");
-    std::fs::write(project.join("docs/first.md"), "first").expect("first doc");
+    std::fs::create_dir_all(&project).expect("project directory");
     let cwd = JsString::from(project.to_str().expect("project path"));
     let (factory, faux) = per_cwd_resources_factory(temp.path(), project_resources(&cwd, "Rule one", Vec::new()));
     let sessions = JsString::from(temp.path().join("sessions").to_str().expect("sessions path"));
@@ -291,9 +290,8 @@ async fn restart_rebuilds_the_recorded_system_prompt() {
         .expect("runtime");
     let session = runtime.session();
     let sent = prompt_and_capture_system_prompt(&faux, &session).await;
-    assert!(sent.contains("docs/first.md") && sent.contains("Rule one"));
+    assert!(sent.contains("Rule one"));
 
-    std::fs::write(project.join("docs/second.md"), "second").expect("second doc");
     session
         .session_manager()
         .persist_for_recovery()
@@ -330,30 +328,32 @@ async fn restart_rebuilds_the_recorded_system_prompt() {
     );
 }
 
-/// Compaction rewrites the provider prompt cache anyway, so the prompt takes up current inputs.
+/// Compaction rewrites the provider prompt cache anyway, so the prompt takes up the inputs the
+/// restarted process loaded.
 #[tokio::test]
 async fn compaction_refreshes_the_recorded_system_prompt() {
     let temp = tempfile::tempdir().expect("temp dir");
     let project = temp.path().join("project");
-    std::fs::create_dir_all(project.join("docs")).expect("docs directory");
-    std::fs::write(project.join("docs/first.md"), "first").expect("first doc");
+    std::fs::create_dir_all(&project).expect("project directory");
     let cwd = JsString::from(project.to_str().expect("project path"));
-    let (factory, faux) = per_cwd_resources_factory(temp.path(), project_resources(&cwd, "Rule", Vec::new()));
+    let (factory, faux) = per_cwd_resources_factory(temp.path(), project_resources(&cwd, "Rule one", Vec::new()));
     let sessions = JsString::from(temp.path().join("sessions").to_str().expect("sessions path"));
     let session_manager = SessionManager::create(&cwd, Some(&sessions), None).expect("session manager");
     let runtime = create_agent_session_runtime(factory, &cwd, &cwd, session_manager, None, None)
         .await
         .expect("runtime");
-    let session = runtime.session();
+    prompt_and_capture_system_prompt(&faux, &runtime.session()).await;
+
+    let (changed, faux) = per_cwd_resources_factory(temp.path(), project_resources(&cwd, "Rule two", Vec::new()));
+    let restarted = restart_session(changed, &runtime.session(), &sessions, &cwd).await;
+    let session = restarted.session();
     let settings = pi_js_compat::js_json::parse_lossless(r#"{"compaction":{"keepRecentMessages":1}}"#).unwrap();
     session
         .settings_manager()
         .apply_overrides(settings.as_object().expect("settings object"));
-    prompt_and_capture_system_prompt(&faux, &session).await;
-    std::fs::write(project.join("docs/second.md"), "second").expect("second doc");
     let before_compaction = prompt_and_capture_system_prompt(&faux, &session).await;
     assert!(
-        !before_compaction.contains("docs/second.md"),
+        before_compaction.contains("Rule one"),
         "the prompt stays stable between compactions"
     );
 
@@ -364,8 +364,8 @@ async fn compaction_refreshes_the_recorded_system_prompt() {
     session.compact(None).await.expect("compact");
     let after_compaction = prompt_and_capture_system_prompt(&faux, &session).await;
     assert!(
-        after_compaction.contains("docs/second.md"),
-        "compaction takes up the new docs file"
+        after_compaction.contains("Rule two") && !after_compaction.contains("Rule one"),
+        "compaction takes up the loaded inputs"
     );
 }
 

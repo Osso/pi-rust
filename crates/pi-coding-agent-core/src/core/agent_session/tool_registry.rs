@@ -1,5 +1,4 @@
 use super::*;
-use crate::core::docs_tree::build_docs_context;
 use crate::core::system_prompt::local_date_string;
 
 impl AgentSession {
@@ -308,8 +307,7 @@ impl AgentSession {
         Ok(prompt)
     }
 
-    /// Prompt inputs other than tools, from this session's cwd and resource loader, today's date
-    /// and the cwd's docs tree.
+    /// Prompt inputs other than tools, from this session's cwd and resource loader, and today's date.
     fn loaded_system_prompt_options(&self) -> Result<BuildSystemPromptOptions, AgentSessionError> {
         let loader = &self.inner.resource_loader;
         let append = loader.get_append_system_prompt();
@@ -322,7 +320,6 @@ impl AgentSession {
             append_system_prompt: (!append.is_empty()).then(|| JsString::join(append, "\n\n")),
             child_agent: self.inner.multi_agent_agent_id.is_some() || self.inner.multi_agent_requires_agent_id,
             date: Some(local_date_string(pi_js_compat::date::js_now_millis()).into()),
-            docs_tree: build_docs_context(&self.inner.cwd).map_err(AgentSessionError::new)?,
             ..Default::default()
         })
     }
