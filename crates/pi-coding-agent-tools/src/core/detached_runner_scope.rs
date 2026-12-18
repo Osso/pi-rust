@@ -52,10 +52,11 @@ fn is_user_service_cgroup(cgroup: &str) -> bool {
         return false;
     };
     let path = path.trim();
-    if let Some((_, unit)) = path.rsplit_once("/piworker.slice/") {
-        if unit.starts_with("pi-worker-") && unit.ends_with(".scope") {
-            return true;
-        }
+    if let Some((_, unit)) = path.rsplit_once("/piworker.slice/")
+        && unit.starts_with("pi-worker-")
+        && unit.ends_with(".scope")
+    {
+        return true;
     }
     // A systemd user manager unit (service or transient scope) has its own cgroup.
     path.match_indices("/user@").any(|(start, marker)| {
