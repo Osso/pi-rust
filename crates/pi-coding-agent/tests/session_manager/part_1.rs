@@ -180,6 +180,7 @@ fn retains_full_kept_messages_over_the_removed_byte_cap() {
         model: "claude-test".to_owned(),
         response_model: None,
         response_id: None,
+        upstream_provider: None,
         image_generation_result: None,
         diagnostics: None,
         usage: Usage::default(),
