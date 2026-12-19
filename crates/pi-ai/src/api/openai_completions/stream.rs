@@ -393,13 +393,35 @@ fn ensure_thinking_block(
     index
 }
 
+fn chat_text_part(part: &JsValue) -> Option<&JsString> {
+    let kind = part.get("type")?.as_string()?;
+    if kind != "text" {
+        return None;
+    }
+    part.get("text")?.as_string()
+}
+
+fn chat_content_text(content: &JsValue) -> Option<JsString> {
+    match content {
+        JsValue::String(text) => Some(text.clone()),
+        JsValue::Array(parts) => {
+            let mut joined = JsString::default();
+            for text in parts.iter().filter_map(chat_text_part) {
+                joined.push_str(text);
+            }
+            Some(joined)
+        }
+        _ => None,
+    }
+}
+
 fn append_chat_content(
     sender: &AssistantMessageEventSender,
     output: &mut AssistantMessage,
     delta: &JsValue,
     text_block: &mut Option<usize>,
 ) {
-    if let Some(content) = delta.get("content").and_then(JsValue::as_string)
+    if let Some(content) = delta.get("content").and_then(chat_content_text)
         && !content.is_empty()
     {
         let index = if let Some(index) = *text_block {
@@ -415,11 +437,11 @@ fn append_chat_content(
             index
         };
         if let AssistantContent::Text(block) = &mut output.content[index] {
-            block.text.push_str(content);
+            block.text.push_str(&content);
         }
         sender.push(AssistantMessageEvent::TextDelta {
             content_index: index,
-            delta: content.into(),
+            delta: content,
             partial: output.clone(),
         });
     }

@@ -377,6 +377,29 @@ fn stream_scripted_response(response: ScriptedResponse) -> AssistantMessageEvent
 }
 
 #[tokio::test]
+async fn mixed_content_deltas_preserve_code_in_events_and_result() {
+    let opening = json!({"choices":[{"delta":{"content":[
+        {"type":"text","text":"```python\n"},
+        {"type":"thinking","text":"private"},
+        {"type":"text","text":"def items():\n    values "}
+    ]}}]});
+    let body = json!({"choices":[{"delta":{"content":"= []\n"}}]});
+    let end = json!({"choices":[{"delta":{"content":[{"type":"text","text":"```"}]},"finish_reason":"stop"}]});
+    let wire = format!("data: {opening}\n\ndata: {body}\n\ndata: {end}\n\ndata: [DONE]\n\n");
+    let mut stream = stream_scripted_response(ScriptedResponse::sse(&[&wire]));
+    let mut streamed = pi_js_compat::js_json::JsString::default();
+    while let Some(event) = stream.next().await {
+        if let AssistantMessageEvent::TextDelta { delta, .. } = event.unwrap() {
+            streamed.push_str(&delta);
+        }
+    }
+    let expected = "```python\ndef items():\n    values = []\n```";
+    assert_eq!(streamed, expected);
+    let result = serde_json::to_value(stream.result().await.unwrap()).unwrap();
+    assert_eq!(result["content"], json!([{"type":"text","text":expected}]));
+}
+
+#[tokio::test]
 async fn fractional_tool_indices_keep_distinct_scratch_until_completion_or_error() {
     let opening = json!({"id":"chat_open","choices":[{"index":0,"delta":{"tool_calls":[
         {"index":0.5,"id":"call_a","type":"function","function":{"name":"a","arguments":"{\"n\":"}},
