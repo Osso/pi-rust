@@ -1,7 +1,10 @@
 use super::*;
 use crate::cli::server_capability_cli::{key_fingerprint, parse_sign_args, request_token};
 use crate::core::runtime_process::read_process_identity;
-use crate::core::session_control_db::{SessionCapability, archive_session, register_server_session, with_control_db};
+use crate::core::session_control_db::{
+    SessionCapability, archive_session, register_server_session, with_control_db, write_deployment_permission,
+    write_project_capability,
+};
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -12,6 +15,7 @@ struct Fixture {
     _dir: tempfile::TempDir,
     db: JsString,
     name: std::path::PathBuf,
+    state: Arc<ServerState>,
     allowed: Arc<AtomicBool>,
     browser: Arc<AtomicBool>,
     ungranted: Arc<AtomicBool>,
@@ -33,16 +37,7 @@ fn fixture_for(attested: bool, project: bool) -> Fixture {
     register_server_session(&db, &"/root.jsonl".into(), None, false, None).unwrap();
     let state = crate::cli::server_daemon::test_mailbox_state();
     if attested {
-        let worker = crate::cli::server_worker::test_worker();
-        {
-            let mut worker = worker.lock().unwrap();
-            worker.session_id = "root".into();
-            worker.session_path = Some("/root.jsonl".into());
-            worker.process_identity = Some(read_process_identity(std::process::id()).unwrap());
-            worker.project_worker = project;
-            worker.cwd = "/home/osso/alpha/src".into();
-        }
-        state.workers.lock().unwrap().insert("root".into(), worker);
+        register_fixture_worker(&state, "root", std::process::id(), project);
     }
     let allowed = Arc::new(AtomicBool::new(true));
     let browser = Arc::new(AtomicBool::new(true));
@@ -69,7 +64,7 @@ fn fixture_for(attested: bool, project: bool) -> Fixture {
         key: CapabilityKey::from_pkcs8(key.as_ref()).unwrap(),
         host: "test-host".into(),
         db: db.clone(),
-        state,
+        state: Arc::clone(&state),
         permission,
     };
     let uid = rustix::process::getuid().as_raw();
@@ -81,6 +76,7 @@ fn fixture_for(attested: bool, project: bool) -> Fixture {
         _dir: dir,
         db,
         name,
+        state,
         allowed,
         browser,
         ungranted,
@@ -88,7 +84,31 @@ fn fixture_for(attested: bool, project: bool) -> Fixture {
     }
 }
 
+fn register_fixture_worker(state: &ServerState, id: &str, pid: u32, project: bool) -> JsString {
+    let path: JsString = if project {
+        format!("/home/osso/alpha/{id}.jsonl")
+    } else {
+        format!("/{id}.jsonl")
+    }
+    .into();
+    let worker = crate::cli::server_worker::test_worker();
+    {
+        let mut worker = worker.lock().unwrap();
+        worker.session_id = id.into();
+        worker.session_path = Some(path.clone());
+        worker.process_identity = Some(read_process_identity(pid).unwrap());
+        worker.project_worker = project;
+        worker.cwd = "/home/osso/alpha/src".into();
+        if project {
+            worker.deployment = Some(server_deployments::Lease::new(format!("pi-project-{id}.scope")));
+        }
+    }
+    state.workers.lock().unwrap().insert(id.into(), worker);
+    path
+}
+
 const ARGUMENT_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const DEPLOY_ENABLED_FILE: &str = "PI_PROJECT_DEPLOY_ENABLED_FILE";
 
 #[tokio::test]
 async fn missing_broker_keeps_capability_socket_available_with_explicit_errors() {
@@ -184,6 +204,7 @@ fn run_with_project_mapping() -> bool {
             .args(["--exact", std::thread::current().name().unwrap()])
             .env(CHILD, "1")
             .env("PI_PROJECTS_MAPPING", dir.path().join("projects"))
+            .env(DEPLOY_ENABLED_FILE, dir.path().join("deploy-enabled"))
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -209,6 +230,7 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
     let host = fixture(true);
     assert_eq!(sign(&host, "deploy", op.clone()).await["code"], "not_allowed");
     let peer = fixture_for(true, true);
+    std::fs::write(std::env::var_os(DEPLOY_ENABLED_FILE).unwrap(), "alpha\n").unwrap();
     for rows in [
         format!("beta {uid} /beta\n"),
         format!("alpha {uid} /alpha\nbeta {uid} /beta\n"),
@@ -225,9 +247,40 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
         .unwrap();
     assert_eq!(denied["code"], "invalid_request");
     assert!(denied.get("token").is_none());
+    let root: JsString = "root".into();
+    let root_worker = peer.state.workers.lock().unwrap()[&root].clone();
+    let root_path = root_worker.lock().unwrap().session_path.clone().unwrap();
+    write_project_capability(&peer.db, SessionCapability::LocalNetwork, &root_path, &root, true).unwrap();
+    let request_deploy = || sign(&peer, "deploy", op.clone());
+    assert_deploy_denied(request_deploy().await, "LAN use alone does not grant deploy permission");
+
+    let sibling = tokio::process::Command::new("sleep")
+        .arg("30")
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let sibling_path = register_fixture_worker(&peer.state, "sibling", sibling.id().unwrap(), true);
+    let sibling_id = "sibling".into();
+    write_deployment_permission(&peer.db, &sibling_path, &sibling_id, "alpha", true).unwrap();
+    assert!(server_deployments::can_sign(
+        &peer.state,
+        &peer.db,
+        &sibling_id,
+        "alpha"
+    ));
+    assert_deploy_denied(request_deploy().await, "a session cannot use a sibling's grant");
+
+    peer.allowed.store(false, Ordering::SeqCst);
+    peer.browser.store(false, Ordering::SeqCst);
+    write_deployment_permission(&peer.db, &root_path, &root, "alpha", true).unwrap();
+    let lease = root_worker.lock().unwrap().deployment.take();
+    assert_deploy_denied(request_deploy().await, "a saved choice needs a live lease");
+    root_worker.lock().unwrap().deployment = lease;
+
     let key = key_fingerprint(&peer.name).await.unwrap();
     let public = key.lines().nth(1).unwrap().split_whitespace().nth(1).unwrap();
-    let reply = sign(&peer, "deploy", op.clone()).await;
+    let reply = request_deploy().await;
+    assert_eq!(reply["status"], "ok", "{reply}");
     let payload = verified_payload(reply["token"].as_str().unwrap(), public);
     assert_eq!(payload["projectId"], "alpha");
     assert_eq!(payload["sessionId"], "root");
@@ -239,6 +292,14 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
         payload["expiresAtMs"].as_u64().unwrap(),
         payload["issuedAtMs"].as_u64().unwrap() + 60_000
     );
+
+    write_deployment_permission(&peer.db, &root_path, &root, "alpha", false).unwrap();
+    assert_deploy_denied(request_deploy().await, "revoking permission stops new tokens");
+}
+
+fn assert_deploy_denied(reply: Value, reason: &str) {
+    assert_eq!(reply["code"], "not_allowed", "{reason}: {reply}");
+    assert!(reply.get("token").is_none());
 }
 
 #[tokio::test]

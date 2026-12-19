@@ -22,6 +22,7 @@ use super::server_capability_token::{CapabilityKey, LIFETIME_MS, check_operation
 use super::server_command::ServerState;
 use super::server_daemon::project_models::{Relay, bind_relay};
 use super::server_daemon::project_supervisor::{authenticate, registered_project};
+use super::server_deployments;
 use super::server_worker::read_projects_mapping;
 use crate::core::runtime_process::read_process_identity;
 use crate::core::session_control_db::SessionCapability;
@@ -71,7 +72,7 @@ enum Request {
 }
 
 struct AttestedSession {
-    id: String,
+    id: JsString,
     name: Value,
     root_ref: Value,
     deploy_project: Option<String>,
@@ -217,25 +218,35 @@ async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &st
     // attested active session: Secrets Broker asks the human before it grants.
     let (flag, label) = match verifier {
         "browser" => (SessionCapability::BrowserUse, "Browser use"),
-        "deploy" if session.deploy_project.is_none() => {
-            return error("not_allowed", "Deploy requires a managed project session");
-        }
-        "deploy" | "enpass" => return signed(signer, verifier, capability, session, op),
+        "deploy" => return sign_deploy(signer, capability, session, op),
+        "enpass" => return signed(signer, verifier, capability, session, op),
         _ => (SessionCapability::ComputerUse, "Computer use"),
     };
-    match (signer.permission)(session.id.as_str().into(), flag).await {
+    let id = session.id.to_utf8_lossy();
+    match (signer.permission)(id.as_str().into(), flag).await {
         Ok(Access::Allowed) => {}
-        Ok(Access::Off) => return error("not_allowed", format!("{label} is off for session {}", session.id)),
+        Ok(Access::Off) => return error("not_allowed", format!("{label} is off for session {id}")),
         Ok(Access::NoRemoteGrant { origin }) => {
-            let message = format!(
-                "{label} is off for session {}: this host has no remote grant for its origin {origin}",
-                session.id
-            );
+            let message =
+                format!("{label} is off for session {id}: this host has no remote grant for its origin {origin}");
             return error("not_allowed", message);
         }
         Err(message) => return error("unavailable", message.to_utf8_lossy().to_string()),
     }
     signed(signer, verifier, capability, session, op)
+}
+
+fn sign_deploy(signer: &Signer, capability: &'static str, session: AttestedSession, op: Map<String, Value>) -> Value {
+    let Some(project) = session.deploy_project.as_deref() else {
+        return error("not_allowed", "Deploy requires a managed project session");
+    };
+    if !server_deployments::can_sign(&signer.state, &signer.db, &session.id, project) {
+        return error(
+            "not_allowed",
+            format!("Deploy is off for session {}", session.id.to_utf8_lossy()),
+        );
+    }
+    signed(signer, "deploy", capability, session, op)
 }
 
 fn signed(
@@ -288,7 +299,7 @@ async fn attest(
     }
     let active = reply["status"] == "known" && reply["state"] == "active";
     Ok(active.then(|| AttestedSession {
-        id: reply["sessionId"].as_str().unwrap_or_default().to_owned(),
+        id: reply["sessionId"].as_str().unwrap_or_default().into(),
         name: reply["label"].clone(),
         root_ref: reply["rootRef"].clone(),
         deploy_project: None,
@@ -329,12 +340,12 @@ fn project_session(
     };
     let worker = super::server_command_handlers::find_worker(state, &session)?;
     let worker = worker.lock().expect("worker lock");
-    let id = session.to_utf8_lossy().to_string();
+    let id = session.to_utf8_lossy();
     let label = worker.name.as_ref().unwrap_or(&session).to_utf8_lossy();
     Some(AttestedSession {
         root_ref: json!(format!("{host}/{id}")),
-        id,
         name: json!(label),
+        id: session,
         deploy_project,
     })
 }
@@ -358,7 +369,7 @@ impl Claims<'_> {
             "fingerprint":signer.key.fingerprint(),
             "verifier":self.verifier,
             "capability":self.capability,
-            "sessionId":self.session.id,
+            "sessionId":self.session.id.to_utf8_lossy(),
             "sessionName":self.session.name,
             "rootRef":self.session.root_ref,
             "op":self.op,
