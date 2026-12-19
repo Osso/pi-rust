@@ -11,9 +11,8 @@ pub const DEFAULT_SERVER_CONTROL_SESSION_ID: &str = "01a24373-fc92-7e5d-9919-317
 /// Grants `server_control` to the Maintenance session once. Uses the local metadata path when the
 /// session exists in this control DB; other hosts get a remote reference row for the session ID.
 pub fn ensure_default_server_control_grant(control_db_path: impl Into<JsString>) -> Result<(), ControlDbError> {
-    let allow_remote_reference = std::env::var_os("PI_TEST_GUARD_NESTED").is_none();
     with_control_db(&control_db_path.into(), |db| {
-        seed_default_server_control_grant(db, allow_remote_reference)
+        seed_default_server_control_grant(db, true)
     })
 }
 

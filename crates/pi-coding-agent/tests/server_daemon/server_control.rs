@@ -199,7 +199,14 @@ async fn assert_agent_with_grant_is_allowed(
         .unwrap();
     assert_eq!(granted["serverControl"], true, "{listed}");
     let flags = daemon_data(daemon_request(user, json!({"id":"list-flags","type":"list_server_control"})).await);
-    assert_eq!(flags["sessions"][0]["sessionId"], agent_id, "{flags}");
+    assert!(
+        flags["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|flag| flag["sessionId"] == agent_id),
+        "{flags}"
+    );
 
     let started = session_socket_request(
         fixture,
