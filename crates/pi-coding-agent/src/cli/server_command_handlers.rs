@@ -85,7 +85,7 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
             .get("type")
             .and_then(JsValue::as_string)
             .is_some_and(|kind| crate::cli::server_access::is_local_admin_command(&encode_node_utf8(kind)));
-    if !remote_forward && let Err(message) = crate::cli::server_access::authorize_command(&context, &peer) {
+    if !remote_forward && let Err(message) = crate::cli::server_access::authorize_command(&context, &peer).await {
         context.fail("not_allowed", message);
         return;
     }
@@ -222,6 +222,7 @@ async fn dispatch_session_admin_command(command: &str, context: &mut CommandCont
         "store_remote_grant" => store_remote_grant(context),
         "check_mailbox_session" => check_mailbox_session(context),
         "check_remote_computer_use" => super::server_computer_use_commands::check_remote(context),
+        "check_remote_authsudo" => super::server_session_grants::check_remote_authsudo(context).await,
         _ => dispatch_session_and_device_command(command, context).await,
     }
 }

@@ -74,6 +74,7 @@ struct Approver {
     db: JsString,
     workers: WorkerSnapshot,
     publish: PublishUpdates,
+    hub: Option<super::server_hub_requests::HubRequest>,
 }
 
 #[derive(Deserialize)]
@@ -140,6 +141,7 @@ pub(super) fn launch(state: &Arc<ServerState>) {
         db,
         workers: worker_snapshot(Arc::clone(state)),
         publish: Arc::clone(&state.publish_updates),
+        hub: Some(super::server_attest::origin_requests(Arc::clone(state))),
     };
     tokio::spawn(serve(listener, Arc::new(approver)));
 }
@@ -175,6 +177,10 @@ impl Approval {
     fn mark_source(&self, summary: &mut JsObject) {
         if self.authsudo {
             summary.insert("authsudo".into(), JsValue::Bool(true));
+            let local = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
+            if !self.root_ref.starts_with(&format!("{local}/")) {
+                summary.insert("rootRef".into(), JsValue::String(self.root_ref.clone()));
+            }
         } else {
             summary.insert("rootRef".into(), JsValue::String(self.root_ref.clone()));
         }
@@ -349,11 +355,14 @@ async fn attested_session(
         .map_err(|_| json!({"status":"error"}))?;
     if authsudo && attested["status"] == "known" {
         let local = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
-        if attested["state"] != "active"
-            || !attested["rootRef"]
-                .as_str()
-                .is_some_and(|root| root.starts_with(&format!("{local}/")))
-        {
+        let root = attested["rootRef"].as_str().unwrap_or_default();
+        let allowed_root = attested["state"] == "active"
+            && (root.starts_with(&format!("{local}/"))
+                || origin_authsudo_granted(approver.hub.as_ref(), &local, root).await);
+        if !allowed_root {
+            eprintln!(
+                "pi server: refused authsudo approval for root {root}: not active or no authsudo grant on its home host"
+            );
             return Err(json!({"status":"error"}));
         }
     }
@@ -366,6 +375,32 @@ async fn attested_session(
         (Some("unknown"), _, _) => Err(json!({"status":"unknown"})),
         _ => Err(json!({"status":"error"})),
     }
+}
+
+/// Whether the root session's home host reports an authsudo grant on for `root_ref`.
+async fn origin_authsudo_granted(
+    hub: Option<&super::server_hub_requests::HubRequest>,
+    local_host: &str,
+    root_ref: &str,
+) -> bool {
+    let Some((root_host, root_id)) = root_ref.split_once('/') else {
+        return false;
+    };
+    let Some(hub) = hub else {
+        return false;
+    };
+    let frame = JsObject::from([
+        ("type".into(), JsValue::String("check_remote_authsudo".into())),
+        ("hostId".into(), JsValue::String(root_host.into())),
+        ("sessionId".into(), JsValue::String(root_id.into())),
+        ("grantorHostId".into(), JsValue::String(local_host.into())),
+    ]);
+    let Ok(reply) = tokio::time::timeout(Duration::from_secs(5), hub.request(frame)).await else {
+        eprintln!("pi server: authsudo grant check for {root_ref} timed out");
+        return false;
+    };
+    reply.get("success") == Some(&JsValue::Bool(true))
+        && reply.get("data").and_then(|data| data.get("enabled")) == Some(&JsValue::Bool(true))
 }
 
 fn register(
@@ -442,6 +477,7 @@ pub(super) fn serve_test_approvals(name: &str, db: JsString, state: &Arc<ServerS
         db,
         workers: worker_snapshot(Arc::clone(state)),
         publish: Arc::clone(&state.publish_updates),
+        hub: None,
     };
     tokio::spawn(serve(bind_listener(name).unwrap(), Arc::new(approver)))
 }

@@ -214,6 +214,35 @@ fn reply(context: &CommandContext<'_>, result: Result<Value, String>) {
     }
 }
 
+/// Answers a target host's question about the authsudo grant of a root session on this host.
+pub(in crate::cli) async fn check_remote_authsudo(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let id = context
+        .frame
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .ok_or_else(|| JsString::from("Missing authsudo root session"))?;
+    let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+    let root = format!("{}/{}", server_host_id().to_utf8_lossy(), id.to_utf8_lossy());
+    let eligible = read_session_identity(&db, id)
+        .map_err(|error| error.message().clone())?
+        .is_some_and(|identity| identity.is_main && identity.state == "active" && identity.root_ref == root);
+    let enabled = if eligible { authsudo_granted(&root).await } else { false };
+    context.respond(JsValue::from(json!({"enabled":enabled})));
+    Ok(())
+}
+
+/// Whether authd reports an authsudo grant for `root` on this host.
+pub(in crate::cli) async fn authsudo_granted(root: &str) -> bool {
+    let daemons = GrantDaemons::default();
+    match authsudo::request(&daemons.authd, root, authsudo::Action::List).await {
+        Ok(value) => value["status"] == "ok" && value["granted"] == true,
+        Err(error) => {
+            eprintln!("pi server: authsudo grant check for {root}: {error}");
+            false
+        }
+    }
+}
+
 async fn handle_authsudo(
     context: &CommandContext<'_>,
     db: &JsString,

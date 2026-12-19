@@ -42,6 +42,15 @@ fn fixture_authd(authd_uid: u32, key: &Ed25519KeyPair) -> Fixture {
 }
 
 fn fixture_with(broker_uid: u32, authd_uid: u32, authsudo_key: Option<String>) -> Fixture {
+    fixture_with_hub(broker_uid, authd_uid, authsudo_key, None)
+}
+
+fn fixture_with_hub(
+    broker_uid: u32,
+    authd_uid: u32,
+    authsudo_key: Option<String>,
+    hub: Option<crate::cli::server_hub_requests::HubRequest>,
+) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let db = JsString::from(dir.path().join("control.sqlite").to_str().unwrap());
     let session = format!("approve-{}", pi_ai::utils::random_uuid::random_uuid().unwrap());
@@ -59,6 +68,7 @@ fn fixture_with(broker_uid: u32, authd_uid: u32, authsudo_key: Option<String>) -
         db,
         workers: Arc::new(move || vec![(identity.clone(), worker.clone())]),
         publish: Arc::new(|| {}),
+        hub,
     };
     let name = format!("pi-approve-test-{session}");
     let task = tokio::spawn(serve(bind_listener(&name).unwrap(), Arc::new(approver)));
@@ -494,4 +504,69 @@ async fn authsudo_cancel_requires_a_signed_proof() {
     assert_eq!(cancelled["data"]["question"]["state"], "cancelled");
     assert_eq!(reply_line(&mut authd).await, Some(json!({"status":"cancelled"})));
     assert!(fixture.listed().await.is_empty());
+}
+
+#[tokio::test]
+async fn remote_tool_authsudo_approval_checks_the_home_host_root_grant_via_hub() {
+    let key = Ed25519KeyPair::generate().unwrap();
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let enabled = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (asked_hub, enabled_hub) = (Arc::clone(&asked), Arc::clone(&enabled));
+    let hub = crate::cli::server_hub_requests::HubRequest::new(move |frame| {
+        asked_hub
+            .lock()
+            .unwrap()
+            .push(pi_js_compat::js_json::stringify_lossless(&JsValue::Object(frame)));
+        let enabled = enabled_hub.load(std::sync::atomic::Ordering::SeqCst);
+        Box::pin(async move {
+            JsValue::object([
+                ("success", JsValue::Bool(true)),
+                ("data", JsValue::object([("enabled", JsValue::Bool(enabled))])),
+            ])
+        })
+    });
+    let fixture = fixture_with_hub(
+        own_uid(),
+        own_uid(),
+        Some(STANDARD.encode(key.public_key().as_ref())),
+        Some(hub),
+    );
+    let root = "origin-host/root-session";
+    let db = JsString::from(fixture._dir.path().join("control.sqlite").to_str().unwrap());
+    with_control_db(&db, |conn| {
+        conn.execute(
+            "UPDATE session_metadata SET tool_session = 1, root_ref = ? WHERE id = ?",
+            [root, fixture.session.as_str()],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let mut authd = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
+    let question = fixture.wait_listed(1).await.remove(0);
+    assert_eq!(question["authsudo"], true);
+    assert_eq!(question["rootRef"], root);
+    let frames = asked.lock().unwrap().clone();
+    let frame: serde_json::Value = serde_json::from_str(&frames[0]).unwrap();
+    assert_eq!(frame["type"], "check_remote_authsudo");
+    assert_eq!(frame["hostId"], "origin-host");
+    assert_eq!(frame["sessionId"], "root-session");
+    let answered = fixture
+        .answer_signed(
+            &question,
+            json!({"answers":{AUTHSUDO_TEXT:"Allow for this pi session"}}),
+            &key,
+            [3; 16],
+        )
+        .await;
+    assert_eq!(answered["success"], true, "{answered}");
+    assert_eq!(
+        reply_line(&mut authd).await,
+        Some(json!({"status":"answered","choice":"Allow for this pi session"}))
+    );
+    assert!(fixture.listed().await.is_empty());
+
+    enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+    let mut refused = fixture.ask_authd(std::process::id(), fixture.start, 60).await;
+    assert_eq!(reply_line(&mut refused).await, Some(json!({"status":"error"})));
+    assert!(fixture.wait_listed(0).await.is_empty());
 }

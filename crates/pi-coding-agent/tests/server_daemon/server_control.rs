@@ -1,7 +1,7 @@
 //! Pi server control capability behaviour against a real daemon and a real worker descendant.
 
 use super::*;
-use pi_coding_agent::core::session_control_db::{SessionCapability, write_project_capability};
+use pi_coding_agent::core::session_control_db::SessionCapability;
 use serde_json::json;
 
 const PROBE: &str = r#"
@@ -345,7 +345,7 @@ async fn hub_forwarded_tool_session_start_and_attach_need_only_its_caller() {
 }
 
 #[tokio::test]
-async fn hub_forwards_the_session_identity_and_the_target_server_checks_its_own_grant() {
+async fn hub_forwards_the_session_identity_and_the_target_follows_the_origin_roots_grant() {
     let (hub, mut hub_server, mut hub_client, target, mut target_server, target_client) = start_hub_and_target().await;
     let agent = start_daemon_session(&hub, &mut hub_client).await;
     daemon_data(
@@ -356,13 +356,6 @@ async fn hub_forwards_the_session_identity_and_the_target_server_checks_its_own_
         .await,
     );
     let agent_id = agent["sessionId"].as_str().unwrap().to_owned();
-    daemon_data(
-        daemon_request(
-            &mut hub_client,
-            json!({"id":"grant","type":"set_server_control","sessionId":agent_id,"enabled":true}),
-        )
-        .await,
-    );
     let request = json!({
         "id":"remote-start","type":"start_session","hostId":"target-host","cwd":target.path("work")
     });
@@ -375,16 +368,25 @@ async fn hub_forwards_the_session_identity_and_the_target_server_checks_its_own_
             .is_some_and(|message| message.contains(&agent_id)),
         "{denied}"
     );
-    write_project_capability(
-        &target.db(),
-        SessionCapability::ServerControl,
-        &"/remote/agent.jsonl".into(),
-        &agent_id.as_str().into(),
-        true,
-    )
-    .unwrap();
-    let allowed = session_socket_request(&hub, &mut hub_client, &agent, request).await;
+    daemon_data(
+        daemon_request(
+            &mut hub_client,
+            json!({"id":"grant","type":"set_server_control","sessionId":agent_id,"enabled":true}),
+        )
+        .await,
+    );
+    let allowed = session_socket_request(&hub, &mut hub_client, &agent, request.clone()).await;
     assert_eq!(allowed["success"], true, "{allowed}");
+    daemon_data(
+        daemon_request(
+            &mut hub_client,
+            json!({"id":"revoke","type":"set_server_control","sessionId":agent_id,"enabled":false}),
+        )
+        .await,
+    );
+    let revoked = session_socket_request(&hub, &mut hub_client, &agent, request).await;
+    assert_eq!(revoked["success"], false, "{revoked}");
+    assert_eq!(revoked["error"]["code"], "not_allowed", "{revoked}");
     drop(hub_client);
     drop(target_client);
     hub.stop(&mut hub_server).await;
@@ -497,4 +499,187 @@ async fn remote_child_and_tool_session_reattach_after_link_reconnect_without_ser
     }
     drop(link);
     target.stop(&mut target_server).await;
+}
+
+#[tokio::test]
+async fn hub_forwards_a_granted_roots_remote_start_to_the_target() {
+    let (hub, mut hub_server, mut hub_client, target, mut target_server, target_client) = start_hub_and_target().await;
+    let root = start_daemon_session(&hub, &mut hub_client).await;
+    daemon_data(
+        daemon_request(
+            &mut hub_client,
+            json!({"id":"attach-root","type":"attach_session","sessionId":root["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+    let root_id = root["sessionId"].as_str().unwrap().to_owned();
+    let request =
+        json!({"id":"root-remote-start","type":"start_session","hostId":"target-host","cwd":target.path("work")});
+    let denied = session_socket_request(&hub, &mut hub_client, &root, request.clone()).await;
+    assert_eq!(denied["success"], false, "{denied}");
+    assert_eq!(denied["error"]["code"], "not_allowed", "{denied}");
+    daemon_data(
+        daemon_request(
+            &mut hub_client,
+            json!({"id":"grant-root","type":"set_server_control","sessionId":root_id,"enabled":true}),
+        )
+        .await,
+    );
+    let allowed = session_socket_request(&hub, &mut hub_client, &root, request).await;
+    assert_eq!(allowed["success"], true, "{allowed}");
+    drop(hub_client);
+    drop(target_client);
+    hub.stop(&mut hub_server).await;
+    target.stop(&mut target_server).await;
+}
+
+/// The default Maintenance grant is seeded at daemon startup, before any socket command, so a
+/// Maintenance worker can start a remote session through its worker pipe immediately after restart.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn daemon_start_seeds_maintenance_grant_before_worker_pipe_start_session() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const MAINTENANCE_ID: &str = "01a24373-fc92-7e5d-9919-3176a439b4aa";
+    let hub = RealDaemonFixture::new();
+    let target = RealDaemonFixture::new();
+    hub.seed_ended_session(MAINTENANCE_ID);
+    let cwd = hub.path("work");
+    let target_cwd = target.path("work");
+    let marker = hub.path("work/maintenance-start-result.json");
+    let worker = hub.path("maintenance-worker");
+    let script = r#"#!/usr/bin/python3
+import json, pathlib, select, sys, time
+session_path = sys.argv[sys.argv.index('--session') + 1]
+session = pathlib.Path(session_path).stem
+marker = pathlib.Path('__MARKER__')
+trace = pathlib.Path('__TRACE__')
+def log(text):
+    with trace.open('a') as file:
+        file.write(text + '\n')
+poll = select.poll()
+poll.register(sys.stdin.fileno(), select.POLLIN | select.POLLHUP)
+channel = None
+open_attempt = 0
+next_open = None
+def send(obj):
+    print(json.dumps(obj), flush=True)
+def request_open():
+    global open_attempt, next_open
+    open_attempt += 1
+    next_open = time.time() + 0.3
+    send({'type':'worker_request','id':f'open-{open_attempt}','method':'hub_open','payload':{}})
+deadline = time.time() + 30
+while time.time() < deadline:
+    if channel is None and next_open is not None and time.time() >= next_open:
+        request_open()
+    if not poll.poll(50):
+        continue
+    line = sys.stdin.readline()
+    if not line:
+        break
+    request = json.loads(line)
+    kind = request.get('type')
+    log(f'{kind} {request.get("id")} {request.get("success")}')
+    if kind == 'bind_worker_pipe':
+        send({'type':'response','command':'bind_worker_pipe','id':request.get('id'),'success':True})
+    elif kind == 'get_state':
+        send({'type':'response','command':'get_state','id':request.get('id'),'success':True,
+              'data':{'sessionId':session,'sessionFile':session_path}})
+        if session == '__MAINTENANCE__':
+            time.sleep(2)
+            send({'type':'worker_request','id':'maintenance-control','method':'server_control','payload':None})
+    elif kind == 'worker_response':
+        request_id = str(request.get('id',''))
+        if request_id == 'maintenance-control':
+            if not request.get('success') or request.get('data') is not True:
+                marker.write_text(json.dumps(request))
+                sys.exit(0)
+            request_open()
+        elif request_id.startswith('open-'):
+            if request.get('success') and channel is None:
+                channel = request['data']['channel']
+                send({'type':'worker_request','id':'maintenance-frame','method':'hub_frame',
+                      'payload':{'channel':channel,'frame':{
+                          'type':'start_session','id':'maintenance-start','hostId':'target-host',
+                          'cwd':'__TARGET_CWD__',
+                          'parent':{'hostId':'hub-host','sessionId':'__MAINTENANCE__','agentId':'main'}}}})
+            elif channel is None:
+                next_open = time.time() + 0.2
+    elif kind == 'worker_event':
+        frame = request.get('frame', {})
+        if frame.get('type') == 'response' and frame.get('id') == 'maintenance-start':
+            if frame.get('success'):
+                marker.write_text(json.dumps(frame))
+                sys.exit(0)
+            channel = None
+            next_open = time.time() + 0.3
+"#
+    .replace("__MARKER__", marker.to_str().unwrap())
+    .replace("__TRACE__", hub.path("work/maintenance-trace.txt").to_str().unwrap())
+    .replace("__MAINTENANCE__", MAINTENANCE_ID)
+    .replace("__TARGET_CWD__", target_cwd.to_str().unwrap())
+    .replace("__CWD__", target_cwd.to_str().unwrap());
+    std::fs::write(&worker, script).unwrap();
+    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
+    hub.set_server_settings(json!({
+        "hub":"hub-host",
+        "workerExecutables":{(MAINTENANCE_ID):worker.to_str().unwrap()}
+    }));
+    std::fs::write(
+        hub.path("agent/server-sessions.json"),
+        serde_json::to_vec(&json!([{"sessionId":MAINTENANCE_ID,"cwd":cwd}])).unwrap(),
+    )
+    .unwrap();
+    let hub_runtime = hub.path("runtime");
+    let link = [
+        "env",
+        &format!("XDG_RUNTIME_DIR={}", hub_runtime.display()),
+        env!("CARGO_BIN_EXE_pi"),
+        "server",
+        "--link",
+    ];
+    target.set_server_settings(json!({
+        "hub":"hub-host","allowRemoteExecution":true,"hubCommand":link
+    }));
+    let mut hub_server = hub
+        .server_command()
+        .env("PI_SERVER_HOST_ID", "hub-host")
+        .spawn()
+        .unwrap();
+    let hub_socket = hub.path("runtime/pi/server.sock");
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !hub_socket.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("hub daemon listens");
+    let mut target_server = target
+        .server_command()
+        .env("PI_SERVER_HOST_ID", "target-host")
+        .spawn()
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while !marker.exists() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        marker.exists(),
+        "Maintenance worker result missing; trace:\n{}\nhub log:\n{}\ntarget log:\n{}",
+        std::fs::read_to_string(hub.path("work/maintenance-trace.txt")).unwrap_or_default(),
+        std::fs::read_to_string(hub.path("daemon.log")).unwrap_or_default(),
+        std::fs::read_to_string(target.path("daemon.log")).unwrap_or_default()
+    );
+    let frame: serde_json::Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
+    assert_eq!(frame["success"], true, "{frame}");
+    let rows =
+        pi_coding_agent::core::session_control_db::list_session_capability(hub.db(), SessionCapability::ServerControl)
+            .unwrap();
+    assert!(
+        rows.iter().any(|row| row.session_id.to_utf8_lossy() == MAINTENANCE_ID),
+        "startup grant row missing"
+    );
+    target.stop(&mut target_server).await;
+    hub.stop(&mut hub_server).await;
 }

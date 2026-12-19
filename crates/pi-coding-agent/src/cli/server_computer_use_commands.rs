@@ -26,12 +26,13 @@ pub(super) fn check_remote(context: &CommandContext<'_>) -> Result<(), JsString>
             Some(
                 capability @ (SessionCapability::ComputerUse
                 | SessionCapability::BrowserUse
-                | SessionCapability::LocalNetwork),
+                | SessionCapability::LocalNetwork
+                | SessionCapability::ServerControl),
             ) => capability,
             _ => {
                 context.fail(
                     "invalid_request",
-                    "capability must be computer_use, browser_use or local_network",
+                    "capability must be computer_use, browser_use, local_network or server_control",
                 );
                 return Ok(());
             }
@@ -41,6 +42,12 @@ pub(super) fn check_remote(context: &CommandContext<'_>) -> Result<(), JsString>
     let host = field("grantorHostId")?;
     if capability == SessionCapability::LocalNetwork {
         let enabled = running_permission(context.state, id, capability)?;
+        context.respond(js_json!({"enabled":enabled}));
+        return Ok(());
+    }
+    if capability == SessionCapability::ServerControl {
+        let db = control_db_path().map_err(|error| error.message().clone())?;
+        let enabled = crate::cli::server_access::local_root_has_server_control(&db, &id.to_utf8_lossy());
         context.respond(js_json!({"enabled":enabled}));
         return Ok(());
     }

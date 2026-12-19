@@ -290,7 +290,7 @@ fn initialize_server_state(
 }
 
 #[cfg(all(test, target_os = "linux"))]
-pub(super) fn test_mailbox_state() -> Arc<ServerState> {
+pub(in crate::cli) fn test_mailbox_state() -> Arc<ServerState> {
     let settings = ServerSettings {
         authsudo_proof: None,
         file_manager_pilot: true,

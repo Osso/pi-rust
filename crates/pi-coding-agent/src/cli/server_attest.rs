@@ -60,7 +60,7 @@ pub(super) fn launch(state: Arc<ServerState>, host: &JsString) -> Option<JoinHan
 }
 
 /// Hub requests through the daemon's hub link of the moment: a spoke link can open after launch.
-fn origin_requests(state: Arc<ServerState>) -> HubRequest {
+pub(in crate::cli) fn origin_requests(state: Arc<ServerState>) -> HubRequest {
     HubRequest::new(move |frame| {
         let hub = state.hub_request.lock().expect("hub request lock").clone();
         Box::pin(async move {

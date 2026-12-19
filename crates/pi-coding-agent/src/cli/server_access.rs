@@ -216,11 +216,13 @@ fn refusal_peer_fields(context: &CommandContext<'_>, peer: &ClientPeer) -> Strin
 }
 
 /// Refuse a control command for an agent session without `server_control`.
-pub(in crate::cli) fn authorize_command(context: &CommandContext<'_>, peer: &ClientPeer) -> Result<(), JsString> {
+pub(in crate::cli) async fn authorize_command(context: &CommandContext<'_>, peer: &ClientPeer) -> Result<(), JsString> {
     match peer {
         ClientPeer::User => Ok(()),
         ClientPeer::Agent(agent) => {
-            if agent_has_server_control(agent).unwrap_or(false) || command_allowed_for_agent(context.frame, agent) {
+            if agent_has_server_control(context.state, agent).await.unwrap_or(false)
+                || command_allowed_for_agent(context.frame, agent)
+            {
                 Ok(())
             } else {
                 let message = js_format!("Pi server control is off for session {}", agent.session_id);
@@ -240,24 +242,96 @@ pub(in crate::cli) fn authorize_command(context: &CommandContext<'_>, peer: &Cli
     }
 }
 
-fn agent_has_server_control(peer: &AgentPeer) -> Result<bool, JsString> {
+async fn agent_has_server_control(state: &ServerState, peer: &AgentPeer) -> Result<bool, JsString> {
     let db = control_db_path().map_err(|error| error.message().clone())?;
-    let local = encode_node_utf8(&peer.host_id) == encode_node_utf8(&server_host_id());
+    let local_host = encode_node_utf8(&server_host_id());
+    let local = encode_node_utf8(&peer.host_id) == local_host;
     if local
         && let Some(identity) = read_session_identity(&db, &peer.session_id).map_err(|error| error.message().clone())?
     {
         if identity.state != "active" {
             return Ok(false);
         }
-        if read_session_capability(&db, SessionCapability::ServerControl, identity.session_path)
-            .map_err(|error| error.message().clone())?
-        {
-            return Ok(true);
+        let Some((root_host, root_id)) = identity.root_ref.split_once('/') else {
+            return Ok(false);
+        };
+        if root_host != local_host {
+            return Ok(remote_root_has_server_control(state, root_host, root_id).await);
         }
+        if root_id == encode_node_utf8(&peer.session_id) {
+            if read_session_capability(&db, SessionCapability::ServerControl, identity.session_path)
+                .map_err(|error| error.message().clone())?
+            {
+                return Ok(true);
+            }
+        }
+        return Ok(local_root_has_server_control(&db, root_id));
+    }
+    if !local {
+        return Ok(remote_root_has_server_control(
+            state,
+            &encode_node_utf8(&peer.host_id),
+            &encode_node_utf8(&peer.session_id),
+        )
+        .await);
     }
     let rows =
         list_session_capability(db, SessionCapability::ServerControl).map_err(|error| error.message().clone())?;
     Ok(rows.iter().any(|row| row.session_id == peer.session_id))
+}
+
+/// Whether the root session on this host has `server_control` on. A missing metadata row still
+/// accepts the seeded default grant row for the Maintenance session.
+pub(in crate::cli) fn local_root_has_server_control(db: &JsString, root_id: &str) -> bool {
+    match read_session_identity(db, &JsString::from(root_id)) {
+        Ok(Some(identity)) => {
+            if identity.state != "active" {
+                return false;
+            }
+            if read_session_capability(db.clone(), SessionCapability::ServerControl, identity.session_path)
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!(
+                "pi server: server control identity check: {}",
+                error.message().to_utf8_lossy()
+            );
+            return false;
+        }
+    }
+    list_session_capability(db.clone(), SessionCapability::ServerControl)
+        .map(|rows| rows.iter().any(|row| encode_node_utf8(&row.session_id) == root_id))
+        .unwrap_or(false)
+}
+
+async fn remote_root_has_server_control(state: &ServerState, root_host: &str, root_id: &str) -> bool {
+    let hub = state.hub_request.lock().expect("hub request lock").clone();
+    let Some(hub) = hub else {
+        return false;
+    };
+    let frame = JsObject::from([
+        ("type".into(), JsValue::String("check_remote_computer_use".into())),
+        ("hostId".into(), JsValue::String(root_host.into())),
+        ("sessionId".into(), JsValue::String(root_id.into())),
+        (
+            "grantorHostId".into(),
+            JsValue::String(encode_node_utf8(&server_host_id()).into()),
+        ),
+        (
+            "capability".into(),
+            JsValue::String(SessionCapability::ServerControl.name().into()),
+        ),
+    ]);
+    let Ok(reply) = tokio::time::timeout(std::time::Duration::from_secs(5), hub.request(frame)).await else {
+        eprintln!("pi server: server control grant of {root_host}/{root_id} timed out");
+        return false;
+    };
+    reply.get("success") == Some(&JsValue::Bool(true))
+        && reply.get("data").and_then(|data| data.get("enabled")) == Some(&JsValue::Bool(true))
 }
 
 /// Commands handled locally before spoke forwarding even when they name another host.
@@ -305,7 +379,11 @@ fn command_allowed_for_agent(frame: &JsObject, peer: &AgentPeer) -> bool {
         || kind.starts_with("list_")
         || matches!(
             kind.as_str(),
-            "send_session_message" | "check_mailbox_session" | "check_remote_computer_use" | "detach_session"
+            "send_session_message"
+                | "check_mailbox_session"
+                | "check_remote_computer_use"
+                | "check_remote_authsudo"
+                | "detach_session"
         )
     {
         return true;
@@ -452,5 +530,88 @@ mod tests {
         assert!(!command_allowed_unmapped(&frame(r#"{"type":"set_server_control"}"#)));
         assert!(command_allowed_unmapped(&frame(r#"{"type":"list_sessions"}"#)));
         assert!(command_allowed_unmapped(&frame(r#"{"type":"send_session_message"}"#)));
+    }
+    #[test]
+    fn local_root_server_control_follows_the_root_grant_and_archive_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = JsString::from(dir.path().join("control.sqlite").to_str().unwrap());
+        crate::core::session_control_db::initialize_schema(
+            &rusqlite::Connection::open(dir.path().join("control.sqlite")).unwrap(),
+            None,
+        )
+        .unwrap();
+        let path = JsString::from("/root.jsonl");
+        crate::core::session_control_db::with_control_db(&db, |conn| {
+            conn.execute(
+                "INSERT INTO session_metadata (session_path,id,cwd,name,root_ref,created_at,modified_at,message_count,first_message,updated_at) VALUES (?,'root','/work','Root','local/root','now','now',1,'hi','now')",
+                [&path.to_utf8_lossy()],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!local_root_has_server_control(&db, "root"));
+        crate::core::session_control_db::write_session_capability(
+            db.clone(),
+            SessionCapability::ServerControl,
+            path.clone(),
+            "root",
+            true,
+        )
+        .unwrap();
+        assert!(local_root_has_server_control(&db, "root"));
+        crate::core::session_control_db::write_project_capability(
+            &db,
+            SessionCapability::ServerControl,
+            &path,
+            &"root".into(),
+            false,
+        )
+        .unwrap();
+        assert!(!local_root_has_server_control(&db, "root"));
+        crate::core::session_control_db::write_project_capability(
+            &db,
+            SessionCapability::ServerControl,
+            &"pi-host://origin/root/main".into(),
+            &"seeded-root".into(),
+            true,
+        )
+        .unwrap();
+        assert!(local_root_has_server_control(&db, "seeded-root"));
+    }
+
+    #[tokio::test]
+    async fn remote_root_server_control_asks_the_home_host_through_the_hub() {
+        let state = crate::cli::server_daemon::test_mailbox_state();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let output = Arc::clone(&seen);
+        *state.hub_request.lock().unwrap() = Some(crate::cli::server_hub_requests::HubRequest::new(move |frame| {
+            output
+                .lock()
+                .unwrap()
+                .push(pi_js_compat::js_json::stringify_lossless(&JsValue::Object(frame)));
+            Box::pin(async {
+                JsValue::object([
+                    ("success", JsValue::Bool(true)),
+                    ("data", JsValue::object([("enabled", JsValue::Bool(true))])),
+                ])
+            })
+        }));
+        assert!(remote_root_has_server_control(&state, "origin-host", "origin-root").await);
+        let frames = seen.lock().unwrap();
+        let frame: serde_json::Value = serde_json::from_str(&frames[0]).unwrap();
+        assert_eq!(frame["type"], "check_remote_computer_use");
+        assert_eq!(frame["hostId"], "origin-host");
+        assert_eq!(frame["sessionId"], "origin-root");
+        assert_eq!(frame["capability"], "server_control");
+
+        *state.hub_request.lock().unwrap() = Some(crate::cli::server_hub_requests::HubRequest::new(|_| {
+            Box::pin(async {
+                JsValue::object([
+                    ("success", JsValue::Bool(true)),
+                    ("data", JsValue::object([("enabled", JsValue::Bool(false))])),
+                ])
+            })
+        }));
+        assert!(!remote_root_has_server_control(&state, "origin-host", "origin-root").await);
     }
 }
