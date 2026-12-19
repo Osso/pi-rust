@@ -15,8 +15,9 @@ mod metadata_writes;
 mod names;
 mod session_paths;
 pub use capability::{
-    SessionCapability, SessionCapabilityRow, list_session_capability, move_project_capability, read_session_capability,
-    read_session_computer_use, write_project_capability, write_session_capability, write_session_computer_use,
+    DEFAULT_KEEP_OPEN_SESSION_ID, SessionCapability, SessionCapabilityRow, list_session_capability,
+    move_project_capability, read_session_capability, read_session_computer_use, seed_default_keep_open,
+    write_project_capability, write_session_capability, write_session_computer_use,
 };
 pub use messages::{
     read_last_message, read_or_migrate_prompt_history, read_prompt_history, record_prompt_history_entry,

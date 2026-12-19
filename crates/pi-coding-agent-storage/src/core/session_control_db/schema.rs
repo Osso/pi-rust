@@ -351,6 +351,12 @@ fn create_session_capability_tables(db: &Connection) -> Result<(), ControlDbErro
             capability.table()
         ))?;
     }
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_keep_open_seeded (
+            session_id TEXT PRIMARY KEY,
+            seeded_at TEXT NOT NULL
+        );",
+    )?;
     Ok(())
 }
 

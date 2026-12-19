@@ -179,9 +179,18 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     }
     // One connection for the daemon's lifetime: opening one runs the database setup,
     // which costs CPU and waits for the write lock that session workers hold.
-    let _control_db = super::server_worker::control_db_path()
-        .and_then(crate::core::session_control_db::retain_control_db_connection)
+    let control_db = super::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+    let _control_db = crate::core::session_control_db::retain_control_db_connection(control_db.clone())
         .map_err(|error| error.message().clone())?;
+    if let Err(error) = crate::core::session_control_db::seed_default_keep_open(
+        control_db,
+        crate::core::session_control_db::DEFAULT_KEEP_OPEN_SESSION_ID,
+    ) {
+        eprintln!(
+            "pi server: default keep-open seed: {}",
+            encode_node_utf8(error.message())
+        );
+    }
     let daemon = prepare_daemon(settings, server_host_id(), default_worker_executable)?;
     let shutdown = register_shutdown_signal()?;
     let device_socket = bind_device_listener(daemon.settings.device_listener.as_ref()).await?;

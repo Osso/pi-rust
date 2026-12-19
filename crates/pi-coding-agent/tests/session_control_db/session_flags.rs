@@ -4,8 +4,9 @@
 
 use super::*;
 use pi_coding_agent::core::session_control_db::{
-    SessionCapability, list_session_capability, move_project_capability, read_session_capability,
-    remove_sessions_metadata, write_project_capability, write_session_capability,
+    DEFAULT_KEEP_OPEN_SESSION_ID, SessionCapability, list_session_capability, move_project_capability,
+    read_session_capability, remove_sessions_metadata, seed_default_keep_open, write_project_capability,
+    write_session_capability,
 };
 
 const FLAGS: [SessionCapability; 6] = [
@@ -38,6 +39,27 @@ fn flagged_paths(db: &str, flag: SessionCapability) -> Vec<String> {
 
 fn write(db: &str, flag: SessionCapability, path: &str, id: &str, on: bool) {
     write_session_capability(db, flag, path, id, on).unwrap();
+}
+
+#[test]
+fn default_keep_open_seeds_the_supervisor_once_and_respects_a_later_disable() {
+    let (_directory, db) = temp_db();
+    write_session_metadata(
+        db.as_str(),
+        &metadata("/supervisor.jsonl", DEFAULT_KEEP_OPEN_SESSION_ID, None),
+    )
+    .unwrap();
+    seed_default_keep_open(db.as_str(), DEFAULT_KEEP_OPEN_SESSION_ID).unwrap();
+    assert!(enabled(db.as_str(), SessionCapability::KeepOpen, "/supervisor.jsonl"));
+    write(
+        db.as_str(),
+        SessionCapability::KeepOpen,
+        "/supervisor.jsonl",
+        DEFAULT_KEEP_OPEN_SESSION_ID,
+        false,
+    );
+    seed_default_keep_open(db.as_str(), DEFAULT_KEEP_OPEN_SESSION_ID).unwrap();
+    assert!(!enabled(db.as_str(), SessionCapability::KeepOpen, "/supervisor.jsonl"));
 }
 
 #[test]

@@ -58,6 +58,52 @@ impl SessionCapability {
     }
 }
 
+/// Supervisor session kept open by default on every host where it exists (user decision 2026-12-19).
+pub const DEFAULT_KEEP_OPEN_SESSION_ID: &str = "b9cc7a05-681d-41e3-9db0-ec786f65be76";
+
+/// Seeds the default keep-open row for `session_id` once on a host that has its metadata.
+/// The marker table keeps a user's later disable from being overwritten on the next start.
+pub fn seed_default_keep_open(control_db_path: impl Into<JsString>, session_id: &str) -> Result<(), ControlDbError> {
+    let session_id = encode_node_utf8(&JsString::from(session_id));
+    with_control_db(&control_db_path.into(), |db| {
+        let seeded: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM session_keep_open_seeded WHERE session_id = ?)",
+            params![session_id],
+            |row| row.get(0),
+        )?;
+        if seeded {
+            return Ok(());
+        }
+        let path: Option<String> = db
+            .query_row(
+                "SELECT session_path FROM session_metadata
+                 WHERE id = ? AND archived_at IS NULL AND is_subagent = 0 AND tool_session = 0
+                 ORDER BY modified_at DESC, updated_at DESC, session_path DESC LIMIT 1",
+                params![session_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(path) = path else {
+            return Ok(());
+        };
+        let now = crate::utils::iso_time::now_iso_string();
+        with_immediate_transaction(db, |db| {
+            db.execute(
+                "INSERT OR IGNORE INTO session_keep_open_seeded (session_id, seeded_at) VALUES (?, ?)",
+                params![session_id, now],
+            )?;
+            db.execute(
+                "INSERT INTO session_keep_open (session_path, session_id, updated_at) VALUES (?, ?, ?)
+                 ON CONFLICT(session_path) DO UPDATE SET
+                    session_id = excluded.session_id,
+                    updated_at = excluded.updated_at",
+                params![path, session_id, now],
+            )?;
+            Ok(())
+        })
+    })
+}
+
 /// A session whose own capability flag is on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionCapabilityRow {
