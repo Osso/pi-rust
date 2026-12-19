@@ -545,8 +545,6 @@ async fn hub_forwards_a_granted_roots_remote_start_to_the_target() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn daemon_start_seeds_maintenance_grant_before_worker_pipe_start_session() {
-    use std::os::unix::fs::PermissionsExt;
-
     const MAINTENANCE_ID: &str = "01a24373-fc92-7e5d-9919-3176a439b4aa";
     let hub = RealDaemonFixture::new();
     let target = RealDaemonFixture::new();
@@ -555,7 +553,79 @@ async fn daemon_start_seeds_maintenance_grant_before_worker_pipe_start_session()
     let target_cwd = target.path("work");
     let marker = hub.path("work/maintenance-start-result.json");
     let worker = hub.path("maintenance-worker");
-    let script = r#"#!/usr/bin/python3
+    write_maintenance_worker(
+        &worker,
+        &marker,
+        &hub.path("work/maintenance-trace.txt"),
+        MAINTENANCE_ID,
+        &target_cwd,
+    );
+    hub.set_server_settings(json!({
+        "hub":"hub-host",
+        "workerExecutables":{(MAINTENANCE_ID):worker.to_str().unwrap()}
+    }));
+    std::fs::write(
+        hub.path("agent/server-sessions.json"),
+        serde_json::to_vec(&json!([{"sessionId":MAINTENANCE_ID,"cwd":cwd}])).unwrap(),
+    )
+    .unwrap();
+    let hub_runtime = hub.path("runtime");
+    let link = [
+        "env",
+        &format!("XDG_RUNTIME_DIR={}", hub_runtime.display()),
+        env!("CARGO_BIN_EXE_pi"),
+        "server",
+        "--link",
+    ];
+    target.set_server_settings(json!({
+        "hub":"hub-host","allowRemoteExecution":true,"hubCommand":link
+    }));
+    let mut hub_server = hub
+        .server_command()
+        .env("PI_SERVER_HOST_ID", "hub-host")
+        .spawn()
+        .unwrap();
+    let hub_socket = hub.path("runtime/pi/server.sock");
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !hub_socket.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("hub daemon listens");
+    let mut target_server = target
+        .server_command()
+        .env("PI_SERVER_HOST_ID", "target-host")
+        .spawn()
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while !marker.exists() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        marker.exists(),
+        "Maintenance worker result missing; trace:\n{}\nhub log:\n{}\ntarget log:\n{}",
+        std::fs::read_to_string(hub.path("work/maintenance-trace.txt")).unwrap_or_default(),
+        std::fs::read_to_string(hub.path("daemon.log")).unwrap_or_default(),
+        std::fs::read_to_string(target.path("daemon.log")).unwrap_or_default()
+    );
+    let frame: serde_json::Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
+    assert_eq!(frame["success"], true, "{frame}");
+    let rows =
+        pi_coding_agent::core::session_control_db::list_session_capability(hub.db(), SessionCapability::ServerControl)
+            .unwrap();
+    assert!(
+        rows.iter().any(|row| row.session_id.to_utf8_lossy() == MAINTENANCE_ID),
+        "startup grant row missing"
+    );
+    target.stop(&mut target_server).await;
+    hub.stop(&mut hub_server).await;
+}
+
+/// Fake Maintenance worker: asks for server control, then starts a session on the target host
+/// through a hub channel and writes the final response to `marker`.
+#[cfg(target_os = "linux")]
+const MAINTENANCE_WORKER_SCRIPT: &str = r#"#!/usr/bin/python3
 import json, pathlib, select, sys, time
 session_path = sys.argv[sys.argv.index('--session') + 1]
 session = pathlib.Path(session_path).stem
@@ -621,72 +691,23 @@ while time.time() < deadline:
                 sys.exit(0)
             channel = None
             next_open = time.time() + 0.3
-"#
-    .replace("__MARKER__", marker.to_str().unwrap())
-    .replace("__TRACE__", hub.path("work/maintenance-trace.txt").to_str().unwrap())
-    .replace("__MAINTENANCE__", MAINTENANCE_ID)
-    .replace("__TARGET_CWD__", target_cwd.to_str().unwrap())
-    .replace("__CWD__", target_cwd.to_str().unwrap());
-    std::fs::write(&worker, script).unwrap();
-    std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o700)).unwrap();
-    hub.set_server_settings(json!({
-        "hub":"hub-host",
-        "workerExecutables":{(MAINTENANCE_ID):worker.to_str().unwrap()}
-    }));
-    std::fs::write(
-        hub.path("agent/server-sessions.json"),
-        serde_json::to_vec(&json!([{"sessionId":MAINTENANCE_ID,"cwd":cwd}])).unwrap(),
-    )
-    .unwrap();
-    let hub_runtime = hub.path("runtime");
-    let link = [
-        "env",
-        &format!("XDG_RUNTIME_DIR={}", hub_runtime.display()),
-        env!("CARGO_BIN_EXE_pi"),
-        "server",
-        "--link",
-    ];
-    target.set_server_settings(json!({
-        "hub":"hub-host","allowRemoteExecution":true,"hubCommand":link
-    }));
-    let mut hub_server = hub
-        .server_command()
-        .env("PI_SERVER_HOST_ID", "hub-host")
-        .spawn()
-        .unwrap();
-    let hub_socket = hub.path("runtime/pi/server.sock");
-    tokio::time::timeout(Duration::from_secs(15), async {
-        while !hub_socket.exists() {
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("hub daemon listens");
-    let mut target_server = target
-        .server_command()
-        .env("PI_SERVER_HOST_ID", "target-host")
-        .spawn()
-        .unwrap();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-    while !marker.exists() && tokio::time::Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(
-        marker.exists(),
-        "Maintenance worker result missing; trace:\n{}\nhub log:\n{}\ntarget log:\n{}",
-        std::fs::read_to_string(hub.path("work/maintenance-trace.txt")).unwrap_or_default(),
-        std::fs::read_to_string(hub.path("daemon.log")).unwrap_or_default(),
-        std::fs::read_to_string(target.path("daemon.log")).unwrap_or_default()
-    );
-    let frame: serde_json::Value = serde_json::from_slice(&std::fs::read(&marker).unwrap()).unwrap();
-    assert_eq!(frame["success"], true, "{frame}");
-    let rows =
-        pi_coding_agent::core::session_control_db::list_session_capability(hub.db(), SessionCapability::ServerControl)
-            .unwrap();
-    assert!(
-        rows.iter().any(|row| row.session_id.to_utf8_lossy() == MAINTENANCE_ID),
-        "startup grant row missing"
-    );
-    target.stop(&mut target_server).await;
-    hub.stop(&mut hub_server).await;
+"#;
+
+#[cfg(target_os = "linux")]
+fn write_maintenance_worker(
+    worker: &std::path::Path,
+    marker: &std::path::Path,
+    trace: &std::path::Path,
+    maintenance_id: &str,
+    target_cwd: &std::path::Path,
+) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let script = MAINTENANCE_WORKER_SCRIPT
+        .replace("__MARKER__", marker.to_str().unwrap())
+        .replace("__TRACE__", trace.to_str().unwrap())
+        .replace("__MAINTENANCE__", maintenance_id)
+        .replace("__TARGET_CWD__", target_cwd.to_str().unwrap());
+    std::fs::write(worker, script).unwrap();
+    std::fs::set_permissions(worker, std::fs::Permissions::from_mode(0o700)).unwrap();
 }
