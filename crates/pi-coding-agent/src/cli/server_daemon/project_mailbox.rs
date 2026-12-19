@@ -58,7 +58,7 @@ async fn connection(mut socket: UnixStream, state: &ServerState) -> io::Result<(
     let mut frame = String::new();
     let mut reader = BufReader::new((&mut socket).take(1024 * 1024));
     tokio::time::timeout(Duration::from_secs(10), reader.read_line(&mut frame)).await??;
-    let reply = match dispatch(state, socket.peer_cred()?, &frame).await {
+    let reply = match dispatch(state, socket.peer_cred()?, &frame) {
         Ok(reply) => reply,
         Err(e) => pi_js_compat::js_json!({"ok":false,"error":e.to_string()}),
     };
@@ -67,12 +67,12 @@ async fn connection(mut socket: UnixStream, state: &ServerState) -> io::Result<(
     socket.write_all(line.as_bytes()).await
 }
 
-async fn dispatch(state: &ServerState, peer: tokio::net::unix::UCred, frame: &str) -> io::Result<JsValue> {
+fn dispatch(state: &ServerState, peer: tokio::net::unix::UCred, frame: &str) -> io::Result<JsValue> {
     if !frame.ends_with('\n') {
         return Err(io::Error::other("Incomplete project message"));
     }
     let value = js_json::parse_lossless(frame).map_err(io::Error::other)?;
-    host::request(state, peer, value).await
+    host::request(state, peer, value)
 }
 
 pub(super) fn list(state: &ServerState) -> io::Result<JsValue> {
@@ -233,9 +233,7 @@ mod tests {
         let state = super::super::test_mailbox_state();
         let (socket, _peer) = UnixStream::pair().unwrap();
         let request = "{\"senderSessionId\":\"a\",\"recipientSessionId\":\"b\",\"body\":\"old\"}\n";
-        let error = dispatch(&state, socket.peer_cred().unwrap(), request)
-            .await
-            .unwrap_err();
+        let error = dispatch(&state, socket.peer_cred().unwrap(), request).unwrap_err();
         assert_eq!(error.to_string(), "Unknown project mailbox request");
     }
 

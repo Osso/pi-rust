@@ -292,15 +292,26 @@ async fn host_tools_list_and_message_a_running_project_main() {
         .expect("managed main missing");
     assert_eq!(pilot["eligibleToReceive"], true);
     assert!(pilot["pid"].is_number());
+    let (mut blocker, blocked) = block_project_rpc(&fixture, &project).await;
     let send = call(
         "send_agent_message",
         json!({"toAgentId":"main","toSessionId":"pilot","body":"hello\nfrom host"}),
     );
-    let result = daemon_data(daemon_request(&mut client, send).await);
+    let result = tokio::time::timeout(Duration::from_secs(5), daemon_request(&mut client, send))
+        .await
+        .expect("host mail acknowledges before activity lock release");
+    let result = daemon_data(result);
+    let tool = &result["response"]["data"]["result"];
     assert_eq!(result["response"]["success"], true, "{result}");
-    let mail: Value = serde_json::from_slice(&std::fs::read(fixture.path("received")).unwrap()).unwrap();
-    assert_eq!(mail["senderSessionId"], host["sessionId"]);
-    assert_eq!(mail["body"], "hello\nfrom host");
+    assert_ne!(tool["isError"], true, "{result}");
+    assert_eq!(tool["content"][0]["text"], "Sent message to session pilot.", "{result}");
+    std::fs::remove_file(fixture.path("pause-readiness")).unwrap();
+    assert_eq!(
+        daemon_data(daemon_response(&mut blocker, &blocked["id"]).await)["response"]["success"],
+        true
+    );
+    drop(blocker);
+    assert_host_mail(&fixture, &host, "hello\nfrom host").await;
     stop(&mut client, &project).await;
     let after = daemon_data(daemon_request(&mut client, list).await);
     assert!(
@@ -311,6 +322,53 @@ async fn host_tools_list_and_message_a_running_project_main() {
             .any(|s| s["sessionId"] == "pilot")
     );
     fixture.stop(&mut server).await;
+}
+
+async fn block_project_rpc(fixture: &RealDaemonFixture, project: &Value) -> (Client, Value) {
+    let mut blocker = tokio::io::BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    daemon_data(
+        daemon_request(
+            &mut blocker,
+            json!({"id":"attach-blocker","type":"attach_session","sessionId":project["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+    std::fs::write(fixture.path("pause-readiness"), "").unwrap();
+    let blocked = json!({
+        "id":"block","type":"session_rpc","sessionId":project["sessionId"],
+        "runtimeInstanceId":project["runtimeInstanceId"],
+        "command":{"type":"get_state"}
+    });
+    blocker
+        .get_mut()
+        .write_all(format!("{blocked}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !fixture.path("waiting").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("worker is waiting in the activity-locked command");
+    (blocker, blocked)
+}
+
+async fn assert_host_mail(fixture: &RealDaemonFixture, host: &Value, body: &str) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !fixture.path("received").exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("project receives queued host mail");
+    let mail: Value = serde_json::from_slice(&std::fs::read(fixture.path("received")).unwrap()).unwrap();
+    assert_eq!(mail["relayed"]["sender"]["sessionId"], host["sessionId"]);
+    assert_eq!(mail["relayed"]["message"]["body"], body);
 }
 
 #[tokio::test]
@@ -870,6 +928,24 @@ async fn project_stays_listed_during_resume() {
 }
 
 #[tokio::test]
+async fn idle_project_marker_survives_daemon_restart() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, client) = unload_restored_project(&fixture).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+    let mut command = fixture.server_command();
+    command.env("PI_PROJECTS_MAPPING", fixture.path("projects"));
+    let (mut server, mut client) = launch(&fixture, &mut command).await;
+    let rows = listed(&mut client).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["sessionId"], "pilot");
+    assert_eq!(rows[0]["status"], "ended");
+    assert_eq!(rows[0]["unloaded"], true);
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn project_stays_listed_during_message_wake() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = unload_restored_project(&fixture).await;
@@ -935,16 +1011,7 @@ async fn host_main_mailbox_socket_wakes_idle_unloaded_project_main() {
     assert_eq!(result["response"]["success"], true, "{result}");
     assert_ne!(tool["isError"], true, "{result}");
     assert_eq!(tool["content"][0]["text"], "Sent message to session pilot.", "{result}");
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !fixture.path("received").exists() {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-    })
-    .await
-    .expect("woken project main receives host mail");
-    let received = std::fs::read_to_string(fixture.path("received")).unwrap();
-    assert!(received.contains("hello idle project"), "{received}");
-    assert!(received.contains(host["sessionId"].as_str().unwrap()), "{received}");
+    assert_host_mail(&fixture, &host, "hello idle project").await;
     drop(client);
     fixture.stop(&mut server).await;
 }

@@ -4,7 +4,7 @@ use crate::cli::server_worker::rpc_command;
 use crate::core::session_health::{SessionCheckStatus, SessionDirectoryEntry, SessionLiveStatus};
 use tokio::net::unix::UCred;
 
-pub(super) async fn request(state: &ServerState, peer: UCred, value: JsValue) -> io::Result<JsValue> {
+pub(super) fn request(state: &ServerState, peer: UCred, value: JsValue) -> io::Result<JsValue> {
     if peer.uid() != rustix::process::getuid().as_raw() {
         return Err(io::Error::other("Host account required"));
     }
@@ -22,7 +22,7 @@ pub(super) async fn request(state: &ServerState, peer: UCred, value: JsValue) ->
         Some("send") => {
             let mail: Mail = js_json::from_value(&JsValue::Object(fields)).map_err(io::Error::other)?;
             authenticate_sender(state, peer, &mail.sender_session_id)?;
-            forward(state, mail).await?;
+            queue_host_mail(state, mail)?;
             Ok(pi_js_compat::js_json!({"ok":true}))
         }
         _ => Err(io::Error::other("Unknown project mailbox request")),
@@ -98,6 +98,21 @@ pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<
     Ok(entries)
 }
 
+// A host socket has a bounded reply time. Acknowledge storage, not worker readiness or RPC completion.
+fn queue_host_mail(state: &ServerState, mail: Mail) -> io::Result<()> {
+    let id = &mail.recipient_session_id;
+    if !live_project_main(state, id) {
+        let saved = crate::cli::server_worker::saved_project(id).map_err(io::Error::other)?;
+        if saved.is_none()
+            || !crate::cli::server_daemon::idle_unloaded_main(state, id)
+                .map_err(|error| io::Error::other(error.to_utf8_lossy()))?
+        {
+            return Err(recipient_missing());
+        }
+    }
+    enqueue(control_db_path().map_err(io::Error::other)?, "host", mail, None)
+}
+
 fn authenticate_sender(state: &ServerState, peer: UCred, id: &JsString) -> io::Result<()> {
     let pid = peer
         .pid()
@@ -115,21 +130,13 @@ fn authenticate_sender(state: &ServerState, peer: UCred, id: &JsString) -> io::R
 }
 
 pub(super) async fn forward(state: &ServerState, mail: Mail) -> io::Result<()> {
-    let _activity = crate::cli::server_daemon::lock_session_activity().await;
-    let id = &mail.recipient_session_id;
-    let target = state.workers.lock().expect("workers lock").get(id).cloned();
-    let Some(target) = target else {
-        if crate::cli::server_worker::saved_project(id)
-            .map_err(io::Error::other)?
-            .is_none()
-            || !crate::cli::server_daemon::idle_unloaded_main(state, id)
-                .map_err(|error| io::Error::other(error.to_utf8_lossy()))?
-        {
-            return Err(recipient_missing());
-        }
-        // The idle sweep wakes the project and its inbox drains the durable host row.
-        return enqueue(control_db_path().map_err(io::Error::other)?, "host", mail, None);
-    };
+    let target = state
+        .workers
+        .lock()
+        .expect("workers lock")
+        .get(&mail.recipient_session_id)
+        .cloned()
+        .ok_or_else(recipient_missing)?;
     {
         let worker = target.lock().expect("worker lock");
         if !worker.project_worker || !live_main(&worker, &mail.recipient_session_id) {
