@@ -413,8 +413,10 @@ impl LinkRequestHandler {
             return true;
         }
         let grantor = frame.get("grantorHostId").and_then(JsValue::as_string);
-        (command == "store_remote_grant" || command == "check_remote_computer_use")
-            && grantor == Some(&self.spoke_host_id)
+        matches!(
+            command.to_utf8_lossy().as_str(),
+            "store_remote_grant" | "check_remote_computer_use" | "check_remote_authsudo"
+        ) && grantor == Some(&self.spoke_host_id)
     }
 
     fn deny(&self, frame: &JsObject) {
@@ -448,5 +450,24 @@ impl LinkRequestHandler {
         {
             hub.remove_client(&hub_client);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn spoke_link_allows_authsudo_grant_queries_from_its_spoke() {
+        let state = crate::cli::server_daemon::test_mailbox_state();
+        *state.hub.lock().unwrap() = Some(crate::cli::server_hub::ServerHub::new("hub".into()));
+        let handler = LinkRequestHandler::new(&state, "issuer".into(), Arc::new(|_| {})).unwrap();
+        let frame = pi_js_compat::js_json::parse_lossless(
+            r#"{"type":"check_remote_authsudo","id":"auth","hostId":"issuer","sessionId":"root","grantorHostId":"issuer"}"#,
+        )
+        .unwrap()
+        .into_object()
+        .unwrap();
+        assert!(handler.allows(&frame));
     }
 }

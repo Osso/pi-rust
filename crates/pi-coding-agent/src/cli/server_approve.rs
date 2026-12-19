@@ -356,12 +356,20 @@ async fn attested_session(
     if authsudo && attested["status"] == "known" {
         let local = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
         let root = attested["rootRef"].as_str().unwrap_or_default();
-        let allowed_root = attested["state"] == "active"
-            && (root.starts_with(&format!("{local}/"))
-                || origin_authsudo_granted(approver.hub.as_ref(), &local, root).await);
-        if !allowed_root {
+        let reason = if attested["state"] != "active" {
+            Some("attested session is not active")
+        } else if root.starts_with(&format!("{local}/")) {
+            None
+        } else if origin_authsudo_granted(approver.hub.as_ref(), &local, root).await {
+            None
+        } else {
+            Some("home host does not report an authsudo grant for the active main root")
+        };
+        if let Some(reason) = reason {
             eprintln!(
-                "pi server: refused authsudo approval for root {root}: not active or no authsudo grant on its home host"
+                "pi server: refused authsudo approval for root {root} (session {}, state {}): {reason}",
+                attested["sessionId"].as_str().unwrap_or("-"),
+                attested["state"].as_str().unwrap_or("-")
             );
             return Err(json!({"status":"error"}));
         }
@@ -387,6 +395,7 @@ async fn origin_authsudo_granted(
         return false;
     };
     let Some(hub) = hub else {
+        eprintln!("pi server: authsudo grant check for {root_ref}: this server has no hub link");
         return false;
     };
     let frame = JsObject::from([
@@ -399,8 +408,18 @@ async fn origin_authsudo_granted(
         eprintln!("pi server: authsudo grant check for {root_ref} timed out");
         return false;
     };
-    reply.get("success") == Some(&JsValue::Bool(true))
-        && reply.get("data").and_then(|data| data.get("enabled")) == Some(&JsValue::Bool(true))
+    if reply.get("success") != Some(&JsValue::Bool(true)) {
+        eprintln!(
+            "pi server: authsudo grant check for {root_ref} failed: {}",
+            pi_js_compat::js_json::stringify_lossless(&reply)
+        );
+        return false;
+    }
+    if reply.get("data").and_then(|data| data.get("enabled")) != Some(&JsValue::Bool(true)) {
+        eprintln!("pi server: authsudo grant check for {root_ref}: home host reports grant off");
+        return false;
+    }
+    true
 }
 
 fn register(
