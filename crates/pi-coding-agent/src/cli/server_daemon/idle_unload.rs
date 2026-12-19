@@ -5,7 +5,6 @@ use std::io::{BufRead, BufReader};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use indexmap::IndexMap;
 use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless};
 use tokio::sync::watch;
 
@@ -232,7 +231,13 @@ async fn unload_idle_sessions(
             continue;
         };
         seen.insert(id.clone());
-        let reason = match idle_candidate(&worker, &keep_open, &active_agents, &db, &path) {
+        let reason = match idle_candidate(
+            &worker,
+            keep_open.contains(&path),
+            active_agents.contains_key(&path),
+            &db,
+            &path,
+        ) {
             Ok(None) => None,
             Ok(Some(reason)) => Some(reason.to_owned()),
             Err(error) => Some(format!("metadata_error: {}", encode_node_utf8(&error))),
@@ -260,40 +265,15 @@ async fn unload_idle_sessions(
         if now.duration_since(since) < timeout {
             continue;
         }
-        if let Err(reason) = still_idle(&worker, &path, &id, &db).await {
-            record_idle_defer(idle_reasons, &id, &reason);
-            idle_since.remove(&id);
-            continue;
-        }
         idle_since.remove(&id);
         let _guard = WAKE_LOCK.lock().await;
         if find_worker(state, &id).is_none_or(|current| !Arc::ptr_eq(&current, &worker)) {
             continue;
         }
-        if let Err(reason) = still_idle(&worker, &path, &id, &db).await {
+        if let Err(reason) = stop_if_idle(state, &worker, &path, &id, &db).await {
             record_idle_defer(idle_reasons, &id, &reason);
             continue;
         }
-        if let Err(error) =
-            write_session_stop_reason(db.clone(), path.clone(), id.clone(), SESSION_STOP_REASON_IDLE_UNLOAD)
-        {
-            eprintln!(
-                "pi server: recording idle unload for session {} failed: {}",
-                encode_node_utf8(&id),
-                encode_node_utf8(error.message())
-            );
-            continue;
-        }
-        if let Err(error) = crate::cli::server_worker::end_worker(&worker, state).await {
-            let _ = clear_session_stop_reason(db.clone(), Some(path.clone()), id.clone());
-            eprintln!(
-                "pi server: unloading idle session {} failed: {}",
-                encode_node_utf8(&id),
-                encode_node_utf8(&error)
-            );
-            continue;
-        }
-        eprintln!("pi server: unloaded idle session {}", encode_node_utf8(&id));
         idle_reasons.remove(&id);
         (state.publish_updates)();
     }
@@ -305,8 +285,8 @@ async fn unload_idle_sessions(
 /// turns, pending commands, dialogs, sub-agents, detached jobs or keep-open flag.
 fn idle_candidate(
     worker: &SharedWorker,
-    keep_open: &HashSet<JsString>,
-    active_agents: &IndexMap<JsString, Vec<JsValue>>,
+    keep_open: bool,
+    active_agents: bool,
     db: &JsString,
     path: &JsString,
 ) -> Result<Option<&'static str>, JsString> {
@@ -336,7 +316,7 @@ fn idle_candidate(
             return Ok(Some("active_agents"));
         }
     }
-    if keep_open.contains(path) {
+    if keep_open {
         return Ok(Some("keep_open"));
     }
     if project_worker {
@@ -355,7 +335,7 @@ fn idle_candidate(
     if active_goal(metadata.goal_json.as_ref()) {
         return Ok(Some("active_goal"));
     }
-    if active_agents.contains_key(path) {
+    if active_agents {
         return Ok(Some("active_agents"));
     }
     Ok(None)
@@ -381,53 +361,41 @@ fn record_idle_defer(idle_reasons: &mut HashMap<JsString, String>, id: &JsString
     }
 }
 
-/// Checks the transcript-backed loop state only when the idle timer expires.
-async fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &JsString) -> Result<(), String> {
-    let (alive, busy, project_worker, project_goal_active, project_agents_active) = {
-        let worker = worker.lock().expect("worker state lock");
-        (
-            worker.child.is_some() && worker.stdin.is_some(),
-            worker.turn.busy
-                || !worker.clients.is_empty()
-                || !worker.pending.is_empty()
-                || !worker.direct_questions.is_empty()
-                || !worker.pending_dialogs.is_empty(),
-            worker.project_worker,
-            worker.project_goal_active,
-            !worker.project_agents.is_empty(),
-        )
-    };
-    if !alive {
-        return Err("worker_gone".into());
-    }
-    if busy {
-        return Err("turn_or_client_busy".into());
-    }
-    if read_session_capability(db.clone(), SessionCapability::KeepOpen, path.clone()).unwrap_or(true) {
-        return Err("keep_open".into());
-    }
-    if project_worker {
-        if project_goal_active {
-            return Err("active_goal".into());
+async fn stop_if_idle(
+    state: &ServerState,
+    worker: &SharedWorker,
+    path: &JsString,
+    id: &JsString,
+    db: &JsString,
+) -> Result<(), String> {
+    still_idle(worker, path, id, db)?;
+    write_session_stop_reason(db, path, id, SESSION_STOP_REASON_IDLE_UNLOAD)
+        .map_err(|error| format!("recording idle unload: {error}"))?;
+    if let Err(error) = crate::cli::server_worker::end_worker(worker, state).await {
+        if let Err(clear) = clear_session_stop_reason(db, Some(path.clone()), id) {
+            return Err(format!(
+                "unload: {}; clearing reason: {clear}",
+                encode_node_utf8(&error)
+            ));
         }
-        if project_agents_active {
-            return Err("active_agents".into());
-        }
-    } else {
-        if read_session_metadata(db.clone(), path.clone())
-            .ok()
-            .flatten()
-            .is_some_and(|metadata| active_goal(metadata.goal_json.as_ref()))
-        {
-            return Err("active_goal".into());
-        }
-        if read_active_session_agents(db, std::slice::from_ref(path))
-            .map(|agents| agents.contains_key(path))
-            .unwrap_or(true)
-        {
-            return Err("active_agents".into());
-        }
+        return Err(format!("unload: {}", encode_node_utf8(&error)));
     }
+    eprintln!("pi server: unloaded idle session {}", encode_node_utf8(id));
+    Ok(())
+}
+
+/// Re-read the same blockers under the activity lock before stopping a worker.
+fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &JsString) -> Result<(), String> {
+    let keep = read_session_capability(db, SessionCapability::KeepOpen, path)
+        .map_err(|error| format!("keep-open lookup: {error}"))?;
+    let agents =
+        read_active_session_agents(db, std::slice::from_ref(path)).map_err(|error| format!("agent lookup: {error}"))?;
+    if let Some(reason) = idle_candidate(worker, keep, agents.contains_key(path), db, path)
+        .map_err(|error| format!("metadata lookup: {}", encode_node_utf8(&error)))?
+    {
+        return Err(reason.into());
+    }
+    let project_worker = worker.lock().expect("worker state lock").project_worker;
     if has_main_mail(db, id, project_worker).map_err(|error| format!("mailbox lookup: {}", encode_node_utf8(&error)))? {
         return Err("pending_mailbox".into());
     }
