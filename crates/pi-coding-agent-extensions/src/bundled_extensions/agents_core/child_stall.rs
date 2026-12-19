@@ -1,0 +1,183 @@
+//! One inactivity timer per running child turn. A warning is ordinary parent mail.
+use super::mailbox_runtime::{ContactParentParams, contact_parent};
+use crate::core::extensions::*;
+use crate::core::multi_agent_store::MultiAgentStore;
+use crate::core::session_control_db::parse_remote_agent_ref;
+use pi_ai::types::AssistantMessageEvent;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use tokio::sync::watch;
+use tokio::time::{Duration, Instant, sleep_until};
+
+const SILENCE: Duration = Duration::from_secs(10 * 60);
+
+struct Progress {
+    at: Instant,
+    activity: String,
+    // A missing deadline denotes an intentional wait, until that particular call ends.
+    waits: HashMap<String, Option<Instant>>,
+}
+
+impl Progress {
+    fn deadline(&self) -> Option<Instant> {
+        self.waits
+            .values()
+            .try_fold(self.at + SILENCE, |due, wait| Some(due.max((*wait)?)))
+    }
+
+    fn tool_started(&mut self, event: ToolExecutionStartEvent) {
+        let name = event.tool_name.as_str();
+        if matches!(name, "wait_agent" | "ask_questions" | "ask_secret" | "ask_supervisor") {
+            self.waits.insert(event.tool_call_id, None);
+        } else if name == "bash"
+            && let Some(seconds) = event.args.get("timeout").and_then(|value| value.as_f64())
+            && let Ok(timeout) = Duration::try_from_secs_f64(seconds)
+            && let Some(end) = Instant::now().checked_add(timeout)
+        {
+            self.waits.insert(event.tool_call_id, Some(end));
+        }
+        self.activity = format!("started {name}");
+    }
+}
+
+#[derive(Clone, Default)]
+struct Monitor(Arc<Mutex<Option<watch::Sender<Progress>>>>);
+
+impl Monitor {
+    fn hook<E: Send + 'static>(
+        &self,
+        change: impl Fn(&mut Option<watch::Sender<Progress>>, E, ExtensionContext) -> Result<(), HandlerError>
+        + Send
+        + Sync
+        + 'static,
+    ) -> impl Handler<E, ()> {
+        let monitor = self.clone();
+        move |event, ctx| {
+            let result = change(&mut monitor.0.lock().expect("child progress"), event, ctx);
+            Box::pin(std::future::ready(result.map(|()| None))) as BoxFuture<'static, _>
+        }
+    }
+
+    fn progress<E: Send + 'static>(&self, record: fn(&mut Progress, E) -> bool) -> impl Handler<E, ()> {
+        self.hook(move |active, event, _| {
+            if let Some(tx) = active {
+                tx.send_if_modified(|state| {
+                    if !record(state, event) {
+                        return false;
+                    }
+                    state.at = Instant::now();
+                    true
+                });
+            }
+            Ok(())
+        })
+    }
+}
+
+fn child_name(ctx: &ExtensionContext, store: &MultiAgentStore) -> Result<Option<String>, HandlerError> {
+    if let Some(id) = ctx.multi_agent_agent_id()? {
+        return Ok(Some(store.get_agent(&id).map_or_else(
+            || id.to_utf8_lossy(),
+            |agent| format!("{} ({})", agent.display_name.to_utf8_lossy(), id.to_utf8_lossy()),
+        )));
+    }
+    let parent = ctx
+        .session_manager()?
+        .get_header()
+        .and_then(|header| header.parent_session().cloned());
+    Ok(parent.and_then(|reference| parse_remote_agent_ref(&reference.to_utf8_lossy()).map(|r| r.agent.to_owned())))
+}
+
+pub(super) fn register(pi: &ExtensionApi, store: Arc<MultiAgentStore>) -> Result<(), HandlerError> {
+    let monitor = Monitor::default();
+    pi.on_agent_start(monitor.hook(move |active, _, ctx| {
+        let Some(name) = child_name(&ctx, &store)? else {
+            return Ok(());
+        };
+        let (tx, rx) = watch::channel(Progress {
+            at: Instant::now(),
+            activity: "turn started".into(),
+            waits: HashMap::new(),
+        });
+        *active = Some(tx);
+        tokio::spawn(watch_turn(rx, store.clone(), ctx, name));
+        Ok(())
+    }))?;
+    pi.on_agent_end(monitor.hook(|active, _, _| {
+        *active = None;
+        Ok(())
+    }))?;
+    pi.on_session_shutdown(monitor.hook(|active, _, _| {
+        *active = None;
+        Ok(())
+    }))?;
+    pi.on_model_request_start(monitor.progress(|state, _| {
+        state.activity = "model request started".into();
+        true
+    }))?;
+    pi.on_message_update(
+        monitor.progress(|state, event: MessageUpdateEvent| match event.assistant_message_event {
+            AssistantMessageEvent::TextDelta { delta, .. }
+            | AssistantMessageEvent::ThinkingDelta { delta, .. }
+            | AssistantMessageEvent::ToolCallDelta { delta, .. }
+                if !delta.is_empty() =>
+            {
+                state.activity = "model output".into();
+                true
+            }
+            _ => false,
+        }),
+    )?;
+    pi.on_tool_execution_start(monitor.progress(|state, event| {
+        state.tool_started(event);
+        true
+    }))?;
+    pi.on_tool_execution_update(monitor.progress(|state, event: ToolExecutionUpdateEvent| {
+        state.activity = format!("{} update", event.tool_name);
+        true
+    }))?;
+    pi.on_tool_execution_end(monitor.progress(|state, event: ToolExecutionEndEvent| {
+        state.waits.remove(&event.tool_call_id);
+        state.activity = format!("{} finished", event.tool_name);
+        true
+    }))?;
+    Ok(())
+}
+
+async fn watch_turn(
+    mut rx: watch::Receiver<Progress>,
+    store: Arc<MultiAgentStore>,
+    ctx: ExtensionContext,
+    name: String,
+) {
+    loop {
+        let due = rx.borrow_and_update().deadline();
+        if let Some(deadline) = due {
+            tokio::select! {
+                biased;
+                result = rx.changed() => { if result.is_err() { return; } continue; }
+                () = sleep_until(deadline) => {}
+            }
+            let state = rx.borrow();
+            let minutes = state.at.elapsed().as_secs() / 60;
+            let params = ContactParentParams {
+                message: format!("Possible stall: {name} made no progress for {minutes} minutes. Last activity: {}. No model output or tool activity since then. The child is still running.", state.activity).into(),
+                file_refs: None, thread_id: None,
+            };
+            match contact_parent(&store, &params, Some(&ctx)) {
+                Ok(sent) if sent.is_error == Some(true) => {
+                    eprintln!("Child stall warning failed for {name}: {:?}", sent.content)
+                }
+                Err(error) => eprintln!(
+                    "Child stall warning failed for {name}: {}",
+                    error.message.to_utf8_lossy()
+                ),
+                Ok(_) => {}
+            }
+        }
+        // A blocked wait or an already reported episode needs a new event, not another timer.
+        if rx.changed().await.is_err() {
+            return;
+        }
+    }
+}

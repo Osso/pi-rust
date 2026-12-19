@@ -14,6 +14,12 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 - [x] Steering queued before `wait_agent` starts listening (for example while the assistant message that calls it streams) still wakes the wait, until the next supervisor model request delivers it; coordination wakes are not kept.
 - [x] Prefer terminal/coordination input over a simultaneous deadline wake (terminal tested; coordination shares the same pre-timeout check in `wait_runtime.rs`).
 
+## Child inactivity warning
+
+- During an active child turn, send the direct parent one mailbox warning after 10 minutes without progress. It wakes `wait_agent` through normal coordination. Include the child, elapsed minutes and last activity, not the content of model output or tool arguments.
+- Model request starts, nonempty streamed output and tool starts, updates and finishes reset the timer. New progress permits another warning. Intentional waits and an unexpired explicit Bash timeout suppress warnings. End monitoring on turn end or shutdown.
+- Do not cancel, restart or steer the child. The parent's 25-minute wait deadline is independent.
+
 ## How it works
 
 - [Agents-core traceability](../porting/traceability/agents-core.md)

@@ -9,6 +9,7 @@ pub mod agent_name_tool;
 mod attach_session_lookup;
 pub mod child_report;
 pub mod child_response;
+mod child_stall;
 pub mod control_runtime;
 pub mod descendant_settlement;
 pub mod dispatch_runtime;

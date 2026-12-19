@@ -1,0 +1,55 @@
+use super::*;
+use pi_coding_agent::core::session_control_db::{
+    RuntimeMailboxAddress, RuntimeMailboxMessageKind, register_runtime_mailbox_listener,
+};
+use std::time::Duration;
+
+#[tokio::test(start_paused = true)]
+async fn child_inactivity_warning_wakes_parent_wait_agents() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let (parent_handles, _parent_runner, parent_ctx) = wait_slice_fixture(&test, &store, None).await;
+    let (_child_handles, child_runner, _child_ctx) = wait_slice_fixture(&test, &store, Some("child".into())).await;
+    let parent = RuntimeMailboxAddress {
+        session_id: test.session_id.clone(),
+        agent_id: None,
+    };
+    register_runtime_mailbox_listener(
+        &test.control_db_path,
+        &parent,
+        std::process::id(),
+        Some(&test.session_path),
+        Default::default(),
+    )
+    .expect("register parent mailbox listener");
+
+    emit_event(&child_runner, json!({"type":"agent_start"})).await;
+    emit_event(&child_runner, json!({"type":"model_request_start"})).await;
+    let waiting = wait_agents(&store, &parent_handles, None, Some(&parent_ctx));
+    tokio::pin!(waiting);
+    tokio::select! {
+        biased;
+        _ = &mut waiting => panic!("parent wait returned before the child stalled"),
+        () = std::future::ready(()) => {}
+    }
+    tokio::task::yield_now().await;
+    tokio::time::advance(Duration::from_secs(600)).await;
+    let result = tokio::time::timeout(Duration::from_secs(5), waiting)
+        .await
+        .expect("the inactivity warning should wake the parent wait")
+        .expect("parent wait should succeed");
+
+    let prompt = text(&result);
+    assert!(prompt.contains("no progress"), "{prompt:?}");
+    let rows = list_runtime_mailbox_messages(&test.control_db_path).expect("read runtime mailbox");
+    let [warning] = rows.as_slice() else {
+        panic!("expected one inactivity warning, got {rows:?}");
+    };
+    assert_eq!(warning.kind, RuntimeMailboxMessageKind::ParentRequest);
+    let details = result.details.expect("coordination delivery details");
+    assert_eq!(
+        details["runtimeMailboxDelivery"]["messages"][0]["id"],
+        json!(warning.id)
+    );
+}

@@ -589,6 +589,76 @@ async fn wait_slice_resets_on_session_start() {
     waiting.await.unwrap();
 }
 
+async fn advance_child_clock(seconds: u64) {
+    tokio::task::yield_now().await;
+    tokio::time::advance(std::time::Duration::from_secs(seconds)).await;
+    tokio::task::yield_now().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn child_stall_warns_once_and_rearms_on_progress() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let (_, runner, _ctx) = wait_slice_fixture(&test, &store, Some("child".into())).await;
+    let mail = || list_runtime_mailbox_messages(&test.control_db_path).unwrap();
+    emit_event(&runner, json!({"type":"agent_start"})).await;
+    emit_event(&runner, json!({"type":"model_request_start"})).await;
+    advance_child_clock(599).await;
+    assert!(mail().is_empty());
+    advance_child_clock(1).await;
+    let rows = mail();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].sender.agent_id, Some("child".into()));
+    assert!(rows[0].body.to_utf8_lossy().contains("10 minutes"));
+    advance_child_clock(610).await;
+    assert_eq!(mail().len(), 1);
+    emit_event(
+        &runner,
+        json!({"type":"tool_execution_start","toolName":"read","toolCallId":"t","args":{"path":"x"}}),
+    )
+    .await;
+    advance_child_clock(590).await;
+    emit_event(&runner, json!({"type":"tool_execution_update","toolName":"read","toolCallId":"t","args":{"path":"x"},"partialResult":{"content":[]}})).await;
+    advance_child_clock(599).await;
+    assert_eq!(mail().len(), 1);
+    advance_child_clock(1).await;
+    assert_eq!(mail().len(), 2);
+    assert!(mail()[1].body.to_utf8_lossy().contains("read"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn child_stall_respects_waits_timeout_and_turn_end() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let (_, runner, _ctx) = wait_slice_fixture(&test, &store, Some("child".into())).await;
+    let count = || list_runtime_mailbox_messages(&test.control_db_path).unwrap().len();
+    emit_event(&runner, json!({"type":"agent_start"})).await;
+    emit_event(
+        &runner,
+        json!({"type":"tool_execution_start","toolName":"ask_questions","toolCallId":"q","args":{"blocking":true}}),
+    )
+    .await;
+    advance_child_clock(900).await;
+    assert_eq!(count(), 0);
+    emit_event(&runner, json!({"type":"tool_execution_end","toolName":"ask_questions","toolCallId":"q","result":{"content":[]},"isError":false})).await;
+    advance_child_clock(300).await;
+    emit_event(&runner, json!({"type":"tool_execution_start","toolName":"bash","toolCallId":"b","args":{"command":"sleep 850","timeout":900}})).await;
+    advance_child_clock(899).await;
+    assert_eq!(count(), 0);
+    advance_child_clock(1).await;
+    assert_eq!(count(), 1);
+    emit_event(
+        &runner,
+        json!({"type":"tool_execution_end","toolName":"bash","toolCallId":"b","result":{"content":[]},"isError":true}),
+    )
+    .await;
+    emit_event(&runner, json!({"type":"agent_end","messages":[]})).await;
+    advance_child_clock(601).await;
+    assert_eq!(count(), 1);
+}
+
 #[tokio::test]
 async fn wait_slice_ignores_child_runtime_lifecycle_events() {
     let test = test_dir();

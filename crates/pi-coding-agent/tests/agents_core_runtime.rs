@@ -203,6 +203,9 @@ mod part_5;
 #[path = "agents_core_runtime/part_6.rs"]
 mod part_6;
 
+#[path = "agents_core_runtime/stall_wake.rs"]
+mod stall_wake;
+
 #[path = "agents_core_runtime/network_access.rs"]
 mod network_access;
 
