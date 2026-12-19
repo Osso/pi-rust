@@ -72,7 +72,6 @@ pub(super) fn dispatch_command(frame: JsObject, client: SharedClient, state: &Ar
 
 /// Runs one frame locally or forwards it to a linked spoke.
 pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, state: &ServerState) {
-    ensure_default_server_control_grant();
     let mut context = CommandContext {
         frame: &frame,
         client: &client,
@@ -111,20 +110,6 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     if let Err(error) = dispatch_local(&mut context).await {
         context.fail("server_error", error);
     }
-}
-
-fn ensure_default_server_control_grant() {
-    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    ONCE.get_or_init(|| {
-        let result =
-            control_db_path().and_then(crate::core::server_control_defaults::ensure_default_server_control_grant);
-        if let Err(error) = result {
-            eprintln!(
-                "pi server: default server control grant: {}",
-                encode_node_utf8(error.message())
-            );
-        }
-    });
 }
 
 fn is_authsudo_request(frame: &JsObject) -> bool {

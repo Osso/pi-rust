@@ -83,9 +83,9 @@ pub(super) fn target(state: &ServerState, payload: &JsValue) -> io::Result<JsVal
     let id = payload["sessionId"]
         .as_string()
         .ok_or_else(|| io::Error::other("Missing recipient session"))?;
-    Ok(JsValue::Bool(
-        crate::cli::server_daemon::wakeable_main(state, id).unwrap_or(false),
-    ))
+    let wakeable =
+        crate::cli::server_daemon::wakeable_main(state, id).map_err(|error| io::Error::other(error.to_utf8_lossy()))?;
+    Ok(JsValue::Bool(wakeable))
 }
 
 pub(super) async fn send(
@@ -120,7 +120,12 @@ pub(super) async fn send(
         enqueue(db, project, mail, None)?;
     } else if live_project_main(state, id) {
         host::forward(state, mail).await?;
-    } else if crate::cli::server_daemon::idle_unloaded_main(state, id).unwrap_or(false) {
+    } else {
+        let unloaded = crate::cli::server_daemon::idle_unloaded_main(state, id)
+            .map_err(|error| io::Error::other(error.to_utf8_lossy()))?;
+        if !unloaded {
+            return Err(recipient_missing());
+        }
         let db = control_db_path().map_err(io::Error::other)?;
         let recipient = id.clone();
         enqueue(db, project, mail, None)?;
@@ -130,8 +135,6 @@ pub(super) async fn send(
                 recipient.to_utf8_lossy()
             );
         }
-    } else {
-        return Err(recipient_missing());
     }
     Ok(JsValue::Null)
 }

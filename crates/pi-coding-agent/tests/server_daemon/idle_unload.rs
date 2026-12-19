@@ -362,9 +362,7 @@ async fn pending_supervisor_request_wakes_unloaded_supervisor() {
 
 #[tokio::test]
 async fn unloaded_marker_clears_on_wake_stop_archive_and_delete() {
-    use pi_coding_agent::core::session_control_db::{
-        SESSION_STOP_REASON_IDLE_UNLOAD, list_idle_unloaded_session_paths, write_session_stop_reason,
-    };
+    use pi_coding_agent::core::session_control_db::list_idle_unloaded_session_paths;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = start_fixture_with_idle(&fixture, 400).await;
@@ -430,10 +428,22 @@ async fn unloaded_marker_clears_on_wake_stop_archive_and_delete() {
             .contains(&path_b)
     );
 
+    assert_stop_clears_unloaded_marker(&fixture, &mut client).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+async fn assert_stop_clears_unloaded_marker(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+) {
+    use pi_coding_agent::core::session_control_db::{
+        SESSION_STOP_REASON_IDLE_UNLOAD, list_idle_unloaded_session_paths, write_session_stop_reason,
+    };
     fixture.seed_ended_session("idle-marker-c");
     let started = daemon_data(
         daemon_request(
-            &mut client,
+            client,
             json!({"id":"resume-marker-c","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":"idle-marker-c"}),
         )
         .await,
@@ -449,7 +459,7 @@ async fn unloaded_marker_clears_on_wake_stop_archive_and_delete() {
     .unwrap();
     daemon_data(
         daemon_request(
-            &mut client,
+            client,
             json!({"id":"stop-marker-c","type":"stop_session","sessionId":"idle-marker-c","runtimeInstanceId":started["runtimeInstanceId"]}),
         )
         .await,
@@ -460,15 +470,12 @@ async fn unloaded_marker_clears_on_wake_stop_archive_and_delete() {
             .contains(&path_c)
     );
     assert!(
-        session_summary(&mut client, "idle-marker-c")
+        session_summary(client, "idle-marker-c")
             .await
             .unwrap()
             .get("unloaded")
             .is_none()
     );
-
-    drop(client);
-    fixture.stop(&mut server).await;
 }
 
 async fn handle_requests_until_target_wakes(

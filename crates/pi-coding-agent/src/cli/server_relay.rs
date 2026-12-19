@@ -33,7 +33,7 @@ impl RelaySessions for ServerState {
     }
 
     fn can_wake_main(&self, id: &JsString) -> Result<bool, ControlDbError> {
-        Ok(super::server_daemon::idle_unloaded_main(self, id).unwrap_or(false))
+        super::server_daemon::idle_unloaded_main(self, id).map_err(ControlDbError::new)
     }
 }
 

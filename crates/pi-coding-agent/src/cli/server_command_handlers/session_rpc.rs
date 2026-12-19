@@ -10,6 +10,7 @@ pub(super) struct SessionRpcRequest {
 }
 
 pub(super) async fn handle_session_rpc(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
     let Some(request) = validate_session_rpc(context)? else {
         return Ok(());
     };

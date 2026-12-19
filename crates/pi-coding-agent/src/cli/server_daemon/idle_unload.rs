@@ -67,8 +67,17 @@ async fn wake_pending_mailbox_sessions(state: &Arc<ServerState>, attempts: &mut 
         if find_worker(state, &id).is_some() {
             continue;
         }
-        if !idle_unloaded_main(state, &id).unwrap_or(false) {
-            continue;
+        match idle_unloaded_main(state, &id) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(error) => {
+                eprintln!(
+                    "pi server: checking mailbox wake for session {} failed: {}",
+                    encode_node_utf8(&id),
+                    encode_node_utf8(&error)
+                );
+                continue;
+            }
         }
         if attempts.get(&id).is_some_and(|at| now.duration_since(*at) < WAKE_RETRY) {
             continue;
@@ -89,11 +98,30 @@ async fn wake_supervisor_for_requests(state: &Arc<ServerState>, attempts: &mut H
     let Ok(Some(id)) = crate::cli::server_worker::supervisor_session_id() else {
         return;
     };
-    if find_worker(state, &id).is_some() || !has_pending_supervisor_requests(db).unwrap_or(false) {
+    if find_worker(state, &id).is_some() {
         return;
     }
-    if !wakeable_main(state, &id).unwrap_or(false) {
-        return;
+    match has_pending_supervisor_requests(db) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => {
+            eprintln!(
+                "pi server: checking pending Supervisor requests failed: {}",
+                encode_node_utf8(error.message())
+            );
+            return;
+        }
+    }
+    match wakeable_main(state, &id) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(error) => {
+            eprintln!(
+                "pi server: checking Supervisor wakeability failed: {}",
+                encode_node_utf8(&error)
+            );
+            return;
+        }
     }
     let now = Instant::now();
     if attempts.get(&id).is_some_and(|at| now.duration_since(*at) < WAKE_RETRY) {

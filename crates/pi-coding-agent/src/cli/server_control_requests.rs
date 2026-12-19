@@ -36,28 +36,42 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
         context.fail("invalid_request", "sessionId is required");
         return Ok(());
     };
-    let live_worker = find_worker(context.state, &session_id);
-    let response = if live_worker.is_some() {
+    let live_response = {
         let _activity = crate::cli::server_daemon::lock_session_activity().await;
-        let Some(worker) = find_worker(context.state, &session_id) else {
-            context.fail("not_managed", "Session is not owned by this server");
-            return Ok(());
-        };
-        if worker.lock().expect("worker state lock").tool_session {
-            context.fail("not_managed", "Tool sessions do not take control commands");
-            return Ok(());
+        if let Some(worker) = find_worker(context.state, &session_id) {
+            if worker.lock().expect("worker state lock").tool_session {
+                context.fail("not_managed", "Tool sessions do not take control commands");
+                return Ok(());
+            }
+            Some(send_prompt_to_worker(&worker, message.clone()).await?)
+        } else {
+            None
         }
-        send_prompt_to_worker(&worker, message).await?
+    };
+    let response = if let Some(response) = live_response {
+        response
     } else {
         match crate::cli::server_daemon::idle_unloaded_main(context.state, &session_id) {
             Ok(true) => match crate::cli::server_daemon::ensure_session_loaded(context.state, &session_id).await {
                 Ok(worker) => send_prompt_to_worker(&worker, message).await?,
-                Err(_) => {
+                Err(error) => {
+                    eprintln!(
+                        "pi server: waking {} for message failed: {error:?}",
+                        session_id.to_utf8_lossy()
+                    );
                     context.fail("not_managed", "Session is not owned by this server");
                     return Ok(());
                 }
             },
-            _ => {
+            Ok(false) => {
+                context.fail("not_managed", "Session is not owned by this server");
+                return Ok(());
+            }
+            Err(error) => {
+                eprintln!(
+                    "pi server: checking wake for {} failed: {error:?}",
+                    session_id.to_utf8_lossy()
+                );
                 context.fail("not_managed", "Session is not owned by this server");
                 return Ok(());
             }

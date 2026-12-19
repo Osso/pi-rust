@@ -27,10 +27,8 @@ pub(super) async fn route(params: &SendAgentMessageParams, ctx: &ExtensionContex
         let known = rpc
             .request("mailbox_target", json!({"sessionId": id}))
             .await
-            .ok()
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false);
-        return Ok(known);
+            .map_err(HandlerError::new)?;
+        return Ok(matches!(known.as_bool(), Some(true)));
     }
     Ok(false)
 }

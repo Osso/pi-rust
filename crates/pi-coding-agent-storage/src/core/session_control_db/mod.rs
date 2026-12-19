@@ -33,7 +33,7 @@ pub use session_roots::{
 };
 pub use stop_reason::{
     SESSION_STOP_REASON_IDLE_UNLOAD, clear_session_stop_reason, list_idle_unloaded_session_ids,
-    list_idle_unloaded_session_paths, seed_idle_unloaded_stop_reason, write_session_stop_reason,
+    list_idle_unloaded_session_paths, write_session_stop_reason,
 };
 mod user_questions;
 

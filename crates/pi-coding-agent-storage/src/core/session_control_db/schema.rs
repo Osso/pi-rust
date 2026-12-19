@@ -361,10 +361,6 @@ fn create_session_capability_tables(db: &Connection) -> Result<(), ControlDbErro
             session_id TEXT NOT NULL,
             reason TEXT NOT NULL,
             updated_at TEXT NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS session_stop_reason_seeded (
-            session_id TEXT PRIMARY KEY,
-            seeded_at TEXT NOT NULL
         );",
     )?;
     Ok(())
