@@ -48,7 +48,6 @@ pub(super) async fn register_ready_worker(
             .map_err(|error| error.message().clone())?;
     }
     if project {
-        validate_project_file(&worker.lock().expect("worker state lock").cwd, path.as_ref())?;
         // Project sessions are server-managed too, so their detached runners are visible
         // to attestation and local network enforcement like ordinary workers.
         if let Some(path) = path.as_ref() {
@@ -198,6 +197,7 @@ pub(super) async fn verify_worker_start(
     let response = rpc_command_until_exit(worker, rpc_command_frame("get_state")).await?;
     let (session_id, session_path) = read_worker_start_state(&response, resume_session_id)?;
     if worker.lock().expect("worker state lock").project_worker {
+        validate_project_file(&worker.lock().expect("worker state lock").cwd, session_path.as_ref())?;
         rpc_command(worker, rpc_command_frame("get_agents")).await?;
     }
     worker.lock().expect("worker state lock").session_path = session_path;

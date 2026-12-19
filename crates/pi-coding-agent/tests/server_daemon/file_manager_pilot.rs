@@ -51,6 +51,12 @@ if sys.argv[4] == 'busy-restore':
 finished = False
 for line in sys.stdin:
     req = json.loads(line)
+    if req['type'] == 'get_state':
+        gate = pathlib.Path(__file__).with_name('pause-readiness')
+        if gate.exists():
+            gate.with_name('waiting').touch()
+        while gate.exists():
+            time.sleep(0.02)
     if req['type'] == 'receive_project_mail':
         pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
     managed = sys.argv[4] == 'managed-summary'
@@ -791,6 +797,85 @@ async fn unload_restored_project(fixture: &RealDaemonFixture) -> (tokio::process
     .await
     .expect("idle project session unloaded");
     (server, client)
+}
+
+async fn wait_for_project_update(client: &mut Client, field: &str, expected: Value) {
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        daemon_event(client, |event| {
+            assert_ne!(event["type"], "session_removed", "{event}");
+            event["type"] == "session_updated" && event["session"][field] == expected
+        }),
+    )
+    .await
+    .expect("project update while subscribed");
+}
+
+async fn send_with_delayed_readiness(fixture: &RealDaemonFixture, request: &Value) -> Client {
+    std::fs::write(fixture.path("pause-readiness"), "").unwrap();
+    let mut sender = tokio::io::BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    sender
+        .get_mut()
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !fixture.path("waiting").exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("worker is waiting to report state");
+    sender
+}
+
+async fn assert_project_stays_listed(fixture: &RealDaemonFixture, client: &mut Client, request: Value) {
+    let before = listed(client).await;
+    assert_eq!(before.len(), 1);
+    let mut sender = send_with_delayed_readiness(fixture, &request).await;
+    let list = json!({"id":"during","type":"list_sessions"});
+    let (response, updates) = daemon_request_with_session_updates(client, list).await;
+    let mut loading = before[0].clone();
+    loading["loading"] = json!(true);
+    assert_eq!(daemon_data(response)["sessions"], json!([loading]), "{updates:?}");
+    assert!(updates.iter().all(|event| event["type"] != "session_removed"));
+    if !updates.iter().any(|event| event["session"]["loading"] == true) {
+        wait_for_project_update(client, "loading", json!(true)).await;
+    }
+    std::fs::remove_file(fixture.path("pause-readiness")).unwrap();
+    daemon_data(daemon_response(&mut sender, &request["id"]).await);
+    wait_for_project_update(client, "status", json!("running")).await;
+    let after = listed(client).await;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0]["sessionId"], "pilot");
+    assert_eq!(after[0]["status"], "running");
+    assert!(after[0].get("loading").is_none());
+    assert!(after[0].get("unloaded").is_none());
+}
+
+#[tokio::test]
+async fn project_stays_listed_during_resume() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let start = json!({"id":"start","type":"start_session","cwd":ROOT,"name":"File Manager"});
+    let first = daemon_data(daemon_request(&mut client, start).await);
+    stop(&mut client, &first["session"]).await;
+    let resume = json!({"id":"resume","type":"start_session","cwd":ROOT,"resumeSessionId":"pilot"});
+    assert_project_stays_listed(&fixture, &mut client, resume).await;
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn project_stays_listed_during_message_wake() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = unload_restored_project(&fixture).await;
+    let wake = json!({"id":"wake","type":"send_session_message","sessionId":"pilot","message":"wake project"});
+    assert_project_stays_listed(&fixture, &mut client, wake).await;
+    fixture.stop(&mut server).await;
 }
 
 #[tokio::test]

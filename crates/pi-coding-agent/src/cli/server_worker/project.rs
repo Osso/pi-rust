@@ -233,7 +233,7 @@ pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(),
                 summary.insert((*field).into(), JsValue::Bool(true));
             }
         }
-        if idle_unloaded.contains(&path) {
+        if !summary.contains_key("runtimeInstanceId") && idle_unloaded.contains(&path) {
             summary.insert("unloaded".into(), JsValue::Bool(true));
         }
     }
@@ -244,12 +244,23 @@ pub(super) fn append_project_workers(
     workers: &IndexMap<JsString, SharedWorker>,
     summaries: &mut Vec<JsObject>,
 ) -> Result<(), ControlDbError> {
+    let mut projects = workers
+        .keys()
+        .filter_map(|id| project_summary_for(workers, id).map(|row| (id.clone(), row)))
+        .collect::<IndexMap<_, _>>();
+    for mut saved in saved_project_summaries()? {
+        let Some(id) = saved.get("sessionId").and_then(JsValue::as_string).cloned() else {
+            continue;
+        };
+        // A resume reserves the ID before the worker can supply a live summary.
+        projects.entry(id.clone()).or_insert_with(|| {
+            if workers.contains_key(&id) {
+                saved.insert("loading".into(), JsValue::Bool(true));
+            }
+            saved
+        });
+    }
     let start = summaries.len();
-    summaries.extend(workers.keys().filter_map(|id| project_summary_for(workers, id)));
-    summaries.extend(saved_project_summaries()?.into_iter().filter(|s| {
-        s.get("sessionId")
-            .and_then(JsValue::as_string)
-            .is_some_and(|id| !workers.contains_key(id))
-    }));
+    summaries.extend(projects.into_values());
     mark_project_permissions(&mut summaries[start..])
 }
