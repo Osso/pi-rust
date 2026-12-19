@@ -16,8 +16,8 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 
 ## Child inactivity warning
 
-- During an active child turn, send the direct parent one mailbox warning after 10 minutes without progress. It wakes `wait_agent` through normal coordination. Include the child, elapsed minutes and last activity, not the content of model output or tool arguments.
-- Model request starts, nonempty streamed output and tool starts, updates and finishes reset the timer. New progress permits another warning. Intentional waits and an unexpired explicit Bash timeout suppress warnings. End monitoring on turn end or shutdown.
+- During an active child turn, send the direct parent one mailbox warning per period of inactivity of 10 minutes or more. It wakes `wait_agent` through normal coordination. Include the child, elapsed minutes and last activity, not the content of model output or tool arguments.
+- Model request starts, nonempty streamed text, thinking or tool-call output, and tool starts, updates and finishes reset the timer. New progress permits another warning. Suppress warnings while `wait_agent`, `ask_questions`, `ask_secret` or `ask_supervisor` is active. For an active Bash call with an explicit timeout, warn only when both the timeout has expired and at least 10 minutes have passed since the last progress. End monitoring on turn end or shutdown.
 - Do not cancel, restart or steer the child. The parent's 25-minute wait deadline is independent.
 
 ## How it works
@@ -29,6 +29,7 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/runtime.rs` — shared latest request timestamp.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/registration.rs` — supervisor model/session/agent hooks.
 - `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/wait_runtime.rs` — captured deadline, timer and poll checks.
+- `crates/pi-coding-agent-extensions/src/bundled_extensions/agents_core/child_stall.rs` — child turn inactivity monitor and parent mailbox warning.
 - `crates/pi-coding-agent-tools/src/core/extensions/types.rs`, `runner.rs` — model request start/end event API and dispatch.
 - `crates/pi-coding-agent-core/src/core/agent_session.rs` — forwards real model request events to extension runner.
 
@@ -40,6 +41,12 @@ Frozen `extensions/agents-core/src/runtime.ts:196,2126-2295,3157-3168` bounds fo
 - `tests/agents_core_runtime.rs::wait_slice_ignores_child_runtime_lifecycle_events` — child-runtime model_request_start, session_start and agent_end leave the timestamp alone.
 - `wait_runtime.rs::early_steering_tests` — steering announced before the wait registers wakes it; steering cleared by the next model request, and coordination, do not wake a later wait.
 - `tests/agent_session_extension_events.rs::every_model_request_reaches_extensions_before_agent_end` — real AgentSession with faux provider forwards both model requests of a tool turn, then agent_end.
+
+Child inactivity tests under `crates/pi-coding-agent/tests/agents_core_runtime/`:
+
+- `part_6.rs::child_stall_warns_once_and_rearms_on_progress` — warns at 10 minutes, does not repeat without progress, and warns again 10 minutes after a tool update.
+- `part_6.rs::child_stall_respects_waits_timeout_and_turn_end` — suppresses warnings during `ask_questions` and until the explicit Bash timeout expires; sends no further warning after turn end.
+- `stall_wake.rs::child_inactivity_warning_wakes_parent_wait_agents` — the warning wakes the parent's active wait and is delivered as parent-request mail.
 
 ## Out of scope
 

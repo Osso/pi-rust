@@ -25,6 +25,20 @@ impl Progress {
             .try_fold(self.at + SILENCE, |due, wait| Some(due.max((*wait)?)))
     }
 
+    fn warning(&self, name: &str) -> ContactParentParams {
+        let minutes = self.at.elapsed().as_secs() / 60;
+        let activity = &self.activity;
+        let message = format!(
+            "Possible stall: {name} made no progress for {minutes} minutes. \
+            Last activity: {activity}. No model output or tool activity since then. The child is still running."
+        );
+        ContactParentParams {
+            message: message.into(),
+            file_refs: None,
+            thread_id: None,
+        }
+    }
+
     fn tool_started(&mut self, event: ToolExecutionStartEvent) {
         let name = event.tool_name.as_str();
         if matches!(name, "wait_agent" | "ask_questions" | "ask_secret" | "ask_supervisor") {
@@ -50,7 +64,7 @@ impl Monitor {
         + Send
         + Sync
         + 'static,
-    ) -> impl Handler<E, ()> {
+    ) -> impl Handler<E, ()> + 'static {
         let monitor = self.clone();
         move |event, ctx| {
             let result = change(&mut monitor.0.lock().expect("child progress"), event, ctx);
@@ -58,7 +72,7 @@ impl Monitor {
         }
     }
 
-    fn progress<E: Send + 'static>(&self, record: fn(&mut Progress, E) -> bool) -> impl Handler<E, ()> {
+    fn progress<E: Send + 'static>(&self, record: fn(&mut Progress, E) -> bool) -> impl Handler<E, ()> + 'static {
         self.hook(move |active, event, _| {
             if let Some(tx) = active {
                 tx.send_if_modified(|state| {
@@ -144,6 +158,14 @@ pub(super) fn register(pi: &ExtensionApi, store: Arc<MultiAgentStore>) -> Result
     Ok(())
 }
 
+fn send_warning(store: &Arc<MultiAgentStore>, ctx: &ExtensionContext, warning: ContactParentParams) {
+    match contact_parent(store, &warning, Some(ctx)) {
+        Ok(sent) if sent.is_error == Some(true) => eprintln!("Child stall warning failed: {:?}", sent.content),
+        Err(error) => eprintln!("Child stall warning failed: {}", error.message.to_utf8_lossy()),
+        Ok(_) => {}
+    }
+}
+
 async fn watch_turn(
     mut rx: watch::Receiver<Progress>,
     store: Arc<MultiAgentStore>,
@@ -158,22 +180,14 @@ async fn watch_turn(
                 result = rx.changed() => { if result.is_err() { return; } continue; }
                 () = sleep_until(deadline) => {}
             }
-            let state = rx.borrow();
-            let minutes = state.at.elapsed().as_secs() / 60;
-            let params = ContactParentParams {
-                message: format!("Possible stall: {name} made no progress for {minutes} minutes. Last activity: {}. No model output or tool activity since then. The child is still running.", state.activity).into(),
-                file_refs: None, thread_id: None,
-            };
-            match contact_parent(&store, &params, Some(&ctx)) {
-                Ok(sent) if sent.is_error == Some(true) => {
-                    eprintln!("Child stall warning failed for {name}: {:?}", sent.content)
+            let warning = {
+                let state = rx.borrow();
+                if state.has_changed() {
+                    continue;
                 }
-                Err(error) => eprintln!(
-                    "Child stall warning failed for {name}: {}",
-                    error.message.to_utf8_lossy()
-                ),
-                Ok(_) => {}
-            }
+                state.warning(&name)
+            };
+            send_warning(&store, &ctx, warning);
         }
         // A blocked wait or an already reported episode needs a new event, not another timer.
         if rx.changed().await.is_err() {
