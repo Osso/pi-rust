@@ -238,14 +238,8 @@ async fn unload_idle_sessions(
         if now.duration_since(since) < timeout {
             continue;
         }
-        if !still_idle(&worker, &path, &id, &db).await {
-            if idle_reasons.get(&id).is_none_or(|reason| reason != "still_idle_check") {
-                eprintln!(
-                    "pi server: idle unload deferred for session {}: still_idle check failed",
-                    encode_node_utf8(&id)
-                );
-                idle_reasons.insert(id.clone(), "still_idle_check".to_owned());
-            }
+        if let Err(reason) = still_idle(&worker, &path, &id, &db).await {
+            record_idle_defer(idle_reasons, &id, &reason);
             idle_since.remove(&id);
             continue;
         }
@@ -254,14 +248,8 @@ async fn unload_idle_sessions(
         if find_worker(state, &id).is_none_or(|current| !Arc::ptr_eq(&current, &worker)) {
             continue;
         }
-        if !still_idle(&worker, &path, &id, &db).await {
-            if idle_reasons.get(&id).is_none_or(|reason| reason != "still_idle_check") {
-                eprintln!(
-                    "pi server: idle unload deferred for session {}: still_idle check failed",
-                    encode_node_utf8(&id)
-                );
-                idle_reasons.insert(id.clone(), "still_idle_check".to_owned());
-            }
+        if let Err(reason) = still_idle(&worker, &path, &id, &db).await {
+            record_idle_defer(idle_reasons, &id, &reason);
             continue;
         }
         if let Err(error) =
@@ -360,8 +348,19 @@ fn loop_transcript_path(path: &JsString, project_worker: bool) -> Result<JsStrin
     crate::cli::server_worker::host_project_file(&project, path)
 }
 
+fn record_idle_defer(idle_reasons: &mut HashMap<JsString, String>, id: &JsString, reason: &str) {
+    if idle_reasons.get(id).is_none_or(|seen| seen != reason) {
+        eprintln!(
+            "pi server: idle unload deferred for session {}: {}",
+            encode_node_utf8(id),
+            reason
+        );
+        idle_reasons.insert(id.clone(), reason.to_owned());
+    }
+}
+
 /// Checks the transcript-backed loop state only when the idle timer expires.
-async fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &JsString) -> bool {
+async fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &JsString) -> Result<(), String> {
     let (alive, busy, project_worker, project_goal_active, project_agents_active) = {
         let worker = worker.lock().expect("worker state lock");
         (
@@ -376,15 +375,21 @@ async fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &
             !worker.project_agents.is_empty(),
         )
     };
-    if !alive || busy {
-        return false;
+    if !alive {
+        return Err("worker_gone".into());
+    }
+    if busy {
+        return Err("turn_or_client_busy".into());
     }
     if read_session_capability(db.clone(), SessionCapability::KeepOpen, path.clone()).unwrap_or(true) {
-        return false;
+        return Err("keep_open".into());
     }
     if project_worker {
-        if project_goal_active || project_agents_active {
-            return false;
+        if project_goal_active {
+            return Err("active_goal".into());
+        }
+        if project_agents_active {
+            return Err("active_agents".into());
         }
     } else {
         if read_session_metadata(db.clone(), path.clone())
@@ -392,33 +397,29 @@ async fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &
             .flatten()
             .is_some_and(|metadata| active_goal(metadata.goal_json.as_ref()))
         {
-            return false;
+            return Err("active_goal".into());
         }
         if read_active_session_agents(db, std::slice::from_ref(path))
             .map(|agents| agents.contains_key(path))
             .unwrap_or(true)
         {
-            return false;
+            return Err("active_agents".into());
         }
     }
     if list_pending_runtime_mailbox_session_ids(db)
         .map(|ids| ids.contains(id))
         .unwrap_or(true)
     {
-        return false;
+        return Err("pending_mailbox".into());
     }
     let loop_path = match loop_transcript_path(path, project_worker) {
         Ok(path) => path,
-        Err(error) => {
-            eprintln!(
-                "pi server: idle unload loop path for session {} failed: {}",
-                encode_node_utf8(id),
-                encode_node_utf8(&error)
-            );
-            return false;
-        }
+        Err(error) => return Err(format!("loop_path: {}", encode_node_utf8(&error))),
     };
-    !session_has_active_loop(&loop_path, id)
+    if session_has_active_loop(&loop_path, id) {
+        return Err("active_loop".into());
+    }
+    Ok(())
 }
 
 fn active_goal(goal_json: Option<&JsString>) -> bool {
