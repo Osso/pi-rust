@@ -32,7 +32,7 @@ pub(super) async fn request(state: &ServerState, peer: UCred, value: JsValue) ->
 pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<Vec<SessionDirectoryEntry>> {
     let supervisor = supervisor_session_id().map_err(io::Error::other)?;
     let workers = state.workers.lock().expect("workers lock");
-    Ok(workers
+    let mut entries: Vec<SessionDirectoryEntry> = workers
         .iter()
         .filter_map(|(id, worker)| {
             let worker = worker.lock().expect("worker lock");
@@ -56,9 +56,44 @@ pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<
                 agent_generation: 0,
                 checked_generation: None,
                 eligible_to_receive: true,
+                unloaded: None,
             })
         })
-        .collect())
+        .collect();
+    let saved = crate::cli::server_worker::saved_project_summaries().map_err(io::Error::other)?;
+    for row in saved {
+        if row.get("unloaded") != Some(&JsValue::Bool(true)) {
+            continue;
+        }
+        let Some(id) = row.get("sessionId").and_then(JsValue::as_string) else {
+            continue;
+        };
+        if workers.contains_key(id) {
+            continue;
+        }
+        let Some(session_path) = row.get("sessionPath").and_then(JsValue::as_string).cloned() else {
+            continue;
+        };
+        entries.push(SessionDirectoryEntry {
+            session_id: id.clone(),
+            session_path,
+            pid: None,
+            status: SessionLiveStatus::Ended,
+            started_at: String::new(),
+            last_active_at: None,
+            name: row.get("name").and_then(JsValue::as_string).cloned(),
+            goal: None,
+            cwd: row.get("cwd").and_then(JsValue::as_string).cloned(),
+            last_checked_at: None,
+            check_status: SessionCheckStatus::Dead,
+            check_latency_ms: None,
+            agent_generation: 0,
+            checked_generation: None,
+            eligible_to_receive: false,
+            unloaded: Some(true),
+        });
+    }
+    Ok(entries)
 }
 
 fn authenticate_sender(state: &ServerState, peer: UCred, id: &JsString) -> io::Result<()> {

@@ -184,7 +184,7 @@ pub(crate) fn saved_project(id: &JsString) -> Result<Option<JsObject>, ControlDb
 }
 
 // A saved project without a worker can resume after a stop or a failed crash restart.
-fn saved_project_summaries() -> Result<Vec<JsObject>, ControlDbError> {
+pub(crate) fn saved_project_summaries() -> Result<Vec<JsObject>, ControlDbError> {
     let records = crate::cli::server_restore::saved_sessions().map_err(ControlDbError::new)?;
     Ok(records
         .into_iter()

@@ -453,6 +453,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         project_inbox: None,
         request_queue: None,
         project_model: None,
+        project_goal_active: false,
         project_agents: Default::default(),
         remote_tool_grant_hash: None,
         spawn_error: false,

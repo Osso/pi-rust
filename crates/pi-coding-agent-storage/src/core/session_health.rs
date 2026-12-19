@@ -98,6 +98,8 @@ pub struct SessionDirectoryEntry {
     pub agent_generation: u64,
     pub checked_generation: Option<u64>,
     pub eligible_to_receive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unloaded: Option<bool>,
 }
 
 pub fn empty_session_health(session_id: impl Into<JsString>, now_iso: &str) -> SessionHealthRecord {

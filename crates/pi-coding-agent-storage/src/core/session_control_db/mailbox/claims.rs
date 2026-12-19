@@ -448,7 +448,8 @@ pub fn read_pending_relay_text(
         let mut pending = Vec::new();
         for row in rows {
             let data = JsValue::Object(parse_canonical_mailbox_payload(&row)?);
-            if !is_relay_main_text(&data) && !super::is_relay_parent_request(&data) {
+            let project_mail = row.session_path.starts_with("project-mail:");
+            if !project_mail && !is_relay_main_text(&data) && !super::is_relay_parent_request(&data) {
                 continue;
             }
             let mail = runtime_mailbox_message_from_canonical_row(&row, data.as_object().expect("mail object"))?;
