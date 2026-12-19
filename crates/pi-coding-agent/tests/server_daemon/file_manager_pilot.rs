@@ -750,9 +750,7 @@ fn queue_unrelated_mail(fixture: &RealDaemonFixture, id: &str) {
     }
 }
 
-#[tokio::test]
-async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
-    let fixture = RealDaemonFixture::new();
+async fn unload_restored_project(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
     fixture.set_server_settings(json!({"fileManagerPilot":true}));
     let root = fixture.path("srv/file-manager");
     let mapping = fixture.path("projects");
@@ -775,11 +773,10 @@ async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
     let saved =
         json!([{"cwd":format!("{ROOT}/busy-restore"),"projectFile":format!("{ROOT}/.pi/pilot.jsonl"),"sessionId":id}]);
     std::fs::write(fixture.path("agent/server-sessions.json"), saved.to_string()).unwrap();
-    queue_unrelated_mail(&fixture, id);
-    let (mut server, mut client) = launch(&fixture, &mut command).await;
-    wait_for_daemon_log(&fixture, "idle unload blocked for session pilot: turn_busy", 1).await;
+    let (server, mut client) = launch(fixture, &mut command).await;
+    wait_for_daemon_log(fixture, "idle unload blocked for session pilot: turn_busy", 1).await;
     std::fs::write(fixture.path("settle"), "").unwrap();
-    wait_for_daemon_log(&fixture, "idle unload timer started for session pilot", 1).await;
+    wait_for_daemon_log(fixture, "idle unload timer started for session pilot", 1).await;
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Some(row) = listed(&mut client).await.into_iter().find(|row| row["sessionId"] == id)
@@ -793,6 +790,15 @@ async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
     })
     .await
     .expect("idle project session unloaded");
+    (server, client)
+}
+
+#[tokio::test]
+async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
+    let fixture = RealDaemonFixture::new();
+    queue_unrelated_mail(&fixture, "pilot");
+    let id = "pilot";
+    let (mut server, mut client) = unload_restored_project(&fixture).await;
     tokio::time::sleep(Duration::from_millis(1100)).await;
     assert_eq!(listed(&mut client).await[0]["unloaded"], true);
     assert!(!fixture.path("received").exists());
@@ -816,6 +822,44 @@ async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
     })
     .await
     .expect("woken project session running");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn host_main_mailbox_socket_wakes_idle_unloaded_project_main() {
+    let fixture = RealDaemonFixture::new();
+    let id = "pilot";
+    let (mut server, mut client) = unload_restored_project(&fixture).await;
+    let host = start_daemon_session(&fixture, &mut client).await;
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"attach","type":"attach_session","sessionId":host["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+    let send = json!({
+        "id":"send","type":"session_rpc","sessionId":host["sessionId"],
+        "runtimeInstanceId":host["runtimeInstanceId"],
+        "command":{"type":"call_tool","toolName":"send_agent_message",
+            "params":{"toAgentId":"main","toSessionId":id,"body":"hello idle project"}}
+    });
+    let result = daemon_data(daemon_request(&mut client, send).await);
+    let tool = &result["response"]["data"]["result"];
+    assert_eq!(result["response"]["success"], true, "{result}");
+    assert_ne!(tool["isError"], true, "{result}");
+    assert_eq!(tool["content"][0]["text"], "Sent message to session pilot.", "{result}");
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !fixture.path("received").exists() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("woken project main receives host mail");
+    let received = std::fs::read_to_string(fixture.path("received")).unwrap();
+    assert!(received.contains("hello idle project"), "{received}");
+    assert!(received.contains(host["sessionId"].as_str().unwrap()), "{received}");
     drop(client);
     fixture.stop(&mut server).await;
 }

@@ -1,4 +1,4 @@
-//! Host tools consult the live registry, not archived pre-move session rows.
+//! Host tools address live or idle-unloaded project mains.
 use super::*;
 use crate::cli::server_worker::rpc_command;
 use crate::core::session_health::{SessionCheckStatus, SessionDirectoryEntry, SessionLiveStatus};
@@ -115,13 +115,21 @@ fn authenticate_sender(state: &ServerState, peer: UCred, id: &JsString) -> io::R
 }
 
 pub(super) async fn forward(state: &ServerState, mail: Mail) -> io::Result<()> {
-    let target = state
-        .workers
-        .lock()
-        .expect("workers lock")
-        .get(&mail.recipient_session_id)
-        .cloned()
-        .ok_or_else(recipient_missing)?;
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
+    let id = &mail.recipient_session_id;
+    let target = state.workers.lock().expect("workers lock").get(id).cloned();
+    let Some(target) = target else {
+        if crate::cli::server_worker::saved_project(id)
+            .map_err(io::Error::other)?
+            .is_none()
+            || !crate::cli::server_daemon::idle_unloaded_main(state, id)
+                .map_err(|error| io::Error::other(error.to_utf8_lossy()))?
+        {
+            return Err(recipient_missing());
+        }
+        // The idle sweep wakes the project and its inbox drains the durable host row.
+        return enqueue(control_db_path().map_err(io::Error::other)?, "host", mail, None);
+    };
     {
         let worker = target.lock().expect("worker lock");
         if !worker.project_worker || !live_main(&worker, &mail.recipient_session_id) {
