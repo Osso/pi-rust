@@ -36,27 +36,33 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
         context.fail("invalid_request", "sessionId is required");
         return Ok(());
     };
-    let worker = match find_worker(context.state, &session_id) {
-        Some(worker) => {
-            if worker.lock().expect("worker state lock").tool_session {
-                context.fail("not_managed", "Tool sessions do not take control commands");
-                return Ok(());
-            }
-            worker
+    let live_worker = find_worker(context.state, &session_id);
+    let response = if live_worker.is_some() {
+        let _activity = crate::cli::server_daemon::lock_session_activity().await;
+        let Some(worker) = find_worker(context.state, &session_id) else {
+            context.fail("not_managed", "Session is not owned by this server");
+            return Ok(());
+        };
+        if worker.lock().expect("worker state lock").tool_session {
+            context.fail("not_managed", "Tool sessions do not take control commands");
+            return Ok(());
         }
-        None => match crate::cli::server_daemon::ensure_session_loaded(context.state, &session_id).await {
-            Ok(worker) => worker,
-            Err(_) => {
+        send_prompt_to_worker(&worker, message).await?
+    } else {
+        match crate::cli::server_daemon::idle_unloaded_main(context.state, &session_id) {
+            Ok(true) => match crate::cli::server_daemon::ensure_session_loaded(context.state, &session_id).await {
+                Ok(worker) => send_prompt_to_worker(&worker, message).await?,
+                Err(_) => {
+                    context.fail("not_managed", "Session is not owned by this server");
+                    return Ok(());
+                }
+            },
+            _ => {
                 context.fail("not_managed", "Session is not owned by this server");
                 return Ok(());
             }
-        },
+        }
     };
-    let mut prompt = JsObject::new();
-    prompt.insert("type".into(), JsValue::String("prompt".into()));
-    prompt.insert("message".into(), JsValue::String(message));
-    prompt.insert("streamingBehavior".into(), JsValue::String("followUp".into()));
-    let response = rpc_command(&worker, prompt).await?;
     if response.get("success").and_then(JsValue::as_bool) != Some(true) {
         let error = response.get("error").and_then(JsValue::as_string).cloned();
         context.fail(
@@ -67,6 +73,14 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
     }
     context.respond(JsValue::object([("sessionId", JsValue::String(session_id))]));
     Ok(())
+}
+
+async fn send_prompt_to_worker(worker: &SharedWorker, message: JsString) -> Result<JsValue, JsString> {
+    let mut prompt = JsObject::new();
+    prompt.insert("type".into(), JsValue::String("prompt".into()));
+    prompt.insert("message".into(), JsValue::String(message));
+    prompt.insert("streamingBehavior".into(), JsValue::String("followUp".into()));
+    rpc_command(worker, prompt).await
 }
 
 /// Stops the worker cleanly and reopens its session. A clean stop is not a crash, so repeated

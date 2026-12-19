@@ -556,6 +556,21 @@ fn has_supervisor_recovery_work(db: &Connection, now_iso: &str) -> Result<bool, 
         .is_some())
 }
 
+/// Any Supervisor request waiting for a claim, including queued goal and question reviews.
+pub fn has_pending_supervisor_requests(control_db_path: impl Into<JsString>) -> Result<bool, ControlDbError> {
+    let control_db_path = control_db_path.into();
+    with_control_db(&control_db_path, |db| {
+        Ok(db
+            .query_row(
+                "SELECT 1 FROM supervisor_requests WHERE status = 'pending' LIMIT 1",
+                [],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some())
+    })
+}
+
 /// `hasPendingSupervisorApprovalRequest`.
 pub fn has_pending_supervisor_approval_request(control_db_path: impl Into<JsString>) -> Result<bool, ControlDbError> {
     let control_db_path = control_db_path.into();

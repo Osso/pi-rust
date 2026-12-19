@@ -79,6 +79,15 @@ pub(super) fn list(state: &ServerState) -> io::Result<JsValue> {
     js_json::to_value(&host::directory(state, true)?).map_err(io::Error::other)
 }
 
+pub(super) fn target(state: &ServerState, payload: &JsValue) -> io::Result<JsValue> {
+    let id = payload["sessionId"]
+        .as_string()
+        .ok_or_else(|| io::Error::other("Missing recipient session"))?;
+    Ok(JsValue::Bool(
+        crate::cli::server_daemon::wakeable_main(state, id).unwrap_or(false),
+    ))
+}
+
 pub(super) async fn send(
     state: &ServerState,
     sender: JsString,
@@ -109,8 +118,20 @@ pub(super) async fn send(
             return Err(recipient_missing());
         }
         enqueue(db, project, mail, None)?;
-    } else {
+    } else if live_project_main(state, id) {
         host::forward(state, mail).await?;
+    } else if crate::cli::server_daemon::idle_unloaded_main(state, id).unwrap_or(false) {
+        let db = control_db_path().map_err(io::Error::other)?;
+        let recipient = id.clone();
+        enqueue(db, project, mail, None)?;
+        if let Err(error) = crate::cli::server_daemon::ensure_session_loaded(state, &recipient).await {
+            eprintln!(
+                "Project mailbox: waking {} failed: {error:?}",
+                recipient.to_utf8_lossy()
+            );
+        }
+    } else {
+        return Err(recipient_missing());
     }
     Ok(JsValue::Null)
 }
@@ -146,6 +167,14 @@ fn host_main(state: &ServerState, id: &JsString) -> bool {
     workers.get(id).is_some_and(|worker| {
         let worker = worker.lock().expect("worker lock");
         !worker.project_worker && live_main(&worker, id)
+    })
+}
+
+fn live_project_main(state: &ServerState, id: &JsString) -> bool {
+    let workers = state.workers.lock().expect("workers lock");
+    workers.get(id).is_some_and(|worker| {
+        let worker = worker.lock().expect("worker lock");
+        worker.project_worker && live_main(&worker, id)
     })
 }
 

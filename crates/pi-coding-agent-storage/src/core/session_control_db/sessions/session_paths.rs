@@ -72,6 +72,7 @@ pub fn remove_sessions_metadata(
         &[
             "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
             "DELETE FROM session_network_access WHERE session_path = ?",
+            "DELETE FROM session_stop_reasons WHERE session_path = ?",
             "DELETE FROM session_metadata WHERE session_path = ?",
         ],
     )
@@ -80,6 +81,7 @@ pub fn remove_sessions_metadata(
 const DELETED_SESSION_PATH_ROWS: &[&str] = &[
     "DELETE FROM session_sandbox_profiles WHERE session_path = ?",
     "DELETE FROM session_network_access WHERE session_path = ?",
+    "DELETE FROM session_stop_reasons WHERE session_path = ?",
     "DELETE FROM session_metadata WHERE session_path = ?",
     "DELETE FROM multi_agent_agents WHERE session_path = ?",
     "DELETE FROM multi_agent_runtime_owners WHERE session_path = ?",
@@ -173,6 +175,7 @@ const RELOCATED_SESSION_PATH_TABLES: &[&str] = &[
     "session_metadata",
     "session_sandbox_profiles",
     "session_network_access",
+    "session_stop_reasons",
     "multi_agent_agents",
     "multi_agent_terminal_outbox",
     "multi_agent_mailbox_messages",

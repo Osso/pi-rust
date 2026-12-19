@@ -123,6 +123,10 @@ async fn idle_session_unloads_then_send_session_message_wakes_with_same_prompt_p
     );
     wait_session_ended(&mut client, &id).await;
 
+    assert_eq!(
+        session_summary(&mut client, &id).await.unwrap().get("unloaded"),
+        Some(&serde_json::Value::Bool(true))
+    );
     let sent = daemon_data(
         daemon_request(
             &mut client,
@@ -134,6 +138,10 @@ async fn idle_session_unloads_then_send_session_message_wakes_with_same_prompt_p
     let (stream, second_context) = provider.request().await;
     assert_eq!(count_user_text(&second_context, "wake prompt"), 1, "{second_context}");
     assert_eq!(system_prefix(&second_context), first_prefix);
+    assert_ne!(
+        session_summary(&mut client, &id).await.unwrap().get("unloaded"),
+        Some(&serde_json::Value::Bool(true))
+    );
     reply_with_tool(
         stream,
         "end-woken",
@@ -281,6 +289,184 @@ async fn keep_open_flag_prevents_unload_and_controls_are_local() {
         .await,
     );
     wait_session_ended(&mut client, &id).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn supervisor_default_keep_open_prevents_unload() {
+    let fixture = RealDaemonFixture::new();
+    let id = pi_coding_agent::core::session_control_db::DEFAULT_KEEP_OPEN_SESSION_ID;
+    fixture.seed_ended_session(id);
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 300).await;
+    start_resumed(&fixture, &mut client, id).await;
+    let listed = session_summary(&mut client, id).await.unwrap();
+    assert_eq!(listed["keepOpen"], true, "{listed}");
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let listed = session_summary(&mut client, id).await.unwrap();
+    assert_eq!(listed["owner"], "server", "{listed}");
+    assert!(listed.get("unloaded").is_none(), "{listed}");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn explicitly_ended_session_does_not_wake_on_message() {
+    let fixture = RealDaemonFixture::new();
+    fixture.seed_ended_session("explicit-ended");
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 300).await;
+    let reply = daemon_request(
+        &mut client,
+        json!({"id":"send-stopped","type":"send_session_message","sessionId":"explicit-ended","message":"do not wake"}),
+    )
+    .await;
+    assert_eq!(reply["success"], false, "{reply}");
+    assert_eq!(reply["error"]["code"], "not_managed", "{reply}");
+    let listed = session_summary(&mut client, "explicit-ended").await.unwrap();
+    assert_eq!(listed["status"], "ended", "{listed}");
+    assert_eq!(listed["owner"], "external", "{listed}");
+    assert!(listed.get("unloaded").is_none(), "{listed}");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn pending_supervisor_request_wakes_unloaded_supervisor() {
+    use pi_coding_agent::core::session_control_db::{
+        PostSupervisorRequestInput, SupervisorRequestKind, post_supervisor_request,
+    };
+    let fixture = RealDaemonFixture::new();
+    let _provider = MockProvider::start(&fixture).await;
+    fixture.seed_ended_session("supervisor-wake");
+    let settings_path = fixture.path("agent/settings.json");
+    let mut settings: serde_json::Value = serde_json::from_slice(&std::fs::read(&settings_path).unwrap()).unwrap();
+    settings["supervisor"] = json!({"sessionId":"supervisor-wake"});
+    std::fs::write(&settings_path, settings.to_string()).unwrap();
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 5000).await;
+    post_supervisor_request(
+        fixture.db(),
+        &PostSupervisorRequestInput {
+            sender_session_id: "sender".into(),
+            project_id: "demo".into(),
+            kind: SupervisorRequestKind::SupervisorAdvisory,
+            payload: pi_js_compat::js_json::JsObject::new(),
+            reply_to: None,
+            deadline_at: "2099-01-01T00:00:00.000Z".into(),
+        },
+    )
+    .unwrap();
+    wait_session_running(&mut client, "supervisor-wake").await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn unloaded_marker_clears_on_wake_stop_archive_and_delete() {
+    use pi_coding_agent::core::session_control_db::{
+        SESSION_STOP_REASON_IDLE_UNLOAD, list_idle_unloaded_session_paths, write_session_stop_reason,
+    };
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 400).await;
+
+    fixture.seed_ended_session("idle-marker-a");
+    start_resumed(&fixture, &mut client, "idle-marker-a").await;
+    wait_session_ended(&mut client, "idle-marker-a").await;
+    let listed = session_summary(&mut client, "idle-marker-a").await.unwrap();
+    assert_eq!(listed["unloaded"], true, "{listed}");
+    let path: pi_js_compat::js_json::JsString = listed["sessionPath"].as_str().unwrap().into();
+    assert!(list_idle_unloaded_session_paths(fixture.db()).unwrap().contains(&path));
+
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"wake-marker","type":"send_session_message","sessionId":"idle-marker-a","message":"wake marker"}),
+        )
+        .await,
+    );
+    let (stream, context) = provider.request().await;
+    assert!(context.to_string().contains("wake marker"), "{context}");
+    wait_session_running(&mut client, "idle-marker-a").await;
+    let running = session_summary(&mut client, "idle-marker-a").await.unwrap();
+    assert!(running.get("unloaded").is_none(), "{running}");
+    assert!(!list_idle_unloaded_session_paths(fixture.db()).unwrap().contains(&path));
+    reply_with_tool(
+        stream,
+        "end-marker-wake",
+        "end_turn",
+        json!({"reason":"woke"}),
+        Some("woke"),
+    )
+    .await;
+
+    wait_session_ended(&mut client, "idle-marker-a").await;
+    let unloaded_again = session_summary(&mut client, "idle-marker-a").await.unwrap();
+    assert_eq!(unloaded_again["unloaded"], true, "{unloaded_again}");
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"archive-marker","type":"archive_session","sessionId":"idle-marker-a"}),
+        )
+        .await,
+    );
+    assert!(!list_idle_unloaded_session_paths(fixture.db()).unwrap().contains(&path));
+
+    fixture.seed_ended_session("idle-marker-b");
+    start_resumed(&fixture, &mut client, "idle-marker-b").await;
+    wait_session_ended(&mut client, "idle-marker-b").await;
+    let listed_b = session_summary(&mut client, "idle-marker-b").await.unwrap();
+    assert_eq!(listed_b["unloaded"], true, "{listed_b}");
+    let path_b: pi_js_compat::js_json::JsString = listed_b["sessionPath"].as_str().unwrap().into();
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"delete-marker","type":"delete_session","sessionId":"idle-marker-b"}),
+        )
+        .await,
+    );
+    assert!(
+        !list_idle_unloaded_session_paths(fixture.db())
+            .unwrap()
+            .contains(&path_b)
+    );
+
+    fixture.seed_ended_session("idle-marker-c");
+    let started = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"resume-marker-c","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":"idle-marker-c"}),
+        )
+        .await,
+    )["session"]
+        .clone();
+    let path_c: pi_js_compat::js_json::JsString = started["sessionPath"].as_str().unwrap().into();
+    write_session_stop_reason(
+        fixture.db(),
+        path_c.clone(),
+        "idle-marker-c",
+        SESSION_STOP_REASON_IDLE_UNLOAD,
+    )
+    .unwrap();
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"stop-marker-c","type":"stop_session","sessionId":"idle-marker-c","runtimeInstanceId":started["runtimeInstanceId"]}),
+        )
+        .await,
+    );
+    assert!(
+        !list_idle_unloaded_session_paths(fixture.db())
+            .unwrap()
+            .contains(&path_c)
+    );
+    assert!(
+        session_summary(&mut client, "idle-marker-c")
+            .await
+            .unwrap()
+            .get("unloaded")
+            .is_none()
+    );
+
     drop(client);
     fixture.stop(&mut server).await;
 }

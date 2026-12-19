@@ -14,15 +14,17 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 ### Keep-open setting
 - [x] `keep_open` uses the shared per-session capability storage table `session_keep_open (session_path PRIMARY KEY, session_id, updated_at)`: a row means on, disabling deletes the row. It is additive and does not bump the schema version. Identity, relocation, removal, sub-agent, fork and managed-project rules match the other capability tables.
 - [x] `{"type":"set_keep_open","sessionId":"…","enabled":true|false}` and `{"type":"list_keep_open"}` follow the `set_computer_use`/`list_computer_use` command rules: local only, listed sessions only, boolean `enabled`, `session_updated` publication, restart persistence. `list_sessions` summaries carry `keepOpen: true` when the session's own row exists and omit the field otherwise.
-- [x] The default is off for all sessions. The configured Supervisor session is set on for each host where it exists.
+- [x] The default is off for all sessions. The configured Supervisor session is set on for each host where it exists; a one-time seed keeps it on across restarts and respects a later explicit disable.
+- [x] `list_sessions` summaries carry `unloaded: true` when the session's last stop reason is idle unload. The marker is derived from the persisted stop-reason table, cleared on explicit stop, archive or delete, and cleared when a worker runs the session again. It is omitted otherwise.
 
 ### Wake on message
-- [x] A pending local runtime-mailbox message (`send_agent_message`, including from another session) starts an unloaded resumable main session on the daemon and is delivered by its normal startup mailbox drain.
-- [x] Cross-host and federated relay mail to a known unloaded resumable main session is stored pending without a `unknown_session` or not-running notice; the daemon starts the session and the normal drain delivers the mail. Unknown or archived sessions keep the existing refusal or notice.
-- [x] `send_session_message` to an unloaded resumable main session starts it through the same server-internal resume path, then prompts it as a follow-up. Unknown or non-main sessions keep `not_managed`.
+- [x] A pending local runtime-mailbox message (`send_agent_message`, including from another session) starts an idle-unloaded resumable main session on the daemon and is delivered by its normal startup mailbox drain. An explicitly stopped or otherwise ended session does not wake.
+- [x] Cross-host and federated relay mail to a known idle-unloaded resumable main session is stored pending without a `unknown_session` or not-running notice; the daemon starts the session and the normal drain delivers the mail. Unknown, archived, explicitly stopped or otherwise ended sessions keep the existing refusal or notice.
+- [x] `send_session_message` to an idle-unloaded resumable main session starts it through the same server-internal resume path, then prompts it as a follow-up. Unknown, explicitly stopped or non-main sessions keep `not_managed`.
+- [x] A pending Supervisor request wakes the configured Supervisor session when no worker runs it, so the resident Supervisor request path works while the Supervisor is down.
 - [x] The wake path never calls the client-facing `start_session`/`resume_session` control surface, so senders need no `server_control` capability. The existing stop+resume path is used, including for project records marked `stopped:true` (wake looks them up through the saved project record).
 - [x] A woken session rebuilds the same recorded system prompt and tool definitions, so the provider cache prefix is byte-identical to the pre-unload request.
 
 ## Tests
-- `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs`: unload after idle, wake by `send_session_message` with identical system prompt and tools, no unload during a turn, attached client or active sub-agent, keep-open prevention and RPC, local `send_agent_message` wake, and cross-host `send_agent_message` wake.
+- `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs`: unload after idle, wake by `send_session_message` with identical system prompt and tools, no unload during a turn, attached client or active sub-agent, keep-open prevention and RPC, Supervisor default keep-open, `unloaded` marker and its clear paths, no wake for an explicitly ended session, pending Supervisor request wake, local `send_agent_message` wake, and cross-host `send_agent_message` wake.
 - Storage flag coverage is in `session_control_db::session_flags`.

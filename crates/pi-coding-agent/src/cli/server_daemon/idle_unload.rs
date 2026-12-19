@@ -14,8 +14,10 @@ use crate::cli::server_command_handlers::find_worker;
 use crate::cli::server_session_agents::read_active_session_agents;
 use crate::cli::server_worker::control_db_path;
 use crate::core::session_control_db::{
-    ResumeSessionMetadataOptions, SessionCapability, list_pending_runtime_mailbox_session_ids,
+    ResumeSessionMetadataOptions, SESSION_STOP_REASON_IDLE_UNLOAD, SessionCapability, clear_session_stop_reason,
+    has_pending_supervisor_requests, list_idle_unloaded_session_ids, list_pending_runtime_mailbox_session_ids,
     list_resume_session_metadata, list_session_capability, read_session_capability, read_session_metadata,
+    write_session_stop_reason,
 };
 
 const DEFAULT_IDLE_UNLOAD_MS: u64 = 5 * 60 * 1000;
@@ -23,6 +25,11 @@ const IDLE_TICK: Duration = Duration::from_millis(500);
 const WAKE_RETRY: Duration = Duration::from_secs(5);
 
 static WAKE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Serializes client attachment and prompt delivery with idle unload and wake.
+pub(crate) async fn lock_session_activity() -> tokio::sync::MutexGuard<'static, ()> {
+    WAKE_LOCK.lock().await
+}
 
 fn idle_unload_timeout() -> Duration {
     let millis = std::env::var("PI_SERVER_IDLE_UNLOAD_MS")
@@ -45,6 +52,7 @@ pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: wat
             _ = interval.tick() => {}
         }
         wake_pending_mailbox_sessions(&state, &mut wake_attempts).await;
+        wake_supervisor_for_requests(&state, &mut wake_attempts).await;
         unload_idle_sessions(&state, timeout, &mut idle_since).await;
     }
 }
@@ -59,7 +67,7 @@ async fn wake_pending_mailbox_sessions(state: &Arc<ServerState>, attempts: &mut 
         if find_worker(state, &id).is_some() {
             continue;
         }
-        if !wakeable_main(state, &id).unwrap_or(false) {
+        if !idle_unloaded_main(state, &id).unwrap_or(false) {
             continue;
         }
         if attempts.get(&id).is_some_and(|at| now.duration_since(*at) < WAKE_RETRY) {
@@ -73,6 +81,31 @@ async fn wake_pending_mailbox_sessions(state: &Arc<ServerState>, attempts: &mut 
                 encode_node_utf8(&error)
             );
         }
+    }
+}
+
+async fn wake_supervisor_for_requests(state: &Arc<ServerState>, attempts: &mut HashMap<JsString, Instant>) {
+    let Ok(db) = control_db_path() else { return };
+    let Ok(Some(id)) = crate::cli::server_worker::supervisor_session_id() else {
+        return;
+    };
+    if find_worker(state, &id).is_some() || !has_pending_supervisor_requests(db).unwrap_or(false) {
+        return;
+    }
+    if !wakeable_main(state, &id).unwrap_or(false) {
+        return;
+    }
+    let now = Instant::now();
+    if attempts.get(&id).is_some_and(|at| now.duration_since(*at) < WAKE_RETRY) {
+        return;
+    }
+    attempts.insert(id.clone(), now);
+    if let Err(error) = ensure_session_loaded(state, &id).await {
+        eprintln!(
+            "pi server: waking Supervisor session {} for requests failed: {}",
+            encode_node_utf8(&id),
+            encode_node_utf8(&error)
+        );
     }
 }
 
@@ -118,7 +151,21 @@ async fn unload_idle_sessions(
         if find_worker(state, &id).is_none_or(|current| !Arc::ptr_eq(&current, &worker)) {
             continue;
         }
+        if !still_idle(&worker, &path, &id, &db).await {
+            continue;
+        }
+        if let Err(error) =
+            write_session_stop_reason(db.clone(), path.clone(), id.clone(), SESSION_STOP_REASON_IDLE_UNLOAD)
+        {
+            eprintln!(
+                "pi server: recording idle unload for session {} failed: {}",
+                encode_node_utf8(&id),
+                encode_node_utf8(error.message())
+            );
+            continue;
+        }
         if let Err(error) = crate::cli::server_worker::end_worker(&worker, state).await {
+            let _ = clear_session_stop_reason(db.clone(), Some(path.clone()), id.clone());
             eprintln!(
                 "pi server: unloading idle session {} failed: {}",
                 encode_node_utf8(&id),
@@ -244,6 +291,18 @@ fn session_has_active_loop(path: &JsString, session_id: &JsString) -> bool {
         return false;
     };
     data.get("sessionId").and_then(JsValue::as_string) == Some(session_id)
+}
+
+/// Whether `id` names a resumable main session that was stopped by idle unload.
+pub(crate) fn idle_unloaded_main(state: &ServerState, id: &JsString) -> Result<bool, JsString> {
+    let db = control_db_path().map_err(|error| error.message().clone())?;
+    if !list_idle_unloaded_session_ids(db)
+        .map_err(|error| error.message().clone())?
+        .contains(id)
+    {
+        return Ok(false);
+    }
+    wakeable_main(state, id)
 }
 
 /// Whether `id` names an unloaded resumable main session that this daemon can start.

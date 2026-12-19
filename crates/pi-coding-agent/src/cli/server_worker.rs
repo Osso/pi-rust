@@ -19,8 +19,8 @@ use crate::cli::server_session_agents::read_active_session_agents;
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_control_db::{
     ControlDbError, ResumeSessionMetadataOptions, SessionCapability, SessionMetadata, get_control_db_path,
-    list_active_main_session_ids, list_active_session_metadata_by_id, list_resume_session_metadata,
-    list_session_capability,
+    list_active_main_session_ids, list_active_session_metadata_by_id, list_idle_unloaded_session_paths,
+    list_resume_session_metadata, list_session_capability,
 };
 use crate::core::session_directory::{SessionDirectoryOptions, list_sessions, read_session_directory_entry};
 use crate::core::session_health::{SessionDirectoryEntry, SessionLiveStatus};
@@ -179,6 +179,7 @@ fn summarize_entries(
         .map(|entry| entry.session_path.clone())
         .collect::<Vec<_>>();
     let agents = read_active_session_agents(control_db_path, &live_paths)?;
+    let idle_unloaded = list_idle_unloaded_session_paths(control_db_path.clone())?;
     let mut flags = Vec::new();
     for flag in SessionCapability::ALL {
         let paths = list_session_capability(control_db_path.clone(), flag)?
@@ -203,6 +204,12 @@ fn summarize_entries(
             }
             if supervisor_id == Some(&entry.session_id) {
                 summary.insert("supervisor".into(), JsValue::Bool(true));
+            }
+            if entry.status == SessionLiveStatus::Ended
+                && !owned.contains_key(&entry.session_id)
+                && idle_unloaded.contains(&entry.session_path)
+            {
+                summary.insert("unloaded".into(), JsValue::Bool(true));
             }
             summary
         })

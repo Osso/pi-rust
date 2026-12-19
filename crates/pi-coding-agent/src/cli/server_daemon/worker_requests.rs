@@ -176,6 +176,8 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
         "mailbox_list" => project_mailbox::list(state),
         #[cfg(target_os = "linux")]
         "mailbox_send" => project_mailbox::send(state, sender, &project, frame["payload"].clone()).await,
+        #[cfg(target_os = "linux")]
+        "mailbox_target" => project_mailbox::target(state, &frame["payload"]),
         _ => Err(io::Error::other(format!(
             "Unknown worker method from {project}/{}",
             sender.to_utf8_lossy()

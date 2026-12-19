@@ -75,7 +75,7 @@ use snapshot_text::{UpdateSnapshot, snapshot_entries};
 
 mod connections;
 mod idle_unload;
-pub(crate) use idle_unload::{ensure_session_loaded, wakeable_main};
+pub(crate) use idle_unload::{ensure_session_loaded, idle_unloaded_main, lock_session_activity, wakeable_main};
 #[cfg(target_os = "linux")]
 pub(crate) mod project_mailbox;
 #[cfg(target_os = "linux")]
@@ -183,11 +183,21 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let _control_db = crate::core::session_control_db::retain_control_db_connection(control_db.clone())
         .map_err(|error| error.message().clone())?;
     if let Err(error) = crate::core::session_control_db::seed_default_keep_open(
-        control_db,
+        &control_db,
         crate::core::session_control_db::DEFAULT_KEEP_OPEN_SESSION_ID,
     ) {
         eprintln!(
             "pi server: default keep-open seed: {}",
+            encode_node_utf8(error.message())
+        );
+    }
+    // Recover the Maintenance session unloaded by the pre-stop-reason build during this rollout.
+    if let Err(error) = crate::core::session_control_db::seed_idle_unloaded_stop_reason(
+        &control_db,
+        "01a24373-fc92-7e5d-9919-3176a439b4aa",
+    ) {
+        eprintln!(
+            "pi server: idle-unload recovery seed: {}",
             encode_node_utf8(error.message())
         );
     }

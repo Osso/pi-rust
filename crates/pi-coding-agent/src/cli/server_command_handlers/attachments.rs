@@ -3,6 +3,7 @@
 use super::*;
 
 pub(super) async fn handle_attach_session(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
     let lookup_id = frame_string(context.frame.get("sessionId"))?;
     let Some(worker) = find_attachable_worker(context, &lookup_id).await? else {
         return Ok(());

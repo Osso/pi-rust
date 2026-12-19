@@ -164,13 +164,16 @@ pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<
         context.fail("archive_failed", error.message().clone());
         return Ok(());
     }
-    context.publish_updates();
     let session_id = session
         .get("sessionId")
+        .and_then(JsValue::as_string)
         .cloned()
         .expect("directory entries have session IDs");
+    crate::core::session_control_db::clear_session_stop_reason(&control_db, Some(session_path.clone()), &session_id)
+        .map_err(|error| error.message().clone())?;
+    context.publish_updates();
     let mut data = JsObject::new();
-    data.insert("sessionId".into(), session_id);
+    data.insert("sessionId".into(), JsValue::String(session_id.clone()));
     context.respond(JsValue::Object(data));
     Ok(())
 }

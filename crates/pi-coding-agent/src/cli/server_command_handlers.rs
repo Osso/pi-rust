@@ -400,8 +400,12 @@ async fn handle_stop_session(context: &CommandContext<'_>) -> Result<(), JsStrin
         return Ok(());
     }
 
+    let stop_path = worker.lock().expect("worker state lock").session_path.clone();
     let running = find_session_summary(context.state, &session_id)?;
     end_worker(&worker, context.state).await?;
+    let db = control_db_path().map_err(|error| error.message().clone())?;
+    crate::core::session_control_db::clear_session_stop_reason(&db, stop_path, &session_id)
+        .map_err(|error| error.message().clone())?;
     let ended = find_session_summary(context.state, &session_id)?;
     respond_stopped_session(context, running, ended);
     Ok(())

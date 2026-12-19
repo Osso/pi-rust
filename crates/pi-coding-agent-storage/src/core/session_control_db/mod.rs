@@ -26,9 +26,14 @@ pub use retention::{MAILBOX_MESSAGE_RETENTION_MS, QUESTION_RETENTION_MS, is_mail
 mod schema;
 mod session_roots;
 mod sessions;
+mod stop_reason;
 pub use session_roots::{
     RemoteAgentRef, SessionIdentity, parse_remote_agent_ref, read_foreign_root_state, read_server_runner_identities,
     read_session_identity, read_session_root_ref, register_server_session, tool_session_caller,
+};
+pub use stop_reason::{
+    SESSION_STOP_REASON_IDLE_UNLOAD, clear_session_stop_reason, list_idle_unloaded_session_ids,
+    list_idle_unloaded_session_paths, seed_idle_unloaded_stop_reason, write_session_stop_reason,
 };
 mod user_questions;
 
@@ -150,9 +155,9 @@ pub use requests::{
     SupervisorRequestStatus, SupervisorResponse, answer_escalated_question, cancel_supervisor_request,
     cancel_supervisor_request_by_route, claim_next_supervisor_request, claim_pending_architect_requests,
     complete_architect_request, complete_supervisor_request, has_pending_supervisor_approval_request,
-    list_pending_architect_requests, list_question_requests, post_architect_request, post_supervisor_request,
-    read_supervisor_request, recover_supervisor_requests, renew_architect_request_claims, requeue_supervisor_request,
-    revise_question_answer,
+    has_pending_supervisor_requests, list_pending_architect_requests, list_question_requests, post_architect_request,
+    post_supervisor_request, read_supervisor_request, recover_supervisor_requests, renew_architect_request_claims,
+    requeue_supervisor_request, revise_question_answer,
 };
 pub(crate) use sessions::list_session_metadata_paths;
 pub use sessions::{

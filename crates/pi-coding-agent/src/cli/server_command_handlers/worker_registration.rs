@@ -42,6 +42,11 @@ pub(super) async fn register_ready_worker(
         let worker = worker.lock().expect("worker state lock");
         (worker.session_path.clone(), worker.tool_session, worker.project_worker)
     };
+    if let Some(path) = path.as_ref() {
+        let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
+        crate::core::session_control_db::clear_session_stop_reason(&db, Some(path.clone()), &session_id)
+            .map_err(|error| error.message().clone())?;
+    }
     if project {
         validate_project_file(&worker.lock().expect("worker state lock").cwd, path.as_ref())?;
         // Project sessions are server-managed too, so their detached runners are visible
