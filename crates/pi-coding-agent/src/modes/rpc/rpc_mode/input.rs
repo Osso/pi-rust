@@ -315,6 +315,15 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
         return Ok(Some(response));
     }
     match tag.as_str() {
+        "get_loop_active" => {
+            let manager = crate::core::readonly_session_manager::create_readonly_session_manager(
+                session.session_manager_handle(),
+            );
+            let active = crate::bundled_extensions::r#loop::persisted_loop(&manager)
+                .map_err(|error| CallbackError::from(error.to_string()))?
+                .is_some();
+            command_response(command, true, Some(("data", JsValue::Bool(active)))).map(Some)
+        }
         "bind_worker_pipe" => {
             super::worker::bind_daemon_pipe(state, command["computerUse"].as_bool() == Some(true))?;
             command_response(command, true, None).map(Some)

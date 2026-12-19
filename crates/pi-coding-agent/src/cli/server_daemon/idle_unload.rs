@@ -1,7 +1,6 @@
 //! Unload idle main-session workers and wake unloaded sessions when mail arrives.
 
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -245,6 +244,11 @@ async fn unload_idle_sessions(
         if !idle_timeout_reached(idle_since, idle_reasons, &id, reason, now, timeout) {
             continue;
         }
+        // Never hold the daemon-wide activity lock while waiting on a worker RPC.
+        if let Err(reason) = check_worker_loop(&worker).await {
+            record_idle_defer(idle_reasons, &id, &reason);
+            continue;
+        }
         let _guard = WAKE_LOCK.lock().await;
         if find_worker(state, &id).is_none_or(|current| !Arc::ptr_eq(&current, &worker)) {
             continue;
@@ -359,13 +363,19 @@ fn worker_blocker(worker: &crate::cli::server_command::Worker) -> Option<&'stati
     None
 }
 
-fn loop_transcript_path(path: &JsString, project_worker: bool) -> Result<JsString, JsString> {
-    if !project_worker {
-        return Ok(path.clone());
+async fn check_worker_loop(worker: &SharedWorker) -> Result<(), String> {
+    let command = crate::cli::server_command_handlers::rpc_command_frame("get_loop_active");
+    let reply = crate::cli::server_worker::rpc_command(worker, command)
+        .await
+        .map_err(|error| format!("loop lookup: {}", encode_node_utf8(&error)))?;
+    if reply["success"].as_bool() != Some(true) {
+        return Err(format!("loop lookup failed: {:?}", reply["error"]));
     }
-    let (project, _) = crate::cli::server_worker::project_location(path)
-        .ok_or_else(|| JsString::from("Project session path is outside its project"))?;
-    crate::cli::server_worker::host_project_file(&project, path)
+    match reply["data"].as_bool() {
+        Some(false) => Ok(()),
+        Some(true) => Err("active_loop".into()),
+        None => Err("loop lookup: expected a boolean".into()),
+    }
 }
 
 fn record_idle_defer(idle_reasons: &mut HashMap<JsString, String>, id: &JsString, reason: &str) {
@@ -417,13 +427,6 @@ fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &JsStri
     if has_main_mail(db, id, project_worker).map_err(|error| format!("mailbox lookup: {}", encode_node_utf8(&error)))? {
         return Err("pending_mailbox".into());
     }
-    let loop_path = match loop_transcript_path(path, project_worker) {
-        Ok(path) => path,
-        Err(error) => return Err(format!("loop_path: {}", encode_node_utf8(&error))),
-    };
-    if session_has_active_loop(&loop_path, id) {
-        return Err("active_loop".into());
-    }
     Ok(())
 }
 
@@ -434,29 +437,6 @@ fn active_goal(goal_json: Option<&JsString>) -> bool {
     };
     let present = |key: &str| value.get(key).is_some_and(|value| !value.is_null());
     !present("completedAt") && !present("pausedAt")
-}
-
-fn session_has_active_loop(path: &JsString, session_id: &JsString) -> bool {
-    let Ok(file) = std::fs::File::open(encode_node_utf8(path)) else {
-        return false;
-    };
-    let mut latest: Option<Option<JsValue>> = None;
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        if !line.contains("\"customType\"") || !line.contains("\"loop\"") {
-            continue;
-        }
-        let Ok(entry) = parse_lossless(&line) else { continue };
-        if entry.get("type").and_then(JsValue::as_string) != Some(&JsString::from("custom"))
-            || entry.get("customType").and_then(JsValue::as_string) != Some(&JsString::from("loop"))
-        {
-            continue;
-        }
-        latest = Some(entry.get("data").filter(|data| !data.is_null()).cloned());
-    }
-    let Some(Some(data)) = latest else {
-        return false;
-    };
-    data.get("sessionId").and_then(JsValue::as_string) == Some(session_id)
 }
 
 /// Whether `id` names a resumable main session that was stopped by idle unload.

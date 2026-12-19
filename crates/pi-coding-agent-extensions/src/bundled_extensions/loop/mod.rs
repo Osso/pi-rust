@@ -16,6 +16,8 @@ use crate::core::extensions::types::{
     SendMessageOptions, SessionStartEvent, ToolDefinition,
 };
 
+use crate::core::readonly_session_manager::ReadonlySessionManager;
+
 const LOOP_ENTRY_TYPE: &str = "loop";
 const MINIMUM_INTERVAL_MS: f64 = 1_000.0;
 const MAXIMUM_INTERVAL_MS: f64 = 2_147_483_647.0;
@@ -197,15 +199,7 @@ impl LoopController {
     fn restore(&self, ctx: &ExtensionContext) -> Result<(), HandlerError> {
         let manager = ctx.session_manager()?;
         let session_id = manager.get_session_id();
-        let latest = manager
-            .custom_entry_data_reverse(LOOP_ENTRY_TYPE)
-            .next()
-            .transpose()
-            .map_err(|error| HandlerError::new(error.message()))?;
-        let Some(Some(data)) = latest else {
-            return Ok(());
-        };
-        let Some((interval_ms, prompt)) = decode_persisted_loop(&data, &session_id) else {
+        let Some((interval_ms, prompt)) = persisted_loop(&manager)? else {
             return Ok(());
         };
         self.start_timer(interval_ms, prompt.clone(), session_id, ctx)?;
@@ -286,6 +280,18 @@ impl LoopController {
             }),
         )
     }
+}
+
+/// Restore and idle unload must agree on the latest loop on the current branch.
+pub fn persisted_loop(manager: &ReadonlySessionManager) -> Result<Option<(f64, JsString)>, HandlerError> {
+    let latest = manager
+        .custom_entry_data_reverse(LOOP_ENTRY_TYPE)
+        .next()
+        .transpose()
+        .map_err(|error| HandlerError::new(error.message()))?;
+    Ok(latest
+        .flatten()
+        .and_then(|data| decode_persisted_loop(&data, &manager.get_session_id())))
 }
 
 fn decode_persisted_loop(data: &Value, session_id: &JsString) -> Option<(f64, JsString)> {

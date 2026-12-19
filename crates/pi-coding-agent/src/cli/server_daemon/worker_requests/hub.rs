@@ -470,10 +470,10 @@ fn reject_private_rpc(frame: &JsObject) -> io::Result<()> {
         .and_then(|command| command.get("type"))
         .and_then(JsValue::as_string)
         .map(|kind| kind.to_utf8_lossy().to_owned());
-    if matches!(
-        command_type.as_deref(),
-        Some("bind_worker_pipe" | "receive_project_mail" | "worker_response" | "worker_event")
-    ) {
+    if command_type
+        .as_deref()
+        .is_some_and(crate::cli::server_command_handlers::private_worker_command)
+    {
         return Err(io::Error::other(
             "Remote tool sessions cannot send private worker frames",
         ));

@@ -541,7 +541,14 @@ fn find_summary(summaries: &[ServerSessionSummary], session_id: &JsValue) -> Opt
         .cloned()
 }
 
-fn rpc_command_frame(command: &str) -> JsObject {
+pub(super) fn private_worker_command(command: &str) -> bool {
+    matches!(
+        command,
+        "bind_worker_pipe" | "get_loop_active" | "receive_project_mail" | "worker_response" | "worker_event"
+    )
+}
+
+pub(super) fn rpc_command_frame(command: &str) -> JsObject {
     let mut frame = JsObject::new();
     frame.insert("type".into(), JsValue::String(command.into()));
     frame

@@ -53,10 +53,7 @@ pub(super) fn authorize_attached_rpc(
     mode: AttachmentMode,
     command_type: &JsString,
 ) -> bool {
-    if matches!(
-        command_type.to_utf8_lossy().as_str(),
-        "bind_worker_pipe" | "receive_project_mail" | "worker_response" | "worker_event"
-    ) {
+    if super::private_worker_command(&command_type.to_utf8_lossy()) {
         context.fail("not_allowed", "Private worker frames require the owning daemon");
         return false;
     }

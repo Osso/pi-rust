@@ -6,6 +6,7 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 
 ### Idle unload
 - [x] A server-owned main session worker is idle when it has no running turn, no pending RPC command, no pending dialog or question, no running or detached sub-agent, foreman or background job, no active `/goal` (not completed and not paused), no active `/loop` entry for the session, no pending `wait_agent`, and no attached client.
+- [x] The daemon checks for an active loop through the private `get_loop_active` worker query. The worker uses the same current-branch loop entry that it uses to restore a loop. This check does not require host access to a project transcript. If the query cannot return a result, the daemon defers idle unload.
 - [x] An attached client (Desktop/TUI observer or controller, or a hub client holding an attachment) keeps the session loaded. Detaching starts the idle timer.
 - [x] After 5 minutes continuously idle, the daemon stops the worker through the ordinary stop path (`end_worker`) and publishes session updates. It keeps all transcript data, job and mailbox rows, and the session remains resumable (`ended`).
 - [x] Sub-agent sessions, tool sessions, archived sessions, sessions still starting and sessions with the keep-open flag are never unloaded.
@@ -29,6 +30,8 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 
 ## Tests
 - `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs`: unload after idle, wake by `send_session_message` with identical system prompt and tools, no unload during a turn, attached client or active sub-agent, keep-open prevention and RPC, Supervisor default keep-open, `unloaded` marker and its clear paths, no wake for an explicitly ended session, pending Supervisor request wake, local `send_agent_message` wake, and cross-host `send_agent_message` wake.
+- `idle_unload::active_loop_prevents_idle_unload`: an active loop prevents idle unload.
+- `file_manager_pilot::idle_project_private_transcript_respects_worker_loop`: the daemon respects the worker's loop state without host access to the project transcript.
 - `file_manager_pilot::idle_project_session_unloads_without_host_metadata_and_wakes`: a restored busy project settles, unloads despite unrelated host mail, stays unloaded and wakes on a prompt.
 - `file_manager_pilot::host_tools_list_and_message_a_running_project_main`: host mail reports success while the running recipient's RPC is blocked. The recipient receives the mail after the block clears.
 - `file_manager_pilot::idle_project_marker_survives_daemon_restart`: the idle-unloaded project's `unloaded: true` marker remains visible after a daemon restart.

@@ -259,6 +259,40 @@ async fn no_unload_while_turn_running_attached_or_subagent_active() {
 }
 
 #[tokio::test]
+async fn active_loop_prevents_idle_unload() {
+    use std::io::Write;
+
+    let fixture = RealDaemonFixture::new();
+    let id = "loop-session";
+    let path = fixture.seed_ended_session(id);
+    let entry = json!({
+        "type":"custom", "id":"loop-entry", "parentId":"second",
+        "timestamp":pi_coding_agent::utils::iso_time::now_iso_string(),
+        "customType":"loop",
+        "data":{"sessionId":id,"intervalSeconds":3600,"prompt":"Check progress"}
+    });
+    let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    writeln!(file, "{entry}").unwrap();
+    drop(file);
+
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 300).await;
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"resume","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id}),
+        )
+        .await,
+    );
+    let reason = format!("idle unload deferred for session {id}: active_loop");
+    wait_for_daemon_log(&fixture, &reason, 1).await;
+    let session = session_summary(&mut client, id).await.unwrap();
+    assert_eq!(session["owner"], "server", "{session}");
+    assert_eq!(session["status"], "running", "{session}");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn keep_open_flag_prevents_unload_and_controls_are_local() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = start_fixture_with_idle(&fixture, 500).await;

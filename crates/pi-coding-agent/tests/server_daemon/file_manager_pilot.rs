@@ -61,10 +61,12 @@ for line in sys.stdin:
         pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
     managed = sys.argv[4] == 'managed-summary'
     data = {'sessionId':'pilot','sessionFile':f'/home/osso/{sys.argv[3]}/.pi/pilot.jsonl'}
+    if req['type'] == 'get_loop_active':
+        data = pathlib.Path(__file__).with_name('loop-active').exists()
     if 'probe' in req:
         print(json.dumps(dict(type='worker_request',id='worker-id',**req['probe'])),flush=True)
         data = json.loads(next(sys.stdin))
-    if managed:
+    if managed and req['type'] != 'get_loop_active':
         data.update(model={'provider':'proxy','id':'fixture'})
         active = {'id':'managed-active','parentId':'root','displayName':'active helper','agentType':'explore',
             'lifecycle':'running','currentActivity':{'phase':'tool','toolName':'read','detail':'notes.md'},
@@ -814,7 +816,7 @@ fn queue_unrelated_mail(fixture: &RealDaemonFixture, id: &str) {
     }
 }
 
-async fn unload_restored_project(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
+async fn restore_busy_project(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
     fixture.set_server_settings(json!({"fileManagerPilot":true}));
     let root = fixture.path("srv/file-manager");
     let mapping = fixture.path("projects");
@@ -837,8 +839,31 @@ async fn unload_restored_project(fixture: &RealDaemonFixture) -> (tokio::process
     let saved =
         json!([{"cwd":format!("{ROOT}/busy-restore"),"projectFile":format!("{ROOT}/.pi/pilot.jsonl"),"sessionId":id}]);
     std::fs::write(fixture.path("agent/server-sessions.json"), saved.to_string()).unwrap();
-    let (server, mut client) = launch(fixture, &mut command).await;
+    let pair = launch(fixture, &mut command).await;
     wait_for_daemon_log(fixture, "idle unload blocked for session pilot: turn_busy", 1).await;
+    pair
+}
+
+#[tokio::test]
+async fn idle_project_private_transcript_respects_worker_loop() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = restore_busy_project(&fixture).await;
+    let private = fixture.path("srv/file-manager/.pi");
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o000)).unwrap();
+    std::fs::write(fixture.path("loop-active"), "").unwrap();
+    std::fs::write(fixture.path("settle"), "").unwrap();
+    wait_for_daemon_log(&fixture, "idle unload deferred for session pilot: active_loop", 1).await;
+    assert_eq!(listed(&mut client).await[0]["owner"], "server");
+    std::fs::remove_file(fixture.path("loop-active")).unwrap();
+    wait_for_daemon_log(&fixture, "unloaded idle session pilot", 1).await;
+    std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(listed(&mut client).await[0]["unloaded"], true);
+    fixture.stop(&mut server).await;
+}
+
+async fn unload_restored_project(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
+    let (server, mut client) = restore_busy_project(fixture).await;
+    let id = "pilot";
     std::fs::write(fixture.path("settle"), "").unwrap();
     wait_for_daemon_log(fixture, "idle unload timer started for session pilot", 1).await;
     tokio::time::timeout(Duration::from_secs(10), async {
