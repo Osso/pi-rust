@@ -511,6 +511,14 @@ pub(super) fn status_name(status: RuntimeMailboxMessageStatus) -> &'static str {
     }
 }
 
+pub fn has_pending_main_mail(path: &JsString, id: &JsString) -> Result<bool, ControlDbError> {
+    let recipient = RuntimeMailboxAddress {
+        session_id: id.clone(),
+        agent_id: None,
+    };
+    with_control_db(path, |db| has_deliverable_runtime_mailbox_message(db, &recipient))
+}
+
 pub(crate) fn has_deliverable_runtime_mailbox_message(
     db: &Connection,
     recipient: &RuntimeMailboxAddress,

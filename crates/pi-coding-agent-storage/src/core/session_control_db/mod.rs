@@ -134,7 +134,7 @@ pub use mailbox::{
     RuntimeMailboxDeliveryRead, RuntimeMailboxListenerRecord, assert_main_session_runtime_available,
     claim_runtime_mailbox_messages, consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message,
     enqueue_runtime_mailbox_message, enqueue_stored_runtime_mailbox_message,
-    enqueue_stored_runtime_mailbox_message_in_transaction, fail_runtime_mailbox_message,
+    enqueue_stored_runtime_mailbox_message_in_transaction, fail_runtime_mailbox_message, has_pending_main_mail,
     has_pending_runtime_mailbox_message, is_archived_local_session, is_known_local_session, is_relay_parent_request,
     list_pending_runtime_mailbox_session_ids, list_runtime_mailbox_listeners,
     list_runtime_mailbox_listeners_for_main_session, list_runtime_mailbox_messages,

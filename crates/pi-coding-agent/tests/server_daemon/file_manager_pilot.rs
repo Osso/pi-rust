@@ -45,6 +45,9 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
 if sys.argv[4] == 'missing' or pathlib.Path(__file__).with_name('fail-launch').exists():
     print('pi-project-launch: cwd missing', file=sys.stderr)
     sys.exit(65)
+settle = pathlib.Path(__file__).with_name('settle')
+if sys.argv[4] == 'busy-restore':
+    print(json.dumps({'type':'agent_start'}),flush=True)
 finished = False
 for line in sys.stdin:
     req = json.loads(line)
@@ -70,6 +73,11 @@ for line in sys.stdin:
             active['lifecycle'] = 'completed'
             print(json.dumps({'type':'agent_updated','agent':active}),flush=True)
     print(json.dumps(dict(type='response',id=req['id'],command=req['type'],success=True,data=data)),flush=True)
+    if req['type'] == 'get_agents' and sys.argv[4] == 'busy-restore' and not settle.exists():
+        while not settle.exists():
+            time.sleep(0.02)
+        print(json.dumps({'type':'agent_end','messages':[]}),flush=True)
+        print(json.dumps({'type':'agent_settled','aborted':False}),flush=True)
 if sys.argv[3] == 'demo' and '--session' not in sys.argv:
     # Simulate listener retirement after stdin EOF, before a clean exit.
     time.sleep(0.2)
@@ -726,6 +734,22 @@ async fn managed_summary_lists_session_model_and_only_active_agents() {
     fixture.stop(&mut server).await;
 }
 
+fn queue_unrelated_mail(fixture: &RealDaemonFixture, id: &str) {
+    use pi_coding_agent::core::session_control_db::enqueue_stored_runtime_mailbox_message;
+    for (key, agent) in [("child-mail", Some("child")), ("host-reply", None)] {
+        let input = serde_json::from_value(json!({
+            "kind":"reply","recipient":{"sessionId":id,"agentId":agent},
+            "sender":{"sessionId":"sender","agentId":null},
+            "storeRef":{"sessionPath":"/sender.jsonl","messageId":key},
+            "message":{"id":key,"kind":"reply","status":"pending","fromAgentId":"main",
+                "toAgentId":agent.unwrap_or("main"),"body":"Job finished",
+                "createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}
+        }))
+        .unwrap();
+        enqueue_stored_runtime_mailbox_message(fixture.db(), &input).unwrap();
+    }
+}
+
 #[tokio::test]
 async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
     let fixture = RealDaemonFixture::new();
@@ -747,12 +771,15 @@ async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
     command
         .env("PI_SERVER_IDLE_UNLOAD_MS", "300")
         .env("PI_PROJECTS_MAPPING", &mapping);
+    let id = "pilot";
+    let saved =
+        json!([{"cwd":format!("{ROOT}/busy-restore"),"projectFile":format!("{ROOT}/.pi/pilot.jsonl"),"sessionId":id}]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), saved.to_string()).unwrap();
+    queue_unrelated_mail(&fixture, id);
     let (mut server, mut client) = launch(&fixture, &mut command).await;
-    let session = daemon_data(
-        daemon_request(&mut client, json!({"id":"start","type":"start_session","cwd":ROOT})).await,
-    )["session"]
-        .clone();
-    let id = session["sessionId"].as_str().unwrap().to_owned();
+    wait_for_daemon_log(&fixture, "idle unload blocked for session pilot: turn_busy", 1).await;
+    std::fs::write(fixture.path("settle"), "").unwrap();
+    wait_for_daemon_log(&fixture, "idle unload timer started for session pilot", 1).await;
     tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             if let Some(row) = listed(&mut client).await.into_iter().find(|row| row["sessionId"] == id)
@@ -766,6 +793,9 @@ async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
     })
     .await
     .expect("idle project session unloaded");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(listed(&mut client).await[0]["unloaded"], true);
+    assert!(!fixture.path("received").exists());
     let wake = daemon_request(
         &mut client,
         json!({"id":"wake","type":"send_session_message","sessionId":id,"message":"wake project"}),

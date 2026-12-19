@@ -223,21 +223,27 @@ pub fn read_runtime_mailbox_message(
     })
 }
 
-/// Session IDs with pending local runtime mailbox mail. Used to wake idle-unloaded sessions.
+/// Main sessions with local, unexpired mail. Project inboxes also filter by supported payload.
 pub fn list_pending_runtime_mailbox_session_ids(
     control_db_path: impl Into<JsString>,
 ) -> Result<Vec<JsString>, ControlDbError> {
     let control_db_path = control_db_path.into();
     with_control_db(&control_db_path, |db| {
-        let mut statement = db.prepare(
+        let mut statement = db.prepare(&format!(
             "SELECT DISTINCT json_extract(data, '$.recipientSessionId')
              FROM multi_agent_mailbox_messages
              WHERE json_valid(data)
                AND json_extract(data, '$.status') = 'pending'
                AND json_type(data, '$.recipientSessionId') = 'text'
-               AND (json_extract(data, '$.recipientHost') IS NULL OR json_extract(data, '$.recipientHost') = ?)",
+               AND json_extract(data, '$.recipientAgentId') IS NULL
+               AND (json_extract(data, '$.recipientHost') IS NULL OR json_extract(data, '$.recipientHost') = ?)
+               AND {} > ?",
+            super::retention::MAILBOX_CREATED_AT_MS_SQL
+        ))?;
+        let rows = statement.query_map(
+            params![super::read_local_hostname(), super::retention::mailbox_cutoff_ms()],
+            |row| row.get::<_, String>(0),
         )?;
-        let rows = statement.query_map(params![super::read_local_hostname()], |row| row.get::<_, String>(0))?;
         Ok(rows
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()

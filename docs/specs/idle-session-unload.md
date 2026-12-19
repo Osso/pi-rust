@@ -18,6 +18,7 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 - [x] `list_sessions` summaries carry `unloaded: true` when the session's last stop reason is idle unload. The marker is derived from the persisted stop-reason table, cleared on explicit stop, archive or delete, and cleared when a worker runs the session again. It is omitted otherwise.
 
 ### Wake on message
+- [x] Only unexpired mail for the main that its inbox can deliver prevents unload or triggers a wake. Mail for a child or an unsupported project payload stays in storage without keeping the main loaded.
 - [x] A pending local runtime-mailbox message (`send_agent_message`, including from another session) starts an idle-unloaded resumable main session on the daemon and is delivered by its normal startup mailbox drain. An explicitly stopped or otherwise ended session does not wake.
 - [x] Cross-host and federated relay mail to a known idle-unloaded resumable main session is stored pending without a `unknown_session` or not-running notice; the daemon starts the session and the normal drain delivers the mail. Unknown, archived, explicitly stopped or otherwise ended sessions keep the existing refusal or notice.
 - [x] `send_session_message` to an idle-unloaded resumable main session starts it through the same server-internal resume path, then prompts it as a follow-up. Unknown, explicitly stopped or non-main sessions keep `not_managed`.
@@ -27,4 +28,5 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 
 ## Tests
 - `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs`: unload after idle, wake by `send_session_message` with identical system prompt and tools, no unload during a turn, attached client or active sub-agent, keep-open prevention and RPC, Supervisor default keep-open, `unloaded` marker and its clear paths, no wake for an explicitly ended session, pending Supervisor request wake, local `send_agent_message` wake, and cross-host `send_agent_message` wake.
+- `file_manager_pilot::idle_project_session_unloads_without_host_metadata_and_wakes`: a restored busy project settles, unloads despite unrelated host mail, stays unloaded and wakes on a prompt.
 - Storage flag coverage is in `session_control_db::session_flags`.

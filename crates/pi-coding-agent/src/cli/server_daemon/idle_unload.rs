@@ -78,13 +78,12 @@ async fn wake_pending_mailbox_sessions(state: &Arc<ServerState>, attempts: &mut 
     };
     let now = Instant::now();
     for id in ids {
-        if let Some(worker) = find_worker(state, &id) {
-            if worker.lock().expect("worker state lock").project_worker {
-                crate::cli::server_daemon::project_mailbox::wake_inbox(state, &id);
-            }
+        if find_worker(state, &id).is_some() {
+            #[cfg(target_os = "linux")]
+            super::project_mailbox::wake_inbox(state, &id);
             continue;
         }
-        match idle_unloaded_main(state, &id) {
+        match can_wake_for_mail(state, &db, &id) {
             Ok(true) => {}
             Ok(false) => continue,
             Err(error) => {
@@ -108,6 +107,26 @@ async fn wake_pending_mailbox_sessions(state: &Arc<ServerState>, attempts: &mut 
             );
         }
     }
+}
+
+fn can_wake_for_mail(state: &ServerState, db: &JsString, id: &JsString) -> Result<bool, JsString> {
+    if !idle_unloaded_main(state, id)? {
+        return Ok(false);
+    }
+    let project = crate::cli::server_worker::saved_project(id)
+        .map_err(|error| error.message().clone())?
+        .is_some();
+    has_main_mail(db, id, project)
+}
+
+fn has_main_mail(db: &JsString, id: &JsString, project: bool) -> Result<bool, JsString> {
+    use crate::core::session_control_db::{has_pending_main_mail, read_pending_relay_text};
+    let pending = if project {
+        read_pending_relay_text(db, id).map(|mail| !mail.is_empty())
+    } else {
+        has_pending_main_mail(db, id)
+    };
+    pending.map_err(|error| error.message().clone())
 }
 
 async fn wake_supervisor_for_requests(state: &Arc<ServerState>, attempts: &mut HashMap<JsString, Instant>) {
@@ -409,10 +428,7 @@ async fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &
             return Err("active_agents".into());
         }
     }
-    if list_pending_runtime_mailbox_session_ids(db)
-        .map(|ids| ids.contains(id))
-        .unwrap_or(true)
-    {
+    if has_main_mail(db, id, project_worker).map_err(|error| format!("mailbox lookup: {}", encode_node_utf8(&error)))? {
         return Err("pending_mailbox".into());
     }
     let loop_path = match loop_transcript_path(path, project_worker) {
