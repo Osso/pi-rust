@@ -12,7 +12,17 @@ async fn start(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
 
 const PROJECT_LAUNCHER_SHIM: &str = r#"#!/usr/bin/python3
 import json, os, pathlib, sys, time
-with pathlib.Path(__file__).with_name('calls').open('a') as log:
+root = pathlib.Path(__file__).parent
+if sys.argv[2] == '/usr/local/libexec/pi-project-network':
+    if sys.argv[3] == '--workers':
+        sys.exit(0)
+    with (root / 'network-calls').open('a') as log:
+        print(json.dumps(sys.argv[3:]), file=log)
+    if (root / f'fail-{sys.argv[4]}').exists():
+        print('pi-project-network: refused test scope', file=sys.stderr)
+        sys.exit(65)
+    sys.exit(0)
+with (root / 'calls').open('a') as log:
     print(json.dumps(sys.argv[1:]), file=log)
 if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
     if sys.argv[3:5] == ['set','unknown']:
@@ -38,7 +48,20 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
 if sys.argv[4] == 'missing' or pathlib.Path(__file__).with_name('fail-launch').exists():
     print('pi-project-launch: cwd missing', file=sys.stderr)
     sys.exit(65)
-settle = pathlib.Path(__file__).with_name('settle')
+session_id = 'pilot'
+if cgroup_root := os.environ.get('PI_PROJECT_SCOPE_CGROUP_ROOT'):
+    project, relative = sys.argv[3:5]
+    session_id = f'{project}-{relative}'
+    # Like real sudo, only the forked launcher is in the project scope.
+    child = os.fork()
+    if child:
+        _, status = os.waitpid(child, 0)
+        sys.exit(os.waitstatus_to_exitcode(status))
+    pid = os.getpid()
+    scope = f'pi-project-{project}-{pid}.scope'
+    (pathlib.Path(cgroup_root) / str(pid)).write_text(f'0::/pi.slice/pi-project.slice/{scope}\n')
+    (root / f'scope-{session_id}').write_text(scope)
+settle = root / 'settle'
 if sys.argv[4] == 'busy-restore':
     print(json.dumps({'type':'agent_start'}),flush=True)
 name_file = settle.with_name('private-name')
@@ -56,7 +79,7 @@ for line in sys.stdin:
     if req['type'] == 'receive_project_mail':
         pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
     managed = sys.argv[4] == 'managed-summary'
-    data = {'sessionId':'pilot','sessionFile':f'/home/osso/{sys.argv[3]}/.pi/pilot.jsonl'}
+    data = {'sessionId':session_id,'sessionFile':f'/home/osso/{sys.argv[3]}/.pi/{session_id}.jsonl'}
     if req['type'] in ('set_session_name', 'clear_session_name'):
         name = req.get('name')
         name_file.write_text(name or '')
@@ -376,6 +399,237 @@ async fn block_project_rpc(fixture: &RealDaemonFixture, project: &Value) -> (Cli
     .await
     .expect("worker is waiting in the activity-locked command");
     (blocker, blocked)
+}
+
+const DEPLOYMENT_ALLOWLIST: &str = "deploy-enabled";
+
+fn deployment_fixture() -> RealDaemonFixture {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    // A regular file created by this test, with one exact project ID per line.
+    std::fs::write(fixture.path(DEPLOYMENT_ALLOWLIST), "demo-tools\nfile-manager\n").unwrap();
+    std::fs::write(
+        fixture.path("projects"),
+        "file-manager 42001 /home/osso/file-manager\ndemo 42002 /home/osso/demo\ndemo-tools 42003 /home/osso/demo-tools\n",
+    )
+    .unwrap();
+    std::fs::create_dir(fixture.path("cgroup-seam")).unwrap();
+    fixture
+}
+
+async fn start_deployment_daemon(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
+    let mut command = fixture.server_command();
+    command
+        .env("PI_PROJECT_DEPLOY_ENABLED_FILE", fixture.path(DEPLOYMENT_ALLOWLIST))
+        .env("PI_PROJECTS_MAPPING", fixture.path("projects"))
+        .env("PI_PROJECT_SCOPE_CGROUP_ROOT", fixture.path("cgroup-seam"))
+        .env(
+            "PI_PROJECT_NETWORK_COMMAND",
+            format!(
+                "{} -n /usr/local/libexec/pi-project-network",
+                fixture.path("sudo").display()
+            ),
+        );
+    launch(fixture, &mut command).await
+}
+
+async fn start_deployment_worker(client: &mut Client, relative: &str) -> Value {
+    let request = json!({"id":"start","type":"start_session","cwd":format!("{ROOT}/{relative}")});
+    let data = daemon_data(daemon_request(client, request).await);
+    assert_eq!(data["session"]["projectId"], "file-manager", "{data}");
+    data["session"].clone()
+}
+
+fn read_deployment_scope(fixture: &RealDaemonFixture, session: &Value) -> String {
+    let session_id = session["sessionId"].as_str().unwrap();
+    std::fs::read_to_string(fixture.path(&format!("scope-{session_id}"))).unwrap()
+}
+
+fn read_deployment_network_calls(fixture: &RealDaemonFixture) -> Vec<Value> {
+    let log = match std::fs::read_to_string(fixture.path("network-calls")) {
+        Ok(log) => log,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => panic!("Cannot read network helper calls: {error}"),
+    };
+    log.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+async fn set_allow_deployments(client: &mut Client, session: &Value, enabled: bool) -> Value {
+    let request =
+        json!({"id":"deploy","type":"set_allow_deployments","sessionId":session["sessionId"],"enabled":enabled});
+    daemon_request(client, request).await
+}
+
+async fn set_deployment_test_lan(client: &mut Client, session: &Value, enabled: bool) {
+    let request = json!({"id":"lan","type":"set_local_network","sessionId":session["sessionId"],"enabled":enabled});
+    daemon_data(daemon_request(client, request).await);
+}
+
+async fn assert_allowed_deployments(client: &mut Client, expected: &[&Value]) {
+    let response = daemon_request(client, json!({"id":"allowed","type":"list_allow_deployments"})).await;
+    let data = daemon_data(response);
+    let rows = data["sessions"].as_array().unwrap();
+    assert_eq!(rows.len(), expected.len(), "{data}");
+    for session in expected {
+        let row = deployment_session_row(rows, session);
+        assert_eq!(row["sessionPath"], session["sessionPath"], "{row}");
+    }
+}
+
+fn deployment_session_row<'a>(rows: &'a [Value], session: &Value) -> &'a Value {
+    let id = &session["sessionId"];
+    rows.iter()
+        .find(|row| row["sessionId"] == *id)
+        .unwrap_or_else(|| panic!("Session {id} is not in {rows:?}"))
+}
+
+#[tokio::test]
+async fn managed_deployments_default_off_and_require_eligible_project() {
+    let fixture = deployment_fixture();
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let eligible = start_deployment_worker(&mut client, "eligible").await;
+    let request = json!({"id":"other","type":"start_session","projectId":"demo"});
+    let ineligible = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
+    assert_eq!(ineligible["projectId"], "demo");
+
+    let rows = listed(&mut client).await;
+    let eligible_row = deployment_session_row(&rows, &eligible);
+    let ineligible_row = deployment_session_row(&rows, &ineligible);
+    assert_eq!(eligible_row.get("deployEligible"), Some(&json!(true)), "{eligible_row}");
+    assert_eq!(eligible_row.get("allowDeployments"), None, "{eligible_row}");
+    assert_eq!(ineligible_row.get("deployEligible"), None, "{ineligible_row}");
+    assert_eq!(ineligible_row.get("allowDeployments"), None, "{ineligible_row}");
+    assert_allowed_deployments(&mut client, &[]).await;
+
+    let reply = set_allow_deployments(&mut client, &ineligible, true).await;
+    assert_eq!(reply["error"]["code"], "not_allowed", "{reply}");
+    assert_allowed_deployments(&mut client, &[]).await;
+    assert!(read_deployment_network_calls(&fixture).is_empty());
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_deployments_are_independent_of_lan_and_other_sessions() {
+    let fixture = deployment_fixture();
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let first = start_deployment_worker(&mut client, "first").await;
+    let second = start_deployment_worker(&mut client, "second").await;
+    let first_scope = read_deployment_scope(&fixture, &first);
+    let second_scope = read_deployment_scope(&fixture, &second);
+    assert_ne!(first_scope, second_scope);
+
+    set_deployment_test_lan(&mut client, &first, true).await;
+    assert_allowed_deployments(&mut client, &[]).await;
+    set_deployment_test_lan(&mut client, &first, false).await;
+    daemon_data(set_allow_deployments(&mut client, &first, true).await);
+    let rows = listed(&mut client).await;
+    let first_row = deployment_session_row(&rows, &first);
+    let second_row = deployment_session_row(&rows, &second);
+    assert_eq!(first_row.get("allowDeployments"), Some(&json!(true)), "{first_row}");
+    assert_eq!(first_row.get("localNetwork"), None, "{first_row}");
+    assert_eq!(second_row.get("allowDeployments"), None, "{second_row}");
+    assert_allowed_deployments(&mut client, &[&first]).await;
+
+    daemon_data(set_allow_deployments(&mut client, &second, true).await);
+    set_deployment_test_lan(&mut client, &first, true).await;
+    assert_allowed_deployments(&mut client, &[&first, &second]).await;
+    daemon_data(set_allow_deployments(&mut client, &first, false).await);
+    let rows = listed(&mut client).await;
+    let first_row = deployment_session_row(&rows, &first);
+    let second_row = deployment_session_row(&rows, &second);
+    assert_eq!(first_row.get("allowDeployments"), None, "{first_row}");
+    assert_eq!(first_row.get("localNetwork"), Some(&json!(true)), "{first_row}");
+    assert_eq!(second_row.get("allowDeployments"), Some(&json!(true)), "{second_row}");
+    assert_allowed_deployments(&mut client, &[&second]).await;
+    assert_eq!(
+        read_deployment_network_calls(&fixture),
+        [
+            json!([first_scope, "on"]),
+            json!([first_scope, "off"]),
+            json!([first_scope, "deploy-on"]),
+            json!([second_scope, "deploy-on"]),
+            json!([first_scope, "on"]),
+            json!([first_scope, "deploy-off"]),
+        ]
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_deployments_helper_failure_blocks_enable_and_revokes_grant() {
+    let fixture = deployment_fixture();
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let session = start_deployment_worker(&mut client, "failure").await;
+    let scope = read_deployment_scope(&fixture, &session);
+
+    let fail_enable = fixture.path("fail-deploy-on");
+    std::fs::write(&fail_enable, "").unwrap();
+    let reply = set_allow_deployments(&mut client, &session, true).await;
+    assert_eq!(reply["error"]["code"], "server_error", "{reply}");
+    assert_eq!(
+        read_deployment_network_calls(&fixture),
+        [json!([scope, "deploy-on"])],
+        "{reply}"
+    );
+    assert_allowed_deployments(&mut client, &[]).await;
+    let rows = listed(&mut client).await;
+    assert_eq!(deployment_session_row(&rows, &session).get("allowDeployments"), None);
+
+    std::fs::remove_file(fail_enable).unwrap();
+    daemon_data(set_allow_deployments(&mut client, &session, true).await);
+    assert_allowed_deployments(&mut client, &[&session]).await;
+    std::fs::write(fixture.path("fail-deploy-off"), "").unwrap();
+    let reply = set_allow_deployments(&mut client, &session, false).await;
+    assert_eq!(reply["error"]["code"], "server_error", "{reply}");
+    assert_eq!(
+        read_deployment_network_calls(&fixture),
+        [
+            json!([scope, "deploy-on"]),
+            json!([scope, "deploy-on"]),
+            json!([scope, "deploy-off"])
+        ],
+        "{reply}"
+    );
+    assert_allowed_deployments(&mut client, &[]).await;
+    let rows = listed(&mut client).await;
+    assert_eq!(deployment_session_row(&rows, &session).get("allowDeployments"), None);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_deployments_restore_grant_and_apply_to_restarted_scope() {
+    let fixture = deployment_fixture();
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let session = start_deployment_worker(&mut client, "restart").await;
+    let old_scope = read_deployment_scope(&fixture, &session);
+    daemon_data(set_allow_deployments(&mut client, &session, true).await);
+    drop(client);
+    fixture.stop(&mut server).await;
+
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let request = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":session["sessionId"]});
+    let attached = daemon_data(daemon_request(&mut client, request).await);
+    assert_ne!(
+        attached["session"]["runtimeInstanceId"], session["runtimeInstanceId"],
+        "{attached}"
+    );
+    let new_scope = read_deployment_scope(&fixture, &session);
+    assert_ne!(old_scope, new_scope);
+    assert_allowed_deployments(&mut client, &[&session]).await;
+    let rows = listed(&mut client).await;
+    let row = deployment_session_row(&rows, &session);
+    assert_eq!(row.get("deployEligible"), Some(&json!(true)), "{row}");
+    assert_eq!(row.get("allowDeployments"), Some(&json!(true)), "{row}");
+    assert_eq!(row.get("localNetwork"), None, "{row}");
+    let restore = json!([new_scope, "deploy-on"]);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !read_deployment_network_calls(&fixture).contains(&restore) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("Expected {restore}, got {:?}", read_deployment_network_calls(&fixture)));
+    fixture.stop(&mut server).await;
 }
 
 async fn assert_host_mail(fixture: &RealDaemonFixture, host: &Value, body: &str) {
