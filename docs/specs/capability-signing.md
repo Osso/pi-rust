@@ -33,7 +33,9 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 
 ### Release Manager (`deploy`)
 
-- [x] `verifier` and `capability` are `deploy`. The server uses the kernel-reported `SO_PEERCRED` UID to select exactly one row in the project mapping. The selected project must match the live worker’s registered project. The worker registration can reject the match but cannot select `projectId`. Neither a caller path nor the request or its environment supplies `projectId`. A missing, ambiguous or mismatched mapping returns `unknown_session`. An attested host-UID session returns `not_allowed`. Deploy signing uses no session flag. The request accepts only `type`, `verifier` and `op`; an extra top-level field returns `invalid_request` when the signer is available. Test: `deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identity`.
+- [x] `verifier` and `capability` are `deploy`. The server uses the kernel-reported `SO_PEERCRED` UID to select exactly one row in the project mapping. The selected project must match the live worker’s registered project. The worker registration can reject the match but cannot select `projectId`. Neither a caller path nor the request or its environment supplies `projectId`. A missing, ambiguous or mismatched mapping returns `unknown_session`. An attested host-UID session returns `not_allowed`. The request accepts only `type`, `verifier` and `op`; an extra top-level field returns `invalid_request` when the signer is available. Test: `deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identity`.
+- [ ] For each request, require the attested live managed main worker to remain eligible, have its own saved [Allow deployments](server.md#allow-deployments) choice on, and hold a current deployment lease. Otherwise return `not_allowed`. After revocation, issue no new tokens for that grant, even if `deploy-off` fails. Tokens already issued remain subject to the verifier rules below.
+- [ ] Local in-process descendants share their worker's deployment authority. Separate workers, including child and tool workers, receive no grant from that worker.
 - [x] Every operation requires non-empty strings `action` and `hostId`. The table lists all additional required fields, also non-empty strings. No other fields are accepted. The signer checks digest syntax (`sha256:` plus 64 lowercase hex digits), not manifest bytes. Tests: `deploy_operation_accepts_only_the_fields_for_each_action`, `deploy_operation_rejects_unknown_actions`, `deploy_operation_rejects_malformed_digests`.
 
 | Action | Additional fields |
@@ -69,6 +71,7 @@ pi server signs short-lived, one-use capability tokens for tool processes of its
 
 ## Known gaps (current cycle)
 - [ ] niri and Browser adopt the verifier rules and remove the `PI_COMPUTER_USE` and `/proc` checks (other projects).
+- [ ] User decision pending: whether to require isolation from local in-process descendants that share a deployment-enabled worker.
 
 ## Out of scope
 - Later: evaluate post-quantum signing separately. Browser and niri currently pin Ed25519 public keys.

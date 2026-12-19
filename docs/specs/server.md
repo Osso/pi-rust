@@ -131,6 +131,14 @@ User rule: restarts preserve every session's work. A daemon restart, a worker cr
 - [x] `project_move` requires the same inputs and `planId` from preview. Recheck eligibility and affected runtimes. Return `stale_plan` if the plan changed. Stage full histories including descendants outside the checkout. Transfer the directory without merging, transfer histories under the project account, archive host main sessions, then reopen previously running sessions only. Report partial failures without replaying writes.
 - [x] On same-host project move or restore, transfer the prior archived computer use flag to the validated managed session path and matching session ID in the host control DB. See [Computer use](computer-use.md#flag-storage).
 
+### Allow deployments
+
+- [ ] On Linux, **Allow deployments** can be enabled only for a listed managed project main. The project must appear in both `/etc/pi-projects/deploy-enabled` and `/etc/pi-projects/projects`. The choice is off by default and is saved in the host control DB for the exact session path, session ID, and project. A saved choice is not a live grant.
+- [ ] `set_allow_deployments {sessionId, enabled}` returns `{}` on success and publishes the updated session summary. Only a trusted, directly connected local user peer with a kernel-reported PID can change the choice. `list_allow_deployments` returns `{sessions: [{sessionId, sessionPath, updatedAt}]}` for saved choices that are on. Both commands reject hub-link clients and requests that target another host. See [Pi server control](server-control.md#gated-and-ungated-commands).
+- [ ] `list_sessions` summaries expose `deployEligible: true` for an enrolled managed project main and `allowDeployments: true` for a saved choice that is on. Omit each field when false. Neither field reports the live lease.
+- [ ] For an enabled, eligible live managed worker, use `deploy-on` to grant a 90-second helper lease for that worker's scope. Recheck and renew every 30 seconds only for live registered managed workers that still qualify. An unloaded session has no lease; registration or restore applies its saved choice to the new live scope. On worker exit or daemon shutdown, release the lease with `deploy-off`.
+- [ ] For a live worker, save an enable only after the helper grants the lease. On disable, clear the saved choice before calling `deploy-off`. If the helper fails on disable, report `server_error` but keep the choice off. See the [deploy signer gate](capability-signing.md#release-manager-deploy) for the effect on token issuance.
+
 ### Managed project preferences
 
 - On Linux with the managed pilot enabled, publish selected model, display, queue and transport preferences and typed child-agent profiles at daemon start. The launcher mounts `preferences.json` read-only. Managed workers require it at startup and apply it over private settings without changing the private file. Never publish host grants, server configuration, authentication, approval policy or the control database.
@@ -277,6 +285,7 @@ All five commands accept optional `hostId` and use the ordinary hub routing and 
 - `crates/pi-coding-agent/src/cli/server_question_utils.rs`: host selection, question-store access, and question summaries.
 - `crates/pi-coding-agent/src/cli/server_question_handlers.rs`: answer validation and delivery.
 - `crates/pi-coding-agent/src/cli/server_session_admin.rs`: session rename and archive commands.
+- `crates/pi-coding-agent/src/cli/server_deployments.rs` and `crates/pi-coding-agent/src/cli/server_deployments/leases.rs`: deployment enrollment, preference commands, summary fields, and worker-scope leases.
 - `crates/pi-coding-agent/src/cli/server_remote_grant_commands.rs`: local grant administration, issuance, acknowledgment, and managed-session storage.
 - `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs`: shared held and issued grant store; `crates/pi-coding-agent/src/cli/server_remote_grants.rs` re-exports it.
 - `crates/pi-coding-agent/src/cli/server_hub_requests.rs`: hub request correlation and spoke link origin checks.
@@ -285,7 +294,7 @@ All five commands accept optional `hostId` and use the ordinary hub routing and 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/server_protocol.rs`
 - `crates/pi-coding-agent/tests/server_daemon.rs`
-- `crates/pi-coding-agent/tests/server_daemon/file_manager_pilot.rs` — File Manager pilot launch and session lifecycle; `host_tools_list_and_message_a_running_project_main` checks eligible listing, unchanged mail text at the fixture worker, and removal from the live list after stop.
+- `crates/pi-coding-agent/tests/server_daemon/file_manager_pilot.rs` — File Manager pilot launch and session lifecycle; `host_tools_list_and_message_a_running_project_main` checks eligible listing, unchanged mail text at the fixture worker, and removal from the live list after stop. The `managed_deployments_*` tests use a fixture helper to check enrollment, per-session choices, LAN independence, helper errors, and restart.
 - `crates/pi-coding-agent/tests/server_daemon/file_manager_pilot.rs::project_selection_launches_in_the_registered_checkout_and_survives_restart` — verifies that the fixture worker retires its listener after stdin EOF and exits before the daemon stops. The next daemon restores the same project session.
 - `crates/pi-coding-agent/tests/server_daemon/file_manager_pilot.rs::failed_managed_crash_restart_keeps_the_session_resumable` — forces the restart to fail, then checks that explicit resume opens the same session ID and transcript path in a new runtime instance.
 - `crates/pi-coding-agent/src/cli/server_daemon/socket_tests.rs` — Linux process checks of socket creation metadata, listen readiness before handoff, and an unchanged daemon umask during and after successful and failed binds, without a client connection.
