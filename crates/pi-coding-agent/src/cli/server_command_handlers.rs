@@ -72,13 +72,21 @@ pub(super) fn dispatch_command(frame: JsObject, client: SharedClient, state: &Ar
 
 /// Runs one frame locally or forwards it to a linked spoke.
 pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client>>, state: &ServerState) {
+    ensure_default_server_control_grant();
     let mut context = CommandContext {
         frame: &frame,
         client: &client,
         state,
     };
     let peer = client.lock().expect("client lock").peer.clone();
-    if let Err(message) = crate::cli::server_access::authorize_command(&context, &peer) {
+    let remote = targets_spoke(&context);
+    let remote_forward = remote
+        && !context
+            .frame
+            .get("type")
+            .and_then(JsValue::as_string)
+            .is_some_and(|kind| crate::cli::server_access::is_local_admin_command(&encode_node_utf8(kind)));
+    if !remote_forward && let Err(message) = crate::cli::server_access::authorize_command(&context, &peer) {
         context.fail("not_allowed", message);
         return;
     }
@@ -91,7 +99,6 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     {
         return;
     }
-    let remote = targets_spoke(&context);
     if is_authsudo_request(&frame) && (remote || client.lock().expect("client lock").via_hub_link) {
         context.fail("not_allowed", "Authsudo grants require a local connection");
         return;
@@ -104,6 +111,20 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
     if let Err(error) = dispatch_local(&mut context).await {
         context.fail("server_error", error);
     }
+}
+
+fn ensure_default_server_control_grant() {
+    static ONCE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    ONCE.get_or_init(|| {
+        let result =
+            control_db_path().and_then(crate::core::server_control_defaults::ensure_default_server_control_grant);
+        if let Err(error) = result {
+            eprintln!(
+                "pi server: default server control grant: {}",
+                encode_node_utf8(error.message())
+            );
+        }
+    });
 }
 
 fn is_authsudo_request(frame: &JsObject) -> bool {

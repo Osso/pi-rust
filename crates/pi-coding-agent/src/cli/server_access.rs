@@ -142,19 +142,43 @@ pub(in crate::cli) fn authorize_command(context: &CommandContext<'_>, peer: &Cli
 fn agent_has_server_control(peer: &AgentPeer) -> Result<bool, JsString> {
     let db = control_db_path().map_err(|error| error.message().clone())?;
     let local = encode_node_utf8(&peer.host_id) == encode_node_utf8(&server_host_id());
-    if local {
-        let identity = read_session_identity(&db, &peer.session_id).map_err(|error| error.message().clone())?;
-        if let Some(identity) = identity {
-            if identity.state != "active" {
-                return Ok(false);
-            }
-            return read_session_capability(&db, SessionCapability::ServerControl, identity.session_path)
-                .map_err(|error| error.message().clone());
+    if local
+        && let Some(identity) = read_session_identity(&db, &peer.session_id).map_err(|error| error.message().clone())?
+    {
+        if identity.state != "active" {
+            return Ok(false);
+        }
+        if read_session_capability(&db, SessionCapability::ServerControl, identity.session_path)
+            .map_err(|error| error.message().clone())?
+        {
+            return Ok(true);
         }
     }
     let rows =
         list_session_capability(db, SessionCapability::ServerControl).map_err(|error| error.message().clone())?;
     Ok(rows.iter().any(|row| row.session_id == peer.session_id))
+}
+
+/// Commands handled locally before spoke forwarding even when they name another host.
+pub(in crate::cli) fn is_local_admin_command(kind: &str) -> bool {
+    if matches!(
+        kind,
+        "grant_remote_execution"
+            | "list_remote_grants"
+            | "revoke_remote_execution"
+            | "preview_project_move"
+            | "project_move"
+            | "session_grants"
+            | "list_project_quotas"
+            | "set_project_quota"
+            | "set_account_quota"
+            | "create_project"
+    ) {
+        return true;
+    }
+    kind.strip_prefix("set_")
+        .or_else(|| kind.strip_prefix("list_"))
+        .is_some_and(|name| SessionCapability::from_name(name).is_some())
 }
 
 fn command_type(frame: &JsObject) -> Option<String> {

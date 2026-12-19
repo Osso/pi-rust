@@ -303,6 +303,48 @@ async fn start_hub_and_target() -> (
 }
 
 #[tokio::test]
+async fn hub_forwarded_tool_session_start_and_attach_need_only_its_caller() {
+    let (hub, mut hub_server, mut hub_client, target, mut target_server, target_client) = start_hub_and_target().await;
+    let agent = start_daemon_session(&hub, &mut hub_client).await;
+    daemon_data(
+        daemon_request(
+            &mut hub_client,
+            json!({"id":"attach","type":"attach_session","sessionId":agent["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+    let agent_id = agent["sessionId"].as_str().unwrap().to_owned();
+    let started = session_socket_request(
+        &hub,
+        &mut hub_client,
+        &agent,
+        json!({
+            "id":"tool-start","type":"start_session","hostId":"target-host",
+            "cwd":target.path("work"),"toolSession":true,
+            "caller":{"hostId":"hub-host","sessionId":agent_id,"agentId":"main"}
+        }),
+    )
+    .await;
+    assert_eq!(started["success"], true, "{started}");
+    let tool_id = started["data"]["session"]["sessionId"].as_str().unwrap();
+    let attached = session_socket_request(
+        &hub,
+        &mut hub_client,
+        &agent,
+        json!({
+            "id":"tool-attach","type":"attach_session","hostId":"target-host",
+            "sessionId":tool_id,"mode":"control"
+        }),
+    )
+    .await;
+    assert_eq!(attached["success"], true, "{attached}");
+    drop(hub_client);
+    drop(target_client);
+    hub.stop(&mut hub_server).await;
+    target.stop(&mut target_server).await;
+}
+
+#[tokio::test]
 async fn hub_forwards_the_session_identity_and_the_target_server_checks_its_own_grant() {
     let (hub, mut hub_server, mut hub_client, target, mut target_server, target_client) = start_hub_and_target().await;
     let agent = start_daemon_session(&hub, &mut hub_client).await;
