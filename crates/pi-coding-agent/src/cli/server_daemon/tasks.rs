@@ -136,6 +136,8 @@ pub(super) struct SessionTasks {
     idle: JoinHandle<()>,
     #[cfg(target_os = "linux")]
     network: Option<JoinHandle<()>>,
+    #[cfg(target_os = "linux")]
+    deployments: JoinHandle<()>,
     pub(super) restore: JoinHandle<()>,
     pub(super) crash_restart: JoinHandle<()>,
 }
@@ -167,6 +169,8 @@ impl SessionTasks {
             idle,
             #[cfg(target_os = "linux")]
             network: crate::cli::server_local_network::ordinary::launch(state),
+            #[cfg(target_os = "linux")]
+            deployments: crate::cli::server_deployments::launch(state),
             restore,
             crash_restart,
         }
@@ -185,6 +189,8 @@ impl SessionTasks {
         if let Some(network) = self.network {
             network.abort();
         }
+        #[cfg(target_os = "linux")]
+        self.deployments.abort();
         self.restore.abort();
         let _ = self.restore.await;
         // Stop restarting first, so the workers terminated below are not taken for crashes.

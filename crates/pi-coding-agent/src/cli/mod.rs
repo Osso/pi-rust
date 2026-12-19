@@ -32,6 +32,8 @@ pub mod server_command_handlers;
 mod server_computer_use_commands;
 pub mod server_control_requests;
 pub mod server_daemon;
+#[cfg(target_os = "linux")]
+mod server_deployments;
 mod server_device_frames;
 mod server_device_http;
 mod server_device_push;

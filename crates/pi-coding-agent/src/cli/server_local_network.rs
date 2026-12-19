@@ -85,7 +85,7 @@ pub(crate) fn session_tree_scopes(
 /// The daemon's worker pid is `sudo`, which stays in the daemon's cgroup; the launcher it
 /// forks (and everything below) runs in the project scope. Search the pid, then its
 /// descendants breadth-first, a few levels deep.
-fn scope_unit_for_process_tree(pid: u32) -> Option<String> {
+pub(super) fn scope_unit_for_process_tree(pid: u32) -> Option<String> {
     let mut level = vec![pid];
     for _ in 0..4 {
         if let Some(unit) = level.iter().find_map(|pid| scope_unit_for_pid(*pid)) {
@@ -142,7 +142,10 @@ pub(crate) fn helper_argv_prefix() -> Vec<String> {
     configured.split_whitespace().map(str::to_owned).collect()
 }
 
-async fn run_helper(unit: &str, args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>) -> Result<(), JsString> {
+pub(super) async fn run_helper(
+    unit: &str,
+    args: impl IntoIterator<Item = impl AsRef<std::ffi::OsStr>>,
+) -> Result<(), JsString> {
     let prefix = helper_argv_prefix();
     if prefix.is_empty() {
         return Err(JsString::from("Local network helper is not configured"));

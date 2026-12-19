@@ -223,6 +223,8 @@ async fn run_server(find_bind_worker: impl FnOnce() -> io::Result<PathBuf>) -> R
     let result = serve_until_shutdown(listener, shutdown, Arc::clone(&state), clients, shutdown_sender.clone()).await;
     let _ = shutdown_sender.send(true);
     tasks.stop().await;
+    #[cfg(target_os = "linux")]
+    crate::cli::server_deployments::shutdown(&state).await;
     terminate_workers(&state.workers).await;
     #[cfg(unix)]
     let _ = std::fs::remove_file(&path);

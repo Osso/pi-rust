@@ -337,7 +337,9 @@ async fn remote_root_has_server_control(state: &ServerState, root_host: &str, ro
 pub(in crate::cli) fn is_local_admin_command(kind: &str) -> bool {
     if matches!(
         kind,
-        "grant_remote_execution"
+        "set_allow_deployments"
+            | "list_allow_deployments"
+            | "grant_remote_execution"
             | "list_remote_grants"
             | "revoke_remote_execution"
             | "preview_project_move"

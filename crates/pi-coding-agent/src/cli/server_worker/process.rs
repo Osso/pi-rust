@@ -247,6 +247,8 @@ pub(super) fn build_worker_state(
         stderr,
         tool_session: false,
         project_worker: false,
+        #[cfg(target_os = "linux")]
+        deployment: None,
         project_inbox: None,
         request_queue: None,
         project_model: None,
@@ -340,6 +342,8 @@ pub async fn end_worker(worker: &SharedWorker, state: &ServerState) -> Result<()
         }
         workers.shift_remove(&session_id);
     }
+    #[cfg(target_os = "linux")]
+    crate::cli::server_deployments::release(worker).await;
     forget_owned_session(&owned_sessions_path()?, &session_id)?;
     worker.lock().expect("worker state lock").stdin.take();
     if let Some(process) = process {

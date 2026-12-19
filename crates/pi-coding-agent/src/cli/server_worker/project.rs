@@ -246,6 +246,8 @@ pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(),
     if summaries.is_empty() {
         return Ok(());
     }
+    #[cfg(target_os = "linux")]
+    crate::cli::server_deployments::mark_permissions(summaries)?;
     let mut flags = Vec::new();
     for flag in SessionCapability::ALL {
         let rows = list_session_capability(control_db_path()?, flag)?

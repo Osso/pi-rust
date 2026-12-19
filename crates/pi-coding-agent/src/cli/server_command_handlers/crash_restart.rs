@@ -28,12 +28,16 @@ pub(super) fn spawn_worker_ownership_cleanup(state: &ServerState, session_id: Js
             Some(process) => process.wait_exit().await,
             None => None,
         };
-        let mut workers = workers.lock().expect("server worker map lock");
-        let owned = workers
-            .get(&session_id)
-            .is_some_and(|owned| Arc::ptr_eq(owned, &worker));
-        remove_owned_worker(&mut workers, &session_id, &worker);
-        drop(workers);
+        let owned = {
+            let mut workers = workers.lock().expect("server worker map lock");
+            let owned = workers
+                .get(&session_id)
+                .is_some_and(|owned| Arc::ptr_eq(owned, &worker));
+            remove_owned_worker(&mut workers, &session_id, &worker);
+            owned
+        };
+        #[cfg(target_os = "linux")]
+        crate::cli::server_deployments::release(&worker).await;
         if !tool {
             notify();
         }

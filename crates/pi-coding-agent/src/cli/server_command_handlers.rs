@@ -89,6 +89,10 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
         context.fail("not_allowed", message);
         return;
     }
+    #[cfg(target_os = "linux")]
+    if crate::cli::server_deployments::dispatch(&context, remote).await {
+        return;
+    }
     if dispatch_local_grant_admin(&context).await {
         return;
     }

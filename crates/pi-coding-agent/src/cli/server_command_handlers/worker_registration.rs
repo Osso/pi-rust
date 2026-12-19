@@ -166,6 +166,7 @@ pub(super) async fn install_started_worker(
         if !project {
             crate::cli::server_local_network::ordinary::refresh_and_log(state).await;
         } else if let Some(path) = path {
+            crate::cli::server_deployments::register(state, session_id, &worker).await;
             crate::cli::server_local_network::apply_on_registration(state, &path).await;
         }
     }

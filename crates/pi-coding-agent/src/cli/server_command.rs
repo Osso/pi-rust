@@ -343,6 +343,8 @@ pub struct Worker {
     pub tool_session: bool,
     /// The launcher owns this worker's private session state, not the hub database.
     pub project_worker: bool,
+    #[cfg(target_os = "linux")]
+    pub deployment: Option<super::server_deployments::Lease>,
     pub project_inbox: Option<tokio::sync::mpsc::Sender<()>>,
     pub request_queue: Option<WorkerRequestQueue>,
     pub project_model: Option<JsString>,

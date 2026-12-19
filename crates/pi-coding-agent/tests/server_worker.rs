@@ -113,6 +113,8 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         tool_session: false,
         tool_owner: None,
         project_worker: false,
+        #[cfg(target_os = "linux")]
+        deployment: None,
         project_inbox: None,
         request_queue: None,
         project_model: None,
