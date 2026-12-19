@@ -501,6 +501,10 @@ async fn managed_deployments_default_off_and_require_eligible_project() {
     assert_eq!(ineligible_row.get("allowDeployments"), None, "{ineligible_row}");
     assert_allowed_deployments(&mut client, &[]).await;
 
+    let remote = json!({"id":"remote", "type":"set_allow_deployments", "sessionId":eligible["sessionId"],
+        "enabled":true, "hostId":"another-host"});
+    let reply = daemon_request(&mut client, remote).await;
+    assert_eq!(reply["error"]["code"], "not_allowed", "{reply}");
     let reply = set_allow_deployments(&mut client, &ineligible, true).await;
     assert_eq!(reply["error"]["code"], "not_allowed", "{reply}");
     assert_allowed_deployments(&mut client, &[]).await;
@@ -593,6 +597,37 @@ async fn managed_deployments_helper_failure_blocks_enable_and_revokes_grant() {
     assert_allowed_deployments(&mut client, &[]).await;
     let rows = listed(&mut client).await;
     assert_eq!(deployment_session_row(&rows, &session).get("allowDeployments"), None);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_deployments_renew_live_scope_and_release_on_stop() {
+    let fixture = deployment_fixture();
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let session = start_deployment_worker(&mut client, "renew").await;
+    let scope = read_deployment_scope(&fixture, &session);
+    daemon_data(set_allow_deployments(&mut client, &session, true).await);
+    let grant = json!([scope, "deploy-on"]);
+    tokio::time::timeout(Duration::from_secs(45), async {
+        while read_deployment_network_calls(&fixture).len() < 2 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("live scope must renew before the 90s lease expires");
+    stop(&mut client, &session).await;
+    assert_eq!(
+        read_deployment_network_calls(&fixture),
+        [grant.clone(), grant, json!([scope, "deploy-off"])]
+    );
+    assert_allowed_deployments(&mut client, &[&session]).await;
+    std::fs::remove_file(fixture.path(DEPLOYMENT_ALLOWLIST)).unwrap();
+    let rows = listed(&mut client).await;
+    let saved = deployment_session_row(&rows, &session);
+    assert_eq!(saved.get("deployEligible"), None);
+    assert_eq!(saved["allowDeployments"], true);
+    daemon_data(set_allow_deployments(&mut client, &session, false).await);
+    assert_allowed_deployments(&mut client, &[]).await;
     fixture.stop(&mut server).await;
 }
 

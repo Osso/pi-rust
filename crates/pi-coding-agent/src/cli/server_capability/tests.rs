@@ -293,6 +293,12 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
         payload["issuedAtMs"].as_u64().unwrap() + 60_000
     );
 
+    let registry = std::env::var_os(DEPLOY_ENABLED_FILE).unwrap();
+    for invalid in ["beta\n", "alpha\nwrong project\n"] {
+        std::fs::write(&registry, invalid).unwrap();
+        assert_deploy_denied(request_deploy().await, "project enrollment must still be valid");
+    }
+    std::fs::write(&registry, "alpha\n").unwrap();
     write_deployment_permission(&peer.db, &root_path, &root, "alpha", false).unwrap();
     assert_deploy_denied(request_deploy().await, "revoking permission stops new tokens");
 }
