@@ -10,14 +10,7 @@ async fn start(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
     launch(fixture, &mut fixture.server_command()).await
 }
 
-pub(super) async fn launch(
-    fixture: &RealDaemonFixture,
-    command: &mut tokio::process::Command,
-) -> (tokio::process::Child, Client) {
-    let sudo = fixture.path("sudo");
-    std::fs::write(
-        &sudo,
-        r#"#!/usr/bin/python3
+const PROJECT_LAUNCHER_SHIM: &str = r#"#!/usr/bin/python3
 import json, os, pathlib, sys, time
 with pathlib.Path(__file__).with_name('calls').open('a') as log:
     print(json.dumps(sys.argv[1:]), file=log)
@@ -110,9 +103,14 @@ if sys.argv[3] == 'demo' and '--session' not in sys.argv:
     # Simulate listener retirement after stdin EOF, before a clean exit.
     time.sleep(0.2)
     pathlib.Path(__file__).with_name('listener.retired').write_text(str(os.getppid()))
-"#,
-    )
-    .unwrap();
+"#;
+
+pub(super) async fn launch(
+    fixture: &RealDaemonFixture,
+    command: &mut tokio::process::Command,
+) -> (tokio::process::Child, Client) {
+    let sudo = fixture.path("sudo");
+    std::fs::write(&sudo, PROJECT_LAUNCHER_SHIM).unwrap();
     std::fs::set_permissions(sudo, std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut server = command
         .env("PATH", format!("{}:/usr/bin", fixture.root.path().display()))
@@ -704,6 +702,12 @@ async fn managed_listing_tracks_worker_name_changes_and_private_resume_state() {
     let session = daemon_data(daemon_request(&mut client, start.clone()).await)["session"].clone();
     let attach = json!({"id":"attach","type":"attach_session","sessionId":"pilot","mode":"control"});
     daemon_data(daemon_request(&mut client, attach).await);
+    let mut subscriber = tokio::io::BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(listed(&mut subscriber).await[0]["name"], Value::Null);
     for (command, expected) in [
         (
             json!({"type":"set_session_name","name":"Nimbra Review"}),
@@ -719,6 +723,7 @@ async fn managed_listing_tracks_worker_name_changes_and_private_resume_state() {
             "runtimeInstanceId":session["runtimeInstanceId"],"command":command});
         daemon_data(daemon_request(&mut client, rpc).await);
         assert_eq!(listed(&mut client).await[0]["name"], expected);
+        wait_for_project_update(&mut subscriber, "name", expected).await;
     }
     stop(&mut client, &session).await;
     assert_eq!(listed(&mut client).await[0]["name"], "Nimbra Desktop");
@@ -1069,11 +1074,14 @@ async fn project_stays_listed_during_message_wake() {
 #[tokio::test]
 async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
     let fixture = RealDaemonFixture::new();
+    std::fs::write(fixture.path("private-name"), "Idle project").unwrap();
     queue_unrelated_mail(&fixture, "pilot");
     let id = "pilot";
     let (mut server, mut client) = unload_restored_project(&fixture).await;
     tokio::time::sleep(Duration::from_millis(1100)).await;
-    assert_eq!(listed(&mut client).await[0]["unloaded"], true);
+    let rows = listed(&mut client).await;
+    assert_eq!(rows[0]["unloaded"], true);
+    assert_eq!(rows[0]["name"], "Idle project");
     assert!(!fixture.path("received").exists());
     let wake = daemon_request(
         &mut client,
