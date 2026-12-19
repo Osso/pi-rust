@@ -21,7 +21,8 @@ use super::server_attest::{ProcessRequest, WorkerSnapshot, live_worker_session, 
 use super::server_capability_token::{CapabilityKey, LIFETIME_MS, check_operation, random_nonce};
 use super::server_command::ServerState;
 use super::server_daemon::project_models::{Relay, bind_relay};
-use super::server_daemon::project_supervisor::authenticate;
+use super::server_daemon::project_supervisor::{authenticate, registered_project};
+use super::server_worker::read_projects_mapping;
 use crate::core::runtime_process::read_process_identity;
 use crate::core::session_control_db::SessionCapability;
 
@@ -61,13 +62,19 @@ pub(super) struct Signer {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Request {
     PublicKey,
-    Sign { verifier: String, op: Map<String, Value> },
+    Sign {
+        verifier: String,
+        op: Map<String, Value>,
+        #[serde(flatten)]
+        extra: Map<String, Value>,
+    },
 }
 
 struct AttestedSession {
     id: String,
     name: Value,
     root_ref: Value,
+    deploy_project: Option<String>,
 }
 
 pub(super) const SOCKET: &str = "capability.sock";
@@ -153,11 +160,16 @@ async fn serve_client(mut stream: UnixStream, host_uid: u32, signer: Arc<Result<
             (None, _) => error("invalid_request", "Expected a public_key or sign request"),
             (_, Err(message)) => error("unavailable", message),
             (Some(Request::PublicKey), Ok(signer)) if project_uid.is_none() => public_key(signer),
-            (Some(Request::PublicKey), Ok(signer)) => match attest(signer, pid, project_uid).await {
+            (Some(Request::PublicKey), Ok(signer)) => match attest(signer, pid, project_uid, false).await {
                 Ok(Some(_)) => public_key(signer),
                 _ => error("unknown_session", "Unregistered project peer"),
             },
-            (Some(Request::Sign { verifier, op }), Ok(signer)) => sign(signer, pid, project_uid, &verifier, op).await,
+            (Some(Request::Sign { verifier, extra, .. }), Ok(_)) if verifier == "deploy" && !extra.is_empty() => {
+                error("invalid_request", "Deploy accepts only type, verifier and op")
+            }
+            (Some(Request::Sign { verifier, op, .. }), Ok(signer)) => {
+                sign(signer, pid, project_uid, &verifier, op).await
+            }
         };
         stream.write_all(format!("{reply}\n").as_bytes()).await
     })
@@ -196,7 +208,7 @@ async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &st
         Ok(capability) => capability,
         Err(message) => return error("invalid_request", message),
     };
-    let session = match attest(signer, pid, project_uid).await {
+    let session = match attest(signer, pid, project_uid, verifier == "deploy").await {
         Ok(Some(session)) => session,
         Ok(None) => return error("unknown_session", "The requester is not a process of an active session"),
         Err(message) => return error("unavailable", message),
@@ -205,7 +217,10 @@ async fn sign(signer: &Signer, pid: u32, project_uid: Option<u32>, verifier: &st
     // attested active session: Secrets Broker asks the human before it grants.
     let (flag, label) = match verifier {
         "browser" => (SessionCapability::BrowserUse, "Browser use"),
-        "enpass" => return signed(signer, verifier, capability, session, op),
+        "deploy" if session.deploy_project.is_none() => {
+            return error("not_allowed", "Deploy requires a managed project session");
+        }
+        "deploy" | "enpass" => return signed(signer, verifier, capability, session, op),
         _ => (SessionCapability::ComputerUse, "Computer use"),
     };
     match (signer.permission)(session.id.as_str().into(), flag).await {
@@ -243,7 +258,12 @@ fn signed(
 }
 
 /// The active session that `pid` belongs to, by the attestation ancestry rule.
-async fn attest(signer: &Signer, pid: u32, project_uid: Option<u32>) -> Result<Option<AttestedSession>, String> {
+async fn attest(
+    signer: &Signer,
+    pid: u32,
+    project_uid: Option<u32>,
+    deploy: bool,
+) -> Result<Option<AttestedSession>, String> {
     let Ok(identity) = read_process_identity(pid) else {
         return Ok(None);
     };
@@ -255,7 +275,7 @@ async fn attest(signer: &Signer, pid: u32, project_uid: Option<u32>) -> Result<O
     if let Some(uid) = project_uid {
         let state = Arc::clone(&signer.state);
         let host = signer.host.clone();
-        return tokio::task::spawn_blocking(move || project_session(request, &workers, &state, uid, &host))
+        return tokio::task::spawn_blocking(move || project_session(request, &workers, &state, uid, &host, deploy))
             .await
             .map_err(|error| error.to_string());
     }
@@ -271,7 +291,25 @@ async fn attest(signer: &Signer, pid: u32, project_uid: Option<u32>) -> Result<O
         id: reply["sessionId"].as_str().unwrap_or_default().to_owned(),
         name: reply["label"].clone(),
         root_ref: reply["rootRef"].clone(),
+        deploy_project: None,
     }))
+}
+
+/// The peer UID selects the project. The worker registration can only veto that selection.
+fn deploy_project_id(state: &ServerState, session: &JsString, uid: u32) -> Option<String> {
+    let mapping = read_projects_mapping().ok()?;
+    let mut owners = mapping.lines().filter_map(|row| {
+        let mut fields = row.split_whitespace();
+        let id = fields.next()?;
+        let owner = fields.next()?.parse::<u32>().ok()?;
+        fields.next()?;
+        (owner == uid).then_some(id)
+    });
+    let id = owners.next()?;
+    if owners.next().is_some() || registered_project(state, session)? != id {
+        return None;
+    }
+    Some(id.to_owned())
 }
 
 fn project_session(
@@ -280,9 +318,15 @@ fn project_session(
     state: &ServerState,
     uid: u32,
     host: &str,
+    deploy: bool,
 ) -> Option<AttestedSession> {
     let session = live_worker_session(request, workers)?;
-    authenticate(state, uid, &session, "capability").ok()?;
+    let deploy_project = if deploy {
+        Some(deploy_project_id(state, &session, uid)?)
+    } else {
+        authenticate(state, uid, &session, "capability").ok()?;
+        None
+    };
     let worker = super::server_command_handlers::find_worker(state, &session)?;
     let worker = worker.lock().expect("worker lock");
     let id = session.to_utf8_lossy().to_string();
@@ -291,6 +335,7 @@ fn project_session(
         root_ref: json!(format!("{host}/{id}")),
         id,
         name: json!(label),
+        deploy_project,
     })
 }
 
@@ -307,7 +352,7 @@ impl Claims<'_> {
             .duration_since(UNIX_EPOCH)
             .map_err(|error| error.to_string())?
             .as_millis() as u64;
-        Ok(json!({
+        let mut payload = json!({
             "v":1,
             "host":signer.host,
             "fingerprint":signer.key.fingerprint(),
@@ -320,7 +365,11 @@ impl Claims<'_> {
             "nonce":random_nonce()?,
             "issuedAtMs":issued,
             "expiresAtMs":issued + LIFETIME_MS,
-        }))
+        });
+        if let Some(project) = self.session.deploy_project {
+            payload["projectId"] = Value::String(project);
+        }
+        Ok(payload)
     }
 }
 

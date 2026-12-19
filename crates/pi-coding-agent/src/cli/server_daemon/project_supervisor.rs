@@ -72,7 +72,7 @@ async fn read_decision(socket: &mut UnixStream) -> io::Result<Decision> {
     js_json::from_value(&value).map_err(io::Error::other)
 }
 
-fn registered_project(state: &ServerState, id: &JsString) -> Option<String> {
+pub(in crate::cli) fn registered_project(state: &ServerState, id: &JsString) -> Option<String> {
     let workers = state.workers.lock().expect("workers lock");
     let worker = workers.get(id)?.lock().expect("worker lock");
     if !worker.project_worker || worker.session_id != *id || id.is_empty() {

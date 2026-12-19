@@ -176,8 +176,7 @@ async fn capability_cli_reaches_the_shared_filesystem_socket() {
     assert_eq!(serde_json::from_str::<Value>(&reply).unwrap()["status"], "ok");
 }
 
-#[tokio::test]
-async fn project_peer_must_own_the_attested_worker_and_hold_the_flag() {
+fn run_with_project_mapping() -> bool {
     const CHILD: &str = "PI_TEST_PROJECT_SIGN";
     if std::env::var_os(CHILD).is_none() {
         let dir = tempfile::tempdir().unwrap();
@@ -193,6 +192,58 @@ async fn project_peer_must_own_the_attested_worker_and_hold_the_flag() {
             "{stdout}{}",
             String::from_utf8_lossy(&output.stderr)
         );
+        return false;
+    }
+    true
+}
+
+#[tokio::test]
+async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identity() {
+    if !run_with_project_mapping() {
+        return;
+    }
+    let uid = rustix::process::getuid().as_raw();
+    let mapping = std::env::var_os("PI_PROJECTS_MAPPING").unwrap();
+    let op = json!({"action":"app.activate","hostId":"sakuin","appId":"sakuin.org",
+        "releaseDigest":format!("sha256:{ARGUMENT_SHA256}")});
+    let host = fixture(true);
+    assert_eq!(sign(&host, "deploy", op.clone()).await["code"], "not_allowed");
+    let peer = fixture_for(true, true);
+    for rows in [
+        format!("beta {uid} /beta\n"),
+        format!("alpha {uid} /alpha\nbeta {uid} /beta\n"),
+    ] {
+        std::fs::write(&mapping, rows).unwrap();
+        let denied = sign(&peer, "deploy", op.clone()).await;
+        assert_eq!(denied["code"], "unknown_session");
+        assert!(denied.get("token").is_none());
+    }
+    std::fs::write(&mapping, format!("alpha {uid} /unrelated\n")).unwrap();
+    let frame = json!({"type":"sign","verifier":"deploy","op":op,"projectId":"beta"});
+    let denied = super::super::server_capability_cli::call(&peer.name, &frame)
+        .await
+        .unwrap();
+    assert_eq!(denied["code"], "invalid_request");
+    assert!(denied.get("token").is_none());
+    let key = key_fingerprint(&peer.name).await.unwrap();
+    let public = key.lines().nth(1).unwrap().split_whitespace().nth(1).unwrap();
+    let reply = sign(&peer, "deploy", op.clone()).await;
+    let payload = verified_payload(reply["token"].as_str().unwrap(), public);
+    assert_eq!(payload["projectId"], "alpha");
+    assert_eq!(payload["sessionId"], "root");
+    assert_eq!(payload["rootRef"], "test-host/root");
+    assert_eq!(payload["verifier"], "deploy");
+    assert_eq!(payload["capability"], "deploy");
+    assert_eq!(payload["op"], op);
+    assert_eq!(
+        payload["expiresAtMs"].as_u64().unwrap(),
+        payload["issuedAtMs"].as_u64().unwrap() + 60_000
+    );
+}
+
+#[tokio::test]
+async fn project_peer_must_own_the_attested_worker_and_hold_the_flag() {
+    if !run_with_project_mapping() {
         return;
     }
     let fixture = fixture_for(true, true);
@@ -212,6 +263,7 @@ async fn project_peer_must_own_the_attested_worker_and_hold_the_flag() {
     let payload = verified_payload(reply["token"].as_str().unwrap(), public);
     assert_eq!(payload["sessionId"], "root");
     assert_eq!(payload["rootRef"], "test-host/root");
+    assert!(payload.get("projectId").is_none());
     fixture.allowed.store(false, Ordering::SeqCst);
     let denied = probe().await;
     assert_eq!(denied["code"], "not_allowed");
