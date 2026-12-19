@@ -7,6 +7,9 @@
 
 pub(crate) mod agents;
 mod channel;
+#[cfg(test)]
+mod deployment_permission_tests;
+mod deployment_permissions;
 mod health;
 mod incoming;
 mod lifecycle;
@@ -116,6 +119,9 @@ pub use channel::{
     advance_shared_channel_cursor, has_pending_runtime_coordination_message, initialize_shared_channel_cursor_at_tail,
     is_runtime_coordination_mailbox_message, list_shared_channel_messages_after, post_shared_channel_message,
     read_shared_channel_cursor, read_shared_channel_tail,
+};
+pub use deployment_permissions::{
+    list_deployment_permissions, read_deployment_permission, write_deployment_permission,
 };
 pub use health::{
     list_session_health, list_session_health_without_metadata, read_local_running_pid, read_running_session_id_by_pid,

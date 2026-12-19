@@ -150,6 +150,14 @@ const CREATE_SCHEMA_SQL: &str = "
 			updated_at TEXT NOT NULL
 		);
 
+		CREATE TABLE IF NOT EXISTS session_deployment_permissions (
+			session_path TEXT NOT NULL,
+			session_id TEXT NOT NULL,
+			project_id TEXT NOT NULL,
+			updated_at TEXT NOT NULL,
+			PRIMARY KEY (session_path, session_id, project_id)
+		);
+
 		CREATE TABLE IF NOT EXISTS multi_agent_agents (
 			session_path TEXT NOT NULL,
 			agent_id TEXT NOT NULL,
