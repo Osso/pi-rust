@@ -141,7 +141,13 @@ pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValu
     };
     let data = &frame["data"];
     match command.to_utf8_lossy().as_str() {
-        "get_state" => worker.project_model = model_name(&data["model"]),
+        "get_state" => {
+            worker.project_model = model_name(&data["model"]);
+            worker.project_goal_active = data
+                .get("extensionStatuses")
+                .and_then(|statuses| statuses.get("goal"))
+                .is_some_and(|goal| !goal.is_null() && goal.as_string().is_some_and(|text| !text.is_empty()));
+        }
         "set_model" => worker.project_model = model_name(data),
         "cycle_model" if !data.is_null() => worker.project_model = model_name(&data["model"]),
         "get_agents" => {
@@ -214,6 +220,7 @@ pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(),
             .collect::<IndexMap<_, _>>();
         flags.push((flag.field(), rows));
     }
+    let idle_unloaded = list_idle_unloaded_session_paths(control_db_path()?)?;
     for summary in summaries {
         let (Some(path), Some(id)) = (
             summary.get("sessionPath").and_then(JsValue::as_string).cloned(),
@@ -225,6 +232,9 @@ pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(),
             if rows.get(&path) == Some(&id) {
                 summary.insert((*field).into(), JsValue::Bool(true));
             }
+        }
+        if idle_unloaded.contains(&path) {
+            summary.insert("unloaded".into(), JsValue::Bool(true));
         }
     }
     Ok(())

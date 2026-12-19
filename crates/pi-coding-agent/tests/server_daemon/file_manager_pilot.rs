@@ -725,3 +725,67 @@ async fn managed_summary_lists_session_model_and_only_active_agents() {
     stop(&mut client, &session).await;
     fixture.stop(&mut server).await;
 }
+
+#[tokio::test]
+async fn idle_project_session_unloads_without_host_metadata_and_wakes() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let root = fixture.path("srv/file-manager");
+    let mapping = fixture.path("projects");
+    std::fs::write(&mapping, format!("file-manager 42001 {}\n", root.display())).unwrap();
+    let file = root.join(".pi/pilot.jsonl");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        format!(
+            "{}\n",
+            json!({"type":"session","version":3,"id":"pilot","timestamp":"2026-12-14T10:00:00.000Z","cwd":ROOT})
+        ),
+    )
+    .unwrap();
+    let mut command = fixture.server_command();
+    command
+        .env("PI_SERVER_IDLE_UNLOAD_MS", "300")
+        .env("PI_PROJECTS_MAPPING", &mapping);
+    let (mut server, mut client) = launch(&fixture, &mut command).await;
+    let session = daemon_data(
+        daemon_request(&mut client, json!({"id":"start","type":"start_session","cwd":ROOT})).await,
+    )["session"]
+        .clone();
+    let id = session["sessionId"].as_str().unwrap().to_owned();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(row) = listed(&mut client).await.into_iter().find(|row| row["sessionId"] == id)
+                && row["status"] == "ended"
+                && row["unloaded"] == true
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("idle project session unloaded");
+    let wake = daemon_request(
+        &mut client,
+        json!({"id":"wake","type":"send_session_message","sessionId":id,"message":"wake project"}),
+    )
+    .await;
+    assert_eq!(daemon_data(wake)["sessionId"], id);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if listed(&mut client)
+                .await
+                .into_iter()
+                .any(|row| row["sessionId"] == id && row["owner"] == "server")
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("woken project session running");
+    drop(client);
+    fixture.stop(&mut server).await;
+}

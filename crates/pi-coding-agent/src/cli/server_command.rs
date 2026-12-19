@@ -346,6 +346,7 @@ pub struct Worker {
     pub project_inbox: Option<tokio::sync::mpsc::Sender<()>>,
     pub request_queue: Option<WorkerRequestQueue>,
     pub project_model: Option<JsString>,
+    pub project_goal_active: bool,
     pub project_agents: IndexMap<JsString, JsValue>,
     /// Originating process, when the tool caller reports its identity.
     pub tool_owner: Option<ToolOwner>,

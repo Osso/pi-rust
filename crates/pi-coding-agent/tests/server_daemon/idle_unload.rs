@@ -179,7 +179,9 @@ async fn no_unload_while_turn_running_attached_or_subagent_active() {
     )
     .await;
     let (stream, _) = provider.request().await;
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    let busy_reason = format!("idle unload blocked for session {id}: turn_busy");
+    let log = wait_for_daemon_log(&fixture, &busy_reason, 1).await;
+    assert_eq!(log.matches(&busy_reason).count(), 1, "{log}");
     assert_eq!(session_summary(&mut client, &id).await.unwrap()["owner"], "server");
 
     reply_with_tool(
@@ -191,7 +193,8 @@ async fn no_unload_while_turn_running_attached_or_subagent_active() {
     )
     .await;
     daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    let attached_reason = format!("idle unload blocked for session {id}: client_attached");
+    wait_for_daemon_log(&fixture, &attached_reason, 1).await;
     assert_eq!(
         session_summary(&mut client, &id).await.unwrap()["owner"],
         "server",
@@ -243,7 +246,8 @@ async fn no_unload_while_turn_running_attached_or_subagent_active() {
         )
         .await,
     );
-    tokio::time::sleep(Duration::from_millis(700)).await;
+    let agents_reason = format!("idle unload blocked for session {id}: active_agents");
+    wait_for_daemon_log(&fixture, &agents_reason, 1).await;
     assert_eq!(
         session_summary(&mut client, &id).await.unwrap()["owner"],
         "server",
