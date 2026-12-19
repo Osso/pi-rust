@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use pi_js_compat::js_format;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
 
-use super::server_command::{AgentPeer, ClientPeer, CommandContext, ServerState};
+use super::server_command::{AgentPeer, ClientPeer, CommandContext, PeerDetails, ServerState};
 use super::server_worker::control_db_path;
 use crate::core::session_control_db::{
     SessionCapability, list_session_capability, read_session_capability, read_session_identity, read_session_metadata,
@@ -14,38 +14,64 @@ use crate::core::session_control_db::{
 };
 use pi_coding_agent_base::server_wire::server_host_id;
 
+/// A classified socket peer plus the origin details recorded for refusal logs.
+pub(in crate::cli) struct SocketPeer {
+    pub peer: ClientPeer,
+    pub details: PeerDetails,
+}
+
 /// Socket peer credentials are only available on Linux here.
 #[cfg(target_os = "linux")]
-pub(super) fn classify_socket_peer(state: &Arc<ServerState>, pid: Option<u32>) -> ClientPeer {
-    let Some(pid) = pid else { return ClientPeer::User };
-    let Ok(identity) = crate::core::runtime_process::read_process_identity(pid) else {
-        return unmapped_or_user(pid);
+pub(in crate::cli) fn classify_socket_peer(state: &Arc<ServerState>, pid: Option<u32>) -> SocketPeer {
+    let Some(pid) = pid else {
+        return SocketPeer {
+            peer: ClientPeer::User,
+            details: PeerDetails::default(),
+        };
     };
+    let mut details = PeerDetails {
+        pid: Some(pid),
+        cgroup: crate::cli::server_local_network::read_cgroup(pid),
+        ..PeerDetails::default()
+    };
+    let Some(session_id) = attested_session_id(state, pid) else {
+        return SocketPeer {
+            peer: unmapped_or_user(pid),
+            details,
+        };
+    };
+    details.mapped_session = Some(session_id.clone());
+    SocketPeer {
+        peer: ClientPeer::Agent(AgentPeer {
+            host_id: server_host_id(),
+            session_id: JsString::from(session_id),
+        }),
+        details,
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn attested_session_id(state: &Arc<ServerState>, pid: u32) -> Option<String> {
+    let identity = crate::core::runtime_process::read_process_identity(pid).ok()?;
     let host = server_host_id();
-    let Ok(db) = control_db_path() else {
-        return unmapped_or_user(pid);
-    };
+    let db = control_db_path().ok()?;
     let request = super::server_attest::ProcessRequest {
         pid,
         start_time: identity.start_time_ticks,
     };
     let workers = super::server_attest::worker_snapshot(Arc::clone(state));
-    let host_text = encode_node_utf8(&host);
-    let reply = super::server_attest::resolve_process(request, &db, &host_text, &workers);
-    if reply["status"] == "known"
-        && let Some(session_id) = reply["sessionId"].as_str()
-    {
-        return ClientPeer::Agent(AgentPeer {
-            host_id: host,
-            session_id: JsString::from(session_id),
-        });
-    }
-    unmapped_or_user(pid)
+    let reply = super::server_attest::resolve_process(request, &db, &encode_node_utf8(&host), &workers);
+    (reply["status"] == "known")
+        .then(|| reply["sessionId"].as_str().map(str::to_owned))
+        .flatten()
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(super) fn classify_socket_peer(_state: &Arc<ServerState>, _pid: Option<u32>) -> ClientPeer {
-    ClientPeer::User
+pub(in crate::cli) fn classify_socket_peer(_state: &Arc<ServerState>, _pid: Option<u32>) -> SocketPeer {
+    SocketPeer {
+        peer: ClientPeer::User,
+        details: PeerDetails::default(),
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -118,22 +144,97 @@ pub(in crate::cli) fn peer_to_value(peer: &ClientPeer) -> JsValue {
     }
 }
 
+pub(in crate::cli) fn peer_details_to_value(details: &PeerDetails) -> JsValue {
+    let mut value = JsObject::new();
+    if let Some(pid) = details.pid {
+        value.insert("pid".into(), JsValue::Number(pid as f64));
+    }
+    if let Some(cgroup) = &details.cgroup {
+        value.insert("cgroup".into(), JsValue::String(cgroup.as_str().into()));
+    }
+    if let Some(session) = &details.mapped_session {
+        value.insert("mappedSession".into(), JsValue::String(session.as_str().into()));
+    }
+    JsValue::Object(value)
+}
+
+pub(in crate::cli) fn peer_details_from_value(value: Option<&JsValue>) -> PeerDetails {
+    let Some(record) = value.and_then(JsValue::as_object) else {
+        return PeerDetails::default();
+    };
+    let pid = record
+        .get("pid")
+        .and_then(JsValue::as_f64)
+        .filter(|pid| *pid >= 0.0 && pid.fract() == 0.0)
+        .map(|pid| pid as u32);
+    let text = |key: &str| {
+        record
+            .get(key)
+            .and_then(JsValue::as_string)
+            .map(encode_node_utf8)
+            .filter(|value| !value.is_empty())
+    };
+    PeerDetails {
+        pid,
+        cgroup: text("cgroup"),
+        mapped_session: text("mappedSession"),
+        caller_peer: None,
+    }
+}
+
+fn log_refusal(context: &CommandContext<'_>, peer: &ClientPeer, message: &JsString) {
+    let command = command_type(context.frame).unwrap_or_else(|| "unknown".into());
+    eprintln!(
+        "pi server: refused command {command}: {}; {}",
+        encode_node_utf8(message),
+        refusal_peer_fields(context, peer)
+    );
+}
+
+fn refusal_peer_fields(context: &CommandContext<'_>, peer: &ClientPeer) -> String {
+    let details = context.client.lock().expect("client lock").peer_details.clone();
+    let kind = match peer {
+        ClientPeer::User => "user",
+        ClientPeer::Agent(_) => "agent",
+        ClientPeer::UnmappedAgent => "unmapped",
+    };
+    let pid = details.pid.map_or_else(|| "-".to_owned(), |pid| pid.to_string());
+    let cgroup = details
+        .cgroup
+        .map_or_else(|| "-".to_owned(), |cgroup| cgroup.replace(['\r', '\n'], ";"));
+    let mapped = details
+        .mapped_session
+        .or_else(|| match peer {
+            ClientPeer::Agent(agent) => Some(encode_node_utf8(&agent.session_id)),
+            _ => None,
+        })
+        .unwrap_or_else(|| "-".to_owned());
+    let caller_peer = details
+        .caller_peer
+        .unwrap_or_else(|| stringify_lossless(&peer_to_value(peer)));
+    format!("peer={kind} pid={pid} cgroup={cgroup} mapped_session={mapped} caller_peer={caller_peer}")
+}
+
 /// Refuse a control command for an agent session without `server_control`.
 pub(in crate::cli) fn authorize_command(context: &CommandContext<'_>, peer: &ClientPeer) -> Result<(), JsString> {
     match peer {
         ClientPeer::User => Ok(()),
-        ClientPeer::Agent(peer) => {
-            if agent_has_server_control(peer).unwrap_or(false) || command_allowed_for_agent(context.frame, peer) {
+        ClientPeer::Agent(agent) => {
+            if agent_has_server_control(agent).unwrap_or(false) || command_allowed_for_agent(context.frame, agent) {
                 Ok(())
             } else {
-                Err(js_format!("Pi server control is off for session {}", peer.session_id))
+                let message = js_format!("Pi server control is off for session {}", agent.session_id);
+                log_refusal(context, peer, &message);
+                Err(message)
             }
         }
         ClientPeer::UnmappedAgent => {
             if command_allowed_unmapped(context.frame) {
                 Ok(())
             } else {
-                Err(JsString::from("Pi server control is off for this process"))
+                let message = JsString::from("Pi server control is off for this process");
+                log_refusal(context, peer, &message);
+                Err(message)
             }
         }
     }

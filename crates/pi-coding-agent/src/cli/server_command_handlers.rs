@@ -148,9 +148,13 @@ fn targets_spoke(context: &CommandContext<'_>) -> bool {
 }
 
 fn forward_to_spoke(context: &CommandContext<'_>) {
-    let (hub_client, peer) = {
+    let (hub_client, peer, details) = {
         let client = context.client.lock().expect("client lock");
-        (client.hub_client.clone(), client.peer.clone())
+        (
+            client.hub_client.clone(),
+            client.peer.clone(),
+            client.peer_details.clone(),
+        )
     };
     let Some(hub_client) = hub_client else {
         context.fail("not_hub", "Only the hub forwards frames to other machines");
@@ -158,6 +162,10 @@ fn forward_to_spoke(context: &CommandContext<'_>) {
     };
     let mut frame = context.frame.clone();
     frame.insert("callerPeer".into(), crate::cli::server_access::peer_to_value(&peer));
+    frame.insert(
+        "callerPeerDetails".into(),
+        crate::cli::server_access::peer_details_to_value(&details),
+    );
     let forwarded = context
         .state
         .hub

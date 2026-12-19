@@ -100,6 +100,7 @@ pub fn create_local_hub_request(state: &Arc<ServerState>) -> Option<HubRequest> 
         hub_client: Some(hub_client),
         via_hub_link: false,
         peer: crate::cli::server_command::ClientPeer::User,
+        peer_details: Default::default(),
     }));
     Some(send_local_hub_requests(Arc::downgrade(state), client, pending))
 }
@@ -154,6 +155,7 @@ struct PendingLinkRequest {
 /// A worker hub channel carried by the spoke link; `closed` runs when the link ends.
 struct LinkChannel {
     peer: ClientPeer,
+    details: crate::cli::server_command::PeerDetails,
     send: ClientSend,
     closed: Box<dyn FnOnce() + Send>,
 }
@@ -223,6 +225,7 @@ impl LinkRequester {
         &self,
         id: JsString,
         peer: ClientPeer,
+        details: crate::cli::server_command::PeerDetails,
         send: ClientSend,
         closed: impl FnOnce() + Send + 'static,
     ) -> bool {
@@ -232,6 +235,7 @@ impl LinkRequester {
         }
         let channel = LinkChannel {
             peer,
+            details,
             send,
             closed: Box::new(closed),
         };
@@ -245,20 +249,22 @@ impl LinkRequester {
     /// Sends one hub frame on an open channel; false once the channel or its link is gone.
     pub fn send_channel(&self, id: &JsString, frame: JsObject) -> bool {
         let write = self.write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let peer = self
+        let channel = self
             .channels
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(id)
-            .map(|channel| channel.peer.clone());
-        let Some(write) = write.as_ref().filter(|_| peer.is_some()) else {
+            .map(|channel| (channel.peer.clone(), channel.details.clone()));
+        let Some(write) = write.as_ref().filter(|_| channel.is_some()) else {
             return false;
         };
+        let (peer, details) = channel.expect("checked channel");
         let mut envelope = link_channel_frame("link_channel", id, Some(JsValue::Object(frame)));
         if let Some(record) = envelope.as_object_mut() {
+            record.insert("peer".into(), crate::cli::server_access::peer_to_value(&peer));
             record.insert(
-                "peer".into(),
-                crate::cli::server_access::peer_to_value(&peer.expect("checked peer")),
+                "details".into(),
+                crate::cli::server_access::peer_details_to_value(&details),
             );
         }
         write(envelope);
@@ -379,6 +385,7 @@ impl LinkRequestHandler {
                 hub_client: Some(hub_client),
                 via_hub_link: false,
                 peer: crate::cli::server_command::ClientPeer::User,
+                peer_details: Default::default(),
             })),
             spoke_host_id,
         })

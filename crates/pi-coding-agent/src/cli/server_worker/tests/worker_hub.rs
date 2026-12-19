@@ -257,6 +257,28 @@ async fn run_hub_scenario(state: &Arc<ServerState>, spoke: &FakeSpoke, root: &Pa
 
     let closed = probe(&worker, "hub_close", js_json!({"channel": channel})).await;
     assert_eq!(closed["success"], js_json!(true), "{}", stringify_lossless(&closed));
+
+    // A reattached worker channel reuses the same child: the target host, not the origin
+    // channel's started-session set, authorizes the worker's caller.
+    let reopened = probe(&worker, "hub_open", js_json!({})).await;
+    let reopened_channel = reopened["data"]["channel"]
+        .as_string()
+        .unwrap()
+        .to_utf8_lossy()
+        .to_owned();
+    probe(
+        &worker,
+        "hub_frame",
+        hub_payload(
+            &reopened_channel,
+            js_json!({"type":"attach_session","id":"child-reattach","hostId":SPOKE,"sessionId":"child","mode":"control"}),
+        ),
+    )
+    .await;
+    let reattach = wait_for_spoke_frame(spoke, "attach_session", 3).await;
+    assert_eq!(reattach["sessionId"], js_json!("child"));
+    let closed = probe(&worker, "hub_close", js_json!({"channel": reopened_channel})).await;
+    assert_eq!(closed["success"], js_json!(true), "{}", stringify_lossless(&closed));
     stop_worker(worker).await
 }
 
@@ -450,17 +472,7 @@ async fn assert_refusals(worker: &SharedWorker, channel: &JsString) {
     let reply = refusal_probe(worker, hub_payload(channel.to_utf8_lossy().to_owned().as_str(), delete)).await;
     assert_eq!(reply["success"], js_json!(false), "{}", stringify_lossless(&reply));
 
-    let attach =
-        js_json!({"type":"attach_session","id":"r3","hostId":SPOKE,"sessionId":"someone-elses","mode":"control"});
-    let reply = refusal_probe(worker, hub_payload(channel.to_utf8_lossy().to_owned().as_str(), attach)).await;
-    assert_eq!(reply["success"], js_json!(false), "{}", stringify_lossless(&reply));
-    assert!(
-        stringify_lossless(&reply).contains("not started on this worker hub channel"),
-        "{}",
-        stringify_lossless(&reply)
-    );
-
-    // A started session without hostId would dispatch locally; it is refused.
+    // A session attach without hostId would dispatch locally; it is refused.
     let local_attach = js_json!({"type":"attach_session","id":"r3b","sessionId":"remote-1","mode":"control"});
     let reply = refusal_probe(
         worker,
@@ -472,11 +484,6 @@ async fn assert_refusals(worker: &SharedWorker, channel: &JsString) {
         "{}",
         stringify_lossless(&reply)
     );
-
-    let rpc = js_json!({"type":"session_rpc","id":"r4","hostId":SPOKE,"sessionId":"someone-elses","runtimeInstanceId":"x",
-        "command":{"type":"call_tool","toolName":"bash","params":{}}});
-    let reply = refusal_probe(worker, hub_payload(channel.to_utf8_lossy().to_owned().as_str(), rpc)).await;
-    assert_eq!(reply["success"], js_json!(false), "{}", stringify_lossless(&reply));
 
     let stray = js_json!({"type":"hello","id":"r5","version":1});
     // Unknown channels need a fresh probe loop too (the previous reply may be an echo).

@@ -147,7 +147,8 @@ async fn channel_reply(
     frame: serde_json::Value,
 ) -> serde_json::Value {
     let id = frame["id"].clone();
-    let envelope = json!({"type":"link_channel","channel":channel,"frame":frame});
+    let envelope = json!({"type":"link_channel","channel":channel,
+        "peer":{"hostId":"origin","sessionId":"origin-session"},"frame":frame});
     link.get_mut()
         .write_all(format!("{envelope}\n").as_bytes())
         .await

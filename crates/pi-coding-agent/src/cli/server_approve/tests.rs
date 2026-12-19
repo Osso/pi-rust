@@ -130,6 +130,7 @@ impl Fixture {
             hub_client: None,
             via_hub_link: false,
             peer: crate::cli::server_command::ClientPeer::User,
+            peer_details: Default::default(),
         }));
         handle_command(JsValue::from(frame).into_object().unwrap(), client, &self.state).await;
         let reply = responses.lock().unwrap().pop().unwrap();

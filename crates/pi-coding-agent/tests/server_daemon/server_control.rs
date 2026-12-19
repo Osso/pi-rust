@@ -390,3 +390,111 @@ async fn hub_forwards_the_session_identity_and_the_target_server_checks_its_own_
     hub.stop(&mut hub_server).await;
     target.stop(&mut target_server).await;
 }
+
+async fn accept_fake_hub_link(listener: &UnixListener) -> tokio::io::BufReader<UnixStream> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    let mut link = tokio::io::BufReader::new(accept_test_daemon_socket(listener).await);
+    let mut line = String::new();
+    assert_ne!(link.read_line(&mut line).await.unwrap(), 0);
+    let hello: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(hello["type"], "link_hello", "{hello}");
+    link.get_mut()
+        .write_all(format!("{}\n", json!({"type":"link_hello_ack","version":1,"hostId":"hub-host"})).as_bytes())
+        .await
+        .unwrap();
+    link
+}
+
+async fn read_link_frame(link: &mut tokio::io::BufReader<UnixStream>) -> serde_json::Value {
+    use tokio::io::AsyncBufReadExt;
+    let mut line = String::new();
+    assert_ne!(link.read_line(&mut line).await.unwrap(), 0, "link closed");
+    serde_json::from_str(&line).unwrap()
+}
+
+async fn hub_forwarded_request(
+    link: &mut tokio::io::BufReader<UnixStream>,
+    client: &str,
+    mut frame: serde_json::Value,
+) -> serde_json::Value {
+    use tokio::io::AsyncWriteExt;
+    frame["client"] = json!(client);
+    let id = frame["id"].clone();
+    link.get_mut()
+        .write_all(format!("{}\n", frame).as_bytes())
+        .await
+        .unwrap();
+    loop {
+        let reply = read_link_frame(link).await;
+        if reply["type"] == "response" && reply["id"] == id {
+            return reply;
+        }
+    }
+}
+
+/// A remote child and a remote tool session survive a hub link reconnect and reattach without
+/// `server_control`; only the existing remote-execution policy and caller ownership apply.
+#[tokio::test]
+async fn remote_child_and_tool_session_reattach_after_link_reconnect_without_server_control() {
+    let target = RealDaemonFixture::new();
+    let hub_runtime = target.path("hub");
+    let listener = bind_test_daemon_socket(&hub_runtime);
+    let link = [
+        "env",
+        &format!("XDG_RUNTIME_DIR={}", hub_runtime.display()),
+        env!("CARGO_BIN_EXE_pi"),
+        "server",
+        "--link",
+    ];
+    target.set_server_settings(json!({"hub":"hub-host","allowRemoteExecution":true,"hubCommand":link}));
+    let (mut target_server, _target_client) = target.start().await;
+    let mut link = accept_fake_hub_link(&listener).await;
+    let caller_peer = json!({"hostId":"hub-host","sessionId":"parent-1","agentId":"main"});
+    let parent = json!({"hostId":"hub-host","sessionId":"parent-1","agentId":"main"});
+
+    let child = hub_forwarded_request(
+        &mut link,
+        "c-child",
+        json!({"id":"child-start","type":"start_session","cwd":target.path("work"),"parent":parent,
+            "callerPeer":{"hostId":"hub-host","sessionId":"parent-1"}}),
+    )
+    .await;
+    assert_eq!(child["success"], true, "{child}");
+    let child_id = child["data"]["session"]["sessionId"].as_str().unwrap().to_owned();
+    let tool = hub_forwarded_request(
+        &mut link,
+        "c-tool",
+        json!({"id":"tool-start","type":"start_session","cwd":target.path("work"),"toolSession":true,
+            "caller":caller_peer,"callerPeer":{"hostId":"hub-host","sessionId":"parent-1"}}),
+    )
+    .await;
+    assert_eq!(tool["success"], true, "{tool}");
+    let tool_id = tool["data"]["session"]["sessionId"].as_str().unwrap().to_owned();
+    for (id, session) in [("attach-child", &child_id), ("attach-tool", &tool_id)] {
+        let attached = hub_forwarded_request(
+            &mut link,
+            "c-parent",
+            json!({"id":id,"type":"attach_session","sessionId":session,"mode":"control",
+                "callerPeer":{"hostId":"hub-host","sessionId":"parent-1"}}),
+        )
+        .await;
+        assert_eq!(attached["success"], true, "{attached}");
+    }
+
+    drop(link);
+    let mut link = tokio::time::timeout(Duration::from_secs(20), accept_fake_hub_link(&listener))
+        .await
+        .expect("target relinks to the fake hub");
+    for (id, session) in [("reattach-child", &child_id), ("reattach-tool", &tool_id)] {
+        let attached = hub_forwarded_request(
+            &mut link,
+            "c-parent-2",
+            json!({"id":id,"type":"attach_session","sessionId":session,"mode":"control",
+                "callerPeer":{"hostId":"hub-host","sessionId":"parent-1"}}),
+        )
+        .await;
+        assert_eq!(attached["success"], true, "{attached}");
+    }
+    drop(link);
+    target.stop(&mut target_server).await;
+}

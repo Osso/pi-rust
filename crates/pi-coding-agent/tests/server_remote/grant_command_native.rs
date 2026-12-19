@@ -29,6 +29,7 @@ impl Fixture {
             hub_client: None,
             via_hub_link,
             peer: pi_coding_agent::cli::server_command::ClientPeer::User,
+            peer_details: Default::default(),
         }));
         let state = Arc::new(ServerState {
             workers: Arc::new(Mutex::new(IndexMap::new())),

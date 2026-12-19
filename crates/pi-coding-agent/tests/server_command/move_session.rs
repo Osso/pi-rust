@@ -280,6 +280,7 @@ pub(super) async fn run_move_command(frame: Value, worker: Option<Worker>, hub_r
         hub_client: None,
         via_hub_link: false,
         peer: pi_coding_agent::cli::server_command::ClientPeer::User,
+        peer_details: Default::default(),
     }));
     let workers = worker
         .into_iter()

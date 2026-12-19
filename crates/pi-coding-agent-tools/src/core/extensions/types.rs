@@ -6,6 +6,7 @@ use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use indexmap::IndexMap;
@@ -81,7 +82,7 @@ struct WorkerPipe {
     /// A managed project worker: mail and session listings also go through the daemon.
     project: bool,
     /// The daemon, not the local control DB, decides computer use (project workers and remote children).
-    computer_use: bool,
+    computer_use: AtomicBool,
 }
 
 // One RPC process owns one server session, including its in-process sub-agents.
@@ -89,13 +90,13 @@ struct WorkerPipe {
 static WORKER_PIPE: std::sync::OnceLock<WorkerPipe> = std::sync::OnceLock::new();
 
 pub fn bind_worker_pipe(rpc: WorkerRpc, project: bool, computer_use: bool) -> Result<(), CallbackError> {
-    WORKER_PIPE
-        .set(WorkerPipe {
-            rpc,
-            project,
-            computer_use,
-        })
-        .map_err(|_| CallbackError::new("Worker pipe already bound"))
+    let pipe = WORKER_PIPE.get_or_init(|| WorkerPipe {
+        rpc,
+        project,
+        computer_use: AtomicBool::new(computer_use),
+    });
+    pipe.computer_use.store(computer_use, Ordering::SeqCst);
+    Ok(())
 }
 
 fn project_worker_rpc() -> Option<WorkerRpc> {
@@ -126,7 +127,10 @@ pub async fn worker_server_control() -> Result<Option<bool>, CallbackError> {
 }
 
 pub async fn worker_computer_use() -> Result<Option<bool>, CallbackError> {
-    let Some(pipe) = WORKER_PIPE.get().filter(|pipe| pipe.computer_use) else {
+    let Some(pipe) = WORKER_PIPE
+        .get()
+        .filter(|pipe| pipe.computer_use.load(Ordering::SeqCst))
+    else {
         return Ok(None);
     };
     let reply = pipe

@@ -327,10 +327,17 @@ fn dispatch_hub_client_command(
     writer: &FrameWriteQueue,
     state: &Arc<ServerState>,
 ) -> ControlFlow<()> {
+    let raw_peer = body.get("callerPeer").cloned();
     let peer = crate::cli::server_access::caller_peer_from_frame(&body);
+    let mut details = crate::cli::server_access::peer_details_from_value(body.get("callerPeerDetails"));
+    details.caller_peer = raw_peer.as_ref().map(pi_js_compat::js_json::stringify_lossless);
     body.shift_remove("callerPeer");
+    body.shift_remove("callerPeerDetails");
     let client = client_for(id, &mut link.clients, clients, writer);
-    client.lock().expect("client lock").peer = peer;
+    let mut locked = client.lock().expect("client lock");
+    locked.peer = peer;
+    locked.peer_details = details;
+    drop(locked);
     dispatch_command(body, client, state);
     ControlFlow::Continue(())
 }
@@ -444,6 +451,7 @@ fn client_for(
         hub_client: None,
         via_hub_link: true,
         peer: crate::cli::server_command::ClientPeer::User,
+        peer_details: Default::default(),
     }));
     local_clients.insert(id, Arc::clone(&client));
     clients.lock().expect("server clients lock").push(Arc::clone(&client));

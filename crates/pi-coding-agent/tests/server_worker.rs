@@ -30,6 +30,7 @@ fn worker_test_client(
         hub_client: None,
         via_hub_link: false,
         peer: pi_coding_agent::cli::server_command::ClientPeer::User,
+        peer_details: Default::default(),
     }))
 }
 

@@ -71,7 +71,8 @@ pub async fn start_worker(
         .arg("rpc")
         .current_dir(encode_node_utf8(&cwd))
         .env_clear()
-        .envs(pi_js_compat::process_env::vars());
+        .envs(pi_js_compat::process_env::vars())
+        .env("PI_SERVER_WORKER", "1");
     append_resume_args(&mut command, resume);
     if let Some(name) = name.as_ref().filter(|name| !name.is_empty()) {
         command.arg("--name").arg(encode_node_utf8(name));
@@ -97,6 +98,7 @@ pub(crate) fn start_project_worker(
     let (project, relative) = project_location(&cwd).ok_or_else(|| JsString::from("Invalid project directory"))?;
     let mut command = Command::new("sudo");
     command
+        .env("PI_SERVER_WORKER", "1")
         .args(["-n", "/usr/local/libexec/pi-project-launch", &project])
         .arg(relative)
         .args(["--", "--mode", "rpc"]);

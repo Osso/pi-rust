@@ -72,6 +72,7 @@ fn shared_client() -> (Arc<Mutex<ServerClient>>, Responses) {
         hub_client: None,
         via_hub_link: false,
         peer: crate::cli::server_command::ClientPeer::User,
+        peer_details: Default::default(),
     }));
     (client, responses)
 }

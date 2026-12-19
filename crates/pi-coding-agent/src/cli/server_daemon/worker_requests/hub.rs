@@ -16,18 +16,15 @@ use crate::cli::server_hub_requests::LinkRequester;
 use crate::cli::server_worker::write_worker_line;
 use crate::core::remote_host::ToolOwner;
 use pi_coding_agent_base::server_wire::server_host_id;
-use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
-use std::collections::HashSet;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8, stringify_lossless};
 use std::sync::{Arc, Mutex, Weak};
 
 /// Worker-visible text when its channel is gone; the worker treats it as a closed hub connection.
 const HUB_CLOSED: &str = "Connection to pi server hub closed";
 
-/// One worker hub channel and the remote sessions started through it.
+/// One worker hub channel. The target host authorizes every remote operation by its caller.
 pub struct WorkerHubChannel {
     route: ChannelRoute,
-    /// Sessions named by successful `start_session` responses, recorded as frames are sent.
-    started_sessions: Arc<Mutex<HashSet<JsString>>>,
 }
 
 enum ChannelRoute {
@@ -110,22 +107,27 @@ fn open_channel(
     registry: &Arc<WorkerHubRegistry>,
     channel_id: &JsString,
 ) -> io::Result<Arc<WorkerHubChannel>> {
-    let session_id = source.lock().expect("worker lock").session_id.clone();
+    let (session_id, pid) = {
+        let worker = source.lock().expect("worker lock");
+        (worker.session_id.clone(), worker.pid)
+    };
     let peer = crate::cli::server_command::ClientPeer::Agent(crate::cli::server_command::AgentPeer {
         host_id: server_host_id(),
-        session_id,
+        session_id: session_id.clone(),
     });
-    let started_sessions: Arc<Mutex<HashSet<JsString>>> = Arc::new(Mutex::new(HashSet::new()));
-    let pipe = worker_event_pipe(source);
-    let send = capturing_sender(Arc::clone(&started_sessions), worker_event_sender(&pipe, channel_id));
-    let route = match open_hub_route(state, &send, &peer) {
-        Some(route) => route,
-        None => open_link_route(state, registry, &pipe, channel_id, send, peer)?,
+    let details = crate::cli::server_command::PeerDetails {
+        pid,
+        cgroup: pid.and_then(crate::cli::server_local_network::read_cgroup),
+        mapped_session: Some(encode_node_utf8(&session_id)),
+        caller_peer: Some(stringify_lossless(&crate::cli::server_access::peer_to_value(&peer))),
     };
-    Ok(Arc::new(WorkerHubChannel {
-        route,
-        started_sessions,
-    }))
+    let pipe = worker_event_pipe(source);
+    let send = worker_event_sender(&pipe, channel_id);
+    let route = match open_hub_route(state, &send, &peer, &details) {
+        Some(route) => route,
+        None => open_link_route(state, registry, &pipe, channel_id, send, peer, details)?,
+    };
+    Ok(Arc::new(WorkerHubChannel { route }))
 }
 
 /// A hub-route channel is an ordinary protocol client, so it also receives subscription broadcasts.
@@ -133,12 +135,16 @@ fn open_hub_route(
     state: &ServerState,
     send: &crate::cli::server_command::ClientSend,
     peer: &crate::cli::server_command::ClientPeer,
+    details: &crate::cli::server_command::PeerDetails,
 ) -> Option<ChannelRoute> {
     if state.hub.lock().expect("server hub lock").is_none() {
         return None;
     }
     let client = create_client(Arc::clone(send), state, &state.clients);
-    client.lock().expect("client lock").peer = peer.clone();
+    let mut locked = client.lock().expect("client lock");
+    locked.peer = peer.clone();
+    locked.peer_details = details.clone();
+    drop(locked);
     Some(ChannelRoute::Hub { client })
 }
 
@@ -150,6 +156,7 @@ fn open_link_route(
     channel_id: &JsString,
     send: crate::cli::server_command::ClientSend,
     peer: crate::cli::server_command::ClientPeer,
+    details: crate::cli::server_command::PeerDetails,
 ) -> io::Result<ChannelRoute> {
     let link = state.spoke_link.lock().expect("spoke link lock").clone();
     let link = link.ok_or_else(|| io::Error::other("Remote host requires server.hub in settings"))?;
@@ -166,46 +173,13 @@ fn open_link_route(
         }
         let _ = pipe.send(pi_js_compat::js_json!({"type":"worker_event","channel":id,"closed":true}));
     };
-    if !link.open_channel(channel_id.clone(), peer, send, closed) {
+    if !link.open_channel(channel_id.clone(), peer, details, send, closed) {
         return Err(io::Error::other("The link to the hub is down"));
     }
     Ok(ChannelRoute::Link {
         link,
         channel: channel_id.clone(),
     })
-}
-
-/// Records the session a successful `start_session` response names, before the pipe write.
-fn capturing_sender(
-    started_sessions: Arc<Mutex<HashSet<JsString>>>,
-    inner: crate::cli::server_command::ClientSend,
-) -> crate::cli::server_command::ClientSend {
-    Arc::new(move |frame| {
-        record_started_session(&started_sessions, &frame);
-        inner(frame);
-    })
-}
-
-fn record_started_session(started_sessions: &Arc<Mutex<HashSet<JsString>>>, frame: &JsValue) {
-    if frame.get("command").and_then(JsValue::as_string) != Some(&JsString::from("start_session")) {
-        return;
-    }
-    if frame.get("success").and_then(JsValue::as_bool) != Some(true) {
-        return;
-    }
-    let session_id = frame
-        .get("data")
-        .and_then(|data| data.get("session"))
-        .and_then(|session| session.get("sessionId"))
-        .and_then(JsValue::as_string)
-        .filter(|id| !id.is_empty())
-        .cloned();
-    if let Some(session_id) = session_id {
-        started_sessions
-            .lock()
-            .expect("started sessions lock")
-            .insert(session_id);
-    }
 }
 
 /// Writes envelopes to the worker pipe in the order the daemon emitted them.
@@ -349,7 +323,7 @@ async fn run_hub_frame(
     worker: &WorkerIdentity,
     mut frame: JsObject,
 ) -> io::Result<()> {
-    prepare_hub_frame(&mut frame, worker, channel)?;
+    prepare_hub_frame(&mut frame, worker)?;
     match &channel.route {
         ChannelRoute::Hub { client, .. } => handle_command(frame, Arc::clone(client), state).await,
         ChannelRoute::Link { link, channel } => {
@@ -361,8 +335,8 @@ async fn run_hub_frame(
     Ok(())
 }
 
-/// Keep discovery local and restrict remote operations to this worker's tools and children.
-fn prepare_hub_frame(frame: &mut JsObject, worker: &WorkerIdentity, channel: &WorkerHubChannel) -> io::Result<()> {
+/// Keep discovery local; the target host authorizes attach, stop, and RPC by the worker's caller.
+fn prepare_hub_frame(frame: &mut JsObject, worker: &WorkerIdentity) -> io::Result<()> {
     let kind = frame
         .get("type")
         .and_then(JsValue::as_string)
@@ -373,9 +347,9 @@ fn prepare_hub_frame(frame: &mut JsObject, worker: &WorkerIdentity, channel: &Wo
             Ok(())
         }
         "start_session" => inject_start_session(frame, worker),
-        "attach_session" | "stop_session" | "detach_session" => require_channel_session(frame, channel),
+        "attach_session" | "stop_session" | "detach_session" => require_remote_session(frame),
         "session_rpc" => {
-            require_channel_session(frame, channel)?;
+            require_remote_session(frame)?;
             reject_private_rpc(frame)
         }
         _ => Err(io::Error::other(format!(
@@ -385,24 +359,14 @@ fn prepare_hub_frame(frame: &mut JsObject, worker: &WorkerIdentity, channel: &Wo
     }
 }
 
-fn require_channel_session(frame: &JsObject, channel: &WorkerHubChannel) -> io::Result<()> {
+fn require_remote_session(frame: &JsObject) -> io::Result<()> {
     require_remote_host(frame)?;
-    let session_id = frame
+    frame
         .get("sessionId")
         .and_then(JsValue::as_string)
-        .ok_or_else(|| io::Error::other("Hub frame requires sessionId"))?;
-    if channel
-        .started_sessions
-        .lock()
-        .expect("started sessions lock")
-        .contains(session_id)
-    {
-        return Ok(());
-    }
-    Err(io::Error::other(format!(
-        "Session {} was not started on this worker hub channel",
-        session_id.to_utf8_lossy()
-    )))
+        .filter(|session| !session.is_empty())
+        .map(|_| ())
+        .ok_or_else(|| io::Error::other("Hub frame requires sessionId"))
 }
 
 /// Worker hub frames always target another host, so they are forwarded and never dispatched locally.

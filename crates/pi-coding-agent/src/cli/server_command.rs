@@ -81,6 +81,15 @@ pub enum ClientPeer {
     UnmappedAgent,
 }
 
+/// Origin details recorded when a peer is classified or forwarded, for refusal logs only.
+#[derive(Debug, Clone, Default)]
+pub struct PeerDetails {
+    pub pid: Option<u32>,
+    pub cgroup: Option<String>,
+    pub mapped_session: Option<String>,
+    pub caller_peer: Option<String>,
+}
+
 pub struct Client {
     pub send: ClientSend,
     pub attachments: Mutex<IndexMap<JsString, Attachment>>,
@@ -89,6 +98,7 @@ pub struct Client {
     /// True when this client receives commands from another machine's hub link.
     pub via_hub_link: bool,
     pub peer: ClientPeer,
+    pub peer_details: PeerDetails,
 }
 
 /// One worker process and the server-owned question and attachment state associated with it.

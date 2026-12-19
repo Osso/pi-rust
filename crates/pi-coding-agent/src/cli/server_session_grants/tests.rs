@@ -153,6 +153,7 @@ fn capture_client(
         hub_client: None,
         via_hub_link,
         peer: crate::cli::server_command::ClientPeer::User,
+        peer_details: Default::default(),
     }));
     (client, responses)
 }

@@ -118,6 +118,18 @@ async fn check_server_control(state: &ServerState, source: &SharedWorker) -> io:
         .map_err(|error| io::Error::other(error.message().to_utf8_lossy().to_string()))?;
     let allowed = crate::core::session_control_db::read_session_capability(db, SessionCapability::ServerControl, path)
         .map_err(|error| io::Error::other(error.message().to_utf8_lossy().to_string()))?;
+    if !allowed {
+        eprintln!(
+            "pi server: refused command server_control: Pi server control is off for session {}; peer=worker pid={} cgroup=- mapped_session={} caller_peer=worker-pipe",
+            id.to_utf8_lossy(),
+            source
+                .lock()
+                .expect("worker lock")
+                .pid
+                .map_or_else(|| "-".to_owned(), |pid| pid.to_string()),
+            id.to_utf8_lossy()
+        );
+    }
     Ok(JsValue::Bool(allowed))
 }
 

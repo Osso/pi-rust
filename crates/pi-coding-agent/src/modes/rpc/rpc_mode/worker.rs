@@ -13,6 +13,7 @@ struct Routes {
 /// (same PID, same stdio) and passes the environment on, so the new image binds the same pipe
 /// again; a child process inherits the value but not the PID.
 const WORKER_PIPE_ENV: &str = "PI_WORKER_PIPE";
+const SERVER_WORKER_ENV: &str = "PI_SERVER_WORKER";
 
 pub(super) fn bind_daemon_pipe(state: &RpcState, computer_use: bool) -> Result<(), CallbackError> {
     crate::core::extensions::types::bind_worker_pipe(
@@ -27,13 +28,16 @@ pub(super) fn bind_daemon_pipe(state: &RpcState, computer_use: bool) -> Result<(
 /// Binds the pipe the daemon bound before this process re-executed itself.
 pub(super) fn rebind_restarted_daemon_pipe(state: &RpcState) -> Result<(), CallbackError> {
     let binding = pi_js_compat::process_env::get(WORKER_PIPE_ENV);
-    let Some((pid, computer_use)) = binding.as_deref().and_then(|binding| binding.split_once(':')) else {
-        return Ok(());
-    };
-    if pid != std::process::id().to_string() {
-        return Ok(());
+    if let Some((pid, computer_use)) = binding.as_deref().and_then(|binding| binding.split_once(':'))
+        && pid == std::process::id().to_string()
+    {
+        return bind_daemon_pipe(state, computer_use == "true");
     }
-    bind_daemon_pipe(state, computer_use == "true")
+    let server_worker = pi_js_compat::process_env::get(SERVER_WORKER_ENV).as_deref() == Some("1");
+    if server_worker || crate::config::is_project_worker() {
+        return bind_daemon_pipe(state, false);
+    }
+    Ok(())
 }
 
 pub(super) struct WorkerBroker {
