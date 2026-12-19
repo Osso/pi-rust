@@ -58,9 +58,22 @@ pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: wat
 }
 
 async fn wake_pending_mailbox_sessions(state: &Arc<ServerState>, attempts: &mut HashMap<JsString, Instant>) {
-    let Ok(db) = control_db_path() else { return };
-    let Ok(ids) = list_pending_runtime_mailbox_session_ids(&db) else {
-        return;
+    let db = match control_db_path() {
+        Ok(db) => db,
+        Err(error) => {
+            eprintln!("pi server: mailbox wake control DB failed: {error:?}");
+            return;
+        }
+    };
+    let ids = match list_pending_runtime_mailbox_session_ids(&db) {
+        Ok(ids) => ids,
+        Err(error) => {
+            eprintln!(
+                "pi server: pending mailbox lookup failed: {}",
+                encode_node_utf8(error.message())
+            );
+            return;
+        }
     };
     let now = Instant::now();
     for id in ids {
@@ -94,9 +107,23 @@ async fn wake_pending_mailbox_sessions(state: &Arc<ServerState>, attempts: &mut 
 }
 
 async fn wake_supervisor_for_requests(state: &Arc<ServerState>, attempts: &mut HashMap<JsString, Instant>) {
-    let Ok(db) = control_db_path() else { return };
-    let Ok(Some(id)) = crate::cli::server_worker::supervisor_session_id() else {
-        return;
+    let db = match control_db_path() {
+        Ok(db) => db,
+        Err(error) => {
+            eprintln!("pi server: Supervisor wake control DB failed: {error:?}");
+            return;
+        }
+    };
+    let id = match crate::cli::server_worker::supervisor_session_id() {
+        Ok(Some(id)) => id,
+        Ok(None) => return,
+        Err(error) => {
+            eprintln!(
+                "pi server: Supervisor settings lookup failed: {}",
+                encode_node_utf8(error.message())
+            );
+            return;
+        }
     };
     if find_worker(state, &id).is_some() {
         return;
@@ -142,17 +169,36 @@ async fn unload_idle_sessions(
     timeout: Duration,
     idle_since: &mut HashMap<JsString, Instant>,
 ) {
-    let Ok(db) = control_db_path() else { return };
+    let db = match control_db_path() {
+        Ok(db) => db,
+        Err(error) => {
+            eprintln!("pi server: idle unload control DB failed: {error:?}");
+            return;
+        }
+    };
     let now = Instant::now();
     let workers = state.workers.lock().expect("server worker map lock").clone();
-    let keep_open = list_session_capability(db.clone(), SessionCapability::KeepOpen)
-        .map(|rows| rows.into_iter().map(|row| row.session_path).collect::<HashSet<_>>())
-        .unwrap_or_default();
+    let keep_open = match list_session_capability(db.clone(), SessionCapability::KeepOpen) {
+        Ok(rows) => rows.into_iter().map(|row| row.session_path).collect::<HashSet<_>>(),
+        Err(error) => {
+            eprintln!(
+                "pi server: keep-open lookup failed: {}",
+                encode_node_utf8(error.message())
+            );
+            return;
+        }
+    };
     let paths: Vec<JsString> = workers
         .values()
         .filter_map(|worker| worker.lock().expect("worker state lock").session_path.clone())
         .collect();
-    let active_agents = read_active_session_agents(&db, &paths).unwrap_or_default();
+    let active_agents = match read_active_session_agents(&db, &paths) {
+        Ok(agents) => agents,
+        Err(error) => {
+            eprintln!("pi server: active agent lookup failed: {error:?}");
+            return;
+        }
+    };
     let mut seen = HashSet::new();
     for (id, worker) in workers {
         if id.is_empty() {

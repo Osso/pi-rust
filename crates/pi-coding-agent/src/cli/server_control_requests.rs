@@ -53,7 +53,10 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
     } else {
         match crate::cli::server_daemon::idle_unloaded_main(context.state, &session_id) {
             Ok(true) => match crate::cli::server_daemon::ensure_session_loaded(context.state, &session_id).await {
-                Ok(worker) => send_prompt_to_worker(&worker, message).await?,
+                Ok(worker) => {
+                    let _activity = crate::cli::server_daemon::lock_session_activity().await;
+                    send_prompt_to_worker(&worker, message).await?
+                }
                 Err(error) => {
                     eprintln!(
                         "pi server: waking {} for message failed: {error:?}",

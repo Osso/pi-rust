@@ -378,9 +378,11 @@ fn import_local_mailbox(
     if project_mail && wake_main(&inbound.recipient.session_id) {
         return Ok(());
     }
-    if refusal.is_none()
-        && sessions.is_some_and(|server| server.can_wake_main(&inbound.recipient.session_id).unwrap_or(false))
-    {
+    let can_wake = match sessions {
+        Some(server) => server.can_wake_main(&inbound.recipient.session_id)?,
+        None => false,
+    };
+    if refusal.is_none() && can_wake {
         return Ok(());
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;
