@@ -98,15 +98,55 @@ fn check_exact_operation(verifier: &str, keys: &[&str], op: &Map<String, Value>)
         return Err(format!("{verifier} does not accept op {key}"));
     }
     let argument = op.get("argument").and_then(Value::as_str).unwrap_or_default();
-    let is_sha256 = argument.len() == 64 && argument.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    if !is_sha256 {
+    if !is_lowercase_sha256_hex(argument) {
         return Err(format!("{verifier} op argument must be a lowercase hex SHA-256"));
     }
     Ok(())
 }
 
+fn is_lowercase_sha256_hex(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn require_deploy_field<'a>(op: &'a Map<String, Value>, key: &str) -> Result<&'a str, String> {
+    op.get(key)
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("deploy needs a non-empty string op {key}"))
+}
+
+fn check_deploy_operation(op: &Map<String, Value>) -> Result<&'static str, String> {
+    let action = require_deploy_field(op, "action")?;
+    require_deploy_field(op, "hostId")?;
+    let action_fields: &[&str] = match action {
+        "app.publish" | "app.stage" | "app.activate" | "app.rollback" => &["appId", "releaseDigest"],
+        "app.restart" | "app.stop" | "app.status" | "app.logs" => &["appId"],
+        "host.status" => &[],
+        "host.activate" | "host.rollback" => &["configDigest"],
+        "host.confirm" => &["operationId"],
+        _ => return Err(format!("Unknown deploy action {action}")),
+    };
+    for &key in action_fields {
+        let value = require_deploy_field(op, key)?;
+        if matches!(key, "releaseDigest" | "configDigest") {
+            let valid = value.strip_prefix("sha256:").is_some_and(is_lowercase_sha256_hex);
+            if !valid {
+                return Err(format!("deploy op {key} must be sha256:<64 lowercase hex digits>"));
+            }
+        }
+    }
+    // All required fields are present, so a different length means extra fields.
+    if op.len() != 2 + action_fields.len() {
+        return Err(format!("deploy action {action} does not accept extra op fields"));
+    }
+    Ok("deploy")
+}
+
 /// The capability for `verifier` when `op` has its required non-empty keys and only string values.
 pub(super) fn check_operation(verifier: &str, op: &Map<String, Value>) -> Result<&'static str, String> {
+    if verifier == "deploy" {
+        return check_deploy_operation(op);
+    }
     let (capability, required, exact) =
         verifier_contract(verifier).ok_or_else(|| format!("Unknown verifier {verifier}"))?;
     if exact {
@@ -132,6 +172,92 @@ pub(super) fn check_operation(verifier: &str, op: &Map<String, Value>) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    const DEPLOY_DIGEST: &str = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn deploy_operation_accepts_only_the_fields_for_each_action() {
+        let cases: &[(&[&str], Value)] = &[
+            (
+                &["app.publish", "app.stage", "app.activate", "app.rollback"],
+                json!({"appId": "reader", "releaseDigest": DEPLOY_DIGEST}),
+            ),
+            (
+                &["app.restart", "app.stop", "app.status", "app.logs"],
+                json!({"appId": "reader"}),
+            ),
+            (&["host.status"], json!({})),
+            (
+                &["host.activate", "host.rollback"],
+                json!({"configDigest": DEPLOY_DIGEST}),
+            ),
+            (&["host.confirm"], json!({"operationId": "deploy-42"})),
+        ];
+        for (actions, fields) in cases {
+            for action in *actions {
+                let mut op = fields.as_object().unwrap().clone();
+                op.insert("action".into(), json!(action));
+                op.insert("hostId".into(), json!("west"));
+                assert_eq!(check_operation("deploy", &op), Ok("deploy"), "{op:?}");
+                assert_deploy_requires_exact_fields(&op);
+            }
+        }
+    }
+
+    fn assert_deploy_requires_exact_fields(op: &Map<String, Value>) {
+        for key in op.keys() {
+            let mut incomplete = op.clone();
+            incomplete.remove(key);
+            assert!(check_operation("deploy", &incomplete).is_err(), "missing {key}: {op:?}");
+            for value in [json!(""), json!(null), json!(42)] {
+                incomplete.insert(key.clone(), value.clone());
+                assert!(check_operation("deploy", &incomplete).is_err(), "{key}={value}: {op:?}");
+            }
+        }
+        for key in [
+            "appId",
+            "releaseDigest",
+            "configDigest",
+            "operationId",
+            "projectId",
+            "extra",
+        ] {
+            if !op.contains_key(key) {
+                let mut extra = op.clone();
+                extra.insert(key.into(), json!(DEPLOY_DIGEST));
+                assert!(check_operation("deploy", &extra).is_err(), "extra {key}: {op:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn deploy_operation_rejects_unknown_actions() {
+        for action in ["status", "app.delete", "host.restart", "Host.status", "host.status "] {
+            let op = json!({"action": action, "hostId": "west"});
+            assert!(check_operation("deploy", op.as_object().unwrap()).is_err(), "{op}");
+        }
+    }
+
+    #[test]
+    fn deploy_operation_rejects_malformed_digests() {
+        let malformed = [
+            "a".repeat(64),
+            format!("SHA256:{}", "a".repeat(64)),
+            format!("sha256:{}", "a".repeat(63)),
+            format!("sha256:{}", "a".repeat(65)),
+            format!("sha256:{}A", "a".repeat(63)),
+            format!("sha256:{}g", "a".repeat(63)),
+        ];
+        for digest in malformed {
+            for op in [
+                json!({"action": "app.publish", "hostId": "west", "appId": "reader", "releaseDigest": digest}),
+                json!({"action": "host.activate", "hostId": "west", "configDigest": digest}),
+            ] {
+                assert!(check_operation("deploy", op.as_object().unwrap()).is_err(), "{op}");
+            }
+        }
+    }
 
     #[test]
     fn unavailable_broker_fails_without_creating_a_key() {
@@ -204,7 +330,6 @@ mod tests {
 
     fn send_key(mut stream: std::os::unix::net::UnixStream, document: &[u8]) {
         use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
-        use serde_json::json;
         use std::io::IoSlice;
         use std::mem::MaybeUninit;
         use std::os::fd::AsFd;
