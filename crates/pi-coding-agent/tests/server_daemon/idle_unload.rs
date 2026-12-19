@@ -63,14 +63,14 @@ async fn wait_session_running(client: &mut tokio::io::BufReader<UnixStream>, ses
     .expect("session running");
 }
 
-fn system_prefix(context: &serde_json::Value) -> serde_json::Value {
+fn system_prefix(context: &serde_json::Value) -> String {
     let system = context["messages"]
         .as_array()
         .unwrap()
         .iter()
         .find(|message| message["role"] == "system")
         .cloned();
-    json!({"system": system, "tools": context["tools"]})
+    serde_json::to_string(&json!({"system": system, "tools": context["tools"]})).unwrap()
 }
 
 async fn start_resumed(fixture: &RealDaemonFixture, client: &mut tokio::io::BufReader<UnixStream>, id: &str) {
