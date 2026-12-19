@@ -605,3 +605,32 @@ fn user_messages_interrupt_tool_flow_with_synthetic_results() {
     assert!(matches!(&result[1], Message::ToolResult(result) if result.tool_call_id == "call_1"));
     assert!(matches!(&result[2], Message::User(_)));
 }
+
+#[test]
+fn earlier_messages_keep_their_form_when_a_user_message_follows_narration() {
+    let mut narration = ThinkingContent::new("Checking the files now.");
+    narration.thinking_signature = Some("Eg0KC0IJbmFycmF0aW9u".to_owned());
+    let target = anthropic_model();
+    let narrated = |content: Vec<AssistantContent>| assistant(content, &target.provider, &target.api, &target.id);
+    let mut messages = vec![
+        user(1.0, "List the files"),
+        narrated(vec![AssistantContent::Thinking(narration), tool_call("call_1", "bash")]),
+        tool_result("call_1", "bash", 3.0),
+        narrated(vec![tool_call("call_2", "bash")]),
+        tool_result("call_2", "bash", 4.0),
+    ];
+    let wire = |messages: &[Message]| -> Vec<String> {
+        transform_messages(messages, &target, NOW)
+            .iter()
+            .map(|message| serde_json::to_string(message).unwrap())
+            .collect()
+    };
+    let during_turn = wire(&messages);
+    messages.push(user(5.0, "Thanks"));
+    let after_turn = wire(&messages);
+
+    assert_eq!(after_turn[..during_turn.len()], during_turn[..]);
+    let content = assistant_content(&transform_messages(&messages, &target, NOW)[1]).to_vec();
+    assert!(matches!(&content[0], AssistantContent::Thinking(_)));
+    assert!(matches!(&content[1], AssistantContent::ToolCall(_)));
+}
