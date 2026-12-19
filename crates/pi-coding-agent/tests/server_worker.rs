@@ -29,6 +29,7 @@ fn worker_test_client(
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
         via_hub_link: false,
+        peer: pi_coding_agent::cli::server_command::ClientPeer::User,
     }))
 }
 

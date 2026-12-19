@@ -279,6 +279,7 @@ pub(super) async fn run_move_command(frame: Value, worker: Option<Worker>, hub_r
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
         via_hub_link: false,
+        peer: pi_coding_agent::cli::server_command::ClientPeer::User,
     }));
     let workers = worker
         .into_iter()

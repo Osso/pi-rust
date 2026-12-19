@@ -110,12 +110,17 @@ fn open_channel(
     registry: &Arc<WorkerHubRegistry>,
     channel_id: &JsString,
 ) -> io::Result<Arc<WorkerHubChannel>> {
+    let session_id = source.lock().expect("worker lock").session_id.clone();
+    let peer = crate::cli::server_command::ClientPeer::Agent(crate::cli::server_command::AgentPeer {
+        host_id: server_host_id(),
+        session_id,
+    });
     let started_sessions: Arc<Mutex<HashSet<JsString>>> = Arc::new(Mutex::new(HashSet::new()));
     let pipe = worker_event_pipe(source);
     let send = capturing_sender(Arc::clone(&started_sessions), worker_event_sender(&pipe, channel_id));
-    let route = match open_hub_route(state, &send) {
+    let route = match open_hub_route(state, &send, &peer) {
         Some(route) => route,
-        None => open_link_route(state, registry, &pipe, channel_id, send)?,
+        None => open_link_route(state, registry, &pipe, channel_id, send, peer)?,
     };
     Ok(Arc::new(WorkerHubChannel {
         route,
@@ -124,11 +129,16 @@ fn open_channel(
 }
 
 /// A hub-route channel is an ordinary protocol client, so it also receives subscription broadcasts.
-fn open_hub_route(state: &ServerState, send: &crate::cli::server_command::ClientSend) -> Option<ChannelRoute> {
+fn open_hub_route(
+    state: &ServerState,
+    send: &crate::cli::server_command::ClientSend,
+    peer: &crate::cli::server_command::ClientPeer,
+) -> Option<ChannelRoute> {
     if state.hub.lock().expect("server hub lock").is_none() {
         return None;
     }
     let client = create_client(Arc::clone(send), state, &state.clients);
+    client.lock().expect("client lock").peer = peer.clone();
     Some(ChannelRoute::Hub { client })
 }
 
@@ -139,6 +149,7 @@ fn open_link_route(
     pipe: &tokio::sync::mpsc::UnboundedSender<JsValue>,
     channel_id: &JsString,
     send: crate::cli::server_command::ClientSend,
+    peer: crate::cli::server_command::ClientPeer,
 ) -> io::Result<ChannelRoute> {
     let link = state.spoke_link.lock().expect("spoke link lock").clone();
     let link = link.ok_or_else(|| io::Error::other("Remote host requires server.hub in settings"))?;
@@ -155,7 +166,7 @@ fn open_link_route(
         }
         let _ = pipe.send(pi_js_compat::js_json!({"type":"worker_event","channel":id,"closed":true}));
     };
-    if !link.open_channel(channel_id.clone(), send, closed) {
+    if !link.open_channel(channel_id.clone(), peer, send, closed) {
         return Err(io::Error::other("The link to the hub is down"));
     }
     Ok(ChannelRoute::Link {

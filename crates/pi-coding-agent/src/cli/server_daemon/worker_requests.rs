@@ -102,6 +102,25 @@ async fn check_worker_permission(state: &ServerState, source: &SharedWorker) -> 
     Ok(JsValue::Bool(allowed))
 }
 
+async fn check_server_control(state: &ServerState, source: &SharedWorker) -> io::Result<JsValue> {
+    let (id, path) = {
+        let worker = source.lock().expect("worker lock");
+        (worker.session_id.clone(), worker.session_path.clone())
+    };
+    let registered = crate::cli::server_command_handlers::find_worker(state, &id);
+    if id.is_empty() || !registered.is_some_and(|worker| Arc::ptr_eq(&worker, source)) {
+        return Ok(JsValue::Bool(false));
+    }
+    let Some(path) = path else {
+        return Ok(JsValue::Bool(false));
+    };
+    let db = crate::cli::server_worker::control_db_path()
+        .map_err(|error| io::Error::other(error.message().to_utf8_lossy().to_string()))?;
+    let allowed = crate::core::session_control_db::read_session_capability(db, SessionCapability::ServerControl, path)
+        .map_err(|error| io::Error::other(error.message().to_utf8_lossy().to_string()))?;
+    Ok(JsValue::Bool(allowed))
+}
+
 async fn check_mailbox_session(state: &ServerState, payload: &JsValue) -> io::Result<JsValue> {
     let host = payload["toHost"]
         .as_string()
@@ -119,6 +138,9 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
         .ok_or_else(|| io::Error::other("Missing worker method"))?;
     if method == "computer_use" {
         return check_worker_permission(state, source).await;
+    }
+    if method == "server_control" {
+        return check_server_control(state, source).await;
     }
     let sender = read_sender(state, source);
     let method = method.to_utf8_lossy();

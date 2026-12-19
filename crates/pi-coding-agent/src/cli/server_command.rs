@@ -64,6 +64,23 @@ pub enum Subscription {
     DeviceRequests,
 }
 
+/// The agent session that must be checked for Pi server control.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentPeer {
+    pub host_id: JsString,
+    pub session_id: JsString,
+}
+
+/// Who owns a connection: a user client has full control; an agent session is gated by its
+/// `server_control` flag; an unmapped worker process fails closed for control commands.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ClientPeer {
+    #[default]
+    User,
+    Agent(AgentPeer),
+    UnmappedAgent,
+}
+
 pub struct Client {
     pub send: ClientSend,
     pub attachments: Mutex<IndexMap<JsString, Attachment>>,
@@ -71,6 +88,7 @@ pub struct Client {
     pub hub_client: Option<HubClient>,
     /// True when this client receives commands from another machine's hub link.
     pub via_hub_link: bool,
+    pub peer: ClientPeer,
 }
 
 /// One worker process and the server-owned question and attachment state associated with it.

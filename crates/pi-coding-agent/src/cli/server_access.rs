@@ -1,0 +1,310 @@
+//! Per-session Pi server control: which socket peer a command comes from, and which commands a
+//! Server-side peer identity and authorization for the Pi server control capability.
+
+use std::sync::Arc;
+
+use pi_js_compat::js_format;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
+
+use super::server_command::{AgentPeer, ClientPeer, CommandContext, ServerState};
+use super::server_worker::control_db_path;
+use crate::core::session_control_db::{
+    SessionCapability, list_session_capability, read_session_capability, read_session_identity, read_session_metadata,
+    tool_session_caller,
+};
+use pi_coding_agent_base::server_wire::server_host_id;
+
+/// Socket peer credentials are only available on Linux here.
+#[cfg(target_os = "linux")]
+pub(super) fn classify_socket_peer(state: &Arc<ServerState>, pid: Option<u32>) -> ClientPeer {
+    let Some(pid) = pid else { return ClientPeer::User };
+    let Ok(identity) = crate::core::runtime_process::read_process_identity(pid) else {
+        return unmapped_or_user(pid);
+    };
+    let host = server_host_id();
+    let Ok(db) = control_db_path() else {
+        return unmapped_or_user(pid);
+    };
+    let request = super::server_attest::ProcessRequest {
+        pid,
+        start_time: identity.start_time_ticks,
+    };
+    let workers = super::server_attest::worker_snapshot(Arc::clone(state));
+    let host_text = encode_node_utf8(&host);
+    let reply = super::server_attest::resolve_process(request, &db, &host_text, &workers);
+    if reply["status"] == "known"
+        && let Some(session_id) = reply["sessionId"].as_str()
+    {
+        return ClientPeer::Agent(AgentPeer {
+            host_id: host,
+            session_id: JsString::from(session_id),
+        });
+    }
+    unmapped_or_user(pid)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn classify_socket_peer(_state: &Arc<ServerState>, _pid: Option<u32>) -> ClientPeer {
+    ClientPeer::User
+}
+
+#[cfg(target_os = "linux")]
+fn unmapped_or_user(pid: u32) -> ClientPeer {
+    if process_in_worker_scope(pid) {
+        ClientPeer::UnmappedAgent
+    } else {
+        ClientPeer::User
+    }
+}
+
+/// A process inside a `pi-worker-*.scope` that cannot be mapped to a session fails closed.
+#[cfg(target_os = "linux")]
+fn process_in_worker_scope(pid: u32) -> bool {
+    crate::cli::server_local_network::read_cgroup(pid).is_some_and(|cgroup| {
+        cgroup.lines().any(|line| {
+            let path = line.rsplit(':').next().unwrap_or("").trim();
+            path.split('/')
+                .any(|part| part.starts_with("pi-worker-") && part.ends_with(".scope"))
+        })
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(in crate::cli) fn socket_peer_pid(stream: &tokio::net::UnixStream) -> Option<u32> {
+    let credentials = rustix::net::sockopt::socket_peercred(stream).ok()?;
+    Some(credentials.pid.as_raw_nonzero().get() as u32)
+}
+
+pub(in crate::cli) fn peer_from_value(value: Option<&JsValue>) -> Option<ClientPeer> {
+    match value {
+        None | Some(JsValue::Null) => None,
+        Some(JsValue::String(kind)) => match encode_node_utf8(kind).as_str() {
+            "user" => Some(ClientPeer::User),
+            "unmapped" => Some(ClientPeer::UnmappedAgent),
+            _ => Some(ClientPeer::UnmappedAgent),
+        },
+        Some(JsValue::Object(record)) => {
+            let host_id = record.get("hostId").and_then(JsValue::as_string)?;
+            let session_id = record.get("sessionId").and_then(JsValue::as_string)?;
+            if host_id.is_empty() || session_id.is_empty() {
+                return Some(ClientPeer::UnmappedAgent);
+            }
+            Some(ClientPeer::Agent(AgentPeer {
+                host_id: host_id.clone(),
+                session_id: session_id.clone(),
+            }))
+        }
+        Some(_) => Some(ClientPeer::UnmappedAgent),
+    }
+}
+
+/// Reads the forwarded caller identity; a frame without one is an unmapped agent.
+pub(in crate::cli) fn caller_peer_from_frame(frame: &JsObject) -> ClientPeer {
+    peer_from_value(frame.get("callerPeer")).unwrap_or(ClientPeer::UnmappedAgent)
+}
+
+pub(in crate::cli) fn peer_to_value(peer: &ClientPeer) -> JsValue {
+    match peer {
+        ClientPeer::User => JsValue::String("user".into()),
+        ClientPeer::UnmappedAgent => JsValue::String("unmapped".into()),
+        ClientPeer::Agent(peer) => JsValue::object([
+            ("hostId", JsValue::String(peer.host_id.clone())),
+            ("sessionId", JsValue::String(peer.session_id.clone())),
+        ]),
+    }
+}
+
+/// Refuse a control command for an agent session without `server_control`.
+pub(in crate::cli) fn authorize_command(context: &CommandContext<'_>, peer: &ClientPeer) -> Result<(), JsString> {
+    match peer {
+        ClientPeer::User => Ok(()),
+        ClientPeer::Agent(peer) => {
+            if agent_has_server_control(peer).unwrap_or(false) || command_allowed_for_agent(context.frame, peer) {
+                Ok(())
+            } else {
+                Err(js_format!("Pi server control is off for session {}", peer.session_id))
+            }
+        }
+        ClientPeer::UnmappedAgent => {
+            if command_allowed_unmapped(context.frame) {
+                Ok(())
+            } else {
+                Err(JsString::from("Pi server control is off for this process"))
+            }
+        }
+    }
+}
+
+fn agent_has_server_control(peer: &AgentPeer) -> Result<bool, JsString> {
+    let db = control_db_path().map_err(|error| error.message().clone())?;
+    let local = encode_node_utf8(&peer.host_id) == encode_node_utf8(&server_host_id());
+    if local {
+        let identity = read_session_identity(&db, &peer.session_id).map_err(|error| error.message().clone())?;
+        if let Some(identity) = identity {
+            if identity.state != "active" {
+                return Ok(false);
+            }
+            return read_session_capability(&db, SessionCapability::ServerControl, identity.session_path)
+                .map_err(|error| error.message().clone());
+        }
+    }
+    let rows =
+        list_session_capability(db, SessionCapability::ServerControl).map_err(|error| error.message().clone())?;
+    Ok(rows.iter().any(|row| row.session_id == peer.session_id))
+}
+
+fn command_type(frame: &JsObject) -> Option<String> {
+    frame.get("type").and_then(JsValue::as_string).map(encode_node_utf8)
+}
+
+fn frame_string(frame: &JsObject, key: &str) -> Option<String> {
+    frame.get(key).and_then(JsValue::as_string).map(encode_node_utf8)
+}
+
+fn command_allowed_unmapped(frame: &JsObject) -> bool {
+    let Some(kind) = command_type(frame) else {
+        return false;
+    };
+    kind == "hello" || kind.starts_with("list_") || kind == "send_session_message"
+}
+
+fn command_allowed_for_agent(frame: &JsObject, peer: &AgentPeer) -> bool {
+    let Some(kind) = command_type(frame) else {
+        return false;
+    };
+    if kind == "hello"
+        || kind.starts_with("list_")
+        || matches!(
+            kind.as_str(),
+            "send_session_message" | "check_mailbox_session" | "check_remote_computer_use" | "detach_session"
+        )
+    {
+        return true;
+    }
+    match kind.as_str() {
+        "start_session" => start_session_is_own(frame, peer),
+        "attach_session" | "session_rpc" => target_is_self_or_own_child(frame, peer),
+        "stop_session" => target_is_own_child_or_tool(frame, peer),
+        "restart_session" => target_is_self(frame, peer) || target_is_own_child_or_tool(frame, peer),
+        "store_remote_grant" => target_is_own_child_or_tool(frame, peer),
+        _ => false,
+    }
+}
+
+fn target_is_self(frame: &JsObject, peer: &AgentPeer) -> bool {
+    frame_string(frame, "sessionId").is_some_and(|id| id == encode_node_utf8(&peer.session_id))
+}
+
+fn target_is_self_or_own_child(frame: &JsObject, peer: &AgentPeer) -> bool {
+    target_is_self(frame, peer) || target_is_own_child_or_tool(frame, peer)
+}
+
+fn target_is_own_child_or_tool(frame: &JsObject, peer: &AgentPeer) -> bool {
+    let Some(target) = frame_string(frame, "sessionId") else {
+        return false;
+    };
+    let Ok(db) = control_db_path() else {
+        return false;
+    };
+    let target_id: JsString = target.as_str().into();
+    let Ok(Some(identity)) = read_session_identity(&db, &target_id) else {
+        return false;
+    };
+    let path = identity.session_path;
+    let path_js: JsString = path.as_str().into();
+    let own_prefix = format!(
+        "pi-host://{}/{}/",
+        encode_node_utf8(&peer.host_id),
+        encode_node_utf8(&peer.session_id)
+    );
+    if let Ok(Some(caller)) = tool_session_caller(&db, &path_js) {
+        return caller.starts_with(&own_prefix);
+    }
+    let Ok(Some(metadata)) = read_session_metadata(&db, path_js) else {
+        return false;
+    };
+    if metadata.is_subagent != Some(true) {
+        return false;
+    }
+    let Some(parent) = metadata.parent_session_path else {
+        return false;
+    };
+    let parent_text = encode_node_utf8(&parent);
+    if parent_text.starts_with(&own_prefix) {
+        return true;
+    }
+    // A local child names its parent by transcript path.
+    if encode_node_utf8(&peer.host_id) != encode_node_utf8(&server_host_id()) {
+        return false;
+    }
+    let parent: JsString = parent_text.into();
+    read_session_metadata(&db, parent)
+        .ok()
+        .flatten()
+        .is_some_and(|parent| parent.id == peer.session_id)
+}
+
+fn start_session_is_own(frame: &JsObject, peer: &AgentPeer) -> bool {
+    if frame.get("resumeSessionId").is_some() {
+        return false;
+    }
+    let reference = if frame.get("toolSession") == Some(&JsValue::Bool(true)) {
+        frame.get("caller")
+    } else {
+        frame.get("parent")
+    };
+    let Some(reference) = reference else {
+        return false;
+    };
+    reference.get("hostId").and_then(JsValue::as_string) == Some(&peer.host_id)
+        && reference.get("sessionId").and_then(JsValue::as_string) == Some(&peer.session_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_values_round_trip() {
+        for peer in [
+            ClientPeer::User,
+            ClientPeer::UnmappedAgent,
+            ClientPeer::Agent(AgentPeer {
+                host_id: "h".into(),
+                session_id: "s".into(),
+            }),
+        ] {
+            assert_eq!(peer_from_value(Some(&peer_to_value(&peer))), Some(peer));
+        }
+        assert_eq!(peer_from_value(None), None);
+    }
+
+    #[test]
+    fn missing_forwarded_caller_peer_is_an_unmapped_agent() {
+        let frame = pi_js_compat::js_json::parse_lossless(r#"{"type":"start_session"}"#)
+            .unwrap()
+            .into_object()
+            .unwrap();
+        assert_eq!(caller_peer_from_frame(&frame), ClientPeer::UnmappedAgent);
+        let user = pi_js_compat::js_json::parse_lossless(r#"{"callerPeer":"user"}"#)
+            .unwrap()
+            .into_object()
+            .unwrap();
+        assert_eq!(caller_peer_from_frame(&user), ClientPeer::User);
+    }
+
+    #[test]
+    fn unmapped_agents_fail_closed_for_control_but_keep_listings_and_messages() {
+        let frame = |value: &str| {
+            pi_js_compat::js_json::parse_lossless(value)
+                .unwrap()
+                .into_object()
+                .unwrap()
+        };
+        assert!(!command_allowed_unmapped(&frame(r#"{"type":"start_session"}"#)));
+        assert!(!command_allowed_unmapped(&frame(r#"{"type":"stop_session"}"#)));
+        assert!(!command_allowed_unmapped(&frame(r#"{"type":"set_server_control"}"#)));
+        assert!(command_allowed_unmapped(&frame(r#"{"type":"list_sessions"}"#)));
+        assert!(command_allowed_unmapped(&frame(r#"{"type":"send_session_message"}"#)));
+    }
+}

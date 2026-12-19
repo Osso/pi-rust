@@ -1,0 +1,350 @@
+//! Pi server control capability behaviour against a real daemon and a real worker descendant.
+
+use super::*;
+use pi_coding_agent::core::session_control_db::{SessionCapability, write_project_capability};
+use serde_json::json;
+
+const PROBE: &str = r#"
+import json, socket, sys
+path, request_path = sys.argv[1], sys.argv[2]
+frame = json.loads(open(request_path).read())
+stream = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+stream.connect(path)
+stream.sendall((json.dumps({"id":"h","type":"hello","version":1}) + "\n").encode())
+reader = stream.makefile("r")
+for line in reader:
+    obj = json.loads(line)
+    if obj.get("type") == "response" and obj.get("id") == "h":
+        break
+stream.sendall((json.dumps(frame) + "\n").encode())
+for line in reader:
+    obj = json.loads(line)
+    if obj.get("type") == "response" and obj.get("id") == frame.get("id"):
+        print(json.dumps(obj))
+        break
+"#;
+
+fn write_probe(fixture: &RealDaemonFixture) -> std::path::PathBuf {
+    let script = fixture.path("work/server-control-probe.py");
+    std::fs::write(&script, PROBE).unwrap();
+    script
+}
+
+async fn session_socket_request(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    frame: serde_json::Value,
+) -> serde_json::Value {
+    let script = write_probe(fixture);
+    let request = fixture.path("work/server-control-request.json");
+    std::fs::write(&request, serde_json::to_vec(&frame).unwrap()).unwrap();
+    let socket = fixture.path("runtime/pi/server.sock");
+    let command = format!(
+        "python3 '{}' '{}' '{}'",
+        script.display(),
+        socket.display(),
+        request.display()
+    );
+    let call = json!({"type":"call_tool","toolName":"bash","params":{"command":command}});
+    let result = worker_rpc(client, session, call).await;
+    let text = result["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("bash result text: {result}"));
+    let line = text
+        .lines()
+        .find(|line| line.trim_start().starts_with('{'))
+        .unwrap_or_else(|| panic!("no JSON reply in {text:?}"));
+    serde_json::from_str(line).unwrap()
+}
+
+async fn tool_result_text(
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    tool: &str,
+    params: serde_json::Value,
+) -> String {
+    let call = json!({"type":"call_tool","toolName":tool,"params":params});
+    let result = worker_rpc(client, session, call).await;
+    result["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_else(|| panic!("tool result text: {result}"))
+        .to_owned()
+}
+
+async fn start_agent_and_target(
+    fixture: &RealDaemonFixture,
+    user: &mut tokio::io::BufReader<UnixStream>,
+) -> (serde_json::Value, serde_json::Value) {
+    let target = start_daemon_session(fixture, user).await;
+    let agent = start_daemon_session(fixture, user).await;
+    daemon_data(
+        daemon_request(
+            user,
+            json!({"id":"attach-agent","type":"attach_session","sessionId":agent["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+    (agent, target)
+}
+
+async fn assert_agent_without_grant_is_refused(
+    fixture: &RealDaemonFixture,
+    user: &mut tokio::io::BufReader<UnixStream>,
+    agent: &serde_json::Value,
+    target: &serde_json::Value,
+) {
+    let agent_id = agent["sessionId"].as_str().unwrap();
+    let target_id = target["sessionId"].as_str().unwrap();
+    let target_runtime = target["runtimeInstanceId"].as_str().unwrap();
+    let start = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({"id":"start","type":"start_session","cwd":fixture.path("work")}),
+    )
+    .await;
+    assert_eq!(start["success"], false, "{start}");
+    assert_eq!(start["error"]["code"], "not_allowed", "{start}");
+    assert!(
+        start["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains(agent_id)),
+        "{start}"
+    );
+    let stop = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({"id":"stop","type":"stop_session","sessionId":target_id,"runtimeInstanceId":target_runtime}),
+    )
+    .await;
+    assert_eq!(stop["error"]["code"], "not_allowed", "{stop}");
+    let settings = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({"id":"flag","type":"set_computer_use","sessionId":target_id,"enabled":true}),
+    )
+    .await;
+    assert_eq!(settings["error"]["code"], "not_allowed", "{settings}");
+    let self_control = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({"id":"self","type":"set_server_control","sessionId":agent_id,"enabled":true}),
+    )
+    .await;
+    assert_eq!(self_control["error"]["code"], "not_allowed", "{self_control}");
+    let attach = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({"id":"attach","type":"attach_session","sessionId":target_id,"mode":"observe"}),
+    )
+    .await;
+    assert_eq!(attach["error"]["code"], "not_allowed", "{attach}");
+
+    let list = session_socket_request(fixture, user, agent, json!({"id":"list","type":"list_sessions"})).await;
+    assert_eq!(list["success"], true, "{list}");
+    let ids: Vec<_> = list["data"]["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|session| session["sessionId"].as_str())
+        .collect();
+    assert!(ids.contains(&agent_id), "{list}");
+    assert!(ids.contains(&target_id), "{list}");
+    let message = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({
+            "id":"message","type":"send_session_message","sessionId":"missing-session","message":"hello"
+        }),
+    )
+    .await;
+    assert_ne!(message["error"]["code"], "not_allowed", "{message}");
+    let resume = tool_result_text(user, agent, "resume_session", json!({"id":target_id})).await;
+    assert!(resume.contains("Pi server control is off"), "{resume}");
+}
+
+async fn assert_agent_with_grant_is_allowed(
+    fixture: &RealDaemonFixture,
+    user: &mut tokio::io::BufReader<UnixStream>,
+    agent: &serde_json::Value,
+    target_id: &str,
+    target_runtime: &str,
+) {
+    let agent_id = agent["sessionId"].as_str().unwrap();
+    daemon_data(
+        daemon_request(
+            user,
+            json!({"id":"grant","type":"set_server_control","sessionId":agent_id,"enabled":true}),
+        )
+        .await,
+    );
+    let listed = daemon_data(
+        daemon_request(
+            user,
+            json!({"id":"list-granted","type":"list_sessions","includeEnded":true}),
+        )
+        .await,
+    );
+    let granted = listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["sessionId"] == agent_id)
+        .unwrap();
+    assert_eq!(granted["serverControl"], true, "{listed}");
+    let flags = daemon_data(daemon_request(user, json!({"id":"list-flags","type":"list_server_control"})).await);
+    assert_eq!(flags["sessions"][0]["sessionId"], agent_id, "{flags}");
+
+    let started = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({"id":"start-ok","type":"start_session","cwd":fixture.path("work")}),
+    )
+    .await;
+    assert_eq!(started["success"], true, "{started}");
+    let started_id = started["data"]["session"]["sessionId"].as_str().unwrap();
+    assert!(!started_id.is_empty());
+    let settings = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({"id":"flag-ok","type":"set_browser_use","sessionId":target_id,"enabled":true}),
+    )
+    .await;
+    assert_eq!(settings["success"], true, "{settings}");
+    let stop = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({
+            "id":"stop-ok","type":"stop_session","sessionId":target_id,"runtimeInstanceId":target_runtime
+        }),
+    )
+    .await;
+    assert_eq!(stop["success"], true, "{stop}");
+    let attach = session_socket_request(
+        fixture,
+        user,
+        agent,
+        json!({
+            "id":"attach-ok","type":"attach_session","sessionId":started_id,"mode":"observe"
+        }),
+    )
+    .await;
+    assert_eq!(attach["success"], true, "{attach}");
+}
+
+#[tokio::test]
+async fn server_control_gates_socket_commands_and_keeps_list_and_messaging_open() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut user) = fixture.start().await;
+    let (agent, target) = start_agent_and_target(&fixture, &mut user).await;
+    assert_agent_without_grant_is_refused(&fixture, &mut user, &agent, &target).await;
+    let target_id = target["sessionId"].as_str().unwrap();
+    let target_runtime = target["runtimeInstanceId"].as_str().unwrap();
+    assert_agent_with_grant_is_allowed(&fixture, &mut user, &agent, target_id, target_runtime).await;
+    drop(user);
+    fixture.stop(&mut server).await;
+}
+
+async fn start_hub_and_target() -> (
+    RealDaemonFixture,
+    tokio::process::Child,
+    tokio::io::BufReader<UnixStream>,
+    RealDaemonFixture,
+    tokio::process::Child,
+    tokio::io::BufReader<UnixStream>,
+) {
+    let hub = RealDaemonFixture::new();
+    hub.set_server_settings(json!({"hub":"hub-host"}));
+    let mut hub_server = hub
+        .server_command()
+        .env("PI_SERVER_HOST_ID", "hub-host")
+        .spawn()
+        .unwrap();
+    let mut hub_client = tokio::io::BufReader::new(
+        connect_to_starting_daemon(&mut hub_server, &hub.path("runtime/pi/server.sock")).await,
+    );
+    let target = RealDaemonFixture::new();
+    let runtime = format!("XDG_RUNTIME_DIR={}", hub.path("runtime").display());
+    let link = ["env", &runtime, env!("CARGO_BIN_EXE_pi"), "server", "--link"];
+    target.set_server_settings(json!({"hub":"hub-host","allowRemoteExecution":true,"hubCommand":link}));
+    let mut target_server = target
+        .server_command()
+        .env("PI_SERVER_HOST_ID", "target-host")
+        .spawn()
+        .unwrap();
+    let target_client = tokio::io::BufReader::new(
+        connect_to_starting_daemon(&mut target_server, &target.path("runtime/pi/server.sock")).await,
+    );
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let reply = daemon_request(
+                &mut hub_client,
+                json!({"id":"probe","type":"hello","version":1,"hostId":"target-host"}),
+            )
+            .await;
+            if reply["data"]["hostId"] == "target-host" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    (hub, hub_server, hub_client, target, target_server, target_client)
+}
+
+#[tokio::test]
+async fn hub_forwards_the_session_identity_and_the_target_server_checks_its_own_grant() {
+    let (hub, mut hub_server, mut hub_client, target, mut target_server, target_client) = start_hub_and_target().await;
+    let agent = start_daemon_session(&hub, &mut hub_client).await;
+    daemon_data(
+        daemon_request(
+            &mut hub_client,
+            json!({"id":"attach","type":"attach_session","sessionId":agent["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+    let agent_id = agent["sessionId"].as_str().unwrap().to_owned();
+    daemon_data(
+        daemon_request(
+            &mut hub_client,
+            json!({"id":"grant","type":"set_server_control","sessionId":agent_id,"enabled":true}),
+        )
+        .await,
+    );
+    let request = json!({
+        "id":"remote-start","type":"start_session","hostId":"target-host","cwd":target.path("work")
+    });
+    let denied = session_socket_request(&hub, &mut hub_client, &agent, request.clone()).await;
+    assert_eq!(denied["success"], false, "{denied}");
+    assert_eq!(denied["error"]["code"], "not_allowed", "{denied}");
+    assert!(
+        denied["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains(&agent_id)),
+        "{denied}"
+    );
+    write_project_capability(
+        &target.db(),
+        SessionCapability::ServerControl,
+        &"/remote/agent.jsonl".into(),
+        &agent_id.as_str().into(),
+        true,
+    )
+    .unwrap();
+    let allowed = session_socket_request(&hub, &mut hub_client, &agent, request).await;
+    assert_eq!(allowed["success"], true, "{allowed}");
+    drop(hub_client);
+    drop(target_client);
+    hub.stop(&mut hub_server).await;
+    target.stop(&mut target_server).await;
+}

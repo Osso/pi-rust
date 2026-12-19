@@ -98,6 +98,7 @@ fn attach_fixture_client(worker: &SharedWorker, send: crate::cli::server_command
             subscriptions: Mutex::new(IndexSet::new()),
             hub_client: None,
             via_hub_link: false,
+            peer: crate::cli::server_command::ClientPeer::User,
         })));
 }
 

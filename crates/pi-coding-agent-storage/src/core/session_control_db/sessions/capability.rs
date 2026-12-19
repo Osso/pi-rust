@@ -1,5 +1,5 @@
 //! Per-session capability flags: a row in the capability's table means on. Computer use, local
-//! network, browser use and WARP access share every storage rule; only the table differs.
+//! network, browser use, WARP access and server control share every storage rule; only the table differs.
 
 use super::metadata_writes::assert_session_metadata_identity;
 use super::*;
@@ -11,14 +11,16 @@ pub enum SessionCapability {
     LocalNetwork,
     BrowserUse,
     WarpAccess,
+    ServerControl,
 }
 
 impl SessionCapability {
-    pub const ALL: [SessionCapability; 4] = [
+    pub const ALL: [SessionCapability; 5] = [
         SessionCapability::ComputerUse,
         SessionCapability::LocalNetwork,
         SessionCapability::BrowserUse,
         SessionCapability::WarpAccess,
+        SessionCapability::ServerControl,
     ];
 
     /// The flag's name in commands (`set_<name>`, `list_<name>`) and its table (`session_<name>`).
@@ -28,6 +30,7 @@ impl SessionCapability {
             SessionCapability::LocalNetwork => "local_network",
             SessionCapability::BrowserUse => "browser_use",
             SessionCapability::WarpAccess => "warp_access",
+            SessionCapability::ServerControl => "server_control",
         }
     }
 
@@ -38,6 +41,7 @@ impl SessionCapability {
             SessionCapability::LocalNetwork => "localNetwork",
             SessionCapability::BrowserUse => "browserUse",
             SessionCapability::WarpAccess => "warpAccess",
+            SessionCapability::ServerControl => "serverControl",
         }
     }
 

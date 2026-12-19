@@ -107,7 +107,7 @@ pub(crate) fn scope_unit_for_pid(pid: u32) -> Option<String> {
     parse_scope_unit(&cgroup)
 }
 
-fn read_cgroup(pid: u32) -> Option<String> {
+pub(crate) fn read_cgroup(pid: u32) -> Option<String> {
     if let Some(root) = std::env::var_os("PI_PROJECT_SCOPE_CGROUP_ROOT") {
         let root = PathBuf::from(root);
         if let Ok(text) = std::fs::read_to_string(root.join(pid.to_string())) {

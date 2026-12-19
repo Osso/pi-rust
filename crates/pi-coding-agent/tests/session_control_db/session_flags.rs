@@ -8,11 +8,12 @@ use pi_coding_agent::core::session_control_db::{
     remove_sessions_metadata, write_project_capability, write_session_capability,
 };
 
-const FLAGS: [SessionCapability; 4] = [
+const FLAGS: [SessionCapability; 5] = [
     SessionCapability::ComputerUse,
     SessionCapability::LocalNetwork,
     SessionCapability::BrowserUse,
     SessionCapability::WarpAccess,
+    SessionCapability::ServerControl,
 ];
 
 fn subagent(session_path: &str, id: &str, parent: &str) -> WritableSessionMetadata {
@@ -188,7 +189,7 @@ fn a_database_without_a_flag_table_gains_it_on_open() {
     connection
         .execute_batch(
             "DROP TABLE IF EXISTS session_local_network; DROP TABLE IF EXISTS session_browser_use;
-             DROP TABLE IF EXISTS session_warp_access;",
+             DROP TABLE IF EXISTS session_warp_access; DROP TABLE IF EXISTS session_server_control;",
         )
         .unwrap();
     drop(connection);
@@ -201,7 +202,12 @@ fn a_database_without_a_flag_table_gains_it_on_open() {
     }
 
     let connection = rusqlite::Connection::open(&db).unwrap();
-    for table in ["session_local_network", "session_browser_use", "session_warp_access"] {
+    for table in [
+        "session_local_network",
+        "session_browser_use",
+        "session_warp_access",
+        "session_server_control",
+    ] {
         let found: Option<String> = connection
             .query_row(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",

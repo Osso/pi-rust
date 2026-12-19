@@ -407,6 +407,9 @@ async fn resume_pyrun_session(
     ctx: &ExtensionContext,
     active_tool_call_id: Option<&str>,
 ) -> Result<Option<Value>, HandlerError> {
+    if !ctx.is_server_control_enabled().await? {
+        return Err(HandlerError::new("Pi server control is off for this session"));
+    }
     let params = normalize_resume_session_params(Some(&request.params))?;
     let session_file = resolve_resume_session_file(&params, ctx)?;
     let options = crate::core::extensions::types::SwitchSessionOptions {

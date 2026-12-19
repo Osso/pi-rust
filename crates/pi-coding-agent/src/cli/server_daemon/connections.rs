@@ -8,9 +8,19 @@ pub(super) async fn serve_connection(
     clients: ServerClients,
     mut shutdown: watch::Receiver<bool>,
 ) {
+    #[cfg(target_os = "linux")]
+    let peer = {
+        let pid = crate::cli::server_access::socket_peer_pid(&socket);
+        let state_for_peer = Arc::clone(&state);
+        tokio::task::spawn_blocking(move || crate::cli::server_access::classify_socket_peer(&state_for_peer, pid))
+            .await
+            .unwrap_or(crate::cli::server_command::ClientPeer::UnmappedAgent)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let peer = crate::cli::server_command::ClientPeer::User;
     let (reader, writer) = socket.into_split();
     let (output, mut writer_task) = FrameWriteQueue::spawn(writer);
-    let client = create_socket_client(&output, &state, &clients);
+    let client = create_socket_client(&output, &state, &clients, peer);
     let mut link = SocketLink::default();
     let outcome = {
         let read = read_socket_frames(
@@ -117,8 +127,11 @@ pub(super) fn create_socket_client(
     output: &FrameWriteQueue,
     state: &ServerState,
     clients: &ServerClients,
+    peer: crate::cli::server_command::ClientPeer,
 ) -> SharedClient {
-    create_client(queue_frame_sender(output), state, clients)
+    let client = create_client(queue_frame_sender(output), state, clients);
+    client.lock().expect("client lock").peer = peer;
+    client
 }
 
 pub(in crate::cli) fn create_client(send: ClientSend, state: &ServerState, clients: &ServerClients) -> SharedClient {
@@ -134,6 +147,7 @@ pub(in crate::cli) fn create_client(send: ClientSend, state: &ServerState, clien
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client,
         via_hub_link: false,
+        peer: crate::cli::server_command::ClientPeer::User,
     }));
     clients.lock().expect("server clients lock").push(Arc::clone(&client));
     client
@@ -197,6 +211,13 @@ pub(super) fn dispatch_socket_frame(
         .and_then(JsValue::as_string)
         .is_some_and(|kind| kind == "link_hello");
     if is_hello {
+        if !matches!(
+            client.lock().expect("client lock").peer,
+            crate::cli::server_command::ClientPeer::User
+        ) {
+            let _ = reject_link_hello(output, "not_allowed", "A session cannot open a hub link");
+            return ControlFlow::Break(());
+        }
         return accept_socket_link(&frame, output, client, state, clients, link);
     }
     dispatch_command(frame.into_object().unwrap_or_default(), Arc::clone(client), state);
@@ -219,10 +240,13 @@ fn dispatch_link_channel(
         .filter(|id| !id.is_empty());
     match (kind.map(encode_node_utf8).as_deref(), channel) {
         (Some("link_channel"), Some(channel)) => {
+            let peer = crate::cli::server_access::peer_from_value(frame.get("peer"))
+                .unwrap_or(crate::cli::server_command::ClientPeer::UnmappedAgent);
             let client = link
                 .channels
                 .entry(channel.clone())
                 .or_insert_with(|| create_link_channel_client(link_channel_sender(output, channel), state, clients));
+            client.lock().expect("client lock").peer = peer;
             if let Some(command) = frame.get("frame").and_then(JsValue::as_object) {
                 dispatch_command(command.clone(), Arc::clone(client), state);
             }

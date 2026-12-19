@@ -110,6 +110,21 @@ fn daemon_worker_rpc() -> Option<WorkerRpc> {
     WORKER_PIPE.get().map(|pipe| pipe.rpc.clone())
 }
 
+pub async fn worker_server_control() -> Result<Option<bool>, CallbackError> {
+    let Some(pipe) = WORKER_PIPE.get() else {
+        return Ok(None);
+    };
+    let reply = pipe
+        .rpc
+        .request("server_control", JsValue::Null)
+        .await
+        .map_err(CallbackError::from)?;
+    reply
+        .as_bool()
+        .map(Some)
+        .ok_or_else(|| CallbackError::new("Invalid server control response"))
+}
+
 pub async fn worker_computer_use() -> Result<Option<bool>, CallbackError> {
     let Some(pipe) = WORKER_PIPE.get().filter(|pipe| pipe.computer_use) else {
         return Ok(None);

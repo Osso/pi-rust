@@ -471,6 +471,9 @@ impl ContextTool<Option<ExtensionContext>> for ResumeSessionTool {
                     "resume_session is only available from the main supervisor session",
                 ));
             }
+            if !context.is_server_control_enabled().await? {
+                return Err(ToolError::new("Pi server control is off for this session"));
+            }
             let cwd = context.cwd()?;
             let session = context.session_manager()?;
             let control_db_path = context.control_db_path()?;

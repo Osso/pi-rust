@@ -152,6 +152,7 @@ fn capture_client(
         subscriptions: Default::default(),
         hub_client: None,
         via_hub_link,
+        peer: crate::cli::server_command::ClientPeer::User,
     }));
     (client, responses)
 }

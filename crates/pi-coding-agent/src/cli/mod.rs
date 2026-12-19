@@ -15,6 +15,7 @@ pub mod questions_control;
 pub mod questions_list;
 pub mod questions_tui;
 pub mod resident_console_command;
+mod server_access;
 #[cfg(target_os = "linux")]
 mod server_approve;
 #[cfg(target_os = "linux")]

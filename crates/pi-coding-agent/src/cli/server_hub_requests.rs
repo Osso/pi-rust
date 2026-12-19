@@ -11,7 +11,9 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use tokio::sync::oneshot;
 
-use crate::cli::server_command::{Client, ClientSend, CommandContext, ServerState, SharedClient, Subscription};
+use crate::cli::server_command::{
+    Client, ClientPeer, ClientSend, CommandContext, ServerState, SharedClient, Subscription,
+};
 use crate::cli::server_command_handlers::handle_command;
 use crate::cli::server_hub::HubClient;
 
@@ -97,6 +99,7 @@ pub fn create_local_hub_request(state: &Arc<ServerState>) -> Option<HubRequest> 
         subscriptions: Mutex::new(IndexSet::<Subscription>::new()),
         hub_client: Some(hub_client),
         via_hub_link: false,
+        peer: crate::cli::server_command::ClientPeer::User,
     }));
     Some(send_local_hub_requests(Arc::downgrade(state), client, pending))
 }
@@ -150,6 +153,7 @@ struct PendingLinkRequest {
 
 /// A worker hub channel carried by the spoke link; `closed` runs when the link ends.
 struct LinkChannel {
+    peer: ClientPeer,
     send: ClientSend,
     closed: Box<dyn FnOnce() + Send>,
 }
@@ -215,12 +219,19 @@ impl LinkRequester {
     }
 
     /// Opens a worker hub channel on the live link; false while the link is down.
-    pub fn open_channel(&self, id: JsString, send: ClientSend, closed: impl FnOnce() + Send + 'static) -> bool {
+    pub fn open_channel(
+        &self,
+        id: JsString,
+        peer: ClientPeer,
+        send: ClientSend,
+        closed: impl FnOnce() + Send + 'static,
+    ) -> bool {
         let write = self.write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if write.is_none() {
             return false;
         }
         let channel = LinkChannel {
+            peer,
             send,
             closed: Box::new(closed),
         };
@@ -234,15 +245,23 @@ impl LinkRequester {
     /// Sends one hub frame on an open channel; false once the channel or its link is gone.
     pub fn send_channel(&self, id: &JsString, frame: JsObject) -> bool {
         let write = self.write.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let open = self
+        let peer = self
             .channels
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains_key(id);
-        let Some(write) = write.as_ref().filter(|_| open) else {
+            .get(id)
+            .map(|channel| channel.peer.clone());
+        let Some(write) = write.as_ref().filter(|_| peer.is_some()) else {
             return false;
         };
-        write(link_channel_frame("link_channel", id, Some(JsValue::Object(frame))));
+        let mut envelope = link_channel_frame("link_channel", id, Some(JsValue::Object(frame)));
+        if let Some(record) = envelope.as_object_mut() {
+            record.insert(
+                "peer".into(),
+                crate::cli::server_access::peer_to_value(&peer.expect("checked peer")),
+            );
+        }
+        write(envelope);
         true
     }
 
@@ -359,6 +378,7 @@ impl LinkRequestHandler {
                 subscriptions: Mutex::new(IndexSet::new()),
                 hub_client: Some(hub_client),
                 via_hub_link: false,
+                peer: crate::cli::server_command::ClientPeer::User,
             })),
             spoke_host_id,
         })

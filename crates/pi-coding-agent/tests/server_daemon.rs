@@ -50,6 +50,8 @@ mod queued_question_restart;
 mod restore_attach;
 #[path = "server_daemon/rpc_control.rs"]
 mod rpc_control;
+#[path = "server_daemon/server_control.rs"]
+mod server_control;
 #[path = "server_daemon/session_admin.rs"]
 mod session_admin;
 #[path = "server_daemon/session_attestation.rs"]

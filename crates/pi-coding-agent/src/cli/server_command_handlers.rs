@@ -77,6 +77,11 @@ pub async fn handle_command(frame: JsObject, client: Arc<std::sync::Mutex<Client
         client: &client,
         state,
     };
+    let peer = client.lock().expect("client lock").peer.clone();
+    if let Err(message) = crate::cli::server_access::authorize_command(&context, &peer) {
+        context.fail("not_allowed", message);
+        return;
+    }
     if dispatch_local_grant_admin(&context).await {
         return;
     }
@@ -122,18 +127,23 @@ fn targets_spoke(context: &CommandContext<'_>) -> bool {
 }
 
 fn forward_to_spoke(context: &CommandContext<'_>) {
-    let hub_client = context.client.lock().expect("client lock").hub_client.clone();
+    let (hub_client, peer) = {
+        let client = context.client.lock().expect("client lock");
+        (client.hub_client.clone(), client.peer.clone())
+    };
     let Some(hub_client) = hub_client else {
         context.fail("not_hub", "Only the hub forwards frames to other machines");
         return;
     };
+    let mut frame = context.frame.clone();
+    frame.insert("callerPeer".into(), crate::cli::server_access::peer_to_value(&peer));
     let forwarded = context
         .state
         .hub
         .lock()
         .expect("server hub lock")
         .as_mut()
-        .is_some_and(|hub| hub.forward(&hub_client, &JsValue::Object(context.frame.clone())));
+        .is_some_and(|hub| hub.forward(&hub_client, &JsValue::Object(frame)));
     if !forwarded {
         let host_id = frame_string(context.frame.get("hostId")).unwrap_or_else(|_| "undefined".into());
         context.fail("machine_offline", js_format!("Machine {} is offline", host_id));

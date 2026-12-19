@@ -272,6 +272,7 @@ fn response_recording_client() -> (Arc<Mutex<Client>>, Arc<Mutex<Vec<JsValue>>>)
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
         via_hub_link: false,
+        peer: pi_coding_agent::cli::server_command::ClientPeer::User,
     }));
     (client, responses)
 }
@@ -296,6 +297,7 @@ async fn run_command(frame: Value, setup: Option<WorkerSetup>) -> String {
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
         via_hub_link: false,
+        peer: pi_coding_agent::cli::server_command::ClientPeer::User,
     }));
     let workers = Arc::new(Mutex::new(IndexMap::new()));
     if let Some(setup) = setup {

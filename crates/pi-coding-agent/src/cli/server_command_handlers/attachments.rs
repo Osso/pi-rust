@@ -322,6 +322,7 @@ mod tests {
                 subscriptions: Mutex::default(),
                 hub_client: None,
                 via_hub_link: false,
+                peer: crate::cli::server_command::ClientPeer::User,
             }));
             add_client_attachment(&client, &session, &runtime, AttachmentMode::Observe);
             register_worker_client(&mut worker.clients, &client);

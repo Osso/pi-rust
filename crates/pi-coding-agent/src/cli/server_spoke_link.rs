@@ -320,14 +320,17 @@ fn close_hub_client(
 }
 
 fn dispatch_hub_client_command(
-    body: JsObject,
+    mut body: JsObject,
     id: String,
     link: &mut SpokeLinkState,
     clients: &ServerClients,
     writer: &FrameWriteQueue,
     state: &Arc<ServerState>,
 ) -> ControlFlow<()> {
+    let peer = crate::cli::server_access::caller_peer_from_frame(&body);
+    body.shift_remove("callerPeer");
     let client = client_for(id, &mut link.clients, clients, writer);
+    client.lock().expect("client lock").peer = peer;
     dispatch_command(body, client, state);
     ControlFlow::Continue(())
 }
@@ -440,6 +443,7 @@ fn client_for(
         subscriptions: Mutex::new(IndexSet::new()),
         hub_client: None,
         via_hub_link: true,
+        peer: crate::cli::server_command::ClientPeer::User,
     }));
     local_clients.insert(id, Arc::clone(&client));
     clients.lock().expect("server clients lock").push(Arc::clone(&client));

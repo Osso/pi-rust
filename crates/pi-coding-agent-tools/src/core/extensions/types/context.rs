@@ -414,6 +414,11 @@ impl ExtensionContext {
             .map_err(pi_ai::request::CallbackError::from)?)
     }
 
+    /// Pi server control permission for actions that switch or resume sessions in this worker.
+    pub async fn is_server_control_enabled(&self) -> Result<bool, HandlerError> {
+        Ok(worker_server_control().await?.unwrap_or(true))
+    }
+
     pub fn worker_rpc(&self) -> Result<Option<WorkerRpc>, HandlerError> {
         self.read(|state| state.worker_rpc.clone().or_else(project_worker_rpc))
     }
