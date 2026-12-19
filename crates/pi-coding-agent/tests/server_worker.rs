@@ -118,6 +118,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         project_inbox: None,
         request_queue: None,
         project_model: None,
+        project_goal_active: false,
         project_agents: Default::default(),
         remote_tool_grant_hash: None,
         spawn_error: false,
