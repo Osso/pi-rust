@@ -10,7 +10,7 @@ A per-session capability that gates the Pi server control surface. User decision
 
 ### Peer identity
 - On Linux the server classifies every `server.sock` peer from `SO_PEERCRED`: its pid and process start time are matched against live registered workers and recorded detached runners by the same ancestry rule as [session grants](session-grants.md#identity-pi-rust). The worker itself and every descendant (Pyrun, bash, tools, subprocesses) is that session. A peer that is not in any worker tree is a user client (Pi Desktop, TUI, CLI) and keeps full control.
-- A peer inside any `piworker.slice/pi-worker-*.scope` that cannot be mapped to a session is an unmapped agent: it fails closed for every control command and keeps only listings and messaging.
+- A peer inside any `piworker.slice/pi-worker-*.scope` or managed project `pi-project-*.scope` that cannot be mapped to a session is an unmapped agent: it fails closed for every control command and keeps only listings and messaging.
 - Worker hub channels carry the source worker's session identity. The spoke link carries that identity in its `link_channel` envelope; hub forwarding carries it in `callerPeer`; the target server checks the grant in its own control DB. A session peer cannot open a hub link (`link_hello` is refused with `not_allowed`), and link channels without a peer identity are unmapped agents. Federation remains mailbox-only and never dispatches server commands.
 
 ### Enforcement

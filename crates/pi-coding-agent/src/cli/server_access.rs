@@ -57,15 +57,19 @@ fn unmapped_or_user(pid: u32) -> ClientPeer {
     }
 }
 
-/// A process inside a `pi-worker-*.scope` that cannot be mapped to a session fails closed.
+/// A process inside a `pi-worker-*.scope` or a managed project's `pi-project-*.scope` that
+/// cannot be mapped to a session fails closed.
 #[cfg(target_os = "linux")]
 fn process_in_worker_scope(pid: u32) -> bool {
-    crate::cli::server_local_network::read_cgroup(pid).is_some_and(|cgroup| {
-        cgroup.lines().any(|line| {
-            let path = line.rsplit(':').next().unwrap_or("").trim();
-            path.split('/')
-                .any(|part| part.starts_with("pi-worker-") && part.ends_with(".scope"))
-        })
+    crate::cli::server_local_network::read_cgroup(pid).is_some_and(|cgroup| scope_path_marks_agent(&cgroup))
+}
+
+#[cfg(target_os = "linux")]
+fn scope_path_marks_agent(cgroup: &str) -> bool {
+    cgroup.lines().any(|line| {
+        let path = line.rsplit(':').next().unwrap_or("").trim();
+        path.split('/')
+            .any(|part| part.ends_with(".scope") && (part.starts_with("pi-worker-") || part.starts_with("pi-project-")))
     })
 }
 
@@ -277,6 +281,23 @@ mod tests {
             assert_eq!(peer_from_value(Some(&peer_to_value(&peer))), Some(peer));
         }
         assert_eq!(peer_from_value(None), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn worker_and_project_scopes_are_agent_scopes_but_user_slices_are_not() {
+        assert!(scope_path_marks_agent(
+            "0::/pi.slice/piworker.slice/pi-worker-abc.scope\n"
+        ));
+        assert!(scope_path_marks_agent(
+            "0::/pi.slice/pi-project.slice/pi-project-pi\\x2drust.slice/pi-project-pi\\x2drust-2077460.scope\n"
+        ));
+        assert!(!scope_path_marks_agent(
+            "0::/user.slice/user-1000.slice/user@1000.service/app.scope\n"
+        ));
+        assert!(!scope_path_marks_agent(
+            "0::/pi.slice/pi-project.slice/pi-project-pi\\x2drust.slice/pi-project-sandbox@pi\\x2drust.service\n"
+        ));
     }
 
     #[test]
