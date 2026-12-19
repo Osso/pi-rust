@@ -1,0 +1,308 @@
+//! Unload idle main-session workers and wake unloaded sessions when mail arrives.
+
+use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use indexmap::IndexMap;
+use pi_js_compat::js_json::{JsString, JsValue, encode_node_utf8, parse_lossless};
+use tokio::sync::watch;
+
+use crate::cli::server_command::{ServerState, SharedWorker};
+use crate::cli::server_command_handlers::find_worker;
+use crate::cli::server_session_agents::read_active_session_agents;
+use crate::cli::server_worker::control_db_path;
+use crate::core::session_control_db::{
+    ResumeSessionMetadataOptions, SessionCapability, list_pending_runtime_mailbox_session_ids,
+    list_resume_session_metadata, list_session_capability, read_session_capability, read_session_metadata,
+};
+
+const DEFAULT_IDLE_UNLOAD_MS: u64 = 5 * 60 * 1000;
+const IDLE_TICK: Duration = Duration::from_millis(500);
+const WAKE_RETRY: Duration = Duration::from_secs(5);
+
+static WAKE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn idle_unload_timeout() -> Duration {
+    let millis = std::env::var("PI_SERVER_IDLE_UNLOAD_MS")
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(DEFAULT_IDLE_UNLOAD_MS);
+    Duration::from_millis(millis)
+}
+
+pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: watch::Receiver<bool>) {
+    let timeout = idle_unload_timeout();
+    let mut idle_since: HashMap<JsString, Instant> = HashMap::new();
+    let mut wake_attempts: HashMap<JsString, Instant> = HashMap::new();
+    let mut interval = tokio::time::interval(IDLE_TICK);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        tokio::select! {
+            biased;
+            _ = super::wait_for_shutdown(&mut shutdown) => break,
+            _ = interval.tick() => {}
+        }
+        wake_pending_mailbox_sessions(&state, &mut wake_attempts).await;
+        unload_idle_sessions(&state, timeout, &mut idle_since).await;
+    }
+}
+
+async fn wake_pending_mailbox_sessions(state: &Arc<ServerState>, attempts: &mut HashMap<JsString, Instant>) {
+    let Ok(db) = control_db_path() else { return };
+    let Ok(ids) = list_pending_runtime_mailbox_session_ids(&db) else {
+        return;
+    };
+    let now = Instant::now();
+    for id in ids {
+        if find_worker(state, &id).is_some() {
+            continue;
+        }
+        if !wakeable_main(state, &id).unwrap_or(false) {
+            continue;
+        }
+        if attempts.get(&id).is_some_and(|at| now.duration_since(*at) < WAKE_RETRY) {
+            continue;
+        }
+        attempts.insert(id.clone(), now);
+        if let Err(error) = ensure_session_loaded(state, &id).await {
+            eprintln!(
+                "pi server: waking session {} for mail failed: {}",
+                encode_node_utf8(&id),
+                encode_node_utf8(&error)
+            );
+        }
+    }
+}
+
+async fn unload_idle_sessions(
+    state: &Arc<ServerState>,
+    timeout: Duration,
+    idle_since: &mut HashMap<JsString, Instant>,
+) {
+    let Ok(db) = control_db_path() else { return };
+    let now = Instant::now();
+    let workers = state.workers.lock().expect("server worker map lock").clone();
+    let keep_open = list_session_capability(db.clone(), SessionCapability::KeepOpen)
+        .map(|rows| rows.into_iter().map(|row| row.session_path).collect::<HashSet<_>>())
+        .unwrap_or_default();
+    let paths: Vec<JsString> = workers
+        .values()
+        .filter_map(|worker| worker.lock().expect("worker state lock").session_path.clone())
+        .collect();
+    let active_agents = read_active_session_agents(&db, &paths).unwrap_or_default();
+    let mut seen = HashSet::new();
+    for (id, worker) in workers {
+        if id.is_empty() {
+            continue;
+        }
+        let Some(path) = worker.lock().expect("worker state lock").session_path.clone() else {
+            continue;
+        };
+        seen.insert(id.clone());
+        if !idle_candidate(&worker, &keep_open, &active_agents, &db, &path).unwrap_or(false) {
+            idle_since.remove(&id);
+            continue;
+        }
+        let since = *idle_since.entry(id.clone()).or_insert(now);
+        if now.duration_since(since) < timeout {
+            continue;
+        }
+        if !still_idle(&worker, &path, &id, &db).await {
+            idle_since.remove(&id);
+            continue;
+        }
+        idle_since.remove(&id);
+        let _guard = WAKE_LOCK.lock().await;
+        if find_worker(state, &id).is_none_or(|current| !Arc::ptr_eq(&current, &worker)) {
+            continue;
+        }
+        if let Err(error) = crate::cli::server_worker::end_worker(&worker, state).await {
+            eprintln!(
+                "pi server: unloading idle session {} failed: {}",
+                encode_node_utf8(&id),
+                encode_node_utf8(&error)
+            );
+            continue;
+        }
+        (state.publish_updates)();
+    }
+    idle_since.retain(|id, _| seen.contains(id));
+}
+
+/// Cheap per-tick eligibility check: a ready ordinary main worker with no local attachments,
+/// turns, pending commands, dialogs, sub-agents, detached jobs or keep-open flag.
+fn idle_candidate(
+    worker: &SharedWorker,
+    keep_open: &HashSet<JsString>,
+    active_agents: &IndexMap<JsString, Vec<JsValue>>,
+    db: &JsString,
+    path: &JsString,
+) -> Result<bool, JsString> {
+    {
+        let worker = worker.lock().expect("worker state lock");
+        if worker.tool_session || worker.pid.is_none() || worker.child.is_none() || worker.stdin.is_none() {
+            return Ok(false);
+        }
+        if worker.turn.busy
+            || !worker.clients.is_empty()
+            || !worker.pending.is_empty()
+            || !worker.direct_questions.is_empty()
+            || !worker.pending_dialogs.is_empty()
+        {
+            return Ok(false);
+        }
+    }
+    if keep_open.contains(path) {
+        return Ok(false);
+    }
+    let metadata = read_session_metadata(db.clone(), path.clone()).map_err(|error| error.message().clone())?;
+    let Some(metadata) = metadata else {
+        return Ok(false);
+    };
+    if metadata.is_subagent == Some(true) || metadata.is_archived == Some(true) || metadata.archived_at.is_some() {
+        return Ok(false);
+    }
+    if active_goal(metadata.goal_json.as_ref()) {
+        return Ok(false);
+    }
+    if active_agents.contains_key(path) {
+        return Ok(false);
+    }
+    Ok(true)
+}
+
+/// Checks the transcript-backed loop state only when the idle timer expires.
+async fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &JsString) -> bool {
+    let (alive, busy) = {
+        let worker = worker.lock().expect("worker state lock");
+        (
+            worker.child.is_some() && worker.stdin.is_some(),
+            worker.turn.busy
+                || !worker.clients.is_empty()
+                || !worker.pending.is_empty()
+                || !worker.direct_questions.is_empty()
+                || !worker.pending_dialogs.is_empty(),
+        )
+    };
+    if !alive || busy {
+        return false;
+    }
+    if read_session_capability(db.clone(), SessionCapability::KeepOpen, path.clone()).unwrap_or(true) {
+        return false;
+    }
+    if read_session_metadata(db.clone(), path.clone())
+        .ok()
+        .flatten()
+        .is_some_and(|metadata| active_goal(metadata.goal_json.as_ref()))
+    {
+        return false;
+    }
+    if read_active_session_agents(db, std::slice::from_ref(path))
+        .map(|agents| agents.contains_key(path))
+        .unwrap_or(true)
+    {
+        return false;
+    }
+    if list_pending_runtime_mailbox_session_ids(db)
+        .map(|ids| ids.contains(id))
+        .unwrap_or(true)
+    {
+        return false;
+    }
+    !session_has_active_loop(path, id)
+}
+
+fn active_goal(goal_json: Option<&JsString>) -> bool {
+    let Some(text) = goal_json else { return false };
+    let Ok(value) = parse_lossless(text.to_utf8_lossy()) else {
+        return false;
+    };
+    let present = |key: &str| value.get(key).is_some_and(|value| !value.is_null());
+    !present("completedAt") && !present("pausedAt")
+}
+
+fn session_has_active_loop(path: &JsString, session_id: &JsString) -> bool {
+    let Ok(file) = std::fs::File::open(encode_node_utf8(path)) else {
+        return false;
+    };
+    let mut latest: Option<Option<JsValue>> = None;
+    for line in BufReader::new(file).lines().map_while(Result::ok) {
+        if !line.contains("\"customType\"") || !line.contains("\"loop\"") {
+            continue;
+        }
+        let Ok(entry) = parse_lossless(&line) else { continue };
+        if entry.get("type").and_then(JsValue::as_string) != Some(&JsString::from("custom"))
+            || entry.get("customType").and_then(JsValue::as_string) != Some(&JsString::from("loop"))
+        {
+            continue;
+        }
+        latest = Some(entry.get("data").filter(|data| !data.is_null()).cloned());
+    }
+    let Some(Some(data)) = latest else {
+        return false;
+    };
+    data.get("sessionId").and_then(JsValue::as_string) == Some(session_id)
+}
+
+/// Whether `id` names an unloaded resumable main session that this daemon can start.
+pub(crate) fn wakeable_main(state: &ServerState, id: &JsString) -> Result<bool, JsString> {
+    if find_worker(state, id).is_some() {
+        return Ok(false);
+    }
+    if crate::cli::server_worker::saved_project(id)
+        .map_err(|error| error.message().clone())?
+        .is_some()
+    {
+        return Ok(true);
+    }
+    let db = control_db_path().map_err(|error| error.message().clone())?;
+    Ok(main_metadata(&db, id)?.is_some())
+}
+
+/// Starts an unloaded session through the ordinary resume path and returns its live worker.
+pub(crate) async fn ensure_session_loaded(state: &ServerState, id: &JsString) -> Result<SharedWorker, JsString> {
+    let _guard = WAKE_LOCK.lock().await;
+    if let Some(worker) = find_worker(state, id) {
+        return Ok(worker);
+    }
+    state.restoring.wait_for(id).await;
+    if let Some(worker) = find_worker(state, id) {
+        return Ok(worker);
+    }
+    let cwd = resumable_cwd(id)?;
+    crate::cli::server_command_handlers::reopen_owned_session(state, id, &cwd, None).await?;
+    (state.publish_updates)();
+    find_worker(state, id).ok_or_else(|| JsString::from("Session did not start after wake"))
+}
+
+fn resumable_cwd(id: &JsString) -> Result<JsString, JsString> {
+    if let Some(record) = crate::cli::server_worker::saved_project(id).map_err(|error| error.message().clone())? {
+        return record
+            .get("cwd")
+            .and_then(JsValue::as_string)
+            .cloned()
+            .ok_or_else(|| JsString::from("Missing project directory"));
+    }
+    let db = control_db_path().map_err(|error| error.message().clone())?;
+    let row = main_metadata(&db, id)?.ok_or_else(|| JsString::from("Session is not a resumable main session"))?;
+    Ok(row.cwd)
+}
+
+fn main_metadata(
+    db: &JsString,
+    id: &JsString,
+) -> Result<Option<crate::core::session_control_db::SessionMetadata>, JsString> {
+    Ok(list_resume_session_metadata(
+        db.clone(),
+        &ResumeSessionMetadataOptions {
+            archived: false,
+            cwd: None,
+            session_path_prefix: None,
+        },
+    )
+    .map_err(|error| error.message().clone())?
+    .into_iter()
+    .find(|metadata| &metadata.id == id))
+}

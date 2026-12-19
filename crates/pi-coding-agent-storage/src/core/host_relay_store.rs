@@ -302,6 +302,8 @@ pub fn import_relay_mailbox_for_link(
 pub trait RelaySessions {
     fn knows_session(&self, id: &JsString) -> Result<bool, ControlDbError>;
     fn wake_main(&self, id: &JsString) -> bool;
+    /// Whether an unloaded resumable main session exists and the daemon can wake it.
+    fn can_wake_main(&self, id: &JsString) -> Result<bool, ControlDbError>;
 }
 
 pub(super) fn import_mailbox(
@@ -374,6 +376,11 @@ fn import_local_mailbox(
     }
     let project_mail = same_hub && (control::is_relay_main_text(&inbound.data) || project_parent_request);
     if project_mail && wake_main(&inbound.recipient.session_id) {
+        return Ok(());
+    }
+    if refusal.is_none()
+        && sessions.is_some_and(|server| server.can_wake_main(&inbound.recipient.session_id).unwrap_or(false))
+    {
         return Ok(());
     }
     control::notify_runtime_mailbox_recipient(path, &inbound.recipient)?;

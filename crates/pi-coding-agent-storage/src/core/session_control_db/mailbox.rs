@@ -37,9 +37,9 @@ pub(crate) use claims::{
 };
 pub use delivery::{
     RuntimeMailboxDeliveryRead, consume_runtime_mailbox_message_by_store_ref, deliver_runtime_mailbox_message,
-    fail_runtime_mailbox_message, list_runtime_mailbox_messages, list_runtime_mailbox_messages_for_session,
-    mark_runtime_mailbox_message_delivered, read_runtime_mailbox_message, read_runtime_mailbox_message_for_delivery,
-    release_runtime_mailbox_message_claim,
+    fail_runtime_mailbox_message, list_pending_runtime_mailbox_session_ids, list_runtime_mailbox_messages,
+    list_runtime_mailbox_messages_for_session, mark_runtime_mailbox_message_delivered, read_runtime_mailbox_message,
+    read_runtime_mailbox_message_for_delivery, release_runtime_mailbox_message_claim,
 };
 pub(crate) use enqueue::{
     PreparedStoredRuntimeMailboxMessage, enqueue_lossless_stored_runtime_mailbox_message_in_transaction,

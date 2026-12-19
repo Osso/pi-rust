@@ -32,8 +32,25 @@ pub async fn handle_send_session_message(context: &CommandContext<'_>) -> Result
         context.fail("invalid_request", "message is required");
         return Ok(());
     };
-    let Some((session_id, worker)) = owned_session_worker(context) else {
+    let Some(session_id) = context.frame.get("sessionId").and_then(JsValue::as_string).cloned() else {
+        context.fail("invalid_request", "sessionId is required");
         return Ok(());
+    };
+    let worker = match find_worker(context.state, &session_id) {
+        Some(worker) => {
+            if worker.lock().expect("worker state lock").tool_session {
+                context.fail("not_managed", "Tool sessions do not take control commands");
+                return Ok(());
+            }
+            worker
+        }
+        None => match crate::cli::server_daemon::ensure_session_loaded(context.state, &session_id).await {
+            Ok(worker) => worker,
+            Err(_) => {
+                context.fail("not_managed", "Session is not owned by this server");
+                return Ok(());
+            }
+        },
     };
     let mut prompt = JsObject::new();
     prompt.insert("type".into(), JsValue::String("prompt".into()));

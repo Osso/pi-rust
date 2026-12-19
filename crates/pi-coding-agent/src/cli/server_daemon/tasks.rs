@@ -133,6 +133,7 @@ pub(super) struct SessionTasks {
     pub(super) push: Option<JoinHandle<()>>,
     pub(super) owner: JoinHandle<()>,
     pub(super) load: JoinHandle<()>,
+    idle: JoinHandle<()>,
     #[cfg(target_os = "linux")]
     network: Option<JoinHandle<()>>,
     pub(super) restore: JoinHandle<()>,
@@ -150,6 +151,10 @@ impl SessionTasks {
         let update = tokio::spawn(update_timer(Arc::clone(state)));
         let owner = tokio::spawn(tool_owner_timer(Arc::clone(state), host_id.clone(), shutdown.clone()));
         let load = tokio::spawn(load_timer(Arc::clone(state)));
+        let idle = tokio::spawn(super::idle_unload::idle_unload_timer(
+            Arc::clone(state),
+            shutdown.clone(),
+        ));
         // Before any client is served: an attach to a session still waiting for its restore waits for it.
         state.restoring.mark_recorded();
         let restore = tokio::spawn(reopen_server_sessions(Arc::clone(state), shutdown));
@@ -159,6 +164,7 @@ impl SessionTasks {
             push,
             owner,
             load,
+            idle,
             #[cfg(target_os = "linux")]
             network: crate::cli::server_local_network::ordinary::launch(state),
             restore,
@@ -173,6 +179,8 @@ impl SessionTasks {
         }
         let _ = self.owner.await;
         self.load.abort();
+        self.idle.abort();
+        let _ = self.idle.await;
         #[cfg(target_os = "linux")]
         if let Some(network) = self.network {
             network.abort();

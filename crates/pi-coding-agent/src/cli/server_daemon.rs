@@ -74,6 +74,8 @@ mod socket_tests;
 use snapshot_text::{UpdateSnapshot, snapshot_entries};
 
 mod connections;
+mod idle_unload;
+pub(crate) use idle_unload::{ensure_session_loaded, wakeable_main};
 #[cfg(target_os = "linux")]
 pub(crate) mod project_mailbox;
 #[cfg(target_os = "linux")]

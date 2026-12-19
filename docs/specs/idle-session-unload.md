@@ -1,0 +1,28 @@
+# Idle session unload and wake
+
+User decisions (2026-12-19): pi-server unloads an idle main session after 5 minutes, wakes it when a message arrives, and keeps Supervisor session `b9cc7a05-681d-41e3-9db0-ec786f65be76` loaded unless its per-session keep-open setting is off.
+
+## Requirements
+
+### Idle unload
+- [x] A server-owned main session worker is idle when it has no running turn, no pending RPC command, no pending dialog or question, no running or detached sub-agent, foreman or background job, no active `/goal` (not completed and not paused), no active `/loop` entry for the session, no pending `wait_agent`, and no attached client.
+- [x] An attached client (Desktop/TUI observer or controller, or a hub client holding an attachment) keeps the session loaded. Detaching starts the idle timer.
+- [x] After 5 minutes continuously idle, the daemon stops the worker through the ordinary stop path (`end_worker`) and publishes session updates. It keeps all transcript data, job and mailbox rows, and the session remains resumable (`ended`).
+- [x] Sub-agent sessions, tool sessions, archived sessions, sessions still starting and sessions with the keep-open flag are never unloaded.
+- [x] A test-only environment variable `PI_SERVER_IDLE_UNLOAD_MS` overrides the idle timeout in milliseconds; the default is 300000.
+
+### Keep-open setting
+- [x] `keep_open` uses the shared per-session capability storage table `session_keep_open (session_path PRIMARY KEY, session_id, updated_at)`: a row means on, disabling deletes the row. It is additive and does not bump the schema version. Identity, relocation, removal, sub-agent, fork and managed-project rules match the other capability tables.
+- [x] `{"type":"set_keep_open","sessionId":"…","enabled":true|false}` and `{"type":"list_keep_open"}` follow the `set_computer_use`/`list_computer_use` command rules: local only, listed sessions only, boolean `enabled`, `session_updated` publication, restart persistence. `list_sessions` summaries carry `keepOpen: true` when the session's own row exists and omit the field otherwise.
+- [x] The default is off for all sessions. The configured Supervisor session is set on for each host where it exists.
+
+### Wake on message
+- [x] A pending local runtime-mailbox message (`send_agent_message`, including from another session) starts an unloaded resumable main session on the daemon and is delivered by its normal startup mailbox drain.
+- [x] Cross-host and federated relay mail to a known unloaded resumable main session is stored pending without a `unknown_session` or not-running notice; the daemon starts the session and the normal drain delivers the mail. Unknown or archived sessions keep the existing refusal or notice.
+- [x] `send_session_message` to an unloaded resumable main session starts it through the same server-internal resume path, then prompts it as a follow-up. Unknown or non-main sessions keep `not_managed`.
+- [x] The wake path never calls the client-facing `start_session`/`resume_session` control surface, so senders need no `server_control` capability. The existing stop+resume path is used, including for project records marked `stopped:true` (wake looks them up through the saved project record).
+- [x] A woken session rebuilds the same recorded system prompt and tool definitions, so the provider cache prefix is byte-identical to the pre-unload request.
+
+## Tests
+- `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs`: unload after idle, wake by `send_session_message` with identical system prompt and tools, no unload during a turn, attached client or active sub-agent, keep-open prevention and RPC, local `send_agent_message` wake, and cross-host `send_agent_message` wake.
+- Storage flag coverage is in `session_control_db::session_flags`.

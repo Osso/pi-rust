@@ -12,15 +12,17 @@ pub enum SessionCapability {
     BrowserUse,
     WarpAccess,
     ServerControl,
+    KeepOpen,
 }
 
 impl SessionCapability {
-    pub const ALL: [SessionCapability; 5] = [
+    pub const ALL: [SessionCapability; 6] = [
         SessionCapability::ComputerUse,
         SessionCapability::LocalNetwork,
         SessionCapability::BrowserUse,
         SessionCapability::WarpAccess,
         SessionCapability::ServerControl,
+        SessionCapability::KeepOpen,
     ];
 
     /// The flag's name in commands (`set_<name>`, `list_<name>`) and its table (`session_<name>`).
@@ -31,6 +33,7 @@ impl SessionCapability {
             SessionCapability::BrowserUse => "browser_use",
             SessionCapability::WarpAccess => "warp_access",
             SessionCapability::ServerControl => "server_control",
+            SessionCapability::KeepOpen => "keep_open",
         }
     }
 
@@ -42,6 +45,7 @@ impl SessionCapability {
             SessionCapability::BrowserUse => "browserUse",
             SessionCapability::WarpAccess => "warpAccess",
             SessionCapability::ServerControl => "serverControl",
+            SessionCapability::KeepOpen => "keepOpen",
         }
     }
 

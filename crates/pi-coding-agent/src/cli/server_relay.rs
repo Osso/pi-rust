@@ -31,6 +31,10 @@ impl RelaySessions for ServerState {
             false
         }
     }
+
+    fn can_wake_main(&self, id: &JsString) -> Result<bool, ControlDbError> {
+        Ok(super::server_daemon::wakeable_main(self, id).unwrap_or(false))
+    }
 }
 
 /// A disconnected peer validates queued mail when the link returns.

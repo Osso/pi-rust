@@ -1,0 +1,441 @@
+//! Idle main-session unload, wake on delivery, keep-open flag, and prompt-cache prefix.
+
+use super::*;
+use serde_json::json;
+
+const CHILD_PROMPT: &str = "Keep investigating the other tables until released";
+
+fn start_with_idle(fixture: &RealDaemonFixture, idle_ms: u64) -> tokio::process::Command {
+    let mut command = fixture.server_command();
+    command.env("PI_SERVER_IDLE_UNLOAD_MS", idle_ms.to_string());
+    command
+}
+
+async fn start_fixture_with_idle(
+    fixture: &RealDaemonFixture,
+    idle_ms: u64,
+) -> (tokio::process::Child, tokio::io::BufReader<UnixStream>) {
+    let mut server = start_with_idle(fixture, idle_ms).spawn().unwrap();
+    let socket = fixture.path("runtime/pi/server.sock");
+    let client = tokio::io::BufReader::new(connect_to_starting_daemon(&mut server, &socket).await);
+    (server, client)
+}
+
+async fn session_summary(client: &mut tokio::io::BufReader<UnixStream>, session_id: &str) -> Option<serde_json::Value> {
+    let listed =
+        daemon_data(daemon_request(client, json!({"id":"list","type":"list_sessions","includeEnded":true})).await);
+    listed["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|session| session["sessionId"] == session_id)
+        .cloned()
+}
+
+async fn wait_session_ended(client: &mut tokio::io::BufReader<UnixStream>, session_id: &str) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(session) = session_summary(client, session_id).await
+                && session["owner"] != "server"
+                && session["status"] == "ended"
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("session unloaded after idle");
+}
+
+async fn wait_session_running(client: &mut tokio::io::BufReader<UnixStream>, session_id: &str) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if let Some(session) = session_summary(client, session_id).await
+                && session["owner"] == "server"
+            {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("session running");
+}
+
+fn system_prefix(context: &serde_json::Value) -> serde_json::Value {
+    let system = context["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "system")
+        .cloned();
+    json!({"system": system, "tools": context["tools"]})
+}
+
+async fn start_resumed(fixture: &RealDaemonFixture, client: &mut tokio::io::BufReader<UnixStream>, id: &str) {
+    fixture.seed_ended_session(id);
+    daemon_data(
+        daemon_request(
+            client,
+            json!({"id":"resume","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id}),
+        )
+        .await,
+    );
+}
+
+async fn attach_control(client: &mut tokio::io::BufReader<UnixStream>, session: &serde_json::Value) {
+    daemon_data(
+        daemon_request(
+            client,
+            json!({"id":"attach","type":"attach_session","sessionId":session["sessionId"],"mode":"control"}),
+        )
+        .await,
+    );
+}
+
+#[tokio::test]
+async fn idle_session_unloads_then_send_session_message_wakes_with_same_prompt_prefix() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 400).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let id = session["sessionId"].as_str().unwrap().to_owned();
+    worker_rpc(&mut client, &session, json!({"type":"prompt","message":"first prompt"})).await;
+    let (stream, first_context) = provider.request().await;
+    assert_eq!(count_user_text(&first_context, "first prompt"), 1, "{first_context}");
+    let first_prefix = system_prefix(&first_context);
+    reply_with_tool(
+        stream,
+        "end-first",
+        "end_turn",
+        json!({"reason":"first reply"}),
+        Some("first reply"),
+    )
+    .await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"detach","type":"detach_session","sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"]}),
+        )
+        .await,
+    );
+    wait_session_ended(&mut client, &id).await;
+
+    let sent = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"wake","type":"send_session_message","sessionId":id,"message":"wake prompt"}),
+        )
+        .await,
+    );
+    assert_eq!(sent["sessionId"], id, "{sent}");
+    let (stream, second_context) = provider.request().await;
+    assert_eq!(count_user_text(&second_context, "wake prompt"), 1, "{second_context}");
+    assert_eq!(system_prefix(&second_context), first_prefix);
+    reply_with_tool(
+        stream,
+        "end-woken",
+        "end_turn",
+        json!({"reason":"woken reply"}),
+        Some("woken reply"),
+    )
+    .await;
+    wait_session_running(&mut client, &id).await;
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            if session_summary(&mut client, &id).await.unwrap()["turn"]["busy"] == false {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("woken turn settled");
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn no_unload_while_turn_running_attached_or_subagent_active() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 300).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let id = session["sessionId"].as_str().unwrap().to_owned();
+    worker_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"hold this turn open"}),
+    )
+    .await;
+    let (stream, _) = provider.request().await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(session_summary(&mut client, &id).await.unwrap()["owner"], "server");
+
+    reply_with_tool(
+        stream,
+        "end-attached",
+        "end_turn",
+        json!({"reason":"still attached"}),
+        Some("still attached"),
+    )
+    .await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(
+        session_summary(&mut client, &id).await.unwrap()["owner"],
+        "server",
+        "an attached client keeps the session loaded"
+    );
+
+    // Spawn a child whose model request stays open after the parent turn settles.
+    worker_rpc(
+        &mut client,
+        &session,
+        json!({"type":"prompt","message":"spawn a long-running child"}),
+    )
+    .await;
+    let (parent_stream, parent_context) = provider.request().await;
+    assert_eq!(count_user_text(&parent_context, "spawn a long-running child"), 1);
+    reply_with_tool(
+        parent_stream,
+        "spawn-idle-child",
+        "spawn_agent",
+        json!({"prompt":CHILD_PROMPT,"context":"fresh","displayName":"Idle child"}),
+        None,
+    )
+    .await;
+    let (first_stream, first_context) = provider.request().await;
+    let (second_stream, second_context) = provider.request().await;
+    let (child_stream, parent_stream, parent_context) = if count_user_text(&first_context, CHILD_PROMPT) > 0 {
+        (first_stream, second_stream, second_context)
+    } else {
+        (second_stream, first_stream, first_context)
+    };
+    assert_eq!(
+        count_user_text(&parent_context, "spawn a long-running child"),
+        1,
+        "{parent_context}"
+    );
+    reply_with_tool(
+        parent_stream,
+        "end-parent",
+        "end_turn",
+        json!({"reason":"parent settled"}),
+        Some("parent settled"),
+    )
+    .await;
+    daemon_event(&mut client, |frame| frame["event"]["type"] == "agent_settled").await;
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"detach","type":"detach_session","sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"]}),
+        )
+        .await,
+    );
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert_eq!(
+        session_summary(&mut client, &id).await.unwrap()["owner"],
+        "server",
+        "a running sub-agent keeps the parent loaded"
+    );
+    drop(child_stream);
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn keep_open_flag_prevents_unload_and_controls_are_local() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 500).await;
+    fixture.seed_ended_session("keep-open-session");
+    let started = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"resume","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":"keep-open-session"}),
+        )
+        .await,
+    );
+    let id = started["session"]["sessionId"].as_str().unwrap().to_owned();
+    let set = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"keep","type":"set_keep_open","sessionId":id,"enabled":true}),
+        )
+        .await,
+    );
+    assert_eq!(set, json!({}));
+    let listed = session_summary(&mut client, &id).await.unwrap();
+    assert_eq!(listed["keepOpen"], true, "{listed}");
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    assert_eq!(session_summary(&mut client, &id).await.unwrap()["owner"], "server");
+    let flags = daemon_data(daemon_request(&mut client, json!({"id":"list","type":"list_keep_open"})).await);
+    assert_eq!(flags["sessions"][0]["sessionId"], id, "{flags}");
+    daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"unkeep","type":"set_keep_open","sessionId":id,"enabled":false}),
+        )
+        .await,
+    );
+    wait_session_ended(&mut client, &id).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+async fn handle_requests_until_target_wakes(
+    fixture: &RealDaemonFixture,
+    provider: &MockProvider,
+    target_message: &str,
+    sender_prompt: &str,
+    send_tool_args: serde_json::Value,
+) {
+    let mut sent_tool = false;
+    let mut target_woke = false;
+    let outcome = tokio::time::timeout(Duration::from_secs(50), async {
+        while !target_woke {
+            let Ok(request) = tokio::time::timeout(Duration::from_secs(20), provider.request()).await else {
+                eprintln!(
+                    "daemon log:\n{}",
+                    std::fs::read_to_string(fixture.path("daemon.log")).unwrap_or_default()
+                );
+                panic!("target request timed out");
+            };
+            let (stream, context) = request;
+            let text = context.to_string();
+            if text.contains(target_message) && !text.contains(sender_prompt) {
+                target_woke = true;
+                reply_with_tool(
+                    stream,
+                    "end-target",
+                    "end_turn",
+                    json!({"reason":"woke"}),
+                    Some("woke and replied"),
+                )
+                .await;
+            } else if text.contains(sender_prompt) {
+                if !sent_tool {
+                    sent_tool = true;
+                    reply_with_tool(
+                        stream,
+                        "send-message",
+                        "send_agent_message",
+                        send_tool_args.clone(),
+                        None,
+                    )
+                    .await;
+                } else {
+                    reply_with_tool(stream, "end-sender", "end_turn", json!({"reason":"sent"}), Some("sent")).await;
+                }
+            } else {
+                reply_with_tool(stream, "end-other", "end_turn", json!({"reason":"done"}), Some("done")).await;
+            }
+        }
+    })
+    .await;
+    if outcome.is_err() {
+        eprintln!(
+            "{}",
+            std::fs::read_to_string(fixture.path("daemon.log")).unwrap_or_default()
+        );
+        panic!("target woke");
+    }
+}
+
+#[tokio::test]
+async fn send_agent_message_wakes_unloaded_local_session() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 400).await;
+    start_resumed(&fixture, &mut client, "idle-local-target").await;
+    wait_session_ended(&mut client, "idle-local-target").await;
+    let sender = start_daemon_session(&fixture, &mut client).await;
+    attach_control(&mut client, &sender).await;
+    worker_rpc(
+        &mut client,
+        &sender,
+        json!({"type":"prompt","message":"send the local wake message"}),
+    )
+    .await;
+    handle_requests_until_target_wakes(
+        &fixture,
+        &provider,
+        "hello local wake",
+        "send the local wake message",
+        json!({"toAgentId":"main","toSessionId":"idle-local-target","body":"hello local wake"}),
+    )
+    .await;
+    wait_session_running(&mut client, "idle-local-target").await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn send_agent_message_wakes_unloaded_session_across_hosts() {
+    let hub = RealDaemonFixture::new();
+    let target = RealDaemonFixture::new();
+    let provider = MockProvider::start(&hub).await;
+    hub.set_server_settings(json!({"hub":"hub-host"}));
+    let port = provider.listener.local_addr().unwrap().port();
+    target.write_local_model(port);
+    let runtime = format!("XDG_RUNTIME_DIR={}", hub.path("runtime").display());
+    let link = ["env", &runtime, env!("CARGO_BIN_EXE_pi"), "server", "--link"];
+    target.set_server_settings(json!({"hub":"hub-host","hubCommand":link}));
+    let mut hub_server = start_with_idle(&hub, 400)
+        .env("PI_SERVER_HOST_ID", "hub-host")
+        .spawn()
+        .unwrap();
+    let mut hub_client = tokio::io::BufReader::new(
+        connect_to_starting_daemon(&mut hub_server, &hub.path("runtime/pi/server.sock")).await,
+    );
+    let mut target_server = start_with_idle(&target, 400)
+        .env("PI_SERVER_HOST_ID", "target-host")
+        .spawn()
+        .unwrap();
+    let mut target_client = tokio::io::BufReader::new(
+        connect_to_starting_daemon(&mut target_server, &target.path("runtime/pi/server.sock")).await,
+    );
+    tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let reply = daemon_request(
+                &mut hub_client,
+                json!({"id":"probe","type":"hello","version":1,"hostId":"target-host"}),
+            )
+            .await;
+            if reply["data"]["hostId"] == "target-host" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    start_resumed(&target, &mut target_client, "idle-remote-target").await;
+    wait_session_ended(&mut target_client, "idle-remote-target").await;
+    let sender = start_daemon_session(&hub, &mut hub_client).await;
+    attach_control(&mut hub_client, &sender).await;
+    worker_rpc(
+        &mut hub_client,
+        &sender,
+        json!({"type":"prompt","message":"send the remote wake message"}),
+    )
+    .await;
+    handle_requests_until_target_wakes(
+        &hub,
+        &provider,
+        "hello remote wake",
+        "send the remote wake message",
+        json!({
+            "toAgentId":"main","toSessionId":"idle-remote-target","toHost":"target-host",
+            "body":"hello remote wake"
+        }),
+    )
+    .await;
+    wait_session_running(&mut target_client, "idle-remote-target").await;
+    drop(hub_client);
+    drop(target_client);
+    hub.stop(&mut hub_server).await;
+    target.stop(&mut target_server).await;
+}

@@ -1,4 +1,4 @@
-//! Per-session capability flags (computer use, local network, browser use, WARP access) share one
+//! Per-session capability flags (computer use, local network, browser use, WARP access, server control, keep open) share one
 //! storage rule set: sub-agents inherit a main session's flag, and the flag follows relocation and
 //! goes away with the session.
 
@@ -8,12 +8,13 @@ use pi_coding_agent::core::session_control_db::{
     remove_sessions_metadata, write_project_capability, write_session_capability,
 };
 
-const FLAGS: [SessionCapability; 5] = [
+const FLAGS: [SessionCapability; 6] = [
     SessionCapability::ComputerUse,
     SessionCapability::LocalNetwork,
     SessionCapability::BrowserUse,
     SessionCapability::WarpAccess,
     SessionCapability::ServerControl,
+    SessionCapability::KeepOpen,
 ];
 
 fn subagent(session_path: &str, id: &str, parent: &str) -> WritableSessionMetadata {
