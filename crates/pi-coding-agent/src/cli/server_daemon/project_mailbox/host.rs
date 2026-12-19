@@ -61,10 +61,9 @@ pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<
         })
         .collect();
     let saved = crate::cli::server_worker::saved_project_summaries().map_err(io::Error::other)?;
+    let db = control_db_path().map_err(io::Error::other)?;
+    let unloaded = crate::core::session_control_db::list_idle_unloaded_session_paths(db).map_err(io::Error::other)?;
     for row in saved {
-        if row.get("unloaded") != Some(&JsValue::Bool(true)) {
-            continue;
-        }
         let Some(id) = row.get("sessionId").and_then(JsValue::as_string) else {
             continue;
         };
@@ -74,6 +73,9 @@ pub(super) fn directory(state: &ServerState, include_hosts: bool) -> io::Result<
         let Some(session_path) = row.get("sessionPath").and_then(JsValue::as_string).cloned() else {
             continue;
         };
+        if !unloaded.contains(&session_path) {
+            continue;
+        }
         entries.push(SessionDirectoryEntry {
             session_id: id.clone(),
             session_path,

@@ -78,7 +78,10 @@ async fn wake_pending_mailbox_sessions(state: &Arc<ServerState>, attempts: &mut 
     };
     let now = Instant::now();
     for id in ids {
-        if find_worker(state, &id).is_some() {
+        if let Some(worker) = find_worker(state, &id) {
+            if worker.lock().expect("worker state lock").project_worker {
+                crate::cli::server_daemon::project_mailbox::wake_inbox(state, &id);
+            }
             continue;
         }
         match idle_unloaded_main(state, &id) {
