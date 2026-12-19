@@ -10,9 +10,15 @@ pub(super) struct SessionRpcRequest {
 }
 
 pub(super) async fn handle_session_rpc(context: &CommandContext<'_>) -> Result<(), JsString> {
-    let _activity = crate::cli::server_daemon::lock_session_activity().await;
     let Some(request) = validate_session_rpc(context)? else {
         return Ok(());
+    };
+    // A tool call can run nested server commands through the same daemon; do not hold the
+    // session activity lock across it. The worker is busy for the duration of the call.
+    let _activity = if request.command_type == "call_tool" {
+        None
+    } else {
+        Some(crate::cli::server_daemon::lock_session_activity().await)
     };
     let response = execute_session_rpc(request, context).await?;
     context.respond(JsValue::object([("response", JsValue::Object(response))]));
