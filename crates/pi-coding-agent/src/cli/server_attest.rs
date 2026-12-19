@@ -321,33 +321,37 @@ fn database_error(error: crate::core::session_control_db::ControlDbError) -> Val
     json!({"status":"error"})
 }
 
-pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
-    let mut registered = workers()
-        .into_iter()
-        .map(|(identity, session)| ((identity.pid, identity.start_time_ticks), session))
-        .collect::<HashMap<_, _>>();
-    let worker_ids = registered
+type RegisteredProcesses = HashMap<(u32, u64), JsString>;
+
+fn read_registered_processes(
+    db: &JsString,
+    workers: &WorkerSnapshot,
+) -> Result<RegisteredProcesses, crate::core::session_control_db::ControlDbError> {
+    let workers = workers();
+    let worker_ids = workers
         .iter()
-        .map(|(&key, id)| (id.clone(), key))
+        .map(|(identity, id)| (id, identity))
         .collect::<HashMap<_, _>>();
-    let proxies = match read_tool_pyrun_proxies(db, |id| {
-        worker_ids.get(id).is_some_and(|&(pid, start)| {
-            read_live_process_parent(pid).is_some_and(|(worker, _)| worker.start_time_ticks == start)
-        })
-    }) {
-        Ok(proxies) => proxies,
+    let proxies = read_tool_pyrun_proxies(db, |id| {
+        worker_ids
+            .get(id)
+            .is_some_and(|worker| crate::core::runtime_process::is_process_identity_alive(worker))
+    })?;
+    let runners = read_server_runner_identities(db)?;
+    let mut registered = HashMap::new();
+    for (identity, session) in workers.into_iter().chain(runners).chain(proxies) {
+        registered
+            .entry((identity.pid, identity.start_time_ticks))
+            .or_insert(session);
+    }
+    Ok(registered)
+}
+
+pub(super) fn resolve_process(request: ProcessRequest, db: &JsString, host: &str, workers: &WorkerSnapshot) -> Value {
+    let registered = match read_registered_processes(db, workers) {
+        Ok(registered) => registered,
         Err(error) => return database_error(error),
     };
-    match read_server_runner_identities(db) {
-        Ok(runners) => {
-            for (identity, session) in runners.into_iter().chain(proxies) {
-                registered
-                    .entry((identity.pid, identity.start_time_ticks))
-                    .or_insert(session);
-            }
-        }
-        Err(error) => return database_error(error),
-    }
     let Some((session, chain)) = match_ancestor(request, &registered) else {
         return json!({"status":"unknown"});
     };
@@ -393,10 +397,7 @@ pub(super) fn live_worker_session(request: ProcessRequest, workers: &WorkerSnaps
     chain_is_live(&chain).then(|| id.clone())
 }
 
-fn match_ancestor(
-    request: ProcessRequest,
-    registered: &HashMap<(u32, u64), JsString>,
-) -> Option<(&JsString, ProcessChain)> {
+fn match_ancestor(request: ProcessRequest, registered: &RegisteredProcesses) -> Option<(&JsString, ProcessChain)> {
     let mut pid = request.pid;
     let mut newest_start = request.start_time;
     let mut chain = Vec::new();
