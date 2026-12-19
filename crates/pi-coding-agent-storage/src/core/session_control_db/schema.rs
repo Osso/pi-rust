@@ -118,6 +118,13 @@ const CREATE_SCHEMA_SQL: &str = "
 		CREATE INDEX IF NOT EXISTS session_metadata_modified_at_idx
 		ON session_metadata(modified_at DESC, updated_at DESC);
 
+		CREATE TABLE IF NOT EXISTS tool_pyrun_proxies (
+			socket_path TEXT PRIMARY KEY,
+			session_path TEXT NOT NULL,
+			process_identity TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS tool_pyrun_proxies_session ON tool_pyrun_proxies(session_path);
+
 		CREATE TABLE IF NOT EXISTS session_metadata_indexed_roots (
 			root TEXT PRIMARY KEY,
 			indexed_at TEXT NOT NULL

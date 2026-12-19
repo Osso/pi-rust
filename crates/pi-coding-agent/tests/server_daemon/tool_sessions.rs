@@ -236,6 +236,42 @@ async fn start_called_tool_session(
     session
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test]
+#[ignore = "requires pyrun-jsonl and sole use of the sandbox network namespace's abstract attestation socket"]
+async fn named_remote_pyrun_retains_attested_tool_session() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let tool = start_called_tool_session(&fixture, &mut client).await;
+    let code = r#"import socket
+pid = os.getpid()
+start = int(Path('/proc/self/stat').read_text().rsplit(')', 1)[1].split()[19])
+with socket.socket(socket.AF_UNIX) as s:
+    s.connect('\0pi-attest-' + str(os.getuid()))
+    s.sendall((json.dumps(dict(pid=pid, startTime=start)) + '\n').encode())
+    reply = json.loads(s.makefile().readline())
+print('identity:', pid, reply.get('sessionId'), reply['status'])"#;
+    let mut identities = Vec::new();
+    for _ in 0..2 {
+        let call = json!({"type":"call_tool","toolName":"pyrun_eval","params":{"code":code,"session_id":"liveaddr"}});
+        let result = worker_rpc(&mut client, &tool, call).await;
+        let text = result["result"]["content"][0]["text"].as_str().unwrap();
+        identities.push(
+            text.lines()
+                .find(|line| line.starts_with("identity:"))
+                .unwrap_or(text)
+                .to_owned(),
+        );
+    }
+    drop(client);
+    fixture.stop(&mut server).await;
+    assert_eq!(identities[0], identities[1]);
+    assert!(
+        identities[0].ends_with(&format!(" {} known", tool["sessionId"].as_str().unwrap())),
+        "{identities:?}"
+    );
+}
+
 /// Python that marks `started`, runs past any short auto-detach delay, then prints `remote-pyrun-done`.
 fn slow_pyrun_code(started: &Path) -> String {
     let started = serde_json::to_string(started).unwrap();

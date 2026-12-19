@@ -29,7 +29,8 @@ mod sessions;
 mod stop_reason;
 pub use session_roots::{
     RemoteAgentRef, SessionIdentity, parse_remote_agent_ref, read_foreign_root_state, read_server_runner_identities,
-    read_session_identity, read_session_root_ref, register_server_session, tool_session_caller,
+    read_session_identity, read_session_root_ref, read_tool_pyrun_proxies, record_tool_pyrun_proxy,
+    register_server_session, tool_session_caller,
 };
 pub use stop_reason::{
     SESSION_STOP_REASON_IDLE_UNLOAD, clear_session_stop_reason, list_idle_unloaded_session_ids,

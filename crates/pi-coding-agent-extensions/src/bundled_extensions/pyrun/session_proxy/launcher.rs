@@ -104,7 +104,17 @@ fn start_pyrun_session_proxy(
     let mut launcher = spawn_pyrun_session_proxy(executable, target, &log_path, log)?;
     write_pyrun_session_proxy_config(&mut launcher, &config_json)?;
     let proxy_pid = read_launched_proxy_pid(&mut launcher)?;
-    wait_for_pyrun_session_proxy(proxy_pid, socket_path, &log_path)
+    let identity = crate::core::runtime_process::read_process_identity(proxy_pid).map_err(|error| error.message)?;
+    wait_for_pyrun_session_proxy(proxy_pid, socket_path, &log_path)?;
+    let root = crate::config::get_user_state_root().map_err(|error| error.message().clone())?;
+    let db = crate::core::session_control_db::get_control_db_path(&root);
+    crate::core::session_control_db::record_tool_pyrun_proxy(
+        &db,
+        &target.session_path,
+        &socket_path.to_string_lossy(),
+        &identity,
+    )
+    .map_err(|error| error.message().clone())
 }
 
 const PROXY_LAUNCH_SCRIPT: &str = r#"exec 4<&0; log=$1; shift; "$@" <&4 4<&- >>"$log" 2>&1 & echo $!"#;
