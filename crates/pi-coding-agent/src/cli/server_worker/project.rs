@@ -133,6 +133,19 @@ fn running_goal(status: Option<&JsValue>) -> bool {
         .is_some_and(crate::bundled_extensions::goal::goal_presentation::running_goal_status)
 }
 
+fn observe_project_name(worker: &mut Worker, name: Option<&JsString>) {
+    if worker.name.as_ref() == name {
+        return;
+    }
+    worker.name = name.cloned();
+    // Registration saves the initial snapshot once the worker file is known.
+    if let Some(file) = &worker.session_path
+        && let Err(error) = crate::cli::server_restore::update_project_name(&worker.session_id, file, name)
+    {
+        eprintln!("pi server: cannot save managed session name: {}", error.to_utf8_lossy());
+    }
+}
+
 // Apply snapshots and events in wire order, before waking the caller awaiting a reply.
 pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValue) {
     if kind == "extension_ui_request" {
@@ -141,6 +154,10 @@ pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValu
         {
             worker.project_goal_active = running_goal(frame.get("statusText"));
         }
+        return;
+    }
+    if kind == "session_info_changed" {
+        observe_project_name(worker, frame["name"].as_string());
         return;
     }
     if kind == "agent_updated" {
@@ -160,6 +177,7 @@ fn observe_project_response(worker: &mut Worker, frame: &JsValue) {
     let data = &frame["data"];
     match command.to_utf8_lossy().as_str() {
         "get_state" => {
+            observe_project_name(worker, data["sessionName"].as_string());
             worker.project_model = model_name(&data["model"]);
             worker.project_goal_active =
                 running_goal(data.get("extensionStatuses").and_then(|statuses| statuses.get("goal")));

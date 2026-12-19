@@ -48,6 +48,9 @@ if sys.argv[4] == 'missing' or pathlib.Path(__file__).with_name('fail-launch').e
 settle = pathlib.Path(__file__).with_name('settle')
 if sys.argv[4] == 'busy-restore':
     print(json.dumps({'type':'agent_start'}),flush=True)
+name_file = settle.with_name('private-name')
+if '--name' in sys.argv:
+    name_file.write_text(sys.argv[sys.argv.index('--name')+1])
 finished = False
 for line in sys.stdin:
     req = json.loads(line)
@@ -61,6 +64,12 @@ for line in sys.stdin:
         pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
     managed = sys.argv[4] == 'managed-summary'
     data = {'sessionId':'pilot','sessionFile':f'/home/osso/{sys.argv[3]}/.pi/pilot.jsonl'}
+    if req['type'] in ('set_session_name', 'clear_session_name'):
+        name = req.get('name')
+        name_file.write_text(name or '')
+        print(json.dumps(dict(type='session_info_changed',name=name)),flush=True)
+    if req['type'] == 'get_state' and name_file.exists() and name_file.read_text():
+        data['sessionName'] = name_file.read_text()
     goal = settle.with_name('goal-active')
     if req['type'] == 'get_state' and goal.exists():
         data['extensionStatuses'] = {'goal':'goal: finish work'}
@@ -684,6 +693,42 @@ async fn file_manager_pilot_resumes_after_crash_and_daemon_restart_until_stopped
     for (call, reason) in calls.lines().skip(1).zip(["crash", "server"]) {
         assert_eq!(serde_json::from_str::<Value>(call).unwrap(), expected(reason));
     }
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_listing_tracks_worker_name_changes_and_private_resume_state() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let start = json!({"id":"start","type":"start_session","cwd":ROOT});
+    let session = daemon_data(daemon_request(&mut client, start.clone()).await)["session"].clone();
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":"pilot","mode":"control"});
+    daemon_data(daemon_request(&mut client, attach).await);
+    for (command, expected) in [
+        (
+            json!({"type":"set_session_name","name":"Nimbra Review"}),
+            json!("Nimbra Review"),
+        ),
+        (json!({"type":"clear_session_name"}), Value::Null),
+        (
+            json!({"type":"set_session_name","name":"Nimbra Desktop"}),
+            json!("Nimbra Desktop"),
+        ),
+    ] {
+        let rpc = json!({"id":"name","type":"session_rpc","sessionId":"pilot",
+            "runtimeInstanceId":session["runtimeInstanceId"],"command":command});
+        daemon_data(daemon_request(&mut client, rpc).await);
+        assert_eq!(listed(&mut client).await[0]["name"], expected);
+    }
+    stop(&mut client, &session).await;
+    assert_eq!(listed(&mut client).await[0]["name"], "Nimbra Desktop");
+    // A private rename can be newer than the host's last saved summary.
+    std::fs::write(fixture.path("private-name"), "Updated privately").unwrap();
+    let mut resume = start;
+    resume["resumeSessionId"] = json!("pilot");
+    let resumed = daemon_data(daemon_request(&mut client, resume).await)["session"].clone();
+    assert_eq!(resumed["name"], "Updated privately");
+    stop(&mut client, &resumed).await;
     fixture.stop(&mut server).await;
 }
 

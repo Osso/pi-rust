@@ -310,11 +310,11 @@ pub(super) async fn reopen_project_file(
                 .map_err(|e| e.message().clone())?;
         }
     }
-    let name = crate::cli::server_restore::project_name(session_id)?;
+    // --name writes the private session. A saved listing must never rename it on resume.
     let worker = crate::cli::server_worker::start_project_worker(
         state,
         cwd.clone(),
-        name,
+        None,
         Some(WorkerResume { path: file, restart }),
     )?;
     register_started_worker(state, worker, Some(session_id), ServerSessionIdentity::default()).await?;

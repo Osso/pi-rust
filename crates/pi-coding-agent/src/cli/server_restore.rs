@@ -29,11 +29,28 @@ pub(crate) fn saved_sessions() -> Result<Vec<JsObject>, JsString> {
     read_records(&owned_sessions_path()?)
 }
 
-pub(crate) fn project_name(id: &JsString) -> Result<Option<JsString>, JsString> {
-    Ok(saved_sessions()?
-        .into_iter()
-        .find(|r| is_session_id(r, id))
-        .and_then(|r| r.get("name").and_then(JsValue::as_string).cloned()))
+pub(crate) fn update_project_name(id: &JsString, file: &JsString, name: Option<&JsString>) -> Result<(), JsString> {
+    let path = owned_sessions_path()?;
+    let _write = OWNED_SESSIONS_WRITE
+        .lock()
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let mut records = read_records(&path)?;
+    let Some(record) = records
+        .iter_mut()
+        .find(|row| is_session_id(row, id) && row.get("projectFile").and_then(JsValue::as_string) == Some(file))
+    else {
+        return Ok(());
+    };
+    set_project_name(record, name);
+    write_owned_sessions(&path, records)
+}
+
+fn set_project_name(record: &mut JsObject, name: Option<&JsString>) {
+    if let Some(name) = name {
+        record.insert("name".into(), JsValue::String(name.clone()));
+    } else {
+        record.shift_remove("name");
+    }
 }
 
 fn read_records(path: &JsString) -> Result<Vec<JsObject>, JsString> {
@@ -91,9 +108,7 @@ pub(crate) fn remember_worker(
     record.insert("sessionId".into(), JsValue::String(session_id.clone()));
     record.insert("cwd".into(), JsValue::String(cwd.clone()));
     if let Some((file, name)) = project_file {
-        if let Some(name) = name {
-            record.insert("name".into(), JsValue::String(name));
-        }
+        set_project_name(&mut record, name.as_ref());
         record.insert("projectFile".into(), JsValue::String(file));
     }
     sessions.push(record);
