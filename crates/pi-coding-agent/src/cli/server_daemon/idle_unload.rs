@@ -242,30 +242,9 @@ async fn unload_idle_sessions(
             Ok(Some(reason)) => Some(reason.to_owned()),
             Err(error) => Some(format!("metadata_error: {}", encode_node_utf8(&error))),
         };
-        if let Some(reason) = reason {
-            if idle_reasons.get(&id) != Some(&reason) {
-                eprintln!(
-                    "pi server: idle unload blocked for session {}: {}",
-                    encode_node_utf8(&id),
-                    reason
-                );
-                idle_reasons.insert(id.clone(), reason);
-            }
-            idle_since.remove(&id);
+        if !idle_timeout_reached(idle_since, idle_reasons, &id, reason, now, timeout) {
             continue;
         }
-        if idle_reasons.get(&id).is_none_or(|reason| reason != "idle") {
-            eprintln!(
-                "pi server: idle unload timer started for session {}",
-                encode_node_utf8(&id)
-            );
-            idle_reasons.insert(id.clone(), "idle".to_owned());
-        }
-        let since = *idle_since.entry(id.clone()).or_insert(now);
-        if now.duration_since(since) < timeout {
-            continue;
-        }
-        idle_since.remove(&id);
         let _guard = WAKE_LOCK.lock().await;
         if find_worker(state, &id).is_none_or(|current| !Arc::ptr_eq(&current, &worker)) {
             continue;
@@ -281,8 +260,41 @@ async fn unload_idle_sessions(
     idle_reasons.retain(|id, _| seen.contains(id));
 }
 
-/// Cheap per-tick eligibility check: a ready ordinary main worker with no local attachments,
-/// turns, pending commands, dialogs, sub-agents, detached jobs or keep-open flag.
+fn idle_timeout_reached(
+    since: &mut HashMap<JsString, Instant>,
+    reasons: &mut HashMap<JsString, String>,
+    id: &JsString,
+    reason: Option<String>,
+    now: Instant,
+    timeout: Duration,
+) -> bool {
+    if let Some(reason) = reason {
+        if reasons.get(id) != Some(&reason) {
+            eprintln!(
+                "pi server: idle unload blocked for session {}: {}",
+                encode_node_utf8(id),
+                reason
+            );
+            reasons.insert(id.clone(), reason);
+        }
+        since.remove(id);
+        return false;
+    }
+    let start = since.entry(id.clone()).or_insert_with(|| {
+        eprintln!(
+            "pi server: idle unload timer started for session {}",
+            encode_node_utf8(id)
+        );
+        reasons.remove(id);
+        now
+    });
+    if now.duration_since(*start) < timeout {
+        return false;
+    }
+    since.remove(id);
+    true
+}
+
 fn idle_candidate(
     worker: &SharedWorker,
     keep_open: bool,
@@ -290,32 +302,13 @@ fn idle_candidate(
     db: &JsString,
     path: &JsString,
 ) -> Result<Option<&'static str>, JsString> {
-    let project_worker;
-    {
+    let project_worker = {
         let worker = worker.lock().expect("worker state lock");
-        project_worker = worker.project_worker;
-        if worker.tool_session || worker.pid.is_none() || worker.child.is_none() || worker.stdin.is_none() {
-            return Ok(Some("worker_not_ready"));
+        if let Some(reason) = worker_blocker(&worker) {
+            return Ok(Some(reason));
         }
-        if worker.turn.busy {
-            return Ok(Some("turn_busy"));
-        }
-        if !worker.clients.is_empty() {
-            return Ok(Some("client_attached"));
-        }
-        if !worker.pending.is_empty() {
-            return Ok(Some("pending_command"));
-        }
-        if !worker.direct_questions.is_empty() || !worker.pending_dialogs.is_empty() {
-            return Ok(Some("dialog_open"));
-        }
-        if project_worker && worker.project_goal_active {
-            return Ok(Some("active_goal"));
-        }
-        if project_worker && !worker.project_agents.is_empty() {
-            return Ok(Some("active_agents"));
-        }
-    }
+        worker.project_worker
+    };
     if keep_open {
         return Ok(Some("keep_open"));
     }
@@ -339,6 +332,31 @@ fn idle_candidate(
         return Ok(Some("active_agents"));
     }
     Ok(None)
+}
+
+fn worker_blocker(worker: &crate::cli::server_command::Worker) -> Option<&'static str> {
+    if worker.tool_session || worker.pid.is_none() || worker.child.is_none() || worker.stdin.is_none() {
+        return Some("worker_not_ready");
+    }
+    if worker.turn.busy {
+        return Some("turn_busy");
+    }
+    if !worker.clients.is_empty() {
+        return Some("client_attached");
+    }
+    if !worker.pending.is_empty() {
+        return Some("pending_command");
+    }
+    if !worker.direct_questions.is_empty() || !worker.pending_dialogs.is_empty() {
+        return Some("dialog_open");
+    }
+    if worker.project_worker && worker.project_goal_active {
+        return Some("active_goal");
+    }
+    if worker.project_worker && !worker.project_agents.is_empty() {
+        return Some("active_agents");
+    }
+    None
 }
 
 fn loop_transcript_path(path: &JsString, project_worker: bool) -> Result<JsString, JsString> {
