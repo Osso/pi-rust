@@ -10,9 +10,21 @@ async fn child_inactivity_warning_wakes_parent_wait_agents() {
     let store = store_with_persistence(&test);
     seed_child(&store, &test, "child", "child-session");
     let (parent_handles, _parent_runner, parent_ctx) = wait_slice_fixture(&test, &store, None).await;
-    let (_child_handles, child_runner, _child_ctx) = wait_slice_fixture(&test, &store, Some("child".into())).await;
+    let (_, mut child_runner, _) = wait_slice_fixture(&test, &store, Some("child".into())).await;
+    let parent_id = parent_ctx.session_manager().unwrap().get_session_id();
+    let mut child = context_actions(
+        test.control_db_path.clone(),
+        Some("child".into()),
+        true,
+        Some(store.clone()),
+    );
+    child.get_multi_agent_parent_session_id = Some(Arc::new({
+        let id = parent_id.clone();
+        move || Some(id.clone())
+    }));
+    child_runner.bind_core(actions(), child, None).unwrap();
     let parent = RuntimeMailboxAddress {
-        session_id: test.session_id.clone(),
+        session_id: parent_id,
         agent_id: None,
     };
     register_runtime_mailbox_listener(
@@ -35,6 +47,10 @@ async fn child_inactivity_warning_wakes_parent_wait_agents() {
     }
     tokio::task::yield_now().await;
     tokio::time::advance(Duration::from_secs(600)).await;
+    tokio::task::yield_now().await;
+    let rows = list_runtime_mailbox_messages(&test.control_db_path).expect("read runtime mailbox");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].recipient, parent);
     let result = tokio::time::timeout(Duration::from_secs(5), waiting)
         .await
         .expect("the inactivity warning should wake the parent wait")
@@ -42,10 +58,7 @@ async fn child_inactivity_warning_wakes_parent_wait_agents() {
 
     let prompt = text(&result);
     assert!(prompt.contains("no progress"), "{prompt:?}");
-    let rows = list_runtime_mailbox_messages(&test.control_db_path).expect("read runtime mailbox");
-    let [warning] = rows.as_slice() else {
-        panic!("expected one inactivity warning, got {rows:?}");
-    };
+    let warning = &rows[0];
     assert_eq!(warning.kind, RuntimeMailboxMessageKind::ParentRequest);
     let details = result.details.expect("coordination delivery details");
     assert_eq!(

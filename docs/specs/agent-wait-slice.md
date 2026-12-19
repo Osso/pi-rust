@@ -46,6 +46,7 @@ Child inactivity tests under `crates/pi-coding-agent/tests/agents_core_runtime/`
 
 - `part_6.rs::child_stall_warns_once_and_rearms_on_progress` — warns at 10 minutes, does not repeat without progress, and warns again 10 minutes after a tool update.
 - `part_6.rs::child_stall_respects_waits_timeout_and_turn_end` — suppresses warnings during `ask_questions` and until the explicit Bash timeout expires; sends no further warning after turn end.
+- `part_6.rs::child_stall_resets_on_streamed_output_and_stops_on_shutdown` — streamed text resets the timer and session shutdown stops it.
 - `stall_wake.rs::child_inactivity_warning_wakes_parent_wait_agents` — the warning wakes the parent's active wait and is delivered as parent-request mail.
 
 ## Out of scope

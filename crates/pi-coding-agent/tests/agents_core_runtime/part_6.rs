@@ -628,6 +628,34 @@ async fn child_stall_warns_once_and_rearms_on_progress() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn child_stall_resets_on_streamed_output_and_stops_on_shutdown() {
+    let test = test_dir();
+    let store = store_with_persistence(&test);
+    seed_child(&store, &test, "child", "child-session");
+    let (_, runner, _ctx) = wait_slice_fixture(&test, &store, Some("child".into())).await;
+    emit_event(&runner, json!({"type":"agent_start"})).await;
+    advance_child_clock(590).await;
+    let mut message = pi_ai::types::AssistantMessage::empty("faux", "faux", "faux", 2.0);
+    message
+        .content
+        .push(pi_ai::types::AssistantContent::Text(pi_ai::types::TextContent::new(
+            "hello",
+        )));
+    emit_event(
+        &runner,
+        json!({"type":"message_update","message":message.clone(),"assistantMessageEvent":{
+            "type":"text_delta","contentIndex":0,"delta":"hello","partial":message
+        }}),
+    )
+    .await;
+    advance_child_clock(599).await;
+    assert!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().is_empty());
+    emit_event(&runner, json!({"type":"session_shutdown","reason":"quit"})).await;
+    advance_child_clock(601).await;
+    assert!(list_runtime_mailbox_messages(&test.control_db_path).unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn child_stall_respects_waits_timeout_and_turn_end() {
     let test = test_dir();
     let store = store_with_persistence(&test);
