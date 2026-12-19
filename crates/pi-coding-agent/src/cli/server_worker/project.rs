@@ -150,6 +150,10 @@ pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValu
     if kind != "response" || frame["success"].as_bool() != Some(true) {
         return;
     }
+    observe_project_response(worker, frame);
+}
+
+fn observe_project_response(worker: &mut Worker, frame: &JsValue) {
     let Some(command) = frame["command"].as_string() else {
         return;
     };
