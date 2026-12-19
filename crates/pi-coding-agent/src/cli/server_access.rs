@@ -258,12 +258,11 @@ async fn agent_has_server_control(state: &ServerState, peer: &AgentPeer) -> Resu
         if root_host != local_host {
             return Ok(remote_root_has_server_control(state, root_host, root_id).await);
         }
-        if root_id == encode_node_utf8(&peer.session_id) {
-            if read_session_capability(&db, SessionCapability::ServerControl, identity.session_path)
+        if root_id == encode_node_utf8(&peer.session_id)
+            && read_session_capability(&db, SessionCapability::ServerControl, identity.session_path)
                 .map_err(|error| error.message().clone())?
-            {
-                return Ok(true);
-            }
+        {
+            return Ok(true);
         }
         return Ok(local_root_has_server_control(&db, root_id));
     }

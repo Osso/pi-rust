@@ -178,7 +178,7 @@ impl Approval {
         if self.authsudo {
             summary.insert("authsudo".into(), JsValue::Bool(true));
             let local = pi_coding_agent_base::server_wire::server_host_id().to_utf8_lossy();
-            if !self.root_ref.starts_with(&format!("{local}/")) {
+            if !self.root_ref.starts_with(format!("{local}/")) {
                 summary.insert("rootRef".into(), JsValue::String(self.root_ref.clone()));
             }
         } else {
@@ -358,9 +358,9 @@ async fn attested_session(
         let root = attested["rootRef"].as_str().unwrap_or_default();
         let reason = if attested["state"] != "active" {
             Some("attested session is not active")
-        } else if root.starts_with(&format!("{local}/")) {
-            None
-        } else if origin_authsudo_granted(approver.hub.as_ref(), &local, root).await {
+        } else if root.starts_with(format!("{local}/").as_str())
+            || origin_authsudo_granted(approver.hub.as_ref(), &local, root).await
+        {
             None
         } else {
             Some("home host does not report an authsudo grant for the active main root")
