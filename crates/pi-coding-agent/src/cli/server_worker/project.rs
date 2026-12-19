@@ -136,7 +136,9 @@ fn running_goal(status: Option<&JsValue>) -> bool {
 // Apply snapshots and events in wire order, before waking the caller awaiting a reply.
 pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValue) {
     if kind == "extension_ui_request" {
-        if frame["method"] == "setStatus" && frame["statusKey"] == "goal" {
+        if frame["method"].as_string().is_some_and(|method| method == "setStatus")
+            && frame["statusKey"].as_string().is_some_and(|key| key == "goal")
+        {
             worker.project_goal_active = running_goal(frame.get("statusText"));
         }
         return;
