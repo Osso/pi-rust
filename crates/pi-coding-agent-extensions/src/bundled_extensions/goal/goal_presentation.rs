@@ -26,10 +26,17 @@ fn displayed_goal_text(goal: &Goal) -> JsString {
     pi_tui::utils::blank_control_characters(&text)
 }
 
+const PAUSED_LABEL: &str = "goal paused: ";
+
+/// RPC snapshots and live status updates use the same goal footer.
+pub fn running_goal_status(text: &JsString) -> bool {
+    !text.is_empty() && !text.to_utf8_lossy().starts_with(PAUSED_LABEL)
+}
+
 /// `goalFooterStatus`.
 pub fn goal_footer_status(goal: &Goal) -> JsString {
     let label = if goal.paused_at.is_some() {
-        "goal paused: "
+        PAUSED_LABEL
     } else {
         "goal: "
     };

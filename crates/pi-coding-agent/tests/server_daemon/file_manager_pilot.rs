@@ -61,6 +61,9 @@ for line in sys.stdin:
         pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
     managed = sys.argv[4] == 'managed-summary'
     data = {'sessionId':'pilot','sessionFile':f'/home/osso/{sys.argv[3]}/.pi/pilot.jsonl'}
+    goal = settle.with_name('goal-active')
+    if req['type'] == 'get_state' and goal.exists():
+        data['extensionStatuses'] = {'goal':'goal: finish work'}
     if req['type'] == 'get_loop_active':
         data = pathlib.Path(__file__).with_name('loop-active').exists()
     if 'probe' in req:
@@ -84,6 +87,14 @@ for line in sys.stdin:
     if req['type'] == 'get_agents' and sys.argv[4] == 'busy-restore' and not settle.exists():
         while not settle.exists():
             time.sleep(0.02)
+        if goal.exists():
+            status = dict(type='extension_ui_request',method='setStatus',statusKey='goal')
+            state = goal.read_text()
+            if state == 'running':
+                status['statusText'] = 'goal: finish work'
+            if state == 'paused':
+                status['statusText'] = 'goal paused: waiting'
+            print(json.dumps(dict(status,id=state)),flush=True)
         print(json.dumps({'type':'agent_end','messages':[]}),flush=True)
         print(json.dumps({'type':'agent_settled','aborted':False}),flush=True)
 if sys.argv[3] == 'demo' and '--session' not in sys.argv:
@@ -842,6 +853,37 @@ async fn restore_busy_project(fixture: &RealDaemonFixture) -> (tokio::process::C
     let pair = launch(fixture, &mut command).await;
     wait_for_daemon_log(fixture, "idle unload blocked for session pilot: turn_busy", 1).await;
     pair
+}
+
+#[tokio::test]
+async fn idle_project_completed_goal_releases_restore_blocker() {
+    assert_restored_goal_releases_worker("complete").await;
+}
+
+#[tokio::test]
+async fn idle_project_paused_goal_releases_restore_blocker() {
+    assert_restored_goal_releases_worker("paused").await;
+}
+
+async fn assert_restored_goal_releases_worker(state: &str) {
+    let fixture = RealDaemonFixture::new();
+    std::fs::write(fixture.path("goal-active"), state).unwrap();
+    let (mut server, mut client) = restore_busy_project(&fixture).await;
+    std::fs::write(fixture.path("settle"), "").unwrap();
+    wait_for_daemon_log(&fixture, "unloaded idle session pilot", 1).await;
+    assert_eq!(listed(&mut client).await[0]["unloaded"], true);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn idle_project_new_goal_blocks_unload() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = restore_busy_project(&fixture).await;
+    std::fs::write(fixture.path("goal-active"), "running").unwrap();
+    std::fs::write(fixture.path("settle"), "").unwrap();
+    wait_for_daemon_log(&fixture, "idle unload blocked for session pilot: active_goal", 1).await;
+    assert_eq!(listed(&mut client).await[0]["owner"], "server");
+    fixture.stop(&mut server).await;
 }
 
 #[tokio::test]

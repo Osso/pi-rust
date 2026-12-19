@@ -6,6 +6,7 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 
 ### Idle unload
 - [x] A server-owned main session worker is idle when it has no running turn, no pending RPC command, no pending dialog or question, no running or detached sub-agent, foreman or background job, no active `/goal` (not completed and not paused), no active `/loop` entry for the session, no pending `wait_agent`, and no attached client.
+- [x] For a managed worker, the daemon applies `goal` status updates after the initial `get_state` snapshot, even without a client. Starting or resuming a goal blocks unload. Completing, clearing or pausing it permits a new idle timer if no other blocker remains.
 - [x] The daemon checks for an active loop through the private `get_loop_active` worker query. The worker uses the same current-branch loop entry that it uses to restore a loop. This check does not require host access to a project transcript. If the query cannot return a result, the daemon defers idle unload.
 - [x] An attached client (Desktop/TUI observer or controller, or a hub client holding an attachment) keeps the session loaded. Detaching starts the idle timer.
 - [x] After 5 minutes continuously idle, the daemon stops the worker through the ordinary stop path (`end_worker`) and publishes session updates. It keeps all transcript data, job and mailbox rows, and the session remains resumable (`ended`).

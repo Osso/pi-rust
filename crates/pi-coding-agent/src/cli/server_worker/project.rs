@@ -127,8 +127,20 @@ pub(super) fn enqueue_request(worker: &Worker, frame: JsValue, bytes: usize) {
     }
 }
 
+fn running_goal(status: Option<&JsValue>) -> bool {
+    status
+        .and_then(JsValue::as_string)
+        .is_some_and(crate::bundled_extensions::goal::goal_presentation::running_goal_status)
+}
+
 // Apply snapshots and events in wire order, before waking the caller awaiting a reply.
 pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValue) {
+    if kind == "extension_ui_request" {
+        if frame["method"] == "setStatus" && frame["statusKey"] == "goal" {
+            worker.project_goal_active = running_goal(frame.get("statusText"));
+        }
+        return;
+    }
     if kind == "agent_updated" {
         update_agent(worker, &frame["agent"]);
         return;
@@ -143,10 +155,8 @@ pub(super) fn observe_frame(worker: &mut Worker, kind: &JsString, frame: &JsValu
     match command.to_utf8_lossy().as_str() {
         "get_state" => {
             worker.project_model = model_name(&data["model"]);
-            worker.project_goal_active = data
-                .get("extensionStatuses")
-                .and_then(|statuses| statuses.get("goal"))
-                .is_some_and(|goal| !goal.is_null() && goal.as_string().is_some_and(|text| !text.is_empty()));
+            worker.project_goal_active =
+                running_goal(data.get("extensionStatuses").and_then(|statuses| statuses.get("goal")));
         }
         "set_model" => worker.project_model = model_name(data),
         "cycle_model" if !data.is_null() => worker.project_model = model_name(&data["model"]),
