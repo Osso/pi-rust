@@ -8,6 +8,7 @@ use pi_js_compat::js_json::JsValue;
 use pi_js_compat::node_error::NativeNodeError;
 use std::cell::RefCell;
 use std::io;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -46,6 +47,7 @@ const SYMBOL_KINDS: [&str; 9] = [
     "event",
 ];
 const REFERENCE_KINDS: [&str; 5] = ["call", "inherit", "implement", "import", "trait_impl"];
+const PROJECT_PATH_DESCRIPTION: &str = "Project directory to search (relative to the working directory or absolute)";
 
 /// Result of running the external CLI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -154,12 +156,21 @@ async fn wait_with_cancellation(
     }
 }
 
+enum CodeIndexQuery {
+    Outline,
+    Search { path: Option<JsString> },
+}
+
 fn execute_code_index(
     operations: Arc<dyn CodeIndexOperations>,
     cwd: JsString,
-    args: Vec<JsString>,
+    mut args: Vec<JsString>,
+    query: CodeIndexQuery,
     signal: Option<AbortSignal>,
 ) -> BoxFuture<'static, Result<AgentToolResult, ToolError>> {
+    if let CodeIndexQuery::Search { path: Some(path) } = &query {
+        args.extend(["--path".into(), path.clone()]);
+    }
     Box::pin(async move {
         let result = operations.run(&args, &cwd, signal.as_ref()).await.map_err(|error| {
             if signal.as_ref().is_some_and(AbortSignal::aborted) {
@@ -174,23 +185,44 @@ fn execute_code_index(
         if signal.as_ref().is_some_and(AbortSignal::aborted) {
             return Err(ToolError::new("Operation aborted"));
         }
-        format_code_index_command_result(result)
+        if result.exit_code != Some(0) {
+            return Err(code_index_exit_error(&result));
+        }
+        let output = format_code_index_output(&result.stdout, &query, &cwd);
+        Ok(code_index_tool_result(&output))
     })
 }
 
-fn format_code_index_command_result(result: CodeIndexCommandResult) -> Result<AgentToolResult, ToolError> {
-    if result.exit_code != Some(0) {
-        return Err(code_index_exit_error(&result));
+fn search_project_directory(cwd: &JsString, path: Option<&JsString>) -> PathBuf {
+    let cwd = PathBuf::from(encode_node_utf8(cwd));
+    if let Some(path) = path {
+        let directory = cwd.join(encode_node_utf8(path));
+        return directory.canonicalize().unwrap_or(directory);
     }
 
-    let raw_output = result.stdout.trim_end();
-    let output = if raw_output.is_empty() {
-        JsString::from("No results found")
-    } else {
-        raw_output
-    };
+    let cwd = cwd.canonicalize().unwrap_or(cwd);
+    // A successful default search opens or creates the index in the selected directory.
+    cwd.ancestors()
+        .find(|directory| directory.join(".code-index.db").is_file())
+        .unwrap_or(&cwd)
+        .to_path_buf()
+}
+
+fn format_code_index_output(stdout: &JsString, query: &CodeIndexQuery, cwd: &JsString) -> JsString {
+    let output = stdout.trim_end();
+    match query {
+        CodeIndexQuery::Search { path } if output == "[]" || output.is_empty() => {
+            let project = search_project_directory(cwd, path.as_ref());
+            format!("No results found in project: {}", project.display()).into()
+        }
+        CodeIndexQuery::Outline if output.is_empty() => "No results found".into(),
+        _ => output,
+    }
+}
+
+fn code_index_tool_result(output: &JsString) -> AgentToolResult {
     let truncation = truncate_head(
-        &output,
+        output,
         TruncationOptions {
             max_lines: MAX_SAFE_INTEGER as f64,
             max_bytes: DEFAULT_MAX_BYTES as f64,
@@ -205,12 +237,12 @@ fn format_code_index_command_result(result: CodeIndexCommandResult) -> Result<Ag
             pi_js_compat::js_json::to_value(&truncation).expect("truncation metadata must serialize"),
         );
     }
-    Ok(AgentToolResult {
+    AgentToolResult {
         content: vec![TextOrImageContent::Text(TextContent::new(text))],
         details: (!details.is_empty()).then_some(Value::Object(details)),
         is_error: None,
         terminate: None,
-    })
+    }
 }
 
 fn code_index_exit_error(result: &CodeIndexCommandResult) -> ToolError {
@@ -299,7 +331,13 @@ impl AgentTool for OutlineTool {
             args.push("--show".into());
             args.push(show);
         }
-        execute_code_index(Arc::clone(&self.operations), self.cwd.clone(), args, signal)
+        execute_code_index(
+            Arc::clone(&self.operations),
+            self.cwd.clone(),
+            args,
+            CodeIndexQuery::Outline,
+            signal,
+        )
     }
 }
 
@@ -340,7 +378,8 @@ fn symbol_schema() -> SchemaValue {
         "properties": {
             "name": {"type": "string", "description": "Symbol name to find"},
             "kind": literal_union(&SYMBOL_KINDS),
-            "file": {"type": "string", "description": "Filter by file path substring"}
+            "file": {"type": "string", "description": "Filter by file path substring"},
+            "path": {"type": "string", "description": PROJECT_PATH_DESCRIPTION}
         }
     })
 }
@@ -380,7 +419,15 @@ impl AgentTool for SymbolTool {
             args.push("--file".into());
             args.push(file);
         }
-        execute_code_index(Arc::clone(&self.operations), self.cwd.clone(), args, signal)
+        execute_code_index(
+            Arc::clone(&self.operations),
+            self.cwd.clone(),
+            args,
+            CodeIndexQuery::Search {
+                path: filter_argument(&params, "path"),
+            },
+            signal,
+        )
     }
 }
 
@@ -411,7 +458,8 @@ fn references_schema() -> SchemaValue {
         "required": ["name"],
         "properties": {
             "name": {"type": "string", "description": "Symbol name to find references for"},
-            "kind": literal_union(&REFERENCE_KINDS)
+            "kind": literal_union(&REFERENCE_KINDS),
+            "path": {"type": "string", "description": PROJECT_PATH_DESCRIPTION}
         }
     })
 }
@@ -447,7 +495,15 @@ impl AgentTool for ReferencesTool {
             args.push("--kind".into());
             args.push(kind);
         }
-        execute_code_index(Arc::clone(&self.operations), self.cwd.clone(), args, signal)
+        execute_code_index(
+            Arc::clone(&self.operations),
+            self.cwd.clone(),
+            args,
+            CodeIndexQuery::Search {
+                path: filter_argument(&params, "path"),
+            },
+            signal,
+        )
     }
 }
 

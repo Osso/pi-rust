@@ -87,25 +87,123 @@ fn outline_passes_optional_flags_and_trims_output() {
 }
 
 #[test]
-fn symbol_and_references_pass_filters() {
+fn symbol_and_references_pass_filters_and_report_empty_projects() {
     let operations = Arc::new(RecordingOperations {
         stdout: "[]\n".into(),
         ..Default::default()
     });
     let symbol = SymbolTool::with_options("/repo", options(Arc::clone(&operations)));
-    execute(
+    let symbol_result = execute(
         &symbol,
-        json!({"name": "createTool", "kind": "function", "file": "src/core/tools"}),
+        json!({"name": "createTool", "kind": "function", "file": "src/core/tools", "path": "/other repo"}),
     )
     .expect("symbol result");
     let references = ReferencesTool::with_options("/repo", options(Arc::clone(&operations)));
-    execute(&references, json!({"name": "createTool", "kind": "call"})).expect("references result");
+    let references_result = execute(
+        &references,
+        json!({"name": "createTool", "kind": "call", "path": "/other repo"}),
+    )
+    .expect("references result");
     let calls = operations.calls.lock().expect("calls");
     assert_eq!(
         calls[0],
-        ["symbol", "createTool", "--kind", "function", "--file", "src/core/tools"]
+        [
+            "symbol",
+            "createTool",
+            "--kind",
+            "function",
+            "--file",
+            "src/core/tools",
+            "--path",
+            "/other repo"
+        ]
     );
-    assert_eq!(calls[1], ["references", "createTool", "--kind", "call"]);
+    assert_eq!(
+        calls[1],
+        ["references", "createTool", "--kind", "call", "--path", "/other repo"]
+    );
+    for (tool, result) in [
+        (&symbol as &dyn AgentTool, symbol_result),
+        (&references, references_result),
+    ] {
+        assert_eq!(tool.parameters()["properties"]["path"]["type"], "string");
+        assert_eq!(tool.parameters()["required"], serde_json::json!(["name"]));
+        assert_eq!(text(&result), "No results found in project: /other repo");
+    }
+}
+
+fn index_fixture_repo(repo: &std::path::Path, name: &str) -> std::path::PathBuf {
+    use std::process::Command;
+
+    let src = repo.join("src");
+    std::fs::create_dir_all(&src).expect("fixture source directory");
+    let file = src.join(format!("{name}.rs"));
+    std::fs::write(
+        &file,
+        format!("pub fn {name}() {{}}\npub fn caller() {{ {name}(); }}\n"),
+    )
+    .expect("fixture source file");
+    for (command, args) in [("git", ["init", "-q"]), ("code-index", ["index", "--full"])] {
+        let output = Command::new(command)
+            .args(args)
+            .current_dir(repo)
+            .output()
+            .expect(command);
+        assert!(
+            output.status.success(),
+            "{command}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    file
+}
+
+fn search_code_index(tool: &dyn AgentTool, params: JsValue) -> String {
+    text(&execute(tool, params).expect("code-index search")).to_utf8_lossy()
+}
+
+#[test]
+#[ignore = "requires real code-index on the test process PATH"]
+fn native_code_index_searches_default_and_explicit_projects() {
+    let fixture = tempfile::tempdir().expect("fixture directory");
+    let root = fixture.path().canonicalize().expect("absolute fixture path");
+    let default = root.join("default");
+    let other = root.join("other repo");
+    let default_file = index_fixture_repo(&default, "default_target");
+    let other_file = index_fixture_repo(&other, "other_target");
+    let cwd = default.join("src");
+    let cwd = cwd.to_str().expect("UTF-8 working directory");
+    let symbol = SymbolTool::new(cwd);
+    let references = ReferencesTool::new(cwd);
+    let tools: [(&dyn AgentTool, &str); 2] = [(&symbol, "file_path"), (&references, "source_file")];
+
+    let mut observed = Vec::new();
+    let mut expected = Vec::new();
+    for (tool, file_field) in tools {
+        let default_match = search_code_index(tool, json!({"name": "default_target"}));
+        let explicit_match = search_code_index(tool, json!({"name": "other_target", "path": "../../other repo"}));
+        let default_empty = search_code_index(tool, json!({"name": "other_target"}));
+        let explicit_empty = search_code_index(tool, json!({"name": "default_target", "path": "../../other repo"}));
+        let match_file = |output: &str| {
+            let result: serde_json::Value = serde_json::from_str(output).expect("JSON search matches");
+            result[0][file_field].as_str().map(str::to_owned)
+        };
+        observed.push((
+            tool.name(),
+            match_file(&default_match),
+            match_file(&explicit_match),
+            default_empty,
+            explicit_empty,
+        ));
+        expected.push((
+            tool.name(),
+            Some(default_file.to_str().expect("fixture file").to_owned()),
+            Some(other_file.to_str().expect("fixture file").to_owned()),
+            format!("No results found in project: {}", default.display()),
+            format!("No results found in project: {}", other.display()),
+        ));
+    }
+    assert_eq!(observed, expected);
 }
 
 #[test]
@@ -125,7 +223,7 @@ fn empty_stdout_reports_no_results() {
     let operations = Arc::new(RecordingOperations::default());
     let tool = ReferencesTool::with_options("/repo", options(operations));
     let result = execute(&tool, json!({"name": "missing"})).expect("no results");
-    assert_eq!(text(&result), "No results found");
+    assert_eq!(text(&result), "No results found in project: /repo");
 }
 
 #[test]

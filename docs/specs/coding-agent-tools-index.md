@@ -19,6 +19,11 @@
 - [x] If `code-index` is unavailable, hide only outline, symbol, and references. Injected code-index operations bypass the availability check.
 - [x] `outline`, `symbol`, and `references` skip tool approval like `read` and `grep` (user-approved 2026-12-09). `agent_session::never_ask_deny_runs_read_only_builtins_but_blocks_write`.
 
+### Structural search project selection
+- [x] The native `symbol` and `references` tools accept an optional `path` to a project directory and pass it to `code-index` as `--path <directory>`. If `path` is omitted, `code-index` selects the project as usual from the tool's working directory.
+- [x] If a `symbol` or `references` query succeeds but finds no matches, the result identifies the project searched, even when `path` is omitted.
+- [x] Keep existing text search behavior unchanged. The project selected for a structural query does not change the scope of `grep` or `find`.
+
 ## How it works
 
 - [Index traceability](../porting/traceability/coding-agent-tools-index.md) maps the source branches and Rust factories.
@@ -27,8 +32,11 @@
 ## Implementation inventory
 
 - `crates/pi-coding-agent-tools/src/core/tools/mod.rs` — registry names, reload helper, options, dispatch, groups, and executable filtering.
+- `crates/pi-coding-agent-tools/src/core/tools/code_index.rs` — native structural search tools and their `code-index` calls.
 
 ## Tests asserting this spec
+
+- `crates/pi-coding-agent/tests/code_index_tools.rs` — project arguments and empty results. Run `native_code_index_searches_default_and_explicit_projects` with `--ignored` and `code-index` on PATH for real cross-repository queries.
 
 - `crates/pi-coding-agent/tests/tools_index.rs` — names, order and full definition metadata of all 19 tools against frozen.
 - `crates/pi-coding-agent-core/src/core/agent_session/reload_active_tool_tests.rs::reload_keeps_the_active_tool_selection` — a real `AgentSession::reload` keeps a deactivated default tool inactive and keeps the selected order.
