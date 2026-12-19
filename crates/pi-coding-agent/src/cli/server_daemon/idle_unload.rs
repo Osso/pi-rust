@@ -42,6 +42,7 @@ fn idle_unload_timeout() -> Duration {
 pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: watch::Receiver<bool>) {
     let timeout = idle_unload_timeout();
     let mut idle_since: HashMap<JsString, Instant> = HashMap::new();
+    let mut idle_reasons: HashMap<JsString, String> = HashMap::new();
     let mut wake_attempts: HashMap<JsString, Instant> = HashMap::new();
     let mut interval = tokio::time::interval(IDLE_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -53,7 +54,7 @@ pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: wat
         }
         wake_pending_mailbox_sessions(&state, &mut wake_attempts).await;
         wake_supervisor_for_requests(&state, &mut wake_attempts).await;
-        unload_idle_sessions(&state, timeout, &mut idle_since).await;
+        unload_idle_sessions(&state, timeout, &mut idle_since, &mut idle_reasons).await;
     }
 }
 
@@ -168,6 +169,7 @@ async fn unload_idle_sessions(
     state: &Arc<ServerState>,
     timeout: Duration,
     idle_since: &mut HashMap<JsString, Instant>,
+    idle_reasons: &mut HashMap<JsString, String>,
 ) {
     let db = match control_db_path() {
         Ok(db) => db,
@@ -208,15 +210,42 @@ async fn unload_idle_sessions(
             continue;
         };
         seen.insert(id.clone());
-        if !idle_candidate(&worker, &keep_open, &active_agents, &db, &path).unwrap_or(false) {
+        let reason = match idle_candidate(&worker, &keep_open, &active_agents, &db, &path) {
+            Ok(None) => None,
+            Ok(Some(reason)) => Some(reason.to_owned()),
+            Err(error) => Some(format!("metadata_error: {}", encode_node_utf8(&error))),
+        };
+        if let Some(reason) = reason {
+            if idle_reasons.get(&id) != Some(&reason) {
+                eprintln!(
+                    "pi server: idle unload blocked for session {}: {}",
+                    encode_node_utf8(&id),
+                    reason
+                );
+                idle_reasons.insert(id.clone(), reason);
+            }
             idle_since.remove(&id);
             continue;
+        }
+        if idle_reasons.get(&id).is_none_or(|reason| reason != "idle") {
+            eprintln!(
+                "pi server: idle unload timer started for session {}",
+                encode_node_utf8(&id)
+            );
+            idle_reasons.insert(id.clone(), "idle".to_owned());
         }
         let since = *idle_since.entry(id.clone()).or_insert(now);
         if now.duration_since(since) < timeout {
             continue;
         }
         if !still_idle(&worker, &path, &id, &db).await {
+            if idle_reasons.get(&id).is_none_or(|reason| reason != "still_idle_check") {
+                eprintln!(
+                    "pi server: idle unload deferred for session {}: still_idle check failed",
+                    encode_node_utf8(&id)
+                );
+                idle_reasons.insert(id.clone(), "still_idle_check".to_owned());
+            }
             idle_since.remove(&id);
             continue;
         }
@@ -226,6 +255,13 @@ async fn unload_idle_sessions(
             continue;
         }
         if !still_idle(&worker, &path, &id, &db).await {
+            if idle_reasons.get(&id).is_none_or(|reason| reason != "still_idle_check") {
+                eprintln!(
+                    "pi server: idle unload deferred for session {}: still_idle check failed",
+                    encode_node_utf8(&id)
+                );
+                idle_reasons.insert(id.clone(), "still_idle_check".to_owned());
+            }
             continue;
         }
         if let Err(error) =
@@ -247,9 +283,12 @@ async fn unload_idle_sessions(
             );
             continue;
         }
+        eprintln!("pi server: unloaded idle session {}", encode_node_utf8(&id));
+        idle_reasons.remove(&id);
         (state.publish_updates)();
     }
     idle_since.retain(|id, _| seen.contains(id));
+    idle_reasons.retain(|id, _| seen.contains(id));
 }
 
 /// Cheap per-tick eligibility check: a ready ordinary main worker with no local attachments,
@@ -260,38 +299,45 @@ fn idle_candidate(
     active_agents: &IndexMap<JsString, Vec<JsValue>>,
     db: &JsString,
     path: &JsString,
-) -> Result<bool, JsString> {
+) -> Result<Option<&'static str>, JsString> {
     {
         let worker = worker.lock().expect("worker state lock");
         if worker.tool_session || worker.pid.is_none() || worker.child.is_none() || worker.stdin.is_none() {
-            return Ok(false);
+            return Ok(Some("worker_not_ready"));
         }
-        if worker.turn.busy
-            || !worker.clients.is_empty()
-            || !worker.pending.is_empty()
-            || !worker.direct_questions.is_empty()
-            || !worker.pending_dialogs.is_empty()
-        {
-            return Ok(false);
+        if worker.turn.busy {
+            return Ok(Some("turn_busy"));
+        }
+        if !worker.clients.is_empty() {
+            return Ok(Some("client_attached"));
+        }
+        if !worker.pending.is_empty() {
+            return Ok(Some("pending_command"));
+        }
+        if !worker.direct_questions.is_empty() || !worker.pending_dialogs.is_empty() {
+            return Ok(Some("dialog_open"));
         }
     }
     if keep_open.contains(path) {
-        return Ok(false);
+        return Ok(Some("keep_open"));
     }
     let metadata = read_session_metadata(db.clone(), path.clone()).map_err(|error| error.message().clone())?;
     let Some(metadata) = metadata else {
-        return Ok(false);
+        return Ok(Some("no_metadata"));
     };
-    if metadata.is_subagent == Some(true) || metadata.is_archived == Some(true) || metadata.archived_at.is_some() {
-        return Ok(false);
+    if metadata.is_subagent == Some(true) {
+        return Ok(Some("subagent"));
+    }
+    if metadata.is_archived == Some(true) || metadata.archived_at.is_some() {
+        return Ok(Some("archived"));
     }
     if active_goal(metadata.goal_json.as_ref()) {
-        return Ok(false);
+        return Ok(Some("active_goal"));
     }
     if active_agents.contains_key(path) {
-        return Ok(false);
+        return Ok(Some("active_agents"));
     }
-    Ok(true)
+    Ok(None)
 }
 
 /// Checks the transcript-backed loop state only when the idle timer expires.
