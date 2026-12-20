@@ -442,29 +442,34 @@ pub fn read_pending_relay_text(
         session_id: id.clone(),
         agent_id: None,
     };
-    with_control_db(path, |db| {
-        let rows =
-            read_canonical_mailbox_rows_for_recipient(db, &recipient, RuntimeMailboxMessageStatus::Pending, i64::MAX)?;
-        let mut pending = Vec::new();
-        for row in rows {
-            let data = JsValue::Object(parse_canonical_mailbox_payload(&row)?);
-            let project_mail = row.session_path.starts_with("project-mail:");
-            if !project_mail && !is_relay_main_text(&data) && !super::is_relay_parent_request(&data) {
-                continue;
-            }
-            let mail = runtime_mailbox_message_from_canonical_row(&row, data.as_object().expect("mail object"))?;
-            pending.push(super::super::EnqueueStoredRuntimeMailboxMessageInput {
-                recipient_host: None,
-                recipient: mail.recipient,
-                sender: mail.sender,
-                kind: mail.kind,
-                store_ref: mail.store_ref,
-                message: data,
-                updated_at: None,
-            });
+    with_control_db(path, |db| read_pending_relay_text_for_recipient(db, &recipient))
+}
+
+pub(in super::super) fn read_pending_relay_text_for_recipient(
+    db: &Connection,
+    recipient: &RuntimeMailboxAddress,
+) -> Result<Vec<super::super::EnqueueStoredRuntimeMailboxMessageInput>, ControlDbError> {
+    let rows =
+        read_canonical_mailbox_rows_for_recipient(db, recipient, RuntimeMailboxMessageStatus::Pending, i64::MAX)?;
+    let mut pending = Vec::new();
+    for row in rows {
+        let data = JsValue::Object(parse_canonical_mailbox_payload(&row)?);
+        let project_mail = row.session_path.starts_with("project-mail:");
+        if !project_mail && !is_relay_main_text(&data) && !super::is_relay_parent_request(&data) {
+            continue;
         }
-        Ok(pending)
-    })
+        let mail = runtime_mailbox_message_from_canonical_row(&row, data.as_object().expect("mail object"))?;
+        pending.push(super::super::EnqueueStoredRuntimeMailboxMessageInput {
+            recipient_host: None,
+            recipient: mail.recipient,
+            sender: mail.sender,
+            kind: mail.kind,
+            store_ref: mail.store_ref,
+            message: data,
+            updated_at: None,
+        });
+    }
+    Ok(pending)
 }
 
 fn read_canonical_mailbox_rows_for_recipient(

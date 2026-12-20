@@ -25,9 +25,9 @@ pub fn enqueue_runtime_mailbox_message(
     Ok(result.id)
 }
 
-struct RoutedMailboxMessage {
+pub(in super::super) struct RoutedMailboxMessage {
     id: i64,
-    listener: Option<RuntimeMailboxListenerRow>,
+    pub(in super::super) listener: Option<RuntimeMailboxListenerRow>,
 }
 
 fn route_runtime_mailbox_message(
@@ -156,7 +156,14 @@ pub fn enqueue_stored_runtime_mailbox_message_in_transaction(
     db: &Connection,
     input: &EnqueueStoredRuntimeMailboxMessageInput,
 ) -> Result<i64, ControlDbError> {
-    Ok(persist_stored_runtime_mailbox_message(db, input, &prepare_stored_runtime_mailbox_message(input)?)?.id)
+    Ok(persist_runtime_mailbox_message_in_transaction(db, input)?.id)
+}
+
+pub(in super::super) fn persist_runtime_mailbox_message_in_transaction(
+    db: &Connection,
+    input: &EnqueueStoredRuntimeMailboxMessageInput,
+) -> Result<RoutedMailboxMessage, ControlDbError> {
+    persist_stored_runtime_mailbox_message(db, input, &prepare_stored_runtime_mailbox_message(input)?)
 }
 /// Lossless relay boundary; reuse canonical validation, collision checks and insertion.
 pub(crate) fn enqueue_lossless_stored_runtime_mailbox_message_in_transaction(

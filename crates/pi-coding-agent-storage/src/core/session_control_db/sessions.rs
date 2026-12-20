@@ -3,7 +3,9 @@
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use super::{ControlDbError, with_control_db, with_immediate_transaction};
+use super::{
+    ControlDbError, scheduled_resume::cancel_scheduled_resume_rows, with_control_db, with_immediate_transaction,
+};
 use crate::core::permissions::presets::SandboxProfileName;
 use pi_js_compat::js_format;
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
@@ -175,11 +177,13 @@ pub fn archive_session(
     let session_path = encode_node_utf8(&session_path.into());
     with_control_db(&control_db_path.into(), |db| {
         let now = crate::utils::iso_time::now_iso_string();
-        db.execute(
-            "UPDATE session_metadata SET archived_at = ?, updated_at = ? WHERE session_path = ?",
-            params![now, now, session_path],
-        )?;
-        Ok(())
+        with_immediate_transaction(db, |db| {
+            db.execute(
+                "UPDATE session_metadata SET archived_at = ?, updated_at = ? WHERE session_path = ?",
+                params![now, now, session_path],
+            )?;
+            cancel_scheduled_resume_rows(db, Some(&session_path), None)
+        })
     })
 }
 

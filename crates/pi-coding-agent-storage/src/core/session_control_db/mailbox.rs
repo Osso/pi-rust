@@ -27,7 +27,9 @@ use claims::runtime_mailbox_claimant_is_live;
 pub use remote_parent::{is_relay_parent_request, route_remote_parent_request};
 use session_health::upsert_session_health_for_listener;
 
-pub(super) use claims::{RuntimeMailboxCandidate, candidate_authority_is_current};
+pub(super) use claims::{
+    RuntimeMailboxCandidate, candidate_authority_is_current, read_pending_relay_text_for_recipient,
+};
 pub use claims::{
     claim_runtime_mailbox_messages, has_pending_main_mail, has_pending_runtime_mailbox_message,
     read_pending_relay_text, recover_dead_runtime_mailbox_claims, take_runtime_mailbox_messages_for_delivery,
@@ -41,6 +43,7 @@ pub use delivery::{
     list_runtime_mailbox_messages_for_session, mark_runtime_mailbox_message_delivered, read_runtime_mailbox_message,
     read_runtime_mailbox_message_for_delivery, release_runtime_mailbox_message_claim,
 };
+pub(super) use enqueue::persist_runtime_mailbox_message_in_transaction;
 pub(crate) use enqueue::{
     PreparedStoredRuntimeMailboxMessage, enqueue_lossless_stored_runtime_mailbox_message_in_transaction,
     prepare_stored_runtime_mailbox_message, same_mailbox_message_identity,

@@ -149,6 +149,7 @@ fn delete_session_path_rows(db: &Connection, path: &str, statements: &[&str]) ->
         let table = capability.table();
         db.execute(&format!("DELETE FROM {table} WHERE session_path = ?"), params![path])?;
     }
+    cancel_scheduled_resume_rows(db, Some(path), None)?;
     delete_release_permissions_at_path(db, path)
 }
 
@@ -203,6 +204,11 @@ fn relocate_session_control_data_in_transaction(
     for capability in SessionCapability::ALL {
         relocate_rows_by_session_path(db, &capability.table(), old_session_path, new_session_path, now)?;
     }
+    cancel_scheduled_resume_rows(db, Some(new_session_path), None)?;
+    db.execute(
+        "UPDATE scheduled_resumes SET session_path = ? WHERE session_path = ?",
+        params![new_session_path, old_session_path],
+    )?;
     relocate_multi_agent_runtime_owners(db, old_session_path, new_session_path)?;
     relocate_multi_agent_counters(db, old_session_path, new_session_path, now)?;
     db.execute(
@@ -240,10 +246,14 @@ fn relocate_and_set_archive_state(
         with_immediate_transaction(db, |db| {
             let now = crate::utils::iso_time::now_iso_string();
             relocate_session_control_data_in_transaction(db, old_session_path, new_session_path, &now)?;
+            let destination = encode_node_utf8(new_session_path);
             db.execute(
                 "UPDATE session_metadata SET archived_at = ?, updated_at = ? WHERE session_path = ?",
-                params![archived.then_some(&now), now, encode_node_utf8(new_session_path)],
+                params![archived.then_some(&now), now, destination],
             )?;
+            if archived {
+                cancel_scheduled_resume_rows(db, Some(&destination), None)?;
+            }
             Ok(())
         })
     })

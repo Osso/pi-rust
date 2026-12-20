@@ -26,6 +26,12 @@ use pi_js_compat::js_format;
 use pi_js_compat::js_json::JsValueParts;
 use retention::{MAILBOX_CREATED_AT_MS_SQL, mailbox_cutoff_ms};
 pub use retention::{MAILBOX_MESSAGE_RETENTION_MS, QUESTION_RETENTION_MS, is_mailbox_message_expired};
+mod scheduled_resume;
+#[cfg(test)]
+mod scheduled_resume_tests;
+pub use scheduled_resume::{
+    ScheduledResume, cancel_scheduled_resume, dispatch_scheduled_resume, list_scheduled_resumes, schedule_resume,
+};
 mod schema;
 mod session_roots;
 mod sessions;
@@ -36,8 +42,8 @@ pub use session_roots::{
     register_server_session, tool_session_caller,
 };
 pub use stop_reason::{
-    SESSION_STOP_REASON_IDLE_UNLOAD, clear_session_stop_reason, list_idle_unloaded_session_ids,
-    list_idle_unloaded_session_paths, write_session_stop_reason,
+    SESSION_STOP_REASON_IDLE_UNLOAD, clear_idle_unload_on_start, clear_session_stop_reason,
+    list_idle_unloaded_session_ids, list_idle_unloaded_session_paths, write_session_stop_reason,
 };
 mod user_questions;
 
