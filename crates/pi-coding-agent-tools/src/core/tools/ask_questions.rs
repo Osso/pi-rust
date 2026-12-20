@@ -3,7 +3,7 @@
 use super::result::{error_text_result, text_result};
 use crate::core::desktop_notification::{
     DesktopNotification, DesktopNotificationHandle, DesktopNotificationSession, DesktopNotificationUrgency,
-    DesktopNotifier, PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS, send_desktop_notification,
+    DesktopNotifier, LocalNotificationKind, PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS,
 };
 use crate::core::extensions::types::ContextTool;
 use crate::core::extensions::types::{
@@ -516,7 +516,7 @@ impl DesktopNotifier for SystemDesktopNotifier {
         &self,
         notification: &DesktopNotification,
     ) -> Result<Option<Box<dyn DesktopNotificationHandle>>, CallbackError> {
-        Ok(send_desktop_notification(notification, Some(&self.session)))
+        Ok(LocalNotificationKind::Question.send(notification, Some(&self.session)))
     }
 }
 pub fn notify_ask_questions_waiting(

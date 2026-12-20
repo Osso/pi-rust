@@ -212,7 +212,7 @@ impl InteractiveMode {
         if let AgentSessionEvent::AgentEnd(event) = event
             && !event.will_retry
         {
-            self.notify_response_complete();
+            self.notify_response_complete(&event.messages);
         }
     }
 
@@ -601,12 +601,31 @@ impl InteractiveMode {
         component_value
     }
 
-    pub(super) fn notify_response_complete(&self) {
+    fn notify_response_complete(&self, messages: &[AgentMessage]) {
+        use crate::core::desktop_notification::LocalNotificationKind;
         self.close_response_complete_notification();
-        let notification = crate::core::desktop_notification::send_desktop_notification(
+        let failed = messages
+            .iter()
+            .rev()
+            .find_map(AgentMessage::as_assistant)
+            .is_some_and(|assistant| assistant.stop_reason == pi_ai::types::StopReason::Error);
+        let (kind, title, body) = if failed {
+            (
+                LocalNotificationKind::Error,
+                "Pi response failed",
+                "Pi encountered an error. Check the terminal for details.",
+            )
+        } else {
+            (
+                LocalNotificationKind::Completed,
+                "Pi response complete",
+                "Pi is idle and ready for your next message.",
+            )
+        };
+        let notification = kind.send(
             &crate::core::desktop_notification::DesktopNotification {
-                title: JsString::from("Pi response complete"),
-                body: JsString::from("Pi is idle and ready for your next message."),
+                title: JsString::from(title),
+                body: JsString::from(body),
                 urgency: Some(crate::core::desktop_notification::DesktopNotificationUrgency::Normal),
                 expire_time_ms: Some(crate::core::desktop_notification::PERSISTENT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS),
             },

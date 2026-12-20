@@ -74,12 +74,13 @@ fn ask_questions_notification_uses_explicit_sdk_session() {
     std::fs::create_dir(&bin).expect("probe bin directory");
     executable_script::write_executable_script(
         &bin.join("notify-send"),
-        "#!/bin/sh\nprintf '%s\\n' \"$5\" > \"$PI_ASK_NOTIFY_LOG\"\nprintf '42\\n'\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$PI_ASK_NOTIFY_LOG\"\nprintf '42\\n'\n",
     );
     executable_script::write_executable_script(&bin.join("setsid"), "#!/bin/sh\nexec \"$@\"\n");
     executable_script::write_executable_script(&bin.join("busctl"), "#!/bin/sh\nexit 0\n");
     let log = directory.path().join("notify.log");
     let env = [
+        ("XDG_CONFIG_HOME", directory.path().as_os_str().to_owned()),
         (
             "CARGO_MANIFEST_DIR",
             std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo test manifest directory"),
@@ -91,6 +92,30 @@ fn ask_questions_notification_uses_explicit_sdk_session() {
         ),
     ];
     env_probe::run_probe("ask_questions_tool::ask_questions_notification_probe_child", &env);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let sent = loop {
+        let sent = std::fs::read_to_string(&log).unwrap_or_default();
+        if sent.lines().count() >= 3 || std::time::Instant::now() >= deadline {
+            break sent;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    let mut hints = sent
+        .lines()
+        .map(|line| {
+            assert!(line.contains("SDK Session: Pi question needs input"), "{line}");
+            line.split_whitespace().find(|arg| arg.starts_with("--hint="))
+        })
+        .collect::<Vec<_>>();
+    hints.sort();
+    assert_eq!(
+        hints,
+        [
+            None,
+            Some("--hint=boolean:suppress-sound:true"),
+            Some("--hint=string:sound-name:message-new-instant")
+        ]
+    );
 }
 
 #[tokio::test]

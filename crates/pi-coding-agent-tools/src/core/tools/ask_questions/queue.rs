@@ -10,15 +10,6 @@ pub(super) enum QuestionDialog {
     },
 }
 
-impl QuestionDialog {
-    fn question_count(&self) -> usize {
-        match self {
-            Self::Inline(questions) => questions.len(),
-            Self::Rpc { questions, .. } => questions.len(),
-        }
-    }
-}
-
 struct QuestionJob {
     // A pending panel owns its serialization boundary even if its caller is aborted.
     _queue: Arc<QuestionQueue>,
@@ -49,12 +40,15 @@ impl QuestionJob {
     }
 
     fn notify_waiting(&self) -> Option<Box<dyn DesktopNotificationHandle>> {
+        let QuestionDialog::Inline(questions) = &self.dialog else {
+            return None;
+        };
         match &self.notification_session_manager {
             Ok(session_manager) => {
                 let notifier = SystemDesktopNotifier {
                     session: desktop_notification_session_from_manager(session_manager),
                 };
-                notify_ask_questions_waiting(&notifier, self.dialog.question_count())
+                notify_ask_questions_waiting(&notifier, questions.len())
             }
             Err(error) => {
                 crate::core::desktop_notification::report_callback_error(

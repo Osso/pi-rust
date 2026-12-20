@@ -1,4 +1,4 @@
-//! Linux desktop notifications (`core/desktop-notification.ts`).
+//! Linux desktop notifications.
 
 use pi_coding_agent_base::utils::paths::node_basename;
 use pi_js_compat::callback_error::CallbackError;
@@ -127,10 +127,78 @@ pub fn set_desktop_notification_session_provider(provider: Option<DesktopNotific
         .unwrap_or_else(std::sync::PoisonError::into_inner) = provider;
 }
 
+#[derive(Default, serde::Deserialize)]
+struct NotificationPreferences {
+    enabled: Option<bool>,
+    questions: Option<bool>,
+    completed: Option<bool>,
+    errors: Option<bool>,
+    sound: Option<bool>,
+}
+
+fn read_notification_preferences() -> Option<NotificationPreferences> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::home_dir().map(|home| home.join(".config")))?;
+    let path = config.join("pi-desktop/notifications.json");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(NotificationPreferences::default()),
+        Err(error) => {
+            eprintln!("Cannot read {}: {error}", path.display());
+            return None;
+        }
+    };
+    let parsed = pi_js_compat::js_json::parse_lossless(text)
+        .map_err(|error| error.to_string())
+        .and_then(|value| pi_js_compat::js_json::from_value(&value).map_err(|error| error.to_string()));
+    parsed
+        .inspect_err(|error| eprintln!("Invalid {}: {error}", path.display()))
+        .ok()
+}
+
+/// Only local question and turn notifications use the Desktop preferences.
+pub enum LocalNotificationKind {
+    Question,
+    Completed,
+    Error,
+}
+
+impl LocalNotificationKind {
+    pub fn send(
+        self,
+        notification: &DesktopNotification,
+        session: Option<&DesktopNotificationSession>,
+    ) -> Option<Box<dyn DesktopNotificationHandle>> {
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        let preferences = read_notification_preferences()?;
+        let enabled = match self {
+            Self::Question => preferences.questions,
+            Self::Completed => preferences.completed,
+            Self::Error => preferences.errors,
+        };
+        if preferences.enabled == Some(false) || enabled == Some(false) {
+            return None;
+        }
+        send_with_sound(notification, session, preferences.sound)
+    }
+}
+
 /// Send a notification through `notify-send`; `None` outside Linux.
 pub fn send_desktop_notification(
     notification: &DesktopNotification,
     session: Option<&DesktopNotificationSession>,
+) -> Option<Box<dyn DesktopNotificationHandle>> {
+    send_with_sound(notification, session, None)
+}
+
+fn send_with_sound(
+    notification: &DesktopNotification,
+    session: Option<&DesktopNotificationSession>,
+    sound: Option<bool>,
 ) -> Option<Box<dyn DesktopNotificationHandle>> {
     if !cfg!(target_os = "linux") {
         return None;
@@ -141,7 +209,7 @@ pub fn send_desktop_notification(
         |session| format_desktop_notification_title(&notification.title, session),
     );
     let pending = PendingNotification::new();
-    let mut child = spawn_notify_send(notification, &title)?;
+    let mut child = spawn_notify_send(notification, &title, sound)?;
     let mut stdout = child.stdout.take()?;
     let state = Arc::clone(&pending.state);
     std::thread::spawn(move || {
@@ -167,16 +235,25 @@ fn read_provided_notification_session() -> Option<DesktopNotificationSession> {
 }
 
 /// Starts `notify-send --print-id`; the caller reads the notification ID from its stdout.
-fn spawn_notify_send(notification: &DesktopNotification, title: &JsString) -> Option<std::process::Child> {
+fn spawn_notify_send(
+    notification: &DesktopNotification,
+    title: &JsString,
+    sound: Option<bool>,
+) -> Option<std::process::Child> {
     let expire_time_ms = notification
         .expire_time_ms
         .unwrap_or(DEFAULT_DESKTOP_NOTIFICATION_EXPIRE_TIME_MS);
     let urgency = notification.urgency.unwrap_or(DesktopNotificationUrgency::Critical);
+    let sound_hint = sound.map(|enabled| match enabled {
+        true => "--hint=string:sound-name:message-new-instant",
+        false => "--hint=boolean:suppress-sound:true",
+    });
     pi_js_compat::node_child_process::node_command("notify-send")
         .arg("--print-id")
         .arg("--app-name=Pi")
         .arg(format!("--expire-time={expire_time_ms}"))
         .arg(format!("--urgency={}", urgency.as_str()))
+        .args(sound_hint)
         .arg(encode_node_utf8(title))
         .arg(encode_node_utf8(&notification.body))
         .stdin(Stdio::null())

@@ -129,6 +129,26 @@ async fn ctx(ui: Arc<Ui>) -> ExtensionContext {
         .1
 }
 
+struct RpcNotificationProbe;
+impl ExtensionUiContext for RpcNotificationProbe {
+    fn supports_questions(&self) -> bool {
+        true
+    }
+    fn questions<'a>(
+        &'a self,
+        _: &'a [ExtensionUiQuestion],
+        _: Option<&ExtensionUiDialogOptions>,
+    ) -> BoxFuture<'a, Result<ExtensionUiQuestionsResult, pi_ai::request::CallbackError>> {
+        Box::pin(async {
+            Ok(ExtensionUiQuestionsResult {
+                answers: [("Proceed?".into(), json!("Yes"))].into_iter().collect(),
+                cancelled: false,
+                images: Vec::new(),
+            })
+        })
+    }
+}
+
 #[test]
 #[ignore = "child process probe"]
 fn ask_questions_notification_probe_child() {
@@ -148,44 +168,49 @@ fn ask_questions_notification_probe_child() {
             .unwrap()
             .set_session_name(Some(&session_name), None)
             .expect("set SDK session name");
-        let ui = Ui::new(vec![keys(&["\r"])]);
-        let context = tool_context::TestContextBuilder::new("/repo", session)
-            .mode(ExtensionMode::Tui)
-            .ui(ui)
-            .build()
+        let config = std::path::PathBuf::from(std::env::var_os("XDG_CONFIG_HOME").unwrap()).join("pi-desktop");
+        std::fs::create_dir_all(&config).unwrap();
+        for (mode, settings) in [
+            (ExtensionMode::Tui, None),
+            (ExtensionMode::Tui, Some(r#"{"enabled":false}"#)),
+            (ExtensionMode::Tui, Some(r#"{"questions":false}"#)),
+            (ExtensionMode::Rpc, Some("{}")),
+            (ExtensionMode::Tui, Some(r#"{"sound":false,"completed":false}"#)),
+            (ExtensionMode::Tui, Some(r#"{"sound":true}"#)),
+        ] {
+            if let Some(settings) = settings {
+                std::fs::write(config.join("notifications.json"), settings).unwrap();
+            }
+            let ui: Arc<dyn ExtensionUiContext> = if mode == ExtensionMode::Rpc {
+                Arc::new(RpcNotificationProbe)
+            } else {
+                Ui::new(vec![keys(&["\r"])])
+            };
+            let context = tool_context::TestContextBuilder::new("/repo", session.clone())
+                .mode(mode)
+                .ui(ui)
+                .build()
+                .await
+                .1;
+            let tool = pi_coding_agent::core::tools::ask_questions::create_ask_questions_tool_definition();
+            let result = (tool.execute)(
+                "sdk-question".into(),
+                json!({
+                    "blocking": true,
+                    "questions": [{
+                        "question": "Proceed?",
+                        "options": [{"label": "Yes"}, {"label": "No"}]
+                    }]
+                }),
+                None,
+                None,
+                Some(context),
+            )
             .await
-            .1;
-        let tool = pi_coding_agent::core::tools::ask_questions::create_ask_questions_tool_definition();
-        (tool.execute)(
-            "sdk-question".into(),
-            json!({
-                "blocking": true,
-                "questions": [{
-                    "question": "Proceed?",
-                    "options": [{"label": "Yes"}, {"label": "No"}]
-                }]
-            }),
-            None,
-            None,
-            Some(context),
-        )
-        .await
-        .expect("ask questions panel completes");
-    });
-    let log = std::path::PathBuf::from(std::env::var_os("PI_ASK_NOTIFY_LOG").expect("notification log"));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let title = loop {
-        let title = std::fs::read_to_string(&log).unwrap_or_default();
-        if !title.is_empty() {
-            break title.trim().to_owned();
+            .expect("ask questions panel completes");
+            assert_eq!(result.details.unwrap()["answers"]["Proceed?"], json!("Yes"));
         }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "ask-questions notification was not captured"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    };
-    assert_eq!(title, "SDK Session: Pi question needs input");
+    });
 }
 
 static SUPERVISOR_ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

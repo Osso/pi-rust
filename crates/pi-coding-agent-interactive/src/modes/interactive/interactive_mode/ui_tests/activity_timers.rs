@@ -164,6 +164,65 @@ async fn hidden_main_tool_wait_timer_updates_after_returning_from_child_view() {
         .await;
 }
 
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "current_thread")]
+async fn turn_notifications_reload_preferences_on_final_agent_end() {
+    use pi_ai::types::StopReason;
+    if std::env::var_os("PI_TURN_NOTIFICATION_PROBE").is_none() {
+        let temp = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink("/bin/true", temp.path().join("notify-send")).unwrap();
+        let test = std::thread::current().name().unwrap().to_owned();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env("PI_TURN_NOTIFICATION_PROBE", "1")
+            .env("HOME", temp.path())
+            .env_remove("XDG_CONFIG_HOME")
+            .env("PATH", temp.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+        return;
+    }
+    let dir = std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".config/pi-desktop");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("notifications.json");
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let (mode, _terminal, _faux, _temp) = build_mode().await;
+            let _events = start(&mode).await;
+            let sent = |reason, will_retry| {
+                let mut assistant = faux_assistant_message("done", Default::default());
+                assistant.stop_reason = reason;
+                mode.handle_event(AgentSessionEvent::AgentEnd(crate::core::agent_session::AgentEndEvent {
+                    event_type: "agent_end",
+                    messages: vec![AgentMessage::Assistant(Box::new(assistant))],
+                    will_retry,
+                    session_continuation: None,
+                }));
+                mode.interaction
+                    .response_complete_notification
+                    .borrow_mut()
+                    .take()
+                    .is_some()
+            };
+            assert!(!sent(StopReason::Error, true));
+            assert!(sent(StopReason::Stop, false));
+            std::fs::write(&file, r#"{"completed":false}"#).unwrap();
+            assert!(!sent(StopReason::Stop, false));
+            assert!(!sent(StopReason::Aborted, false));
+            assert!(sent(StopReason::Error, false));
+            std::fs::write(&file, r#"{"errors":false,"questions":false}"#).unwrap();
+            assert!(sent(StopReason::Stop, false));
+            assert!(!sent(StopReason::Error, false));
+            std::fs::write(&file, r#"{"enabled":false}"#).unwrap();
+            assert!(!sent(StopReason::Stop, false));
+            assert!(!sent(StopReason::Error, false));
+            mode.stop().unwrap();
+        })
+        .await;
+}
+
 struct RecordingNotificationHandle(Arc<std::sync::atomic::AtomicBool>);
 
 impl crate::core::desktop_notification::DesktopNotificationHandle for RecordingNotificationHandle {
