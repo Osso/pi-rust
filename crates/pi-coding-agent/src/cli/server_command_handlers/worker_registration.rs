@@ -44,7 +44,7 @@ pub(super) async fn register_ready_worker(
     };
     if let Some(path) = path.as_ref() {
         let db = crate::cli::server_worker::control_db_path().map_err(|error| error.message().clone())?;
-        crate::core::session_control_db::clear_session_stop_reason(&db, Some(path.clone()), &session_id)
+        crate::core::session_control_db::clear_idle_unload_on_start(&db, path, &session_id)
             .map_err(|error| error.message().clone())?;
     }
     if project {

@@ -50,6 +50,9 @@ pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: wat
             _ = super::wait_for_shutdown(&mut shutdown) => break,
             _ = interval.tick() => {}
         }
+        if let Err(error) = super::scheduled_resume::tick(&state).await {
+            eprintln!("pi server: scheduled resumes: {error}");
+        }
         wake_pending_mailbox_sessions(&state, &mut wake_attempts).await;
         wake_supervisor_for_requests(&state, &mut wake_attempts).await;
         unload_idle_sessions(&state, timeout, &mut idle_since, &mut idle_reasons).await;
@@ -246,7 +249,8 @@ async fn unload_idle_sessions(
         if !idle_timeout_reached(idle_since, idle_reasons, &id, reason, now, timeout) {
             continue;
         }
-        if let Err(reason) = stop_if_idle(state, &worker, &path, &id, &db, false).await {
+        if let Err(reason) = stop_if_idle(state, &worker, &path, &id, &db, Unload::Automatic { keep_open: false }).await
+        {
             record_idle_defer(idle_reasons, &id, &reason);
             continue;
         }
@@ -296,6 +300,7 @@ fn idle_timeout_reached(
 enum Unload {
     Automatic { keep_open: bool },
     Manual,
+    Scheduled,
 }
 
 fn idle_candidate(
@@ -328,7 +333,7 @@ fn idle_candidate(
     if metadata.is_archived == Some(true) || metadata.archived_at.is_some() {
         return Ok(Some("archived"));
     }
-    if active_goal(metadata.goal_json.as_ref()) {
+    if !matches!(mode, Unload::Scheduled) && active_goal(metadata.goal_json.as_ref()) {
         return Ok(Some("active_goal"));
     }
     if active_agents {
@@ -353,7 +358,7 @@ fn worker_blocker(worker: &crate::cli::server_command::Worker, mode: Unload) -> 
     if !worker.direct_questions.is_empty() || !worker.pending_dialogs.is_empty() {
         return Some("dialog_open");
     }
-    if worker.project_worker && worker.project_goal_active {
+    if worker.project_worker && worker.project_goal_active && !matches!(mode, Unload::Scheduled) {
         return Some("active_goal");
     }
     if worker.project_worker && !worker.project_agents.is_empty() {
@@ -397,7 +402,31 @@ pub(crate) async fn unload_manual(state: &ServerState, id: &JsString, worker: &S
         row.session_path.clone().ok_or("worker_not_ready")?
     };
     let db = control_db_path().map_err(|error| error.to_string())?;
-    stop_if_idle(state, worker, &path, id, &db, true).await
+    stop_if_idle(state, worker, &path, id, &db, Unload::Manual).await
+}
+
+pub(super) async fn release_scheduled(
+    state: &ServerState,
+    db: &JsString,
+    row: &crate::core::session_control_db::ScheduledResume,
+) {
+    let id = &row.session_id;
+    let Some(worker) = find_worker(state, id) else { return };
+    {
+        let worker = worker.lock().expect("worker lock");
+        if worker.session_path.as_ref() != Some(&row.session_path)
+            || worker_blocker(&worker, Unload::Scheduled).is_some()
+        {
+            return;
+        }
+    }
+    match stop_if_idle(state, &worker, &row.session_path, id, db, Unload::Scheduled).await {
+        Ok(()) => (state.publish_updates)(),
+        Err(reason) => eprintln!(
+            "pi server: scheduled unload deferred for {}: {reason}",
+            encode_node_utf8(id)
+        ),
+    }
 }
 
 async fn stop_if_idle(
@@ -406,7 +435,7 @@ async fn stop_if_idle(
     path: &JsString,
     id: &JsString,
     db: &JsString,
-    manual: bool,
+    mode: Unload,
 ) -> Result<(), String> {
     // Never hold the daemon-wide activity lock while waiting on a worker RPC.
     check_worker_loop(worker).await?;
@@ -414,7 +443,7 @@ async fn stop_if_idle(
     if !find_worker(state, id).is_some_and(|current| Arc::ptr_eq(&current, worker)) {
         return Err("stale_runtime".to_owned());
     }
-    still_idle(worker, path, id, db, manual)?;
+    still_idle(worker, path, id, db, mode)?;
     write_session_stop_reason(db, path, id, SESSION_STOP_REASON_IDLE_UNLOAD)
         .map_err(|error| format!("recording idle unload: {error}"))?;
     if let Err(error) = crate::cli::server_worker::end_worker(worker, state).await {
@@ -436,14 +465,26 @@ fn still_idle(
     path: &JsString,
     id: &JsString,
     db: &JsString,
-    manual: bool,
+    mode: Unload,
 ) -> Result<(), String> {
-    let mode = if manual {
-        Unload::Manual
-    } else {
-        let keep_open = read_session_capability(db, SessionCapability::KeepOpen, path)
-            .map_err(|error| format!("keep-open lookup: {error}"))?;
-        Unload::Automatic { keep_open }
+    let mode = match mode {
+        Unload::Automatic { .. } => {
+            let keep_open = read_session_capability(db, SessionCapability::KeepOpen, path)
+                .map_err(|error| format!("keep-open lookup: {error}"))?;
+            Unload::Automatic { keep_open }
+        }
+        Unload::Scheduled => {
+            let pending =
+                crate::core::session_control_db::list_scheduled_resumes(db).map_err(|error| error.to_string())?;
+            if !pending
+                .iter()
+                .any(|row| &row.session_id == id && &row.session_path == path)
+            {
+                return Err("schedule cancelled".into());
+            }
+            mode
+        }
+        Unload::Manual => mode,
     };
     let agents =
         read_active_session_agents(db, std::slice::from_ref(path)).map_err(|error| format!("agent lookup: {error}"))?;

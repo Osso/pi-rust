@@ -40,6 +40,15 @@ pub(super) fn validate_session_rpc(context: &CommandContext<'_>) -> Result<Optio
     if !authorize_attached_rpc(context, &worker, mode, &command_type) {
         return Ok(None);
     }
+    if command_type == "call_tool"
+        && command
+            .get("toolName")
+            .and_then(JsValue::as_string)
+            .is_some_and(|name| name == "schedule_resume")
+    {
+        context.fail("not_allowed", "Only the session can schedule its own resume");
+        return Ok(None);
+    }
     Ok(Some(SessionRpcRequest {
         worker,
         command,

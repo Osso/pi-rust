@@ -75,6 +75,7 @@ use snapshot_text::{UpdateSnapshot, snapshot_entries};
 
 mod connections;
 mod idle_unload;
+mod scheduled_resume;
 pub(crate) use idle_unload::{
     ensure_session_loaded, idle_unloaded_main, lock_session_activity, unload_manual, wakeable_main,
 };

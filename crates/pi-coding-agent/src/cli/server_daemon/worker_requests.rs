@@ -156,6 +156,18 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     }
     let sender = read_sender(state, source);
     let method = method.to_utf8_lossy();
+    if matches!(method.as_str(), "schedule_resume" | "cancel_scheduled_resume") {
+        if !sender.registered || sender.tool_session {
+            return Err(io::Error::other("Only a registered main can schedule its own resume"));
+        }
+        let path = source
+            .lock()
+            .expect("worker lock")
+            .session_path
+            .clone()
+            .ok_or_else(|| io::Error::other("Missing session path"))?;
+        return super::scheduled_resume::request(sender.session_id, path, &method, &frame["payload"]);
+    }
     if method.starts_with("hub_") {
         hub_sender(&sender)?;
         let payload = &frame["payload"];

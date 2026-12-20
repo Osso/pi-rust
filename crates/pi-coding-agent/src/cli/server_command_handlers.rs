@@ -471,6 +471,7 @@ fn respond_stopped_session(context: &CommandContext<'_>, running: Option<JsObjec
 }
 
 async fn handle_delete_session(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
     let sessions = session_summaries(&worker_snapshot(context.state)).map_err(|error| error.message().clone())?;
     let Some(session) = find_summary(&sessions, context.frame.get("sessionId").unwrap_or(&JsValue::Null)) else {
         context.fail("not_found", "Session is not in the session directory");
