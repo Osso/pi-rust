@@ -565,9 +565,12 @@ fn update_worker_turn(turn: &mut SessionTurn, kind: &JsString, frame: &JsValue) 
             turn.busy = true;
             turn.since = now_iso();
         }
-    } else if !turn.busy {
         return;
-    } else if kind == "agent_end" {
+    }
+    if !turn.busy {
+        return;
+    }
+    if kind == "agent_end" {
         turn.outcome = assistant_outcome(frame);
     } else if kind == "auto_retry_end" && frame.get("success") == Some(&JsValue::Bool(false)) {
         turn.outcome = Some("error");
