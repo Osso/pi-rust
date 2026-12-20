@@ -64,7 +64,10 @@ fn scheduled_resume_replaces_and_rejects_stale_or_future_dispatch() {
     };
     schedule_resume(&db, &current).unwrap();
     guard.release();
-    assert_eq!(list_scheduled_resumes(&db).unwrap(), [current.clone()]);
+    assert_eq!(
+        list_scheduled_resumes(&db).unwrap().as_slice(),
+        std::slice::from_ref(&current)
+    );
     assert!(!dispatch_scheduled_resume(&db, &old, false).unwrap());
     let future = ScheduledResume {
         due_ms: i64::MAX,
@@ -72,7 +75,10 @@ fn scheduled_resume_replaces_and_rejects_stale_or_future_dispatch() {
     };
     schedule_resume(&db, &future).unwrap();
     assert!(!dispatch_scheduled_resume(&db, &future, false).unwrap());
-    assert_eq!(list_scheduled_resumes(&db).unwrap(), [future.clone()]);
+    assert_eq!(
+        list_scheduled_resumes(&db).unwrap().as_slice(),
+        std::slice::from_ref(&future)
+    );
     cancel_scheduled_resume(&db, &future.session_id).unwrap();
     assert!(list_scheduled_resumes(&db).unwrap().is_empty());
     assert!(list_runtime_mailbox_messages(&db).unwrap().is_empty());
@@ -147,9 +153,15 @@ fn scheduled_resume_startup_cancels_only_after_idle_unload() {
     let row = resume();
     schedule_resume(&db, &row).unwrap();
     clear_idle_unload_on_start(&db, &row.session_path, &row.session_id).unwrap();
-    assert_eq!(list_scheduled_resumes(&db).unwrap(), [row.clone()]);
+    assert_eq!(
+        list_scheduled_resumes(&db).unwrap().as_slice(),
+        std::slice::from_ref(&row)
+    );
     write_session_stop_reason(&db, &row.session_path, &row.session_id, SESSION_STOP_REASON_IDLE_UNLOAD).unwrap();
-    assert_eq!(list_scheduled_resumes(&db).unwrap(), [row.clone()]);
+    assert_eq!(
+        list_scheduled_resumes(&db).unwrap().as_slice(),
+        std::slice::from_ref(&row)
+    );
     clear_idle_unload_on_start(&db, &row.session_path, &row.session_id).unwrap();
     assert!(list_idle_unloaded_session_ids(&db).unwrap().is_empty());
     assert!(list_scheduled_resumes(&db).unwrap().is_empty());
