@@ -73,9 +73,10 @@ fn decode_schedule(row: &Row<'_>) -> Result<ScheduledResume, ControlDbError> {
             session_id
         ))
     };
-    let JsValue::String(prompt) = js_json::parse_lossless(stored_prompt).map_err(|_| invalid_prompt())? else {
-        return Err(invalid_prompt());
-    };
+    let prompt = js_json::parse_lossless(stored_prompt)
+        .map_err(|_| invalid_prompt())?
+        .into_js_string()
+        .ok_or_else(invalid_prompt)?;
     Ok(ScheduledResume {
         session_id,
         session_path: row.get(1)?,
