@@ -7,6 +7,7 @@ async fn schedule(
     session: &serde_json::Value,
     provider: &MockProvider,
     at: jiff::Timestamp,
+    goal: Option<&str>,
 ) {
     worker_rpc(client, session, json!({"type":"prompt","message":"Schedule the check"})).await;
     let (stream, context) = provider.request().await;
@@ -18,6 +19,21 @@ async fn schedule(
             .any(|tool| tool["function"]["name"] == "schedule_resume"),
         "missing schedule_resume"
     );
+    let stream = if let Some(objective) = goal {
+        reply_with_tool(
+            stream,
+            "goal",
+            "manage_goal",
+            json!({"action":"set","objective":objective}),
+            None,
+        )
+        .await;
+        let (stream, result) = provider.request().await;
+        assert!(result.to_string().contains("Goal set:"));
+        stream
+    } else {
+        stream
+    };
     reply_with_tool(
         stream,
         "schedule",
@@ -36,13 +52,65 @@ async fn schedule(
 }
 
 #[tokio::test]
+async fn scheduled_resume_preserves_goal_and_early_message_cancels() {
+    use pi_coding_agent::core::session_control_db::{list_scheduled_resumes, read_session_metadata};
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 300_000).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let objective = "Verify the domain transfer";
+    let at = jiff::Timestamp::now() + Duration::from_secs(60);
+    schedule(&mut client, &session, &provider, at, Some(objective)).await;
+    let schedules = list_scheduled_resumes(&fixture.db()).unwrap();
+    assert_eq!(schedules.len(), 1);
+    let goal = || {
+        let metadata = read_session_metadata(fixture.db(), schedules[0].session_path.clone())
+            .unwrap()
+            .unwrap();
+        serde_json::from_str::<serde_json::Value>(&metadata.goal_json.unwrap().to_utf8_lossy()).unwrap()
+    };
+    let before = goal();
+    assert_eq!(before["objective"], objective);
+    assert!(before["pausedAt"].is_null() && before["completedAt"].is_null());
+    let wake = json!({"id":"wake","type":"send_session_message","sessionId":session["sessionId"],"message":"Check early instead"});
+    daemon_data(daemon_request(&mut client, wake).await);
+    let (stream, context) = provider.request().await;
+    assert_eq!(count_user_text(&context, "Check early instead"), 1);
+    assert_eq!(goal(), before);
+    assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
+    reply_with_tool(stream, "finish", "end_turn", json!({"reason":"checked"}), None).await;
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn scheduled_resume_rejects_client_control_and_honors_explicit_stop() {
+    use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 300_000).await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let at = jiff::Timestamp::now() + Duration::from_secs(60);
+    let direct = json!({"id":"direct","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","toolName":"schedule_resume","params":{"at":at.to_string(),"prompt":FOLLOW_UP}}});
+    let response = daemon_request(&mut client, direct).await;
+    assert_eq!(response["error"]["code"], "not_allowed", "{response}");
+    schedule(&mut client, &session, &provider, at, None).await;
+    let stop = json!({"id":"stop","type":"stop_session","sessionId":session["sessionId"]});
+    let stopped = daemon_data(daemon_request(&mut client, stop).await);
+    assert!(stopped["session"].get("unloaded").is_none());
+    assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn scheduled_resume_catches_up_once_after_daemon_downtime() {
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = start_fixture_with_idle(&fixture, 300_000).await;
     let session = start_controlled_session(&fixture, &mut client).await;
     let at = jiff::Timestamp::now() + Duration::from_secs(4);
-    schedule(&mut client, &session, &provider, at).await;
+    schedule(&mut client, &session, &provider, at, None).await;
     drop(client);
     fixture.stop(&mut server).await;
     assert!(jiff::Timestamp::now() < at);
