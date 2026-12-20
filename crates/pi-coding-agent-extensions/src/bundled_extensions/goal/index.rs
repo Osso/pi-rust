@@ -144,7 +144,16 @@ struct GoalExtensionRuntime {
     completion_paused_goals: Arc<Mutex<HashMap<JsString, Goal>>>,
 }
 
+fn goal_waits_for_scheduled_resume(ctx: &ExtensionContext) -> Result<bool, HandlerError> {
+    Ok(crate::core::extensions::types::worker_resume_scheduled(
+        &ctx.session_manager()?.get_session_id(),
+    ))
+}
+
 fn same_running_goal(ctx: &ExtensionContext, goal: &Goal) -> Result<bool, HandlerError> {
+    if goal_waits_for_scheduled_resume(ctx)? {
+        return Ok(false);
+    }
     let cwd = ctx.cwd()?;
     let session = ctx.session_manager()?;
     let active_goal = load_or_migrate_running_goal(&cwd, &session)?;
@@ -370,7 +379,11 @@ fn register_session_goal_handlers(
         };
         Box::pin(async move {
             if let Ok(session) = ctx.session_manager() {
-                clear(&session.get_session_id());
+                let session_id = session.get_session_id();
+                if !is_goal_retry && event.source != InputSource::Rpc {
+                    crate::core::extensions::types::cancel_worker_resume_schedule(&session_id).await?;
+                }
+                clear(&session_id);
             }
             evidence.append_input(&event, &ctx)?;
             Ok(None)
@@ -501,7 +514,10 @@ fn register_goal_agent_end(
         let review_goal = Arc::clone(&review_goal);
         let runtime = runtime.clone();
         Box::pin(async move {
-            if event.session_continuation.is_some() || completion_wait_holds_agent_end(&ctx, &runtime)? {
+            if event.session_continuation.is_some()
+                || goal_waits_for_scheduled_resume(&ctx)?
+                || completion_wait_holds_agent_end(&ctx, &runtime)?
+            {
                 return Ok(None);
             }
             let select_goal = idle_goal_selector(&ctx, &event, &runtime);

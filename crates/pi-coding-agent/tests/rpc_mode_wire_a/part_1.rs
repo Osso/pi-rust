@@ -517,3 +517,59 @@ fn rpc_unknown_command_retains_raw_type_and_error_text() {
     );
     session.finish("rpc_unknown_command_retains_raw_type_and_error_text");
 }
+
+const RESUME_TOOL_ALLOWLIST: (&str, &str) = ("PI_HARNESS_TOOLS_JSON", r#"["schedule_resume"]"#);
+
+#[test]
+fn daemon_worker_schedule_resume_cancels_on_next_prompt() {
+    let params = json!({"at":"2099-01-01T14:00:00-06:00", "prompt":"Continue the task"});
+    let responses = json!([
+        {"tool":{"name":"schedule_resume","id":"schedule-call","arguments":params}},
+        {"text":"I will resume later.","endTurn":"Scheduled","toolId":"end-scheduled"},
+        {"text":"Working now.","endTurn":"Answered","toolId":"end-resident"}
+    ]);
+    let (mut session, _root) = Session::start_with_responses(
+        &[("PI_SERVER_WORKER", "1"), RESUME_TOOL_ALLOWLIST],
+        &responses.to_string(),
+    );
+    assert_success(&session.command(json!({"id":"first", "type":"prompt", "message":"Resume later"})));
+    let schedule = respond_to_resume_request(&mut session, "schedule_resume");
+    assert_eq!(schedule["payload"], params);
+    let outcome = session.rust.wait_for(|line| line.contains("Scheduled. Tell the user"));
+    assert!(outcome.contains("end_turn"), "{outcome}");
+    session.rust.wait_for(|line| line.contains("\"type\":\"agent_end\""));
+
+    session.send(r#"{"id":"prompt","type":"prompt","message":"Work now instead"}"#);
+    let cancel = respond_to_resume_request(&mut session, "cancel_scheduled_resume");
+    assert_eq!(cancel["payload"], json!({}));
+    assert_success(&session.response("prompt"));
+    session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"agent_end\"") && line.contains("Working now."));
+    finish_schedule_resume_fixture(session);
+}
+
+#[test]
+fn schedule_resume_is_absent_without_the_daemon_worker_pipe() {
+    let (mut session, _root) = Session::start_with(&[RESUME_TOOL_ALLOWLIST]);
+    let tools = session.command(json!({"id":"tools", "type":"get_tools"}));
+    assert_success(&tools);
+    assert!(!tools.contains("schedule_resume"), "{tools}");
+    finish_schedule_resume_fixture(session);
+}
+
+fn finish_schedule_resume_fixture(session: Session) {
+    let (_, code, stderr) = session.rust.finish();
+    std::fs::remove_dir_all(session.package_dir).unwrap();
+    assert_eq!(code, 0, "{stderr}");
+}
+
+fn respond_to_resume_request(session: &mut Session, method: &str) -> Value {
+    let line = session
+        .rust
+        .wait_for(|line| line.contains("\"type\":\"worker_request\""));
+    let request: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(request["method"], method);
+    session.send(&json!({"type":"worker_response", "id":request["id"], "success":true, "data":null}).to_string());
+    request
+}

@@ -52,6 +52,7 @@ mod api;
 mod context;
 mod event_results;
 mod events;
+mod scheduled_resume;
 mod tools;
 mod ui_context;
 
@@ -60,6 +61,7 @@ pub use api::*;
 pub use context::*;
 pub use event_results::*;
 pub use events::*;
+pub use scheduled_resume::*;
 pub use tools::*;
 pub use ui_context::*;
 
@@ -83,6 +85,7 @@ struct WorkerPipe {
     project: bool,
     /// The daemon, not the local control DB, decides computer use (project workers and remote children).
     computer_use: AtomicBool,
+    scheduled_resume: ScheduledResume,
 }
 
 // One RPC process owns one server session, including its in-process sub-agents.
@@ -94,6 +97,7 @@ pub fn bind_worker_pipe(rpc: WorkerRpc, project: bool, computer_use: bool) -> Re
         rpc,
         project,
         computer_use: AtomicBool::new(computer_use),
+        scheduled_resume: ScheduledResume::default(),
     });
     pipe.computer_use.store(computer_use, Ordering::SeqCst);
     Ok(())

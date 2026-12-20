@@ -147,7 +147,7 @@ impl AgentSession {
 
     /// A sub-agent's model and effort are its own; they never become the global defaults. A worker
     /// started for another host's parent is a sub-agent by its transcript, without a local agent ID.
-    fn is_sub_agent(&self) -> bool {
+    pub(super) fn is_sub_agent(&self) -> bool {
         self.inner.multi_agent_agent_id.is_some() || lock(&self.inner.session_manager).is_subagent_session()
     }
 

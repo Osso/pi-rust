@@ -101,10 +101,12 @@ pub(super) struct ToolDefinitionEntry {
 pub(super) fn collect_extension_tool_entries(
     runner: &ExtensionRunner,
     is_allowed: &impl Fn(&str) -> bool,
+    worker_tool: Option<crate::core::extensions::types::RegisteredTool>,
 ) -> Vec<(String, ToolDefinitionEntry)> {
     runner
         .get_all_registered_tools()
         .into_iter()
+        .chain(worker_tool)
         .filter(|tool| is_allowed(&tool.definition.name))
         .map(|tool| {
             let name = tool.definition.name.clone();

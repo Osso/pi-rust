@@ -223,7 +223,10 @@ fn session_model_error(runtime: &AgentSessionRuntime, session: &AgentSession) ->
 fn start_opened_session(runtime: &AgentSessionRuntime) {
     let session = runtime.session();
     let extension_requested = session.consume_resume_continuation_request();
-    if !extension_requested && !crate::core::agent_session::should_continue_interrupted_session(&session.messages()) {
+    let messages = session.messages();
+    if crate::core::extensions::types::last_turn_scheduled_resume(messages.iter().rev())
+        || !extension_requested && !crate::core::agent_session::should_continue_interrupted_session(&messages)
+    {
         session.wake_runtime_mailbox();
         return;
     }
@@ -471,6 +474,7 @@ fn write_session_rebound(session: &AgentSession) {
 
 async fn rebind_session(state: &Arc<RpcState>) -> Result<(), CallbackError> {
     let session = state.current_session();
+    session.refresh_daemon_worker_tools()?;
     write_diagnostics_to_stderr(&take_unreported_diagnostics(&state.runtime));
     state.clear_subscriptions();
 

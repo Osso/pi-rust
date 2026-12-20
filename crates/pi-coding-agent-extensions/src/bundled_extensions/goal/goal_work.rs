@@ -32,6 +32,9 @@ impl GoalWorkStarter {
     }
 
     fn claim_start(&self, session_id: &JsString, ctx: &ExtensionContext) -> Result<bool, HandlerError> {
+        if crate::core::extensions::types::worker_resume_scheduled(session_id) {
+            return Ok(false);
+        }
         if self.lock_state().pending_starts.contains(session_id) {
             return Ok(false);
         }

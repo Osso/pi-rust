@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::extensions::types::{SCHEDULE_RESUME_TOOL, has_worker_resume_pipe, worker_resume_tool};
 use crate::core::system_prompt::local_date_string;
 
 impl AgentSession {
@@ -87,7 +88,13 @@ impl AgentSession {
         let mut definition_registry = self.collect_base_tool_entries(&runner, &is_allowed);
         let base_tool_names: HashSet<String> = definition_registry.iter().map(|(name, _)| name.clone()).collect();
 
-        let extension_tools = collect_extension_tool_entries(&runner, &is_allowed);
+        let worker_tool = self.can_schedule_worker_resume().then(|| {
+            crate::core::extensions::loader::registered_tool(
+                worker_resume_tool(self.session_id()),
+                builtin_source_info(SCHEDULE_RESUME_TOOL),
+            )
+        });
+        let extension_tools = collect_extension_tool_entries(&runner, &is_allowed, worker_tool);
         // An extension tool that replaces a built-in (the sandboxed `bash`, `read`, ...) keeps the
         // built-in's default: active only when the built-in would be, so `--no-builtin-tools` also
         // leaves the replacements off (QA r88).
@@ -151,6 +158,21 @@ impl AgentSession {
         *lock(&self.inner.tool_prompt_guidelines) = guidelines;
         *lock(&self.inner.tool_registry) = tool_registry;
         self.apply_active_tools(&unique)
+    }
+
+    fn can_schedule_worker_resume(&self) -> bool {
+        has_worker_resume_pipe()
+            && !self.is_sub_agent()
+            && self.inner.multi_agent_runtime_role != Some(MultiAgentRuntimeRole::Child)
+            && !self.inner.keep_runtime_liveness
+    }
+
+    /// Expose newly available worker tools after RPC binds the daemon pipe.
+    pub fn refresh_daemon_worker_tools(&self) -> Result<(), AgentSessionError> {
+        if self.can_schedule_worker_resume() {
+            self.refresh_tool_registry(None, false)?;
+        }
+        Ok(())
     }
 
     pub(super) fn collect_base_tool_entries(

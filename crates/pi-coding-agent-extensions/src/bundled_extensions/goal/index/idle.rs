@@ -135,6 +135,9 @@ pub(super) fn create_idle_goal_scheduler(
         let pi = pi_for_apply.clone();
         let clear = clear_schedules.clone();
         Box::pin(async move {
+            if goal_waits_for_scheduled_resume(&ctx)? {
+                return Ok(());
+            }
             clear(&ctx.session_manager()?.get_session_id());
             let scheduler = slot
                 .get()
