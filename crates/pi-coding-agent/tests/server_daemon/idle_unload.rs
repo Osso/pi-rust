@@ -544,7 +544,13 @@ async fn manual_unload_of_attached_main_preserves_keep_open_and_allows_wake() {
     );
     assert_ne!(resumed["session"]["runtimeInstanceId"], session["runtimeInstanceId"]);
     assert!(resumed["session"].get("unloaded").is_none());
-    attach_control(&mut client, &resumed["session"]).await;
+    let detached = &resumed["session"];
+    assert_eq!(detached["keepOpen"], true);
+    let second = json!({"id":"unload-detached","type":"unload_session","sessionId":id,
+        "runtimeInstanceId":detached["runtimeInstanceId"]});
+    let result = daemon_data(daemon_request(&mut client, second).await);
+    assert_eq!(result["session"]["unloaded"], true);
+    assert_eq!(result["session"]["keepOpen"], true);
     fixture.stop(&mut server).await;
 }
 
