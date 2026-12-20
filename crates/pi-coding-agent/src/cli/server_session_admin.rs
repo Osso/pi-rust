@@ -2,15 +2,19 @@
 
 use std::collections::HashSet;
 
-use pi_js_compat::js_json::{JsObject, JsString, JsValue};
+use pi_js_compat::js_format;
+use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 
 use crate::cli::server_command::{CommandContext, SharedWorker};
-use crate::cli::server_worker::{control_db_path, list_visible_session_ids_among, rpc_command, session_summaries};
+use crate::cli::server_restore::{is_archived, saved_sessions, set_project_archived};
+use crate::cli::server_worker::{
+    control_db_path, list_visible_session_ids_among, project_location, rpc_command, session_summaries,
+};
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_archive_storage::{archive_persisted_session, restore_archived_session};
 use crate::core::session_control_db::{
-    ResumeSessionMetadataOptions, SessionMetadata, list_resume_session_metadata, list_session_health,
-    retain_control_db_connection, write_session_name,
+    ResumeSessionMetadataOptions, SessionMetadata, clear_session_stop_reason, list_resume_session_metadata,
+    list_session_health, retain_control_db_connection, write_deployment_permission, write_session_name,
 };
 
 fn visible_sessions(context: &CommandContext<'_>) -> Result<Vec<JsObject>, JsString> {
@@ -145,14 +149,152 @@ fn worker_rename_command(name: Option<&JsString>) -> JsObject {
     command
 }
 
+#[derive(Clone)]
+struct ManagedArchiveTarget {
+    id: JsString,
+    project: String,
+    path: JsString,
+}
+
+fn managed_archive_target(
+    id: &JsString,
+    project: String,
+    path: &JsString,
+    cwd: &JsString,
+) -> Option<ManagedArchiveTarget> {
+    let (cwd_project, _) = project_location(cwd)?;
+    let (path_project, relative) = project_location(path)?;
+    if cwd_project != project
+        || path_project != project
+        || relative.as_os_str().is_empty()
+        || relative.extension() != Some(std::ffi::OsStr::new("jsonl"))
+    {
+        return None;
+    }
+    Some(ManagedArchiveTarget {
+        id: id.clone(),
+        project,
+        path: path.clone(),
+    })
+}
+
+fn managed_record_target(record: &JsObject) -> Option<ManagedArchiveTarget> {
+    let id = record.get("sessionId")?.as_string()?;
+    let cwd = record.get("cwd")?.as_string()?;
+    let path = record.get("projectFile")?.as_string()?;
+    let (project, _) = project_location(cwd)?;
+    managed_archive_target(id, project, path, cwd)
+}
+
+pub(crate) fn managed_session_summaries(archived: bool) -> Result<Vec<JsObject>, JsString> {
+    Ok(saved_sessions()?
+        .into_iter()
+        .filter(|record| is_archived(record) == archived)
+        .filter_map(|mut row| {
+            let target = managed_record_target(&row)?;
+            row.shift_remove("projectFile");
+            row.shift_remove("stopped");
+            row.shift_remove("archived");
+            row.insert("sessionPath".into(), JsValue::String(target.path));
+            row.insert("projectId".into(), JsValue::String(target.project.into()));
+            for (key, value) in [
+                ("status", "ended"),
+                ("owner", "external"),
+                ("attachment", "none"),
+                ("checkStatus", "dead"),
+            ] {
+                row.insert(key.into(), JsValue::String(value.into()));
+            }
+            row.insert("eligibleToReceive".into(), JsValue::Bool(false));
+            Some(row)
+        })
+        .collect())
+}
+
+fn managed_target_for_session(session: &JsObject) -> Option<ManagedArchiveTarget> {
+    let id = session.get("sessionId")?.as_string()?;
+    let path = session.get("sessionPath")?.as_string()?;
+    let cwd = session.get("cwd")?.as_string()?;
+    let project = session.get("projectId")?.as_string()?.to_utf8().ok()?;
+    managed_archive_target(id, project, path, cwd)
+}
+
+async fn run_managed_archive_helper(target: &ManagedArchiveTarget, operation: &str) -> Result<(), JsString> {
+    let output = tokio::process::Command::new("sudo")
+        .args([
+            "-n",
+            "/usr/local/libexec/pi-project-launch",
+            &target.project,
+            ".",
+            "--",
+            "--project-archive",
+            operation,
+        ])
+        .arg(encode_node_utf8(&target.id))
+        .arg(encode_node_utf8(&target.path))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .await
+        .map_err(|error| {
+            js_format!(
+                "Could not run managed session {} helper: {}",
+                operation,
+                error.to_string()
+            )
+        })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let detail = if stderr.trim().is_empty() {
+        stdout.trim()
+    } else {
+        stderr.trim()
+    };
+    if detail.is_empty() {
+        return Err(js_format!(
+            "Managed session {} helper failed for {} with {}",
+            operation,
+            target.id,
+            output.status.to_string()
+        ));
+    }
+    Err(js_format!(
+        "Managed session {} helper failed for {}: {}",
+        operation,
+        target.id,
+        detail
+    ))
+}
+
+fn clear_managed_markers(control_db: &JsString, target: &ManagedArchiveTarget) -> Result<(), JsString> {
+    let stop = clear_session_stop_reason(control_db, Some(target.path.clone()), &target.id)
+        .map_err(|error| error.message().clone());
+    let deployment = write_deployment_permission(control_db, &target.path, &target.id, &target.project, false)
+        .map_err(|error| error.message().clone());
+    match (stop, deployment) {
+        (Ok(()), Ok(())) => Ok(()),
+        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+        (Err(stop), Err(deployment)) => Err(js_format!("{}; {}", stop, deployment)),
+    }
+}
+
 /// Archives an ended session and removes it from the active session inventory.
 pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
     let Some(session) = find_admin_session(context)? else {
         return Ok(());
     };
+    let session_id = session
+        .get("sessionId")
+        .and_then(JsValue::as_string)
+        .cloned()
+        .expect("directory entries have session IDs");
     let session_path = session
         .get("sessionPath")
         .and_then(JsValue::as_string)
+        .cloned()
         .expect("admin session has a path");
     if session.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
         context.fail("running", "Stop the session before archiving it");
@@ -160,20 +302,53 @@ pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<
     }
 
     let control_db = control_db_path().map_err(|error| error.message().clone())?;
-    if let Err(error) = archive_persisted_session(&control_db, session_path) {
-        context.fail("archive_failed", error.message().clone());
+    let target = managed_target_for_session(&session);
+    if session.contains_key("projectId") && target.is_none() {
+        context.fail("not_found", "Session is not a valid managed session");
         return Ok(());
     }
-    let session_id = session
-        .get("sessionId")
-        .and_then(JsValue::as_string)
-        .cloned()
-        .expect("directory entries have session IDs");
-    crate::core::session_control_db::clear_session_stop_reason(&control_db, Some(session_path.clone()), &session_id)
-        .map_err(|error| error.message().clone())?;
+    if let Some(target) = target {
+        if context
+            .state
+            .workers
+            .lock()
+            .expect("server worker map lock")
+            .contains_key(&target.id)
+        {
+            context.fail("running", "Stop the session before archiving it");
+            return Ok(());
+        }
+        if let Err(error) = run_managed_archive_helper(&target, "archive").await {
+            context.fail("archive_failed", error);
+            return Ok(());
+        }
+        if let Err(error) = set_project_archived(&target.id, &target.path, true) {
+            let message = match run_managed_archive_helper(&target, "restore").await {
+                Ok(()) => js_format!("{}; the helper restore rolled back the archive", error),
+                Err(recovery) => js_format!("{}; helper rollback also failed: {}", error, recovery),
+            };
+            context.fail("archive_failed", message);
+            return Ok(());
+        }
+        if let Err(error) = clear_managed_markers(&control_db, &target) {
+            context.publish_updates();
+            context.fail(
+                "archive_failed",
+                js_format!("Session archived, but its markers could not be cleared: {}", error),
+            );
+            return Ok(());
+        }
+    } else {
+        if let Err(error) = archive_persisted_session(&control_db, &session_path) {
+            context.fail("archive_failed", error.message().clone());
+            return Ok(());
+        }
+        clear_session_stop_reason(&control_db, Some(session_path), &session_id)
+            .map_err(|error| error.message().clone())?;
+    }
     context.publish_updates();
     let mut data = JsObject::new();
-    data.insert("sessionId".into(), JsValue::String(session_id.clone()));
+    data.insert("sessionId".into(), JsValue::String(session_id));
     context.respond(JsValue::Object(data));
     Ok(())
 }
@@ -268,13 +443,30 @@ fn list_archived_session_summaries(
         .into_iter()
         .map(|record| (record.session_id.clone(), record))
         .collect::<std::collections::HashMap<_, _>>();
-    Ok(archived_sessions(context, control_db)?
+    let workers = context.state.workers.lock().expect("server worker map lock").clone();
+    let managed = managed_session_summaries(true)?
         .into_iter()
-        .take(ARCHIVED_SESSIONS_LIMIT)
-        .map(|session| {
-            let record = health.get(&session.id);
-            JsValue::Object(archived_session_summary(&session, record))
+        .filter(|session| {
+            session
+                .get("sessionId")
+                .and_then(JsValue::as_string)
+                .is_none_or(|id| !workers.contains_key(id))
         })
+        .map(JsValue::Object);
+    let ordinary = archived_sessions(context, control_db)?.into_iter().map(|session| {
+        let record = health.get(&session.id);
+        JsValue::Object(archived_session_summary(&session, record))
+    });
+    let mut seen = HashSet::new();
+    Ok(managed
+        .chain(ordinary)
+        .filter(|session| {
+            session
+                .get("sessionId")
+                .and_then(JsValue::as_string)
+                .is_some_and(|id| seen.insert(id.clone()))
+        })
+        .take(ARCHIVED_SESSIONS_LIMIT)
         .collect())
 }
 
@@ -289,27 +481,60 @@ pub async fn handle_list_archived_sessions(context: &mut CommandContext<'_>) -> 
 
 /// Restores an archived session so it reappears in the ordinary ended-session inventory.
 pub async fn handle_unarchive_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
-    let Some(session_id) = context.frame.get("sessionId").and_then(JsValue::as_string) else {
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
+    let Some(session_id) = context.frame.get("sessionId").and_then(JsValue::as_string).cloned() else {
         context.fail("invalid_request", "sessionId must be a string");
         return Ok(());
     };
     let control_db = control_db_path().map_err(|error| error.message().clone())?;
-    let Some(session) = archived_sessions(context, &control_db)?
-        .into_iter()
-        .find(|session| &session.id == session_id)
-    else {
-        context.fail("not_found", "No archived session has this ID");
-        return Ok(());
-    };
-    if let Err(error) = restore_archived_session(&control_db, &session.session_path) {
-        context.fail("unarchive_failed", error.message().clone());
-        return Ok(());
+    let managed = saved_sessions()?.into_iter().find(|record| {
+        is_archived(record) && record.get("sessionId").and_then(JsValue::as_string) == Some(&session_id)
+    });
+    if let Some(record) = managed {
+        let Some(target) = managed_record_target(&record) else {
+            context.fail("not_found", "No archived session has this ID");
+            return Ok(());
+        };
+        if context
+            .state
+            .workers
+            .lock()
+            .expect("server worker map lock")
+            .contains_key(&target.id)
+        {
+            context.fail("running", "Stop the session before changing its archive state");
+            return Ok(());
+        }
+        if let Err(error) = run_managed_archive_helper(&target, "restore").await {
+            context.fail("unarchive_failed", error);
+            return Ok(());
+        }
+        if let Err(error) = clear_managed_markers(&control_db, &target) {
+            context.fail("unarchive_failed", error);
+            return Ok(());
+        }
+        if let Err(error) = set_project_archived(&target.id, &target.path, false) {
+            context.fail("unarchive_failed", error);
+            return Ok(());
+        }
+    } else {
+        let Some(session) = archived_sessions(context, &control_db)?
+            .into_iter()
+            .find(|session| session.id == session_id)
+        else {
+            context.fail("not_found", "No archived session has this ID");
+            return Ok(());
+        };
+        if let Err(error) = restore_archived_session(&control_db, &session.session_path) {
+            context.fail("unarchive_failed", error.message().clone());
+            return Ok(());
+        }
     }
     context.publish_updates();
     let sessions = visible_sessions(context)?;
     let mut data = JsObject::new();
     if let Some(session) = session_for_frame(
-        &JsObject::from_iter([("sessionId".into(), JsValue::String(session.id))]),
+        &JsObject::from_iter([("sessionId".into(), JsValue::String(session_id))]),
         &sessions,
     ) {
         data.insert("session".into(), JsValue::Object(session));

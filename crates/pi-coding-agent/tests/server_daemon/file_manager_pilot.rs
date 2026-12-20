@@ -45,6 +45,12 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
         memoryHighBytes=None,memoryMaxBytes=None if sys.argv[3]=='list' else int(sys.argv[7]))],
         'accountQuotas':[dict(user='allison',uid=1001,diskUsedBytes=12345,diskMaxBytes=200000000000)]}))
     sys.exit(0)
+if '--project-archive' in sys.argv:
+    operation = sys.argv[sys.argv.index('--project-archive') + 1]
+    if operation not in ('archive', 'restore') or pathlib.Path(__file__).with_name('fail-launch').exists():
+        print('pi-project-launch: cwd missing', file=sys.stderr)
+        sys.exit(65)
+    sys.exit(0)
 if sys.argv[4] == 'missing' or pathlib.Path(__file__).with_name('fail-launch').exists():
     print('pi-project-launch: cwd missing', file=sys.stderr)
     sys.exit(65)
@@ -290,6 +296,26 @@ async fn listed(client: &mut Client) -> Vec<Value> {
         .as_array()
         .unwrap()
         .clone()
+}
+
+async fn archived_listed(client: &mut Client) -> Vec<Value> {
+    daemon_data(daemon_request(client, json!({"id":"archived","type":"list_archived_sessions"})).await)["sessions"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn project_archive_calls(fixture: &RealDaemonFixture) -> Vec<Value> {
+    let Ok(log) = std::fs::read_to_string(fixture.path("calls")) else {
+        return Vec::new();
+    };
+    log.lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|call: &Value| {
+            call.as_array()
+                .is_some_and(|args| args.iter().any(|arg| arg == "--project-archive"))
+        })
+        .collect()
 }
 
 async fn stop(client: &mut Client, session: &Value) {
@@ -1422,5 +1448,241 @@ async fn host_main_mailbox_socket_wakes_idle_unloaded_project_main() {
     assert_eq!(tool["content"][0]["text"], "Sent message to session pilot.", "{result}");
     assert_host_mail(&fixture, &host, "hello idle project").await;
     drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
+    use pi_coding_agent::core::session_control_db::{
+        list_idle_unloaded_session_paths, read_deployment_permission, write_deployment_permission,
+    };
+    use pi_js_compat::js_json::JsString;
+
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = unload_restored_project(&fixture).await;
+    let before = listed(&mut client).await;
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0]["unloaded"], true);
+    let id = before[0]["sessionId"].as_str().unwrap().to_owned();
+    let path = before[0]["sessionPath"].as_str().unwrap().to_owned();
+    let db = fixture.db();
+    let id_js = JsString::from(id.as_str());
+    let path_js = JsString::from(path.as_str());
+    write_deployment_permission(&db, &path_js, &id_js, "file-manager", true).unwrap();
+
+    let reply = daemon_request(
+        &mut client,
+        json!({"id":"archive","type":"archive_session","sessionId":id,
+            "projectId":"other","sessionPath":"/tmp/client-controlled.jsonl"}),
+    )
+    .await;
+    assert_eq!(reply["success"], true, "{reply}");
+    assert!(!listed(&mut client).await.iter().any(|row| row["sessionId"] == id));
+    let archived = archived_listed(&mut client).await;
+    let row = archived
+        .iter()
+        .find(|row| row["sessionId"] == id)
+        .expect("archived managed row");
+    assert_eq!(row["projectId"], "file-manager");
+    assert_eq!(row["status"], "ended");
+    assert_eq!(row["sessionPath"], path);
+    assert!(!list_idle_unloaded_session_paths(db.clone()).unwrap().contains(&path_js));
+    assert!(!read_deployment_permission(&db, &path_js, &id_js, "file-manager").unwrap());
+    let records: Value =
+        serde_json::from_slice(&std::fs::read(fixture.path("agent/server-sessions.json")).unwrap()).unwrap();
+    let saved = records
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["sessionId"] == id)
+        .unwrap();
+    assert_eq!(saved["stopped"], true);
+    assert_eq!(saved["archived"], true);
+
+    drop(client);
+    fixture.stop(&mut server).await;
+    let mut command = fixture.server_command();
+    command.env("PI_PROJECTS_MAPPING", fixture.path("projects"));
+    let (mut server, mut client) = launch(&fixture, &mut command).await;
+    assert!(!listed(&mut client).await.iter().any(|row| row["sessionId"] == id));
+    assert!(
+        archived_listed(&mut client)
+            .await
+            .iter()
+            .any(|row| row["sessionId"] == id)
+    );
+    let calls_before_wake = std::fs::read_to_string(fixture.path("calls")).unwrap().lines().count();
+    let wake = tokio::time::timeout(
+        Duration::from_secs(10),
+        daemon_request(
+            &mut client,
+            json!({"id":"wake","type":"send_session_message","sessionId":id,"message":"must not wake"}),
+        ),
+    )
+    .await
+    .expect("archived wake request finishes");
+    assert_eq!(wake["success"], false, "{wake}");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path("calls")).unwrap().lines().count(),
+        calls_before_wake
+    );
+
+    let reply = daemon_request(
+        &mut client,
+        json!({"id":"restore","type":"unarchive_session","sessionId":id,
+            "sessionPath":"/tmp/client-controlled.jsonl"}),
+    )
+    .await;
+    let data = daemon_data(reply);
+    assert_eq!(data["session"]["status"], "ended");
+    assert_eq!(data["session"]["projectId"], "file-manager");
+    let active = listed(&mut client).await;
+    let row = active
+        .iter()
+        .find(|row| row["sessionId"] == id)
+        .expect("restored managed row");
+    assert_eq!(row["status"], "ended");
+    assert!(row.get("unloaded").is_none());
+    assert!(
+        archived_listed(&mut client)
+            .await
+            .iter()
+            .all(|row| row["sessionId"] != id)
+    );
+    let records: Value =
+        serde_json::from_slice(&std::fs::read(fixture.path("agent/server-sessions.json")).unwrap()).unwrap();
+    let saved = records
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["sessionId"] == id)
+        .unwrap();
+    assert_eq!(saved["stopped"], true);
+    assert!(saved.get("archived").is_none());
+    assert_eq!(
+        project_archive_calls(&fixture),
+        [
+            json!([
+                "-n",
+                LAUNCHER,
+                "file-manager",
+                ".",
+                "--",
+                "--project-archive",
+                "archive",
+                "pilot",
+                path.clone()
+            ]),
+            json!([
+                "-n",
+                LAUNCHER,
+                "file-manager",
+                ".",
+                "--",
+                "--project-archive",
+                "restore",
+                "pilot",
+                path
+            ]),
+        ]
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_archive_helper_failures_keep_records_recoverable() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start(&fixture).await;
+    let session = daemon_data(
+        daemon_request(&mut client, json!({"id":"start","type":"start_session","cwd":ROOT})).await,
+    )["session"]
+        .clone();
+    let id = session["sessionId"].as_str().unwrap();
+    let running = daemon_request(
+        &mut client,
+        json!({"id":"running","type":"archive_session","sessionId":id}),
+    )
+    .await;
+    assert_eq!(running["error"]["code"], "running", "{running}");
+    stop(&mut client, &session).await;
+
+    std::fs::write(fixture.path("fail-launch"), "").unwrap();
+    let failed = daemon_request(
+        &mut client,
+        json!({"id":"archive","type":"archive_session","sessionId":id}),
+    )
+    .await;
+    assert_eq!(failed["error"]["code"], "archive_failed", "{failed}");
+    assert!(
+        failed["error"]["message"].as_str().unwrap().contains("cwd missing"),
+        "{failed}"
+    );
+    assert!(listed(&mut client).await.iter().any(|row| row["sessionId"] == id));
+    assert!(archived_listed(&mut client).await.is_empty());
+    let records: Value =
+        serde_json::from_slice(&std::fs::read(fixture.path("agent/server-sessions.json")).unwrap()).unwrap();
+    assert!(records[0].get("archived").is_none());
+
+    std::fs::remove_file(fixture.path("fail-launch")).unwrap();
+    let archived = daemon_request(
+        &mut client,
+        json!({"id":"retry","type":"archive_session","sessionId":id}),
+    )
+    .await;
+    assert_eq!(archived["success"], true, "{archived}");
+    std::fs::write(fixture.path("fail-launch"), "").unwrap();
+    let failed = daemon_request(
+        &mut client,
+        json!({"id":"restore","type":"unarchive_session","sessionId":id}),
+    )
+    .await;
+    assert_eq!(failed["error"]["code"], "unarchive_failed", "{failed}");
+    assert!(
+        failed["error"]["message"].as_str().unwrap().contains("cwd missing"),
+        "{failed}"
+    );
+    assert!(listed(&mut client).await.iter().all(|row| row["sessionId"] != id));
+    assert!(
+        archived_listed(&mut client)
+            .await
+            .iter()
+            .any(|row| row["sessionId"] == id)
+    );
+
+    std::fs::remove_file(fixture.path("fail-launch")).unwrap();
+    let restored = daemon_request(
+        &mut client,
+        json!({"id":"restore-retry","type":"unarchive_session","sessionId":id}),
+    )
+    .await;
+    assert_eq!(restored["success"], true, "{restored}");
+    assert!(
+        listed(&mut client)
+            .await
+            .iter()
+            .any(|row| row["sessionId"] == id && row["status"] == "ended")
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn managed_archive_rejects_saved_paths_outside_the_project() {
+    let fixture = RealDaemonFixture::new();
+    let saved = json!([
+        {"sessionId":"pilot","cwd":ROOT,"projectFile":"/home/osso/other/.pi/pilot.jsonl","stopped":true},
+        {"sessionId":"outside","cwd":ROOT,"projectFile":"/tmp/outside.jsonl","stopped":true}
+    ]);
+    std::fs::write(fixture.path("agent/server-sessions.json"), saved.to_string()).unwrap();
+    let (mut server, mut client) = start(&fixture).await;
+    for id in ["pilot", "outside"] {
+        let reply = daemon_request(
+            &mut client,
+            json!({"id":"archive","type":"archive_session","sessionId":id,
+                "sessionPath":"/tmp/client-controlled.jsonl"}),
+        )
+        .await;
+        assert_eq!(reply["error"]["code"], "not_found", "{reply}");
+    }
+    assert!(project_archive_calls(&fixture).is_empty());
     fixture.stop(&mut server).await;
 }

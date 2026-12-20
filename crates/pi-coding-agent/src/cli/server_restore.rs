@@ -18,11 +18,18 @@ pub fn owned_sessions_path() -> Result<JsString, JsString> {
 }
 
 pub fn read_owned_sessions(path: &JsString) -> Result<Vec<JsObject>, JsString> {
-    Ok(read_records(path)?.into_iter().filter(|r| !is_stopped(r)).collect())
+    Ok(read_records(path)?
+        .into_iter()
+        .filter(|record| !is_stopped(record) && !is_archived(record))
+        .collect())
 }
 
 fn is_stopped(record: &JsObject) -> bool {
     record.contains_key("projectFile") && record.get("stopped") == Some(&JsValue::Bool(true))
+}
+
+pub(crate) fn is_archived(record: &JsObject) -> bool {
+    record.contains_key("projectFile") && record.get("archived") == Some(&JsValue::Bool(true))
 }
 
 pub(crate) fn saved_sessions() -> Result<Vec<JsObject>, JsString> {
@@ -42,6 +49,27 @@ pub(crate) fn update_project_name(id: &JsString, file: &JsString, name: Option<&
         return Ok(());
     };
     set_project_name(record, name);
+    write_owned_sessions(&path, records)
+}
+
+pub(crate) fn set_project_archived(id: &JsString, file: &JsString, archived: bool) -> Result<(), JsString> {
+    let path = owned_sessions_path()?;
+    let _write = OWNED_SESSIONS_WRITE
+        .lock()
+        .map_err(|error| JsString::from(error.to_string()))?;
+    let mut records = read_records(&path)?;
+    let Some(record) = records
+        .iter_mut()
+        .find(|row| is_session_id(row, id) && row.get("projectFile").and_then(JsValue::as_string) == Some(file))
+    else {
+        return Err("Matching saved managed session record not found".into());
+    };
+    record.insert("stopped".into(), JsValue::Bool(true));
+    if archived {
+        record.insert("archived".into(), JsValue::Bool(true));
+    } else {
+        record.shift_remove("archived");
+    }
     write_owned_sessions(&path, records)
 }
 

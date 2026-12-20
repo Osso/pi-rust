@@ -219,27 +219,7 @@ pub(crate) fn saved_project(id: &JsString) -> Result<Option<JsObject>, ControlDb
 
 // A saved project without a worker can resume after a stop or a failed crash restart.
 pub(crate) fn saved_project_summaries() -> Result<Vec<JsObject>, ControlDbError> {
-    let records = crate::cli::server_restore::saved_sessions().map_err(ControlDbError::new)?;
-    Ok(records
-        .into_iter()
-        .filter_map(|mut row| {
-            let (project, _) = project_location(row.get("cwd")?.as_string()?)?;
-            let file = row.shift_remove("projectFile")?;
-            row.shift_remove("stopped");
-            row.insert("sessionPath".into(), file);
-            row.insert("projectId".into(), JsValue::String(project.into()));
-            for (key, value) in [
-                ("status", "ended"),
-                ("owner", "external"),
-                ("attachment", "none"),
-                ("checkStatus", "dead"),
-            ] {
-                row.insert(key.into(), JsValue::String(value.into()));
-            }
-            row.insert("eligibleToReceive".into(), JsValue::Bool(false));
-            Some(row)
-        })
-        .collect())
+    crate::cli::server_session_admin::managed_session_summaries(false).map_err(ControlDbError::new)
 }
 
 pub(super) fn mark_project_permissions(summaries: &mut [JsObject]) -> Result<(), ControlDbError> {
