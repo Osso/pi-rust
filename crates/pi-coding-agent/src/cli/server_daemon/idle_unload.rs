@@ -59,7 +59,10 @@ pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: wat
         };
         wake_pending_mailbox_sessions(&state, &mut wake_attempts).await;
         wake_supervisor_for_requests(&state, &mut wake_attempts).await;
-        unload_idle_sessions(&state, timeout, &mut idle_since, &mut idle_reasons, &schedules).await;
+        if let Err(error) = unload_idle_sessions(&state, timeout, &mut idle_since, &mut idle_reasons, &schedules).await
+        {
+            eprintln!("pi server: idle unload failed: {error}");
+        }
     }
 }
 
@@ -198,37 +201,19 @@ async fn unload_idle_sessions(
     idle_since: &mut HashMap<JsString, Instant>,
     idle_reasons: &mut HashMap<JsString, String>,
     schedules: &HashMap<JsString, JsString>,
-) {
-    let db = match control_db_path() {
-        Ok(db) => db,
-        Err(error) => {
-            eprintln!("pi server: idle unload control DB failed: {error:?}");
-            return;
-        }
-    };
+) -> Result<(), crate::core::session_control_db::ControlDbError> {
+    let db = control_db_path()?;
     let now = Instant::now();
     let workers = state.workers.lock().expect("server worker map lock").clone();
-    let keep_open = match list_session_capability(db.clone(), SessionCapability::KeepOpen) {
-        Ok(rows) => rows.into_iter().map(|row| row.session_path).collect::<HashSet<_>>(),
-        Err(error) => {
-            eprintln!(
-                "pi server: keep-open lookup failed: {}",
-                encode_node_utf8(error.message())
-            );
-            return;
-        }
-    };
+    let keep_open = list_session_capability(&db, SessionCapability::KeepOpen)?
+        .into_iter()
+        .map(|row| row.session_path)
+        .collect::<HashSet<_>>();
     let paths: Vec<JsString> = workers
         .values()
         .filter_map(|worker| worker.lock().expect("worker state lock").session_path.clone())
         .collect();
-    let active_agents = match read_active_session_agents(&db, &paths) {
-        Ok(agents) => agents,
-        Err(error) => {
-            eprintln!("pi server: active agent lookup failed: {error:?}");
-            return;
-        }
-    };
+    let active_agents = read_active_session_agents(&db, &paths)?;
     let mut seen = HashSet::new();
     for (id, worker) in workers {
         if id.is_empty() {
@@ -238,20 +223,12 @@ async fn unload_idle_sessions(
             continue;
         };
         seen.insert(id.clone());
-        let scheduled = schedules.get(&id) == Some(&path);
-        let mode = if scheduled {
-            Unload::Scheduled
-        } else {
-            Unload::Automatic {
-                keep_open: keep_open.contains(&path),
-            }
-        };
+        let (mode, delay) = unload_policy(schedules.get(&id) == Some(&path), keep_open.contains(&path), timeout);
         let reason = match idle_candidate(&worker, mode, active_agents.contains_key(&path), &db, &path) {
             Ok(None) => None,
             Ok(Some(reason)) => Some(reason.to_owned()),
             Err(error) => Some(format!("metadata_error: {}", encode_node_utf8(&error))),
         };
-        let delay = if scheduled { Duration::ZERO } else { timeout };
         if !idle_timeout_reached(idle_since, idle_reasons, &id, reason, now, delay) {
             continue;
         }
@@ -264,6 +241,15 @@ async fn unload_idle_sessions(
     }
     idle_since.retain(|id, _| seen.contains(id));
     idle_reasons.retain(|id, _| seen.contains(id));
+    Ok(())
+}
+
+fn unload_policy(scheduled: bool, keep_open: bool, timeout: Duration) -> (Unload, Duration) {
+    if scheduled {
+        (Unload::Scheduled, Duration::ZERO)
+    } else {
+        (Unload::Automatic { keep_open }, timeout)
+    }
 }
 
 fn idle_timeout_reached(

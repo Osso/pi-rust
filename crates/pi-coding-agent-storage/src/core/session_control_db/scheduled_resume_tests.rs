@@ -5,11 +5,12 @@ fn database(dir: &tempfile::TempDir) -> JsString {
 }
 
 fn resume() -> ScheduledResume {
+    const UNPAIRED_HIGH_SURROGATE: u16 = 0xd800;
     ScheduledResume {
         session_id: "2026-12-20-main".into(),
         session_path: "/sessions/2026-12-20-main.jsonl".into(),
         due_ms: 1,
-        prompt: JsString::from_utf16(vec![0x41, 0xd800, 0x42]),
+        prompt: JsString::from_utf16(vec![0x41, UNPAIRED_HIGH_SURROGATE, 0x42]),
     }
 }
 
