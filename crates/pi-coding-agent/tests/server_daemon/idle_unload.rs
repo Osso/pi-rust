@@ -295,6 +295,14 @@ async fn active_loop_prevents_idle_unload() {
     let session = session_summary(&mut client, id).await.unwrap();
     assert_eq!(session["owner"], "server", "{session}");
     assert_eq!(session["status"], "running", "{session}");
+    let response = daemon_request(
+        &mut client,
+        json!({"id":"unload-loop","type":"unload_session",
+        "sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"]}),
+    )
+    .await;
+    assert_eq!(response["error"]["code"], "busy", "{response}");
+    assert_eq!(response["error"]["message"], "active_loop");
     drop(client);
     fixture.stop(&mut server).await;
 }
@@ -537,6 +545,45 @@ async fn manual_unload_of_attached_main_preserves_keep_open_and_allows_wake() {
     assert_ne!(resumed["session"]["runtimeInstanceId"], session["runtimeInstanceId"]);
     assert!(resumed["session"].get("unloaded").is_none());
     attach_control(&mut client, &resumed["session"]).await;
+    fixture.stop(&mut server).await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn manual_unload_and_stop_managed_main_do_not_restart_the_worker() {
+    let fixture = RealDaemonFixture::new();
+    fixture.set_server_settings(json!({"fileManagerPilot":true}));
+    let (mut server, mut client) = super::file_manager_pilot::launch(&fixture, &mut fixture.server_command()).await;
+    let started = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"new","type":"start_session","projectId":"demo"}),
+        )
+        .await,
+    );
+    let session = &started["session"];
+    let id = &session["sessionId"];
+    attach_control(&mut client, session).await;
+    let stop = json!({"id":"stop","type":"stop_session","sessionId":id});
+    let refused = daemon_request(&mut client, stop.clone()).await;
+    assert_eq!(refused["error"]["code"], "stale_runtime", "{refused}");
+    let unload =
+        json!({"id":"unload","type":"unload_session","sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"]});
+    let unloaded = daemon_data(daemon_request(&mut client, unload).await);
+    assert_eq!(unloaded["session"]["unloaded"], true, "{unloaded}");
+    let stopped = daemon_data(daemon_request(&mut client, stop).await);
+    assert_eq!(stopped["session"]["status"], "ended", "{stopped}");
+    assert!(stopped["session"].get("unloaded").is_none());
+    let wake = daemon_request(
+        &mut client,
+        json!({"id":"wake","type":"send_session_message","sessionId":id,"message":"stay stopped"}),
+    )
+    .await;
+    assert_eq!(wake["error"]["code"], "not_managed");
+    assert_eq!(
+        std::fs::read_to_string(fixture.path("calls")).unwrap().lines().count(),
+        1
+    );
     fixture.stop(&mut server).await;
 }
 
