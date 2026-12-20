@@ -8,7 +8,7 @@ use pi_js_compat::js_json::{JsObject, JsString, JsValue, encode_node_utf8};
 use crate::config::{get_agent_dir, get_user_state_root};
 use crate::core::session_control_db::{
     ControlDbError, UserQuestionStatus, get_control_db_path, list_user_questions_for_poll, question_list_cutoff,
-    read_question_change_version, read_user_question,
+    read_question_change_version, read_user_question, with_control_db,
 };
 use crate::core::settings_manager::{SettingsManager, SettingsManagerCreateOptions};
 use crate::questions::question_center::{
@@ -21,6 +21,8 @@ use crate::cli::server_command::{AnsweredDirectQuestion, DirectQuestion, Worker}
 /// The worker fields read by `questionUpdates`, borrowed in source Map order.
 pub struct WorkerQuestionView<'a> {
     pub session_id: &'a JsString,
+    pub local_session_path: Option<&'a JsString>,
+    pub project_name: Option<&'a JsString>,
     pub direct_questions: &'a IndexMap<JsString, DirectQuestion>,
     pub answered_direct_questions: &'a IndexMap<JsString, AnsweredDirectQuestion>,
 }
@@ -29,6 +31,8 @@ impl<'a> From<&'a Worker> for WorkerQuestionView<'a> {
     fn from(worker: &'a Worker) -> Self {
         Self {
             session_id: &worker.session_id,
+            local_session_path: worker.session_path.as_ref().filter(|_| !worker.project_worker),
+            project_name: worker.name.as_ref().filter(|_| worker.project_worker),
             direct_questions: &worker.direct_questions,
             answered_direct_questions: &worker.answered_direct_questions,
         }
@@ -117,14 +121,9 @@ pub fn poll_questions(workers: &[WorkerQuestionView<'_>], remote: &[JsValue]) ->
     let mut live = live_question_keys(workers);
     live.extend(remote.iter().filter_map(cached_dialog_key));
     let (stored, open_asks) = read_stored_questions(center.as_ref(), &live)?;
-    let pending = pending_question_summaries(workers);
-    let answered = answered_question_summaries(workers);
-    let questions = stored
-        .into_iter()
-        .chain(pending)
-        .chain(answered)
-        .chain(approval_summaries())
-        .collect();
+    let mut questions = stored;
+    append_worker_questions(&mut questions, workers)?;
+    questions.extend(approval_summaries());
     Ok(QuestionPoll { questions, open_asks })
 }
 
@@ -270,13 +269,16 @@ impl StoredQuestions {
             QuestionEntry::User(_) => None,
         });
         let oldest_agent_question = agents.clone().map(|entry| entry.created_at.clone()).min();
-        let summaries = agents
-            .filter(|entry| entry.state != AgentQuestionState::Supervisor)
-            .map(|entry| {
-                let key = (entry.session.session_id.clone(), entry.tool_call_id.clone());
-                (key, make_question_summary(entry))
-            })
-            .collect();
+        let local = pi_coding_agent_base::server_wire::local_hostname();
+        let mut summaries = Vec::new();
+        for entry in agents.filter(|entry| entry.state != AgentQuestionState::Supervisor) {
+            let id = &entry.session.session_id;
+            let mut summary = make_question_summary(entry);
+            if entry.session.host.as_ref().is_none_or(|host| host == &local) {
+                read_question_source(&center.control_db_path, id, None)?.apply(&mut summary);
+            }
+            summaries.push(((id.clone(), entry.tool_call_id.clone()), summary));
+        }
         Ok(Self {
             control_db_path: center.control_db_path.clone(),
             version,
@@ -296,28 +298,80 @@ impl StoredQuestions {
     }
 }
 
-fn pending_question_summaries(workers: &[WorkerQuestionView<'_>]) -> Vec<JsObject> {
-    workers
-        .iter()
-        .flat_map(|worker| {
-            worker
-                .direct_questions
-                .iter()
-                .map(|(question_id, question)| direct_question_summary(question_id, worker.session_id, question))
-        })
-        .collect()
+#[derive(Default)]
+struct QuestionSource {
+    name: Option<JsString>,
+    root: Option<JsString>,
 }
 
-fn answered_question_summaries(workers: &[WorkerQuestionView<'_>]) -> Vec<JsObject> {
-    workers
-        .iter()
-        .flat_map(|worker| {
-            worker
-                .answered_direct_questions
-                .values()
-                .map(|answer| answer.question.clone())
-        })
-        .collect()
+impl QuestionSource {
+    fn apply(&self, summary: &mut JsObject) {
+        if let Some(name) = &self.name
+            && !name.trim().is_empty()
+        {
+            insert_string(summary, "sessionName", name.clone());
+        }
+        if let Some(root) = &self.root {
+            insert_string(summary, "rootRef", root.clone());
+        }
+    }
+}
+
+fn read_question_source(
+    db: &JsString,
+    id: &JsString,
+    path: Option<&JsString>,
+) -> Result<QuestionSource, ControlDbError> {
+    use rusqlite::OptionalExtension;
+    with_control_db(db, |conn| {
+        let mut query = conn.prepare_cached(
+            "SELECT name, CASE WHEN is_subagent = 1 THEN root_ref END FROM session_metadata
+             WHERE id = ?1 AND archived_at IS NULL AND (?2 IS NULL OR session_path = ?2)
+             ORDER BY modified_at DESC, updated_at DESC, session_path DESC LIMIT 1",
+        )?;
+        let source = query
+            .query_row(rusqlite::params![id, path], |row| {
+                Ok(QuestionSource {
+                    name: row.get(0)?,
+                    root: row.get(1)?,
+                })
+            })
+            .optional()?;
+        Ok(source.unwrap_or_default())
+    })
+}
+
+fn append_worker_questions(
+    questions: &mut Vec<JsObject>,
+    workers: &[WorkerQuestionView<'_>],
+) -> Result<(), ControlDbError> {
+    let mut answered = Vec::new();
+    for worker in workers {
+        if worker.direct_questions.is_empty() && worker.answered_direct_questions.is_empty() {
+            continue;
+        }
+        let source = match worker.local_session_path {
+            Some(path) => {
+                read_question_source(&super::server_worker::control_db_path()?, worker.session_id, Some(path))?
+            }
+            None => QuestionSource {
+                name: worker.project_name.cloned(),
+                root: None,
+            },
+        };
+        for (id, question) in worker.direct_questions {
+            let mut summary = direct_question_summary(id, worker.session_id, question);
+            source.apply(&mut summary);
+            questions.push(summary);
+        }
+        for answer in worker.answered_direct_questions.values() {
+            let mut summary = answer.question.clone();
+            source.apply(&mut summary);
+            answered.push(summary);
+        }
+    }
+    questions.extend(answered);
+    Ok(())
 }
 
 /// Returns only pending questions from the full update list.

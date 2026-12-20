@@ -193,6 +193,8 @@ fn escalated_rpc_questions_reach_the_inbox_once_their_dialog_is_gone() {
     let answered = indexmap::IndexMap::new();
     let workers = [WorkerQuestionView {
         session_id: &live_session,
+        local_session_path: None,
+        project_name: None,
         direct_questions: &direct_questions,
         answered_direct_questions: &answered,
     }];
