@@ -1,7 +1,10 @@
 //! A saved preference is not a signing grant. Only a live worker with a current API lease can sign.
 use super::server_command::{ClientPeer, CommandContext, ServerState, SharedWorker};
 use super::server_worker::{control_db_path, project_location, read_projects_mapping, valid_project_id};
-use crate::core::session_control_db::{ControlDbError, ReleasePermission};
+use crate::core::session_control_db::{
+    ControlDbError, ReleasePermission, SessionCapability, list_session_capability, read_session_identity,
+};
+use pi_coding_agent_base::server_wire::server_host_id;
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::collections::HashSet;
@@ -167,20 +170,19 @@ pub(super) async fn dispatch(context: &CommandContext<'_>, remote: bool) -> bool
         "list_journal_access" => (ReleasePermission::Journal, false),
         _ => return false,
     };
-    let authorized = {
+    let (forwarded, peer, pid) = {
         let client = context.client.lock().expect("client lock");
-        let trusted = matches!(client.peer, ClientPeer::User) && client.peer_details.pid.is_some();
-        !remote && !client.via_hub_link && (!set || trusted)
+        (client.via_hub_link, client.peer.clone(), client.peer_details.pid)
     };
-    if !authorized {
+    if remote || forwarded || (set && pid.is_none()) {
         context.fail(
             "not_allowed",
-            "Only a local user client can change Release Manager permissions",
+            "Release Manager permissions require a direct local client",
         );
         return true;
     }
     let result = if set {
-        set_permission(context, permission).await
+        set_permission(context, permission, &peer).await
     } else {
         list(context, permission)
     };
@@ -201,16 +203,48 @@ fn list(context: &CommandContext<'_>, permission: ReleasePermission) -> Result<(
     Ok(())
 }
 
-async fn set_permission(context: &CommandContext<'_>, permission: ReleasePermission) -> Result<(), JsString> {
+// General server control can come from a parent or another host. Release writes cannot.
+fn owns_local_control(context: &CommandContext<'_>, peer: &ClientPeer) -> Result<bool, ControlDbError> {
+    let ClientPeer::Agent(agent) = peer else {
+        return Ok(matches!(peer, ClientPeer::User));
+    };
+    let id = &agent.session_id;
+    if agent.host_id != server_host_id() || context.frame.get("sessionId").and_then(JsValue::as_string) == Some(id) {
+        return Ok(false);
+    }
+    let db = control_db_path()?;
+    let Some(identity) = read_session_identity(&db, id)? else {
+        return Ok(false);
+    };
+    let own_root = format!("{}/{}", agent.host_id.to_utf8_lossy(), id.to_utf8_lossy());
+    if !identity.is_main || identity.state != "active" || identity.root_ref != own_root {
+        return Ok(false);
+    }
+    let rows = list_session_capability(&db, SessionCapability::ServerControl)?;
+    Ok(rows
+        .iter()
+        .any(|row| &row.session_id == id && row.session_path == identity.session_path.as_str()))
+}
+
+async fn set_permission(
+    context: &CommandContext<'_>,
+    permission: ReleasePermission,
+    peer: &ClientPeer,
+) -> Result<(), JsString> {
     let Some(enabled) = context.frame.get("enabled").and_then(JsValue::as_bool) else {
         context.fail("invalid_request", "Release Manager permission needs a boolean enabled");
         return Ok(());
     };
     let guard = CHANGES.lock().await;
+    if !owns_local_control(context, peer).map_err(|error| error.message().clone())? {
+        context.fail("not_allowed", "Only a local user or a local main with its own server control can change another session's Release Manager permissions");
+        return Ok(());
+    }
     let Some(summary) = super::server_session_admin::find_admin_session(context)? else {
         return Ok(());
     };
-    let Some(target) = Target::from_summary(&summary).filter(|t| !enabled || t.eligible()) else {
+    let user_revocation = !enabled && matches!(peer, ClientPeer::User);
+    let Some(target) = Target::from_summary(&summary).filter(|t| user_revocation || t.eligible()) else {
         context.fail(
             "not_allowed",
             "Release Manager access requires a registered managed project main",

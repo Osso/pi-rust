@@ -1,6 +1,8 @@
 use super::*;
 use serde_json::{Value, json};
 
+#[path = "file_manager_pilot/release_control.rs"]
+mod release_control;
 #[path = "file_manager_pilot/scheduled_resume.rs"]
 mod scheduled_resume;
 

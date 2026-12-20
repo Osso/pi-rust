@@ -30,7 +30,7 @@ fn write_probe(fixture: &RealDaemonFixture) -> std::path::PathBuf {
     script
 }
 
-async fn session_socket_request(
+pub(super) async fn session_socket_request(
     fixture: &RealDaemonFixture,
     client: &mut tokio::io::BufReader<UnixStream>,
     session: &serde_json::Value,
@@ -242,7 +242,7 @@ async fn assert_agent_with_grant_is_allowed(
         assert_eq!(denied["error"]["code"], "not_allowed", "{denied}");
         assert_eq!(
             denied["error"]["message"],
-            "Only a local user client can change Release Manager permissions"
+            "Only a local user or a local main with its own server control can change another session's Release Manager permissions"
         );
     }
     let stop = session_socket_request(
