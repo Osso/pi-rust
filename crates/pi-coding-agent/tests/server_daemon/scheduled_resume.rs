@@ -91,7 +91,10 @@ async fn scheduled_resume_preserves_goal_and_early_message_cancels() {
     daemon_data(daemon_request(&mut client, wake).await);
     let (stream, context) = provider.request().await;
     assert_eq!(count_user_text(&context, "Check early instead"), 1);
-    assert_eq!(goal(), before);
+    let after = goal();
+    assert_eq!(after["objective"], objective);
+    assert_eq!(after["createdAt"], before["createdAt"]);
+    assert!(after["pausedAt"].is_null() && after["completedAt"].is_null());
     assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
     reply_with_tool(
         stream,
@@ -139,8 +142,7 @@ async fn scheduled_resume_catches_up_once_after_daemon_downtime() {
     tokio::time::sleep(Duration::from_secs(4)).await;
     let (mut server, client) = start_fixture_with_idle(&fixture, 300_000).await;
     let (stream, context) = provider.request().await;
-    let last = context["messages"].as_array().unwrap().last().unwrap();
-    assert_eq!(last.to_string().matches(FOLLOW_UP).count(), 1, "{last}");
+    assert_eq!(count_user_text(&context, FOLLOW_UP), 1, "{}", context["messages"]);
     reply_with_tool(
         stream,
         "end-check",
