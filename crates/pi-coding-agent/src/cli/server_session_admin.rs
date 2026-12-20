@@ -257,6 +257,14 @@ async fn run_managed_helper(
                 error.to_string()
             )
         })?;
+    check_managed_result(target, operation, output)
+}
+
+fn check_managed_result(
+    target: &ManagedSessionTarget,
+    operation: &str,
+    output: std::process::Output,
+) -> Result<(), JsString> {
     if output.status.success() {
         return Ok(());
     }

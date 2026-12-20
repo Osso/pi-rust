@@ -541,11 +541,15 @@ async fn hub_renames_unloaded_spoke_session_and_resume_keeps_name() {
     let mut spoke_server = spawn_spoke();
     daemon_event(&mut dashboard, machine_status("online")).await;
 
-    let list = json!({"id":"list","type":"list_sessions","hostId":spoke_host});
-    let before = daemon_data(daemon_request(&mut dashboard, list.clone()).await);
-    let session = &before["sessions"][0];
+    let resume = json!({"id":"resume","type":"start_session","hostId":spoke_host,
+        "resumeSessionId":session_id,"cwd":spoke.path("work")});
+    let live = daemon_data(daemon_request(&mut dashboard, resume.clone()).await);
+    let unload = json!({"id":"unload","type":"unload_session","hostId":spoke_host,
+        "sessionId":session_id,"runtimeInstanceId":live["session"]["runtimeInstanceId"]});
+    let before = daemon_data(daemon_request(&mut dashboard, unload).await);
+    let session = &before["session"];
     assert_eq!(session["sessionId"], session_id, "{before}");
-    assert_eq!(session["status"], "ended", "{session}");
+    assert_eq!(session["unloaded"], true, "{session}");
     assert!(session["name"].is_null(), "{session}");
 
     let rename =
@@ -587,14 +591,13 @@ async fn hub_renames_unloaded_spoke_session_and_resume_keeps_name() {
     daemon_event(&mut dashboard, machine_status("online")).await;
 
     // A host-targeted list reads the restarted spoke, not the hub's cached sessions.
+    let list = json!({"id":"list","type":"list_sessions","hostId":spoke_host});
     let persisted = daemon_data(daemon_request(&mut dashboard, list).await);
     let session = &persisted["sessions"][0];
     assert_eq!(session["sessionId"], session_id, "{persisted}");
-    assert_eq!(session["status"], "ended", "{session}");
+    assert_eq!(session["unloaded"], true, "{session}");
     assert_eq!(session["name"], new_name, "{session}");
 
-    let resume = json!({"id":"resume","type":"start_session","hostId":spoke_host,
-        "resumeSessionId":session_id,"cwd":spoke.path("work")});
     let resumed = daemon_data(daemon_request(&mut dashboard, resume).await);
     let session = &resumed["session"];
     assert_eq!(session["sessionId"], session_id, "{resumed}");
