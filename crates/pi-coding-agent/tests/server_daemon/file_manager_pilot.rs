@@ -443,7 +443,8 @@ fn deployment_fixture() -> RealDaemonFixture {
     fixture
 }
 
-fn configure_deployment_command(command: &mut tokio::process::Command, fixture: &RealDaemonFixture) {
+async fn start_deployment_daemon(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
+    let mut command = fixture.server_command();
     command
         .env("PI_PROJECT_DEPLOY_ENABLED_FILE", fixture.path(DEPLOYMENT_ALLOWLIST))
         .env("PI_PROJECTS_MAPPING", fixture.path("projects"))
@@ -455,11 +456,6 @@ fn configure_deployment_command(command: &mut tokio::process::Command, fixture: 
                 fixture.path("sudo").display()
             ),
         );
-}
-
-async fn start_deployment_daemon(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
-    let mut command = fixture.server_command();
-    configure_deployment_command(&mut command, fixture);
     launch(fixture, &mut command).await
 }
 
@@ -760,7 +756,7 @@ async fn managed_journal_and_deployments_share_one_endpoint_lease() {
     let row = deployment_session_row(&rows, &first);
     assert_eq!(row.get("allowDeployments"), Some(&json!(true)), "{row}");
     assert_eq!(row.get("journalAccess"), Some(&json!(true)), "{row}");
-    assert_eq!(read_deployment_network_calls(&fixture), [first_on.clone()]);
+    assert_eq!(read_deployment_network_calls(&fixture), std::slice::from_ref(&first_on));
 
     daemon_data(set_allow_deployments(&mut client, &first, false).await);
     assert_allowed_deployments(&mut client, &[]).await;
@@ -769,7 +765,7 @@ async fn managed_journal_and_deployments_share_one_endpoint_lease() {
     let row = deployment_session_row(&rows, &first);
     assert_eq!(row.get("allowDeployments"), None, "{row}");
     assert_eq!(row.get("journalAccess"), Some(&json!(true)), "{row}");
-    assert_eq!(read_deployment_network_calls(&fixture), [first_on.clone()]);
+    assert_eq!(read_deployment_network_calls(&fixture), std::slice::from_ref(&first_on));
 
     daemon_data(set_journal_access(&mut client, &first, false).await);
     assert_allowed_deployments(&mut client, &[]).await;
@@ -892,11 +888,10 @@ async fn managed_journal_helper_failure_blocks_enable_and_revokes_grant() {
 #[tokio::test]
 async fn managed_journal_unloaded_save_and_restore_share_the_lease() {
     let fixture = deployment_fixture();
-    let (mut server, mut client) = unload_restored_project_with(&fixture, |command| {
-        configure_deployment_command(command, &fixture);
-    })
-    .await;
-    let session = listed(&mut client).await.into_iter().next().unwrap();
+    let (mut server, mut client) = start_deployment_daemon(&fixture).await;
+    let live = start_deployment_worker(&mut client, "journal-resume").await;
+    let request = json!({"id":"unload","type":"unload_session","sessionId":live["sessionId"],"runtimeInstanceId":live["runtimeInstanceId"]});
+    let session = daemon_data(daemon_request(&mut client, request).await)["session"].clone();
     assert_eq!(session["unloaded"], true, "{session}");
     let old_scope = read_deployment_scope(&fixture, &session);
 
@@ -915,7 +910,9 @@ async fn managed_journal_unloaded_save_and_restore_share_the_lease() {
     fixture.stop(&mut server).await;
     assert!(read_deployment_network_calls(&fixture).is_empty());
     let (mut server, mut client) = start_deployment_daemon(&fixture).await;
-    let request = json!({"id":"attach","type":"attach_session","mode":"control","sessionId":session["sessionId"]});
+    assert!(read_deployment_network_calls(&fixture).is_empty());
+    let request =
+        json!({"id":"resume","type":"start_session","cwd":session["cwd"],"resumeSessionId":session["sessionId"]});
     daemon_data(daemon_request(&mut client, request).await);
     let new_scope = read_deployment_scope(&fixture, &session);
     assert_ne!(old_scope, new_scope);
@@ -1433,13 +1430,6 @@ fn queue_unrelated_mail(fixture: &RealDaemonFixture, id: &str) {
 }
 
 async fn restore_busy_project(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
-    restore_busy_project_with(fixture, |_| {}).await
-}
-
-async fn restore_busy_project_with(
-    fixture: &RealDaemonFixture,
-    configure: impl FnOnce(&mut tokio::process::Command),
-) -> (tokio::process::Child, Client) {
     fixture.set_server_settings(json!({"fileManagerPilot":true}));
     let root = fixture.path("srv/file-manager");
     let mapping = fixture.path("projects");
@@ -1458,7 +1448,6 @@ async fn restore_busy_project_with(
     command
         .env("PI_SERVER_IDLE_UNLOAD_MS", "300")
         .env("PI_PROJECTS_MAPPING", &mapping);
-    configure(&mut command);
     let id = "pilot";
     let saved =
         json!([{"cwd":format!("{ROOT}/busy-restore"),"projectFile":format!("{ROOT}/.pi/pilot.jsonl"),"sessionId":id}]);
@@ -1517,14 +1506,7 @@ async fn idle_project_private_transcript_respects_worker_loop() {
 }
 
 async fn unload_restored_project(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
-    unload_restored_project_with(fixture, |_| {}).await
-}
-
-async fn unload_restored_project_with(
-    fixture: &RealDaemonFixture,
-    configure: impl FnOnce(&mut tokio::process::Command),
-) -> (tokio::process::Child, Client) {
-    let (server, mut client) = restore_busy_project_with(fixture, configure).await;
+    let (server, mut client) = restore_busy_project(fixture).await;
     let id = "pilot";
     std::fs::write(fixture.path("settle"), "").unwrap();
     wait_for_daemon_log(fixture, "idle unload timer started for session pilot", 1).await;
@@ -1734,12 +1716,9 @@ async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
     let db = fixture.db();
     let id_js = JsString::from(id.as_str());
     let path_js = JsString::from(path.as_str());
-    ReleasePermission::Deployments
-        .write(&db, &path_js, &id_js, "file-manager", true)
-        .unwrap();
-    ReleasePermission::Journal
-        .write(&db, &path_js, &id_js, "file-manager", true)
-        .unwrap();
+    for permission in ReleasePermission::ALL {
+        permission.write(&db, &path_js, &id_js, "file-manager", true).unwrap();
+    }
 
     let reply = daemon_request(
         &mut client,
@@ -1758,16 +1737,9 @@ async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
     assert_eq!(row["status"], "ended");
     assert_eq!(row["sessionPath"], path);
     assert!(!list_idle_unloaded_session_paths(db.clone()).unwrap().contains(&path_js));
-    assert!(
-        !ReleasePermission::Deployments
-            .read(&db, &path_js, &id_js, "file-manager")
-            .unwrap()
-    );
-    assert!(
-        !ReleasePermission::Journal
-            .read(&db, &path_js, &id_js, "file-manager")
-            .unwrap()
-    );
+    for permission in ReleasePermission::ALL {
+        assert!(!permission.read(&db, &path_js, &id_js, "file-manager").unwrap());
+    }
     assert_saved_archive_state(&fixture, &id, true);
 
     drop(client);
