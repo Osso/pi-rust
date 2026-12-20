@@ -109,7 +109,7 @@ impl Fixture {
     }
 
     fn metadata(&self, path: &Path) -> Option<pi_coding_agent::core::session_control_db::SessionMetadata> {
-        read_session_metadata(&self.db, &JsString::from(path_string(path))).unwrap()
+        read_session_metadata(&self.db, JsString::from(path_string(path))).unwrap()
     }
 
     fn assert_no_startup(&self) {

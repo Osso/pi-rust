@@ -1451,6 +1451,19 @@ async fn host_main_mailbox_socket_wakes_idle_unloaded_project_main() {
     fixture.stop(&mut server).await;
 }
 
+fn assert_saved_archive_state(fixture: &RealDaemonFixture, id: &str, archived: bool) {
+    let records: Value =
+        serde_json::from_slice(&std::fs::read(fixture.path("agent/server-sessions.json")).unwrap()).unwrap();
+    let saved = records
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["sessionId"] == id)
+        .unwrap();
+    assert_eq!(saved["stopped"], true);
+    assert_eq!(saved.get("archived"), archived.then_some(&Value::Bool(true)));
+}
+
 #[tokio::test]
 async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
     use pi_coding_agent::core::session_control_db::{
@@ -1488,16 +1501,7 @@ async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
     assert_eq!(row["sessionPath"], path);
     assert!(!list_idle_unloaded_session_paths(db.clone()).unwrap().contains(&path_js));
     assert!(!read_deployment_permission(&db, &path_js, &id_js, "file-manager").unwrap());
-    let records: Value =
-        serde_json::from_slice(&std::fs::read(fixture.path("agent/server-sessions.json")).unwrap()).unwrap();
-    let saved = records
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["sessionId"] == id)
-        .unwrap();
-    assert_eq!(saved["stopped"], true);
-    assert_eq!(saved["archived"], true);
+    assert_saved_archive_state(&fixture, &id, true);
 
     drop(client);
     fixture.stop(&mut server).await;
@@ -1549,43 +1553,21 @@ async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
             .iter()
             .all(|row| row["sessionId"] != id)
     );
-    let records: Value =
-        serde_json::from_slice(&std::fs::read(fixture.path("agent/server-sessions.json")).unwrap()).unwrap();
-    let saved = records
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["sessionId"] == id)
-        .unwrap();
-    assert_eq!(saved["stopped"], true);
-    assert!(saved.get("archived").is_none());
-    assert_eq!(
-        project_archive_calls(&fixture),
-        [
-            json!([
-                "-n",
-                LAUNCHER,
-                "file-manager",
-                ".",
-                "--",
-                "--project-archive",
-                "archive",
-                "pilot",
-                path.clone()
-            ]),
-            json!([
-                "-n",
-                LAUNCHER,
-                "file-manager",
-                ".",
-                "--",
-                "--project-archive",
-                "restore",
-                "pilot",
-                path
-            ]),
-        ]
-    );
+    assert_saved_archive_state(&fixture, &id, false);
+    let expected = ["archive", "restore"].map(|operation| {
+        json!([
+            "-n",
+            LAUNCHER,
+            "file-manager",
+            ".",
+            "--",
+            "--project-archive",
+            operation,
+            id,
+            path
+        ])
+    });
+    assert_eq!(project_archive_calls(&fixture), expected);
     fixture.stop(&mut server).await;
 }
 
