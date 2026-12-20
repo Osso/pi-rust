@@ -513,6 +513,27 @@ async fn assert_stop_clears_unloaded_marker(
 }
 
 #[tokio::test]
+async fn unloaded_rename_ordinary_persists_until_resume() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 400).await;
+    let id = "rename-idle";
+    start_resumed(&fixture, &mut client, id).await;
+    wait_session_ended(&mut client, id).await;
+    let rename = json!({"id":"rename","type":"rename_session","sessionId":id,"name":"  Renamed  "});
+    let reply = daemon_data(daemon_request(&mut client, rename).await);
+    assert_eq!(reply, json!({"sessionId":id,"name":"Renamed"}));
+    let row = session_summary(&mut client, id).await.unwrap();
+    assert_eq!(row["unloaded"], true);
+    assert_eq!(row["name"], "Renamed");
+    let resume = json!({"id":"again","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
+    assert_eq!(
+        daemon_data(daemon_request(&mut client, resume).await)["session"]["name"],
+        "Renamed"
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn manual_unload_of_attached_main_preserves_keep_open_and_allows_wake() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = fixture.start().await;

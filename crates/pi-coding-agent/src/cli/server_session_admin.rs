@@ -30,12 +30,13 @@ fn session_for_frame(frame: &JsObject, sessions: &[JsObject]) -> Option<JsObject
         .cloned()
 }
 
-/// Renames an owned worker session or updates an ended session's control-database metadata.
+/// Renames through the live worker or the saved session's own metadata store.
 pub async fn handle_rename_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
     let name = match requested_session_name(context) {
         Ok(name) => name,
         Err(()) => return Ok(()),
     };
+    let activity = crate::cli::server_daemon::lock_session_activity().await;
     let Some(session) = find_admin_session(context)? else {
         return Ok(());
     };
@@ -44,12 +45,12 @@ pub async fn handle_rename_session(context: &mut CommandContext<'_>) -> Result<(
         .and_then(JsValue::as_string)
         .expect("directory entries have session IDs")
         .clone();
-    let session_path = session
-        .get("sessionPath")
-        .and_then(JsValue::as_string)
-        .expect("admin session has a path")
-        .clone();
-    if !rename_session(context, &session, &session_id, &session_path, name.as_ref()).await? {
+    if let Some(worker) = super::server_command_handlers::find_worker(context.state, &session_id) {
+        drop(activity);
+        if !rename_worker_session(context, &worker, name.as_ref()).await? {
+            return Ok(());
+        }
+    } else if !rename_saved_session(context, &session, name.as_ref()).await? {
         return Ok(());
     }
     context.publish_updates();
@@ -85,27 +86,30 @@ pub(super) fn find_admin_session(context: &CommandContext<'_>) -> Result<Option<
     Ok(Some(session))
 }
 
-async fn rename_session(
+async fn rename_saved_session(
     context: &CommandContext<'_>,
     session: &JsObject,
-    session_id: &JsString,
-    session_path: &JsString,
     name: Option<&JsString>,
 ) -> Result<bool, JsString> {
-    let worker = context
-        .state
-        .workers
-        .lock()
-        .expect("server worker map lock")
-        .get(session_id)
-        .cloned();
-    if let Some(worker) = worker {
-        return rename_worker_session(context, &worker, name).await;
-    }
     if session.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
         context.fail("running", "The session runs in a terminal: rename it there");
         return Ok(false);
     }
+    if session.contains_key("projectId") {
+        let Some(target) = managed_target_for_session(session) else {
+            context.fail("not_found", "Session is not a valid managed session");
+            return Ok(false);
+        };
+        if let Err(error) = rename_managed(&target, name).await {
+            context.fail("rename_failed", error);
+            return Ok(false);
+        }
+        return Ok(true);
+    }
+    let session_path = session
+        .get("sessionPath")
+        .and_then(JsValue::as_string)
+        .expect("admin session has a path");
     let control_db = control_db_path().map_err(|error| error.message().clone())?;
     write_session_name(control_db, session_path.clone(), name, None).map_err(|error| error.message().clone())?;
     Ok(true)
@@ -149,18 +153,18 @@ fn worker_rename_command(name: Option<&JsString>) -> JsObject {
     command
 }
 
-struct ManagedArchiveTarget {
+struct ManagedSessionTarget {
     id: JsString,
     project: String,
     path: JsString,
 }
 
-fn managed_archive_target(
+fn managed_session_target(
     id: &JsString,
     project: String,
     path: &JsString,
     cwd: &JsString,
-) -> Option<ManagedArchiveTarget> {
+) -> Option<ManagedSessionTarget> {
     let (cwd_project, _) = project_location(cwd)?;
     let (path_project, relative) = project_location(path)?;
     if cwd_project != project
@@ -170,19 +174,19 @@ fn managed_archive_target(
     {
         return None;
     }
-    Some(ManagedArchiveTarget {
+    Some(ManagedSessionTarget {
         id: id.clone(),
         project,
         path: path.clone(),
     })
 }
 
-fn managed_record_target(record: &JsObject) -> Option<ManagedArchiveTarget> {
+fn managed_record_target(record: &JsObject) -> Option<ManagedSessionTarget> {
     let id = record.get("sessionId")?.as_string()?;
     let cwd = record.get("cwd")?.as_string()?;
     let path = record.get("projectFile")?.as_string()?;
     let (project, _) = project_location(cwd)?;
-    managed_archive_target(id, project, path, cwd)
+    managed_session_target(id, project, path, cwd)
 }
 
 pub(crate) fn managed_session_summaries(archived: bool) -> Result<Vec<JsObject>, JsString> {
@@ -210,15 +214,26 @@ pub(crate) fn managed_session_summaries(archived: bool) -> Result<Vec<JsObject>,
         .collect())
 }
 
-fn managed_target_for_session(session: &JsObject) -> Option<ManagedArchiveTarget> {
+fn managed_target_for_session(session: &JsObject) -> Option<ManagedSessionTarget> {
     let id = session.get("sessionId")?.as_string()?;
     let path = session.get("sessionPath")?.as_string()?;
     let cwd = session.get("cwd")?.as_string()?;
     let project = session.get("projectId")?.as_string()?.to_utf8().ok()?;
-    managed_archive_target(id, project, path, cwd)
+    managed_session_target(id, project, path, cwd)
 }
 
-async fn run_managed_archive_helper(target: &ManagedArchiveTarget, operation: &str) -> Result<(), JsString> {
+async fn rename_managed(target: &ManagedSessionTarget, name: Option<&JsString>) -> Result<(), JsString> {
+    let label = name.map(encode_node_utf8).unwrap_or_default();
+    run_managed_helper(target, "rename", Some(label)).await?;
+    crate::cli::server_restore::update_project_name(&target.id, &target.path, name)
+        .map_err(|error| js_format!("Private name saved, but updating the server listing failed: {}", error))
+}
+
+async fn run_managed_helper(
+    target: &ManagedSessionTarget,
+    operation: &str,
+    label: Option<String>,
+) -> Result<(), JsString> {
     let output = tokio::process::Command::new("sudo")
         .args([
             "-n",
@@ -231,6 +246,7 @@ async fn run_managed_archive_helper(target: &ManagedArchiveTarget, operation: &s
         ])
         .arg(encode_node_utf8(&target.id))
         .arg(encode_node_utf8(&target.path))
+        .args(label)
         .stdin(std::process::Stdio::null())
         .output()
         .await
@@ -267,7 +283,7 @@ async fn run_managed_archive_helper(target: &ManagedArchiveTarget, operation: &s
     ))
 }
 
-fn clear_managed_markers(control_db: &JsString, target: &ManagedArchiveTarget) -> Result<(), JsString> {
+fn clear_managed_markers(control_db: &JsString, target: &ManagedSessionTarget) -> Result<(), JsString> {
     let stop = clear_session_stop_reason(control_db, Some(target.path.clone()), &target.id)
         .map_err(|error| error.message().clone());
     let mut errors: Vec<_> = stop.err().into_iter().collect();
@@ -288,10 +304,10 @@ fn clear_managed_markers(control_db: &JsString, target: &ManagedArchiveTarget) -
     }
 }
 
-async fn archive_managed(db: &JsString, target: &ManagedArchiveTarget) -> Result<(), JsString> {
-    run_managed_archive_helper(target, "archive").await?;
+async fn archive_managed(db: &JsString, target: &ManagedSessionTarget) -> Result<(), JsString> {
+    run_managed_helper(target, "archive", None).await?;
     if let Err(error) = set_project_archived(&target.id, &target.path, true) {
-        return Err(match run_managed_archive_helper(target, "restore").await {
+        return Err(match run_managed_helper(target, "restore", None).await {
             Ok(()) => js_format!("{}; the helper restore rolled back the archive", error),
             Err(recovery) => js_format!("{}; helper rollback also failed: {}", error, recovery),
         });
@@ -300,8 +316,8 @@ async fn archive_managed(db: &JsString, target: &ManagedArchiveTarget) -> Result
         .map_err(|error| js_format!("Session archived, but its markers could not be cleared: {}", error))
 }
 
-async fn restore_managed(db: &JsString, target: &ManagedArchiveTarget) -> Result<(), JsString> {
-    run_managed_archive_helper(target, "restore").await?;
+async fn restore_managed(db: &JsString, target: &ManagedSessionTarget) -> Result<(), JsString> {
+    run_managed_helper(target, "restore", None).await?;
     clear_managed_markers(db, target)?;
     set_project_archived(&target.id, &target.path, false)
 }

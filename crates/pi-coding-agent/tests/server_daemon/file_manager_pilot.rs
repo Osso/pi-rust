@@ -47,6 +47,10 @@ if sys.argv[2] == '/usr/local/libexec/pi-project-quota':
     sys.exit(0)
 if '--project-archive' in sys.argv:
     operation = sys.argv[sys.argv.index('--project-archive') + 1]
+    if operation == 'rename' and not (root / 'fail-launch').exists():
+        assert sys.argv[8:10] == ['pilot','/home/osso/file-manager/.pi/pilot.jsonl'], sys.argv
+        (root / 'private-name').write_text(sys.argv[10])
+        sys.exit(0)
     if operation not in ('archive', 'restore') or pathlib.Path(__file__).with_name('fail-launch').exists():
         print('pi-project-launch: cwd missing', file=sys.stderr)
         sys.exit(65)
@@ -1588,6 +1592,48 @@ async fn project_stays_listed_during_resume() {
     stop(&mut client, &first["session"]).await;
     let resume = json!({"id":"resume","type":"start_session","cwd":ROOT,"resumeSessionId":"pilot"});
     assert_project_stays_listed(&fixture, &mut client, resume).await;
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
+async fn unloaded_rename_managed_updates_private_name_and_saved_listing() {
+    let fixture = RealDaemonFixture::new();
+    std::fs::write(fixture.path("private-name"), "Original").unwrap();
+    let (mut server, mut client) = unload_restored_project(&fixture).await;
+    let mut subscriber = tokio::io::BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(listed(&mut subscriber).await[0]["name"], "Original");
+    let rename = |name: &str| json!({"id":"rename","type":"rename_session","sessionId":"pilot","name":name});
+    for (input, expected) in [(" ", Value::Null), ("  New name  ", json!("New name"))] {
+        let result = daemon_data(daemon_request(&mut client, rename(input)).await);
+        assert_eq!(result, json!({"sessionId":"pilot","name":expected}));
+        wait_for_project_update(&mut subscriber, "name", expected).await;
+        assert_eq!(listed(&mut client).await[0]["unloaded"], true);
+        assert_eq!(
+            std::fs::read_to_string(fixture.path("private-name")).unwrap(),
+            input.trim()
+        );
+    }
+    std::fs::write(fixture.path("fail-launch"), "").unwrap();
+    let failure = daemon_request(&mut client, rename("Rejected")).await;
+    assert_eq!(failure["error"]["code"], "rename_failed", "{failure}");
+    assert!(failure["error"]["message"].as_str().unwrap().contains("cwd missing"));
+    std::fs::remove_file(fixture.path("fail-launch")).unwrap();
+    fixture.stop(&mut server).await;
+    let mut command = fixture.server_command();
+    command.env("PI_PROJECTS_MAPPING", fixture.path("projects"));
+    let (mut server, mut client) = launch(&fixture, &mut command).await;
+    let row = &listed(&mut client).await[0];
+    assert_eq!(row["unloaded"], true);
+    assert_eq!(row["name"], "New name");
+    let resume = json!({"id":"resume","type":"start_session","cwd":row["cwd"],"resumeSessionId":"pilot"});
+    assert_eq!(
+        daemon_data(daemon_request(&mut client, resume).await)["session"]["name"],
+        "New name"
+    );
     fixture.stop(&mut server).await;
 }
 
