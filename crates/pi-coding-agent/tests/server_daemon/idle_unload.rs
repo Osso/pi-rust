@@ -3,6 +3,9 @@
 use super::*;
 use serde_json::json;
 
+#[path = "scheduled_resume.rs"]
+mod scheduled_resume;
+
 const CHILD_PROMPT: &str = "Keep investigating the other tables until released";
 
 fn start_with_idle(fixture: &RealDaemonFixture, idle_ms: u64) -> tokio::process::Command {
