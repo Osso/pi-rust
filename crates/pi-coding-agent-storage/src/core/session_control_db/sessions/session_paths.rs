@@ -1,6 +1,6 @@
 //! Session-path keyed rows: path aliases, descendant listing, removal and relocation.
 
-use super::super::deployment_permissions::delete_deployment_permissions_at_path;
+use super::super::deployment_permissions::delete_release_permissions_at_path;
 use super::*;
 
 /// The plain and `.zst` aliases of a session path, as bind values.
@@ -149,7 +149,7 @@ fn delete_session_path_rows(db: &Connection, path: &str, statements: &[&str]) ->
         let table = capability.table();
         db.execute(&format!("DELETE FROM {table} WHERE session_path = ?"), params![path])?;
     }
-    delete_deployment_permissions_at_path(db, path)
+    delete_release_permissions_at_path(db, path)
 }
 
 /// `relocateSessionControlData`.
@@ -183,7 +183,7 @@ const RELOCATED_SESSION_PATH_TABLES: &[&str] = &[
     "multi_agent_open_questions",
 ];
 
-/// Relocates session-keyed rows but clears deployment preferences at both paths.
+/// Relocates session-keyed rows but clears release permissions at both paths.
 fn relocate_session_control_data_in_transaction(
     db: &Connection,
     old_session_path: &JsString,
@@ -195,8 +195,8 @@ fn relocate_session_control_data_in_transaction(
     }
     let old_session_path = &encode_node_utf8(old_session_path);
     let new_session_path = &encode_node_utf8(new_session_path);
-    delete_deployment_permissions_at_path(db, old_session_path)?;
-    delete_deployment_permissions_at_path(db, new_session_path)?;
+    delete_release_permissions_at_path(db, old_session_path)?;
+    delete_release_permissions_at_path(db, new_session_path)?;
     for table in RELOCATED_SESSION_PATH_TABLES {
         relocate_rows_by_session_path(db, table, old_session_path, new_session_path, now)?;
     }
