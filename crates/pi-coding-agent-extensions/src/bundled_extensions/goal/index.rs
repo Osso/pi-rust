@@ -7,7 +7,7 @@ use crate::core::extensions::loader::ExtensionFactory;
 use crate::core::extensions::types::{
     AgentEndEvent, BeforeAgentStartEvent, BeforeAgentStartEventResult, BoxFuture, CustomMessageContent,
     CustomMessagePayload, ExtensionApi, ExtensionCommandContext, ExtensionContext, HandlerError, InputEvent,
-    InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent,
+    InputSource, NotifyType, SessionStartEvent, SessionStartReason, ToolResultEvent, ToolResultEventResult,
 };
 use crate::core::session_manager::read_session_header;
 use pi_agent_core::AgentToolResult;
@@ -379,6 +379,30 @@ fn register_session_goal_handlers(
     register_goal_evidence_events(pi, evidence)
 }
 
+fn handoff_checkpoint(
+    mut event: ToolResultEvent,
+    ctx: &ExtensionContext,
+) -> Result<Option<ToolResultEventResult>, HandlerError> {
+    if event.is_error || event.tool_name.as_str() != "send_agent_message" {
+        return Ok(None);
+    }
+    let destination = event.input.get("toSessionId").and_then(Value::as_string);
+    if destination.is_none_or(|id| id.is_empty()) || ctx.is_child_agent_runtime()? {
+        return Ok(None);
+    }
+    let session = ctx.session_manager()?;
+    if destination == Some(&session.get_session_id()) || load_or_migrate_active_goal(&ctx.cwd()?, &session)?.is_some() {
+        return Ok(None);
+    }
+    event.content.push(TextOrImageContent::Text(TextContent::new(
+        "No active goal. Unless the user requested only dispatch or a report, use manage_goal to set or update the goal before continuing or ending the turn. Verify the requested outcome. A handoff, acknowledgement or request for user testing is not proof.",
+    )));
+    Ok(Some(ToolResultEventResult {
+        content: Some(event.content),
+        ..Default::default()
+    }))
+}
+
 fn register_goal_evidence_events(pi: &ExtensionApi, evidence: &GoalReviewEvidenceController) -> Result<(), String> {
     let evidence_for_mailbox = evidence.clone();
     pi.on_runtime_mailbox(
@@ -401,9 +425,8 @@ fn register_goal_evidence_events(pi: &ExtensionApi, evidence: &GoalReviewEvidenc
         let evidence = evidence_for_tool.clone();
         Box::pin(async move {
             evidence.append_tool_result(&event, &ctx)?;
-            Ok(None)
-        })
-            as BoxFuture<'static, Result<Option<crate::core::extensions::types::ToolResultEventResult>, HandlerError>>
+            handoff_checkpoint(event, &ctx)
+        }) as BoxFuture<'static, Result<Option<ToolResultEventResult>, HandlerError>>
     })?;
     Ok(())
 }

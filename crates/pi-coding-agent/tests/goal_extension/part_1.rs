@@ -172,6 +172,62 @@ async fn server_restart_renders_one_notice_line() {
 }
 
 #[tokio::test]
+async fn cross_session_send_checks_missing_goal_without_scheduling_review() {
+    use pi_coding_agent::core::extensions::types::ToolName;
+    let harness = harness(
+        "handoff",
+        GoalSupervisorResponse::Pause {
+            display_id: None,
+            reason: "user decision".into(),
+        },
+    )
+    .await;
+    let receipt = TextOrImageContent::Text(TextContent::new("Sent message to session peer."));
+    let mut send = ToolResultEvent {
+        tool_name: ToolName::parse("send_agent_message"),
+        tool_call_id: "dispatch".into(),
+        input: json!({"toAgentId":"main", "toSessionId":"peer", "body":"Verify the deployment"})
+            .as_object()
+            .unwrap()
+            .clone(),
+        content: vec![receipt.clone()],
+        is_error: false,
+        usage: None,
+        details: Some(json!({"message":{"toAgentId":"main","body":"Verify the deployment"}})),
+    };
+    let result = harness
+        .runner
+        .emit_tool_result(send.clone())
+        .await
+        .expect("missing goal checkpoint");
+    assert_eq!(result.details, send.details);
+    assert_eq!(result.is_error, Some(false));
+    let content = result.content.unwrap();
+    assert_eq!(content[0], receipt);
+    let TextOrImageContent::Text(checkpoint) = &content[1] else {
+        panic!("expected text")
+    };
+    let guidance = checkpoint.text.to_utf8_lossy();
+    assert!(guidance.contains("manage_goal"));
+    assert!(guidance.contains("before continuing or ending"));
+    assert!(guidance.contains("only dispatch or a report"));
+    assert!(harness.review_payloads.lock().unwrap().is_empty());
+    send.is_error = true;
+    assert!(harness.runner.emit_tool_result(send.clone()).await.is_none());
+    send.is_error = false;
+    let mut child = send.clone();
+    child.input = json!({"toAgentId":"agent_1", "body":"Report"})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(harness.runner.emit_tool_result(child).await.is_none());
+    harness.run_command("set Verify deployment").await;
+    assert!(harness.runner.emit_tool_result(send.clone()).await.is_none());
+    harness.run_command("pause").await;
+    assert!(harness.runner.emit_tool_result(send).await.is_none());
+}
+
+#[tokio::test]
 async fn registers_manage_goal_and_goal_command_without_budget_fields() {
     let harness = harness(
         "register",

@@ -4,6 +4,8 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 
 ## What it must do
 
+- [x] After a successful `send_agent_message` to another session from a main session without an active goal, append a checkpoint to the sender's receipt. Require `manage_goal` before continuing or ending unless the user requested only dispatch or a report. Preserve paused goals, the outgoing message and the delivery result. Do not start a review, create a goal or block `end_turn`.
+
 - [x] Retain successful nonblank `end_turn` reasons untrimmed as durable evidence. Do not add errored or blank reasons.
 - [x] Add active child agents as `activeAgents` with `id`, `name`, `type`, and `lifecycle`; omit the field when none are active. If listing fails, continue the review with `activeAgentsError` instead.
 - [x] Retain the latest 20 nonempty, non-extension user messages per session, including successful blocking `ask_questions` answers.
