@@ -13,15 +13,6 @@ use pi_js_compat::date::js_now_millis;
 use pi_js_compat::js_json::{self, JsString, JsValue, encode_node_utf8};
 use rusqlite::{Connection, Row, params};
 
-pub(super) const SCHEDULED_RESUMES_SCHEMA_SQL: &str = "
-    CREATE TABLE IF NOT EXISTS scheduled_resumes (
-        session_id TEXT PRIMARY KEY NOT NULL,
-        session_path TEXT NOT NULL,
-        due_ms INTEGER NOT NULL,
-        prompt_json TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS scheduled_resumes_path_idx ON scheduled_resumes(session_path);";
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ScheduledResume {
     pub session_id: JsString,

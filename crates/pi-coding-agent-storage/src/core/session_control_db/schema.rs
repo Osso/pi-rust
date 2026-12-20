@@ -90,6 +90,14 @@ const CREATE_SCHEMA_SQL: &str = "
 		CREATE INDEX IF NOT EXISTS prompt_history_id_idx
 		ON prompt_history(id DESC);
 
+		CREATE TABLE IF NOT EXISTS scheduled_resumes (
+			session_id TEXT PRIMARY KEY NOT NULL,
+			session_path TEXT NOT NULL,
+			due_ms INTEGER NOT NULL,
+			prompt_json TEXT NOT NULL
+		);
+		CREATE INDEX IF NOT EXISTS scheduled_resumes_path_idx ON scheduled_resumes(session_path);
+
 		CREATE TABLE IF NOT EXISTS session_metadata (
 			session_path TEXT PRIMARY KEY,
 			id TEXT NOT NULL,
@@ -352,7 +360,6 @@ pub fn initialize_schema(db: &Connection, self_restart_process_id: Option<u32>) 
     db.execute_batch(MESSAGE_CREATED_AT_SCHEMA_SQL)?;
     db.execute_batch(super::question_changes::QUESTION_CHANGES_SCHEMA_SQL)?;
     db.execute_batch(super::open_questions::OPEN_QUESTIONS_SCHEMA_SQL)?;
-    db.execute_batch(super::scheduled_resume::SCHEDULED_RESUMES_SCHEMA_SQL)?;
     db.execute_batch(&format!(
         "CREATE INDEX IF NOT EXISTS multi_agent_mailbox_created_at_ms_idx
 		ON multi_agent_mailbox_messages({})",
