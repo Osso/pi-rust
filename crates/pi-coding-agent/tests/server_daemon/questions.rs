@@ -103,6 +103,87 @@ async fn actual_ask_questions_dialog_marks_review_and_session_answers_remove_the
     }
 }
 
+#[tokio::test]
+async fn hidden_child_question_exposes_session_identity_in_event_and_list() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let child = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({
+                "id":"child","type":"start_session","cwd":fixture.path("work"),"name":"implement",
+                "parent":{"hostId":"origin","sessionId":"root","agentId":"agent-1"},
+                "rootRef":"origin/root"
+            }),
+        )
+        .await,
+    );
+    let session = &child["session"];
+    let child_id = session["sessionId"].as_str().expect("started child session ID");
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":child_id,"mode":"control"});
+    daemon_data(daemon_request(&mut client, attach).await);
+
+    let mut inbox = tokio::io::BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    daemon_data(daemon_request(&mut inbox, json!({"id":"subscribe","type":"list_questions"})).await);
+    daemon_rpc(
+        &mut client,
+        session,
+        json!({"type":"prompt","message":"Ask one question."}),
+    )
+    .await;
+    let (request, _) = provider.request().await;
+    reply_with_tool(
+        request,
+        "child-question",
+        "ask_questions",
+        json!({"blocking":true,"questions":[{"question":"Continue implementation?"}]}),
+        None,
+    )
+    .await;
+    let update = daemon_event(&mut inbox, |event| {
+        event["type"] == "question_updated"
+            && event["question"]["toolCallId"] == "child-question"
+            && event["question"]["state"] == "pending"
+    })
+    .await;
+    let list = daemon_data(daemon_request(&mut inbox, json!({"id":"questions","type":"list_questions"})).await);
+    let sessions = daemon_data(daemon_request(&mut inbox, json!({"id":"sessions","type":"list_sessions"})).await);
+    fixture.stop(&mut server).await;
+
+    let sessions = sessions["sessions"].as_array().unwrap();
+    assert!(
+        sessions.iter().all(|entry| entry["sessionId"] != child_id),
+        "public list_sessions includes child {child_id}: {sessions:?}"
+    );
+    let questions = list["questions"].as_array().unwrap();
+    assert_eq!(questions.len(), 1, "{questions:?}");
+    let pending = &update["question"];
+    let listed = &questions[0];
+    let question_id = pending["questionId"].as_str().expect("pending question ID");
+    assert_eq!(listed["questionId"], question_id);
+    assert_eq!(listed["state"], "pending");
+    let expected = json!({
+        "sessionName":"implement",
+        "rootRef":"origin/root",
+        "sessionId":child_id,
+        "originSessionId":child_id,
+        "agentId":null
+    });
+    for (field, value) in expected.as_object().unwrap() {
+        assert_eq!(
+            [pending.get(field), listed.get(field)],
+            [Some(value); 2],
+            "{field}: question_updated={pending}, list_questions={listed}"
+        );
+    }
+}
+
 /// A question answered through `answer_question` (phone, inbox, another desktop) must close the
 /// dialog in every attached client, or their chat view keeps it open and hides later questions.
 #[tokio::test]
