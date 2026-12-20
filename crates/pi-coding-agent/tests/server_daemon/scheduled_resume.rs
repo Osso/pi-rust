@@ -46,7 +46,14 @@ async fn schedule(
     let (stream, result) = provider.request().await;
     let last = result["messages"].as_array().unwrap().last().unwrap();
     assert!(last.to_string().contains("Scheduled"), "{last}");
-    reply_with_tool(stream, "end-schedule", "end_turn", json!({"reason":"scheduled"}), None).await;
+    reply_with_tool(
+        stream,
+        "end-schedule",
+        "end_turn",
+        json!({"reason":"scheduled"}),
+        Some("Check scheduled."),
+    )
+    .await;
     let id = session["sessionId"].as_str().unwrap();
     tokio::time::timeout(Duration::from_secs(3), wait_session_ended(client, id))
         .await
@@ -86,7 +93,14 @@ async fn scheduled_resume_preserves_goal_and_early_message_cancels() {
     assert_eq!(count_user_text(&context, "Check early instead"), 1);
     assert_eq!(goal(), before);
     assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
-    reply_with_tool(stream, "finish", "end_turn", json!({"reason":"checked"}), None).await;
+    reply_with_tool(
+        stream,
+        "finish",
+        "end_turn",
+        json!({"reason":"checked"}),
+        Some("Checked early."),
+    )
+    .await;
     drop(client);
     fixture.stop(&mut server).await;
 }
@@ -127,7 +141,14 @@ async fn scheduled_resume_catches_up_once_after_daemon_downtime() {
     let (stream, context) = provider.request().await;
     let last = context["messages"].as_array().unwrap().last().unwrap();
     assert_eq!(last.to_string().matches(FOLLOW_UP).count(), 1, "{last}");
-    reply_with_tool(stream, "end-check", "end_turn", json!({"reason":"checked"}), None).await;
+    reply_with_tool(
+        stream,
+        "end-check",
+        "end_turn",
+        json!({"reason":"checked"}),
+        Some("Transfer verified."),
+    )
+    .await;
     assert!(
         tokio::time::timeout(Duration::from_secs(2), provider.request())
             .await
