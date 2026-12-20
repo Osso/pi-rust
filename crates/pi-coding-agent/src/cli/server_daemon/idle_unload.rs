@@ -176,7 +176,7 @@ async fn wake_supervisor_for_requests(state: &Arc<ServerState>, attempts: &mut H
         return;
     }
     attempts.insert(id.clone(), now);
-    if let Err(error) = ensure_session_loaded(state, &id).await {
+    if let Err(error) = load_for_wake(state, &id, Wake::SupervisorRequest).await {
         eprintln!(
             "pi server: waking Supervisor session {} for requests failed: {}",
             encode_node_utf8(&id),
@@ -232,7 +232,9 @@ async fn unload_idle_sessions(
         seen.insert(id.clone());
         let reason = match idle_candidate(
             &worker,
-            keep_open.contains(&path),
+            Unload::Automatic {
+                keep_open: keep_open.contains(&path),
+            },
             active_agents.contains_key(&path),
             &db,
             &path,
@@ -253,7 +255,7 @@ async fn unload_idle_sessions(
         if find_worker(state, &id).is_none_or(|current| !Arc::ptr_eq(&current, &worker)) {
             continue;
         }
-        if let Err(reason) = stop_if_idle(state, &worker, &path, &id, &db).await {
+        if let Err(reason) = stop_if_idle(state, &worker, &path, &id, &db, false).await {
             record_idle_defer(idle_reasons, &id, &reason);
             continue;
         }
@@ -299,21 +301,27 @@ fn idle_timeout_reached(
     true
 }
 
+#[derive(Clone, Copy)]
+enum Unload {
+    Automatic { keep_open: bool },
+    Manual,
+}
+
 fn idle_candidate(
     worker: &SharedWorker,
-    keep_open: bool,
+    mode: Unload,
     active_agents: bool,
     db: &JsString,
     path: &JsString,
 ) -> Result<Option<&'static str>, JsString> {
     let project_worker = {
         let worker = worker.lock().expect("worker state lock");
-        if let Some(reason) = worker_blocker(&worker) {
+        if let Some(reason) = worker_blocker(&worker, mode) {
             return Ok(Some(reason));
         }
         worker.project_worker
     };
-    if keep_open {
+    if matches!(mode, Unload::Automatic { keep_open: true }) {
         return Ok(Some("keep_open"));
     }
     if project_worker {
@@ -338,14 +346,14 @@ fn idle_candidate(
     Ok(None)
 }
 
-fn worker_blocker(worker: &crate::cli::server_command::Worker) -> Option<&'static str> {
+fn worker_blocker(worker: &crate::cli::server_command::Worker, mode: Unload) -> Option<&'static str> {
     if worker.tool_session || worker.pid.is_none() || worker.child.is_none() || worker.stdin.is_none() {
         return Some("worker_not_ready");
     }
     if worker.turn.busy {
         return Some("turn_busy");
     }
-    if !worker.clients.is_empty() {
+    if matches!(mode, Unload::Automatic { .. }) && !worker.clients.is_empty() {
         return Some("client_attached");
     }
     if !worker.pending.is_empty() {
@@ -389,14 +397,32 @@ fn record_idle_defer(idle_reasons: &mut HashMap<JsString, String>, id: &JsString
     }
 }
 
+pub(crate) async fn unload_manual(state: &ServerState, id: &JsString, worker: &SharedWorker) -> Result<(), String> {
+    let path = {
+        let row = worker.lock().expect("worker lock");
+        if let Some(reason) = worker_blocker(&row, Unload::Manual) {
+            return Err(reason.to_owned());
+        }
+        row.session_path.clone().ok_or("worker_not_ready")?
+    };
+    check_worker_loop(worker).await?;
+    let _activity = lock_session_activity().await;
+    if !find_worker(state, id).is_some_and(|current| Arc::ptr_eq(&current, worker)) {
+        return Err("stale_runtime".to_owned());
+    }
+    let db = control_db_path().map_err(|error| error.to_string())?;
+    stop_if_idle(state, worker, &path, id, &db, true).await
+}
+
 async fn stop_if_idle(
     state: &ServerState,
     worker: &SharedWorker,
     path: &JsString,
     id: &JsString,
     db: &JsString,
+    manual: bool,
 ) -> Result<(), String> {
-    still_idle(worker, path, id, db)?;
+    still_idle(worker, path, id, db, manual)?;
     write_session_stop_reason(db, path, id, SESSION_STOP_REASON_IDLE_UNLOAD)
         .map_err(|error| format!("recording idle unload: {error}"))?;
     if let Err(error) = crate::cli::server_worker::end_worker(worker, state).await {
@@ -413,12 +439,23 @@ async fn stop_if_idle(
 }
 
 /// Re-read the same blockers under the activity lock before stopping a worker.
-fn still_idle(worker: &SharedWorker, path: &JsString, id: &JsString, db: &JsString) -> Result<(), String> {
-    let keep = read_session_capability(db, SessionCapability::KeepOpen, path)
-        .map_err(|error| format!("keep-open lookup: {error}"))?;
+fn still_idle(
+    worker: &SharedWorker,
+    path: &JsString,
+    id: &JsString,
+    db: &JsString,
+    manual: bool,
+) -> Result<(), String> {
+    let mode = if manual {
+        Unload::Manual
+    } else {
+        let keep_open = read_session_capability(db, SessionCapability::KeepOpen, path)
+            .map_err(|error| format!("keep-open lookup: {error}"))?;
+        Unload::Automatic { keep_open }
+    };
     let agents =
         read_active_session_agents(db, std::slice::from_ref(path)).map_err(|error| format!("agent lookup: {error}"))?;
-    if let Some(reason) = idle_candidate(worker, keep, agents.contains_key(path), db, path)
+    if let Some(reason) = idle_candidate(worker, mode, agents.contains_key(path), db, path)
         .map_err(|error| format!("metadata lookup: {}", encode_node_utf8(&error)))?
     {
         return Err(reason.into());
@@ -468,6 +505,15 @@ pub(crate) fn wakeable_main(state: &ServerState, id: &JsString) -> Result<bool, 
 
 /// Starts an unloaded session through the ordinary resume path and returns its live worker.
 pub(crate) async fn ensure_session_loaded(state: &ServerState, id: &JsString) -> Result<SharedWorker, JsString> {
+    load_for_wake(state, id, Wake::Mail).await
+}
+
+enum Wake {
+    Mail,
+    SupervisorRequest,
+}
+
+async fn load_for_wake(state: &ServerState, id: &JsString, reason: Wake) -> Result<SharedWorker, JsString> {
     let _guard = WAKE_LOCK.lock().await;
     if let Some(worker) = find_worker(state, id) {
         return Ok(worker);
@@ -475,6 +521,10 @@ pub(crate) async fn ensure_session_loaded(state: &ServerState, id: &JsString) ->
     state.restoring.wait_for(id).await;
     if let Some(worker) = find_worker(state, id) {
         return Ok(worker);
+    }
+    // Stop or archive can win the activity lock after the sender selected the unloaded row.
+    if matches!(reason, Wake::Mail) && !idle_unloaded_main(state, id)? {
+        return Err("Session is no longer unloaded".into());
     }
     let cwd = resumable_cwd(id)?;
     crate::cli::server_command_handlers::reopen_owned_session(state, id, &cwd, None).await?;

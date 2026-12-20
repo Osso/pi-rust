@@ -201,6 +201,7 @@ async fn dispatch_local(context: &mut CommandContext<'_>) -> Result<(), JsString
         "clone_session" => handle_branch_session(context, false).await,
         "import_session" => handle_import_session(context).await,
         "stop_session" => handle_stop_session(context).await,
+        "unload_session" => handle_unload_session(context).await,
         "restart_session" => super::server_control_requests::handle_restart_session(context).await,
         "send_session_message" => super::server_control_requests::handle_send_session_message(context).await,
         "delete_session" => handle_delete_session(context).await,
@@ -378,8 +379,54 @@ fn with_machine_entries(
     tagged
 }
 
+async fn handle_unload_session(context: &CommandContext<'_>) -> Result<(), JsString> {
+    let id = frame_string(context.frame.get("sessionId"))?;
+    let Some(worker) = find_worker(context.state, &id) else {
+        context.fail("not_managed", "Session is not owned by this server");
+        return Ok(());
+    };
+    let (owner, runtime) = worker_details(&worker);
+    if owner != id || context.frame.get("runtimeInstanceId") != Some(&JsValue::String(runtime)) {
+        context.fail("stale_runtime", "Runtime instance ID does not match");
+        return Ok(());
+    }
+    if let Err(reason) = crate::cli::server_daemon::unload_manual(context.state, &id, &worker).await {
+        let code = if reason == "stale_runtime" {
+            "stale_runtime"
+        } else {
+            "busy"
+        };
+        context.fail(code, reason);
+        return Ok(());
+    }
+    context.publish_updates();
+    respond_stopped_session(context, None, find_session_summary(context.state, &id)?);
+    Ok(())
+}
+
+async fn stop_unloaded(context: &CommandContext<'_>, id: &JsString) -> Result<(), JsString> {
+    let _activity = crate::cli::server_daemon::lock_session_activity().await;
+    if find_worker(context.state, id).is_some() {
+        context.fail("stale_runtime", "Runtime instance ID does not match");
+        return Ok(());
+    }
+    if !crate::cli::server_daemon::idle_unloaded_main(context.state, id)? {
+        context.fail("not_managed", "Session is not unloaded");
+        return Ok(());
+    }
+    let db = control_db_path().map_err(|error| error.message().clone())?;
+    crate::core::session_control_db::clear_session_stop_reason(&db, None, id)
+        .map_err(|error| error.message().clone())?;
+    context.publish_updates();
+    respond_stopped_session(context, None, find_session_summary(context.state, id)?);
+    Ok(())
+}
+
 async fn handle_stop_session(context: &CommandContext<'_>) -> Result<(), JsString> {
     let lookup_id = frame_string(context.frame.get("sessionId"))?;
+    if !context.frame.contains_key("runtimeInstanceId") {
+        return stop_unloaded(context, &lookup_id).await;
+    }
     let Some(worker) = find_worker(context.state, &lookup_id) else {
         context.fail("not_managed", "Session is not owned by this server");
         return Ok(());

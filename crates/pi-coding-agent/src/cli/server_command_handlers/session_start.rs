@@ -321,6 +321,11 @@ pub(super) async fn handle_start_session(context: &CommandContext<'_>) -> Result
         refuse_remote_execution(context);
         return Ok(());
     };
+    let _activity = if context.frame.contains_key("resumeSessionId") {
+        Some(crate::cli::server_daemon::lock_session_activity().await)
+    } else {
+        None
+    };
     if let Some(id) = context.frame.get("resumeSessionId").and_then(JsValue::as_string)
         && find_worker(context.state, id).is_none()
         && let Some(saved) = crate::cli::server_worker::saved_project(id).map_err(|e| e.message().clone())?

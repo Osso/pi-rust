@@ -179,6 +179,13 @@ async fn no_unload_while_turn_running_attached_or_subagent_active() {
     )
     .await;
     let (stream, _) = provider.request().await;
+    let denied = daemon_request(
+        &mut client,
+        json!({"id":"unload-busy","type":"unload_session",
+        "sessionId":id,"runtimeInstanceId":session["runtimeInstanceId"]}),
+    )
+    .await;
+    assert_eq!(denied["error"]["code"], "busy", "{denied}");
     let busy_reason = format!("idle unload blocked for session {id}: turn_busy");
     let log = wait_for_daemon_log(&fixture, &busy_reason, 1).await;
     assert_eq!(log.matches(&busy_reason).count(), 1, "{log}");
@@ -475,45 +482,62 @@ async fn assert_stop_clears_unloaded_marker(
     fixture: &RealDaemonFixture,
     client: &mut tokio::io::BufReader<UnixStream>,
 ) {
-    use pi_coding_agent::core::session_control_db::{
-        SESSION_STOP_REASON_IDLE_UNLOAD, list_idle_unloaded_session_paths, write_session_stop_reason,
-    };
-    fixture.seed_ended_session("idle-marker-c");
-    let started = daemon_data(
+    let id = "idle-marker-c";
+    start_resumed(fixture, client, id).await;
+    wait_session_ended(client, id).await;
+    assert_eq!(session_summary(client, id).await.unwrap()["unloaded"], true);
+    let stopped = daemon_data(
         daemon_request(
             client,
-            json!({"id":"resume-marker-c","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":"idle-marker-c"}),
+            json!({"id":"stop-marker-c","type":"stop_session","sessionId":id}),
         )
         .await,
-    )["session"]
-        .clone();
-    let path_c: pi_js_compat::js_json::JsString = started["sessionPath"].as_str().unwrap().into();
-    write_session_stop_reason(
-        fixture.db(),
-        path_c.clone(),
-        "idle-marker-c",
-        SESSION_STOP_REASON_IDLE_UNLOAD,
+    );
+    assert_eq!(stopped["session"]["status"], "ended");
+    assert!(stopped["session"].get("unloaded").is_none());
+    let wake = daemon_request(
+        client,
+        json!({"id":"no-wake","type":"send_session_message","sessionId":id,"message":"must not run"}),
     )
-    .unwrap();
+    .await;
+    assert_eq!(wake["error"]["code"], "not_managed", "{wake}");
+    assert!(session_summary(client, id).await.unwrap().get("unloaded").is_none());
+}
+
+#[tokio::test]
+async fn manual_unload_of_attached_main_preserves_keep_open_and_allows_wake() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = fixture.start().await;
+    let id = "manual-unload";
+    start_resumed(&fixture, &mut client, id).await;
+    let session = session_summary(&mut client, id).await.unwrap();
+    attach_control(&mut client, &session).await;
     daemon_data(
         daemon_request(
-            client,
-            json!({"id":"stop-marker-c","type":"stop_session","sessionId":"idle-marker-c","runtimeInstanceId":started["runtimeInstanceId"]}),
+            &mut client,
+            json!({"id":"keep","type":"set_keep_open","sessionId":id,"enabled":true}),
         )
         .await,
     );
-    assert!(
-        !list_idle_unloaded_session_paths(fixture.db())
-            .unwrap()
-            .contains(&path_c)
+    let mut request = json!({"id":"unload","type":"unload_session","sessionId":id,"runtimeInstanceId":"stale"});
+    let stale = daemon_request(&mut client, request.clone()).await;
+    assert_eq!(stale["error"]["code"], "stale_runtime", "{stale}");
+    request["runtimeInstanceId"] = session["runtimeInstanceId"].clone();
+    let data = daemon_data(daemon_request(&mut client, request).await);
+    assert_eq!(data["session"]["status"], "ended", "{data}");
+    assert_eq!(data["session"]["unloaded"], true);
+    assert_eq!(data["session"]["keepOpen"], true);
+    let resumed = daemon_data(
+        daemon_request(
+            &mut client,
+            json!({"id":"again","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id}),
+        )
+        .await,
     );
-    assert!(
-        session_summary(client, "idle-marker-c")
-            .await
-            .unwrap()
-            .get("unloaded")
-            .is_none()
-    );
+    assert_ne!(resumed["session"]["runtimeInstanceId"], session["runtimeInstanceId"]);
+    assert!(resumed["session"].get("unloaded").is_none());
+    attach_control(&mut client, &resumed["session"]).await;
+    fixture.stop(&mut server).await;
 }
 
 async fn handle_requests_until_target_wakes(
