@@ -2,8 +2,7 @@ use super::*;
 use crate::cli::server_capability_cli::{key_fingerprint, parse_sign_args, request_token};
 use crate::core::runtime_process::read_process_identity;
 use crate::core::session_control_db::{
-    SessionCapability, archive_session, register_server_session, with_control_db, write_deployment_permission,
-    write_project_capability,
+    SessionCapability, archive_session, register_server_session, with_control_db, write_project_capability,
 };
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::Engine;
@@ -261,18 +260,24 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
         .unwrap();
     let sibling_path = register_fixture_worker(&peer.state, "sibling", sibling.id().unwrap(), true);
     let sibling_id = "sibling".into();
-    write_deployment_permission(&peer.db, &sibling_path, &sibling_id, "alpha", true).unwrap();
+    for permission in ReleasePermission::ALL {
+        permission
+            .write(&peer.db, &sibling_path, &sibling_id, "alpha", true)
+            .unwrap();
+    }
     assert!(server_deployments::can_sign(
         &peer.state,
         &peer.db,
         &sibling_id,
-        "alpha"
+        "alpha",
+        ReleasePermission::Deployments
     ));
     assert_deploy_denied(request_deploy().await, "a session cannot use a sibling's grant");
 
     peer.allowed.store(false, Ordering::SeqCst);
     peer.browser.store(false, Ordering::SeqCst);
-    write_deployment_permission(&peer.db, &root_path, &root, "alpha", true).unwrap();
+    let deployments = ReleasePermission::Deployments;
+    deployments.write(&peer.db, &root_path, &root, "alpha", true).unwrap();
     let lease = root_worker.lock().unwrap().deployment.take();
     assert_deploy_denied(request_deploy().await, "a saved choice needs a live lease");
     root_worker.lock().unwrap().deployment = lease;
@@ -293,18 +298,52 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
         payload["issuedAtMs"].as_u64().unwrap() + 60_000
     );
 
+    let logs = json!({"action":"app.logs", "hostId":"sakuin", "appId":"sakuin.org"});
+    let request_logs = || sign(&peer, "deploy", logs.clone());
+    assert_deploy_denied(
+        request_logs().await,
+        "deployments or a sibling cannot authorize app.logs",
+    );
+    let journal = ReleasePermission::Journal;
+    journal.write(&peer.db, &root_path, &root, "alpha", true).unwrap();
+    let journal_reply = request_logs().await;
+    let log_claims = verified_payload(journal_reply["token"].as_str().unwrap(), public);
+    assert_eq!(log_claims["op"], logs);
+    assert_eq!(log_claims["verifier"], "deploy");
+    assert_eq!(log_claims["capability"], "deploy");
+    assert_eq!(log_claims["projectId"], "alpha");
+    assert_eq!(log_claims["v"], 1);
+    journal.write(&peer.db, &root_path, &root, "alpha", false).unwrap();
+    assert_deploy_denied(request_logs().await, "journal revoked with deployments still enabled");
+    assert_eq!(request_deploy().await["status"], "ok");
     let registry = std::env::var_os(DEPLOY_ENABLED_FILE).unwrap();
     for invalid in ["beta\n", "alpha\nwrong project\n"] {
         std::fs::write(&registry, invalid).unwrap();
         assert_deploy_denied(request_deploy().await, "project enrollment must still be valid");
     }
     std::fs::write(&registry, "alpha\n").unwrap();
-    write_deployment_permission(&peer.db, &root_path, &root, "alpha", false).unwrap();
+    deployments.write(&peer.db, &root_path, &root, "alpha", false).unwrap();
     assert_deploy_denied(request_deploy().await, "revoking permission stops new tokens");
+    assert_deploy_denied(request_logs().await, "LAN alone cannot grant journal access");
+    write_project_capability(&peer.db, SessionCapability::LocalNetwork, &root_path, &root, false).unwrap();
+    journal.write(&peer.db, &root_path, &root, "alpha", true).unwrap();
+    assert_eq!(request_logs().await["status"], "ok");
+    assert_deploy_denied(request_deploy().await, "journal cannot grant activation");
+    assert_deploy_denied(
+        sign(
+            &peer,
+            "deploy",
+            json!({"action":"app.status","hostId":"sakuin","appId":"sakuin.org"}),
+        )
+        .await,
+        "journal cannot grant status",
+    );
+    root_worker.lock().unwrap().deployment = None;
+    assert_deploy_denied(request_logs().await, "journal needs a live endpoint lease");
 }
 
 fn assert_deploy_denied(reply: Value, reason: &str) {
-    assert_eq!(reply["code"], "not_allowed", "{reason}: {reply}");
+    assert_eq!(reply["code"], "not_allowed", "{reason}");
     assert!(reply.get("token").is_none());
 }
 

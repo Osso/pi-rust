@@ -1,9 +1,7 @@
 //! A saved preference is not a signing grant. Only a live worker with a current API lease can sign.
 use super::server_command::{ClientPeer, CommandContext, ServerState, SharedWorker};
 use super::server_worker::{control_db_path, project_location, read_projects_mapping, valid_project_id};
-use crate::core::session_control_db::{
-    ControlDbError, list_deployment_permissions, read_deployment_permission, write_deployment_permission,
-};
+use crate::core::session_control_db::{ControlDbError, ReleasePermission};
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::collections::HashSet;
@@ -75,7 +73,9 @@ fn enrolled_projects(text: &str, mapping: &str) -> Option<HashSet<String>> {
 
 pub(super) fn mark_permissions(summaries: &mut [JsObject]) -> Result<(), ControlDbError> {
     let enrolled = read_enrollment().unwrap_or_default();
-    let saved = list_deployment_permissions(&control_db_path()?)?;
+    let db = control_db_path()?;
+    let deployments = ReleasePermission::Deployments.list(&db)?;
+    let journal = ReleasePermission::Journal.list(&db)?;
     for summary in summaries {
         let Some(target) = Target::from_summary(summary) else {
             continue;
@@ -83,11 +83,13 @@ pub(super) fn mark_permissions(summaries: &mut [JsObject]) -> Result<(), Control
         if enrolled.contains(&target.project) {
             summary.insert("deployEligible".into(), JsValue::Bool(true));
         }
-        if saved
-            .iter()
-            .any(|row| row.session_id == target.id && row.session_path == target.path)
-        {
-            summary.insert("allowDeployments".into(), JsValue::Bool(true));
+        for (field, rows) in [("allowDeployments", &deployments), ("journalAccess", &journal)] {
+            if rows
+                .iter()
+                .any(|row| row.session_id == target.id && row.session_path == target.path)
+            {
+                summary.insert(field.into(), JsValue::Bool(true));
+            }
         }
     }
     Ok(())
@@ -126,27 +128,53 @@ impl Target {
         read_enrollment().is_some_and(|projects| projects.contains(&self.project))
     }
 
-    fn read_choice(&self, db: &JsString) -> Result<bool, JsString> {
-        read_deployment_permission(db, &self.path, &self.id, &self.project).map_err(|e| e.message().clone())
+    fn read_choice(&self, db: &JsString, permission: ReleasePermission) -> Result<bool, JsString> {
+        permission
+            .read(db, &self.path, &self.id, &self.project)
+            .map_err(|e| e.message().clone())
     }
 
-    fn save(&self, db: &JsString, enabled: bool) -> Result<(), JsString> {
-        write_deployment_permission(db, &self.path, &self.id, &self.project, enabled).map_err(|e| e.message().clone())
+    fn read_endpoint_required(&self, db: &JsString) -> Result<bool, JsString> {
+        Ok(
+            self.read_choice(db, ReleasePermission::Deployments)?
+                || self.read_choice(db, ReleasePermission::Journal)?,
+        )
+    }
+
+    fn save(&self, db: &JsString, permission: ReleasePermission, enabled: bool) -> Result<(), JsString> {
+        permission
+            .write(db, &self.path, &self.id, &self.project, enabled)
+            .map_err(|e| e.message().clone())
     }
 }
 
-pub(super) fn can_sign(state: &ServerState, db: &JsString, id: &JsString, project: &str) -> bool {
+pub(super) fn can_sign(
+    state: &ServerState,
+    db: &JsString,
+    id: &JsString,
+    project: &str,
+    permission: ReleasePermission,
+) -> bool {
     let Some(worker) = super::server_command_handlers::find_worker(state, id) else {
         return false;
     };
     let Some(target) = Target::from_worker(&worker.lock().expect("worker lock")) else {
         return false;
     };
-    if target.id != *id || target.project != project || !target.eligible() || target.read_choice(db) != Ok(true) {
+    if target.id != *id
+        || target.project != project
+        || !target.eligible()
+        || target.read_choice(db, permission) != Ok(true)
+    {
         return false;
     }
-    let worker = worker.lock().expect("worker lock");
+    has_live_lease(&worker)
+}
+
+fn has_live_lease(worker: &SharedWorker) -> bool {
     worker
+        .lock()
+        .expect("worker lock")
         .deployment
         .as_ref()
         .is_some_and(|lease| lease.expires > Instant::now())
@@ -156,10 +184,13 @@ pub(super) async fn dispatch(context: &CommandContext<'_>, remote: bool) -> bool
     let Some(kind) = context.frame.get("type").and_then(JsValue::as_string) else {
         return false;
     };
-    let set = kind == "set_allow_deployments";
-    if !set && kind != "list_allow_deployments" {
-        return false;
-    }
+    let (permission, set) = match kind.to_utf8_lossy().as_str() {
+        "set_allow_deployments" => (ReleasePermission::Deployments, true),
+        "list_allow_deployments" => (ReleasePermission::Deployments, false),
+        "set_journal_access" => (ReleasePermission::Journal, true),
+        "list_journal_access" => (ReleasePermission::Journal, false),
+        _ => return false,
+    };
     let authorized = {
         let client = context.client.lock().expect("client lock");
         let trusted = matches!(client.peer, ClientPeer::User) && client.peer_details.pid.is_some();
@@ -168,14 +199,14 @@ pub(super) async fn dispatch(context: &CommandContext<'_>, remote: bool) -> bool
     if !authorized {
         context.fail(
             "not_allowed",
-            "Only a local user client can change deployment permission",
+            "Only a local user client can change Release Manager permissions",
         );
         return true;
     }
     let result = if set {
-        set_permission(context).await
+        set_permission(context, permission).await
     } else {
-        list(context)
+        list(context, permission)
     };
     if let Err(error) = result {
         context.fail("server_error", error);
@@ -183,9 +214,9 @@ pub(super) async fn dispatch(context: &CommandContext<'_>, remote: bool) -> bool
     true
 }
 
-fn list(context: &CommandContext<'_>) -> Result<(), JsString> {
+fn list(context: &CommandContext<'_>, permission: ReleasePermission) -> Result<(), JsString> {
     let db = control_db_path().map_err(|e| e.message().clone())?;
-    let rows = list_deployment_permissions(&db).map_err(|e| e.message().clone())?;
+    let rows = permission.list(&db).map_err(|e| e.message().clone())?;
     let sessions = rows
         .into_iter()
         .map(|row| js_json!({"sessionId":row.session_id,"sessionPath":row.session_path,"updatedAt":row.updated_at}))
@@ -194,9 +225,9 @@ fn list(context: &CommandContext<'_>) -> Result<(), JsString> {
     Ok(())
 }
 
-async fn set_permission(context: &CommandContext<'_>) -> Result<(), JsString> {
+async fn set_permission(context: &CommandContext<'_>, permission: ReleasePermission) -> Result<(), JsString> {
     let Some(enabled) = context.frame.get("enabled").and_then(JsValue::as_bool) else {
-        context.fail("invalid_request", "set_allow_deployments needs a boolean enabled");
+        context.fail("invalid_request", "Release Manager permission needs a boolean enabled");
         return Ok(());
     };
     let guard = CHANGES.lock().await;
@@ -204,10 +235,13 @@ async fn set_permission(context: &CommandContext<'_>) -> Result<(), JsString> {
         return Ok(());
     };
     let Some(target) = Target::from_summary(&summary).filter(|t| !enabled || t.eligible()) else {
-        context.fail("not_allowed", "Deployment requires an enrolled managed project main");
+        context.fail(
+            "not_allowed",
+            "Release Manager access requires an enrolled managed project main",
+        );
         return Ok(());
     };
-    let result = leases::change(context.state, &target, enabled).await;
+    let result = leases::change(context.state, &target, permission, enabled).await;
     drop(guard);
     context.publish_updates();
     result?;

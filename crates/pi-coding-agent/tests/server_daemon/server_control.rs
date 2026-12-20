@@ -226,18 +226,23 @@ async fn assert_agent_with_grant_is_allowed(
     )
     .await;
     assert_eq!(settings["success"], true, "{settings}");
-    for enabled in [true, false] {
+    for (command, enabled) in [
+        ("set_allow_deployments", true),
+        ("set_allow_deployments", false),
+        ("set_journal_access", true),
+        ("set_journal_access", false),
+    ] {
         let denied = session_socket_request(
             fixture,
             user,
             agent,
-            json!({"id":"deploy","type":"set_allow_deployments","sessionId":agent_id,"enabled":enabled}),
+            json!({"id":"deploy","type":command,"sessionId":agent_id,"enabled":enabled}),
         )
         .await;
         assert_eq!(denied["error"]["code"], "not_allowed", "{denied}");
         assert_eq!(
             denied["error"]["message"],
-            "Only a local user client can change deployment permission"
+            "Only a local user client can change Release Manager permissions"
         );
     }
     let stop = session_socket_request(

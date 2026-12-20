@@ -13,8 +13,8 @@ use crate::cli::server_worker::{
 use crate::core::resident_session::is_resident_session_identity;
 use crate::core::session_archive_storage::{archive_persisted_session, restore_archived_session};
 use crate::core::session_control_db::{
-    ResumeSessionMetadataOptions, SessionMetadata, clear_session_stop_reason, list_resume_session_metadata,
-    list_session_health, retain_control_db_connection, write_deployment_permission, write_session_name,
+    ReleasePermission, ResumeSessionMetadataOptions, SessionMetadata, clear_session_stop_reason,
+    list_resume_session_metadata, list_session_health, retain_control_db_connection, write_session_name,
 };
 
 fn visible_sessions(context: &CommandContext<'_>) -> Result<Vec<JsObject>, JsString> {
@@ -270,12 +270,21 @@ async fn run_managed_archive_helper(target: &ManagedArchiveTarget, operation: &s
 fn clear_managed_markers(control_db: &JsString, target: &ManagedArchiveTarget) -> Result<(), JsString> {
     let stop = clear_session_stop_reason(control_db, Some(target.path.clone()), &target.id)
         .map_err(|error| error.message().clone());
-    let deployment = write_deployment_permission(control_db, &target.path, &target.id, &target.project, false)
-        .map_err(|error| error.message().clone());
-    match (stop, deployment) {
-        (Ok(()), Ok(())) => Ok(()),
-        (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
-        (Err(stop), Err(deployment)) => Err(js_format!("{}; {}", stop, deployment)),
+    let mut errors: Vec<_> = stop.err().into_iter().collect();
+    for permission in ReleasePermission::ALL {
+        if let Err(error) = permission.write(control_db, &target.path, &target.id, &target.project, false) {
+            errors.push(error.message().clone());
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors
+            .iter()
+            .map(encode_node_utf8)
+            .collect::<Vec<_>>()
+            .join("; ")
+            .into())
     }
 }
 

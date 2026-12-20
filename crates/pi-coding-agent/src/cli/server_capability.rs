@@ -25,7 +25,7 @@ use super::server_daemon::project_supervisor::{authenticate, registered_project}
 use super::server_deployments;
 use super::server_worker::read_projects_mapping;
 use crate::core::runtime_process::read_process_identity;
-use crate::core::session_control_db::SessionCapability;
+use crate::core::session_control_db::{ReleasePermission, SessionCapability};
 
 const LIMIT: usize = 4096;
 const DEADLINE: Duration = Duration::from_secs(2);
@@ -240,10 +240,15 @@ fn sign_deploy(signer: &Signer, capability: &'static str, session: AttestedSessi
     let Some(project) = session.deploy_project.as_deref() else {
         return error("not_allowed", "Deploy requires a managed project session");
     };
-    if !server_deployments::can_sign(&signer.state, &signer.db, &session.id, project) {
+    let (permission, label) = if op["action"] == "app.logs" {
+        (ReleasePermission::Journal, "Journal access")
+    } else {
+        (ReleasePermission::Deployments, "Deploy")
+    };
+    if !server_deployments::can_sign(&signer.state, &signer.db, &session.id, project, permission) {
         return error(
             "not_allowed",
-            format!("Deploy is off for session {}", session.id.to_utf8_lossy()),
+            format!("{label} is off for session {}", session.id.to_utf8_lossy()),
         );
     }
     signed(signer, "deploy", capability, session, op)

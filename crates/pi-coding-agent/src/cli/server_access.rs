@@ -339,6 +339,8 @@ pub(in crate::cli) fn is_local_admin_command(kind: &str) -> bool {
         kind,
         "set_allow_deployments"
             | "list_allow_deployments"
+            | "set_journal_access"
+            | "list_journal_access"
             | "grant_remote_execution"
             | "list_remote_grants"
             | "revoke_remote_execution"

@@ -3,21 +3,32 @@ use super::*;
 use crate::cli::server_command_handlers::find_worker;
 use crate::cli::server_local_network::{run_helper, scope_unit_for_process_tree};
 
-pub(super) async fn change(state: &ServerState, target: &Target, enabled: bool) -> Result<(), JsString> {
+pub(super) async fn change(
+    state: &ServerState,
+    target: &Target,
+    permission: ReleasePermission,
+    enabled: bool,
+) -> Result<(), JsString> {
     let db = control_db_path().map_err(|e| e.message().clone())?;
     let Some(worker) = find_worker(state, &target.id) else {
         // An unloaded session has no scope. Its next registration applies the choice.
-        return target.save(&db, enabled);
+        return target.save(&db, permission, enabled);
     };
     if Target::from_worker(&worker.lock().expect("worker lock")).as_ref() != Some(target) {
         return Err("Deployment target changed during lookup".into());
     }
     if !enabled {
-        target.save(&db, false)?;
+        target.save(&db, permission, false)?;
+        if target.eligible() && target.read_endpoint_required(&db)? {
+            return Ok(());
+        }
         return revoke(&worker).await;
     }
+    if has_live_lease(&worker) {
+        return target.save(&db, permission, true);
+    }
     grant(&worker).await?;
-    if let Err(error) = target.save(&db, true) {
+    if let Err(error) = target.save(&db, permission, true) {
         revoke_and_log(&worker).await;
         return Err(error);
     }
@@ -66,7 +77,7 @@ async fn reconcile(state: &ServerState, id: &JsString, worker: &SharedWorker) ->
         return revoke(worker).await;
     };
     let db = control_db_path().map_err(|e| e.message().clone())?;
-    if target.read_choice(&db)? {
+    if target.read_endpoint_required(&db)? {
         grant(worker).await
     } else {
         revoke(worker).await
