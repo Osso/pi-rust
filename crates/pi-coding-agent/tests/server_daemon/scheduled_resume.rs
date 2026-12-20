@@ -3,6 +3,7 @@ use super::*;
 const FOLLOW_UP: &str = "Check the domain transfer status";
 
 async fn schedule(
+    fixture: &RealDaemonFixture,
     client: &mut tokio::io::BufReader<UnixStream>,
     session: &serde_json::Value,
     provider: &MockProvider,
@@ -47,7 +48,14 @@ async fn schedule(
     assert!(last.to_string().contains("Scheduled"), "{last}");
     reply_with_tool(stream, "end-schedule", "end_turn", json!({"reason":"scheduled"}), None).await;
     let id = session["sessionId"].as_str().unwrap();
-    wait_session_ended(client, id).await;
+    tokio::time::timeout(Duration::from_secs(3), wait_session_ended(client, id))
+        .await
+        .unwrap_or_else(|_| {
+            panic!(
+                "waiting for scheduled unload: {}",
+                std::fs::read_to_string(fixture.path("daemon.log")).unwrap()
+            );
+        });
     assert_eq!(session_summary(client, id).await.unwrap()["unloaded"], true);
 }
 
@@ -60,7 +68,7 @@ async fn scheduled_resume_preserves_goal_and_early_message_cancels() {
     let session = start_controlled_session(&fixture, &mut client).await;
     let objective = "Verify the domain transfer";
     let at = jiff::Timestamp::now() + Duration::from_secs(60);
-    schedule(&mut client, &session, &provider, at, Some(objective)).await;
+    schedule(&fixture, &mut client, &session, &provider, at, Some(objective)).await;
     let schedules = list_scheduled_resumes(&fixture.db()).unwrap();
     assert_eq!(schedules.len(), 1);
     let goal = || {
@@ -94,7 +102,7 @@ async fn scheduled_resume_rejects_client_control_and_honors_explicit_stop() {
     let direct = json!({"id":"direct","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"call_tool","toolName":"schedule_resume","params":{"at":at.to_string(),"prompt":FOLLOW_UP}}});
     let response = daemon_request(&mut client, direct).await;
     assert_eq!(response["error"]["code"], "not_allowed", "{response}");
-    schedule(&mut client, &session, &provider, at, None).await;
+    schedule(&fixture, &mut client, &session, &provider, at, None).await;
     let stop = json!({"id":"stop","type":"stop_session","sessionId":session["sessionId"]});
     let stopped = daemon_data(daemon_request(&mut client, stop).await);
     assert!(stopped["session"].get("unloaded").is_none());
@@ -110,7 +118,7 @@ async fn scheduled_resume_catches_up_once_after_daemon_downtime() {
     let (mut server, mut client) = start_fixture_with_idle(&fixture, 300_000).await;
     let session = start_controlled_session(&fixture, &mut client).await;
     let at = jiff::Timestamp::now() + Duration::from_secs(4);
-    schedule(&mut client, &session, &provider, at, None).await;
+    schedule(&fixture, &mut client, &session, &provider, at, None).await;
     drop(client);
     fixture.stop(&mut server).await;
     assert!(jiff::Timestamp::now() < at);
