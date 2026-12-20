@@ -157,16 +157,7 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
     let sender = read_sender(state, source);
     let method = method.to_utf8_lossy();
     if matches!(method.as_str(), "schedule_resume" | "cancel_scheduled_resume") {
-        if !sender.registered || sender.tool_session {
-            return Err(io::Error::other("Only a registered main can schedule its own resume"));
-        }
-        let path = source
-            .lock()
-            .expect("worker lock")
-            .session_path
-            .clone()
-            .ok_or_else(|| io::Error::other("Missing session path"))?;
-        return super::scheduled_resume::request(sender.session_id, path, &method, &frame["payload"]);
+        return schedule_request(source, sender, &method, &frame["payload"]);
     }
     if method.starts_with("hub_") {
         hub_sender(&sender)?;
@@ -182,14 +173,41 @@ async fn dispatch(state: &Arc<ServerState>, source: &SharedWorker, frame: JsValu
             _ => Err(io::Error::other(format!("Unknown worker method {method}"))),
         };
     }
+    dispatch_project(state, sender, &method, &frame["payload"]).await
+}
+
+fn schedule_request(
+    source: &SharedWorker,
+    sender: WorkerSender,
+    method: &str,
+    payload: &JsValue,
+) -> io::Result<JsValue> {
+    if !sender.registered || sender.tool_session {
+        return Err(io::Error::other("Only a registered main can schedule its own resume"));
+    }
+    let path = source
+        .lock()
+        .expect("worker lock")
+        .session_path
+        .clone()
+        .ok_or_else(|| io::Error::other("Missing session path"))?;
+    super::scheduled_resume::request(sender.session_id, path, method, payload)
+}
+
+async fn dispatch_project(
+    state: &ServerState,
+    sender: WorkerSender,
+    method: &str,
+    payload: &JsValue,
+) -> io::Result<JsValue> {
     let (sender, project) = project_sender(sender)?;
-    match method.as_str() {
+    match method {
         #[cfg(target_os = "linux")]
         "mailbox_list" => project_mailbox::list(state),
         #[cfg(target_os = "linux")]
-        "mailbox_send" => project_mailbox::send(state, sender, &project, frame["payload"].clone()).await,
+        "mailbox_send" => project_mailbox::send(state, sender, &project, payload.clone()).await,
         #[cfg(target_os = "linux")]
-        "mailbox_target" => project_mailbox::target(state, &frame["payload"]),
+        "mailbox_target" => project_mailbox::target(state, payload),
         _ => Err(io::Error::other(format!(
             "Unknown worker method from {project}/{}",
             sender.to_utf8_lossy()

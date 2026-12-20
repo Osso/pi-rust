@@ -6,7 +6,7 @@ use crate::core::session_control_db::{
     ScheduledResume, cancel_scheduled_resume, dispatch_scheduled_resume, list_scheduled_resumes, schedule_resume,
 };
 use pi_js_compat::js_json::{self, JsString, JsValue};
-use std::io;
+use std::{collections::HashMap, io};
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -46,12 +46,13 @@ pub(super) fn request(
     Ok(JsValue::Null)
 }
 
-pub(super) async fn tick(state: &ServerState) -> io::Result<()> {
+pub(super) async fn tick(state: &ServerState) -> io::Result<HashMap<JsString, JsString>> {
+    let mut waiting = HashMap::new();
     let db = control_db_path().map_err(io::Error::other)?;
     let now = jiff::Timestamp::now().as_millisecond();
     for row in list_scheduled_resumes(&db).map_err(io::Error::other)? {
         if row.due_ms > now {
-            idle_unload::release_scheduled(state, &db, &row).await;
+            waiting.insert(row.session_id, row.session_path);
         } else if let Err(error) = deliver(state, &db, &row).await {
             eprintln!(
                 "pi server: scheduled resume {}: {error}",
@@ -59,7 +60,7 @@ pub(super) async fn tick(state: &ServerState) -> io::Result<()> {
             );
         }
     }
-    Ok(())
+    Ok(waiting)
 }
 
 // Convert to durable mail under the same lock as message wake and explicit stop.
@@ -77,7 +78,17 @@ async fn deliver(state: &ServerState, db: &JsString, row: &ScheduledResume) -> i
         if !idle_unload::idle_unloaded_main(state, id).map_err(|e| io::Error::other(e.to_utf8_lossy()))? {
             return Ok(());
         }
-        saved_project(id).map_err(io::Error::other)?.is_some()
+        let project = saved_project(id).map_err(io::Error::other)?;
+        let path = match &project {
+            Some(saved) => saved.get("sessionPath").and_then(JsValue::as_string).cloned(),
+            None => idle_unload::main_metadata(db, id)
+                .map_err(|e| io::Error::other(e.to_utf8_lossy()))?
+                .map(|row| row.session_path),
+        };
+        if path.as_ref() != Some(&row.session_path) {
+            return Err(io::Error::other("Scheduled session path does not match the saved main"));
+        }
+        project.is_some()
     };
     dispatch_scheduled_resume(db, row, project).map_err(io::Error::other)?;
     Ok(())

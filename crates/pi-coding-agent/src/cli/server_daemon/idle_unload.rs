@@ -50,12 +50,16 @@ pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: wat
             _ = super::wait_for_shutdown(&mut shutdown) => break,
             _ = interval.tick() => {}
         }
-        if let Err(error) = super::scheduled_resume::tick(&state).await {
-            eprintln!("pi server: scheduled resumes: {error}");
-        }
+        let schedules = match super::scheduled_resume::tick(&state).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                eprintln!("pi server: scheduled resumes: {error}");
+                HashMap::new()
+            }
+        };
         wake_pending_mailbox_sessions(&state, &mut wake_attempts).await;
         wake_supervisor_for_requests(&state, &mut wake_attempts).await;
-        unload_idle_sessions(&state, timeout, &mut idle_since, &mut idle_reasons).await;
+        unload_idle_sessions(&state, timeout, &mut idle_since, &mut idle_reasons, &schedules).await;
     }
 }
 
@@ -193,6 +197,7 @@ async fn unload_idle_sessions(
     timeout: Duration,
     idle_since: &mut HashMap<JsString, Instant>,
     idle_reasons: &mut HashMap<JsString, String>,
+    schedules: &HashMap<JsString, JsString>,
 ) {
     let db = match control_db_path() {
         Ok(db) => db,
@@ -233,24 +238,24 @@ async fn unload_idle_sessions(
             continue;
         };
         seen.insert(id.clone());
-        let reason = match idle_candidate(
-            &worker,
+        let scheduled = schedules.get(&id) == Some(&path);
+        let mode = if scheduled {
+            Unload::Scheduled
+        } else {
             Unload::Automatic {
                 keep_open: keep_open.contains(&path),
-            },
-            active_agents.contains_key(&path),
-            &db,
-            &path,
-        ) {
+            }
+        };
+        let reason = match idle_candidate(&worker, mode, active_agents.contains_key(&path), &db, &path) {
             Ok(None) => None,
             Ok(Some(reason)) => Some(reason.to_owned()),
             Err(error) => Some(format!("metadata_error: {}", encode_node_utf8(&error))),
         };
-        if !idle_timeout_reached(idle_since, idle_reasons, &id, reason, now, timeout) {
+        let delay = if scheduled { Duration::ZERO } else { timeout };
+        if !idle_timeout_reached(idle_since, idle_reasons, &id, reason, now, delay) {
             continue;
         }
-        if let Err(reason) = stop_if_idle(state, &worker, &path, &id, &db, Unload::Automatic { keep_open: false }).await
-        {
+        if let Err(reason) = stop_if_idle(state, &worker, &path, &id, &db, mode).await {
             record_idle_defer(idle_reasons, &id, &reason);
             continue;
         }
@@ -405,30 +410,6 @@ pub(crate) async fn unload_manual(state: &ServerState, id: &JsString, worker: &S
     stop_if_idle(state, worker, &path, id, &db, Unload::Manual).await
 }
 
-pub(super) async fn release_scheduled(
-    state: &ServerState,
-    db: &JsString,
-    row: &crate::core::session_control_db::ScheduledResume,
-) {
-    let id = &row.session_id;
-    let Some(worker) = find_worker(state, id) else { return };
-    {
-        let worker = worker.lock().expect("worker lock");
-        if worker.session_path.as_ref() != Some(&row.session_path)
-            || worker_blocker(&worker, Unload::Scheduled).is_some()
-        {
-            return;
-        }
-    }
-    match stop_if_idle(state, &worker, &row.session_path, id, db, Unload::Scheduled).await {
-        Ok(()) => (state.publish_updates)(),
-        Err(reason) => eprintln!(
-            "pi server: scheduled unload deferred for {}: {reason}",
-            encode_node_utf8(id)
-        ),
-    }
-}
-
 async fn stop_if_idle(
     state: &ServerState,
     worker: &SharedWorker,
@@ -578,7 +559,7 @@ fn resumable_cwd(id: &JsString) -> Result<JsString, JsString> {
     Ok(row.cwd)
 }
 
-fn main_metadata(
+pub(super) fn main_metadata(
     db: &JsString,
     id: &JsString,
 ) -> Result<Option<crate::core::session_control_db::SessionMetadata>, JsString> {
