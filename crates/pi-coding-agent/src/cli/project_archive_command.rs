@@ -111,7 +111,7 @@ fn read_persisted_metadata(db: &JsString, command: &ProjectArchiveCommand) -> Re
         Some(metadata) => (Some(metadata), None),
         None => (None, None),
     };
-    let compressed_archived = compressed.filter(|metadata| is_archived(metadata));
+    let compressed_archived = compressed.filter(is_archived);
     if legacy_archived.is_some() && compressed_archived.is_some() {
         return Err(ambiguous_metadata_error());
     }

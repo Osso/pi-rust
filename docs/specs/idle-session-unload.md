@@ -14,9 +14,9 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 - [x] A test-only environment variable `PI_SERVER_IDLE_UNLOAD_MS` overrides the idle timeout in milliseconds; the default is 300000.
 
 ### Manual unload and explicit stop
-- [ ] `unload_session {sessionId, runtimeInstanceId}` unloads a server-owned main session without waiting for the idle timer. Apply the automatic idle blockers, including deliverable mail, except that attached clients and Keep open do not block a manual request. Do not change the saved Keep open setting.
-- [ ] On success, return `{session}` with `status: "ended"` and `unloaded: true`, and publish the updated summary. The session has the same wake behavior as an automatically unloaded session. Return `busy` if an idle blocker remains and `stale_runtime` if the runtime ID does not match or the runtime changes before unload.
-- [ ] `stop_session {sessionId}` explicitly stops an unloaded session. Clear `unloaded` and return the ended summary without starting a worker; messages no longer wake it. Stopping a running session still requires its matching `runtimeInstanceId`.
+- [x] `unload_session {sessionId, runtimeInstanceId}` unloads a server-owned main session without waiting for the idle timer. Apply the automatic idle blockers, including deliverable mail, except that attached clients and Keep open do not block a manual request. Do not change the saved Keep open setting.
+- [x] On success, return `{session}` with `status: "ended"` and `unloaded: true`, and publish the updated summary. The session has the same wake behavior as an automatically unloaded session. Return `busy` if an idle blocker remains and `stale_runtime` if the runtime ID does not match or the runtime changes before unload.
+- [x] `stop_session {sessionId}` explicitly stops an unloaded session. Clear `unloaded` and return the ended summary without starting a worker; messages no longer wake it. Stopping a running session still requires its matching `runtimeInstanceId`.
 
 ### Keep-open setting
 - [x] `keep_open` uses the shared per-session capability storage table `session_keep_open (session_path PRIMARY KEY, session_id, updated_at)`: a row means on, disabling deletes the row. It is additive and does not bump the schema version. Identity, relocation, removal, sub-agent, fork and managed-project rules match the other capability tables.
