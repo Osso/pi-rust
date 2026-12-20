@@ -91,6 +91,35 @@ async fn assert_restarted(client: &mut Client, original_runtime: &Value) {
 }
 
 #[tokio::test]
+async fn managed_scheduled_resume_rejects_target_and_invalid_replacements() {
+    use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut client) = restore_busy_project_with_idle_timeout(&fixture, "300000").await;
+    let attach = json!({"id":"attach","type":"attach_session","sessionId":ID,"mode":"control"});
+    let project = daemon_data(daemon_request(&mut client, attach).await)["session"].clone();
+    let future = "2099-03-05T15:03:10Z";
+    let command =
+        |payload: Value| json!({"type":"get_messages","probe":{"method":"schedule_resume","payload":payload}});
+    let valid = command(json!({"at":future,"prompt":PROMPT}));
+    let result = daemon_rpc(&mut client, &project, valid).await;
+    assert_eq!(result["response"]["data"]["success"], true, "{result}");
+    let original = list_scheduled_resumes(&fixture.db()).unwrap();
+    assert_eq!(original.len(), 1);
+    for payload in [
+        json!({"at":future,"prompt":"new","sessionId":"other"}),
+        json!({"at":future,"prompt":"  "}),
+        json!({"at":"2099-03-05T15:03:10","prompt":"no zone"}),
+        json!({"at":"2000-03-05T15:03:10Z","prompt":"past"}),
+    ] {
+        let result = daemon_rpc(&mut client, &project, command(payload)).await;
+        assert_eq!(result["response"]["data"]["success"], false, "{result}");
+        assert_eq!(list_scheduled_resumes(&fixture.db()).unwrap(), original);
+    }
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn managed_scheduled_resume_delivers_once_after_unload() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client, original_runtime, deadline) = schedule_and_unload(&fixture).await;
