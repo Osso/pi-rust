@@ -379,11 +379,7 @@ fn register_session_goal_handlers(
         };
         Box::pin(async move {
             if let Ok(session) = ctx.session_manager() {
-                let session_id = session.get_session_id();
-                if !is_goal_retry && event.source != InputSource::Rpc {
-                    crate::core::extensions::types::cancel_worker_resume_schedule(&session_id).await?;
-                }
-                clear(&session_id);
+                clear(&session.get_session_id());
             }
             evidence.append_input(&event, &ctx)?;
             Ok(None)
@@ -521,14 +517,13 @@ fn register_goal_agent_end(
                 return Ok(None);
             }
             let select_goal = idle_goal_selector(&ctx, &event, &runtime);
-            let agent_end_ctx = ctx.clone();
             runtime
                 .goal_work
                 .run_ending(
                     &ctx,
                     run_scheduled_goal_agent_end(ScheduledGoalAgentEndOptions {
                         event,
-                        ctx: agent_end_ctx,
+                        ctx: ctx.clone(),
                         review_goal,
                         scheduler: runtime.scheduler.clone(),
                         empty_response_scheduler: runtime.empty_response_scheduler.clone(),
