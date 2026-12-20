@@ -43,9 +43,24 @@ fn response_serialization_is_stable() {
 }
 
 #[test]
-fn standing_policy_requires_active_agent_evidence() {
+fn standing_policy_requires_goal_outcome_evidence() {
     assert!(SUPERVISOR_REQUEST_POLICY.starts_with("# Supervisor requests\n"));
-    assert!(SUPERVISOR_REQUEST_POLICY.contains("payload.activeAgents lists the session's running child agents; when it and payload.activeAgentsError are absent, no child agent is running. A claim of waiting on an agent is evidence only when that agent is listed there."));
+    let (_, goal_reviews) = SUPERVISOR_REQUEST_POLICY
+        .split_once("## Goal idle and completion reviews\n")
+        .unwrap();
+    let (goal_reviews, _) = goal_reviews.split_once("\n## Questions\n").unwrap();
+    for rule in [
+        "A dispatch, acknowledgement, or request for user testing does not prove the requested downstream outcome.",
+        "If the user authorized dispatch only, verify the dispatch without requiring a downstream outcome.",
+        "Do not ask the user to verify an outcome the requesting session can verify.",
+        "Do not use wait while other authorized goal work can proceed without that result; use continue.",
+        "payload.activeAgents lists the session's running child agents; when it and payload.activeAgentsError are absent, no child agent is running.",
+        "A claim of waiting on a child agent is evidence only when that child is listed there.",
+        "For cross-session work, require separate evidence that a result is pending; do not use payload.activeAgents to judge that claim.",
+        "Use pause only when a step requires user action or input that the session cannot supply and no independent authorized goal work can proceed.",
+    ] {
+        assert!(goal_reviews.contains(rule), "Missing goal review rule: {rule}");
+    }
 }
 
 fn request(kind: SupervisorRequestKind) -> SupervisorRequest {

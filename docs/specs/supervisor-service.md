@@ -11,7 +11,10 @@ This contract covers request policy, prompt construction, response parsing, and 
 
 ### Request policy and prompt
 - [x] Review goals only at idle and completion. The Supervisor cannot set or rewrite an objective.
-- [x] Expose the standing policy for injection into the configured Supervisor session's system prompt, including the active-child-agent evidence rule: claims about waiting agents must match `payload.activeAgents`.
+- [x] Expose the standing policy for injection into the configured Supervisor session's system prompt.
+  - Require evidence of the requested outcome before completion. Dispatch, acknowledgement, and requests for user testing do not establish that outcome. For dispatch-only scope, verify only the dispatch.
+  - Continue independent authorized work. Wait only for a pending result or recheckable condition that blocks all remaining work. Pause only for action or input that only the user can supply and that blocks all remaining work. Do not leave verification to the user when the requesting session can do it.
+  - Use `payload.activeAgents` to verify claims about waiting for running child agents. Require separate evidence of pending cross-session results.
 - [x] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in order as two-space JSON. Do not repeat the standing policy in each request message.
 
 ### Stateless instruction review
@@ -33,7 +36,7 @@ This contract covers request policy, prompt construction, response parsing, and 
 ## Tests asserting this spec
 - `crates/pi-coding-agent/tests/supervisor_service.rs::response_serialization_is_stable` — native response serialization.
 - `crates/pi-coding-agent/tests/lossless_control_response_parsers.rs::supervisor_response_carriers_preserve_literal_unpaired_units` — advisory response parsing.
-- `crates/pi-coding-agent/tests/supervisor_service.rs::standing_policy_requires_active_agent_evidence` — standing policy includes the active-agent evidence rule.
+- `crates/pi-coding-agent/tests/supervisor_service.rs::standing_policy_requires_goal_outcome_evidence` — standing policy covers downstream evidence, dispatch-only scope, independent work, user-only blockers, and evidence for child agents and cross-session work.
 - `crates/pi-coding-agent/tests/supervisor_service.rs::request_prompts_specify_each_response_shape_and_ordered_envelope` — exact request prompt for all five kinds.
 - `crates/pi-coding-agent/tests/supervisor_service.rs::instruction_review_accepts_only_exact_uppercase_tokens` — valid and invalid classification inputs.
 - `crates/pi-coding-agent/tests/supervisor_service.rs::instruction_review_feedback_preserves_reason_order_and_text` — exact reasons and feedback.

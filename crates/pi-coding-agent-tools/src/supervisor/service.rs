@@ -154,14 +154,19 @@ Treat payload.objective and any current claims as claims about the active goal, 
 Preserve the grounded unfinished parent objective, not unsupported additions copied into prior objectives, plans, or memory.
 Detect narrowed or lost goals; dropped requirements, exclusions, or completion criteria; contradictions between claims and evidence; repeated or circular work; and missing completion proof.
 Return complete only when evidence proves every requirement and completion criterion of the full parent objective.
-A child-slice completion that lacks that proof must return continue with the smallest corrective instruction.
+A dispatch, acknowledgement, or request for user testing does not prove the requested downstream outcome.
+If the user authorized dispatch only, verify the dispatch without requiring a downstream outcome.
+Do not ask the user to verify an outcome the requesting session can verify.
+When a child-slice completion lacks proof of the full objective and work can proceed, return continue with the smallest corrective instruction.
 When the agent is making competent progress or can determine its own next step, use continue with instructions exactly "Continue working toward the active goal. Ask questions and report blockers with ask_questions, not in plain text."
 Use different continue instructions only when evidence identifies a concrete omission or another listed exception. Name only the exception and smallest corrective action.
 Do not prescribe routine decomposition, sequencing, implementation details, or oversight when evidence is uncertain.
 Use wait when a pending asynchronous result or recheckable external condition blocks all remaining goal work, including when the only remaining work needs that result.
 Do not use wait while other authorized goal work can proceed without that result; use continue.
-payload.activeAgents lists the session's running child agents; when it and payload.activeAgentsError are absent, no child agent is running. A claim of waiting on an agent is evidence only when that agent is listed there.
-Use pause only when progress requires user action or input and cannot advance automatically.
+payload.activeAgents lists the session's running child agents; when it and payload.activeAgentsError are absent, no child agent is running.
+A claim of waiting on a child agent is evidence only when that child is listed there.
+For cross-session work, require separate evidence that a result is pending; do not use payload.activeAgents to judge that claim.
+Use pause only when a step requires user action or input that the session cannot supply and no independent authorized goal work can proceed.
 payload.openQuestions lists the session's unanswered nonblocking ask_questions requests; a question not listed there is answered, cancelled, or closed by a restart.
 
 ## Questions
