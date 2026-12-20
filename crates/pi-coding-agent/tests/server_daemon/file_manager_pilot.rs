@@ -1701,6 +1701,17 @@ fn assert_saved_archive_state(fixture: &RealDaemonFixture, id: &str, archived: b
     assert_eq!(saved.get("archived"), archived.then_some(&Value::Bool(true)));
 }
 
+async fn assert_archive_rejects_wake(fixture: &RealDaemonFixture, client: &mut Client, id: &str) {
+    let calls = || std::fs::read_to_string(fixture.path("calls")).unwrap();
+    let before = calls();
+    let request = json!({"id":"wake","type":"send_session_message","sessionId":id,"message":"must not wake"});
+    let wake = tokio::time::timeout(Duration::from_secs(10), daemon_request(client, request))
+        .await
+        .expect("archived wake request finishes");
+    assert_eq!(wake["error"]["code"], "not_managed", "{wake}");
+    assert_eq!(calls(), before);
+}
+
 #[tokio::test]
 async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
     use pi_coding_agent::core::session_control_db::{ReleasePermission, list_idle_unloaded_session_paths};
@@ -1754,21 +1765,7 @@ async fn managed_archive_unloaded_round_trip_hides_restart_and_wake() {
             .iter()
             .any(|row| row["sessionId"] == id)
     );
-    let calls_before_wake = std::fs::read_to_string(fixture.path("calls")).unwrap().lines().count();
-    let wake = tokio::time::timeout(
-        Duration::from_secs(10),
-        daemon_request(
-            &mut client,
-            json!({"id":"wake","type":"send_session_message","sessionId":id,"message":"must not wake"}),
-        ),
-    )
-    .await
-    .expect("archived wake request finishes");
-    assert_eq!(wake["success"], false, "{wake}");
-    assert_eq!(
-        std::fs::read_to_string(fixture.path("calls")).unwrap().lines().count(),
-        calls_before_wake
-    );
+    assert_archive_rejects_wake(&fixture, &mut client, &id).await;
 
     let reply = daemon_request(
         &mut client,
