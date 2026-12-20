@@ -95,6 +95,8 @@ async fn managed_scheduled_resume_rejects_target_and_invalid_replacements() {
     use pi_coding_agent::core::session_control_db::list_scheduled_resumes;
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = restore_busy_project_with_idle_timeout(&fixture, "300000").await;
+    std::fs::write(fixture.path("loop-active"), "").unwrap();
+    std::fs::write(fixture.path("settle"), "").unwrap();
     let attach = json!({"id":"attach","type":"attach_session","sessionId":ID,"mode":"control"});
     let project = daemon_data(daemon_request(&mut client, attach).await)["session"].clone();
     let future = "2099-03-05T15:03:10Z";
