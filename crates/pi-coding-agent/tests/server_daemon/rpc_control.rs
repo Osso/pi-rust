@@ -239,6 +239,44 @@ pub(super) async fn daemon_rpc(
     )
 }
 
+#[tokio::test]
+async fn unselected_turn_publishes_final_result_without_an_attachment() {
+    use serde_json::json;
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_daemon_session(&fixture, &mut client).await;
+    let id = &session["sessionId"];
+    daemon_data(daemon_request(&mut client, json!({"id":"subscribe","type":"list_sessions"})).await);
+    for expected in ["completed", "error"] {
+        let prompt = json!({"id":"send","type":"send_session_message","sessionId":id,"message":"Run the check"});
+        daemon_data(daemon_request(&mut client, prompt).await);
+        let (mut stream, _) = provider.request().await;
+        if expected == "completed" {
+            reply_with_tool(stream, "done", "end_turn", json!({"reason":"done"}), Some("Checked.")).await;
+        } else {
+            let body = r#"{"error":{"message":"Invalid request"}}"#;
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+        let event = daemon_event(&mut client, |frame| {
+            frame["type"] == "session_updated"
+                && frame["session"]["sessionId"] == *id
+                && frame["session"]["turn"]["outcome"].is_string()
+        });
+        let update = tokio::time::timeout(Duration::from_secs(12), event)
+            .await
+            .expect("settled update");
+        assert_eq!(update["session"]["turn"]["busy"], false);
+        assert_eq!(update["session"]["turn"]["outcome"], expected);
+    }
+    drop(client);
+    fixture.stop(&mut server).await;
+}
+
 pub(super) struct MockProvider {
     pub(super) listener: tokio::net::TcpListener,
 }
