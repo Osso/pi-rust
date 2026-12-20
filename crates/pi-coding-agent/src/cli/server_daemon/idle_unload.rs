@@ -246,15 +246,6 @@ async fn unload_idle_sessions(
         if !idle_timeout_reached(idle_since, idle_reasons, &id, reason, now, timeout) {
             continue;
         }
-        // Never hold the daemon-wide activity lock while waiting on a worker RPC.
-        if let Err(reason) = check_worker_loop(&worker).await {
-            record_idle_defer(idle_reasons, &id, &reason);
-            continue;
-        }
-        let _guard = WAKE_LOCK.lock().await;
-        if find_worker(state, &id).is_none_or(|current| !Arc::ptr_eq(&current, &worker)) {
-            continue;
-        }
         if let Err(reason) = stop_if_idle(state, &worker, &path, &id, &db, false).await {
             record_idle_defer(idle_reasons, &id, &reason);
             continue;
@@ -405,11 +396,6 @@ pub(crate) async fn unload_manual(state: &ServerState, id: &JsString, worker: &S
         }
         row.session_path.clone().ok_or("worker_not_ready")?
     };
-    check_worker_loop(worker).await?;
-    let _activity = lock_session_activity().await;
-    if !find_worker(state, id).is_some_and(|current| Arc::ptr_eq(&current, worker)) {
-        return Err("stale_runtime".to_owned());
-    }
     let db = control_db_path().map_err(|error| error.to_string())?;
     stop_if_idle(state, worker, &path, id, &db, true).await
 }
@@ -422,6 +408,12 @@ async fn stop_if_idle(
     db: &JsString,
     manual: bool,
 ) -> Result<(), String> {
+    // Never hold the daemon-wide activity lock while waiting on a worker RPC.
+    check_worker_loop(worker).await?;
+    let _activity = lock_session_activity().await;
+    if !find_worker(state, id).is_some_and(|current| Arc::ptr_eq(&current, worker)) {
+        return Err("stale_runtime".to_owned());
+    }
     still_idle(worker, path, id, db, manual)?;
     write_session_stop_reason(db, path, id, SESSION_STOP_REASON_IDLE_UNLOAD)
         .map_err(|error| format!("recording idle unload: {error}"))?;

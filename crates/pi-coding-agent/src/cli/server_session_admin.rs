@@ -149,7 +149,6 @@ fn worker_rename_command(name: Option<&JsString>) -> JsObject {
     command
 }
 
-#[derive(Clone)]
 struct ManagedArchiveTarget {
     id: JsString,
     project: String,
@@ -280,6 +279,24 @@ fn clear_managed_markers(control_db: &JsString, target: &ManagedArchiveTarget) -
     }
 }
 
+async fn archive_managed(db: &JsString, target: &ManagedArchiveTarget) -> Result<(), JsString> {
+    run_managed_archive_helper(target, "archive").await?;
+    if let Err(error) = set_project_archived(&target.id, &target.path, true) {
+        return Err(match run_managed_archive_helper(target, "restore").await {
+            Ok(()) => js_format!("{}; the helper restore rolled back the archive", error),
+            Err(recovery) => js_format!("{}; helper rollback also failed: {}", error, recovery),
+        });
+    }
+    clear_managed_markers(db, target)
+        .map_err(|error| js_format!("Session archived, but its markers could not be cleared: {}", error))
+}
+
+async fn restore_managed(db: &JsString, target: &ManagedArchiveTarget) -> Result<(), JsString> {
+    run_managed_archive_helper(target, "restore").await?;
+    clear_managed_markers(db, target)?;
+    set_project_archived(&target.id, &target.path, false)
+}
+
 /// Archives an ended session and removes it from the active session inventory.
 pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<(), JsString> {
     let _activity = crate::cli::server_daemon::lock_session_activity().await;
@@ -296,46 +313,22 @@ pub async fn handle_archive_session(context: &mut CommandContext<'_>) -> Result<
         .and_then(JsValue::as_string)
         .cloned()
         .expect("admin session has a path");
-    if session.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended")) {
+    if session.get("status").and_then(JsValue::as_string) != Some(&JsString::from("ended"))
+        || super::server_command_handlers::find_worker(context.state, &session_id).is_some()
+    {
         context.fail("running", "Stop the session before archiving it");
         return Ok(());
     }
 
     let control_db = control_db_path().map_err(|error| error.message().clone())?;
-    let target = managed_target_for_session(&session);
-    if session.contains_key("projectId") && target.is_none() {
-        context.fail("not_found", "Session is not a valid managed session");
-        return Ok(());
-    }
-    if let Some(target) = target {
-        if context
-            .state
-            .workers
-            .lock()
-            .expect("server worker map lock")
-            .contains_key(&target.id)
-        {
-            context.fail("running", "Stop the session before archiving it");
+    if session.contains_key("projectId") {
+        let Some(target) = managed_target_for_session(&session) else {
+            context.fail("not_found", "Session is not a valid managed session");
             return Ok(());
-        }
-        if let Err(error) = run_managed_archive_helper(&target, "archive").await {
-            context.fail("archive_failed", error);
-            return Ok(());
-        }
-        if let Err(error) = set_project_archived(&target.id, &target.path, true) {
-            let message = match run_managed_archive_helper(&target, "restore").await {
-                Ok(()) => js_format!("{}; the helper restore rolled back the archive", error),
-                Err(recovery) => js_format!("{}; helper rollback also failed: {}", error, recovery),
-            };
-            context.fail("archive_failed", message);
-            return Ok(());
-        }
-        if let Err(error) = clear_managed_markers(&control_db, &target) {
+        };
+        if let Err(error) = archive_managed(&control_db, &target).await {
             context.publish_updates();
-            context.fail(
-                "archive_failed",
-                js_format!("Session archived, but its markers could not be cleared: {}", error),
-            );
+            context.fail("archive_failed", error);
             return Ok(());
         }
     } else {
@@ -495,25 +488,11 @@ pub async fn handle_unarchive_session(context: &mut CommandContext<'_>) -> Resul
             context.fail("not_found", "No archived session has this ID");
             return Ok(());
         };
-        if context
-            .state
-            .workers
-            .lock()
-            .expect("server worker map lock")
-            .contains_key(&target.id)
-        {
+        if super::server_command_handlers::find_worker(context.state, &target.id).is_some() {
             context.fail("running", "Stop the session before changing its archive state");
             return Ok(());
         }
-        if let Err(error) = run_managed_archive_helper(&target, "restore").await {
-            context.fail("unarchive_failed", error);
-            return Ok(());
-        }
-        if let Err(error) = clear_managed_markers(&control_db, &target) {
-            context.fail("unarchive_failed", error);
-            return Ok(());
-        }
-        if let Err(error) = set_project_archived(&target.id, &target.path, false) {
+        if let Err(error) = restore_managed(&control_db, &target).await {
             context.fail("unarchive_failed", error);
             return Ok(());
         }
