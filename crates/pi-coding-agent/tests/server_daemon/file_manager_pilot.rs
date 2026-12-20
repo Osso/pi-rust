@@ -427,16 +427,12 @@ async fn block_project_rpc(fixture: &RealDaemonFixture, project: &Value) -> (Cli
     (blocker, blocked)
 }
 
-const DEPLOYMENT_ALLOWLIST: &str = "deploy-enabled";
-
 fn deployment_fixture() -> RealDaemonFixture {
     let fixture = RealDaemonFixture::new();
     fixture.set_server_settings(json!({"fileManagerPilot":true}));
-    // A regular file created by this test, with one exact project ID per line.
-    std::fs::write(fixture.path(DEPLOYMENT_ALLOWLIST), "demo-tools\nfile-manager\n").unwrap();
     std::fs::write(
         fixture.path("projects"),
-        "file-manager 42001 /home/osso/file-manager\ndemo 42002 /home/osso/demo\ndemo-tools 42003 /home/osso/demo-tools\n",
+        "file-manager 42001 /home/osso/file-manager\ndemo-tools 42003 /home/osso/demo-tools\n",
     )
     .unwrap();
     std::fs::create_dir(fixture.path("cgroup-seam")).unwrap();
@@ -446,7 +442,6 @@ fn deployment_fixture() -> RealDaemonFixture {
 async fn start_deployment_daemon(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
     let mut command = fixture.server_command();
     command
-        .env("PI_PROJECT_DEPLOY_ENABLED_FILE", fixture.path(DEPLOYMENT_ALLOWLIST))
         .env("PI_PROJECTS_MAPPING", fixture.path("projects"))
         .env("PI_PROJECT_SCOPE_CGROUP_ROOT", fixture.path("cgroup-seam"))
         .env(
@@ -661,7 +656,7 @@ async fn managed_deployments_renew_live_scope_and_release_on_stop() {
         [grant.clone(), grant, json!([scope, "deploy-off"])]
     );
     assert_allowed_deployments(&mut client, &[&session]).await;
-    std::fs::remove_file(fixture.path(DEPLOYMENT_ALLOWLIST)).unwrap();
+    std::fs::remove_file(fixture.path("projects")).unwrap();
     let rows = listed(&mut client).await;
     let saved = deployment_session_row(&rows, &session);
     assert_eq!(saved.get("deployEligible"), None);

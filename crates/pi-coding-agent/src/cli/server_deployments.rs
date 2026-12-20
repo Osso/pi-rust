@@ -5,7 +5,6 @@ use crate::core::session_control_db::{ControlDbError, ReleasePermission};
 use pi_js_compat::js_json;
 use pi_js_compat::js_json::{JsObject, JsString, JsValue};
 use std::collections::HashSet;
-use std::os::unix::fs::MetadataExt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -29,30 +28,8 @@ impl Lease {
     }
 }
 
-fn read_enrollment() -> Option<HashSet<String>> {
-    use std::io::Read;
-    let override_path = std::env::var_os("PI_PROJECT_DEPLOY_ENABLED_FILE");
-    let path = override_path
-        .as_deref()
-        .unwrap_or_else(|| std::ffi::OsStr::new("/etc/pi-projects/deploy-enabled"));
-    let mut file = std::fs::File::open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.is_file() || meta.mode() & 0o022 != 0 || (override_path.is_none() && meta.uid() != 0) {
-        return None;
-    }
-    let mut text = String::new();
-    file.read_to_string(&mut text).ok()?;
+fn read_registered_projects() -> Option<HashSet<String>> {
     let mapping = read_projects_mapping().ok()?;
-    enrolled_projects(&text, &mapping)
-}
-
-fn enrolled_projects(text: &str, mapping: &str) -> Option<HashSet<String>> {
-    let mut projects = HashSet::new();
-    for id in text.lines() {
-        if !valid_project_id(id) || !projects.insert(id.to_owned()) {
-            return None;
-        }
-    }
     let mut registered = HashSet::new();
     let mut owners = HashSet::new();
     for row in mapping
@@ -63,16 +40,15 @@ fn enrolled_projects(text: &str, mapping: &str) -> Option<HashSet<String>> {
         let id = fields.next()?;
         let uid = fields.next()?.parse::<u32>().ok()?;
         let root = fields.next()?;
-        if !valid_project_id(id) || !root.starts_with('/') || !registered.insert(id) || !owners.insert(uid) {
+        if !valid_project_id(id) || !root.starts_with('/') || !registered.insert(id.to_owned()) || !owners.insert(uid) {
             return None;
         }
     }
-    projects.retain(|project| registered.contains(project.as_str()));
-    Some(projects)
+    Some(registered)
 }
 
 pub(super) fn mark_permissions(summaries: &mut [JsObject]) -> Result<(), ControlDbError> {
-    let enrolled = read_enrollment().unwrap_or_default();
+    let registered = read_registered_projects().unwrap_or_default();
     let db = control_db_path()?;
     let deployments = ReleasePermission::Deployments.list(&db)?;
     let journal = ReleasePermission::Journal.list(&db)?;
@@ -80,7 +56,7 @@ pub(super) fn mark_permissions(summaries: &mut [JsObject]) -> Result<(), Control
         let Some(target) = Target::from_summary(summary) else {
             continue;
         };
-        if enrolled.contains(&target.project) {
+        if registered.contains(&target.project) {
             summary.insert("deployEligible".into(), JsValue::Bool(true));
         }
         for (field, rows) in [("allowDeployments", &deployments), ("journalAccess", &journal)] {
@@ -125,7 +101,7 @@ impl Target {
     }
 
     fn eligible(&self) -> bool {
-        read_enrollment().is_some_and(|projects| projects.contains(&self.project))
+        read_registered_projects().is_some_and(|projects| projects.contains(&self.project))
     }
 
     fn read_choice(&self, db: &JsString, permission: ReleasePermission) -> Result<bool, JsString> {
@@ -237,7 +213,7 @@ async fn set_permission(context: &CommandContext<'_>, permission: ReleasePermiss
     let Some(target) = Target::from_summary(&summary).filter(|t| !enabled || t.eligible()) else {
         context.fail(
             "not_allowed",
-            "Release Manager access requires an enrolled managed project main",
+            "Release Manager access requires a registered managed project main",
         );
         return Ok(());
     };

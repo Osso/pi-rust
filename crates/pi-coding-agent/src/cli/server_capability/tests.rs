@@ -107,7 +107,6 @@ fn register_fixture_worker(state: &ServerState, id: &str, pid: u32, project: boo
 }
 
 const ARGUMENT_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-const DEPLOY_ENABLED_FILE: &str = "PI_PROJECT_DEPLOY_ENABLED_FILE";
 
 #[tokio::test]
 async fn missing_broker_keeps_capability_socket_available_with_explicit_errors() {
@@ -203,7 +202,6 @@ fn run_with_project_mapping() -> bool {
             .args(["--exact", std::thread::current().name().unwrap()])
             .env(CHILD, "1")
             .env("PI_PROJECTS_MAPPING", dir.path().join("projects"))
-            .env(DEPLOY_ENABLED_FILE, dir.path().join("deploy-enabled"))
             .output()
             .unwrap();
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -229,7 +227,6 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
     let host = fixture(true);
     assert_eq!(sign(&host, "deploy", op.clone()).await["code"], "not_allowed");
     let peer = fixture_for(true, true);
-    std::fs::write(std::env::var_os(DEPLOY_ENABLED_FILE).unwrap(), "alpha\n").unwrap();
     for rows in [
         format!("beta {uid} /beta\n"),
         format!("alpha {uid} /alpha\nbeta {uid} /beta\n"),
@@ -239,7 +236,8 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
         assert_eq!(denied["code"], "unknown_session");
         assert!(denied.get("token").is_none());
     }
-    std::fs::write(&mapping, format!("alpha {uid} /unrelated\n")).unwrap();
+    let registered = format!("alpha {uid} /unrelated\n");
+    std::fs::write(&mapping, &registered).unwrap();
     let frame = json!({"type":"sign","verifier":"deploy","op":op,"projectId":"beta"});
     let denied = super::super::server_capability_cli::call(&peer.name, &frame)
         .await
@@ -316,12 +314,16 @@ async fn deploy_signs_only_for_a_unique_managed_peer_and_rejects_claimed_identit
     journal.write(&peer.db, &root_path, &root, "alpha", false).unwrap();
     assert_deploy_denied(request_logs().await, "journal revoked with deployments still enabled");
     assert_eq!(request_deploy().await["status"], "ok");
-    let registry = std::env::var_os(DEPLOY_ENABLED_FILE).unwrap();
-    for invalid in ["beta\n", "alpha\nwrong project\n"] {
-        std::fs::write(&registry, invalid).unwrap();
-        assert_deploy_denied(request_deploy().await, "project enrollment must still be valid");
+    let other = uid.wrapping_add(1);
+    for invalid in [
+        format!("alpha {other} /duplicate"),
+        format!("beta {other} /beta\ngamma {other} /gamma"),
+        format!("beta {other} relative"),
+    ] {
+        std::fs::write(&mapping, format!("{registered}{invalid}\n")).unwrap();
+        assert_deploy_denied(request_deploy().await, "project registry must still be valid");
     }
-    std::fs::write(&registry, "alpha\n").unwrap();
+    std::fs::write(&mapping, registered).unwrap();
     deployments.write(&peer.db, &root_path, &root, "alpha", false).unwrap();
     assert_deploy_denied(request_deploy().await, "revoking permission stops new tokens");
     assert_deploy_denied(request_logs().await, "LAN alone cannot grant journal access");
