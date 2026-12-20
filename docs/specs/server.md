@@ -63,7 +63,7 @@ See [Pi server device listener](server-device-listener.md) for signed HTTP acces
 - [x] Tool-owner stop finishes before daemon shutdown.
   `server_daemon::crash_restart::native_gap_tool_owner_stop_finishes_before_daemon_shutdown`.
 - [x] For managed project sessions, `list_sessions` uses the name from the worker's `get_state.sessionName` and `session_info_changed` events, including clears. Stopped rows use the last saved name. On resume, use the private session name, not the saved host label. Test: `managed_listing_tracks_worker_name_changes_and_private_resume_state`.
-- [x] `rename_session` on a saved, unloaded session updates the owning store without waking the session. For managed sessions, use the saved project, session ID and path to set or clear the private name, then update the host listing. Report `rename_failed` if the helper or listing update fails. Preserve the unloaded state across daemon restart and use the new name on resume. Tests: `unloaded_rename_managed_updates_private_name_and_saved_listing`, `unloaded_rename_ordinary_persists_until_resume`.
+- [x] `rename_session` on a saved, unloaded session updates the owning store without waking the session or clearing its `unloaded` marker. For managed sessions, use the saved project, session ID and path to set or clear the private name, then update the host listing and publish `session_updated`. Report `rename_failed` if the helper or listing update fails. If the listing update fails after the helper succeeds, report that the private name was saved. Preserve the unloaded state across daemon restart and use the new name on resume. Tests: `unloaded_rename_managed_updates_private_name_and_saved_listing`, `unloaded_rename_ordinary_persists_until_resume`.
 - [x] Publish the same managed project name in `session_updated` and show the last saved name in idle-unloaded rows. Tests: `managed_listing_tracks_worker_name_changes_and_private_resume_state`, `idle_project_session_unloads_without_host_metadata_and_wakes`.
 - [x] Record owned sessions and cwd in `server-sessions.json`. For project files, forgetting a record removes it from automatic restore by marking it `stopped`, retaining its file, name and directory for manual resume. For ordinary sessions, reopen those still ended on server startup, continue interrupted turns, and forget sessions explicitly stopped or that exit normally. Invalid owned-session files warn and act as empty until the next change.
 - [x] Before continuing a session restored on server startup or restarted after a worker crash, append one `custom` entry with `customType: "server_restart"` and `data.reason` of `server` or `crash`, respectively. The TUI and Desktop show “Pi server restarted this session”, with “ after a worker crash” for `crash`. This entry is not a turn and never enters model context. Manual resumes and project moves do not add it.
@@ -291,6 +291,7 @@ All five commands accept optional `hostId` and use the ordinary hub routing and 
 - `crates/pi-coding-agent/src/cli/server_question_utils.rs`: host selection, question-store access, and question summaries.
 - `crates/pi-coding-agent/src/cli/server_question_handlers.rs`: answer validation and delivery.
 - `crates/pi-coding-agent/src/cli/server_session_admin.rs`: session rename and archive commands.
+- `crates/pi-coding-agent/src/cli/project_archive_command.rs`: private project helper. `--project-archive rename <session-id> <absolute-original-jsonl-path> <name>` requires an exact persisted ID and path for an eligible, inactive main session and an existing regular transcript file. It rejects archived, resident, child and tool sessions. An empty name clears the private metadata name. The helper does not modify the transcript or start a worker.
 - `crates/pi-coding-agent/src/cli/server_deployments.rs` and `crates/pi-coding-agent/src/cli/server_deployments/leases.rs`: deployment eligibility, preference commands, summary fields, and worker-scope leases.
 - `crates/pi-coding-agent/src/cli/server_remote_grant_commands.rs`: local grant administration, issuance, acknowledgment, and managed-session storage.
 - `crates/pi-coding-agent-storage/src/core/server_remote_grants.rs`: shared held and issued grant store; `crates/pi-coding-agent/src/cli/server_remote_grants.rs` re-exports it.
@@ -308,6 +309,7 @@ All five commands accept optional `hostId` and use the ordinary hub routing and 
 - `crates/pi-coding-agent/tests/server_worker.rs`
 - `crates/pi-coding-agent/tests/bin/server_worker_lifecycle.rs`
 - `crates/pi-coding-agent/tests/server_daemon/hub_links.rs::hub_reports_machine_home_and_routes_directory_listing_to_spoke` and `hub_acknowledges_one_link_and_rejects_a_live_duplicate_host`
+- `crates/pi-coding-agent/tests/server_daemon/hub_links.rs::hub_renames_unloaded_spoke_session_and_resume_keeps_name` — routes rename to the spoke, checks `invalid_request`, `not_found` and `machine_offline`, and checks the saved name after spoke restart and on resume.
 - `crates/pi-coding-agent/tests/server_load.rs`
 - `crates/pi-coding-agent/tests/server_question_utils.rs`
 - `crates/pi-coding-agent/tests/server_worker.rs::turn_activity_delta_only_changes_on_busy_transitions`.
@@ -325,6 +327,7 @@ All five commands accept optional `hostId` and use the ordinary hub routing and 
 - `crates/pi-coding-agent/tests/server_remote/grant_command_native.rs::native_grant_recipient_requires_managed_session_and_valid_fields` — recipient validation and held-store state.
 - `crates/pi-coding-agent/tests/server_remote/grant_command_native.rs::native_grant_operator_waits_for_acknowledgement` — recipient storage and acknowledgment precede the empty operator response.
 - `crates/pi-coding-agent/tests/server_remote/grant_command_native.rs::native_grant_delivery_failure_rolls_back_only_new_record` — exact denial and preservation of preceding issuance.
+- `crates/pi-coding-agent/tests/project_archive.rs` — verifies private name set and clear without transcript changes or worker startup, and rejection of wrong IDs or paths, missing transcripts, and ineligible sessions.
 - `crates/pi-coding-agent/tests/server_daemon/session_admin.rs::native_gap_session_admin_updates_listing_and_disk` — list, rename, archive, delete and restore outputs and persisted state.
 - `crates/pi-coding-agent/tests/server_daemon/session_admin.rs::native_gap_session_command_invalid_requests_and_runtime_errors` — explicit session command errors for invalid inputs, missing/running sessions and stale runtime identity.
 
