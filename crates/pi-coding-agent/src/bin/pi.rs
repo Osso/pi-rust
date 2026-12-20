@@ -62,6 +62,12 @@ fn main() -> ExitCode {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--internal-worker-exec")) {
         return exec_rpc_worker();
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--project-archive")) {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if let Some(code) = pi_coding_agent::cli::run_project_archive_command(&args) {
+            return exit_code(code);
+        }
+    }
     #[cfg(unix)]
     if let Some(code) = pi_coding_agent::cli::server_daemon::run_internal_server_socket_bind_worker() {
         return exit_code(code);

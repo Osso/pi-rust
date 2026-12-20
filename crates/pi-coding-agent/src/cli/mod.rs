@@ -10,6 +10,7 @@ pub mod list_extensions;
 pub mod list_models;
 pub mod list_tools;
 pub mod login_command;
+mod project_archive_command;
 pub mod project_trust;
 pub mod questions_control;
 pub mod questions_list;
@@ -80,6 +81,7 @@ pub use login_command::{
     BrowserCliOpener, LoginCommandDependencies, LoginCommandOutcome, LoginIo, RunLoginCommandOptions, StdioLoginIo,
     handle_login_command, run_login_command,
 };
+pub use project_archive_command::run_project_archive_command;
 pub use project_trust::{CreateProjectTrustContextOptions, ProjectTrustStartupUi, create_project_trust_context};
 pub use questions_control::handle_questions_control;
 pub use questions_tui::handle_questions_command;
