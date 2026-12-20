@@ -2,14 +2,13 @@ use super::*;
 
 const FOLLOW_UP: &str = "Check the domain transfer status";
 
-async fn schedule(
-    fixture: &RealDaemonFixture,
+async fn request_schedule(
     client: &mut tokio::io::BufReader<UnixStream>,
     session: &serde_json::Value,
     provider: &MockProvider,
     at: jiff::Timestamp,
     goal: Option<&str>,
-) {
+) -> tokio::net::TcpStream {
     worker_rpc(client, session, json!({"type":"prompt","message":"Schedule the check"})).await;
     let (stream, context) = provider.request().await;
     assert!(
@@ -46,6 +45,18 @@ async fn schedule(
     let (stream, result) = provider.request().await;
     let last = result["messages"].as_array().unwrap().last().unwrap();
     assert!(last.to_string().contains("Scheduled"), "{last}");
+    stream
+}
+
+async fn schedule(
+    fixture: &RealDaemonFixture,
+    client: &mut tokio::io::BufReader<UnixStream>,
+    session: &serde_json::Value,
+    provider: &MockProvider,
+    at: jiff::Timestamp,
+    goal: Option<&str>,
+) {
+    let stream = request_schedule(client, session, provider, at, goal).await;
     reply_with_tool(
         stream,
         "end-schedule",
@@ -64,6 +75,45 @@ async fn schedule(
             );
         });
     assert_eq!(session_summary(client, id).await.unwrap()["unloaded"], true);
+}
+
+#[tokio::test]
+async fn scheduled_resume_yields_to_steering_mail_before_release() {
+    use pi_coding_agent::core::session_control_db::{enqueue_stored_runtime_mailbox_message, list_scheduled_resumes};
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let (mut server, mut client) = fixture.start().await;
+    let session = start_controlled_session(&fixture, &mut client).await;
+    let at = jiff::Timestamp::now() + Duration::from_secs(60);
+    let stream = request_schedule(&mut client, &session, &provider, at, None).await;
+    let mail = serde_json::from_value(json!({
+        "kind":"message","recipient":{"sessionId":session["sessionId"],"agentId":null},
+        "sender":{"sessionId":"sender","agentId":null},
+        "storeRef":{"sessionPath":"/sender.jsonl","messageId":"early"},
+        "message":{"id":"early","kind":"message","status":"pending","fromAgentId":"main","toAgentId":"main",
+            "body":"Check immediately instead","createdAt":pi_coding_agent::utils::iso_time::now_iso_string()}
+    }))
+    .unwrap();
+    enqueue_stored_runtime_mailbox_message(fixture.db(), &mail).unwrap();
+    reply_with_tool(stream, "status", "manage_goal", json!({"action":"status"}), None).await;
+    let (stream, context) = provider.request().await;
+    assert_eq!(
+        count_user_text(&context, "Check immediately instead"),
+        1,
+        "{}",
+        context["messages"]
+    );
+    assert!(list_scheduled_resumes(&fixture.db()).unwrap().is_empty());
+    reply_with_tool(
+        stream,
+        "finish",
+        "end_turn",
+        json!({"reason":"checked"}),
+        Some("Checked early."),
+    )
+    .await;
+    drop(client);
+    fixture.stop(&mut server).await;
 }
 
 #[tokio::test]
