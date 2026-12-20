@@ -507,6 +507,103 @@ async fn hub_reports_machine_home_and_routes_directory_listing_to_spoke() {
     stop_server(&mut hub_server, &hub.socket()).await;
 }
 
+#[tokio::test]
+async fn hub_renames_unloaded_spoke_session_and_resume_keeps_name() {
+    use serde_json::json;
+
+    let hub_host = "rename-hub";
+    let spoke_host = "rename-spoke";
+    let session_id = "unloaded-rename";
+    let new_name = "Renamed on the spoke";
+    let hub = RelayServerFixture::new();
+    let spoke = RealDaemonFixture::new();
+    spoke.seed_ended_session(session_id);
+    let runtime = format!("XDG_RUNTIME_DIR={}", hub.path("runtime").display());
+    let link = ["env", &runtime, env!("CARGO_BIN_EXE_pi"), "server", "--link"];
+    spoke.set_server_settings(json!({"hub":hub_host,"hubCommand":link}));
+    let spawn_spoke = || {
+        spoke
+            .server_command()
+            .env("PI_SERVER_HOST_ID", spoke_host)
+            .spawn()
+            .unwrap()
+    };
+    let machine_status = |status| {
+        move |event: &serde_json::Value| {
+            event["type"] == "machine_updated"
+                && event["machine"]["hostId"] == spoke_host
+                && event["machine"]["status"] == status
+        }
+    };
+    let mut hub_server = hub.start(hub_host, hub_host, None).await;
+    let stream = UnixStream::connect(hub.socket()).await.unwrap();
+    let mut dashboard = subscribe_hub_dashboard(stream).await;
+    let mut spoke_server = spawn_spoke();
+    daemon_event(&mut dashboard, machine_status("online")).await;
+
+    let list = json!({"id":"list","type":"list_sessions","hostId":spoke_host});
+    let before = daemon_data(daemon_request(&mut dashboard, list.clone()).await);
+    let session = &before["sessions"][0];
+    assert_eq!(session["sessionId"], session_id, "{before}");
+    assert_eq!(session["status"], "ended", "{session}");
+    assert!(session["name"].is_null(), "{session}");
+
+    let rename =
+        |id: &str, name| json!({"id":"rename","type":"rename_session","hostId":spoke_host,"sessionId":id,"name":name});
+    let reply = daemon_request(&mut dashboard, rename(session_id, json!(new_name))).await;
+    assert_eq!(reply["hostId"], spoke_host, "{reply}");
+    assert_eq!(daemon_data(reply), json!({"sessionId":session_id,"name":new_name}));
+
+    for (request, code, message) in [
+        (
+            rename(session_id, json!(42)),
+            "invalid_request",
+            "name must be a string",
+        ),
+        (
+            rename("missing", json!("Unused")),
+            "not_found",
+            "Session is not in the session directory",
+        ),
+    ] {
+        let reply = daemon_request(&mut dashboard, request).await;
+        assert_eq!(reply["hostId"], spoke_host, "{reply}");
+        assert_eq!(reply["success"], false, "{reply}");
+        assert_eq!(reply["error"], json!({"code":code,"message":message}), "{reply}");
+    }
+
+    spoke.stop(&mut spoke_server).await;
+    daemon_event(&mut dashboard, machine_status("offline")).await;
+    assert_session_command_errors(
+        &mut dashboard,
+        [(
+            rename(session_id, json!("Not sent")),
+            "machine_offline",
+            format!("Machine {spoke_host} is offline"),
+        )],
+    )
+    .await;
+    let mut spoke_server = spawn_spoke();
+    daemon_event(&mut dashboard, machine_status("online")).await;
+
+    // A host-targeted list reads the restarted spoke, not the hub's cached sessions.
+    let persisted = daemon_data(daemon_request(&mut dashboard, list).await);
+    let session = &persisted["sessions"][0];
+    assert_eq!(session["sessionId"], session_id, "{persisted}");
+    assert_eq!(session["status"], "ended", "{session}");
+    assert_eq!(session["name"], new_name, "{session}");
+
+    let resume = json!({"id":"resume","type":"start_session","hostId":spoke_host,
+        "resumeSessionId":session_id,"cwd":spoke.path("work")});
+    let resumed = daemon_data(daemon_request(&mut dashboard, resume).await);
+    let session = &resumed["session"];
+    assert_eq!(session["sessionId"], session_id, "{resumed}");
+    assert_eq!(session["status"], "running", "{session}");
+    assert_eq!(session["name"], new_name, "{session}");
+    spoke.stop(&mut spoke_server).await;
+    stop_server(&mut hub_server, &hub.socket()).await;
+}
+
 pub(super) async fn assert_link_rejection(
     socket_path: &std::path::Path,
     hello: &JsValue,
