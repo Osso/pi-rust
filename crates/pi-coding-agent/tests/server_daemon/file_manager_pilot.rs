@@ -1,6 +1,9 @@
 use super::*;
 use serde_json::{Value, json};
 
+#[path = "file_manager_pilot/scheduled_resume.rs"]
+mod scheduled_resume;
+
 const ROOT: &str = "/home/osso/file-manager";
 const LAUNCHER: &str = "/usr/local/libexec/pi-project-launch";
 type Client = tokio::io::BufReader<UnixStream>;
@@ -87,7 +90,9 @@ for line in sys.stdin:
         while gate.exists():
             time.sleep(0.02)
     if req['type'] == 'receive_project_mail':
-        pathlib.Path(__file__).with_name('received').write_text(json.dumps(req['mail']))
+        (root / 'received').write_text(json.dumps(req['mail']))
+        with (root / 'mail-receipts').open('a') as log:
+            print(json.dumps(dict(mail=req['mail'], receivedAtMs=time.time_ns() // 1_000_000)), file=log)
     managed = sys.argv[4] == 'managed-summary'
     data = {'sessionId':session_id,'sessionFile':f'/home/osso/{sys.argv[3]}/.pi/{session_id}.jsonl'}
     if req['type'] in ('set_session_name', 'clear_session_name'):
@@ -1429,6 +1434,13 @@ fn queue_unrelated_mail(fixture: &RealDaemonFixture, id: &str) {
 }
 
 async fn restore_busy_project(fixture: &RealDaemonFixture) -> (tokio::process::Child, Client) {
+    restore_busy_project_with_idle_timeout(fixture, "300").await
+}
+
+async fn restore_busy_project_with_idle_timeout(
+    fixture: &RealDaemonFixture,
+    idle_unload_ms: &str,
+) -> (tokio::process::Child, Client) {
     fixture.set_server_settings(json!({"fileManagerPilot":true}));
     let root = fixture.path("srv/file-manager");
     let mapping = fixture.path("projects");
@@ -1445,7 +1457,7 @@ async fn restore_busy_project(fixture: &RealDaemonFixture) -> (tokio::process::C
     .unwrap();
     let mut command = fixture.server_command();
     command
-        .env("PI_SERVER_IDLE_UNLOAD_MS", "300")
+        .env("PI_SERVER_IDLE_UNLOAD_MS", idle_unload_ms)
         .env("PI_PROJECTS_MAPPING", &mapping);
     let id = "pilot";
     let saved =
