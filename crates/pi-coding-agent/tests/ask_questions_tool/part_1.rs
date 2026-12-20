@@ -95,7 +95,7 @@ fn ask_questions_notification_uses_explicit_sdk_session() {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     let sent = loop {
         let sent = std::fs::read_to_string(&log).unwrap_or_default();
-        if sent.lines().count() >= 3 || std::time::Instant::now() >= deadline {
+        if sent.lines().count() >= 4 || std::time::Instant::now() >= deadline {
             break sent;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -113,6 +113,7 @@ fn ask_questions_notification_uses_explicit_sdk_session() {
         [
             None,
             Some("--hint=boolean:suppress-sound:true"),
+            Some("--hint=string:sound-name:message-new-instant"),
             Some("--hint=string:sound-name:message-new-instant")
         ]
     );

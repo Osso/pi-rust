@@ -174,7 +174,9 @@ fn ask_questions_notification_probe_child() {
             (ExtensionMode::Tui, None),
             (ExtensionMode::Tui, Some(r#"{"enabled":false}"#)),
             (ExtensionMode::Tui, Some(r#"{"questions":false}"#)),
-            (ExtensionMode::Rpc, Some("{}")),
+            (ExtensionMode::Rpc, Some(r#"{"questions":false}"#)),
+            (ExtensionMode::Rpc, Some(r#"{"enabled":false}"#)),
+            (ExtensionMode::Rpc, Some(r#"{"sound":true}"#)),
             (ExtensionMode::Tui, Some(r#"{"sound":false,"completed":false}"#)),
             (ExtensionMode::Tui, Some(r#"{"sound":true}"#)),
         ] {
