@@ -19,6 +19,8 @@ Deletion diagnostics match Node's Linux executable handling, including executabl
 
 ## Server archived-session administration
 
+For cancellation on archive or delete, see [Scheduled self-resume](idle-session-unload.md#scheduled-self-resume).
+
 - [x] `archive_session {sessionId}` archives an unloaded ordinary or managed session without starting a worker. Success clears `unloaded` and moves the session from the active list to the archive list. Messages do not wake an archived session.
 - [x] For a managed project session, archive and restore use a private project helper operation. The server resolves the saved project and transcript from `sessionId`, not from a caller-supplied path. Keep the session from waking while the helper operation is in progress. Do not report success before the helper completes.
 - [x] `unarchive_session {sessionId}` restores an archived ordinary or managed session to `ended` without `unloaded` and without starting a worker. A restored session does not wake on a message.

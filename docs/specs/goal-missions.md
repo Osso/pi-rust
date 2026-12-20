@@ -20,6 +20,7 @@ The goal mission feature keeps a user-owned continuous objective active across c
 - [x] `/goal set <objective>` takes the rest of the line as plain text; words that start with `--` (for example `--verbose`) are part of the objective, and no word is parsed as a flag (user decision 2026-12-11, QA r141; `goal_extension::part_1::parses_goal_args_like_the_command_parser`).
 
 ### Follow-up coordination
+- [ ] Honor [scheduled self-resume](idle-session-unload.md#scheduled-self-resume) without changing the approved goal or mission state.
 - [x] Send at most one generic goal prompt per session until its run starts, and deliver it as `FollowUp`.
 - [x] Do not start work during a run except while its `agent_end` handler is handing off the mission. Clear pending prompt state when a run starts and clear all coordinator state on shutdown.
 - [x] When an active goal's model turn ends with a rate-limit, capacity, or account-cooldown error, show a paused status and continue after the provider's reported delay. Without a delay, retry after 30 seconds, doubling after each failed continuation up to 30 minutes. Keep one pending retry and reset backoff after a successful turn (user-approved 2026-12-09; `goal_extension::goal_provider_retry_waits_for_reported_delay_then_continues`, `goal_extension::goal_provider_retry_doubles_to_cap_across_continuation_turns`).
