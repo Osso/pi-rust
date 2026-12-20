@@ -88,13 +88,7 @@ pub(super) fn project_summary_for(workers: &IndexMap<JsString, SharedWorker>, id
             "runtimeInstanceId".into(),
             JsValue::String(worker.runtime_instance_id.clone()),
         ),
-        (
-            "turn".into(),
-            JsValue::object([
-                ("busy", JsValue::Bool(worker.turn.busy)),
-                ("since", JsValue::String(worker.turn.since.clone())),
-            ]),
-        ),
+        ("turn".into(), turn_summary(&worker.turn)),
         ("checkStatus".into(), JsValue::String("ok".into())),
         ("eligibleToReceive".into(), JsValue::Bool(false)),
     ]);

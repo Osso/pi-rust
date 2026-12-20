@@ -101,6 +101,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         turn: SessionTurn {
             busy: false,
             since: "2026-01-01T00:00:00.000Z".into(),
+            outcome: None,
         },
         sequence: 0,
         request_number: 0,
@@ -265,6 +266,62 @@ fn worker_replies_resolve_only_matching_string_ids_without_forwarding_events() {
     assert_eq!(frames[0]["event"]["type"].as_string().unwrap(), "agent_start");
 }
 
+fn assert_unattached_turn_outcomes(workers: &IndexMap<JsString, Arc<Mutex<Worker>>>, id: &JsString) {
+    let turn = || session_summary_for_id(workers, id).unwrap().unwrap()["turn"].clone();
+    let send = |event: serde_json::Value| parse_worker_line(&mut workers[id].lock().unwrap(), &event.to_string());
+    let start = || send(json!({"type":"agent_start"}));
+    let end = |reason: &str, retry: bool| {
+        send(json!({"type":"agent_end","willRetry":retry,"messages":[
+            {"role":"assistant","stopReason":"toolUse"}, {"role":"toolResult"},
+            {"role":"assistant","stopReason":reason}
+        ]}))
+    };
+    let settle = |aborted: bool| send(json!({"type":"agent_settled","aborted":aborted}));
+    assert!(turn().get("outcome").is_none());
+    start();
+    end("error", true);
+    let busy = turn();
+    assert!(busy.get("outcome").is_none());
+    start();
+    end("stop", false);
+    assert_eq!(turn(), busy);
+    settle(false);
+    assert_eq!(turn().get("outcome"), Some(&JsValue::String("completed".into())));
+    for (reason, aborted, expected) in [("error", false, "error"), ("aborted", true, "aborted")] {
+        start();
+        assert!(turn().get("outcome").is_none());
+        end(reason, false);
+        settle(aborted);
+        assert_eq!(turn()["outcome"].as_string().unwrap(), expected);
+    }
+    start();
+    end("error", true);
+    send(json!({"type":"auto_retry_end","success":false,"attempt":1,"finalError":"Retry cancelled"}));
+    settle(true);
+    assert_eq!(turn()["outcome"].as_string().unwrap(), "aborted");
+    start();
+    send(json!({"type":"agent_end","messages":[]}));
+    settle(false);
+    assert!(turn().get("outcome").is_none());
+}
+
+#[test]
+fn managed_turn_activity_reports_unattached_outcomes() {
+    let _lock = SERVER_ENVIRONMENT_LOCK.lock().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let _environment = EnvironmentGuard::new(&[(
+        pi_coding_agent::config::env_state_dir(),
+        state.path().display().to_string(),
+    )]);
+    let mut worker = empty_worker("managed", "rt");
+    worker.project_worker = true;
+    worker.cwd = "/home/osso/demo/src".into();
+    worker.session_path = Some("/home/osso/demo/session.jsonl".into());
+    let id = worker.session_id.clone();
+    let workers = IndexMap::from([(id.clone(), Arc::new(Mutex::new(worker)))]);
+    assert_unattached_turn_outcomes(&workers, &id);
+}
+
 #[test]
 fn turn_activity_delta_only_changes_on_busy_transitions() {
     use pi_coding_agent::core::session_control_db::{
@@ -342,6 +399,8 @@ fn turn_activity_delta_only_changes_on_busy_transitions() {
         let packet = json!({"type":"session_event","sessionId":"session-1","runtimeInstanceId":"runtime-1","sequence":sequence + 1,"event":event});
         assert_eq!(stringify_lossless(forwarded), packet.to_string());
     }
+    worker.lock().unwrap().clients.clear();
+    assert_unattached_turn_outcomes(&workers, &id);
     retire_runtime_mailbox_listener(&db, &recipient, pid).unwrap();
     let ended = summary();
     assert_eq!(ended["status"], JsValue::String("ended".into()));

@@ -295,6 +295,8 @@ impl WorkerProcess {
 pub struct SessionTurn {
     pub busy: bool,
     pub since: JsString,
+    /// Provisional until agent_settled; never published while busy.
+    pub outcome: Option<&'static str>,
 }
 
 /// Only the attach snapshot needs a copy of the pending dialogs.

@@ -423,6 +423,7 @@ fn fixture_idle_turn() -> SessionTurn {
     SessionTurn {
         busy: false,
         since: "2026-01-01T00:00:00.000Z".into(),
+        outcome: None,
     }
 }
 

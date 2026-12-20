@@ -236,6 +236,7 @@ pub(super) fn build_worker_state(
         turn: SessionTurn {
             busy: false,
             since: now_iso(),
+            outcome: None,
         },
         sequence: 0,
         request_number: 0,

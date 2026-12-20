@@ -344,11 +344,7 @@ fn insert_summary_owner(summary: &mut JsObject, entry: &SessionDirectoryEntry, w
             JsValue::String(worker.runtime_instance_id.clone()),
         );
         if entry.status != SessionLiveStatus::Ended {
-            let turn = JsValue::object([
-                ("busy", JsValue::Bool(worker.turn.busy)),
-                ("since", JsValue::String(worker.turn.since.clone())),
-            ]);
-            summary.insert("turn".into(), turn);
+            summary.insert("turn".into(), turn_summary(&worker.turn));
         }
     }
     summary.insert("sessionPath".into(), JsValue::String(entry.session_path.clone()));
@@ -518,7 +514,7 @@ pub fn parse_worker_line(worker: &mut Worker, line: &str) {
         resolve_worker_response(worker, frame);
         return;
     }
-    update_worker_turn(worker, &frame_type);
+    update_worker_turn(&mut worker.turn, &frame_type, &frame);
     update_direct_question_state(worker, &frame, &frame_type);
     update_pending_dialog_state(worker, &frame, &frame_type);
     forward_worker_event(worker, frame);
@@ -549,16 +545,57 @@ fn resolve_worker_response(worker: &mut Worker, frame: JsValue) {
     }
 }
 
-fn update_worker_turn(worker: &mut Worker, frame_type: &JsString) {
-    let busy = if frame_type == "agent_start" {
-        true
-    } else if frame_type == "agent_settled" {
-        false
-    } else {
+fn turn_summary(turn: &SessionTurn) -> JsValue {
+    let mut fields = JsObject::from([
+        ("busy".into(), JsValue::Bool(turn.busy)),
+        ("since".into(), JsValue::String(turn.since.clone())),
+    ]);
+    if !turn.busy
+        && let Some(outcome) = turn.outcome
+    {
+        fields.insert("outcome".into(), JsValue::String(outcome.into()));
+    }
+    JsValue::Object(fields)
+}
+
+fn update_worker_turn(turn: &mut SessionTurn, kind: &JsString, frame: &JsValue) {
+    if kind == "agent_start" {
+        turn.outcome = None;
+        if !turn.busy {
+            turn.busy = true;
+            turn.since = now_iso();
+        }
+    } else if !turn.busy {
         return;
-    };
-    if worker.turn.busy != busy {
-        worker.turn = SessionTurn { busy, since: now_iso() };
+    } else if kind == "agent_end" {
+        turn.outcome = assistant_outcome(frame);
+    } else if kind == "auto_retry_end" && frame.get("success") == Some(&JsValue::Bool(false)) {
+        turn.outcome = Some("error");
+    } else if kind == "agent_settled" {
+        turn.busy = false;
+        turn.since = now_iso();
+        if frame.get("aborted") == Some(&JsValue::Bool(true)) {
+            turn.outcome = Some("aborted");
+        }
+    }
+}
+
+fn assistant_outcome(frame: &JsValue) -> Option<&'static str> {
+    if frame.get("willRetry") == Some(&JsValue::Bool(true)) {
+        return None;
+    }
+    let messages = frame.get("messages")?.as_array()?;
+    let assistant = messages.iter().rev().find(|message| {
+        message
+            .get("role")
+            .and_then(JsValue::as_string)
+            .is_some_and(|role| role == "assistant")
+    })?;
+    match assistant.get("stopReason")?.as_string()?.to_utf8_lossy().as_str() {
+        "stop" | "length" | "toolUse" => Some("completed"),
+        "error" => Some("error"),
+        "aborted" => Some("aborted"),
+        _ => None,
     }
 }
 
