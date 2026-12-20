@@ -4,7 +4,7 @@ use std::process::{Command, Output, Stdio};
 
 use pi_coding_agent::core::session_control_db::{
     RuntimeMailboxAddress, WritableSessionMetadata, get_control_db_path, read_session_metadata,
-    register_runtime_mailbox_listener, register_server_session, write_session_metadata,
+    read_session_name_state, register_runtime_mailbox_listener, register_server_session, write_session_metadata,
 };
 use pi_js_compat::js_json::JsString;
 use tempfile::TempDir;
@@ -95,13 +95,45 @@ impl Fixture {
     }
 
     fn run_as(&self, operation: &str, id: &str, path: &Path) -> Output {
-        self.command()
-            .arg("--project-archive")
-            .arg(operation)
-            .arg(id)
-            .arg(path)
+        self.project_archive_command(operation, id, path).output().unwrap()
+    }
+
+    fn project_archive_command(&self, operation: &str, id: &str, path: &Path) -> Command {
+        let mut command = self.command();
+        command.arg("--project-archive").arg(operation).arg(id).arg(path);
+        command
+    }
+
+    fn rename(&self, name: &str) -> Output {
+        self.project_archive_command("rename", &self.id, &self.transcript)
+            .arg(name)
             .output()
             .unwrap()
+    }
+
+    fn register_live_listener(&self) {
+        register_runtime_mailbox_listener(
+            &self.db,
+            &RuntimeMailboxAddress {
+                session_id: self.id.clone().into(),
+                agent_id: None,
+            },
+            std::process::id(),
+            Some(&JsString::from(path_string(&self.transcript))),
+            Default::default(),
+        )
+        .unwrap();
+    }
+
+    fn register_as_tool_session(&self) {
+        register_server_session(
+            &self.db,
+            &JsString::from(path_string(&self.transcript)),
+            None,
+            true,
+            None,
+        )
+        .unwrap();
     }
 
     fn archived(&self) -> PathBuf {
@@ -242,17 +274,7 @@ fn rejects_non_resumable_subagent_and_resident_sessions() {
 #[test]
 fn rejects_a_session_with_a_live_listener() {
     let fixture = Fixture::new("active");
-    register_runtime_mailbox_listener(
-        &fixture.db,
-        &RuntimeMailboxAddress {
-            session_id: fixture.id.clone().into(),
-            agent_id: None,
-        },
-        std::process::id(),
-        Some(&JsString::from(path_string(&fixture.transcript))),
-        Default::default(),
-    )
-    .unwrap();
+    fixture.register_live_listener();
 
     assert!(rejection(&fixture.run("archive")).contains("still active"));
     assert_eq!(fs::read_to_string(&fixture.transcript).unwrap(), fixture.content);
@@ -264,19 +286,93 @@ fn rejects_a_session_with_a_live_listener() {
 #[test]
 fn rejects_tool_sessions() {
     let fixture = Fixture::new("tool");
-    register_server_session(
-        &fixture.db,
-        &JsString::from(path_string(&fixture.transcript)),
-        None,
-        true,
-        None,
-    )
-    .unwrap();
+    fixture.register_as_tool_session();
 
     rejection(&fixture.run("archive"));
     assert_eq!(fs::read_to_string(&fixture.transcript).unwrap(), fixture.content);
     assert!(!fixture.archived().exists());
     fixture.assert_no_startup();
+}
+
+#[test]
+fn rename_sets_and_clears_the_private_metadata_name_without_touching_the_transcript() {
+    let fixture = Fixture::new("rename");
+    let original = fixture.metadata(&fixture.transcript).unwrap();
+
+    assert_success(&fixture.rename("Planning notes"));
+    let renamed = fixture.metadata(&fixture.transcript).unwrap();
+    assert_eq!(renamed.name, Some("Planning notes".into()));
+
+    assert_success(&fixture.rename(""));
+    let cleared = fixture.metadata(&fixture.transcript).unwrap();
+    let mut expected = original;
+    expected.updated_at = cleared.updated_at.clone();
+    assert_eq!(cleared, expected);
+    let name_state = read_session_name_state(&fixture.db, path_string(&fixture.transcript)).unwrap();
+    assert_eq!(name_state.name, None);
+    assert!(name_state.has_stored_value, "clear must remain explicit");
+    assert_eq!(fs::read_to_string(&fixture.transcript).unwrap(), fixture.content);
+    assert!(!fixture.archived().exists());
+    fixture.assert_no_startup();
+}
+
+#[test]
+fn rename_requires_the_exact_persisted_id_and_original_path() {
+    let fixture = Fixture::new("rename-exact");
+    let other = fixture.root.join("other.jsonl");
+    fs::write(&other, &fixture.content).unwrap();
+
+    for (id, path) in [("wrong-id", &fixture.transcript), (fixture.id.as_str(), &other)] {
+        let output = fixture
+            .project_archive_command("rename", id, path)
+            .arg("New name")
+            .output()
+            .unwrap();
+        assert!(rejection(&output).contains("exact session ID and path"));
+    }
+    assert_eq!(fixture.metadata(&fixture.transcript).unwrap().name, None);
+    assert!(fixture.metadata(&other).is_none());
+    fixture.assert_no_startup();
+}
+
+#[test]
+fn rename_refuses_archived_sessions_and_missing_transcripts() {
+    let archived = Fixture::new("rename-archived");
+    assert_success(&archived.run("archive"));
+    let archived_metadata = archived.metadata(&archived.archived()).unwrap();
+    assert!(rejection(&archived.rename("New name")).contains("archived session"));
+    assert_eq!(archived.metadata(&archived.archived()).unwrap(), archived_metadata);
+    assert!(!archived.transcript.exists());
+    archived.assert_no_startup();
+
+    let missing = Fixture::new("rename-missing");
+    let active_metadata = missing.metadata(&missing.transcript).unwrap();
+    fs::remove_file(&missing.transcript).unwrap();
+    assert!(rejection(&missing.rename("New name")).contains("original session file"));
+    assert_eq!(missing.metadata(&missing.transcript).unwrap(), active_metadata);
+    assert!(!missing.transcript.exists());
+    missing.assert_no_startup();
+}
+
+#[test]
+fn rename_refuses_live_resident_and_non_main_sessions() {
+    let live = Fixture::new("rename-live");
+    live.register_live_listener();
+    let tool = Fixture::new("rename-tool");
+    tool.register_as_tool_session();
+    let child = Fixture::with_metadata("rename-child", 1, Some(true));
+    let resident = Fixture::new("supervisor");
+
+    for (fixture, reason) in [
+        (live, "still active"),
+        (tool, "eligible main session"),
+        (child, "eligible main session"),
+        (resident, "resident"),
+    ] {
+        assert!(rejection(&fixture.rename("New name")).contains(reason));
+        assert_eq!(fixture.metadata(&fixture.transcript).unwrap().name, None);
+        fixture.assert_no_startup();
+    }
 }
 
 #[test]

@@ -1,4 +1,4 @@
-//! Private one-shot archive/restore for ended managed-project sessions.
+//! Private one-shot archive, restore, and rename for ended managed-project sessions.
 
 use std::fs;
 use std::path::Path;
@@ -12,24 +12,25 @@ use crate::core::session_archive_storage::{
     ARCHIVED_SESSION_SUFFIX, archive_persisted_session, read_live_session_paths, restore_archived_session,
 };
 use crate::core::session_control_db::{
-    SessionMetadata, get_control_db_path, read_session_identity, read_session_metadata,
+    SessionMetadata, get_control_db_path, read_session_identity, read_session_metadata, write_session_name,
 };
 use crate::utils::paths::node_resolve;
 
 const FLAG: &str = "--project-archive";
-const USAGE: &str = "usage: pi --project-archive archive|restore <session-id> <absolute-original-jsonl-path>";
+const USAGE: &str = "usage: pi --project-archive archive|restore <session-id> <absolute-original-jsonl-path>\n       pi --project-archive rename <session-id> <absolute-original-jsonl-path> <name>";
 
-#[derive(Clone, Copy)]
 enum Operation {
     Archive,
     Restore,
+    Rename(JsString),
 }
 
 impl Operation {
-    fn as_str(self) -> &'static str {
+    fn as_str(&self) -> &'static str {
         match self {
             Self::Archive => "archive",
             Self::Restore => "restore",
+            Self::Rename(_) => "rename",
         }
     }
 }
@@ -53,7 +54,7 @@ pub fn run_project_archive_command(args: &[String]) -> Option<i32> {
     }
     let result = parse_command(args).and_then(|command| {
         let root = get_user_state_root().map_err(|error| encode_node_utf8(error.message()))?;
-        archive_or_restore_persisted_session(&get_control_db_path(root), &command)
+        change_persisted_session(&get_control_db_path(root), &command)
     });
     Some(match result {
         Ok(()) => 0,
@@ -65,21 +66,25 @@ pub fn run_project_archive_command(args: &[String]) -> Option<i32> {
 }
 
 fn parse_command(args: &[String]) -> Result<ProjectArchiveCommand, String> {
-    if args.len() != 4 || args[2].is_empty() {
+    let [_, operation, session_id, original_path, extra @ ..] = args else {
+        return Err(USAGE.to_owned());
+    };
+    if session_id.is_empty() {
         return Err(USAGE.to_owned());
     }
-    let operation = match args[1].as_str() {
-        "archive" => Operation::Archive,
-        "restore" => Operation::Restore,
+    let operation = match (operation.as_str(), extra) {
+        ("archive", []) => Operation::Archive,
+        ("restore", []) => Operation::Restore,
+        ("rename", [name]) => Operation::Rename(JsString::from(name)),
         _ => return Err(USAGE.to_owned()),
     };
-    if !Path::new(&args[3]).is_absolute() || !args[3].ends_with(".jsonl") {
+    if !Path::new(original_path).is_absolute() || !original_path.ends_with(".jsonl") {
         return Err("expected an absolute original .jsonl path, without the .zst suffix".to_owned());
     }
     Ok(ProjectArchiveCommand {
         operation,
-        session_id: JsString::from(&args[2]),
-        original_path: JsString::from(&args[3]),
+        session_id: JsString::from(session_id),
+        original_path: JsString::from(original_path),
     })
 }
 
@@ -93,7 +98,7 @@ struct SelectedMetadata {
     completed: bool,
 }
 
-fn archive_or_restore_persisted_session(db: &JsString, command: &ProjectArchiveCommand) -> Result<(), String> {
+fn change_persisted_session(db: &JsString, command: &ProjectArchiveCommand) -> Result<(), String> {
     let persisted = read_persisted_metadata(db, command)?;
     let selected = select_metadata(command, persisted)?;
     validate_session(db, command, &selected.metadata)?;
@@ -123,15 +128,17 @@ fn read_persisted_metadata(db: &JsString, command: &ProjectArchiveCommand) -> Re
 
 fn select_metadata(command: &ProjectArchiveCommand, persisted: PersistedMetadata) -> Result<SelectedMetadata, String> {
     let archived_path = command.archived_path();
-    match (command.operation, persisted.active, persisted.archived) {
-        (Operation::Archive, Some(metadata), None) | (Operation::Restore, None, Some(metadata)) => {
-            Ok(SelectedMetadata {
-                metadata,
-                completed: false,
-            })
-        }
+    match (&command.operation, persisted.active, persisted.archived) {
+        (Operation::Archive | Operation::Rename(_), Some(metadata), None)
+        | (Operation::Restore, None, Some(metadata)) => Ok(SelectedMetadata {
+            metadata,
+            completed: false,
+        }),
         (Operation::Archive, None, Some(metadata)) => select_archive_retry(command, &archived_path, metadata),
         (Operation::Restore, Some(metadata), None) => select_restore_retry(command, &archived_path, metadata),
+        (Operation::Rename(_), None, Some(_)) => {
+            Err("archived sessions cannot be renamed by --project-archive".to_owned())
+        }
         (_, None, None) => Err(exact_metadata_error()),
         (_, Some(_), Some(_)) => Err(ambiguous_metadata_error()),
     }
@@ -166,11 +173,21 @@ fn select_restore_retry(
 }
 
 fn apply_operation(db: &JsString, command: &ProjectArchiveCommand) -> Result<(), String> {
-    match command.operation {
+    match &command.operation {
         Operation::Archive => archive_persisted_session(db, &command.original_path),
         Operation::Restore => restore_archived_session(db, &command.archived_path()),
+        Operation::Rename(name) => return rename_persisted_session(db, &command.original_path, name),
     }
     .map_err(|error| encode_node_utf8(error.message()))?;
+    Ok(())
+}
+
+fn rename_persisted_session(db: &JsString, original_path: &JsString, name: &JsString) -> Result<(), String> {
+    if !is_regular_file(original_path) {
+        return Err("cannot rename session without its original session file".to_owned());
+    }
+    write_session_name(db.clone(), original_path.clone(), Some(name), None)
+        .map_err(|error| encode_node_utf8(error.message()))?;
     Ok(())
 }
 
