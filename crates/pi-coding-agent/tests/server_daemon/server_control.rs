@@ -463,6 +463,29 @@ async fn hub_forwarded_request(
 /// A remote child and a remote tool session survive a hub link reconnect and reattach without
 /// `server_control`; only the existing remote-execution policy and caller ownership apply.
 #[tokio::test]
+async fn forwarded_release_writes_are_refused_even_with_a_granted_local_identity() {
+    let fixture = RealDaemonFixture::new();
+    let (mut server, mut user, mut hub) = super::hub_links::start_grant_test_spoke(&fixture, Some(true)).await;
+    let agent = start_daemon_session(&fixture, &mut user).await;
+    let hello = daemon_data(daemon_request(&mut user, json!({"id":"hello","type":"hello","version":1})).await);
+    let grant = json!({"id":"grant","type":"set_server_control","sessionId":agent["sessionId"],"enabled":true});
+    daemon_data(daemon_request(&mut user, grant).await);
+    for kind in ["set_allow_deployments", "set_journal_access"] {
+        let request = json!({"id":"forward","type":kind,"sessionId":"other","enabled":true,
+            "callerPeer":{"hostId":hello["hostId"],"sessionId":agent["sessionId"]},
+            "callerPeerDetails":{"pid":agent["pid"],"mappedSession":agent["sessionId"]}});
+        let reply = hub_forwarded_request(&mut hub, "forwarded", request).await;
+        assert_eq!(reply["error"]["code"], "not_allowed", "{reply}");
+        assert_eq!(
+            reply["error"]["message"],
+            "Release Manager permissions require a direct local client"
+        );
+    }
+    drop(user);
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn remote_child_and_tool_session_reattach_after_link_reconnect_without_server_control() {
     let target = RealDaemonFixture::new();
     let hub_runtime = target.path("hub");
