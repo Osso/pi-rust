@@ -3,6 +3,65 @@ use serde_json::json;
 use super::{RealDaemonFixture, daemon_data, daemon_event, daemon_request};
 
 #[tokio::test]
+async fn controller_can_cancel_delete_before_prompt_acknowledgement() {
+    use tokio::io::AsyncWriteExt;
+    use tokio::time::{Duration, timeout};
+
+    let fixture = RealDaemonFixture::new();
+    let path = fixture.seed_ended_session("keep");
+    let (mut server, mut client) = fixture.start().await;
+    let start = json!({"type":"start_session","id":"start","cwd":fixture.path("work"),"resumeSessionId":"keep"});
+    let session = &daemon_data(daemon_request(&mut client, start).await)["session"];
+    let attach = json!({"type":"attach_session","id":"attach","sessionId":"keep","mode":"control"});
+    daemon_data(daemon_request(&mut client, attach.clone()).await);
+    let rpc = |id: &str, command: serde_json::Value| {
+        json!({"type":"session_rpc","id":id,"sessionId":"keep",
+        "runtimeInstanceId":session["runtimeInstanceId"],"command":command})
+    };
+    let prompt = rpc(
+        "submit",
+        json!({"type":"prompt","message":"/delete","streamingBehavior":"steer","id":"composer-1"}),
+    );
+    client
+        .get_mut()
+        .write_all(format!("{prompt}\n").as_bytes())
+        .await
+        .unwrap();
+    let event = daemon_event(&mut client, |f| f["event"]["method"] == "confirm").await;
+    let dialog = &event["event"];
+    assert_eq!(dialog["type"], "extension_ui_request");
+    timeout(Duration::from_secs(5), async {
+        let snapshot = daemon_data(daemon_request(&mut client, attach).await);
+        assert_eq!(snapshot["snapshot"]["pending_dialogs"], json!([dialog]));
+        let cancel = rpc(
+            "cancel",
+            json!({"type":"extension_ui_response","id":dialog["id"],"cancelled":true}),
+        );
+        client
+            .get_mut()
+            .write_all(format!("{cancel}\n").as_bytes())
+            .await
+            .unwrap();
+        let mut pending = vec!["cancel", "submit"];
+        while !pending.is_empty() {
+            let frame = daemon_event(&mut client, |f| f["type"] == "response").await;
+            let id = frame["id"].as_str().unwrap();
+            assert!(pending.contains(&id));
+            pending.retain(|item| *item != id);
+            assert_eq!(daemon_data(frame)["response"]["success"], true);
+        }
+    })
+    .await
+    .expect("pending prompt must not block reattachment or cancellation");
+    assert!(path.exists());
+    assert_eq!(
+        super::daemon_rpc(&mut client, session, json!({"type":"get_state"})).await["response"]["success"],
+        true
+    );
+    fixture.stop(&mut server).await;
+}
+
+#[tokio::test]
 async fn thinking_rates_survive_jsonl_reload_and_attach() {
     let fixture = RealDaemonFixture::new();
     let path = fixture.seed_ended_session("rates");

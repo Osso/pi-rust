@@ -13,13 +13,6 @@ pub(super) async fn handle_session_rpc(context: &CommandContext<'_>) -> Result<(
     let Some(request) = validate_session_rpc(context)? else {
         return Ok(());
     };
-    // A tool call can run nested server commands through the same daemon; do not hold the
-    // session activity lock across it. The worker is busy for the duration of the call.
-    let _activity = if request.command_type == "call_tool" {
-        None
-    } else {
-        Some(crate::cli::server_daemon::lock_session_activity().await)
-    };
     let response = execute_session_rpc(request, context).await?;
     context.respond(JsValue::object([("response", JsValue::Object(response))]));
     Ok(())
@@ -289,6 +282,7 @@ pub(super) async fn execute_session_rpc(
     context: &CommandContext<'_>,
 ) -> Result<JsObject, JsString> {
     if request.command_type == "extension_ui_response" {
+        let _activity = crate::cli::server_daemon::lock_session_activity().await;
         write_worker_line(&request.worker, JsValue::Object(request.command.clone())).await?;
         let dialog_id = frame_string(request.command.get("id"))?;
         if remove_dialog_state(&request.worker, &dialog_id) {
@@ -305,7 +299,12 @@ pub(super) async fn execute_session_rpc(
             return Err("Remote tool grant revoked".into());
         }
     }
-    let response = rpc_command(&request.worker, request.command.clone()).await?;
+    let response = if request.command_type == "call_tool" {
+        rpc_command(&request.worker, request.command.clone()).await?
+    } else {
+        let guard = crate::cli::server_daemon::lock_session_activity().await;
+        crate::cli::server_worker::rpc_during_activity(&request.worker, request.command.clone(), guard).await?
+    };
     rpc_response_with_original_id(response, &request.command)
 }
 

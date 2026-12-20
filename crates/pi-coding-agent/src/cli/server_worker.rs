@@ -362,6 +362,9 @@ fn session_attachment(status: SessionLiveStatus, is_owned: bool) -> &'static str
 
 enum RpcMode {
     Normal,
+    Activity {
+        _guard: tokio::sync::MutexGuard<'static, ()>,
+    },
     UntilExit,
     AttachMessages,
 }
@@ -369,6 +372,17 @@ enum RpcMode {
 /// Sends one RPC command and resolves its matching response frame.
 pub async fn rpc_command(worker: &SharedWorker, command: JsObject) -> Result<JsValue, JsString> {
     Ok(send_rpc_command(worker, command, RpcMode::Normal).await?.frame)
+}
+
+/// Hand off idle-unload protection from the activity lock to the pending request.
+pub(super) async fn rpc_during_activity(
+    worker: &SharedWorker,
+    command: JsObject,
+    guard: tokio::sync::MutexGuard<'static, ()>,
+) -> Result<JsValue, JsString> {
+    Ok(send_rpc_command(worker, command, RpcMode::Activity { _guard: guard })
+        .await?
+        .frame)
 }
 
 /// Startup loading has no deadline other than the worker's exit.
@@ -448,6 +462,8 @@ async fn send_rpc_command(
         Err(response) => return Ok(response),
     };
     let unbounded = matches!(mode, RpcMode::UntilExit) || is_unbounded_rpc(&kind);
+    // A prompt can wait for a controller to reattach and answer a dialog.
+    drop(mode);
     let wait_for_response = async {
         write_worker_line(worker, JsValue::Object(command)).await?;
         // The exit watcher drops every pending sender when the worker exits.
