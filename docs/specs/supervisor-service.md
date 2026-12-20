@@ -12,9 +12,9 @@ This contract covers request policy, prompt construction, response parsing, and 
 ### Request policy and prompt
 - [x] Review goals only at idle and completion. The Supervisor cannot set or rewrite an objective.
 - [x] Expose the standing policy for injection into the configured Supervisor session's system prompt.
-  - Require evidence of the requested outcome before completion. Dispatch, acknowledgement, and requests for user testing do not establish that outcome. For dispatch-only scope, verify only the dispatch.
-  - Continue independent authorized work. Wait only for a pending result or recheckable condition that blocks all remaining work. Pause only for action or input that only the user can supply and that blocks all remaining work. Do not leave verification to the user when the requesting session can do it.
-  - Use `payload.activeAgents` to verify claims about waiting for running child agents. Require separate evidence of pending cross-session results.
+  - Return `complete` only when evidence proves every requirement and completion criterion of the full parent objective. Dispatch, acknowledgement, and requests for user testing do not prove a downstream outcome. For dispatch-only scope, verify only the dispatch. If a child slice is complete without proof of the full objective and work can proceed, return `continue` with the smallest corrective instruction.
+  - Continue independent authorized work. Wait only for a pending asynchronous result or recheckable external condition that blocks all remaining work. Pause only when a step requires user action or input that the requesting session cannot supply and no independent authorized work can proceed. Do not leave verification to the user when the requesting session can do it.
+  - Accept a claim of waiting for a child agent only if `payload.activeAgents` lists that child. If both `payload.activeAgents` and `payload.activeAgentsError` are absent, no child agent is running. Require separate evidence of a pending cross-session result; do not judge that claim from `payload.activeAgents`.
 - [x] Build each request message with the exact response shape for its kind, a reference to the standing policy, and the five request fields in order as two-space JSON. Do not repeat the standing policy in each request message.
 
 ### Stateless instruction review

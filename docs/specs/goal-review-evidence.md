@@ -4,8 +4,7 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 
 ## What it must do
 
-- [x] After a successful `send_agent_message` to another session from a main session without an active goal, append a checkpoint to the sender's receipt. Require `manage_goal` before continuing or ending unless the user requested only dispatch or a report. Preserve paused goals, the outgoing message and the delivery result. Do not start a review, create a goal or block `end_turn`.
-
+- [x] After a successful `send_agent_message` from a main session to a different session, append a checkpoint to the sender's receipt only if the sender has no goal. Do not add a checkpoint if the goal is paused. The checkpoint tells the sender to use `manage_goal` before continuing or ending, unless the user requested only dispatch or a report, and to verify the requested outcome. A handoff, acknowledgement or request for user testing is not proof of that outcome. Preserve the outgoing message and delivery result. Do not start a review, create a goal or block `end_turn`.
 - [x] Retain successful nonblank `end_turn` reasons untrimmed as durable evidence. Do not add errored or blank reasons.
 - [x] Add active child agents as `activeAgents` with `id`, `name`, `type`, and `lifecycle`; omit the field when none are active. If listing fails, continue the review with `activeAgentsError` instead.
 - [x] Retain the latest 20 nonempty, non-extension user messages per session, including successful blocking `ask_questions` answers.
@@ -27,6 +26,7 @@ Goal review inputs follow the [frozen module](../porting/source-lock.json), mapp
 
 ## Tests asserting this spec
 
+- `crates/pi-coding-agent/tests/goal_extension/part_1.rs::cross_session_send_checks_missing_goal_without_scheduling_review` — checkpoint guidance, receipt preservation and no review; no checkpoint for a failed send, a send to a child agent without a session target, or a sender with a running or paused goal.
 - `crates/pi-coding-agent/tests/goal_extension.rs` — review evidence accumulation, active agents, and listing errors.
 - `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_retains_latest_twenty_user_messages`: latest 20 messages and blocking answers.
 - `crates/pi-coding-agent/tests/goal_review_evidence.rs::native_review_merges_questions_and_consumes_only_reviewed_prefix`: queued replies, payload field preservation, counts and partial consumption.
