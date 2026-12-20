@@ -433,35 +433,15 @@ async fn accept_fake_hub_link(listener: &UnixListener) -> tokio::io::BufReader<U
     link
 }
 
-async fn read_link_frame(link: &mut tokio::io::BufReader<UnixStream>) -> serde_json::Value {
-    use tokio::io::AsyncBufReadExt;
-    let mut line = String::new();
-    assert_ne!(link.read_line(&mut line).await.unwrap(), 0, "link closed");
-    serde_json::from_str(&line).unwrap()
-}
-
 async fn hub_forwarded_request(
     link: &mut tokio::io::BufReader<UnixStream>,
     client: &str,
     mut frame: serde_json::Value,
 ) -> serde_json::Value {
-    use tokio::io::AsyncWriteExt;
     frame["client"] = json!(client);
-    let id = frame["id"].clone();
-    link.get_mut()
-        .write_all(format!("{}\n", frame).as_bytes())
-        .await
-        .unwrap();
-    loop {
-        let reply = read_link_frame(link).await;
-        if reply["type"] == "response" && reply["id"] == id {
-            return reply;
-        }
-    }
+    daemon_request(link, frame).await
 }
 
-/// A remote child and a remote tool session survive a hub link reconnect and reattach without
-/// `server_control`; only the existing remote-execution policy and caller ownership apply.
 #[tokio::test]
 async fn forwarded_release_writes_are_refused_even_with_a_granted_local_identity() {
     let fixture = RealDaemonFixture::new();
@@ -485,6 +465,8 @@ async fn forwarded_release_writes_are_refused_even_with_a_granted_local_identity
     fixture.stop(&mut server).await;
 }
 
+/// A remote child and a remote tool session survive a hub link reconnect and reattach without
+/// `server_control`; only the existing remote-execution policy and caller ownership apply.
 #[tokio::test]
 async fn remote_child_and_tool_session_reattach_after_link_reconnect_without_server_control() {
     let target = RealDaemonFixture::new();

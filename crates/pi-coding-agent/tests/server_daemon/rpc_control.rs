@@ -1,10 +1,10 @@
 //! Session RPC policy, steering, compaction, and detach through a real daemon.
 
 use super::*;
+use serde_json::json;
 
 #[tokio::test]
 async fn native_gap_observer_rpc_policy() {
-    use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = fixture.start().await;
     let session = start_daemon_session(&fixture, &mut client).await;
@@ -98,7 +98,6 @@ fn daemon_peak_kib(server: &tokio::process::Child) -> u64 {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn large_message_replies_bound_daemon_peak_memory_on_attach_and_rpc() {
-    use serde_json::json;
     const COUNT: usize = 262_144;
     let fixture = RealDaemonFixture::new();
     let path = fixture.seed_ended_session("large-reply");
@@ -145,7 +144,6 @@ async fn large_message_replies_bound_daemon_peak_memory_on_attach_and_rpc() {
 
 #[tokio::test]
 async fn server_control_forwards_compaction_summary_commands() {
-    use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let path = fixture.seed_ended_session("summary-edit");
     let now = pi_coding_agent::utils::iso_time::now_iso_string();
@@ -210,7 +208,6 @@ pub(super) async fn start_controlled_session(
     fixture: &RealDaemonFixture,
     client: &mut tokio::io::BufReader<UnixStream>,
 ) -> serde_json::Value {
-    use serde_json::json;
     let session = start_daemon_session(fixture, client).await;
     daemon_data(
         daemon_request(
@@ -241,7 +238,6 @@ pub(super) async fn daemon_rpc(
 
 #[tokio::test]
 async fn unselected_turn_publishes_final_result_without_an_attachment() {
-    use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = fixture.start().await;
@@ -319,7 +315,6 @@ pub(super) async fn reply_with_tool(
     arguments: serde_json::Value,
     text: Option<&str>,
 ) {
-    use serde_json::json;
     let chunk = |delta, finish| json!({"id":"chatcmpl-fixture","object":"chat.completion.chunk","created":0,"model":"demo-model","choices":[{"index":0,"delta":delta,"finish_reason":finish}]});
     let first = chunk(json!({"role":"assistant","content":text}), serde_json::Value::Null);
     let tool = chunk(
@@ -370,7 +365,6 @@ pub(super) async fn spawn_parallel_worker(
     client: &mut tokio::io::BufReader<UnixStream>,
     session: &serde_json::Value,
 ) -> (tokio::net::TcpStream, tokio::net::TcpStream, serde_json::Value) {
-    use serde_json::json;
     worker_rpc(
         client,
         session,
@@ -407,7 +401,6 @@ pub(super) async fn steer_running_wait(
     parent: tokio::net::TcpStream,
     child: &serde_json::Value,
 ) -> tokio::net::TcpStream {
-    use serde_json::json;
     reply_with_tool(parent, "active-wait", "wait_agent", json!({}), None).await;
     daemon_event(client, |event| {
         event["event"]["type"] == "tool_execution_start" && event["event"]["toolCallId"] == "active-wait"
@@ -458,7 +451,6 @@ pub(super) async fn steer_running_wait(
 
 #[tokio::test]
 async fn repin5_rpc_steering_wakes_real_wait_agent() {
-    use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = fixture.start().await;
@@ -498,7 +490,6 @@ pub(super) async fn attach_restored_session(
     client: &mut tokio::io::BufReader<UnixStream>,
     original: &serde_json::Value,
 ) -> serde_json::Value {
-    use serde_json::json;
     let restored = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let sessions =
@@ -530,7 +521,6 @@ pub(super) async fn compact_interrupted_parent(
     client: &mut tokio::io::BufReader<UnixStream>,
     session: &serde_json::Value,
 ) -> tokio::net::TcpStream {
-    use serde_json::json;
     let command = json!({"id":"compact-parent","type":"session_rpc","sessionId":session["sessionId"],"runtimeInstanceId":session["runtimeInstanceId"],"command":{"type":"compact"}});
     client
         .get_mut()
@@ -558,7 +548,6 @@ pub(super) async fn compact_interrupted_parent(
 
 #[tokio::test]
 async fn repin5_rpc_steering_wakes_post_compaction_wait_with_restored_live_child() {
-    use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let settings_path = fixture.path("agent/settings.json");
@@ -619,7 +608,6 @@ async fn repin5_rpc_steering_wakes_post_compaction_wait_with_restored_live_child
 
 #[tokio::test]
 async fn repin5_server_attach_retains_line_separators_and_hidden_name_reminder() {
-    use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = fixture.start().await;
@@ -668,7 +656,6 @@ async fn repin5_server_attach_retains_line_separators_and_hidden_name_reminder()
 
 #[tokio::test]
 async fn repin5_rpc_detach_reports_a_real_background_job_at_first_appearance() {
-    use serde_json::json;
     let fixture = RealDaemonFixture::new();
     let provider = MockProvider::start(&fixture).await;
     let (mut server, mut client) = fixture.start().await;
