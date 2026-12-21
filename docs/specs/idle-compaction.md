@@ -20,7 +20,7 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 ### Other opportunities
 
 - [x] Before [worker unload](idle-session-unload.md) or an explicit `stop_session`, attempt idle compaction while the context is still warm and eligible. Do not wait for the 90% deadline. If the timer already started compaction, let it finish. Do not start new work for daemon shutdown or forced termination.
-- [ ] While a blocking [`ask_questions`](ask-questions.md) call waits for an answer, allow [background preparation](agent-session-background-compaction.md) for a warm, eligible context. Do not use nonblocking questions to trigger preparation. Do not install the result while the tool call is live. Install only at a normal safe compaction boundary if the prepared result is still valid.
+- [x] While a blocking [`ask_questions`](ask-questions.md) call waits for an answer, allow [background preparation](agent-session-background-compaction.md) for a warm, eligible context. Do not use nonblocking questions to trigger preparation. Do not install the result while the tool call is live. Install only at a normal safe compaction boundary if the prepared result is still valid.
 
 The warm-cache and timing rules in this spec apply only to idle compaction. They do not change required compaction (threshold or overflow recovery) or manual compaction.
 
@@ -39,6 +39,8 @@ The warm-cache and timing rules in this spec apply only to idle compaction. They
 
 - `crates/pi-coding-agent/tests/agent_session.rs`: scheduler lifecycle, queue/model/disposal/manual-boundary rechecks, branch navigation, process restart, and configured pool-member eligibility.
 - `crates/pi-coding-agent/tests/agent_session/part_10.rs::idle_compaction_arms_restored_context_at_startup_but_not_reload_observer_or_error`: startup schedules an overdue context while warm, but not at or after expiry; reload, observer, and error cases do not arm the timer.
+- `crates/pi-coding-agent/tests/agent_session/question_compaction.rs`: blocking questions prepare one summary and persist it after the answer without a second request on stop; nonblocking questions do not trigger idle preparation.
+- `crates/pi-coding-agent/tests/server_daemon/idle_unload.rs::warm_idle_compaction_persists_before_unload_and_graceful_stop`: verify persisted summaries on idle unload, including an in-flight timer, and explicit stop.
 
 - `crates/pi-coding-agent/tests/own_key_tables.rs` — unknown API uses the five-minute cache lifetime.
 - `crates/pi-coding-agent/tests/agent_session_codex_pool_deadline.rs` — Codex pool-member deadline.

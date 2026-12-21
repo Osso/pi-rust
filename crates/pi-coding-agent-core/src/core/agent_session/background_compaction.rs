@@ -1,11 +1,5 @@
 use super::*;
 
-// A blocking question can use the idle threshold without changing the ordinary start threshold.
-enum BackgroundCompactionStart {
-    Threshold { context_tokens: f64, context_window: f64 },
-    WarmIdle,
-}
-
 impl AgentSession {
     pub(super) async fn start_background_compaction_during_tool_turn(
         &self,
@@ -32,8 +26,7 @@ impl AgentSession {
         if self.find_idle_compaction_target().is_none() {
             return Ok(());
         }
-        self.spawn_background_compaction(BackgroundCompactionStart::WarmIdle)
-            .await
+        self.spawn_background_compaction().await
     }
 
     /// Shared eligibility gates: current model, usable tokens and no required foreground compaction.
@@ -94,11 +87,10 @@ impl AgentSession {
         context_tokens: f64,
         context_window: f64,
     ) -> Result<(), AgentSessionError> {
-        self.spawn_background_compaction(BackgroundCompactionStart::Threshold {
-            context_tokens,
-            context_window,
-        })
-        .await
+        if context_window <= 0.0 || context_tokens < self.background_start_tokens(context_window)? {
+            return Ok(());
+        }
+        self.spawn_background_compaction().await
     }
 
     fn background_start_tokens(&self, context_window: f64) -> Result<f64, AgentSessionError> {
@@ -114,26 +106,12 @@ impl AgentSession {
         )
     }
 
-    async fn spawn_background_compaction(&self, start: BackgroundCompactionStart) -> Result<(), AgentSessionError> {
+    async fn spawn_background_compaction(&self) -> Result<(), AgentSessionError> {
         let now_ms = pi_js_compat::date::js_now_millis();
         if self.compaction_retry_cooldown_active_at(now_ms) || self.background_compaction_retry_active(now_ms) {
             return Ok(());
         }
-        if let BackgroundCompactionStart::Threshold {
-            context_tokens,
-            context_window,
-        } = start
-            && (context_window <= 0.0 || context_tokens < self.background_start_tokens(context_window)?)
-        {
-            return Ok(());
-        }
-        let now_ms = pi_js_compat::date::js_now_millis();
-        let background_cache_or_retry_active = {
-            let cache = lock(&self.inner.background_compaction_cache);
-            let retry_at_ms = *lock(&self.inner.background_compaction_retry_at_ms);
-            cache.is_some() || now_ms < retry_at_ms
-        };
-        if background_cache_or_retry_active
+        if lock(&self.inner.background_compaction_cache).is_some()
             || lock(&self.inner.auto_compaction_abort_controller).is_some()
             || lock(&self.inner.compaction_abort_controller).is_some()
         {

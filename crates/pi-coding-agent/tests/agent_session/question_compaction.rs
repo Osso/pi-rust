@@ -155,6 +155,9 @@ async fn question_wait_prepares_one_compaction_only_when_blocking() {
             .unwrap()
             .unwrap();
 
+        if should_generate {
+            fixture.session.compact_before_stop().await.unwrap();
+        }
         let path = fixture.session.session_file().expect("session file");
         let branch = SessionManager::open(&path, None, None).unwrap().get_branch(None);
         let (question_index, result) = branch
