@@ -42,6 +42,7 @@ pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: wat
     let mut idle_since: HashMap<JsString, Instant> = HashMap::new();
     let mut idle_reasons: HashMap<JsString, String> = HashMap::new();
     let mut wake_attempts: HashMap<JsString, Instant> = HashMap::new();
+    let mut unloads = tokio::task::JoinSet::new();
     let mut interval = tokio::time::interval(IDLE_TICK);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -59,8 +60,14 @@ pub(super) async fn idle_unload_timer(state: Arc<ServerState>, mut shutdown: wat
         };
         wake_pending_mailbox_sessions(&state, &mut wake_attempts).await;
         wake_supervisor_for_requests(&state, &mut wake_attempts).await;
-        if let Err(error) = unload_idle_sessions(&state, timeout, &mut idle_since, &mut idle_reasons, &schedules).await
-        {
+        if let Err(error) = unload_idle_sessions(
+            &state,
+            timeout,
+            &mut idle_since,
+            &mut idle_reasons,
+            &schedules,
+            &mut unloads,
+        ) {
             eprintln!("pi server: idle unload failed: {error}");
         }
     }
@@ -195,13 +202,25 @@ async fn wake_supervisor_for_requests(state: &Arc<ServerState>, attempts: &mut H
     }
 }
 
-async fn unload_idle_sessions(
+type PendingUnloads = tokio::task::JoinSet<(JsString, Result<(), String>)>;
+
+fn unload_idle_sessions(
     state: &Arc<ServerState>,
     timeout: Duration,
     idle_since: &mut HashMap<JsString, Instant>,
     idle_reasons: &mut HashMap<JsString, String>,
     schedules: &HashMap<JsString, JsString>,
+    unloads: &mut PendingUnloads,
 ) -> Result<(), crate::core::session_control_db::ControlDbError> {
+    while let Some(outcome) = unloads.try_join_next() {
+        match outcome {
+            Ok((id, Err(reason))) => record_idle_defer(idle_reasons, &id, &reason),
+            Ok((id, Ok(()))) => {
+                idle_reasons.remove(&id);
+            }
+            Err(error) => eprintln!("pi server: idle unload task failed: {error}"),
+        }
+    }
     let db = control_db_path()?;
     let now = Instant::now();
     let workers = state.workers.lock().expect("server worker map lock").clone();
@@ -232,12 +251,16 @@ async fn unload_idle_sessions(
         if !idle_timeout_reached(idle_since, idle_reasons, &id, reason, now, delay) {
             continue;
         }
-        if let Err(reason) = stop_if_idle(state, &worker, &path, &id, &db, mode).await {
-            record_idle_defer(idle_reasons, &id, &reason);
-            continue;
-        }
-        idle_reasons.remove(&id);
-        (state.publish_updates)();
+        // A provider request must not block other workers' unloads, mail or scheduled wakes.
+        let state = Arc::clone(state);
+        let db = db.clone();
+        unloads.spawn(async move {
+            let result = stop_if_idle(&state, &worker, &path, &id, &db, mode).await;
+            if result.is_ok() {
+                (state.publish_updates)();
+            }
+            (id, result)
+        });
     }
     idle_since.retain(|id, _| seen.contains(id));
     idle_reasons.retain(|id, _| seen.contains(id));
@@ -406,6 +429,8 @@ async fn stop_if_idle(
 ) -> Result<(), String> {
     // Never hold the daemon-wide activity lock while waiting on a worker RPC.
     check_worker_loop(worker).await?;
+    still_idle(worker, path, id, db, mode)?;
+    crate::cli::server_command_handlers::compact_before_stop(worker).await;
     let _activity = lock_session_activity().await;
     if !find_worker(state, id).is_some_and(|current| Arc::ptr_eq(&current, worker)) {
         return Err("stale_runtime".to_owned());

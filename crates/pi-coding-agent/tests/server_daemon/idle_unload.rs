@@ -97,6 +97,80 @@ async fn attach_control(client: &mut tokio::io::BufReader<UnixStream>, session: 
     );
 }
 
+fn seed_warm_session(fixture: &RealDaemonFixture, id: &str) -> std::path::PathBuf {
+    let models = fixture.path("agent/models.json");
+    let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&models).unwrap()).unwrap();
+    config["providers"]["demo"]["models"][0]["contextWindow"] = json!(1_000_000);
+    std::fs::write(models, config.to_string()).unwrap();
+    let path = fixture.seed_ended_session(id);
+    let mut records: Vec<serde_json::Value> = std::fs::read_to_string(&path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    for index in 0..24 {
+        for template in [1, 2] {
+            let mut record = records[template].clone();
+            record["parentId"] = records.last().unwrap()["id"].clone();
+            record["id"] = json!(format!("turn-{index}-{template}"));
+            records.push(record);
+        }
+    }
+    let usage = &mut records.last_mut().unwrap()["message"]["usage"];
+    usage["cacheRead"] = json!(348332);
+    usage["cacheWrite1h"] = json!(1711);
+    usage["cacheWrite"] = json!(1711);
+    usage["totalTokens"] = json!(350045);
+    std::fs::write(&path, records.iter().map(|row| format!("{row}\n")).collect::<String>()).unwrap();
+    path
+}
+
+#[tokio::test]
+async fn warm_idle_compaction_persists_before_unload_and_graceful_stop() {
+    for explicit in [false, true] {
+        let fixture = RealDaemonFixture::new();
+        let provider = MockProvider::start(&fixture).await;
+        let id = "warm-session";
+        let path = seed_warm_session(&fixture, id);
+        let (mut server, mut client) = start_fixture_with_idle(&fixture, if explicit { 60000 } else { 400 }).await;
+        let started = daemon_data(
+            daemon_request(
+                &mut client,
+                json!({"id":"resume","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id}),
+            )
+            .await,
+        );
+        let stop = async {
+            if explicit {
+                daemon_data(daemon_request(&mut client, json!({"id":"stop","type":"stop_session","sessionId":id,"runtimeInstanceId":started["session"]["runtimeInstanceId"]})).await);
+            } else {
+                wait_session_ended(&mut client, id).await;
+            }
+        };
+        let summaries = async {
+            loop {
+                let (mut stream, _) = provider.request().await;
+                let body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"warm summary\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        };
+        tokio::select! { () = stop => {}, () = summaries => unreachable!() }
+        fixture.stop(&mut server).await;
+        let saved = std::fs::read_to_string(path).unwrap();
+        let summaries: Vec<_> = saved
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|entry| entry["type"] == "compaction")
+            .collect();
+        assert_eq!(summaries.len(), 1, "explicit stop: {explicit}");
+        assert!(summaries[0]["summary"].as_str().unwrap().contains("warm summary"));
+    }
+}
+
 #[tokio::test]
 async fn idle_session_unloads_then_send_session_message_wakes_with_same_prompt_prefix() {
     let fixture = RealDaemonFixture::new();

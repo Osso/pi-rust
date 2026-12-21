@@ -315,6 +315,10 @@ pub(super) async fn handle_command(state: &Arc<RpcState>, command: &JsValue) -> 
         return Ok(Some(response));
     }
     match tag.as_str() {
+        "compact_before_stop" => {
+            session.compact_before_stop().await?;
+            command_response(command, true, None).map(Some)
+        }
         "get_loop_active" => {
             let manager = crate::core::readonly_session_manager::create_readonly_session_manager(
                 session.session_manager_handle(),
