@@ -37,7 +37,7 @@ impl AgentSession {
             };
             let session = Self { inner };
             *lock(&session.inner.idle_compaction_timer) = None;
-            if let Err(error) = session.run_idle_compaction(target.identity).await {
+            if let Err(error) = session.run_idle_compaction(Some(target.identity)).await {
                 crate::utils::uncaught::throw_uncaught(crate::utils::uncaught::ERROR, error.message().clone());
             }
         });
@@ -119,24 +119,27 @@ impl AgentSession {
 
     /// Use the last warm opportunity before a graceful worker stop. Never interrupt a turn.
     pub async fn compact_before_stop(&self) -> Result<(), AgentSessionError> {
-        if self.is_streaming() || self.is_compacting() {
+        if self.is_streaming() {
+            return Ok(());
+        }
+        // An idle timer may already be writing the summary. Join it at the turn lock.
+        self.run_idle_compaction(None).await
+    }
+
+    async fn run_idle_compaction(
+        &self,
+        scheduled: Option<pi_agent_core::agent::AgentMessageIdentity>,
+    ) -> Result<(), AgentSessionError> {
+        let _guard = self.inner.turn_start_lock.lock().await;
+        let has_queued_input = self.has_pending_messages() || self.inner.agent.has_queued_messages();
+        let session_is_busy = self.is_streaming() || self.is_compacting() || has_queued_input;
+        if session_is_busy {
             return Ok(());
         }
         let Some(target) = self.find_idle_compaction_target() else {
             return Ok(());
         };
-        self.run_idle_compaction(target.identity).await
-    }
-
-    pub(super) async fn run_idle_compaction(
-        &self,
-        identity: pi_agent_core::agent::AgentMessageIdentity,
-    ) -> Result<(), AgentSessionError> {
-        let _guard = self.inner.turn_start_lock.lock().await;
-        let has_queued_input = self.has_pending_messages() || self.inner.agent.has_queued_messages();
-        let session_is_busy = self.is_streaming() || self.is_compacting() || has_queued_input;
-        let target = self.find_idle_compaction_target();
-        if session_is_busy || target.is_none_or(|target| target.identity != identity) {
+        if scheduled.is_some_and(|identity| target.identity != identity) {
             return Ok(());
         }
         self.run_auto_compaction("idle", false, false).await?;

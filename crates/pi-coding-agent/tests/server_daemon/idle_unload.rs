@@ -97,7 +97,7 @@ async fn attach_control(client: &mut tokio::io::BufReader<UnixStream>, session: 
     );
 }
 
-fn seed_warm_session(fixture: &RealDaemonFixture, id: &str) -> std::path::PathBuf {
+fn seed_warm_session(fixture: &RealDaemonFixture, id: &str, due: bool) -> std::path::PathBuf {
     let models = fixture.path("agent/models.json");
     let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&models).unwrap()).unwrap();
     config["providers"]["demo"]["models"][0]["contextWindow"] = json!(1_000_000);
@@ -116,7 +116,11 @@ fn seed_warm_session(fixture: &RealDaemonFixture, id: &str) -> std::path::PathBu
             records.push(record);
         }
     }
-    let usage = &mut records.last_mut().unwrap()["message"]["usage"];
+    let message = &mut records.last_mut().unwrap()["message"];
+    if due {
+        message["timestamp"] = json!(pi_ai::request::now_millis() - 55 * 60 * 1000);
+    }
+    let usage = &mut message["usage"];
     usage["cacheRead"] = json!(348332);
     usage["cacheWrite1h"] = json!(1711);
     usage["cacheWrite"] = json!(1711);
@@ -127,11 +131,11 @@ fn seed_warm_session(fixture: &RealDaemonFixture, id: &str) -> std::path::PathBu
 
 #[tokio::test]
 async fn warm_idle_compaction_persists_before_unload_and_graceful_stop() {
-    for explicit in [false, true] {
+    for (explicit, due) in [(false, true), (false, false), (true, false)] {
         let fixture = RealDaemonFixture::new();
         let provider = MockProvider::start(&fixture).await;
         let id = "warm-session";
-        let path = seed_warm_session(&fixture, id);
+        let path = seed_warm_session(&fixture, id, due);
         let (mut server, mut client) = start_fixture_with_idle(&fixture, if explicit { 60000 } else { 400 }).await;
         let started = daemon_data(
             daemon_request(
@@ -150,6 +154,10 @@ async fn warm_idle_compaction_persists_before_unload_and_graceful_stop() {
         let summaries = async {
             loop {
                 let (mut stream, _) = provider.request().await;
+                if due {
+                    // The 90% timer fired first. Keep its request open across the unload deadline.
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                }
                 let body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"warm summary\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
                 let response = format!(
                     "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -166,7 +174,7 @@ async fn warm_idle_compaction_persists_before_unload_and_graceful_stop() {
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
             .filter(|entry| entry["type"] == "compaction")
             .collect();
-        assert_eq!(summaries.len(), 1, "explicit stop: {explicit}");
+        assert_eq!(summaries.len(), 1, "explicit stop: {explicit}, timer due: {due}");
         assert!(summaries[0]["summary"].as_str().unwrap().contains("warm summary"));
     }
 }

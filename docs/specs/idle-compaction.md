@@ -19,7 +19,7 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 
 ### Other opportunities
 
-- [ ] Before [worker unload](idle-session-unload.md) or a graceful stop, attempt idle compaction while the context is still warm and eligible. Do not wait for the timer's 90% due time. Recheck eligibility before starting. Do not compact an expired or otherwise ineligible context on this path.
+- [x] Before [worker unload](idle-session-unload.md) or an explicit `stop_session`, attempt idle compaction while the context is still warm and eligible. Do not wait for the 90% deadline. If the timer already started compaction, let it finish. Do not start new work for daemon shutdown or forced termination.
 - [ ] While a blocking [`ask_questions`](ask-questions.md) call waits for an answer, allow [background preparation](agent-session-background-compaction.md) for a warm, eligible context. Do not use nonblocking questions to trigger preparation. Do not install the result while the tool call is live. Install only at a normal safe compaction boundary if the prepared result is still valid.
 
 The warm-cache and timing rules in this spec apply only to idle compaction. They do not change required compaction (threshold or overflow recovery) or manual compaction.
