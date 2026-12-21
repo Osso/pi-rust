@@ -442,6 +442,7 @@ fn worker_state(setup: WorkerSetup) -> Worker {
         turn: fixture_idle_turn(),
         sequence: 0,
         request_number: 0,
+        unload: Arc::default(),
         pending: IndexMap::new(),
         clients: Vec::new(),
         direct_questions: IndexMap::new(),

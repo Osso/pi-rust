@@ -335,6 +335,8 @@ pub struct Worker {
     pub turn: SessionTurn,
     pub sequence: u64,
     pub request_number: u64,
+    /// Held for a whole unload attempt, so a repeated request joins it.
+    pub unload: Arc<AsyncMutex<()>>,
     pub pending: IndexMap<JsString, PendingRpc>,
     pub clients: Vec<Arc<Mutex<Client>>>,
     pub direct_questions: IndexMap<JsString, DirectQuestion>,

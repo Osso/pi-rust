@@ -271,6 +271,8 @@ async fn unload_worker(
     db: JsString,
     mode: Unload,
 ) -> (JsString, Result<(), String>) {
+    let attempt = Arc::clone(&worker.lock().expect("worker state lock").unload);
+    let _attempt = attempt.lock().await;
     let result = stop_if_idle(&state, &worker, &path, &id, &db, mode).await;
     if result.is_ok() {
         (state.publish_updates)();
@@ -419,6 +421,12 @@ fn record_idle_defer(idle_reasons: &mut HashMap<JsString, String>, id: &JsString
 }
 
 pub(crate) async fn unload_manual(state: &ServerState, id: &JsString, worker: &SharedWorker) -> Result<(), String> {
+    // The pre-stop command of an earlier attempt would otherwise block this one as pending.
+    let attempt = Arc::clone(&worker.lock().expect("worker lock").unload);
+    let _attempt = attempt.lock().await;
+    if find_worker(state, id).is_none() && idle_unloaded_main(state, id).map_err(|error| encode_node_utf8(&error))? {
+        return Ok(());
+    }
     let path = {
         let row = worker.lock().expect("worker lock");
         if let Some(reason) = worker_blocker(&row, Unload::Manual) {

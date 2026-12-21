@@ -105,6 +105,7 @@ fn empty_worker(session_id: &str, runtime_instance_id: &str) -> Worker {
         },
         sequence: 0,
         request_number: 0,
+        unload: Arc::default(),
         pending: IndexMap::new(),
         clients: Vec::new(),
         direct_questions: IndexMap::new(),

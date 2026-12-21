@@ -240,6 +240,7 @@ pub(super) fn build_worker_state(
         },
         sequence: 0,
         request_number: 0,
+        unload: Arc::default(),
         pending: IndexMap::new(),
         clients: Vec::new(),
         direct_questions: IndexMap::new(),

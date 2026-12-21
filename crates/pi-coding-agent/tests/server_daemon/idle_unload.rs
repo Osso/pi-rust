@@ -777,6 +777,38 @@ async fn unloaded_rename_ordinary_persists_until_resume() {
 }
 
 #[tokio::test]
+async fn repeated_manual_unload_joins_the_attempt_that_is_writing_a_summary() {
+    let fixture = RealDaemonFixture::new();
+    let provider = MockProvider::start(&fixture).await;
+    let id = "repeat-unload";
+    seed_warm_session(&fixture, id, WarmSeed::Fresh);
+    let (requests, provider_task) = spawn_warm_provider(provider, true).await;
+    let (mut server, mut client) = start_fixture_with_idle(&fixture, 60_000).await;
+    let resume = json!({"id":"resume","type":"start_session","cwd":fixture.path("work"),"resumeSessionId":id});
+    let session = daemon_data(daemon_request(&mut client, resume).await)["session"].clone();
+    let request = json!({"id":"unload","type":"unload_session","sessionId":id,
+        "runtimeInstanceId":session["runtimeInstanceId"]});
+    let mut repeat_client = tokio::io::BufReader::new(
+        UnixStream::connect(fixture.path("runtime/pi/server.sock"))
+            .await
+            .unwrap(),
+    );
+    let repeat = async {
+        while requests.lock().await.is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        daemon_request(&mut repeat_client, request.clone()).await
+    };
+    let (first, repeated) = tokio::join!(daemon_request(&mut client, request.clone()), repeat);
+    for reply in [first, repeated] {
+        assert_eq!(daemon_data(reply)["session"]["unloaded"], true);
+    }
+    assert_eq!(requests.lock().await.len(), 1, "one summary request");
+    fixture.stop(&mut server).await;
+    provider_task.abort();
+}
+
+#[tokio::test]
 async fn manual_unload_of_attached_main_preserves_keep_open_and_allows_wake() {
     let fixture = RealDaemonFixture::new();
     let (mut server, mut client) = fixture.start().await;
