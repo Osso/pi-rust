@@ -81,7 +81,7 @@ async fn idle_summary_extends_the_request_of_the_last_turn() {
 async fn claude_bridge_does_not_start_a_cache_driven_summary() {
     let (session, _directory) = create_compaction_retry_session().await;
     let mut model = session.model();
-    model.provider = "claude-bridge".to_owned();
+    model.base_url = "claude-bridge".into();
     session.agent().set_model(model.clone());
     let mut reply = faux_assistant_message("reply", FauxAssistantMessageOptions::default());
     reply.provider = model.provider;

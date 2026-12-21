@@ -28,9 +28,9 @@ pub fn cache_is_warm(message: &AssistantMessage, now_ms: f64) -> bool {
     now_ms < cache_expires_at(message)
 }
 
-/// Claude Bridge keeps its conversation in a separate process, so a summary cannot continue the cached one.
+/// Claude Bridge writes every summary in an isolated process, which cannot read the conversation's cache.
 pub fn can_summarize_from_cache(model: &pi_ai::types::Model) -> bool {
-    model.provider != "claude-bridge"
+    model.base_url != "claude-bridge"
 }
 
 pub fn cache_expires_at(message: &AssistantMessage) -> f64 {
