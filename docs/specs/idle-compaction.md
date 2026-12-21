@@ -9,20 +9,20 @@ Preserve `core/idle-compaction.ts` and AgentSession's idle prompt-cache compacti
 - [x] Schedule after dispatch finalization. At the due time, compact an eligible context once with reason `idle`, without retrying the turn.
 - [x] Select only warm contexts, including on session start. If the due time has passed but the cache is still warm, run at the next opportunity. At or after estimated expiry, do not schedule or start idle compaction. Recheck expiry after acquiring the turn lock. Do not catch up after expiry.
 - [x] Recheck settings, latest-message reference, model, queues, disposal and manual-compaction boundary before execution. Equal-valued replacement does not retain the scheduled reference. Skip observers and errors; aborted messages remain eligible.
-- [x] Defer live compaction across busy tools and replace the deadline from the latest request timestamp.
+- [x] If the timer fires while a tool keeps the turn busy, skip that attempt. At dispatch finalization, re-arm the timer only if the latest assistant message is eligible.
 - [x] Re-arm idle compaction for a persisted session after a new process resumes it, subject to the same expiry check.
 - [x] Treat a configured pool-member assistant response as eligible for idle compaction. Select the deadline from that response's API and model, not from the synthetic pool model.
 
-- [x] Compute due time at 90% of the cache lifetime: a positive `cacheWrite1h` or a model name starting with `claude-` selects 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
+- [x] Add 90% of the cache lifetime to the assistant message timestamp for the due time. Add the full lifetime to the same timestamp for expiry. A positive `cacheWrite1h` or a model name starting with `claude-` selects 60 minutes; otherwise, `openai-codex-responses` uses 12 hours; all other cases use 5 minutes. Require at least 100,000 context tokens. Use `totalTokens` when it is truthy; otherwise sum input, output, cache-read, and cache-write tokens.
 - [x] Preserve numeric timestamps, including negative and fractional values.
 - Automatic and idle compaction ordering checks borrow entries from the active branch without cloning history payloads. If the assistant message is bound to a saved entry on that branch, use saved branch order even when timestamps disagree. If no saved entry is bound, treat the assistant message as preceding the compaction when its timestamp is less than or equal to the compaction timestamp.
 
 ### Other opportunities
 
-- [x] Before [worker unload](idle-session-unload.md) or an explicit `stop_session`, attempt idle compaction while the context is still warm and eligible. Do not wait for the 90% deadline. If the timer already started compaction, let it finish. Do not start new work for daemon shutdown or forced termination.
-- [x] While a blocking [`ask_questions`](ask-questions.md) call waits for an answer, allow [background preparation](agent-session-background-compaction.md) for a warm, eligible context. Do not use nonblocking questions to trigger preparation. Do not install the result while the tool call is live. Install only at a normal safe compaction boundary if the prepared result is still valid.
+- [x] Before [worker unload](idle-session-unload.md) or an explicit `stop_session` of a worker that is not in a busy turn, attempt idle compaction while the context is still warm and eligible. Do not wait for the 90% deadline. If the timer already started an idle summary, wait for it to finish, even if the unload deadline or cache expiry passes. A failed attempt does not block the stop. Do not start new work for daemon shutdown or forced termination.
+- [x] If tool approval does not block an [`ask_questions`](ask-questions.md) call with `blocking: true`, the call can start [background preparation](agent-session-background-compaction.md) before the tool starts, so preparation can run while the call waits. Apply idle eligibility and the shared background generation gates, but do not require the normal background start threshold. A nonblocking question does not use this idle trigger. Do not install the result while the tool call is live. At a safe compaction boundary, including warm stop, reuse a valid ready summary without a second summary request.
 
-The warm-cache and timing rules in this spec apply only to idle compaction. They do not change required compaction (threshold or overflow recovery) or manual compaction.
+The idle timer does not change required compaction (threshold or overflow recovery) or manual compaction. The [background compaction contract](agent-session-background-compaction.md) specifies the separate expiry check for speculative generation.
 
 ## How it works
 

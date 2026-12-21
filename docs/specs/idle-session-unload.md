@@ -9,8 +9,8 @@ User decisions (2026-12-19): pi-server unloads an idle main session after 5 minu
 - [x] For a managed worker, the daemon applies `goal` status updates after the initial `get_state` snapshot, even without a client. Starting or resuming a goal blocks unload. Completing, clearing or pausing it permits a new idle timer if no other blocker remains.
 - [x] The daemon checks for an active loop through the private `get_loop_active` worker query. The worker uses the same current-branch loop entry that it uses to restore a loop. This check does not require host access to a project transcript. If the query cannot return a result, the daemon defers idle unload.
 - [x] An attached client (Desktop/TUI observer or controller, or a hub client holding an attachment) keeps the session loaded. Detaching starts the idle timer.
-- [x] After 5 minutes continuously idle, the daemon stops the worker through the ordinary stop path (`end_worker`) and publishes session updates. It keeps all transcript data, job and mailbox rows, and the session remains resumable (`ended`).
-- [x] Run [warm idle compaction](idle-compaction.md) outside the daemon activity lock. Other workers can still unload and wake. Recheck the worker identity and idle blockers before stopping it.
+- [x] After 5 minutes continuously idle, the daemon starts the unload attempt. After any [warm idle compaction](idle-compaction.md) attempt and final checks, it stops the worker through `end_worker` and publishes session updates. It keeps all transcript data, job and mailbox rows, and the session remains resumable (`ended`).
+- [x] Run warm idle compaction outside the daemon activity lock. Other workers can still unload and wake. Before stopping the worker, recheck its identity and the idle blockers available to the daemon. The worker's active-loop query runs before the compaction attempt.
 - [x] Automatic unload skips sub-agent sessions, tool sessions, archived sessions, sessions still starting, and sessions with Keep open enabled.
 - [x] A test-only environment variable `PI_SERVER_IDLE_UNLOAD_MS` overrides the idle timeout in milliseconds; the default is 300000.
 
