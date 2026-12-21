@@ -7,6 +7,28 @@ use serde_json::json;
 mod scheduled_resume;
 
 const CHILD_PROMPT: &str = "Keep investigating the other tables until released";
+const SCHEDULED_WAKE_PROMPT: &str = "Check the tables after the scheduled wake";
+const WARM_SUMMARY: &str = "warm summary";
+
+#[derive(Clone, Copy)]
+enum WarmSeed {
+    Fresh,
+    Due,
+    NearExpiry,
+}
+
+#[derive(Clone, Copy)]
+enum WarmStopCase {
+    Idle {
+        due: bool,
+    },
+    Explicit,
+    Scheduled {
+        seed: WarmSeed,
+        wake_delay_ms: i64,
+        expected_summaries: usize,
+    },
+}
 
 fn start_with_idle(fixture: &RealDaemonFixture, idle_ms: u64) -> tokio::process::Command {
     let mut command = fixture.server_command();
@@ -97,7 +119,7 @@ async fn attach_control(client: &mut tokio::io::BufReader<UnixStream>, session: 
     );
 }
 
-fn seed_warm_session(fixture: &RealDaemonFixture, id: &str, due: bool) -> std::path::PathBuf {
+fn seed_warm_session(fixture: &RealDaemonFixture, id: &str, seed: WarmSeed) -> std::path::PathBuf {
     let models = fixture.path("agent/models.json");
     let mut config: serde_json::Value = serde_json::from_slice(&std::fs::read(&models).unwrap()).unwrap();
     config["providers"]["demo"]["models"][0]["contextWindow"] = json!(1_000_000);
@@ -117,8 +139,13 @@ fn seed_warm_session(fixture: &RealDaemonFixture, id: &str, due: bool) -> std::p
         }
     }
     let message = &mut records.last_mut().unwrap()["message"];
-    if due {
-        message["timestamp"] = json!(pi_ai::request::now_millis() - 55 * 60 * 1000);
+    let timestamp = match seed {
+        WarmSeed::Fresh => None,
+        WarmSeed::Due => Some(pi_ai::request::now_millis() - 55 * 60 * 1000),
+        WarmSeed::NearExpiry => Some(pi_ai::request::now_millis() - (60 * 60 * 1000 - 5_000)),
+    };
+    if let Some(timestamp) = timestamp {
+        message["timestamp"] = json!(timestamp);
     }
     let usage = &mut message["usage"];
     usage["cacheRead"] = json!(348332);
@@ -129,14 +156,95 @@ fn seed_warm_session(fixture: &RealDaemonFixture, id: &str, due: bool) -> std::p
     path
 }
 
+async fn spawn_warm_provider(
+    provider: MockProvider,
+    hold_first_request: bool,
+) -> (
+    std::sync::Arc<tokio::sync::Mutex<Vec<(i64, String)>>>,
+    tokio::task::JoinHandle<()>,
+) {
+    let requests = std::sync::Arc::new(tokio::sync::Mutex::new(Vec::new()));
+    let recorded = std::sync::Arc::clone(&requests);
+    let task = tokio::spawn(async move {
+        let mut first = true;
+        loop {
+            let (mut stream, context) = provider.request().await;
+            recorded
+                .lock()
+                .await
+                .push((pi_ai::request::now_millis(), context.to_string()));
+            if first && hold_first_request {
+                // The 90% timer fired first. Keep its request open across the unload deadline.
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            first = false;
+            let body = format!(
+                "data: {}\n\ndata: [DONE]\n\n",
+                json!({"choices":[{"index":0,"delta":{"role":"assistant","content":WARM_SUMMARY},"finish_reason":"stop"}]})
+            );
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    (requests, task)
+}
+
 #[tokio::test]
 async fn warm_idle_compaction_persists_before_unload_and_graceful_stop() {
-    for (explicit, due) in [(false, true), (false, false), (true, false)] {
+    let cases = [
+        WarmStopCase::Idle { due: true },
+        WarmStopCase::Idle { due: false },
+        WarmStopCase::Explicit,
+        WarmStopCase::Scheduled {
+            seed: WarmSeed::Fresh,
+            wake_delay_ms: 5_000,
+            expected_summaries: 0,
+        },
+        WarmStopCase::Scheduled {
+            seed: WarmSeed::NearExpiry,
+            wake_delay_ms: 8_000,
+            expected_summaries: 1,
+        },
+    ];
+    for case in cases {
+        let label = match case {
+            WarmStopCase::Idle { due } => format!("idle unload, timer due: {due}"),
+            WarmStopCase::Explicit => "explicit stop".to_owned(),
+            WarmStopCase::Scheduled {
+                seed,
+                wake_delay_ms,
+                expected_summaries,
+            } => format!(
+                "scheduled release, seed: {}, wake in {wake_delay_ms} ms, expected summaries: {expected_summaries}",
+                match seed {
+                    WarmSeed::Fresh => "fresh",
+                    WarmSeed::Due => "due",
+                    WarmSeed::NearExpiry => "near expiry",
+                }
+            ),
+        };
         let fixture = RealDaemonFixture::new();
         let provider = MockProvider::start(&fixture).await;
         let id = "warm-session";
-        let path = seed_warm_session(&fixture, id, due);
-        let (mut server, mut client) = start_fixture_with_idle(&fixture, if explicit { 60000 } else { 400 }).await;
+        let seed = match case {
+            WarmStopCase::Idle { due: true }
+            | WarmStopCase::Scheduled {
+                seed: WarmSeed::Due, ..
+            } => WarmSeed::Due,
+            WarmStopCase::Idle { due: false } | WarmStopCase::Explicit => WarmSeed::Fresh,
+            WarmStopCase::Scheduled { seed, .. } => seed,
+        };
+        let path = seed_warm_session(&fixture, id, seed);
+        let (requests, provider_task) =
+            spawn_warm_provider(provider, matches!(case, WarmStopCase::Idle { due: true })).await;
+        let idle_ms = match case {
+            WarmStopCase::Idle { .. } => 400,
+            WarmStopCase::Explicit | WarmStopCase::Scheduled { .. } => 60000,
+        };
+        let (mut server, mut client) = start_fixture_with_idle(&fixture, idle_ms).await;
         let started = daemon_data(
             daemon_request(
                 &mut client,
@@ -144,38 +252,88 @@ async fn warm_idle_compaction_persists_before_unload_and_graceful_stop() {
             )
             .await,
         );
-        let stop = async {
-            if explicit {
-                daemon_data(daemon_request(&mut client, json!({"id":"stop","type":"stop_session","sessionId":id,"runtimeInstanceId":started["session"]["runtimeInstanceId"]})).await);
-            } else {
-                wait_session_ended(&mut client, id).await;
-            }
+        let expected_summaries = match case {
+            WarmStopCase::Idle { .. } | WarmStopCase::Explicit => 1,
+            WarmStopCase::Scheduled { expected_summaries, .. } => expected_summaries,
         };
-        let summaries = async {
-            loop {
-                let (mut stream, _) = provider.request().await;
-                if due {
-                    // The 90% timer fired first. Keep its request open across the unload deadline.
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+        match case {
+            WarmStopCase::Idle { .. } | WarmStopCase::Explicit => {
+                if matches!(case, WarmStopCase::Explicit) {
+                    daemon_data(
+                        daemon_request(
+                            &mut client,
+                            json!({"id":"stop","type":"stop_session","sessionId":id,"runtimeInstanceId":started["session"]["runtimeInstanceId"]}),
+                        )
+                        .await,
+                    );
+                } else {
+                    wait_session_ended(&mut client, id).await;
                 }
-                let body = "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"warm summary\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                stream.write_all(response.as_bytes()).await.unwrap();
             }
-        };
-        tokio::select! { () = stop => {}, () = summaries => unreachable!() }
+            WarmStopCase::Scheduled { wake_delay_ms, .. } => {
+                let due_ms = pi_ai::request::now_millis() + wake_delay_ms;
+                let session_path = session_summary(&mut client, id).await.unwrap()["sessionPath"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+                    .into();
+                pi_coding_agent::core::session_control_db::schedule_resume(
+                    &fixture.db(),
+                    &pi_coding_agent::core::session_control_db::ScheduledResume {
+                        session_id: id.to_owned().into(),
+                        session_path,
+                        due_ms,
+                        prompt: SCHEDULED_WAKE_PROMPT.to_owned().into(),
+                    },
+                )
+                .unwrap();
+                wait_session_ended(&mut client, id).await;
+                assert!(
+                    pi_ai::request::now_millis() < due_ms,
+                    "scheduled release completed before its wake time: {label}"
+                );
+                let released = session_summary(&mut client, id).await.unwrap();
+                assert_eq!(released["unloaded"], true, "{label}: {released}");
+                tokio::time::timeout(Duration::from_secs(12), async {
+                    loop {
+                        if requests
+                            .lock()
+                            .await
+                            .iter()
+                            .any(|(at, context)| *at >= due_ms && context.contains(SCHEDULED_WAKE_PROMPT))
+                        {
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("scheduled wake delivered: {label}"));
+                tokio::time::timeout(Duration::from_secs(20), async {
+                    loop {
+                        if session_summary(&mut client, id).await.unwrap()["turn"]["busy"] == false {
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
+                })
+                .await
+                .expect("scheduled wake turn settled");
+            }
+        }
+        drop(client);
         fixture.stop(&mut server).await;
+        provider_task.abort();
         let saved = std::fs::read_to_string(path).unwrap();
         let summaries: Vec<_> = saved
             .lines()
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
             .filter(|entry| entry["type"] == "compaction")
             .collect();
-        assert_eq!(summaries.len(), 1, "explicit stop: {explicit}, timer due: {due}");
-        assert!(summaries[0]["summary"].as_str().unwrap().contains("warm summary"));
+        assert_eq!(summaries.len(), expected_summaries, "{label}");
+        for summary in summaries {
+            assert!(summary["summary"].as_str().unwrap().contains(WARM_SUMMARY), "{label}");
+        }
     }
 }
 
